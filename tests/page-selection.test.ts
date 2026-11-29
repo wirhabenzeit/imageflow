@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pageSelectionRect, pageSelectionSide, pageSideAt, stepPageSelection } from '../src/page-selection';
+import { pageSelectionRect, pageSelectionSide, pageSideAt, pageSwapTarget, stepPageSelection } from '../src/page-selection';
 const sheet = { x: 20, y: 40, width: 200, height: 120 };
 test('canvas selection distinguishes halves, labels, single ends and non-facing pages', () => {
   assert.equal(pageSideAt(sheet, { left: 2, right: 3 }, 30, 50), 'left');
@@ -34,4 +34,11 @@ test('arrow navigation ignores a former side after switching to a format without
   const sheets = [{ id: 'one', page: { number: 1 } }, { id: 'two', page: { number: 2 } }];
   assert.deepEqual(stepPageSelection(sheets, { spread: 'one', side: 'right' }, 1), { spread: 'two' });
   assert.deepEqual(stepPageSelection(sheets, { spread: 'two', side: 'left' }, -1), { spread: 'one' });
+});
+test('a grabbed page swaps only over its facing page on the same sheet', () => {
+  assert.equal(pageSwapTarget(sheet, 'left', 180, 100), 'right');
+  assert.equal(pageSwapTarget(sheet, 'right', 30, 100), 'left');
+  assert.equal(pageSwapTarget(sheet, 'left', 30, 100), undefined);
+  assert.equal(pageSwapTarget(sheet, 'left', 180, 170), undefined);
+  assert.equal(pageSwapTarget(sheet, 'left', 230, 100), undefined);
 });

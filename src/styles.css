@@ -1399,3 +1399,11 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .studio .filter-chip:hover .filter-chip-remove { background: var(--subtle-hover); color: var(--text); }
 .source-manager:not(.source-manager-embedded) > .filter-chips { padding: 0 0 2px; }
 .pf-origin { display: inline-flex; }
+/* Thumbnails of a spread shown as pages mark the selected page and its facing page, as the book view does. Dragging
+   a page onto its facing page marks that page as the swap target instead of showing an insertion line. */
+.thumb-page-selection, .thumb-facing-page, .thumb-page-swap { position: absolute; pointer-events: none; z-index: 3; }
+.thumb-page-selection { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+.thumb-facing-page { outline: 1px dashed var(--accent); outline-offset: 1px; opacity: .5; }
+.thumb-page-swap { display: grid; place-items: center; color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.thumb-page-swap svg { padding: 3px; border-radius: 50%; background: var(--sidebar-surface); }

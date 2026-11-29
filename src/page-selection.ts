@@ -31,3 +31,9 @@ export function stepPageSelection(sheets: { id: string; page: UnitPages }[], sel
   if (!side && direction === 1 && pages[at + 1]?.spread === selected.spread) return pages[at + 1];
   return pages[at + direction];
 }
+/** The facing page a page grabbed on this sheet would swap with, while the pointer is over it. */
+export function pageSwapTarget(sheet: Rect, grabbed: PageSide, x: number, y: number): PageSide | undefined {
+  if (x < sheet.x || x > sheet.x + sheet.width || y < sheet.y || y > sheet.y + sheet.height) return undefined;
+  const side = x < sheet.x + sheet.width / 2 ? 'left' : 'right';
+  return side === grabbed ? undefined : side;
+}

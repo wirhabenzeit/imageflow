@@ -178,6 +178,28 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   await rerendered(() => menuAction(app, 'Undo Book Edit'));
   assert.deepEqual((await readBook()).spreads[0], beforeSwap);
 
+  // The thumbnails show the selected page of a split spread, choose a page on click, and swap facing pages when one
+  // is dragged onto the other. The button holds the picture 5px in from its edges, with the label strip below.
+  const thumb = w.locator('.spread-thumb[data-spread="pair"]');
+  const rightNote = beforeSwap.pages.right.params.note;
+  const thumbBox = await thumb.boundingBox();
+  const onPage = (side) => ({ x: 5 + (thumbBox.width - 10) * (side === 'left' ? .25 : .75), y: 5 + (thumbBox.height - 30) / 2 });
+  await thumb.click({ position: onPage('right') });
+  await w.waitForFunction((note) => [...document.querySelectorAll('.inspector input')].some(input => input.value === note), rightNote);
+  const thumbPage = await w.locator('.thumb-page-selection').boundingBox();
+  assert.ok(thumbPage && thumbPage.x > thumbBox.x + thumbBox.width / 2 - 2, 'the right page is outlined in the thumbnail');
+  assert.equal(await w.locator('.thumb-facing-page').count(), 1);
+  await rerendered(() => thumb.dragTo(thumb, { sourcePosition: onPage('right'), targetPosition: onPage('left') }));
+  changed = (await readBook()).spreads[0];
+  assert.deepEqual(changed.pages.left, beforeSwap.pages.right);
+  assert.deepEqual(changed.pages.right, beforeSwap.pages.left);
+  // The dragged page stays selected on its new side.
+  await w.waitForFunction((note) => [...document.querySelectorAll('.inspector input')].some(input => input.value === note), rightNote);
+  assert.ok((await w.locator('.thumb-page-selection').boundingBox()).x < thumbBox.x + thumbBox.width / 2, 'selection follows the dragged page');
+  await rerendered(() => menuAction(app, 'Undo Book Edit'));
+  assert.deepEqual((await readBook()).spreads[0], beforeSwap);
+  await selectSide('pair', 'right');
+
   // Choosing a spread layout merges from the selected right page, with one-step Undo.
   await choose('Full layouts');
   let merged = (await readBook()).spreads[0];
