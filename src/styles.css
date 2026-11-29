@@ -144,6 +144,11 @@ body { margin: 0; }
   border: 0; border-radius: 6px; background: transparent; font-size: 11px; font-weight: 500; text-align: left;
 }
 .studio .spread-thumbs.placed .spread-thumb { position: absolute; margin: 0; min-height: 0; }
+/* The place of a thumbnail that is still rendering (App: placeholderThumbs); the thumbnails frame draws over it. */
+.spread-thumb-placeholder { position: absolute; top: 5px; left: 5px; right: 5px; border-radius: 2px; background: var(--hover-surface);
+  animation: spread-thumb-waiting 1.6s ease-in-out infinite alternate; }
+@keyframes spread-thumb-waiting { from { opacity: .45; } to { opacity: .9; } }
+@media (prefers-reduced-motion: reduce) { .spread-thumb-placeholder { animation: none; opacity: .7; } }
 /* A deleted spread's thumbnail, until the thumbnails without it show: covered at once, above the picture. */
 .studio .spread-thumbs .spread-thumb-removed { z-index: 2; background: var(--sidebar-surface); pointer-events: none; }
 .studio .spread-thumbs .spread-thumb-pending { pointer-events: none; color: var(--muted); }
@@ -329,6 +334,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .layout-picker { position: relative; margin: 0 -6px; }
 .layout-picker:not(.placed) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0 6px; }
 .layout-picker .book-frame { z-index: 1; }
+.layout-picker.waiting .layout-option { visibility: hidden; }
 .layout-picker .book-frame-pending { opacity: 0; }
 .studio .layout-option:disabled { opacity: 1; }
 .studio .layout-option.layout-unavailable { z-index: 2; color: var(--muted); }

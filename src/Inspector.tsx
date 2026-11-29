@@ -64,6 +64,8 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
   const [preview, setPreview] = useState(() => ({ key, project: summary.id }));
   if (preview.key !== key) setPreview({ key, project: summary.id });
   const [geometry, setGeometry] = useState<BookGeometry>();
+  // Previews that failed to render leave the named buttons to choose from.
+  const [failed, setFailed] = useState(false);
   const families = template.layoutFamilies ?? {};
   const familyOf = (id: string) => pickerFamily(template.spreads, id, families);
   const name = (id: string) => id === '__blank__' ? 'Blank page' : familyOf(id) ? families[familyOf(id)!].label : template.spreads[id].label;
@@ -72,7 +74,8 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
   const tile = (id: string) => familyOf(id) !== undefined ? 'family:' + familyOf(id) : id;
   const displayed = geometry ? geometry.sheets.map(({ spread }) => spread).filter(id => id === '__blank__' || Object.hasOwn(template.spreads, id)) : choices;
   const pending = !!geometry && (displayed.length !== choices.length || displayed.some((id, i) => tile(id) !== tile(choices[i])));
-  return <div className={geometry ? 'layout-picker placed' : 'layout-picker'} role="radiogroup" aria-label="Layout"
+  // Until the previews have rendered, the buttons hold their places unseen: the choices appear with their pictures.
+  return <div className={geometry ? 'layout-picker placed' : failed ? 'layout-picker' : 'layout-picker waiting'} role="radiogroup" aria-label="Layout"
     aria-busy={pending || undefined} style={{ height: geometry?.height }}>
     {displayed.map((id) => {
       const blank = id === '__blank__';
@@ -99,7 +102,7 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
     })}
     <BookFrame project={preview.project} view="layouts" hold={hold}
       query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '')}
-      title="Layout previews" onGeometry={(next) => {
+      title="Layout previews" onStatus={(status) => setFailed(status.state === 'error')} onGeometry={(next) => {
         setGeometry(next);
         // Each preview is a sheet of its layout (`spread` is the layout's ID), drawn with this spread's content.
         for (const { spread: definition } of next?.sheets ?? []) {

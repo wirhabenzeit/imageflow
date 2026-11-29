@@ -599,8 +599,9 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
   // at once and takes over when that task lets go.
   const previous = pending?.catch(() => undefined);
   const task = (async () => {
+    // The window shows before the editor has painted: in the editor's panel color (--panel-surface), not white.
     const editor = new BrowserWindow({ title: bookName(folder), width: 1520, height: 950, minWidth: 940, minHeight: 650, show: false,
-      webPreferences: windowOptions() });
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#252525' : '#f5f5f5', webPreferences: windowOptions() });
     const webContentsId = editor.webContents.id;
     openingEditors.set(webContentsId, { window: editor, identity });
     editor.once('closed', () => {

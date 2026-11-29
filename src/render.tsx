@@ -2219,6 +2219,9 @@ export async function startRender(root: HTMLElement) {
     const format = resolveFormat(template.format);
     const query = new URLSearchParams(location.search);
     step('template');
+    // The editor's panels need only the template's declarations (layout names, settings), not the rendered book: its
+    // book view tells them now, so they fill in while the spreads still render.
+    if (book.mode === 'edit' && query.get('view') === 'book' && window.parent !== window) post({ type: 'template', template: info });
     if (book.mode === 'edit') {
       const focus = () => post({ type: 'editor-focus', text: document.activeElement instanceof HTMLElement &&
         (document.activeElement.isContentEditable || document.activeElement.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="button"])')) });

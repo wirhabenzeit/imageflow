@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { renderOrigin, thumbsOrigin } from './desktop';
-import type { BookGeometry, BookView, RenderStatus } from './desktop';
+import type { BookGeometry, BookView, RenderStatus, TemplateInfo } from './desktop';
 import type { PresentationView } from './presentation-model';
 import { reorderOffsets, reorderTiming } from './reorder-motion';
 import type { ReorderOffset } from './reorder-motion';
@@ -24,7 +24,7 @@ const sameSheets = (a?: BookGeometry, b?: BookGeometry) => !!a && !!b && a.sheet
   a.sheets.every((sheet, i) => ['x', 'y', 'width', 'height'].every((key) => sheet[key as 'x'] === b.sheets[i][key as 'x']));
 
 // Keep the displayed frame and its geometry until the latest candidate has finished rendering successfully.
-export function BookFrame({ busy = false, provisional, project, view, query = '', title, onGeometry, onStatus, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview, onPrepared, onShown, release }: {
+export function BookFrame({ busy = false, provisional, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview, onPrepared, onShown, release }: {
   // Paired views reveal one revision together, on the shared animation clock.
   onPrepared?: (project: string) => void;
   // Called when a revision is shown, paired or not, so the other view does not wait for this one to prepare it again.
@@ -52,6 +52,8 @@ export function BookFrame({ busy = false, provisional, project, view, query = ''
   viewport?: () => { top: number; bottom: number; left: number; right: number; columns: number } | undefined;
   onGeometry?: (geometry: BookGeometry | undefined, animateReorder?: boolean, start?: number, revision?: string) => void;
   onStatus?: (status: RenderStatus, project: string) => void;
+  // The template's declarations, from a book view frame once its template has loaded, before it has rendered the book.
+  onTemplate?: (template: TemplateInfo, project: string) => void;
   // Pictures the shown frame draws after it was ready (ADR 0006): how many are still drawing, and those that failed.
   onPictures?: (pictures: PictureStatus, project: string) => void;
 }) {
@@ -115,7 +117,8 @@ export function BookFrame({ busy = false, provisional, project, view, query = ''
     storeFrame(id, frame);
   });
 
-  const receive = useEffectEvent((event: MessageEvent<BookGeometry | RenderStatus | PictureStatus | { type: 'viewport-request' | 'reorder-ready' } | { type: 'inline-editing-applied'; key: string }>) => {
+  const receive = useEffectEvent((event: MessageEvent<BookGeometry | RenderStatus | PictureStatus | { type: 'viewport-request' | 'reorder-ready' } | { type: 'inline-editing-applied'; key: string }
+    | { type: 'template'; template: TemplateInfo }>) => {
     if (event.origin !== origin || !event.data) return;
     const id = ids.find((key) => refs.current.get(key)?.contentWindow === event.source);
     if (!id) return;
@@ -124,6 +127,10 @@ export function BookFrame({ busy = false, provisional, project, view, query = ''
     if ('type' in data && data.type === 'viewport-request') {
       const range = viewport?.();
       if (range) (event.source as Window).postMessage({ type: 'viewport', ...range }, origin);
+      return;
+    }
+    if ('type' in data && data.type === 'template') {
+      if (id === target) onTemplate?.(data.template, project);
       return;
     }
     const element = refs.current.get(id)!;
