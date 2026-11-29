@@ -18,7 +18,7 @@ import { collectSources, relinkFolder, relocateSource, removeSources, saveDocume
 import { cleanUp, cleanUpQuestion, planCleanUp, unusedStorage } from '../desktop/sync-sweep';
 import { captureBookStateRevision } from '../desktop/revisions';
 import { BookDownloads } from '../desktop/downloads';
-import { cloneFromRemote, describeLocalChange, describeSync, downloadName, downloadOriginals, newBookHistory, originalsAway, originalsNotHere, pendingOriginals, pendingUploads, placeOriginals, RemoteSyncingError, stageOriginals, stageSyncPull, syncBook, ensureBookId, uploadAhead, uploadOriginals } from '../desktop/sync-engine';
+import { cloneFromRemote, describeLocalChange, describeSync, downloadName, downloadOriginals, newBookHistory, newLineage, originalsAway, originalsNotHere, pendingOriginals, pendingUploads, placeOriginals, RemoteSyncingError, stageOriginals, stageSyncPull, syncBook, ensureBookId, uploadAhead, uploadOriginals } from '../desktop/sync-engine';
 import type { SyncOptions, UploadedPreviews } from '../desktop/sync-engine';
 import { memoryRemote, remoteBooks, remoteTips, StoreRemote } from '../desktop/sync-remote';
 import type { SyncRemote } from '../desktop/sync-remote';
@@ -2225,6 +2225,43 @@ core('two books sync through the one configured remote, without any setup of the
   assert.equal((await syncWith(b, laptop)).action, 'push');
   assert.equal((await syncWith(a, service)).action, 'fast-forward');
   assert.equal((await manifests(a)).photos.shore.caption, 'From the laptop');
+});
+
+core('a copy of a synced book opens with no record of its own, is found by its lineage, and continues as the book or becomes a separate one', async (t) => {
+  const { root, a } = await world(t);
+  const backend = await folderBackend(root, 'Sync');
+  const service = new SyncService(() => backend);
+  await syncWith(a, service);
+  assert.equal(await service.copyOfSyncedBook(a.folder), undefined, 'the book that syncs is no copy');
+  // A Finder copy (or a move that made a new package): the record belongs to the package, so the copy has none.
+  const copy: Mac = { ...a, folder: join(a.base, 'Moved.imageflow') };
+  await cp(a.folder, copy.folder, { recursive: true });
+  assert.equal((await service.standing(copy.folder)).sync, 'off');
+  const found = await service.copyOfSyncedBook(copy.folder);
+  assert.equal(found?.bookId, await bookId(a));
+  // Continuing: the copy syncs as the same book, and the original stops syncing on this Mac.
+  await service.stop(a.folder);
+  await on(copy, () => service.start(copy.folder, { trust: true }));
+  assert.equal(await service.copyOfSyncedBook(copy.folder), undefined, 'a copy that syncs is not asked about again');
+  assert.equal((await syncWith(copy, service)).action, 'adopt', 'unchanged, it is in sync without a new commit');
+  assert.equal((await service.standing(a.folder)).sync, 'stopped');
+  await edit(copy, caption('shore', 'After the move'));
+  assert.equal((await syncWith(copy, service)).action, 'push');
+  // A second copy made a separate book gets a lineage of its own and is no copy any more; nothing of it is pushed.
+  const separate: Mac = { ...a, folder: join(a.base, 'Separate.imageflow') };
+  await cp(copy.folder, separate.folder, { recursive: true });
+  assert.ok(await service.copyOfSyncedBook(separate.folder));
+  await on(separate, () => newLineage(separate.folder));
+  assert.notEqual(await bookId(separate), await bookId(copy));
+  assert.equal(await service.copyOfSyncedBook(separate.folder), undefined);
+  assert.equal((await service.standing(separate.folder)).sync, 'off');
+  const { remote } = await service.connect();
+  assert.deepEqual((await remoteBooks(remote)).map((book) => book.bookId), [await bookId(copy)]);
+  // A copy of a book deleted from sync is no book to continue.
+  const late: Mac = { ...a, folder: join(a.base, 'Late.imageflow') };
+  await cp(copy.folder, late.folder, { recursive: true });
+  await remote.deleteBook(await bookId(copy));
+  assert.equal(await service.copyOfSyncedBook(late.folder), undefined);
 });
 
 test('two Macs that initialize an empty remote at once adopt the identity that won, also where a store cannot tell', async (t) => {

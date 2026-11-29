@@ -210,6 +210,31 @@ export class SyncService {
   }
 
   /**
+   * Whether a book that never synced on this Mac is a copy of a book that syncs: its lineage (`bookId`) has commits on
+   * the configured remote and was not deleted from it. Its sync record is keyed by the package's filesystem identity
+   * (ADR 0010), so a Finder copy, a move that made a new package (a copy, then the original removed) or a book copied
+   * from another Mac opens with none, and would otherwise read as a book that does not sync. Undefined for any other
+   * book, and when the remote cannot be read; never throws.
+   */
+  async copyOfSyncedBook(folder: string): Promise<{ bookId: string; connection: SyncConnection } | undefined> {
+    if (!this.configured) return undefined;
+    try {
+      const state = await readSyncState(folder);
+      // Only a book with no record of its own here: one that syncs, was stopped, or synced elsewhere is asked about otherwise.
+      if (state.remoteId || state.enabled !== undefined || state.lastSynced || state.pull || state.abandoned) return undefined;
+      const { bookId } = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')) as { bookId?: unknown };
+      if (typeof bookId !== 'string') return undefined;
+      const connection = await this.connect(folder);
+      // The list of books first: asking for the commits of a book the remote does not have costs a failed request on
+      // iCloud. A book deleted from sync, or synced by a newer version, is no book to continue.
+      const listed = (await connection.remote.listBooks()).find((book) => book.bookId === bookId);
+      if (!listed || listed.deleted || listed.newer) return undefined;
+      if (!(await remoteCommits(connection.remote, bookId)).length) return undefined;
+      return { bookId, connection };
+    } catch { return undefined; }
+  }
+
+  /**
    * Makes a book sync here (`startSyncing`); with `newHistory`, also one that last synced somewhere else. A book that is
    * not trusted starts only with `trust`, which trusts it first (`UntrustedBookError` otherwise).
    */

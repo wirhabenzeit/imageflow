@@ -869,6 +869,23 @@ export async function ensureBookId(root: string) {
   return true;
 }
 
+/**
+ * Makes a copy of a synced book a separate book (`SyncService.copyOfSyncedBook`): a new lineage in project.json, as
+ * Duplicate gives a copy, so it never pushes into the history of the book it was copied from. Its sync record is left as
+ * it is (it has none here): the book syncs once it is started. Needs the writer lock, held by the open book's session.
+ */
+export async function newLineage(folder: string) {
+  const root = await realpath(folder);
+  if (!await holdsProjectLock(root)) throw new Error('Open the book for editing to make it a separate book.');
+  const before = { 'project.json': await readFile(join(root, 'project.json')), 'photos.json': await readFile(join(root, 'photos.json')) };
+  const project = parseDocument(projectSchema, JSON.parse(before['project.json'].toString('utf8')), 'project.json');
+  const photos = parseDocument(photoIndexSchema, JSON.parse(before['photos.json'].toString('utf8')), 'photos.json');
+  const bookId = randomUUID();
+  const after = { ...before, 'project.json': Buffer.from(JSON.stringify(withBookFormat(parseDocument(projectSchema, { ...project, bookId }, 'project.json'), photos), null, 2) + '\n') };
+  await persistProjectManifests(root, before, after, { origin: 'app', label: 'Make separate book' });
+  return bookId;
+}
+
 export async function syncBook(options: SyncOptions): Promise<SyncOutcome> {
   const root = await realpath(options.book.folder);
   if (options.book.readOnly || !await holdsProjectLock(root)) throw new Error('Open the book for editing to sync it.');

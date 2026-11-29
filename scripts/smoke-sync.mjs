@@ -8,7 +8,7 @@
 // new book. The "Macs" are windows of one app with one backend.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
@@ -457,6 +457,23 @@ try {
   assert.notEqual(again, bookId, 'Sync Again gives the book a new lineage');
   assert.deepEqual((await readdir(join(otherFolder, 'books', bookId))).sort(), ['deleted.json'], 'the deleted book stays deleted');
   assert.equal((await readdir(join(otherFolder, 'books', again, 'snapshots'))).filter((name) => name.endsWith('.json')).length, 1);
-  console.log('The folder backend in Settings, Start Syncing, a duplicate and a New Book book that sync by themselves with originals after the commit, Download from the Start window (asked where; trusted, naming its sites once), reloads after sync and after a failed push, the five-tip chooser, a pulled template change in a trusted book, a changed backend, and Delete from Sync with Sync Again passed.');
+
+  // A Finder copy of the synced book (or a move that made a new package) has no sync record of its own: opened, it says
+  // it is a copy of the book that syncs, names the original open here, and taking over stops the original syncing.
+  const movedBook = join(work, 'Laptop', 'Moved Book.imageflow');
+  await cp(desktopBook, movedBook, { recursive: true });
+  const copyQuestion = 'This book is a copy of “' + (await current(desktop)).project.title + '”, which syncs with “Other Sync Folder”.';
+  await answer(copyQuestion, { button: 'Sync This Copy Instead' });
+  const moved = await testBook(app, movedBook);
+  await ready(moved);
+  const movedWindow = await windowId(moved);
+  const copyAsked = await waitForPrompt((prompt) => prompt.message === copyQuestion && prompt.window === movedWindow);
+  assert.match(copyAsked.detail, /^The original is at .*Sync Book\.imageflow and syncs on this Mac\./);
+  assert.deepEqual(copyAsked.buttons, ['Sync This Copy Instead', 'Make Separate Book', 'Don’t Sync']);
+  await statusIs(moved, 'in-sync');
+  assert.equal((await current(moved)).project.bookId, again, 'the copy continues as the same book');
+  await waitForPage(desktop, () => !document.querySelector('.sync-status'));
+  assert.equal((await readdir(join(otherFolder, 'books', again, 'snapshots'))).filter((name) => name.endsWith('.json')).length, 1, 'unchanged, nothing new was pushed');
+  console.log('The folder backend in Settings, Start Syncing, a duplicate and a New Book book that sync by themselves with originals after the commit, Download from the Start window (asked where; trusted, naming its sites once), reloads after sync and after a failed push, the five-tip chooser, a pulled template change in a trusted book, a changed backend, Delete from Sync with Sync Again, and a Finder copy that takes over syncing passed.');
 } catch (error) { console.error(stderr.join('\n')); throw error; }
 finally { await closeApp(app); await rm(work, { recursive: true, force: true }); }
