@@ -90,6 +90,29 @@ try {
   await window.getByRole('combobox', { name: 'Replace photo in Cover photo' }).waitFor();
   await window.frameLocator(coverReady + ' iframe[data-ready]').locator('[data-box="hero"] img').waitFor();
   assert.equal((await readProject()).cover.boxes.hero.photo, photo);
+  // A photo dragged from the sidebar onto a cover box goes into that box, as on the pages (F-048).
+  const hero = await window.frameLocator(coverReady + ' iframe[data-ready]').locator('[data-box="hero"]').boundingBox();
+  const dragOnCover = (type, id, x, y) => window.evaluate(({ type, id, x, y }) => {
+    const data = new DataTransfer();
+    data.setData('application/x-imageflow-photo', id);
+    return !document.querySelector('.cover-preview-sheet').dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: data }));
+  }, { type, id, x, y });
+  const dropOnCover = async (id, x, y) => { await dragOnCover('dragover', id, x, y); await dragOnCover('drop', id, x, y); };
+  const other = Object.keys(photos).find((id) => id !== photo);
+  const sheetBox = await window.locator('.cover-preview-sheet').boundingBox();
+  assert.equal(await dragOnCover('dragover', other, sheetBox.x + 1, sheetBox.y + 1), false, 'Outside a photo box a drop is not taken.');
+  assert.equal(await dragOnCover('dragover', other, hero.x + hero.width / 2, hero.y + hero.height / 2), true);
+  await window.locator('.cover-drop-target').waitFor();
+  await dragOnCover('drop', other, hero.x + hero.width / 2, hero.y + hero.height / 2);
+  await window.waitForFunction(() => !document.querySelector('.cover-drop-target'));
+  for (let wait = Date.now(); (await readProject()).cover.boxes.hero.photo !== other; await new Promise((resolve) => setTimeout(resolve, 100))) {
+    if (Date.now() - wait > 20000) throw new Error('The photo dropped on the cover was not placed.');
+  }
+  // Dropping the first photo back restores the cover for the steps below; drops wait while the book saves.
+  for (let wait = Date.now(); (await readProject()).cover.boxes.hero.photo !== photo; await new Promise((resolve) => setTimeout(resolve, 250))) {
+    if (Date.now() - wait > 20000) throw new Error('The second photo dropped on the cover was not placed.');
+    await dropOnCover(photo, hero.x + hero.width / 2, hero.y + hero.height / 2);
+  }
   await window.getByRole('button', { name: 'Guides', exact: true }).click();
   assert.equal(await window.locator('.cover-guides .gutter-guide').count(), 2);
 

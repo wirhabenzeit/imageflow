@@ -6,7 +6,7 @@ import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { PDFDocument } from 'pdf-lib';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, exportAction, menuAction, pickLayout, testBook } from './ui-actions.mjs';
+import { closeApp, exportAction, menuAction, pickLayout, popupAction, testBook } from './ui-actions.mjs';
 
 // ADR 0009 phases 3–5: page checks, selection, Inspector, layout changes, swap, Undo and export through the real app.
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -175,6 +175,12 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   let changed = (await readBook()).spreads[0];
   assert.deepEqual(changed.pages.left, beforeSwap.pages.right);
   assert.deepEqual(changed.pages.right, beforeSwap.pages.left);
+  await rerendered(() => menuAction(app, 'Undo Book Edit'));
+  assert.deepEqual((await readBook()).spreads[0], beforeSwap);
+  // The spread's context menu offers Swap Pages too (F-047).
+  await rerendered(() => popupAction(app, w, w.locator('button.spread-thumb[data-spread="' + beforeSwap.id + '"]'), 'Swap Pages', { button: 'right' }));
+  changed = (await readBook()).spreads[0];
+  assert.deepEqual(changed.pages.left, beforeSwap.pages.right);
   await rerendered(() => menuAction(app, 'Undo Book Edit'));
   assert.deepEqual((await readBook()).spreads[0], beforeSwap);
 

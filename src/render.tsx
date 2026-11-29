@@ -18,7 +18,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { editorURL } from './desktop';
 import { bookLayout } from './desktop';
-import type { BookGeometry, BookView, Issue, Rect, RenderStatus, TemplateInfo } from './desktop';
+import type { BookGeometry, BookView, CoverBoxRect, Issue, Rect, RenderStatus, TemplateInfo } from './desktop';
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
 import { coverLayoutsFor, resolveCover } from './cover';
@@ -421,7 +421,7 @@ function checkTextBlocks(sheet: HTMLElement, format: ResolvedFormat) {
   const markdown = (block: HTMLElement) => block.closest('[data-box-type="markdown"]');
   // Half a millimetre absorbs sub-pixel rounding when comparing glyph rectangles.
   const tolerance = 0.5 / mmPerPixel;
-  const overflows: { owner: ReturnType<typeof textOwner>; clipped: boolean; bottomMm: number; rightMm: number; clippedBy?: ReturnType<typeof textOwner> }[] = [];
+  const overflows: { block: HTMLElement; owner: ReturnType<typeof textOwner>; clipped: boolean; bottomMm: number; rightMm: number; clippedBy?: ReturnType<typeof textOwner> }[] = [];
   for (const [block, rects] of lines) {
     if (markdown(block) || !rects.length) continue;
     const style = getComputedStyle(block);
@@ -432,7 +432,7 @@ function checkTextBlocks(sheet: HTMLElement, format: ResolvedFormat) {
     const bottom = block.scrollHeight - block.clientHeight, right = block.scrollWidth - block.clientWidth;
     if (bottom >= threshold || right >= threshold) {
       const clipped = [style.overflowX, style.overflowY].some((value) => value !== 'visible');
-      overflows.push({ owner: textOwner(block), clipped, bottomMm: Math.max(0, bottom) * mmPerPixel, rightMm: Math.max(0, right) * mmPerPixel });
+      overflows.push({ block, owner: textOwner(block), clipped, bottomMm: Math.max(0, bottom) * mmPerPixel, rightMm: Math.max(0, right) * mmPerPixel });
       continue;
     }
     // A container further out can cut the text off even when the block itself fits its text.
@@ -447,9 +447,35 @@ function checkTextBlocks(sheet: HTMLElement, format: ResolvedFormat) {
       const cutBottom = clipY ? Math.max(0, text.bottom - (inner.top + ancestor.clientHeight), inner.top - text.top) : 0;
       const cutRight = clipX ? Math.max(0, text.right - (inner.left + ancestor.clientWidth), inner.left - text.left) : 0;
       if (cutBottom < threshold && cutRight < threshold) continue;
-      overflows.push({ owner: textOwner(block), clipped: true, bottomMm: cutBottom * mmPerPixel, rightMm: cutRight * mmPerPixel, clippedBy: textOwner(ancestor) });
+      overflows.push({ block, owner: textOwner(block), clipped: true, bottomMm: cutBottom * mmPerPixel, rightMm: cutRight * mmPerPixel, clippedBy: textOwner(ancestor) });
       break;
     }
+  }
+  // Text set in paragraphs inside a multi-column container, or inside a node marked with ctx.edit, can fit each
+  // paragraph and still overflow the container: extra columns run out sideways. Such a container holds no text of
+  // its own, so the loop above never measures it (F-055).
+  const containers = new Set<HTMLElement>();
+  const visited = new Set<HTMLElement>();
+  for (const block of lines.keys()) {
+    for (let ancestor = block.parentElement; ancestor && ancestor !== sheet && !visited.has(ancestor); ancestor = ancestor.parentElement) {
+      visited.add(ancestor);
+      if (lines.has(ancestor) || markdown(ancestor)) continue;
+      const style = getComputedStyle(ancestor);
+      // Boxes and elements carry data-edit for their own parameters; their artwork may place text outside on purpose.
+      const marked = ancestor.hasAttribute('data-edit') && declaredNode(ancestor) === undefined;
+      if (marked || style.columnCount !== 'auto' || style.columnWidth !== 'auto') containers.add(ancestor);
+    }
+  }
+  for (const container of containers) {
+    if (overflows.some(({ block }) => container.contains(block))) continue;
+    const style = getComputedStyle(container);
+    if (style.textOverflow === 'ellipsis') continue;
+    const fontSize = parseFloat(style.fontSize), lineHeight = parseFloat(style.lineHeight);
+    const threshold = Math.max(tolerance, 0.25 * (Number.isFinite(lineHeight) ? lineHeight : fontSize * 1.2));
+    const bottom = container.scrollHeight - container.clientHeight, right = container.scrollWidth - container.clientWidth;
+    if (bottom < threshold && right < threshold) continue;
+    const clipped = [style.overflowX, style.overflowY].some((value) => value !== 'visible');
+    overflows.push({ block: container, owner: textOwner(container), clipped, bottomMm: Math.max(0, bottom) * mmPerPixel, rightMm: Math.max(0, right) * mmPerPixel });
   }
   const overlaps: { owner: ReturnType<typeof textOwner>; other: ReturnType<typeof textOwner>; overlapMm: number }[] = [];
   const blocks = [...lines.keys()];
@@ -465,7 +491,7 @@ function checkTextBlocks(sheet: HTMLElement, format: ResolvedFormat) {
       if (overlap) overlaps.push({ owner: textOwner(a), other: textOwner(b), overlapMm: overlap * mmPerPixel });
     }
   }
-  return { overflows: overflows.slice(0, 5), overlaps: overlaps.slice(0, 5) };
+  return { overflows: overflows.slice(0, 5).map(({ block: _block, ...overflow }) => overflow), overlaps: overlaps.slice(0, 5) };
 }
 
 // True when nothing between the box and its sheet rotates, skews or mirrors it, so its on-screen rectangle is the
@@ -2050,6 +2076,7 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   const photoResolution = newResolution(geometry.output.resolution?.minimum);
   const files = (parameters: Parameters, values: Values) => fileErrors(book, parameters, values, 'Cover')
     .map((found) => ({ ...found, cover: true as const, where: 'Cover' }));
+  let coverBoxes: CoverBoxRect[] | undefined;
   if (layout && state) {
     errors.push(...files(layout.parameters, state.params));
     const boxes = new Map<string, HTMLElement>();
@@ -2086,7 +2113,8 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
     }
     for (const [id, declared] of Object.entries(layout.elements)) {
       errors.push(...files(declared.parameters, state.elements[id]?.params ?? {}).map((finding) => ({ ...finding, element: id })));
-    }
+    }    // Where each photo box is drawn, so the editor can take a photo dropped on it.
+    if (edit) coverBoxes = [...boxes].map(([id, node]) => ({ id, ...measuredBounds(node, sheet, { spreadWidth: geometry.sheet.width }) }));
   }
   // Wait for asynchronous artwork before printing or giving an agent a proof.
   if (!edit) {
@@ -2137,7 +2165,7 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   }
   if (artwork) coverArtworkPreview(root, sheet, cover, artwork, query);
   publish({ state: 'ready', template: info, pages: interiorPages, units: [], errors, warnings, flow: {}, anchors: [], cover, photoResolution,
-    ...(inspection ? { inspection } : {}) });
+    ...(inspection ? { inspection } : {}), ...(coverBoxes ? { coverBoxes } : {}) });
 }
 
 export async function startRender(root: HTMLElement) {

@@ -168,7 +168,10 @@ try {
   await ready();
 
   // File authoring adds an unused layout; the next tool sees it without a manual reload.
-  const authored=source.replace('// NEW_LAYOUT',`, chapter:{label:'Chapter opener',parameters:{heading:p.string({label:'Heading',default:'Chapter'})},render:ctx=><Spread><h1>{ctx.params.heading}</h1></Spread>}`);
+  const authored=source.replace('// NEW_LAYOUT',`, chapter:{label:'Chapter opener',parameters:{heading:p.string({label:'Heading',default:'Chapter'})},render:ctx=><Spread><h1>{ctx.params.heading}</h1></Spread>}
+ , columns:{label:'Two columns',parameters:{intro:p.string({label:'Intro',default:'',multiline:true})},render:ctx=><Spread><div className="intro" {...ctx.edit('intro')}
+ style={{position:'absolute',left:'10mm',top:'10mm',width:'60mm',height:'20mm',columnCount:2,columnGap:'4mm',fontSize:'9pt',lineHeight:1.2}}>
+ {ctx.params.intro.split('\\n\\n').map((text,i)=><p key={i} style={{margin:0}}>{text}</p>)}</div></Spread>}`);
   await writeFile(entry,authored);
   context=await good('get_authoring_context',{project});
   assert.ok(context.template.spreads.chapter);
@@ -201,6 +204,15 @@ try {
   const draftImage=draft.response.content.find(c=>c.type==='image');
   assert.equal((await sharp(Buffer.from(draftImage.data,'base64')).metadata()).width,300);
   assert.equal(await readFile(join(folder,'project.json'),'utf8'),before);
+  // Paragraphs in a two-column node marked with ctx.edit each fit their column, but too many run into a third column
+  // outside the node: that is reported as overflow naming the parameter, not only as text outside the safe area (F-055).
+  const columnsCheck=async(intro)=>(await good('check_book',{project,expectedRevision:revision,
+    draft:{operations:[{op:'insert_spread',definition:'columns',ref:'columns',after:'first',params:{intro}}]}})).diagnostics
+    .filter(d=>d.code==='text-overflows-box'||d.code==='text-clipped');
+  const paragraph='Words that fill a short paragraph of the introduction.';
+  const overflowing=await columnsCheck(Array(12).fill(paragraph).join('\n\n'));
+  assert.ok(overflowing.some(d=>d.code==='text-overflows-box' && JSON.stringify(d).includes('intro') && d.details.overflowRightMm>5),JSON.stringify(overflowing));
+  assert.deepEqual(await columnsCheck(paragraph+'\n\n'+paragraph),[],'Text that fits its columns is not reported.');
   const missingAlias=await call('check_book',{project,expectedRevision:revision,draft:{operations:[{op:'set_title',title:'Draft'}]},preview:{target:{spread:'$chapter'}}});
   assert.equal(missingAlias.data.error.code,'REFERENCE_NOT_FOUND');
   await ready();

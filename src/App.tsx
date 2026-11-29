@@ -1409,14 +1409,16 @@ export function App() {
     if (!selected || !api || !template) return;
     select(id, false, side);
     const at = spreads.indexOf(selected);
-    const state: BookMenuState = { ...menuState, editing: false, enabled: {
+    // A split sheet's two pages swap from here too, not only from the Book menu (F-047).
+    const swappable = canChangeBook && ids.length === 1 && hasFacingPages(template.format) && sequence?.spreads[at]?.span === 'spread' && canSwapPages(selected, template.spreads);
+    const state: BookMenuState = { ...menuState, editing: false, canSwapPages: swappable, selectionCount: ids.length, enabled: {
       'add-spread': canAdd, 'delete-spread': canChangeBook,
       'duplicate-spread': canChangeBook && !ids.some((id) => hasSingleEnds(template.format) && ['left', 'right'].includes(sequence?.spreads[spreads.findIndex((spread) => spread.id === id)]?.span ?? '')),
       'move-spread-up': canReorder && !!spreadSelectionOrder(spreads, ids, 'up', template), 'move-spread-down': canReorder && !!spreadSelectionOrder(spreads, ids, 'down', template),
     } };
     const choices = editorLayoutPreviews(template.spreads, selected, template.layoutFamilies ?? {}, template.format, { index: at, count: spreads.length }, side);
     const result = await api.showContextMenu(['add-spread', { command: 'duplicate-spread', label: ids.length > 1 ? 'Duplicate ' + ids.length + ' Spreads' : undefined }, 'move-spread-up', 'move-spread-down',
-      'move-spread-start', 'move-spread-end', ...(choices.length > 1 && ids.length === 1 ? [{ command: 'change-layout' as const, items: choices.map((value) => ({ command: 'change-layout' as const, value, label: template.spreads[value].label, checked: value === (selected.split ? selected.pages?.[side ?? 'left']?.definition : selected.definition) })) }] : []),
+      'move-spread-start', 'move-spread-end', ...(swappable ? ['swap-pages' as const] : []), ...(choices.length > 1 && ids.length === 1 ? [{ command: 'change-layout' as const, items: choices.map((value) => ({ command: 'change-layout' as const, value, label: template.spreads[value].label, checked: value === (selected.split ? selected.pages?.[side ?? 'left']?.definition : selected.definition) })) }] : []),
       { type: 'separator' }, ...(spreadIssues.has(id) ? [{ command: 'book-check' as const, label: 'Check This Spread' }] : []), { command: 'delete-spread', label: ids.length > 1 ? 'Delete ' + ids.length + ' Spreads' : undefined }], state);
     if (current.current?.id !== summary?.id) return;
     const command = result?.command;
@@ -1428,6 +1430,7 @@ export function App() {
     else if (command === 'move-spread-down') moveSelected(ids, 'down');
     else if (command === 'move-spread-start') moveSelected(ids, 'start');
     else if (command === 'move-spread-end') moveSelected(ids, 'end');
+    else if (command === 'swap-pages' && swappable) swapSelectedPages();
     else if (command === 'book-check') { setCheckScope(id); setCheckRequest((value) => value + 1); }
   }
   async function canvasMenu(event: Pick<React.MouseEvent, 'clientX' | 'clientY' | 'preventDefault'>) {
@@ -2626,7 +2629,16 @@ export function App() {
           </div>}
           {openingLong && <div className="preview-message" role="status">Opening book…</div>}
           {summary && coverActive && coverGeometry && <CoverCanvas project={summary.id} geometry={coverGeometry} definition={coverDefinition}
-            guides={showGuides} toggleGuides={() => setShowGuides(!showGuides)} openInspector={() => showPanelState('right')} onStatus={setCoverStatus} />}
+            guides={showGuides} toggleGuides={() => setShowGuides(!showGuides)} openInspector={() => showPanelState('right')} onStatus={setCoverStatus}
+            place={canChangeBook && canvasReady && coverDefinition ? (box, photo) => {
+              const label = coverDefinition.boxes[box]?.label ?? box, layout = coverState?.definition;
+              if (!summary.photoIndex[photo] || summary.project.cover?.boxes[box]?.photo === photo) return;
+              void edit(({ project }) => {
+                if (project.format !== summary.project.format || !project.cover || project.cover.definition !== layout) return false;
+                project.cover.boxes[box] = { ...boxBase(project.cover.boxes[box]), photo };
+              }, (summary.photoIndex[photo]?.title || photo) + ' placed in ' + label);
+              setFocusBox({ box, at: Date.now() });
+            } : undefined} />}
         </div>
         {/* The panels show from the start, before the book has loaded: what they hold fills in as it arrives. */}
         {!panels.bottomHidden ? <PanelDivider side="bottom" size={panels.bottom} maximum={bottomMaximum} resize={resizePanel} onResizing={setResizing} /> : <div />}

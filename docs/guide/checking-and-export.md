@@ -14,7 +14,7 @@ Review errors and warnings before ordering a printed book.
 
 ## Export PDF
 
-When the selected format offers an exterior cover, choose **Cover** in the toolbar and select a layout in the Inspector. Use **Guides** to see the trim, safe areas, and folds. An unfinished content page count shows a provisional sheet. The Cover preview tells you the page count it uses.
+When the selected format offers an exterior cover, choose **Cover** in the toolbar and select a layout in the Inspector. Use **Guides** to see the trim, safe areas, and folds. An unfinished content page count shows a provisional sheet. The Cover preview tells you the page count it uses. To place a cover photo, drag a photo from the strip onto its box in the preview, or choose one in the Inspector.
 
 Use **Export Cover PDF…** in Cover and **Export Content PDF…** in Content to save the two printer files. Cover export requires a supported interior page count and a selected cover layout.
 

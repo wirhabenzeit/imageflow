@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { DragEvent } from 'react';
 import { BookFrame } from './BookFrame';
 import { PhotoContent } from './BoxContent';
 import type { SourceUsage } from './editing';
 import { Fields } from './Fields';
 import { revealIn } from './reveal';
-import type { CoverLayoutInfo, ProjectSummary, Rect, RenderStatus } from './desktop';
+import type { CoverBoxRect, CoverLayoutInfo, ProjectSummary, Rect, RenderStatus } from './desktop';
+import { photoMime, photosMime } from './source-items';
 import type { CoverResolution, ResolvedCover } from './cover';
 import type { CoverState } from './project';
 
@@ -28,14 +30,23 @@ function CoverGuides({ geometry }: { geometry: ResolvedCover }) {
   </div>;
 }
 
-export function CoverCanvas({ project, geometry: cover, definition, guides, toggleGuides, openInspector, onStatus }: {
+/** The photo box under a point of the sheet, in mm from its top left; the last drawn wins, as on the page canvas. */
+export function coverBoxAt(boxes: readonly CoverBoxRect[], x: number, y: number) {
+  return boxes.findLast((box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height);
+}
+
+export function CoverCanvas({ project, geometry: cover, definition, guides, toggleGuides, openInspector, onStatus, place }: {
   project: string; geometry: ActiveCover; definition?: CoverLayoutInfo; guides: boolean;
   toggleGuides: () => void; openInspector: () => void; onStatus: (status: CoverStatus) => void;
+  /** Places a photo dragged from the sidebar in a cover box; absent while the book can't change. */
+  place?: (box: string, photo: string) => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const [result, setResult] = useState<CoverStatus>();
   const [displayed, setDisplayed] = useState<ActiveCover>();
   const [width, setWidth] = useState(0);
+  const [boxes, setBoxes] = useState<{ project: string; boxes: CoverBoxRect[] }>();
+  const [dropBox, setDropBox] = useState<string>();
   const visible = displayed ?? cover;
   const { sheet } = visible.geometry;
   useLayoutEffect(() => {
@@ -49,11 +60,21 @@ export function CoverCanvas({ project, geometry: cover, definition, guides, togg
   }, [sheet.width, sheet.height]);
   function receive(status: RenderStatus, project: string) {
     if (status.state === 'ready' && status.cover) setDisplayed(status.cover);
+    if (status.state === 'ready') setBoxes({ project, boxes: status.coverBoxes ?? [] });
     const next = { project, status };
     setResult(next);
     onStatus(next);
   }
   const status = result?.project === project ? result.status : undefined;
+  const drawn = boxes?.project === project && definition ? boxes.boxes.filter(({ id }) => Object.hasOwn(definition.boxes, id)) : [];
+  const photoDrag = (event: DragEvent) => event.dataTransfer.types.includes(photoMime) || event.dataTransfer.types.includes(photosMime);
+  const boxUnder = (event: DragEvent) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (!bounds.width) return;
+    const scale = sheet.width / bounds.width;
+    return coverBoxAt(drawn, (event.clientX - bounds.left) * scale, (event.clientY - bounds.top) * scale);
+  };
+  const highlighted = dropBox ? drawn.find(({ id }) => id === dropBox) : undefined;
   return <main className="cover-canvas" aria-label="Cover preview">
     <div className="cover-preview-bar">
       <span>{dimension(sheet.width)} × {dimension(sheet.height)} mm <span className="muted">· {visible.interiorPages} content pages</span></span>
@@ -64,9 +85,32 @@ export function CoverCanvas({ project, geometry: cover, definition, guides, togg
     </p>}
     <div ref={surface} className="cover-preview-surface">
       <div className="cover-preview-sheet" style={{ width, aspectRatio: sheet.width / sheet.height }}
-        data-width-mm={dimension(sheet.width)} data-height-mm={dimension(sheet.height)} data-ready={status?.state === 'ready' || undefined}>
+        data-width-mm={dimension(sheet.width)} data-height-mm={dimension(sheet.height)} data-ready={status?.state === 'ready' || undefined}
+        onDragOver={(event) => {
+          if (!place || !photoDrag(event)) return;
+          const box = boxUnder(event);
+          setDropBox(box?.id);
+          if (!box) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+        }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropBox(undefined); }}
+        onDrop={(event) => {
+          setDropBox(undefined);
+          const box = place && photoDrag(event) ? boxUnder(event) : undefined;
+          if (!box) return;
+          event.preventDefault();
+          let photo = event.dataTransfer.getData(photoMime);
+          if (!photo) {
+            // Several photos dragged at once: a box holds one, the first.
+            try { const ids: unknown = JSON.parse(event.dataTransfer.getData(photosMime)); if (Array.isArray(ids) && typeof ids[0] === 'string') photo = ids[0]; } catch { /* not a photo list */ }
+          }
+          if (photo) place!(box.id, photo);
+        }}>
         <BookFrame project={project} view="cover" title="Exterior cover artwork" onStatus={receive} />
         {guides && <CoverGuides geometry={visible.geometry} />}
+        {highlighted && <div className="box-highlight cover-drop-target" aria-hidden="true" style={{
+          left: highlighted.x / sheet.width * 100 + '%', top: highlighted.y / sheet.height * 100 + '%',
+          width: highlighted.width / sheet.width * 100 + '%', height: highlighted.height / sheet.height * 100 + '%' }} />}
         {status?.state === 'error'
           ? <p className="cover-preview-message" role="alert">{status.message}</p>
           : !definition ? <button type="button" className="cover-preview-message" onClick={openInspector}>Choose a cover layout</button> : null}
