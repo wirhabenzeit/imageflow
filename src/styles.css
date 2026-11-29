@@ -492,10 +492,10 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .studio .inline-editor-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; width: max-content; }
 .inline-editor-bar > :is(button, .inline-editor-title) { flex: none; }
 .inline-editor-title { padding: 0 4px; font-weight: 600; }
-.inline-text-recovery { position: absolute; bottom: calc(100% + 8px); left: 0; width: 420px; max-width: 80vw;
+.inline-text-recovery, .inline-text-note { position: absolute; bottom: calc(100% + 8px); left: 0; width: 420px; max-width: 80vw;
   padding: 12px; border: 1px solid var(--edge); background: var(--panel-surface); border-radius: 8px; }
 .inline-text-recovery textarea { width: 100%; height: 80px; }
-.inline-text-recovery p { margin: 0 0 8px; }
+.inline-text-recovery p, .inline-text-note p { margin: 0 0 8px; }
 .inline-text-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .inline-text-restore blockquote { margin: 0 0 10px; padding: 6px 8px; max-height: 96px; overflow: auto; white-space: pre-wrap;
   border-left: 2px solid var(--edge); color: var(--muted); font-size: 12px; }

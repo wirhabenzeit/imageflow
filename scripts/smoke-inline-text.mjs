@@ -100,7 +100,14 @@ try {
   assert.equal(await saved(), baseline);
   console.log('pending typing, occurrence and Escape passed');
 
-  // Typing closed without saving is backed up: opening the field again offers it back, and Dismiss forgets it.
+  // Typing closed without saving is backed up: opening the field again offers it back, also after an unrelated change and a
+  // reload (each gives the book a new revision id, which the backup must not be keyed by), and Dismiss forgets it.
+  {
+    const changed = JSON.parse(await readFile(projectFile, 'utf8'));
+    changed.spreads[0].params.subtitle = 'Unrelated change';
+    await writeFile(projectFile, JSON.stringify(changed, null, 2));
+    await artwork().getByText('Unrelated change').waitFor();
+  }
   await open(1);
   const offer = () => w.getByRole('status').filter({ hasText: 'Unsaved text from' });
   await offer().getByRole('button', { name: 'Restore', exact: true }).click();
@@ -109,7 +116,12 @@ try {
   assert.equal(await input().innerText(), 'Pending heading', 'the draft is restored into the field');
   assert.equal(await saved(), baseline, 'a restored draft stays pending until Done');
   await discardTyping();
+  await w.close();
+  w = await testBook(app, book, false);
+  w.setDefaultTimeout(20000);
+  await w.setViewportSize({ width: 1500, height: 1000 }).catch(() => {});
   await open(1);
+  assert.match(await offer().innerText(), /Pending heading/, 'the draft is offered after a reload');
   await offer().getByRole('button', { name: 'Dismiss', exact: true }).click();
   await offer().waitFor({ state: 'detached' });
   await frameKey('Escape');

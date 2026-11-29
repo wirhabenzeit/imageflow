@@ -15,9 +15,10 @@ import type { Project, SpreadState } from './project';
 
 // `caption` is what a photo's caption (a target with `caption`, from ctx.Caption) is read and saved with: the photos'
 // own entries, and where each is placed, for the hint that the caption changes there too (UI-019).
-export function InlineTextEditor({ projectId, project, spread, template, target, zoom, host, canvasReady, blocked,
+export function InlineTextEditor({ projectId, book, project, spread, template, target, zoom, host, canvasReady, blocked,
   edit, close, step, shown, notice, caption }: {
-  projectId: string; project: Project; spread: SpreadState; template: TemplateInfo; target: BookGeometry['targets'][number];
+  // `book` identifies the book across saves, reloads and launches (unlike `projectId`, a revision): drafts are backed up under it.
+  projectId: string; book: string; project: Project; spread: SpreadState; template: TemplateInfo; target: BookGeometry['targets'][number];
   zoom: number; host: HTMLElement | null; canvasReady: boolean; blocked?: string;
   edit: (change: Edit, notice?: string) => Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
   shown: (showing: boolean) => void;
@@ -34,12 +35,14 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
       const at: CaptionPlace = { spread: spread.id, ...(target.page ? { page: target.page } : {}), box: target.caption, layout };
       const photo = captionPhoto(project, at);
       return { key: captionKey, param: captionParameter, layout, caption: { at, photo }, before: photo && caption ? printedCaption(caption.summary, photo) : '',
-        backup: inlineDraftField(projectId, spread.id, target.page, captionKey, target.caption), source: frameSource('&caption=' + encodeURIComponent(target.caption)) };
+        backup: inlineDraftField(book, spread.id, target.page, captionKey, target.caption), source: frameSource('&caption=' + encodeURIComponent(target.caption)) };
     }
     const field = resolveEditPath(template, layout, target.edits[0], target.page)!;
     return { key: field.path, param: field.param, layout, field, before: String(readEdit(project, spread, field)),
-      backup: inlineDraftField(projectId, spread.id, target.page, field.path), source: frameSource('&parameter=' + encodeURIComponent(field.path)) };
+      backup: inlineDraftField(book, spread.id, target.page, field.path), source: frameSource('&parameter=' + encodeURIComponent(field.path)) };
   });
+  // Return adds a line in multi-line text, so saving from the keyboard takes ⌘Return there.
+  const saveKey = opened.param.type === 'string' && opened.param.multiline ? '⌘↩' : '↩';
   const frame = useRef<HTMLIFrameElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const inlineBox = useRef<HTMLDivElement>(null);
@@ -200,8 +203,6 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
   // but it is this editor's save, not a change to warn about, so no recovery message shows meanwhile.
   const message = problem || (stale ? (opened.caption ? 'This caption' : 'This field') + ' changed while you were typing. Copy your text below, then choose Discard to continue.'
     : blocked && !finishing ? blocked + ' Your typing is kept. Wait, or copy it below and choose Discard to continue.' : '') || error;
-  // Return adds a line in multi-line text, so saving from the keyboard takes ⌘Return there.
-  const saveKey = opened.param.type === 'string' && opened.param.multiline ? '⌘↩' : '↩';
   const toolbar = host && createPortal(<div className="item-controls crop-toolbar inline-editor-bar inline-text-bar" ref={panel} role="toolbar"
     aria-label={'Edit ' + opened.param.label} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
@@ -219,7 +220,7 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
           onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
           onClick={() => frame.current?.contentWindow?.postMessage({ type: 'text-format', mark }, renderOrigin)}>{letter}</button>)}
     </span>}
-    {confirming ? <div className="inline-text-recovery inline-text-confirm" role="alertdialog" aria-label="Discard changes">
+    {confirming && !finishing ? <div className="inline-text-note inline-text-confirm" role="alertdialog" aria-label="Discard changes">
       <p>Discard your changes to {opened.param.label}?</p>
       <div className="inline-text-actions">
         <button type="button" autoFocus onClick={keepEditing}>Keep Editing</button>
@@ -227,7 +228,7 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
       </div></div>
     : message ? <div className="inline-text-recovery" role="alert"><p>{message}</p>
       <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>
-    : recovered && <div className="inline-text-recovery inline-text-restore" role="status">
+    : recovered && !finishing && <div className="inline-text-note inline-text-restore" role="status">
       <p>Unsaved text from {draftTime(recovered.at)}{recovered.before !== opened.before ? ', typed before this field last changed' : ''}:</p>
       <blockquote>{recovered.text.length > 160 ? recovered.text.slice(0, 160) + '…' : recovered.text || '(empty)'}</blockquote>
       <div className="inline-text-actions">
