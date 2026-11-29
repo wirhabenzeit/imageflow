@@ -2101,6 +2101,9 @@ export function App() {
   const issue = previewError || error;
   // Agent activity shows in the status bar, not over the page (F-042).
   const previewNotice = previewError ? (geometry ? 'Showing the last successful preview' : 'Book preview unavailable') : '';
+  // A book that takes long to show says so: one message in one place from the window opening until its first pages
+  // show, whether the book is still loading or already rendering, and none at all for a book that opens quickly.
+  const openingLong = useDelayed(!geometry && !coverActive && !previewNotice && !(!summary && error), 2000);
   const blockedInline = editing?.held && !resumeInline && !keepInline && (canvasReady
     ? 'This field changed while you were editing. Close it and open the field again to continue.'
     : 'Editing is paused while the preview is out of date.');
@@ -2585,12 +2588,13 @@ export function App() {
                   importText={() => importFiles({ kind: 'markdown', target: { spread: editing.spread, box: editing.owner!.id, page: inline.target.page } })} />}
               </EditPopover>}
             </div>}
-            {/* The book appears when it has rendered, without a message meanwhile; one that cannot open says why. */}
+            {/* A book that cannot open says why; one that takes long says so below (openingLong). */}
             {!summary && error && <p className="book-loading" role="alert">{error}</p>}
           </main>
           {summary && !coverActive && previewNotice && <div className={geometry ? 'preview-state' : 'preview-message'} role="status">
             {previewNotice}
           </div>}
+          {openingLong && <div className="preview-message" role="status">Opening book…</div>}
           {summary && coverActive && coverGeometry && <CoverCanvas project={summary.id} geometry={coverGeometry} definition={coverDefinition}
             guides={showGuides} toggleGuides={() => setShowGuides(!showGuides)} openInspector={() => showPanelState('right')} onStatus={setCoverStatus} />}
         </div>
