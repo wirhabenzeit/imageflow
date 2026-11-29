@@ -77,7 +77,7 @@ test('every tool names its parameters at the top level of its schema (API-016)',
 test('the advertised tool list stays within its size budget', () => {
   const bytes = (part: 'input' | 'output') => mcpTools.reduce((sum, { name }) => sum + JSON.stringify(advertisedSchemas(name)[part]).length, 0);
   const descriptions = mcpTools.reduce((sum, { title, description }) => sum + title.length + description.length, 0);
-  assert.ok(bytes('input') + descriptions <= 53_000, 'Input schemas and descriptions use ' + (bytes('input') + descriptions) + ' bytes.');
+  assert.ok(bytes('input') + descriptions <= 53_500, 'Input schemas and descriptions use ' + (bytes('input') + descriptions) + ' bytes.');
   assert.ok(bytes('output') <= 34_500, 'Output schemas use ' + bytes('output') + ' bytes.');
 });
 

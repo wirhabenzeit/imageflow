@@ -53,7 +53,7 @@ import { printProblem } from '../src/source-locations';
 import { copySample } from '../desktop/sample-book.mjs';
 import { canonicalJson } from '../src/canonical-json';
 import { computeBookStateRevision } from '../src/book-revision';
-import { photoIndexSchema, projectSchema } from '../src/project';
+import { bookFormatVersion, photoIndexSchema, projectSchema } from '../src/project';
 import { persistenceRoot } from './persistence-root';
 import { importProvidedPhotos } from '../desktop/project';
 import { LightroomBridge } from '../desktop/lightroom/bridge';
@@ -833,6 +833,30 @@ each('commits and snapshots from a newer version stop sync with a request to upd
   await remove(remote, headerKey(id, 'extra'));
   await forge(remote, tip, (state) => { state.future = true; });
   await assert.rejects(sync(a, remote), NewerSyncFormatError);
+});
+
+core('a book in a newer book format on the remote asks for an update and is left as it is (#361)', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await copyBook(a, b);
+  await sync(b, remote);
+  const [tip] = await tips(remote, a);
+  // What a newer build pushes: the same book in a format this build does not read, such as one with a turned photo
+  // for a build before format 5.
+  const state = JSON.parse(Buffer.from(await stored(remote, contentBlobKey(tip.bookId, tip.stateDigest))).toString('utf8'));
+  state.project.schemaVersion = bookFormatVersion + 1;
+  const bytes = new TextEncoder().encode(canonicalJson(state));
+  await replace(remote, contentBlobKey(tip.bookId, sha(bytes)), bytes);
+  await remote.putCommit({ ...tip, commitId: crypto.randomUUID(), parents: [tip.commitId], stateDigest: sha(bytes), bookStateRevision: 'f'.repeat(64), createdAt: new Date().toISOString() });
+  const before = await manifests(b);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(sync(b, remote), (error: Error) => error instanceof NewerSyncFormatError && /Update ImageFlow/.test(error.message));
+  }
+  assert.deepEqual(await manifests(b), before);
+  // An edit made here is not pushed over the newer book either.
+  await edit(b, caption('shore', 'Edited on the older build'));
+  await assert.rejects(sync(b, remote), NewerSyncFormatError);
+  assert.equal((await tips(remote, a)).length, 1, 'no fork was pushed');
 });
 
 each('a pull refuses template folders a book never carries', async (t) => {
