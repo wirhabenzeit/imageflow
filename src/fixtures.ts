@@ -334,9 +334,10 @@ export const fixtureMarkdown = {
 const longLine = 'An unusually long title that keeps going so the layout has to wrap, shrink or clip it somewhere';
 function longString(maxLength: number | undefined, multiline: boolean | undefined) {
   const target = Math.min(maxLength ?? 240, 400);
+  const separator = multiline ? '\n\n' : ' ';
   const lines = multiline ? [longLine, 'A second line that is also fairly long', 'And a third line'] : [longLine];
-  let text = lines.join(multiline ? '\n' : ' ');
-  while (text.length < target) text += (multiline ? '\n' : ' ') + longLine;
+  let text = lines.join(separator);
+  while (text.length < target) text += separator + longLine;
   return text.slice(0, target).trimEnd();
 }
 

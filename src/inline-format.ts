@@ -1,5 +1,6 @@
 import { charsToSegments, convertClosing, marksOf, noMarks, segmentsToChars, serializeFormatted, toggleMark, wordAt, parseFormatted } from './formatted-text';
 import type { Mark, Marks, RichChar } from './formatted-text';
+import { splitParagraphs } from './inline-text';
 
 // Formatting in the inline text editor, for string parameters declared with `markdown: 'inline'`. The editable node
 // shows <strong>, <em> and <s> in the template's own type; the saved value is the Markdown subset of formatted-text.ts.
@@ -7,6 +8,8 @@ import type { Mark, Marks, RichChar } from './formatted-text';
 
 const markTags: Record<string, Mark> = { STRONG: 'bold', B: 'bold', EM: 'italic', I: 'italic', S: 'strike', STRIKE: 'strike', DEL: 'strike' };
 const blockTags = new Set(['DIV', 'P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE']);
+// Internal separator between `<p>` blocks in `paragraphs` mode; serialized back as `\n\n`.
+const PARA = '\u2029';
 
 function elementMarks(element: HTMLElement, marks: Marks): Marks {
   const next = { ...marks };
@@ -21,33 +24,73 @@ function elementMarks(element: HTMLElement, marks: Marks): Marks {
   return next;
 }
 
+export function parseRichValue(value: string, paragraphs = false): RichChar[] {
+  if (!paragraphs) return segmentsToChars(parseFormatted(value));
+  const parts = splitParagraphs(value);
+  const chars: RichChar[] = [];
+  parts.forEach((part, index) => {
+    if (index > 0) chars.push({ ch: PARA, ...noMarks });
+    chars.push(...segmentsToChars(parseFormatted(part)));
+  });
+  return chars;
+}
+
+export function serializeRichValue(chars: RichChar[], multiline: boolean, paragraphs = false): string {
+  if (!paragraphs) return serializeFormatted(chars.map((char) => multiline || char.ch !== '\n' ? char : { ...char, ch: ' ' }));
+  const groups: RichChar[][] = [[]];
+  for (const char of chars) {
+    if (char.ch === PARA) groups.push([]);
+    else groups[groups.length - 1].push(char);
+  }
+  return groups.filter((group) => group.length > 0).map((group) => serializeFormatted(group)).join('\n\n');
+}
+
 /** The node's characters with their marks, and the character index of each requested DOM point. */
-export function readRich(node: HTMLElement, points: readonly (readonly [Node | null, number])[] = []) {
+export function readRich(node: HTMLElement, points: readonly (readonly [Node | null, number])[] = [], paragraphs = false) {
   const chars: RichChar[] = [];
   const offsets = points.map(() => -1);
   const at = (container: Node, offset: number) => points.forEach(([c, o], i) => { if (c === container && o === offset && offsets[i] < 0) offsets[i] = chars.length; });
+  const walkChild = (child: ChildNode, marks: Marks) => {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const text = (child as Text).data;
+      points.forEach(([c, o], i) => { if (c === child && offsets[i] < 0) offsets[i] = chars.length + Math.min(o, text.length); });
+      for (const ch of text) chars.push({ ch, ...marks });
+    } else if (child instanceof HTMLElement) {
+      // A <br> at the end of a line container is the browser's caret placeholder, not a saved newline.
+      if (child.tagName === 'BR') { if (child.nextSibling) chars.push({ ch: '\n', ...noMarks }); return; }
+      if (blockTags.has(child.tagName) && chars.length && chars[chars.length - 1].ch !== '\n' && chars[chars.length - 1].ch !== PARA) chars.push({ ch: '\n', ...noMarks });
+      walk(child, elementMarks(child, marks));
+    }
+  };
   const walk = (parent: Node, marks: Marks) => {
     parent.childNodes.forEach((child, index) => {
       at(parent, index);
-      if (child.nodeType === Node.TEXT_NODE) {
-        const text = (child as Text).data;
-        points.forEach(([c, o], i) => { if (c === child && offsets[i] < 0) offsets[i] = chars.length + Math.min(o, text.length); });
-        for (const ch of text) chars.push({ ch, ...marks });
-      } else if (child instanceof HTMLElement) {
-        // A <br> at the end of a line container is the browser's caret placeholder, not a saved newline.
-        if (child.tagName === 'BR') { if (child.nextSibling) chars.push({ ch: '\n', ...noMarks }); return; }
-        if (blockTags.has(child.tagName) && chars.length && chars[chars.length - 1].ch !== '\n') chars.push({ ch: '\n', ...noMarks });
-        walk(child, elementMarks(child, marks));
-      }
+      walkChild(child, marks);
     });
     at(parent, parent.childNodes.length);
   };
-  walk(node, noMarks);
+  if (paragraphs) {
+    let started = false;
+    node.childNodes.forEach((child, index) => {
+      if (child instanceof HTMLElement && blockTags.has(child.tagName)) {
+        if (started) chars.push({ ch: PARA, ...noMarks });
+        started = true;
+        at(node, index);
+        walk(child, elementMarks(child, noMarks));
+      } else {
+        at(node, index);
+        walkChild(child, noMarks);
+      }
+    });
+    at(node, node.childNodes.length);
+  } else {
+    walk(node, noMarks);
+  }
   return { chars, offsets: offsets.map((offset) => offset < 0 ? chars.length : offset) };
 }
 
-export function renderRich(node: HTMLElement, chars: RichChar[]) {
-  node.replaceChildren(...charsToSegments(chars).map((segment) => {
+function segmentNodes(chars: RichChar[]) {
+  return charsToSegments(chars).map((segment) => {
     let content: Node = document.createTextNode(segment.text);
     for (const [mark, tag] of [['strike', 's'], ['italic', 'em'], ['bold', 'strong']] as const) {
       if (!segment[mark]) continue;
@@ -56,11 +99,51 @@ export function renderRich(node: HTMLElement, chars: RichChar[]) {
       content = wrapper;
     }
     return content;
+  });
+}
+
+export function renderRich(node: HTMLElement, chars: RichChar[], paragraphs = false) {
+  if (!paragraphs) { node.replaceChildren(...segmentNodes(chars)); return; }
+  const groups: RichChar[][] = [[]];
+  for (const char of chars) {
+    if (char.ch === PARA) groups.push([]);
+    else groups[groups.length - 1].push(char);
+  }
+  node.replaceChildren(...groups.map((group) => {
+    const p = document.createElement('p');
+    if (group.length) {
+      p.append(...segmentNodes(group));
+      if (group[group.length - 1].ch === '\n') p.append(document.createElement('br'));
+    } else p.append(document.createElement('br'));
+    return p;
   }));
 }
 
 // The DOM point of a character index: the end of the text before it, so typing continues that text's style.
-function pointAt(node: HTMLElement, index: number): [Node, number] {
+function pointAt(node: HTMLElement, index: number, paragraphs = false): [Node, number] {
+  if (paragraphs) {
+    let seen = 0;
+    for (let i = 0; i < node.children.length; i++) {
+      if (i > 0) seen += 1;
+      const block = node.children[i] as HTMLElement;
+      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      let hasText = false;
+      for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+        hasText = true;
+        if (index <= seen + text.data.length) return [text, Math.max(0, index - seen)];
+        seen += text.data.length;
+      }
+      if (!hasText && index <= seen) return [block, 0];
+    }
+    const last = node.lastElementChild;
+    if (last) {
+      const walker = document.createTreeWalker(last, NodeFilter.SHOW_TEXT);
+      let tail: Text | null = null;
+      for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) tail = text;
+      return tail ? [tail, tail.data.length] : [last, 0];
+    }
+    return [node, node.childNodes.length];
+  }
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
   let seen = 0;
   for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
@@ -72,7 +155,7 @@ function pointAt(node: HTMLElement, index: number): [Node, number] {
 
 type State = { chars: RichChar[]; start: number; end: number };
 
-export function formattedEditing(node: HTMLElement, value: string, changed: () => void) {
+export function formattedEditing(node: HTMLElement, value: string, changed: () => void, paragraphs = false) {
   const undo: State[] = [];
   const redo: State[] = [];
   let lastEdit = 0;
@@ -82,7 +165,7 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
 
   const selection = () => {
     const current = getSelection();
-    const { chars, offsets } = readRich(node, [[current?.anchorNode ?? null, current?.anchorOffset ?? 0], [current?.focusNode ?? null, current?.focusOffset ?? 0]]);
+    const { chars, offsets } = readRich(node, [[current?.anchorNode ?? null, current?.anchorOffset ?? 0], [current?.focusNode ?? null, current?.focusOffset ?? 0]], paragraphs);
     const inside = !!current?.anchorNode && node.contains(current.anchorNode);
     let [a, b] = inside ? offsets : [chars.length, chars.length];
     // Where the page collapses spaces (pre-line headings), the browser reports a caret after trailing spaces as
@@ -90,22 +173,22 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
     if (a === b && /^(normal|nowrap|pre-line)$/.test(getComputedStyle(node).whiteSpace)) {
       // At the end of the text that includes trailing line breaks: typing after Enter lands on the new last line.
       let end = a;
-      while (end < chars.length && /\s/.test(chars[end].ch)) end++;
-      if (end !== chars.length) for (end = a; end < chars.length && chars[end].ch !== '\n' && /\s/.test(chars[end].ch);) end++;
-      if (end > a && (end === chars.length || chars[end].ch === '\n')) a = b = end;
+      while (end < chars.length && /\s/.test(chars[end].ch) && chars[end].ch !== PARA) end++;
+      if (end !== chars.length) for (end = a; end < chars.length && chars[end].ch !== '\n' && chars[end].ch !== PARA && /\s/.test(chars[end].ch);) end++;
+      if (end > a && (end === chars.length || chars[end].ch === '\n' || chars[end].ch === PARA)) a = b = end;
     }
     return { chars, start: Math.min(a, b), end: Math.max(a, b) };
   };
   const select = (start: number, end = start) => {
     const range = document.createRange();
-    range.setStart(...pointAt(node, start));
-    range.setEnd(...pointAt(node, end));
+    range.setStart(...pointAt(node, start, paragraphs));
+    range.setEnd(...pointAt(node, end, paragraphs));
     const current = getSelection();
     current?.removeAllRanges();
     current?.addRange(range);
   };
   const show = (state: State) => {
-    renderRich(node, state.chars);
+    renderRich(node, state.chars, paragraphs);
     select(state.start, state.end);
     changed();
   };
@@ -134,21 +217,21 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
     for (let at = getSelection()?.anchorNode ?? null; at && at !== node; at = at.parentNode) if (at instanceof HTMLElement) chain.unshift(at);
     return chain.reduce((marks, element) => elementMarks(element, marks), { ...noMarks });
   };
-  const marksBefore = (chars: RichChar[], index: number): Marks => pending?.at === index ? pending.marks : index > 0 ? marksOf(chars[index - 1]) : { ...noMarks };
+  const marksBefore = (chars: RichChar[], index: number): Marks => pending?.at === index ? pending.marks : index > 0 && chars[index - 1].ch !== PARA ? marksOf(chars[index - 1]) : { ...noMarks };
 
-  renderRich(node, segmentsToChars(parseFormatted(value)));
+  renderRich(node, parseRichValue(value, paragraphs), paragraphs);
   document.addEventListener('selectionchange', () => {
     if (pending && selection().start !== pending.at) pending = undefined;
   });
 
   return {
-    read: (multiline: boolean) => serializeFormatted(readRich(node).chars.map((char) => multiline || char.ch !== '\n' ? char : { ...char, ch: ' ' })),
+    read: (multiline: boolean) => serializeRichValue(readRich(node, [], paragraphs).chars, multiline, paragraphs),
     checkpoint,
     /** Replaces all text with a formatted value (a restored draft), as one Undo step. */
     replace(value: string) {
       checkpoint('replace', true);
       pending = undefined;
-      const chars = segmentsToChars(parseFormatted(value));
+      const chars = parseRichValue(value, paragraphs);
       show({ chars, start: chars.length, end: chars.length });
     },
     undo: () => step(undo, redo),
@@ -183,11 +266,38 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
     /** A typed line break. The browser inserts it, which keeps a caret on a new last line; the next text keeps the
      * style of the text before it, or the style chosen for it. */
     newline(insert: () => void) {
-      const { chars, start } = selection();
+      const { chars, start, end } = selection();
       const marks = marksBefore(chars, start);
       checkpoint('insert');
+      if (paragraphs) {
+        show({ chars: [...chars.slice(0, start), { ch: '\n', ...noMarks }, ...chars.slice(end)], start: start + 1, end: start + 1 });
+        pending = { marks, at: start + 1 };
+        return;
+      }
       insert();
       pending = { marks, at: selection().start };
+    },
+    /** Splits into a new `<p>` paragraph (`Enter` in `paragraphs` mode). */
+    paragraph() {
+      const { chars, start, end } = selection();
+      checkpoint('insert', true);
+      pending = undefined;
+      show({ chars: [...chars.slice(0, start), { ch: PARA, ...noMarks }, ...chars.slice(end)], start: start + 1, end: start + 1 });
+    },
+    /** Pastes plain text in `paragraphs` mode, splitting blank lines into `<p>` blocks while keeping markers literal. */
+    paste(text: string) {
+      const { chars, start, end } = selection();
+      const marks = marksBefore(chars, start);
+      checkpoint('paste', true);
+      pending = undefined;
+      const parts = text.split(/\n(?:[ \t]*\n)+/);
+      const inserted: RichChar[] = [];
+      parts.forEach((part, index) => {
+        if (index > 0) inserted.push({ ch: PARA, ...noMarks });
+        for (const ch of part) inserted.push({ ch, ...marks });
+      });
+      const caret = start + inserted.length;
+      show({ chars: [...chars.slice(0, start), ...inserted, ...chars.slice(end)], start: caret, end: caret });
     },
     /** After typing a marker character: converts `**text**`, `*text*` and `~~text~~` once the closing marker matches. */
     convert(event: InputEvent) {
@@ -197,7 +307,7 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
       if (!converted) return;
       // The typed markers are their own Undo step: Undo right after a conversion brings them back, as typed.
       checkpoint('format', true);
-      renderRich(node, converted.chars);
+      renderRich(node, converted.chars, paragraphs);
       select(converted.caret);
       pending = { marks: converted.outside, at: converted.caret };
     },

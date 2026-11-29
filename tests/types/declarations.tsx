@@ -379,6 +379,10 @@ defineTemplate({ id: 'inline-text', version: '1', contract: 1, format,
       {/* @ts-expect-error string parameters only */}
       <ctx.Text parameter="count" presentation="inline" />
       <ctx.Text parameter="heading" presentation="dialog" />
+      <ctx.Text parameter="heading" presentation="inline" paragraphs />
+      <ctx.Text parameter="heading" presentation="inline" paragraphs as="blockquote" />
+      {/* @ts-expect-error paragraphs renders <p> children, so only container tags are accepted */}
+      <ctx.Text parameter="heading" presentation="inline" paragraphs as="p" />
       {/* @ts-expect-error 'inline' or 'dialog', as for editors */}
       <ctx.Text parameter="heading" presentation="popover" />
     </Spread> }) }) });

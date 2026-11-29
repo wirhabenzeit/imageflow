@@ -209,6 +209,36 @@ test('inline Text validates its opt-in and string binding and renders pure multi
   assert.doesNotMatch(render({ value: '', mode: 'export' }), /if-text-placeholder/);
 });
 
+test('Text with paragraphs renders one <p> per paragraph and validates multiline and container tag', () => {
+  const render = ({ multiline = true, markdown = false, as, mode = 'edit', value = 'First\n\nSecond', fallback }:
+    { multiline?: boolean; markdown?: boolean; as?: 'div' | 'blockquote' | 'figcaption' | 'p' | 'h1'; mode?: 'edit' | 'export'; value?: string; fallback?: string } = {}) => {
+    const template = chooseFormat(templateSchema.parse({ id: 'text', version: '1', contract: 1,
+      format: { label: 'F', trim: { width: mm(100), height: mm(100) },
+        bleed: { top: mm(0), bottom: mm(0), outside: mm(0), binding: mm(0) }, safe: { top: mm(5), bottom: mm(5), outside: mm(5), binding: mm(5) },
+        structure: { delivery: 'pages', ends: 'inside-covers', pageCount: { min: 2, max: 20, step: 2 } },
+        output: { container: 'pdf', colorSpace: 'sRGB', transparency: 'allow' } },
+      spreads: { main: { label: 'Main', parameters: { intro: { type: 'string', label: 'Intro', default: '', multiline, ...(markdown ? { markdown: 'inline' } : {}) } },
+        render: (ctx: RenderContext) => createElement(runtime.Spread, {},
+          createElement(ctx.Text, { parameter: 'intro', presentation: 'inline', paragraphs: true, ...(as ? { as } : {}), fallback })) } } }));
+    const project = projectSchema.parse({ schemaVersion: 1, title: 'Text', template: { id: 'text', version: '1' },
+      spreads: [{ id: 'one', definition: 'main', params: { intro: value } }] });
+    const book = { project, photos: {}, texts: {}, files: {}, mode, template: { script: '', assets: {} } } as RenderProject;
+    return renderToStaticMarkup(createElement(SpreadView, { book, template, format: resolveFormat(template.format), spread: project.spreads[0],
+      page: { left: 1, right: 2 }, index: { pages: 2, anchors: [] }, positions: {}, renderPhotos: false }));
+  };
+  const html = render({ mode: 'export', value: 'First line\ncontinued\n\nSecond paragraph' });
+  assert.match(html, /<div[^>]*data-edit="intro"[^>]*data-inline-text=""[^>]*data-multiline=""[^>]*data-paragraphs=""[^>]*><p>First line\ncontinued<\/p><p>Second paragraph<\/p><\/div>/);
+  assert.match(render({ as: 'blockquote', mode: 'export' }), /<blockquote[^>]*data-paragraphs=""[^>]*><p>First<\/p><p>Second<\/p><\/blockquote>/);
+  assert.match(render({ markdown: true, mode: 'export', value: '**Bold** one\n\n*Italic* two' }),
+    /<p><strong>Bold<\/strong> one<\/p><p><em>Italic<\/em> two<\/p>/);
+  assert.match(render({ value: '', mode: 'edit' }), /<div[^>]*data-empty=""[^>]*><p><span class="if-text-placeholder">Intro<\/span><\/p><\/div>/);
+  assert.match(render({ value: '', mode: 'export' }), /<div[^>]*data-paragraphs=""><\/div>/);
+  assert.match(render({ value: '', fallback: 'One\n\nTwo', mode: 'export' }), /<p>One<\/p><p>Two<\/p>/);
+  assert.throws(() => render({ multiline: false }), /multiline string parameter/);
+  assert.throws(() => render({ as: 'p' }), /cannot render as p/);
+  assert.throws(() => render({ as: 'h1' }), /cannot render as h1/);
+});
+
 test('only the book frame is the canvas; other and unknown frames are previews, and export is always export', () => {
   assert.equal(frameView('book'), 'canvas');
   assert.equal(frameView('thumbs'), 'thumbnail');
