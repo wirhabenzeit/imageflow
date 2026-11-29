@@ -12,7 +12,7 @@ import { layoutPreviewKey } from './layout-preview';
 import { BookFrame } from './BookFrame';
 import { revealIn } from './reveal';
 import type { PageSide, ProjectFiles, SpreadState } from './project';
-import { scopeSpread } from './project';
+import { coverInstance, scopeSpread, sheetIn } from './project';
 import { hasFacingPages, spanRequiredAt } from './format';
 import { discardKeptContent, keptItems, layoutMime, locationLabel, shownContentTargets } from './page-editor';
 import type { ContentTarget, KeptItem } from './page-editor';
@@ -34,6 +34,11 @@ function LayoutPicker({ summary, spread, template, page, choose, hold }: {
   // The choices, and what each would change, depend only on the sheet, its page and position: the Inspector
   // re-renders far more often (hover, focus, usage), and each description plans a whole layout change.
   const { choices, allowed, consequence } = useMemo(() => {
+    // The cover has no place among the pages: each of its layouts fits, and switching keeps its content by ID.
+    if (spread.id === coverInstance) {
+      const all = Object.keys(template.spreads);
+      return { choices: all, allowed: new Set(all), consequence: () => '' };
+    }
     const position = { index, count };
     const previews = editorLayoutPreviews(template.spreads, spread, template.layoutFamilies ?? {}, template.format, position, page, true);
     const blank = hasFacingPages(template.format) && spanRequiredAt(index, count, template.format) === 'spread';
@@ -205,6 +210,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   const [keptOpen, setKeptOpen] = useState(false);
   const [replacedOpen, setReplacedOpen] = useState(false);
   const sheet = spread;
+  const cover = sheet.id === coverInstance;
   const selectedPage = sheet.split ? page ?? 'left' : undefined;
   spread = scopeSpread(sheet, selectedPage) ?? { id: sheet.id, definition: '', params: {}, boxes: {}, elements: {} };
   // A click on a box in the book points out its entry here.
@@ -221,7 +227,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   const definition = template?.spreads[spread.definition];
   function changeSpread(update: (spread: SpreadState) => void, notice?: string | (() => string), allowPages = false) {
     edit(({ project }) => {
-      const current = project.spreads.find(({ id }) => id === spread.id);
+      const current = sheetIn(project, spread.id);
       if (!current) return;
       if (!allowPages && (!!current.split !== !!sheet.split || (scopeSpread(current, selectedPage)?.definition ?? '') !== spread.definition)) return;
       const selected = allowPages ? current : current.split ? scopeSpread(current, selectedPage) : current;
@@ -296,7 +302,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
     {header}
     <fieldset disabled={!writable}>
       {template && <PanelSection id="inspector.layout" title="Layout">
-        {!definition && spread.definition && <p className="error-text">This spread uses a layout the template no longer has: {spread.definition}.</p>}
+        {!definition && spread.definition && <p className="error-text">{cover ? 'The cover' : 'This spread'} uses a layout the template no longer has: {spread.definition}.</p>}
         <LayoutPicker summary={summary} spread={sheet} template={template} page={page} hold={holdPreviews} choose={chooseLayout ?? ((next) => {
           let consequence = '';
           changeSpread((item) => { consequence = describeLayoutChange(switchLayout(item,
@@ -306,18 +312,18 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       </PanelSection>}
       {/* The selection's own settings, the layout's variant first: a sibling of Layout, so collapsing the layout
           choice leaves them in reach. */}
-      {template && definition && (familyPicker || settingsFields) && <PanelSection id="inspector.settings" title={selectedPage ? 'Page settings' : 'Spread settings'}
+      {template && definition && (familyPicker || settingsFields) && <PanelSection id="inspector.settings" title={cover ? 'Cover settings' : selectedPage ? 'Page settings' : 'Spread settings'}
         summaryProps={Object.keys(definition.parameters).length === 0 ? undefined : { onKeyDown: (event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
           event.preventDefault(); event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
         } }, onContextMenu: async (event) => {
           event.preventDefault();
           const result = await window.imageflow?.showContextMenu(['reset-defaults'], assetMenuState(false));
-          if (result?.command === 'reset-defaults') changeSpread((item) => { for (const id of Object.keys(definition.parameters)) delete item.params[id]; }, (selectedPage ? 'Page' : 'Spread') + ' settings reset');
+          if (result?.command === 'reset-defaults') changeSpread((item) => { for (const id of Object.keys(definition.parameters)) delete item.params[id]; }, (cover ? 'Cover' : selectedPage ? 'Page' : 'Spread') + ' settings reset');
         } }}>
         {familyPicker}
         {settingsFields}
       </PanelSection>}
-      {template && (contents.length > 0 || marked.length > 0) && <PanelSection id="inspector.contents" title={selectedPage ? 'On this page' : 'On this spread'}
+      {template && (contents.length > 0 || marked.length > 0) && <PanelSection id="inspector.contents" title={cover ? 'On the cover' : selectedPage ? 'On this page' : 'On this spread'}
         className="spread-contents">
         <ul className="content-list">
           {marked.map(({ target, label, value }) => <li key={spread.id + ':' + target.edits.join(' ')}>
@@ -362,7 +368,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       </PanelSection>}
       {template && (kept.length > 0 || keptSettings.length > 0) && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={keptOpen} setExpanded={setKeptOpen} kept={kept} label={keptLabel} settings={keptSettings} writable={writable} place={place}
-        discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), name + ' removed from this spread', true)} />}
+        discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), name + ' removed from ' + (cover ? 'the cover' : 'this spread'), true)} />}
       {template && replaced.length > 0 && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={replacedOpen} setExpanded={setReplacedOpen} kept={replaced} label={String(replaced.length)} settings={[]} writable={writable} place={place} replaced
         discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), name + ' discarded', true)} />}

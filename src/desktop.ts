@@ -528,7 +528,6 @@ export type Issue = {
   sourceKind?: import('./source-locations').SourceKind; state?: import('./source-locations').SourceState; problem?: string; away?: import('./source-locations').SourceAway;
 };
 export const issueText = ({ message, where, page }: Issue) => [where, page ? page + ' page' : undefined, message].filter(Boolean).join(' · ');
-export type CoverBoxRect = Rect & { id: string };
 export type RenderStatus = {
   state: 'ready'; template: TemplateInfo; pages: number;
   units: { side: PrintSide; spread: string; where: string }[];
@@ -538,8 +537,6 @@ export type RenderStatus = {
   anchors: { id: string; title?: string; spread: string; page: number; side: 'left' | 'right' | 'page' }[];
   inspection?: import('./inspection').ElementInspection;
   cover?: Exclude<CoverResolution, { status: 'unavailable' }>;
-  // In the editor's cover view: each photo box as drawn, in mm from the sheet's top left (bleed included).
-  coverBoxes?: CoverBoxRect[];
   photoResolution?: import('./photo-resolution').PhotoResolution;
 } | {
   state: 'error'; message: string; template?: TemplateInfo;

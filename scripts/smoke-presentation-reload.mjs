@@ -121,9 +121,10 @@ try {
   const cover = await testBook(app, covered);
   await cover.locator('.book-frame-book[data-current][data-ready]').waitFor({ timeout: 180_000 });
   await cover.getByRole('radio', { name: 'Cover', exact: true }).click();
-  await cover.getByLabel('Cover layout', { exact: true }).selectOption('wrapPhoto');
+  await cover.locator('.layout-picker.placed').waitFor({ timeout: 60_000 });
+  await cover.getByRole('radiogroup', { name: 'Layout', exact: true }).getByRole('radio', { name: 'Photo wrap', exact: true }).click();
   await waitForProject(cover, ({ project }) => !!project.cover);
-  await cover.locator('.cover-preview-sheet[data-ready]').waitFor({ timeout: 60_000 });
+  await cover.locator('.canvas iframe.book-frame-cover[data-current][data-ready]').waitFor({ timeout: 60_000 });
   // The sheet is also ready while the cover is empty. The editor presents the cover only once it has the chosen layout
   // itself (the saved project reaches it after the main process has it), so wait for the prompt to go.
   await cover.getByRole('button', { name: 'Choose a cover layout' }).waitFor({ state: 'detached', timeout: 60_000 });
@@ -144,7 +145,7 @@ try {
   const ended = showing.waitForEvent('close');
   await showing.keyboard.press('Escape').catch(() => {});
   await ended;
-  await cover.locator('.cover-preview-sheet[data-ready]').waitFor();
+  await cover.locator('.canvas iframe.book-frame-cover[data-current][data-ready]').waitFor();
   console.log('The cover opens the presentation, and ending there returns to the Cover view.');
 } catch (error) { console.error('Presentation reload failure:', error); throw error; }
 finally { await closeApp(app); }

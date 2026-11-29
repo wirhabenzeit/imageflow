@@ -301,7 +301,7 @@ const compass = <svg viewBox="0 0 100 100" aria-hidden="true">
 
 export default defineTemplate({
   id: 'imageflow-starter',
-  version: '0.13.4',
+  version: '0.13.5',
   label: 'Photobook',
   description: 'A travel journal with full-bleed photographs, stories, grids, maps and a picture list, in a light or a dark theme.',
   preview: './preview.jpg',
@@ -335,15 +335,15 @@ export default defineTemplate({
         return <div style={{ ...geometry.css(sheet), background: '#eeebe2', color: '#2b322b', fontFamily: 'Field Serif' }}>
           <div style={{ ...geometry.css({ ...cover.trim, x: -sheet.x, y: -sheet.y }) }}>
             <PhotoBox id="hero" rect={picture} />
-            {front && <Text parameter="title" as="h1" rect={{ ...front, x: front.x + 12, y: 19, width: front.width - 24, height: 20 }}
+            {front && <Text presentation="inline" parameter="title" as="h1" rect={{ ...front, x: front.x + 12, y: 19, width: front.width - 24, height: 20 }}
               style={{ fontSize: '32pt', margin: 0, lineHeight: 1.15 }} />}
-            {back && <Text parameter="backText" rect={{ ...back, x: back.x + 16, y: 36, width: back.width - 32, height: 70 }}
+            {back && <Text presentation="inline" parameter="backText" rect={{ ...back, x: back.x + 16, y: 36, width: back.width - 32, height: 70 }}
               style={{ fontSize: '14pt', lineHeight: 1.4, margin: 0, whiteSpace: 'pre-line' }} />}
             {spine && <Text parameter="spineTitle" rect={{ ...spine, y: spine.y + 15, height: spine.height - 30 }}
               style={{ writingMode: 'vertical-rl', fontSize: '11pt', margin: 0, lineHeight: 1, display: 'grid', placeItems: 'center' }} />}
-            {safe.backFlap && <Text parameter="backFlapText" rect={geometry.inset(safe.backFlap, 7)}
+            {safe.backFlap && <Text presentation="inline" parameter="backFlapText" rect={geometry.inset(safe.backFlap, 7)}
               style={{ fontSize: '12pt', lineHeight: 1.4, margin: 0, whiteSpace: 'pre-line' }} />}
-            {safe.frontFlap && <Text parameter="frontFlapText" rect={geometry.inset(safe.frontFlap, 7)}
+            {safe.frontFlap && <Text presentation="inline" parameter="frontFlapText" rect={geometry.inset(safe.frontFlap, 7)}
               style={{ fontSize: '12pt', lineHeight: 1.4, margin: 0, whiteSpace: 'pre-line' }} />}
           </div>
         </div>;

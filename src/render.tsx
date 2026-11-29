@@ -18,7 +18,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { editorURL } from './desktop';
 import { bookLayout } from './desktop';
-import type { BookGeometry, BookView, CoverBoxRect, Issue, Rect, RenderStatus, TemplateInfo } from './desktop';
+import type { BookGeometry, BookView, Issue, Rect, RenderStatus, TemplateInfo } from './desktop';
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
 import { coverLayoutsFor, resolveCover } from './cover';
@@ -26,7 +26,7 @@ import type { CoverResolution } from './cover';
 import { animateReorder, reorderOffsets } from './reorder-motion';
 import type { ReorderOffset } from './reorder-motion';
 import type { PrintSide, ResolvedFormat } from './format';
-import { frameView, scopeSpread, scopeState } from './project';
+import { coverInstance, coverSheet, frameView, scopeSpread, scopeState } from './project';
 import type { FixtureMarking, PageSide, RenderProject, SpreadState, Values } from './project';
 import { composeHtml, markdownToHtml } from './markdown';
 import { splitFrontmatter } from './frontmatter';
@@ -38,7 +38,7 @@ import type { Parameters } from './parameters';
 import { flow } from './text-flow';
 import { declarationWarnings, placeControlWarnings } from './declaration-check';
 import type { Schema } from './declaration-check';
-import { bookIndex, chooseFormat, CoverArtwork, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, textComposition } from './template';
+import { bookIndex, chooseFormat, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, textComposition } from './template';
 import type { AnchorLookup, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
 import type { FlowPosition, Template } from './template';
 import { resolveEditPath } from './editing';
@@ -131,8 +131,11 @@ function rectsOf(boxes: Map<string, HTMLElement>, key: string) {
   return rects;
 }
 
-function validateSpread(container: HTMLElement, spread: SpreadState, template: Template, format: ResolvedFormat, where: string,
-  warnings: Issue[], errors: Issue[], photos?: { pending: (id: string) => boolean; resolution: PhotoResolution }) {
+// Checks a drawn layout instance against its declaration: a spread's, or with the cover template (coverTemplate) the
+// cover's, whose findings `location` places on the cover.
+function validateSpread(container: HTMLElement, spread: SpreadState, template: Template, format: Pick<ResolvedFormat, 'spreadWidth' | 'resolution'>, where: string,
+  warnings: Issue[], errors: Issue[], photos?: { pending: (id: string) => boolean; resolution: PhotoResolution },
+  location: Pick<Issue, 'spread' | 'cover' | 'where'> = { spread: spread.id, where }) {
   const sheet = container.firstElementChild;
   if (!(sheet instanceof HTMLElement) || !sheet.matches('.if-sheet') || container.childElementCount !== 1) {
     throw new Error('Spread ' + spread.id + ' must render one <Spread> at its root.');
@@ -151,8 +154,8 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
   }));
   const bounds = sheet.getBoundingClientRect();
   const mmPerPixel = format.spreadWidth / bounds.width;
-  const resolution = template.format.output.resolution;
-  const issue = (message: string, extra: Omit<Issue, 'message' | 'spread' | 'where'> = {}): Issue => ({ message, spread: spread.id, where, ...extra });
+  const resolution = format.resolution;
+  const issue = (message: string, extra: Omit<Issue, 'message' | 'spread' | 'where'> = {}): Issue => ({ message, ...location, ...extra });
   const warn = (messages: string[], extra: Omit<Issue, 'message' | 'spread' | 'where'> = {}) =>
     warnings.push(...messages.map((message) => issue(message, extra)));
   // State the current layout does not show stays with the spread for other layouts; only state that no layout of
@@ -258,7 +261,7 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
       const finding = photoResolutionIssue(box, resolution?.minimum, mmPerPixel, layout.boxes[id].label, assignment?.photo);
       if (finding) errors.push(issue(finding.message, { ...finding, box: id, ...at }));
       if (assignment?.photo && photos) countResolution(photos.resolution, box.dataset.ppi === undefined ? undefined : Number(box.dataset.ppi),
-        { spread: spread.id, ...at, box: id, source: assignment.photo });
+        { ...(location.cover ? { cover: true } : { spread: spread.id }), ...at, box: id, source: assignment.photo });
     }
     const rect = box.getBoundingClientRect();
     const overshoot = {
@@ -288,6 +291,93 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
     boxes.set(key + '#' + node.dataset.rect, node);
   }
   return { sheet, boxes };
+}
+
+/**
+ * What one layout instance's saved state shows, before it is drawn: file parameters that cannot be read, and its boxes'
+ * sources (empty, unavailable, changed in their source). `at` locates the findings on a spread or page, or the cover;
+ * `place` names it in suggestions.
+ */
+function layoutStateFindings(book: RenderProject, definition: Template['spreads'][string], state: Pick<SpreadState, 'params' | 'boxes' | 'elements'>,
+  at: Omit<Issue, 'message'>, place: string) {
+  const errors: Issue[] = [], warnings: Issue[] = [];
+  const scoped = [
+    ...fileErrors(book, definition.parameters, state.params, 'Layout'),
+    ...Object.entries(definition.boxes).flatMap(([id, box]) =>
+      fileErrors(book, box.parameters, state.boxes[id]?.params ?? {}, box.label).map((finding) => ({ ...finding, box: id }))),
+    ...Object.entries(definition.elements).flatMap(([id, element]) =>
+      fileErrors(book, element.parameters, state.elements[id]?.params ?? {}, element.label).map((finding) => ({ ...finding, element: id }))),
+  ];
+  errors.push(...scoped.map((finding) => ({ ...at, ...finding })));
+  for (const [box, declaration] of Object.entries(definition.boxes)) {
+    const assignment = state.boxes[box];
+    const id = declaration.type === 'photo' ? assignment?.photo : assignment?.text;
+    const kind = declaration.type === 'photo' ? 'photo' : 'markdown';
+    // An empty photo box prints nothing: a full-bleed one, a blank page (beta session of 27 November, page 99).
+    if (declaration.type === 'photo' && !id) warnings.push({ ...at, message: 'Photo box ' + declaration.label + ' is empty, so it prints nothing.',
+      code: 'photo-box-empty', box, suggestion: 'Place a photo in box ' + box + ' ' + place + ', or choose a layout without it.' });
+    const source = id ? book.sources?.[kind + ':' + id] : undefined;
+    const unavailable = printProblem(source);
+    if (unavailable) errors.push({
+      ...at, message: cachedPreviewText(unavailable),
+      code: 'source-unavailable', box, source: id || undefined, sourceKind: kind, state: source?.state, problem: unavailable,
+      ...(source?.away ? { away: source.away } : {}), suggestion: unavailableSuggestion(source),
+    });
+    if (source?.reshaped) warnings.push({ ...at, message: 'The photo changed its aspect ratio in its source after it was placed. Check how it is cropped.',
+      code: 'source-reshaped', box, source: id || undefined });
+    if (source?.outOfDate) warnings.push({ ...at, message: 'The photo is shown as it was before its latest edit in its source. Export prints it as it is now.',
+      code: 'source-out-of-date', box, source: id || undefined, suggestion: 'Return to Lightroom’s Library, or choose Refresh from Lightroom Classic in the asset’s menu.' });
+  }
+  return { errors, warnings };
+}
+
+/**
+ * The checks of one drawn sheet's text, a spread's or the cover's: fonts that cannot set it, stroked text, size and safe
+ * area (`safeAt` gives the safe rectangle at a horizontal position, in mm of the sheet), and text that overflows or
+ * overlaps other text. All are warnings.
+ */
+function sheetTextFindings(sheet: HTMLElement, sheetWidth: number, minimumMm: number | undefined, safeAt: (x: number) => Rect,
+  location: Pick<Issue, 'spread' | 'cover' | 'where'>, avoid: readonly Rect[] = []) {
+  const warnings: Issue[] = [];
+  const at = (message: string): Issue => ({ ...location, message });
+  const fontUse = checkFonts(sheet);
+  for (const { owner, family, chars } of fontUse.missing) {
+    const shown = [...chars].slice(0, 12);
+    warnings.push({ ...at('The template’s font ' + family + ' cannot set ' + shown.join(' ') + (chars.size > shown.length ? ' …' : '') +
+      '; these characters print in a system font.'), code: 'font-coverage', ...owner,
+      details: { family, characters: [...chars].join('') },
+      suggestion: 'Bundle a font that contains these characters (its @font-face in the template CSS), or leave them out of the text; fonts.settable() does that for text the template draws.' });
+  }
+  if (fontUse.stroked) {
+    warnings.push({ ...at('Stroked text (“' + fontUse.stroked.text + '”) prints as a Type 3 font, which PDF preflight rejects.'),
+      code: 'text-stroked', ...fontUse.stroked.owner,
+      suggestion: 'Draw an outline or halo as filled copies of the text shifted around it, or as a shadow, instead of an SVG stroke or -webkit-text-stroke.' });
+  }
+  warnings.push(...typographyIssues(sheet, sheetWidth, minimumMm, safeAt, location, avoid));
+  const round = (value: number) => Math.round(value * 10) / 10;
+  const blocks = checkTextBlocks(sheet, sheetWidth);
+  for (const { owner: { tag, text, self, ...owner }, clipped, bottomMm, rightMm, clippedBy } of blocks.overflows) {
+    const name = describe({ tag, text, self, ...owner });
+    const fix = owner.parameter ? 'shorten ' + owner.parameter + ', or ' : '';
+    const container = clippedBy ? describe({ ...clippedBy, parameter: undefined }) : undefined;
+    warnings.push({ ...at('Text in ' + name + (container ? ' is cut off by its container ' + container + '.' : clipped ? ' is cut off by its box.' : ' runs out of its box.')),
+      code: clipped ? 'text-clipped' : 'text-overflows-box', ...owner,
+      details: { overflowBottomMm: round(bottomMm), overflowRightMm: round(rightMm), tag, text,
+        ...(clippedBy ? { clippedByTag: clippedBy.tag, ...(clippedBy.box ? { clippedByBox: clippedBy.box } : {}),
+          ...(clippedBy.element ? { clippedByElement: clippedBy.element } : {}) } : {}) },
+      suggestion: 'To fit the text, ' + fix + 'enlarge ' + (container ? 'the clipping ' + clippedBy!.tag + ' container' : 'this ' + tag) +
+        ' or reduce the font size or line height in the template.' });
+  }
+  for (const { owner: { tag, text, self, ...owner }, other, overlapMm } of blocks.overlaps) {
+    warnings.push({ ...at('Text in ' + describe({ tag, text, self, ...owner }) + ' overlaps text in ' + describe(other) + '.'),
+      code: 'text-overlap', ...owner,
+      details: { overlapMm: round(overlapMm), tag, text, otherTag: other.tag, otherText: other.text,
+        ...(other.box ? { otherBox: other.box } : {}), ...(other.element ? { otherElement: other.element } : {}),
+        ...(other.parameter ? { otherParameter: other.parameter } : {}) },
+      suggestion: 'Give each text block its own space in the template layout, limit the length of the parameters they show, ' +
+        'or let the first block push the second down instead of positioning both absolutely.' });
+  }
+  return warnings;
 }
 
 function typographyIssues(sheet: HTMLElement, sheetWidth: number, minimum: number | undefined,
@@ -391,9 +481,9 @@ const describe = ({ box, element, page, parameter, tag, self }: ReturnType<typeo
 
 /** Text blocks whose text spills out of their own fixed-size box, or overlaps text in another block. Flowing Markdown
  * boxes report overflow through text flow, and text inside them is not compared with itself. */
-function checkTextBlocks(sheet: HTMLElement, format: ResolvedFormat) {
+function checkTextBlocks(sheet: HTMLElement, sheetWidth: number) {
   const bounds = sheet.getBoundingClientRect();
-  const mmPerPixel = format.spreadWidth / bounds.width;
+  const mmPerPixel = sheetWidth / bounds.width;
   const lines = new Map<HTMLElement, DOMRect[]>();
   const walker = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
@@ -2017,20 +2107,57 @@ const unavailableSuggestion = (state: SourceStatus | undefined) => state?.away ?
   : state?.previewOnly ? 'Export a proof, or copy the photo into the book on a Mac that can read its original.'
   : state?.state === 'offline' ? 'Retry after opening the photo’s source app or reconnecting its server.' : 'Locate the original or retry after reconnecting its location.';
 
-async function renderPhysicalCover(root: HTMLElement, book: RenderProject, template: ReturnType<typeof chooseFormat>,
-  info: TemplateInfo, sequence: ReturnType<typeof pageSequence>, query: URLSearchParams, renderIssues: () => string[]) {
+// The cover's size for the book's interior page count, or for a fixture's.
+function bookCover(book: RenderProject, template: ReturnType<typeof chooseFormat>, sequence: ReturnType<typeof pageSequence>) {
   const formats = template.coverFormats;
   const coverFormat = !template.unknownChoice && formats && Object.hasOwn(formats, template.formatId) ? formats[template.formatId] : undefined;
   const interiorPages = book.fixture?.coverPages ?? sequence.count;
   const cover = resolveCover({ interior: template.format, cover: coverFormat }, interiorPages);
   if (cover.status === 'unavailable') throw new PreviewError('cover-unavailable', 'This format does not have an exterior cover.');
-  const state = book.project.cover;
-  const candidates = coverLayoutsFor(template.coverLayouts, template.formatId);
-  const layout = state && Object.hasOwn(candidates, state.definition) ? candidates[state.definition] : undefined;
+  return { cover, interiorPages };
+}
+
+// The Inspector's layout previews of the cover: the cover in each cover layout of the format, as `renderLayouts` shows
+// a spread in each of its layouts. Switching a cover's layout keeps its content by ID, so each preview is the cover's
+// own state with that layout.
+async function renderCoverLayouts(root: HTMLElement, book: RenderProject, template: ReturnType<typeof chooseFormat>, info: TemplateInfo,
+  sequence: ReturnType<typeof pageSequence>) {
+  const { cover, interiorPages } = bookCover(book, template, sequence);
+  const covers = coverTemplate(template);
+  const state = book.project.cover ?? { definition: '', params: {}, boxes: {}, elements: {} };
+  book.view = frameView('layouts');
+  root.className = 'if-preview';
+  configureRenderedImages({ ...printPictures('preview'), pixelRatio: 0.5 });
+  configureRenderedImages({ pictureScopes: book.template.pictureScopes, templateHash: book.template.hash, standIns: true });
+  const index = bookIndex(book, template, sequence);
+  let renderError: unknown;
+  const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
+  flushSync(() => react.render(<>{Object.keys(covers.spreads).map((definition) =>
+    <div className="if-spread-container" data-layout-units={2} data-span="spread" data-spread={definition} data-layout={definition} key={definition}
+      data-current-layout={definition === state.definition ? '' : undefined}>
+      <CoverSheet book={book} template={covers} cover={{ ...state, definition }} geometry={cover.geometry} interiorPages={interiorPages} index={index} />
+    </div>)}</>));
+  if (renderError) throw renderError;
+  await settle(decodable(root));
+  const sheets = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].map((container) =>
+    ({ spread: container.dataset.spread!, sheet: container.querySelector<HTMLElement>('.if-cover-sheet')! }));
+  layoutBook(root, sheets, 'layouts', { ...resolveFormat(template.format), spreadWidth: cover.geometry.sheet.width });
+  await settleRestoredImages();
+  publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: index.anchors });
+}
+
+async function renderPhysicalCover(root: HTMLElement, book: RenderProject, template: ReturnType<typeof chooseFormat>,
+  info: TemplateInfo, sequence: ReturnType<typeof pageSequence>, query: URLSearchParams, renderIssues: () => string[]) {
+  const { cover, interiorPages } = bookCover(book, template, sequence);
+  // The cover is a layout instance like a spread: drawn, checked and edited by the same code, with the cover's layouts.
+  const covers = coverTemplate(template);
+  const state = coverSheet(book.project.cover);
+  const layout = state && Object.hasOwn(covers.spreads, state.definition) ? covers.spreads[state.definition] : undefined;
   const { geometry } = cover;
   const edit = book.mode === 'edit';
   const errors: Issue[] = [], warnings: Issue[] = [];
-  const issue = (message: string, code: string, box?: string): Issue => ({ message, code, cover: true, where: 'Cover', box });
+  const location = { cover: true as const, where: 'Cover' };
+  const issue = (message: string, code: string, box?: string): Issue => ({ message, code, ...location, box });
   const printing = !edit && query.get('view') === 'cover';
   // A growing interior is a warning on the cover until the cover is printed (API-023).
   const interior = coverSequenceFindings({ ...sequence, issues: book.fixture?.coverPages === undefined ? sequence.issues : [] },
@@ -2043,9 +2170,14 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   if (printing && errors.length) throw new Error(errors[0].message);
   if (!layout && (artwork || inspect)) throw new PreviewError('preview-target-not-found', 'Choose a cover layout before requesting its artwork.');
 
-  const width = cssMM(geometry.sheet.width), height = cssMM(geometry.sheet.height);
-  root.className = 'if-cover-root';
-  if (edit) {
+  // The editor's canvas (`canvas`) shows the cover as one more sheet, laid out and measured as the book view lays out its
+  // spreads (layoutBook), so the canvas edits it as it edits a spread: hover, selection, crops, text on the page, zoom.
+  // The inline text editor's frame renders it the same way, and then shows only the text being typed. The presentation
+  // fits the cover to its frame.
+  const textEditor = edit && query.get('view') === 'inline-text';
+  const canvas = edit && (query.has('canvas') || textEditor);
+  root.className = canvas ? 'if-preview' : 'if-cover-root';
+  if (edit && !canvas) {
     root.classList.add('if-preview');
     const fit = () => {
       root.style.transform = 'scale(' + Math.min(innerWidth / (geometry.sheet.width * 96 / 25.4), innerHeight / (geometry.sheet.height * 96 / 25.4)) + ')';
@@ -2054,68 +2186,37 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
     window.addEventListener('resize', fit);
   } else if (printing) {
     const style = document.createElement('style');
-    style.textContent = '@page { size: ' + width + ' ' + height + '; margin: 0; }';
+    style.textContent = '@page { size: ' + cssMM(geometry.sheet.width) + ' ' + cssMM(geometry.sheet.height) + '; margin: 0; }';
     document.head.append(style);
   }
   configureRenderedImages(edit ? { ...printPictures('preview'), pixelRatio: Math.min(window.devicePixelRatio || 1, 2) }
     : printPictures(printing ? 'export' : artwork ? 'preview' : 'check', geometry.output.resolution?.target));
+  // The cover reads the book as the spreads do (ctx.book): its anchors, credits, texts and spreads.
+  const lookups = new Map<string, AnchorLookup>();
+  const index = { ...bookIndex(book, template, sequence), lookups };
   let renderError: unknown;
   const reactRoot = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
-  flushSync(() => reactRoot.render(
-    <div className="if-cover-sheet" style={{ width, height }}>
-      <div className="if-cover-trim" style={{ left: cssMM(-geometry.sheet.x), top: cssMM(-geometry.sheet.y),
-        width: cssMM(geometry.trim.width), height: cssMM(geometry.trim.height) }}>
-        {layout && state && <CoverArtwork book={book} template={template} cover={state} geometry={geometry} interiorPages={interiorPages} />}
-      </div>
-    </div>,
-  ));
+  flushSync(() => reactRoot.render(<div className="if-spread-container" data-spread={coverInstance} data-layout={state?.definition}>
+    <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={geometry} interiorPages={interiorPages} index={index} />
+  </div>));
   if (renderError) throw renderError;
-  const sheet = root.firstElementChild as HTMLElement;
-  const bounds = sheet.getBoundingClientRect();
-  const mmPerPixel = geometry.sheet.width / bounds.width;
-  const photoResolution = newResolution(geometry.output.resolution?.minimum);
-  const files = (parameters: Parameters, values: Values) => fileErrors(book, parameters, values, 'Cover')
-    .map((found) => ({ ...found, cover: true as const, where: 'Cover' }));
-  let coverBoxes: CoverBoxRect[] | undefined;
-  if (layout && state) {
-    errors.push(...files(layout.parameters, state.params));
-    const boxes = new Map<string, HTMLElement>();
-    const elements = new Set<string>();
-    for (const { kind, id, node, boxType } of declaredNodes(sheet)) {
-      if (kind === 'element') {
-        if (!Object.hasOwn(layout.elements, id) || elements.has(id)) throw new Error('Unknown or duplicate cover element ' + id + '.');
-        elements.add(id);
-      } else {
-        if (!Object.hasOwn(layout.boxes, id) || boxes.has(id) || boxType !== 'photo') throw new Error('Unknown or duplicate cover photo box ' + id + '.');
-        if (!node.clientWidth || !node.clientHeight) throw new Error('Cover photo box ' + id + ' has no area.');
-        boxes.set(id, node);
-      }
-    }
-    for (const [id, declared] of Object.entries(layout.boxes)) {
-      const node = boxes.get(id);
-      if (!node) errors.push(issue('Draw ' + declared.label + ' exactly once.', 'cover-box-count', id));
-      const box = state.boxes[id];
-      const photo = box?.photo && book.photos[box.photo];
-      const status = box?.photo ? book.sources?.['photo:' + box.photo] : undefined;
-      const unavailable = printProblem(status);
-      if (unavailable) errors.push({
-        ...issue(cachedPreviewText(unavailable), 'source-unavailable', id), source: box.photo, sourceKind: 'photo', state: status?.state, problem: unavailable,
-        ...(status?.away ? { away: status.away } : {}), suggestion: unavailableSuggestion(status),
-      });
-      if (box?.photo && !photo && !status?.pending) errors.push({ ...issue(declared.label + ' uses an unavailable photo.', 'photo-missing', id), source: box.photo, sourceKind: 'photo' });
-      else if (!box?.photo) warnings.push(issue(declared.label + ' is empty.', 'cover-box-empty', id));
-      if (node) {
-        const finding = photoResolutionIssue(node, geometry.output.resolution?.minimum, mmPerPixel, declared.label, box?.photo);
-        if (finding) errors.push({ ...finding, cover: true, where: 'Cover', box: id });
-        if (box?.photo) countResolution(photoResolution, node.dataset.ppi === undefined ? undefined : Number(node.dataset.ppi), { cover: true, box: id, source: box.photo });
-      }
-      errors.push(...files(declared.parameters, box?.params ?? {}).map((finding) => ({ ...finding, box: id })));
-    }
-    for (const [id, declared] of Object.entries(layout.elements)) {
-      errors.push(...files(declared.parameters, state.elements[id]?.params ?? {}).map((finding) => ({ ...finding, element: id })));
-    }    // Where each photo box is drawn, so the editor can take a photo dropped on it.
-    if (edit) coverBoxes = [...boxes].map(([id, node]) => ({ id, ...measuredBounds(node, sheet, { spreadWidth: geometry.sheet.width }) }));
+  const container = root.querySelector<HTMLElement>('.if-spread-container')!;
+  const sheet = container.querySelector<HTMLElement>('.if-cover-sheet')!;
+  if (textEditor) {
+    await document.fonts.ready;
+    coverTextEditor(root, book, info, query);
+    return;
   }
+  const photoResolution = newResolution(geometry.output.resolution?.minimum);
+  if (layout && state) {
+    validateSpread(container, state, covers, { spreadWidth: geometry.sheet.width, resolution: geometry.output.resolution }, 'Cover', warnings, errors,
+      { pending: (id) => !!book.sources?.['photo:' + id]?.pending, resolution: photoResolution }, location);
+    const found = layoutStateFindings(book, layout, state, location, 'on the cover');
+    errors.push(...found.errors);
+    warnings.push(...found.warnings);
+  }
+  // Reports the sheet, its boxes and its edit targets to the canvas, before the status, as the book view does.
+  if (canvas) layoutBook(root, [{ spread: coverInstance, sheet }], 'book', { ...resolveFormat(template.format), spreadWidth: geometry.sheet.width });
   // Wait for asynchronous artwork before printing or giving an agent a proof.
   if (!edit) {
     const images = await settleRenderedImages();
@@ -2123,19 +2224,19 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
     const photos = decodable(sheet);
     const decoded = await settle(photos);
     for (const [index, result] of decoded.entries()) {
-      if (result.status === 'rejected') errors.push(issue('A cover image could not be decoded.', 'photo-decode', ownerOf(pictureSource.get(photos[index]) ?? photos[index]).box));
+      if (result.status === 'rejected') errors.push(issue('A cover image could not be decoded.', 'photo-decode-failed', ownerOf(pictureSource.get(photos[index]) ?? photos[index]).box));
     }
     errors.push(...currentPhotoRenderFailures().map(({ message, box }) => issue(message, 'photo-render-failed', box)));
     errors.push(...renderIssues().map((message) => issue(message, 'render-impure')));
-    for (const font of fontFailures()) errors.push(issue('Could not load cover font ' + font + '.', 'font-load'));
-    const fontUse = checkFonts(sheet);
-    for (const { chars, family, owner } of fontUse.missing) errors.push({
-      ...issue(family + ' has no glyphs for ' + [...chars].join(' ') + '.', 'font-coverage'), ...owner,
-    });
-    if (fontUse.stroked) errors.push({ ...issue('Stroked cover text prints as a Type 3 font.', 'text-stroked'), ...fontUse.stroked.owner });
+    for (const font of fontFailures()) errors.push(issue('Font ' + font + ' could not be loaded; text using it renders with a fallback font.', 'font-load-failed'));
   }
   if (edit) await settle(decodable(sheet));
+  for (const { anchor, found } of lookups.values()) {
+    warnings.push({ ...issue(found ? found + ' spreads declare anchor ' + anchor + '; the cover uses the first.' : 'No spread declares anchor ' + anchor + '.',
+      found ? 'anchor-ambiguous' : 'anchor-missing'), details: { anchor, ...(found ? { declared: found } : {}) } });
+  }
   if (layout) {
+    // Each panel's safe area, by where it ends across the sheet; fold avoidance areas count as outside it.
     const fromBleed = (area: Rect) => ({ ...area, x: area.x - geometry.sheet.x, y: area.y - geometry.sheet.y });
     const regions = (Object.entries(geometry.regions) as [keyof typeof geometry.regions, Rect][]).map(([key, region]) => {
       const safe = geometry.safe[key];
@@ -2143,8 +2244,8 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
         x: region.x + region.width / 2, y: region.y + region.height / 2, width: 0, height: 0,
       }) };
     });
-    warnings.push(...typographyIssues(sheet, geometry.sheet.width, geometry.output.minimumTextSize && toMillimeters(geometry.output.minimumTextSize),
-      (x) => (regions.find(({ end }) => x < end) ?? regions.at(-1)!).safe, { cover: true, where: 'Cover' }, geometry.avoid.map(fromBleed)));
+    warnings.push(...sheetTextFindings(sheet, geometry.sheet.width, geometry.output.minimumTextSize && toMillimeters(geometry.output.minimumTextSize),
+      (x) => (regions.find(({ end }) => x < end) ?? regions.at(-1)!).safe, location, geometry.avoid.map(fromBleed)));
   }
   let inspection: ElementInspection | undefined;
   if (inspect && layout && state) {
@@ -2164,8 +2265,32 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
       nextOffset: inspect.offset + items.length < nodes.length ? inspect.offset + items.length : null };
   }
   if (artwork) coverArtworkPreview(root, sheet, cover, artwork, query);
-  publish({ state: 'ready', template: info, pages: interiorPages, units: [], errors, warnings, flow: {}, anchors: [], cover, photoResolution,
-    ...(inspection ? { inspection } : {}), ...(coverBoxes ? { coverBoxes } : {}) });
+  publish({ state: 'ready', template: info, pages: interiorPages, units: [], errors, warnings: withoutReported(warnings, errors), flow: {}, anchors: [], cover, photoResolution,
+    ...(inspection ? { inspection } : {}) });
+}
+
+// The inline text editor's frame for a text on the cover: as for a spread (startRender), with the cover's layouts.
+function coverTextEditor(root: HTMLElement, book: RenderProject, info: TemplateInfo, query: URLSearchParams) {
+  const cover = coverSheet(book.project.cover);
+  const layouts = coverTemplate(info);
+  const occurrence = Number(query.get('occurrence')) || 0;
+  const box = query.get('caption');
+  if (box !== null) {
+    const node = [...root.querySelectorAll<HTMLElement>(markedNodes)].filter((node) => !markedEdits(node).length && pageOf(node) === undefined)[occurrence];
+    const photo = cover && Object.hasOwn(cover.boxes, box) ? cover.boxes[box].photo : undefined;
+    if (!cover || node?.dataset.caption !== box || !photo || !book.photos[photo] || query.has('readonly')) {
+      throw new Error('This caption is not available for inline editing. Use Edit Caption….');
+    }
+    inlineTextFrame(root, node, captionParameter, book.photos[photo].caption ?? '', post, editorURL.slice(0, -1), captionKey);
+    return;
+  }
+  const path = query.get('parameter') ?? '';
+  const field = cover && resolveEditPath(layouts, cover.definition, path);
+  const node = [...root.querySelectorAll<HTMLElement>('[data-edit]')].filter((node) => node.dataset.edit === path && pageOf(node) === undefined)[occurrence];
+  if (!cover || !node?.hasAttribute('data-inline-text') || field?.param.type !== 'string' || query.has('readonly') || textEditorOwner(layouts, cover.definition, path)) {
+    throw new Error('This text is not available for inline editing. Use its parameter control.');
+  }
+  inlineTextFrame(root, node, field.param, String(readEdit(book.project, cover, field)), post, editorURL.slice(0, -1));
 }
 
 export async function startRender(root: HTMLElement) {
@@ -2267,9 +2392,11 @@ export async function startRender(root: HTMLElement) {
       return;
     }
     // A book's exterior cover renders on its own.
-    if (['cover', 'cover-check', 'cover-artwork'].includes(query.get('view') ?? '')) {
+    if (['cover', 'cover-check', 'cover-artwork'].includes(query.get('view') ?? '') ||
+        (book.mode === 'edit' && ['inline-text', 'layouts'].includes(query.get('view') ?? '') && query.get('spread') === coverInstance)) {
       const sequence = pageSequence(book.project.spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
-      await renderPhysicalCover(root, book, template, info, sequence, query, () => (guards?.calls ?? []).map(({ api }) => impureMessage(api)));
+      if (query.get('view') === 'layouts') await renderCoverLayouts(root, book, template, info, sequence);
+      else await renderPhysicalCover(root, book, template, info, sequence, query, () => (guards?.calls ?? []).map(({ api }) => impureMessage(api)));
       return;
     }
     const present = query.get('view') === 'present';
@@ -2461,34 +2588,9 @@ export async function startRender(root: HTMLElement) {
     for (const sheet of spreads) for (const { page, state: spread } of shownLayoutStates(sheet)) {
       const definition = template.spreads[spread.definition];
       if (!definition) continue;
-      const scoped = [
-        ...fileErrors(book, definition.parameters, spread.params, 'Layout'),
-        ...Object.entries(definition.boxes).flatMap(([id, box]) =>
-          fileErrors(book, box.parameters, spread.boxes[id]?.params ?? {}, box.label).map((finding) => ({ ...finding, box: id }))),
-        ...Object.entries(definition.elements).flatMap(([id, element]) =>
-          fileErrors(book, element.parameters, spread.elements[id]?.params ?? {}, element.label).map((finding) => ({ ...finding, element: id }))),
-      ];
-      errors.push(...scoped.map((finding) => ({ ...located(spread.id, finding.message), ...finding, ...onPage(page) })));
-      for (const [box, declaration] of Object.entries(definition.boxes)) {
-        const assignment = spread.boxes[box];
-        const id = declaration.type === 'photo' ? assignment?.photo : assignment?.text;
-        const kind = declaration.type === 'photo' ? 'photo' : 'markdown';
-        // An empty photo box prints nothing: a full-bleed one, a blank page (beta session of 27 November, page 99).
-        if (declaration.type === 'photo' && !id) warnings.push({ ...located(spread.id, 'Photo box ' + declaration.label + ' is empty, so it prints nothing.'),
-          code: 'photo-box-empty', ...onPage(page), box,
-          suggestion: 'Place a photo in box ' + box + ' on ' + spread.id + ', or choose a layout without it.' });
-        const state = id ? book.sources?.[kind + ':' + id] : undefined;
-        const unavailable = printProblem(state);
-        if (unavailable) errors.push({
-          ...located(spread.id, cachedPreviewText(unavailable)),
-          code: 'source-unavailable', ...onPage(page), box, source: id || undefined, sourceKind: kind, state: state?.state, problem: unavailable,
-          ...(state?.away ? { away: state.away } : {}), suggestion: unavailableSuggestion(state),
-        });
-        if (state?.reshaped) warnings.push({ ...located(spread.id, 'The photo changed its aspect ratio in its source after it was placed. Check how it is cropped.'),
-          code: 'source-reshaped', ...onPage(page), box, source: id || undefined });
-        if (state?.outOfDate) warnings.push({ ...located(spread.id, 'The photo is shown as it was before its latest edit in its source. Export prints it as it is now.'),
-          code: 'source-out-of-date', ...onPage(page), box, source: id || undefined, suggestion: 'Return to Lightroom’s Library, or choose Refresh from Lightroom Classic in the asset’s menu.' });
-      }
+      const found = layoutStateFindings(book, definition, spread, { ...located(spread.id, ''), ...onPage(page) }, 'on ' + spread.id);
+      errors.push(...found.errors);
+      warnings.push(...found.warnings);
     }
     for (const [i, result] of decoded.entries()) {
       if (result.status !== 'rejected') continue;
@@ -2647,50 +2749,13 @@ export async function startRender(root: HTMLElement) {
     step('flow');
     const minimum = template.format.output.minimumTextSize;
     for (const [spread, { sheet }] of present ? [] : validated) {
-      const minimumMm = minimum && toMillimeters(minimum);
       const { trim, bleed, safe } = format;
       const pages = sheetPages(format);
-      const fontUse = checkFonts(sheet);
-      for (const { owner, family, chars } of fontUse.missing) {
-        const shown = [...chars].slice(0, 12);
-        warnings.push({ ...located(spread, 'The template’s font ' + family + ' cannot set ' + shown.join(' ') + (chars.size > shown.length ? ' …' : '') +
-          '; these characters print in a system font.'), code: 'font-coverage', ...owner,
-          details: { family, characters: [...chars].join('') },
-          suggestion: 'Bundle a font that contains these characters (its @font-face in the template CSS), or leave them out of the text; fonts.settable() does that for text the template draws.' });
-      }
-      if (fontUse.stroked) {
-        warnings.push({ ...located(spread, 'Stroked text (“' + fontUse.stroked.text + '”) prints as a Type 3 font, which PDF preflight rejects.'),
-          code: 'text-stroked', ...fontUse.stroked.owner,
-          suggestion: 'Draw an outline or halo as filled copies of the text shifted around it, or as a shadow, instead of an SVG stroke or -webkit-text-stroke.' });
-      }
-      warnings.push(...typographyIssues(sheet, format.spreadWidth, minimumMm, (x) => {
+      warnings.push(...sheetTextFindings(sheet, format.spreadWidth, minimum && toMillimeters(minimum), (x) => {
         const page = pages.find(({ trimX }) => x < trimX + trim.width) ?? pages.at(-1)!;
         return { x: page.trimX + page.safeLeft, y: bleed.top + safe.top,
           width: trim.width - page.safeLeft - page.safeRight, height: trim.height - safe.top - safe.bottom };
       }, located(spread, '')));
-      const round = (value: number) => Math.round(value * 10) / 10;
-      const blocks = checkTextBlocks(sheet, format);
-      for (const { owner: { tag, text, self, ...owner }, clipped, bottomMm, rightMm, clippedBy } of blocks.overflows) {
-        const name = describe({ tag, text, self, ...owner });
-        const fix = owner.parameter ? 'shorten ' + owner.parameter + ', or ' : '';
-        const container = clippedBy ? describe({ ...clippedBy, parameter: undefined }) : undefined;
-        warnings.push({ ...located(spread, 'Text in ' + name + (container ? ' is cut off by its container ' + container + '.' : clipped ? ' is cut off by its box.' : ' runs out of its box.')),
-          code: clipped ? 'text-clipped' : 'text-overflows-box', ...owner,
-          details: { overflowBottomMm: round(bottomMm), overflowRightMm: round(rightMm), tag, text,
-            ...(clippedBy ? { clippedByTag: clippedBy.tag, ...(clippedBy.box ? { clippedByBox: clippedBy.box } : {}),
-              ...(clippedBy.element ? { clippedByElement: clippedBy.element } : {}) } : {}) },
-          suggestion: 'To fit the text, ' + fix + 'enlarge ' + (container ? 'the clipping ' + clippedBy!.tag + ' container' : 'this ' + tag) +
-            ' or reduce the font size or line height in the template.' });
-      }
-      for (const { owner: { tag, text, self, ...owner }, other, overlapMm } of blocks.overlaps) {
-        warnings.push({ ...located(spread, 'Text in ' + describe({ tag, text, self, ...owner }) + ' overlaps text in ' + describe(other) + '.'),
-          code: 'text-overlap', ...owner,
-          details: { overlapMm: round(overlapMm), tag, text, otherTag: other.tag, otherText: other.text,
-            ...(other.box ? { otherBox: other.box } : {}), ...(other.element ? { otherElement: other.element } : {}),
-            ...(other.parameter ? { otherParameter: other.parameter } : {}) },
-          suggestion: 'Give each text block its own space in the template layout, limit the length of the parameters they show, ' +
-            'or let the first block push the second down instead of positioning both absolutely.' });
-      }
     }
     step('text-checks');
     const sheets = [...validated.values()].map(({ sheet }) => sheet);

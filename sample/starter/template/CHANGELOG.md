@@ -5,6 +5,11 @@ an earlier version can bring over what it wants. A book's template is its own co
 it. Compare the two with the `read_library_template` agent tool, port the parts you want by hand, and then raise
 `basedOn.version` in your template.
 
+## 0.13.5
+
+- The cover title, back text and flap texts use `presentation="inline"`: in the Cover view they are typed on the cover,
+  as the title page's heading is.
+
 ## 0.13.4
 
 - Photo captions use `<ctx.Caption box="hero" />` instead of a helper of their own: clicking a caption on the page
