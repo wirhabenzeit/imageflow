@@ -1115,6 +1115,8 @@ export function Spread(props: Styling & IssueMarker & Language & { children?: Im
 /**
  * What a PhotoBox render callback receives about its photo. Lengths are CSS pixels (96 per inch) of the printed page,
  * with the origin at the box's top-left corner; they match the box's layout size whatever the editor's zoom.
+ * A photo the user rotated or flipped in its box arrives that way: `src` is the turned picture, and the values here
+ * and the size in `box.photo` describe it, so a callback draws it like any other photo.
  */
 export type PhotoRender = {
   /** The rendition ImageFlow chose: the editor's preview or thumbnail, or a print-resolution file in export. Load it with `<img src>` or SVG `<image href>`. */

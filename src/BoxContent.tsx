@@ -13,6 +13,7 @@ import { photoName, sourceEntries } from './source-locations';
 import { openMarkdown } from './markdown-open';
 import type { SourceRef } from './source-items';
 import { centered, placementIn, setPlacement } from './spread';
+import type { Turn } from './spread';
 
 // The platform's part of a box editor: what fills the box. Photos and Markdown are ImageFlow's own content, so
 // their assignment, crop and text flow are edited here, next to the template's box parameters, wherever the box
@@ -22,7 +23,7 @@ type Change<T = SpreadState> = (update: (spread: T) => void, notice?: string) =>
 type PhotoLayout = Pick<SpreadState, 'definition' | 'boxes'>;
 
 // Choose, replace or remove the photo of a box from the keyboard; the canvas and photo strip are drag-only.
-export function PhotoContent({ summary, spread, box, label, change, inspect, adjustCrop, values = false, compact = false, assigned: reassigned, caption }: {
+export function PhotoContent({ summary, spread, box, label, change, inspect, adjustCrop, values = false, compact = false, assigned: reassigned, caption, turn }: {
   summary: ProjectSummary; spread: PhotoLayout; box: string; label: string; change: Change<PhotoLayout>;
   // Called after the photo is replaced or removed, such as to end a selection that showed the old photo.
   assigned?: () => void;
@@ -32,6 +33,8 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
   // with Edit Caption… (`autoFocus`), as the toolbar's Caption… button does (UI-017), or `always`, as in the Cover
   // Inspector, which has no Edit Caption… of its own.
   caption?: { usage: SourceUsage; save: (photo: string, caption: string) => void; autoFocus?: boolean; done?: () => void; printed?: boolean; always?: boolean };
+  // Turns or flips the photo in its box, from the crop toolbar's menu.
+  turn?: (by: Turn) => void;
   // In the crop toolbar, where the photo itself is on screen: no thumbnail, name or crop summary.
   compact?: boolean;
   // The crop as numbers, for frames the template rotates, where dragging the photo is not available.
@@ -75,7 +78,7 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
   </div>;
   const cropValues = values && assigned && <details className="crop-values"><summary>Crop values</summary>{fields}</details>;
   if (compact) return <CropPhotoActions summary={summary} assigned={assigned} label={label} choose={choosePhoto} remove={removePhoto}
-    fields={values && assigned ? fields : undefined} />;
+    fields={values && assigned ? fields : undefined} turn={turn} />;
   return <div className="box-content">
     <div className="box-photo">
       {assigned && summary.photos[assigned]
@@ -108,8 +111,9 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
 
 // Rare photo actions stay out of the crop toolbar. The small panels are its children, so clicking them keeps the
 // crop session active; Escape closes the innermost panel before the canvas handles it.
-function CropPhotoActions({ summary, assigned, label, choose, remove, fields }: {
+function CropPhotoActions({ summary, assigned, label, choose, remove, fields, turn }: {
   summary: ProjectSummary; assigned?: string; label: string; choose: (photo: string) => void; remove: () => void; fields?: ReactNode;
+  turn?: (by: Turn) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -136,6 +140,13 @@ function CropPhotoActions({ summary, assigned, label, choose, remove, fields }: 
       {/* Backspace and Delete do the same while the photo is selected (UI-020). */}
       <button type="button" disabled={!assigned} onClick={remove} aria-keyshortcuts="Backspace">Remove photo</button>
       {fields && <button type="button" onClick={() => setOpen('values')}>Crop values…</button>}
+      {turn && assigned && <>
+        <hr />
+        <button type="button" onClick={() => turn('left')}>Rotate left</button>
+        <button type="button" onClick={() => turn('right')}>Rotate right</button>
+        <button type="button" onClick={() => turn('flip-horizontal')}>Flip horizontally</button>
+        <button type="button" onClick={() => turn('flip-vertical')}>Flip vertically</button>
+      </>}
     </ActionMenu>
     {open && <div ref={panel} className="crop-action-panel" role="dialog" aria-label={open === 'photos' ? 'Replace photo in ' + label : 'Crop values'}>
       <header><strong>{open === 'photos' ? 'Replace photo' : 'Crop values'}</strong><button type="button" aria-label="Close photo actions" onClick={close}>×</button></header>

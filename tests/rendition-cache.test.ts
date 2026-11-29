@@ -56,3 +56,40 @@ test('photos on screen are rendered before queued background renditions, also wh
     assert.ok(later >= 10, name + ' finished before only ' + later + ' background renditions: ' + finished.join(', '));
   }
 });
+
+test('a turned rendition is mirrored first, then turned clockwise, kept beside the upright one and pruned like it', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-turned-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cache = join(root, 'cache');
+  const original = join(root, 'photo.png');
+  // Left half red, right half blue.
+  await sharp({ create: { width: 400, height: 200, channels: 3, background: 'red' } })
+    .composite([{ input: { create: { width: 200, height: 200, channels: 3, background: 'blue' } }, left: 200, top: 0 }]).png().toFile(original);
+  const photo = { ...await photoDetails(original), original, cache };
+  const corner = async (file: string, where: 'top' | 'bottom') => {
+    const { width, height } = await sharp(file).metadata();
+    const { data } = await sharp(file).extract({ left: 0, top: where === 'top' ? 0 : height - 1, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true });
+    return { width, height, colour: data[0] > 128 ? 'red' : 'blue' };
+  };
+  const upright = await photoFile(photo, 'preview');
+  const right = await photoFile(photo, 'preview', undefined, 1, { rotation: 90, mirror: false });
+  const mirrored = await photoFile(photo, 'preview', undefined, 1, { rotation: 90, mirror: true });
+  assert.notEqual(right, upright);
+  assert.deepEqual(await corner(upright, 'top'), { width: 400, height: 200, colour: 'red' });
+  assert.deepEqual(await corner(right, 'top'), { width: 200, height: 400, colour: 'red' }, 'the left edge turns to the top');
+  assert.deepEqual(await corner(right, 'bottom'), { width: 200, height: 400, colour: 'blue' });
+  assert.deepEqual(await corner(mirrored, 'top'), { width: 200, height: 400, colour: 'blue' }, 'mirrored before it is turned');
+  // An export rendition is resampled to the turned picture's width, and a turned photo is never passed through.
+  const jpeg = join(root, 'plain.jpg');
+  await sharp({ create: { width: 400, height: 200, channels: 3, background: 'teal' } }).jpeg().toFile(jpeg);
+  const plain = { ...await photoDetails(jpeg), original: jpeg, cache };
+  assert.equal(plain.passthrough, true);
+  assert.equal(await photoFile(plain, 'export'), jpeg);
+  const turned = await photoFile(plain, 'export', 150, 1, { rotation: 270, mirror: false });
+  assert.notEqual(turned, jpeg);
+  assert.deepEqual((({ width, height }) => ({ width, height }))(await sharp(turned).metadata()), { width: 150, height: 300 });
+  const full = await photoFile(plain, 'export', 200, 1, { rotation: 270, mirror: false });
+  assert.deepEqual((({ width, height }) => ({ width, height }))(await sharp(full).metadata()), { width: 200, height: 400 }, 'the turned picture is 200 wide: not resampled');
+  await pruneRenditions(cache, 0);
+  assert.deepEqual((await readdir(cache)).filter((name) => /\.(jpg|png)$/.test(name)), [], 'turned renditions are pruned with the others');
+});

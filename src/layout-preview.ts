@@ -10,7 +10,7 @@ import { splitFrontmatter } from './frontmatter';
 // Render-session URLs, document metadata and other layouts' content apart from anchors/credits do not affect it.
 export function layoutPreviewKey(summary: ProjectSummary, template: TemplateInfo, spread: SpreadState) {
   const placed = (item: SpreadState) => shownLayoutStates(item).flatMap(({ page, state }) =>
-    Object.entries(state.boxes).flatMap(([box, { photo }]) => photo ? [[page, box, photo] as const] : []));
+    Object.entries(state.boxes).flatMap(([box, { photo, rotation, mirror }]) => photo ? [[page, box, photo, rotation, mirror] as const] : []));
   // A candidate layout can restore the selected sheet's remembered content, including its hidden spread state.
   const selectedStates = storedStates(spread);
   const photos = [...new Set([...selectedStates.flatMap(({ state }) => Object.values(state.boxes).flatMap(({ photo }) => photo ? [photo] : [])),

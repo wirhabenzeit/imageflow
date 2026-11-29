@@ -172,6 +172,48 @@ test('crops use the existing per-layout focus rules and require assigned photos'
   failure([{ op: 'clear_box', spread: 'one', box: 'hero' }, { op: 'set_crop', spread: 'one', box: 'hero', centerX: .5, centerY: .5, zoom: 1 }], 'EMPTY_BOX', 1);
 });
 
+test('set_crop turns and mirrors the photo in its box, and content takes its orientation along', () => {
+  const crop = { op: 'set_crop', spread: 'one', box: 'hero', centerX: .3, centerY: .6, zoom: 2 };
+  const result = applyProjectCommands(files(), template, [{ ...crop, rotation: 90, mirror: true }]);
+  const box = result.files.project.spreads[0].boxes.hero;
+  assert.equal(box.rotation, 90);
+  assert.equal(box.mirror, true);
+  assert.deepEqual(box.crops?.main, { centerX: .3, centerY: .6, zoom: 2 });
+  // Omitted fields stay; 0 and false turn the photo back.
+  const kept = applyProjectCommands(result.files, template, [{ ...crop, mirror: false }]).files;
+  assert.equal(kept.project.spreads[0].boxes.hero.rotation, 90);
+  assert.equal(kept.project.spreads[0].boxes.hero.mirror, undefined);
+  const back = applyProjectCommands(kept, template, [{ ...crop, rotation: 0 }]).files;
+  assert.equal(back.project.spreads[0].boxes.hero.rotation, undefined);
+  failure([{ ...crop, rotation: 45 }], 'INVALID_OPERATION');
+  // The crops saved for the spread's other layouts, and the focus, follow the picture, as for a turn made in the app.
+  const other = applyProjectCommands(files(), template, [
+    { op: 'switch_layout', spread: 'one', definition: 'minimal' },
+    { op: 'set_crop', spread: 'one', box: 'hero', centerX: .7, centerY: .6, zoom: 3, rotation: 90 },
+  ]).files.project.spreads[0].boxes.hero;
+  // `main` was { centerX: .2, centerY: .4 }: after a turn to the right that part of the picture is at (.6, .2).
+  assert.deepEqual(other.crops, { main: { centerX: .6, centerY: .2, zoom: 2 }, minimal: { centerX: .7, centerY: .6, zoom: 3 } });
+  assert.deepEqual(other.focus, { centerX: .7, centerY: .6 });
+  const mirrored = applyProjectCommands(files(), template, [
+    { op: 'switch_layout', spread: 'one', definition: 'minimal' },
+    { op: 'set_crop', spread: 'one', box: 'hero', centerX: .5, centerY: .5, zoom: 1, rotation: 180, mirror: true },
+  ]).files.project.spreads[0].boxes.hero;
+  // Mirrored and half turned is a flip top to bottom.
+  assert.deepEqual(mirrored.crops, { main: { centerX: .2, centerY: .6, zoom: 2 } });
+  assert.equal(mirrored.rotation, 180);
+  assert.equal(mirrored.mirror, true);
+  // The orientation belongs to the photo in its box: it moves with the photo and goes when the photo is replaced.
+  const swapped = applyProjectCommands(result.files, template, [{ op: 'swap_content', from: { spread: 'one', box: 'hero' }, to: { spread: 'two', box: 'hero' } }]).files;
+  assert.equal(swapped.project.spreads[1].boxes.hero.rotation, 90);
+  assert.equal(swapped.project.spreads[1].boxes.hero.mirror, true);
+  assert.equal(swapped.project.spreads[0].boxes.hero.rotation, undefined);
+  const replaced = applyProjectCommands(result.files, template, [{ op: 'assign_source', spread: 'one', box: 'hero', kind: 'photo', source: 'p2' }]).files;
+  assert.deepEqual(replaced.project.spreads[0].boxes.hero, { params: { caption: true }, photo: 'p2' });
+  // Turning alone is a change, also for a box that has the same photo and no crop.
+  const same = applyProjectCommands(result.files, template, [{ op: 'assign_source', spread: 'one', box: 'hero', kind: 'photo', source: 'p1' }]).files;
+  assert.equal(same.project.spreads[0].boxes.hero.rotation, undefined);
+});
+
 test('parameter commands validate scopes, types, constraints, and registered file extensions', () => {
   const result = applyProjectCommands(files(), template, [
     { op: 'set_parameter', scope: 'document', key: 'paper', value: 'cream' },
@@ -470,6 +512,20 @@ function placed(): { files: ProjectFiles; template: TemplateInfo } {
   return { files: book, template: { ...template, coverFormats: { standard: {} }, coverLayouts: { wrap: { label: 'Wrap', parameters: {}, boxes: { front: photo }, elements: {} } } } as never };
 }
 const size = (width: number, height: number, caption?: string) => ({ width, height, ...(caption ? { caption } : {}) });
+
+test('replace_source keeps how a box turned the photo for a picture of the same shape, and drops it for another', () => {
+  const { files: book, template } = placed();
+  Object.assign(book.project.spreads[0].boxes.hero, { rotation: 90, mirror: true });
+  Object.assign(book.project.cover!.boxes.front, { rotation: 180 });
+  const operation = { op: 'replace_source', source: 'p1', with: 'p2' };
+  const same = applyProjectCommands(book, template, [operation], { photo: (id) => ({ p1: size(6000, 4000), p2: size(3000, 2000) })[id] }).files.project;
+  assert.equal(same.spreads[0].boxes.hero.rotation, 90);
+  assert.equal(same.spreads[0].boxes.hero.mirror, true);
+  assert.equal(same.cover!.boxes.front.rotation, 180);
+  const other = applyProjectCommands(book, template, [operation], { photo: (id) => ({ p1: size(6000, 4000), p2: size(2000, 3000) })[id] }).files.project;
+  assert.deepEqual(other.spreads[0].boxes.hero, { params: { caption: true }, photo: 'p2' });
+  assert.deepEqual(other.cover!.boxes.front, { params: {}, photo: 'p2' });
+});
 
 test('replace_source swaps a photo in every box, set aside or not, and keeps crops of the same shape (API-010)', () => {
   const { files: book, template } = placed();

@@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, 
 import { basename, dirname, extname, join } from 'node:path';
 import sharp from 'sharp';
 import type { AssetFact } from '../src/asset-facts';
-import { parseDocument, photoIndexSchema, projectSchema, withBookFormat } from '../src/project';
+import { parseDocument, photoIndexSchema, projectSchema, unsupportedBookMessage, withBookFormat } from '../src/project';
 import type { PhotoIndex } from '../src/project';
 import { sourceEntries, sourceProvider } from '../src/source-locations';
 import { declaredExtra, declaredProperties, withDeclaredExtra } from '../src/source-properties';
@@ -297,6 +297,9 @@ async function fetchStateBytes(remote: SyncRemote, bookId: string, stateDigest: 
   const parsed = stateBlobSchema.safeParse(value);
   // Whole (its digest matched) but unreadable here: written by a newer version, or not by ImageFlow at all.
   if (!parsed.success) throw newerStateBlob(value) ? new NewerSyncFormatError() : new Error('A snapshot of this book on the remote cannot be read. The book was not changed.');
+  // A book in a format a newer version wrote (a turned photo makes one format 5) is whole too: it asks for an update,
+  // not for a look at the remote.
+  if (unsupportedBookMessage(parsed.data.project)) throw new NewerSyncFormatError();
   if (header && !await stateMatchesHeader(parsed.data, header, schemas)) throw new Error('A snapshot of this book on the remote does not match its commit. The book was not changed.');
   return { blob: parsed.data, bytes };
 }

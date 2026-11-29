@@ -39,14 +39,17 @@ const guarded = <T extends z.ZodType>(schema: T) => z.preprocess((input, ctx) =>
 const crop = object({ centerX: unit, centerY: unit, zoom: z.number().min(1).max(20) });
 // A box's content is shared by every layout that declares a box with its ID; layouts without that box keep it on the
 // spread. Crops depend on the frame, so each layout has its own. A layout without one fills its frame around
-// `focus`, the centre of the crop set last.
+// `focus`, the centre of the crop set last. `rotation` (quarter turns clockwise, in degrees) and `mirror` say how the
+// box shows its photo (src/spread.ts); crops and focus are in the turned photo's coordinates.
 const box = object({
   photo: identifier.optional(),
   text: identifier.optional(),
   crops: z.record(identifier, crop).optional(),
   focus: object({ centerX: unit, centerY: unit }).optional(),
+  rotation: z.literal([90, 180, 270]).optional(),
+  mirror: z.literal(true).optional(),
   params: values,
-}).refine(({ photo, text, crops, focus }) => !(photo && text) && (!(crops || focus) || !!photo),
+}).refine(({ photo, text, crops, focus, rotation, mirror }) => !(photo && text) && (!(crops || focus || rotation || mirror) || !!photo),
   'A box holds one assignment, and only photos have a crop.');
 
 
@@ -54,8 +57,10 @@ const box = object({
 // higher number is refused with a request to update ImageFlow, and is left as it is. Format 2 adds page states (ADR
 // 0009), format 3 adds saved exterior covers, and format 4 adds photos that are not files (ADR 0011): a `photos.json`
 // entry without a `path`, read through a source provider. A book is written in the lowest format that holds all its
-// data, so the format follows `photos.json` as well as `project.json`.
-export const bookFormatVersion = 4;
+// data, so the format follows `photos.json` as well as `project.json`. Format 5 adds photos turned or mirrored in
+// their box (`rotation`, `mirror`): a build that predates them would show and print such a photo as imported, with a
+// crop that was made for the turned one.
+export const bookFormatVersion = 5;
 export const newerBookMessage = (version: number) => 'This book was saved by a newer version of ImageFlow (book format ' +
   version + '; this version reads formats up to ' + bookFormatVersion + '). Update ImageFlow to open it. The book was not changed.';
 // Release gates (ADR 0009). Format 2 is defined before this version can handle what it stores, so a book that uses
@@ -79,7 +84,7 @@ export function unsupportedBookMessage(value: unknown): string | undefined {
   if (Array.isArray(spreads) && spreads.some((spread) => gated(spread as GatedSpread | null))) return pagesUnsupportedMessage;
   return undefined;
 }
-const schemaVersion = z.literal([1, 2, 3, bookFormatVersion], {
+const schemaVersion = z.literal([1, 2, 3, 4, bookFormatVersion], {
   error: ({ input }) => typeof input === 'number' && Number.isInteger(input) && input > bookFormatVersion ? newerBookMessage(input) : undefined,
 });
 
@@ -115,7 +120,7 @@ export const spreadSchema = object({
   })).optional(),
 }).refine(({ pages, split }) => !split || !!(pages?.left || pages?.right), { message: 'A spread shown as pages needs the state of at least one page.', path: ['split'] });
 
-export type BookFormat = 1 | 2 | 3 | 4;
+export type BookFormat = 1 | 2 | 3 | 4 | 5;
 /**
  * The lowest book format that holds a project and, when given, its photo index. `projectSchema` sees `project.json`
  * alone and gives its lower bound; whatever writes a book passes the photo index too (`withBookFormat`), so a book
@@ -123,6 +128,11 @@ export type BookFormat = 1 | 2 | 3 | 4;
  */
 export function bookFormatOf(project: { cover?: unknown; spreads: readonly { pages?: unknown; split?: unknown; displaced?: unknown }[] },
   photoIndex?: Readonly<Record<string, Readonly<Record<string, unknown>>>>): BookFormat {
+  type Stored = { boxes?: Record<string, { rotation?: unknown; mirror?: unknown } | undefined> };
+  const turned = (state: unknown) => Object.values((state as Stored | undefined)?.boxes ?? {}).some((box) => !!box && (box.rotation !== undefined || box.mirror !== undefined));
+  type Page = Record<string, unknown> | undefined;
+  if (turned(project.cover) || project.spreads.some((spread) => turned(spread) || Object.values((spread.pages ?? {}) as Record<string, Page>).some(turned) ||
+      (Array.isArray(spread.displaced) && spread.displaced.some((item: { state?: { rotation?: unknown; mirror?: unknown } }) => item?.state?.rotation !== undefined || item?.state?.mirror !== undefined)))) return 5;
   if (photoIndex && Object.values(photoIndex).some((entry) => !namesFile(entry))) return 4;
   if (project.cover !== undefined) return 3;
   return project.spreads.some(({ pages, split, displaced }) => pages !== undefined || split !== undefined || displaced !== undefined) ? 2 : 1;
@@ -182,11 +192,11 @@ export type PageState = NonNullable<NonNullable<SpreadState['pages']>[PageSide]>
 /** The state a box, element or parameter of a spread lives in: one of its pages', or the spread's own without a page. */
 export const scopeState = (spread: SpreadState, page?: PageSide): SpreadState | PageState | undefined => page ? spread.pages?.[page] : spread;
 export type BoxState = z.infer<typeof box>;
-/** A box with its content (assignment, crops and focus) removed: its parameters, and any keys this version does not
+/** A box with its content (assignment, crops, focus and orientation) removed: its parameters, and any keys this version does not
  * know, stay. Code that replaces a box's content builds the new state from this rather than from `params` alone, so
  * an unknown key of the box survives (ADR 0010). */
 export const boxBase = (box?: BoxState): BoxState => {
-  const { photo: _photo, text: _text, crops: _crops, focus: _focus, params, ...rest } = box ?? {} as Partial<BoxState>;
+  const { photo: _photo, text: _text, crops: _crops, focus: _focus, rotation: _rotation, mirror: _mirror, params, ...rest } = box ?? {} as Partial<BoxState>;
   return { ...rest, params: params ?? {} };
 };
 /** Where a spread stores a state: its own, or one of its pages'. */

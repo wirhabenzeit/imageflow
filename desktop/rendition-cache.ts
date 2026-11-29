@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-const renditionName = /^[a-f0-9]{64}-(?:thumb|preview|export)(?:-\d+)?\.(?:jpg|png)$/;
+const renditionName = /^[a-f0-9]{64}-(?:thumb|preview|export)(?:-\d+)?(?:-t\d+m?)?\.(?:jpg|png)$/;
 let configured: { scratch: string; persistent: string } | undefined;
 
 /** Only ordinary editor renditions persist; validation jobs keep their private scratch caches. */

@@ -58,8 +58,8 @@ import { textEditorOwner, textFits } from './inline-text';
 import { PhotoContent, TextContent } from './BoxContent';
 import { CaptionButton, captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';
 import { ProjectFilesContext } from './Fields';
-import { centered, getCrop, placementIn, placementOf, setPlacement } from './spread';
-import type { Placement } from './spread';
+import { centered, getCrop, orientationKey, orientationOf, orientedSize, orientedSource, placementIn, placementOf, setPlacement, turn, turnNotice } from './spread';
+import type { Placement, Turn } from './spread';
 import { continuedSpread, editorLayoutsAt, firstEditorLayouts, newEditorSpread, openingSpreadStates, readEdit, resolveEditPath } from './editing';
 import { describeLayoutChange, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, pickerFamily, swapContent, sheetLayoutLabel, swapPages, switchLayout } from './layouts';
 import { Fields } from './Fields';
@@ -1442,7 +1442,9 @@ export function App() {
     const source = boxSource(sheet, top.id, top.page);
     const photo = top.type === 'photo';
     const items: import('./desktop').ContextMenuItem[] = photo ? ['box-replace-photo',
-      { command: 'box-adjust-crop', enabled: !!source && !cropBlocked(sheet, top.id, top.page) }, { command: 'box-reset-crop', enabled: !!source }] : ['box-edit-text', 'box-replace-text'];
+      { command: 'box-adjust-crop', enabled: !!source && !cropBlocked(sheet, top.id, top.page) }, { command: 'box-reset-crop', enabled: !!source },
+      { type: 'separator' }, ...(['box-rotate-left', 'box-rotate-right', 'box-flip-horizontal', 'box-flip-vertical'] as const).map((command) => ({ command, enabled: !!source }))]
+      : ['box-edit-text', 'box-replace-text'];
     if (source && photo) items.push('box-edit-caption');
     const entry = source?.kind === 'photo' ? sourceEntries(summary).find(({ key }) => key === 'photo:' + source.id) : undefined;
     if (source) items.push({ type: 'separator' }, 'asset-preview', 'box-show-assets',
@@ -1455,6 +1457,11 @@ export function App() {
       case 'box-adjust-crop': startCrop(sheet, top.id, top.page); break;
       case 'box-reset-crop': changeSpreadAt(sheet, (spread) => { const box = spread.boxes[top.id]; if (box?.photo) setPlacement(box, spread.definition, centered); }, 'Crop reset', top.page); break;
       case 'box-edit-caption': openCaption(sheet, top.id, top.page); break;
+      case 'box-rotate-left': case 'box-rotate-right': case 'box-flip-horizontal': case 'box-flip-vertical': {
+        const by = ({ 'box-rotate-left': 'left', 'box-rotate-right': 'right', 'box-flip-horizontal': 'flip-horizontal', 'box-flip-vertical': 'flip-vertical' } as const)[result.command];
+        changeSpreadAt(sheet, (spread) => { const box = spread.boxes[top.id]; if (box?.photo) turn(box, by); }, turnNotice[by], top.page);
+        break;
+      }
       case 'box-edit-text': openOwner(sheet, { type: 'markdown', id: top.id, page: top.page }); break;
       case 'asset-preview': if (source) setQuick(source); break;
       case 'asset-show-lightroom': if (entry) void runSourceAction({ action: 'show-lightroom', keys: [entry.key] }); break;
@@ -1676,6 +1683,13 @@ export function App() {
   const cropState = cropping && scopeSpread(spreads.find(({ id }) => id === cropping.spread), cropping.page)?.boxes[cropping.box];
   const cropPhoto = cropState?.photo;
   const cropPlacement = cropping && placementIn(cropState, cropping.layout);
+  // The photo as the box shows it: turned or mirrored, the crop is measured on the turned picture.
+  const cropSize = cropPhoto && summary?.photoSizes[cropPhoto] ? orientedSize(summary.photoSizes[cropPhoto], cropState) : undefined;
+  function turnCropped(by: Turn) {
+    if (!cropping) return;
+    const { spread, box, page } = cropping;
+    changeSpreadAt(spread, (state) => { const target = state.boxes[box]; if (target?.photo === cropPhoto) turn(target, by); }, turnNotice[by], page);
+  }
   const cropBox = cropping && template?.spreads[cropping.layout]?.boxes[cropping.box];
   const cropAttached = cropping && template ? attachedEdits(ownerTarget(cropping.spread, { type: 'photo', id: cropping.box, page: cropping.page }), { type: 'photo', id: cropping.box, page: cropping.page }) : [];
   function cropBlocked(spread: string, box: string, page?: PageSide) {
@@ -1821,7 +1835,8 @@ export function App() {
   function saveCrop(placement: Placement) {
     if (!cropping || cropping.settling || !cropFrame || !cropPhoto || !summary || reloading.current ||
         generation !== inputGeneration.current) return;
-    const size = summary.photoSizes[cropPhoto];
+    const size = cropSize;
+    if (!size) return;
     const aspect = cropFrame.width / cropFrame.height;
     const normal = (value: Placement) => JSON.stringify(placementOf(getCrop(size, value, aspect), value.zoom));
     const fits = normal(placement) === normal(centered);
@@ -2559,8 +2574,9 @@ export function App() {
                 style={{ left: moving.x, top: moving.y }} />}
               {moving?.kind === 'text' && summary && <span className="text-move-ghost" style={{ left: moving.x, top: moving.y }}>
                 <span className="content-kind" aria-hidden="true">Aa</span>{sourceTitle(summary, 'text', moving.source)}</span>}
-              {cropping && cropFrame && cropPhoto && summary && <CropEditor key={cropping.spread + ':' + cropping.box}
-                frame={cropFrame} photo={summary.photoSizes[cropPhoto]} src={renderOrigin + '/render/' + summary.id + '/photo/' + cropPhoto}
+              {cropping && cropFrame && cropPhoto && cropSize && summary && <CropEditor key={cropping.spread + ':' + cropping.box + ':' + orientationKey(orientationOf(cropState))}
+                frame={cropFrame} photo={cropSize} src={orientedSource(renderOrigin + '/render/' + summary.id + '/photo/' + cropPhoto, cropState)}
+                turn={turnCropped}
                 placement={cropPlacement} settling={!!cropping.settling}
                 inchesPerPixel={format && cropSheet ? format.spreadWidth / cropSheet.width / 25.4 : undefined}
                 resolution={template?.format.output.resolution} save={saveCrop} close={deselectPhoto} remove={cropPhoto && writable ? removeCroppedPhoto : undefined}
@@ -2570,7 +2586,7 @@ export function App() {
                     removing the photo ends the selection. */}
                 {cropState && summary && <div className="crop-params crop-content">
                   <PhotoContent summary={summary} spread={scopeSpread(spreads.find(({ id }) => id === cropping.spread), cropping.page)!} box={cropping.box} compact values
-                    label={cropBox?.label ?? cropping.box} assigned={deselectPhoto}
+                    label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} turn={turnCropped}
                     change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />
                 </div>}
                 {cropBox && Object.keys(cropBox.parameters).length > 0 && <div className="crop-params">
