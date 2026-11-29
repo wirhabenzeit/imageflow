@@ -246,6 +246,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `text-metadata` | `text.meta` on Markdown boxes: the fields of the source's YAML header, the same on every box of the chain ([Text metadata](#text-metadata)); every placed text in `ctx.book.texts` ([Texts](#texts)); and `boxes` in `anchors`. |
 | `template-lineage` | `basedOn`: the template a fork was copied from, so a fork can take an ID of its own ([Forks and starter updates](#forks-and-starter-updates)). |
 | `book-language` | `language`: the book's language as `lang` on every rendered page; `lang` on platform components; a Markdown text's `lang` header ([Language and hyphenation](#language-and-hyphenation)). |
+| `text-paragraphs` | `paragraphs` on `ctx.Text`: one `<p>` per paragraph of a multiline string, spaced by template CSS and typed on the page as paragraphs ([inline-text](#inline-plain-text-inline-text)). |
 | `text-composition` | `compositions`: named functions that compose a text from its blocks, adding, replacing or wrapping them; a Markdown box names one with `composition` ([Composing a text](#composing-a-text)). |
 
 

@@ -334,10 +334,10 @@ export const fixtureMarkdown = {
 const longLine = 'An unusually long title that keeps going so the layout has to wrap, shrink or clip it somewhere';
 function longString(maxLength: number | undefined, multiline: boolean | undefined) {
   const target = Math.min(maxLength ?? 240, 400);
-  const separator = multiline ? '\n\n' : ' ';
-  const lines = multiline ? [longLine, 'A second line that is also fairly long', 'And a third line'] : [longLine];
-  let text = lines.join(separator);
-  while (text.length < target) text += separator + longLine;
+  // Multiline text has line breaks and one blank line, as written prose does: a field shown as paragraphs
+  // (`paragraphs` on ctx.Text) gets two of them, and any other field one empty line rather than one after every line.
+  let text = multiline ? longLine + '\nA second line that is also fairly long\n\nAnd a third line' : longLine;
+  while (text.length < target) text += (multiline ? '\n' : ' ') + longLine;
   return text.slice(0, target).trimEnd();
 }
 

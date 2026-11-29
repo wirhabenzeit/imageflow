@@ -67,6 +67,8 @@ export const contract1Capabilities = [
   // `language`: the book's language as `lang` on every rendered page, `lang` on platform components and a Markdown
   // text's `lang` header, so hyphenation and :lang() follow it (API-024).
   'book-language',
+  // `paragraphs` on ctx.Text: one `<p>` per paragraph of a multiline string, typed on the page as paragraphs (F-056).
+  'text-paragraphs',
 ] as const;
 // All supported features, including the baseline names accepted in older templates' `requires` lists. Until the
 // first public release the baseline stays open and new features join it (ADR 0008); after it, additive extensions
