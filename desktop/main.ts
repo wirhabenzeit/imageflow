@@ -1,4 +1,5 @@
 import { bookFormatOf, boxBase, coverInstance, scopeSpread } from '../src/project';
+import { parseOrientation, upright } from '../src/spread';
 import { hidden } from './background-mode';
 import { AppUpdater } from './updates';
 import { copySample } from './sample-book.mjs';
@@ -305,15 +306,17 @@ async function serve(request: Request) {
     const bytes = session.book.assets.files.get(asset);
     if (bytes) return response(bytes, assetTypes[extname(asset).toLowerCase()] ?? 'application/octet-stream');
   }
-  const photoMatch = /^(photo|proof-photo|thumb)\/([\w-]+)(?:\/([1-9]\d{0,5}))?$/.exec(resource);
-  if (photoMatch) {
-    const [, kind, photoId, size] = photoMatch;
+  const photoMatch = /^(?:turned\/(\d+m?)\/)?(photo|proof-photo|thumb)\/([\w-]+)(?:\/([1-9]\d{0,5}))?$/.exec(resource);
+  // A box that turns or mirrors its photo asks for it that way (orientedSource).
+  const orientation = photoMatch?.[1] === undefined ? upright : parseOrientation(photoMatch[1]);
+  if (photoMatch && orientation) {
+    const [, , kind, photoId, size] = photoMatch;
     const photo = session.book.photos.get(photoId);
     const rendition = kind === 'thumb' ? 'thumb' : kind === 'proof-photo' ? 'export' : session.mode === 'edit' || session.photos === 'preview' ? 'preview' : 'export';
     const width = size && rendition === 'export' ? Number(size) : undefined;
     // The editor's book view asks only for photos on or near the screen; a cover renders in the background.
     const priority = session.photos === 'preview' ? 2 : session.mode === 'edit' && rendition === 'preview' ? 0 : 1;
-    if (photo) return net.fetch(pathToFileURL(await photoFile(photo, rendition, width, priority)).href);
+    if (photo) return net.fetch(pathToFileURL(await photoFile(photo, rendition, width, priority, orientation)).href);
   }
   return new Response(null, { status: 404 });
 }

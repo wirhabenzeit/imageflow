@@ -582,11 +582,11 @@ export function declaredInTemplate(layouts: Layouts) {
   };
 }
 
-// A box's content: the assignment and the crop focus. Box parameters belong to the box ID and stay put; per-layout
-// crops were made for this box's frames, so they do not travel with the content.
+// A box's content: the assignment, the crop focus and how the photo is turned. Box parameters belong to the box ID
+// and stay put; per-layout crops were made for this box's frames, so they do not travel with the content.
 function content(box: BoxState | undefined): Partial<BoxState> {
   if (!box?.photo && !box?.text) return {};
-  return box.photo ? { photo: box.photo, ...(box.focus ? { focus: box.focus } : {}) } : { text: box.text };
+  return box.photo ? { photo: box.photo, ...(box.focus ? { focus: box.focus } : {}), ...(box.rotation ? { rotation: box.rotation } : {}), ...(box.mirror ? { mirror: box.mirror } : {}) } : { text: box.text };
 }
 
 // Swaps the content of two boxes, on one spread or two; an empty box takes the content and leaves the other empty.

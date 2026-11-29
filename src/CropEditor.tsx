@@ -4,23 +4,24 @@ import { createPortal } from 'react-dom';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type { Rect } from './desktop';
 import { centered, getCrop, maxZoom, placementOf } from './spread';
-import type { Dimensions, Placement } from './spread';
+import type { Dimensions, Placement, Turn } from './spread';
 
 // A selected photo. Dragging it moves the photo inside its frame; pinching (or ctrl-scrolling) and the toolbar zoom
 // it. While it is selected, the whole photo shows faded around the frame, so you see what can be brought in; it
 // lets clicks through to neighbouring boxes. While a gesture runs, the rest of the book dims as well. Each gesture
 // is saved when it ends, as its own undoable edit; there is nothing to confirm. Plain scrolling keeps scrolling the
-// book. The toolbar sits at the bottom of the visible canvas, because the frame may extend past the visible area.
+// book. `[` and `]` turn the photo a quarter left or right in its box; `photo` and `src` are the turned picture's.
+// The toolbar sits at the bottom of the visible canvas, because the frame may extend past the visible area.
 //
 // A box the template draws with a render callback (`custom`) is not covered by a plain copy of the photo: the book frame
 // draws the gesture's placement through the template (`preview`), and the frame here only takes the gestures, so the
 // template's mask or artwork follows the crop. The faded photo still shows around the frame.
-export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, toolbarHost, custom = false, preview, children }: {
+export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, custom = false, preview, children }: {
   frame: Rect; photo: Dimensions; src: string; placement?: Placement; toolbarHost?: HTMLElement | null;
   // Backspace or Delete: takes the photo out of its box (UI-020), as Remove photo does.
   remove?: () => void;
   inchesPerPixel?: number; resolution?: { minimum: number; target: number };
-  settling: boolean; save: (placement: Placement) => void; close: () => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
+  settling: boolean; save: (placement: Placement) => void; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
   children?: ReactNode;
 }) {
   const aspect = frame.width / frame.height;
@@ -162,6 +163,12 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
     const step = event.shiftKey ? 0.05 : 0.01;
     const nudge = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
     if (event.key === 'Escape' || event.key === 'Enter') finish();
+    // Option is allowed: German and Swiss layouts, among others, type the brackets with it.
+    else if (turn && (event.key === '[' || event.key === ']') && !event.metaKey && !event.ctrlKey) {
+      // A pending gesture saves first, so the turn applies to the crop on screen and is its own Undo step.
+      if (pending.current) commit();
+      turn(event.key === '[' ? 'left' : 'right');
+    }
     else if (event.key === '+' || event.key === '=') {
       zoomAround(1.1);
       commitSoon();

@@ -1,5 +1,5 @@
 import { layoutFootprint, shownLayoutStates } from './layouts';
-import { Component, createContext, createElement, Fragment, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Component, createContext, createElement, Fragment, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { RenderedImage } from './rendered-image';
 import { Choice } from './choice';
@@ -20,7 +20,7 @@ import { splitFrontmatter } from './frontmatter';
 import type { TextMeta } from './frontmatter';
 import { markdownBlocks } from './markdown';
 import type { MarkdownBlock } from './markdown';
-import { getCrop, placementIn } from './spread';
+import { getCrop, orientationOf, orientedSize, orientedSource, placementIn } from './spread';
 import type { Crop, Placement as CropPlacement } from './spread';
 import { declarationConflicts, familyProblems } from './layouts';
 import type { VariantTags } from './layouts';
@@ -240,7 +240,7 @@ function bookCredits(book: RenderProject, template: Template, sequence: { spread
       const photoId = spread.boxes?.[id]?.photo;
       const found = photoId && Object.hasOwn(book.photos, photoId) ? book.photos[photoId] : undefined;
       if (!found) return [id, { params, photo: null }];
-      const { src: _src, ...photo } = structuredClone(found);
+      const { src: _src, ...photo } = structuredClone(orientedSize(found, spread.boxes?.[id]));
       return [id, { params, photo }];
     }));
     let returned: unknown;
@@ -289,7 +289,7 @@ export function spreadIndex(book: RenderProject, template: Template, sequence: {
         const found = photoId && Object.hasOwn(book.photos, photoId) ? book.photos[photoId] : undefined;
         if (!found) return { box: id, photoId, photo: null };
         // A deep copy, so freezing the index leaves nested metadata (such as `captured`) in the render input alone.
-        const { src: _src, ...photo } = structuredClone(found);
+        const { src: _src, ...photo } = structuredClone(orientedSize(found, spread.boxes[id]));
         return { box: id, photoId, photo };
       });
     };
@@ -814,6 +814,9 @@ function exportSource(photo: Photo & { src: string }, cssWidth: number, format: 
  * page, with the origin at the box's top-left corner, so they match the box's own layout size whatever the editor's
  * zoom. `image` is where the whole photo goes so that the box shows the host's crop; it usually extends past the box,
  * which clips it. `style` places an absolutely positioned HTML image there, in percentages of the box.
+ *
+ * A photo the user turned or mirrored in its box arrives that way: `src` is the turned picture, and `image`, `crop`
+ * and `ppi` describe it, so a callback draws it like any other photo.
  */
 export type PhotoRender = {
   src: string;
@@ -924,7 +927,12 @@ export function PhotoBox({ id, className, style, rect, children, decorative, 'da
   }
   const render = children;
   const box = spread.boxes[id];
-  const photo = box?.photo ? book.photos[box.photo] : undefined;
+  const stored = box?.photo ? book.photos[box.photo] : undefined;
+  // A box that turns or mirrors its photo draws the turned rendition, which is a photo like any other from here on:
+  // the crop, the resolution and a render callback all read the turned picture.
+  const { rotation, mirror } = orientationOf(box);
+  const photo = useMemo(() => stored && (rotation || mirror ? { ...orientedSize(stored, { rotation }), src: orientedSource(stored.src, { rotation, mirror }) } : stored),
+    [stored, rotation, mirror]);
   const saved = placementIn(box, spread.definition);
   const frame = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -1290,7 +1298,8 @@ function artworkValues(book: RenderProject, document: Parameters, spread: Spread
     if (box.type === 'photo') {
       const photo = assigned?.photo ? book.photos[assigned.photo] : null;
       if (!photo) return [id, { params, photo: null }];
-      const { src: _src, ...metadata } = photo;
+      // The size a template reads is the photo's as the box shows it: a quarter turn swaps width and height.
+      const { src: _src, ...metadata } = orientedSize(photo, assigned);
       return [id, { params, photo: metadata }];
     }
     return [id, { params, text: positions[spread.id + ':' + (page ? page + ':' : '') + id] ?? null }];

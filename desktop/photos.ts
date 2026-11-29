@@ -5,6 +5,8 @@ import { access, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/prom
 import { extname, join } from 'node:path';
 import sharp from 'sharp';
 import type { Photo } from '../src/project';
+import { orientationKey, upright } from '../src/spread';
+import type { Orientation } from '../src/spread';
 import type { ProvidedMetadata } from '../src/asset-facts';
 import { captureMetadata } from '../src/photo-metadata';
 import { decodedNatively, decodeNatively, nativeImageInfo } from './photo-decode';
@@ -94,16 +96,20 @@ async function scheduled<T>(job: Job, run: () => Promise<T>) {
 const pending = new Map<string, { job: Job; work: Promise<string> }>();
 
 // Export renditions are resampled to `width` pixels when the placement needs fewer pixels than the original has.
-export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width?: number, priority: PhotoPriority = 1) {
-  const resample = rendition === 'export' && width !== undefined && width < photo.width ? width : undefined;
+// A box that turns or mirrors its photo asks for the rendition turned that way (`orientation`); `width` is then the
+// turned picture's.
+export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width?: number, priority: PhotoPriority = 1, orientation: Orientation = upright) {
+  const turned = orientation.rotation !== 0 || orientation.mirror;
+  const fullWidth = orientation.rotation % 180 ? photo.height : photo.width;
+  const resample = rendition === 'export' && width !== undefined && width < fullWidth ? width : undefined;
   const unchanged = async () => {
     if (await realpath(photo.original) !== photo.original || (photo.observation && observation(await stat(photo.original, { bigint: true })) !== photo.observation)) {
       throw new Error('The original photo changed. Reload the book.');
     }
   };
-  if (rendition === 'export' && !resample && photo.passthrough) { await unchanged(); return photo.original; }
+  if (rendition === 'export' && !resample && !turned && photo.passthrough) { await unchanged(); return photo.original; }
   const extension = photo.alpha ? '.png' : '.jpg';
-  const path = join(photo.cache, photo.key + '-' + rendition + (resample ? '-' + resample : '') + extension);
+  const path = join(photo.cache, photo.key + '-' + rendition + (resample ? '-' + resample : '') + (turned ? '-t' + orientationKey(orientation) : '') + extension);
   const queued = pending.get(path);
   if (queued) {
     // A rendition queued for the background moves up when the editor shows it.
@@ -131,10 +137,13 @@ export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width
         input = join(staging, 'decoded.tiff');
         // Twice the size needed, so the last step down is sharp's, as for any photo: of a thumbnail or preview, or of a
         // print rendition for a placement that needs fewer pixels than the photo has. Otherwise at full size.
-        const needed = size ?? (resample ? Math.ceil(resample * Math.max(photo.width, photo.height) / photo.width) : undefined);
+        const needed = size ?? (resample ? Math.ceil(resample * Math.max(photo.width, photo.height) / fullWidth) : undefined);
         await decodeNatively(photo.original, { file: input, ...(needed ? { size: needed * 2 } : {}) });
       }
       const image = sharp(input).autoOrient().withIccProfile('srgb');
+      // Mirrored first, then turned: sharp applies them in this order whatever the order of the calls.
+      if (orientation.mirror) image.flop();
+      if (orientation.rotation) image.rotate(orientation.rotation);
       if (size) {
         image.resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true });
       } else if (resample) {

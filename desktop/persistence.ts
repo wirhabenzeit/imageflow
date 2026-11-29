@@ -195,7 +195,8 @@ function requireBookFormat(manifests: ProjectManifests) {
   const project = projectSchema.parse(JSON.parse(manifests['project.json'].toString('utf8')));
   const photos = photoIndexSchema.parse(JSON.parse(manifests['photos.json'].toString('utf8')));
   const written = (JSON.parse(manifests['project.json'].toString('utf8')) as { schemaVersion: number }).schemaVersion;
-  if (bookFormatOf(project, photos) === 4 && written < 4) throw new Error('project.json must be saved as book format 4 for photos.json. Nothing was saved.');
+  const needed = bookFormatOf(project, photos);
+  if (needed >= 4 && written < needed) throw new Error('project.json must be saved as book format ' + needed + (needed === 4 ? ' for photos.json' : '') + '. Nothing was saved.');
 }
 
 function decodeSource(name: typeof names[number], text: string) {

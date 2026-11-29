@@ -1,6 +1,6 @@
 {
   "bookFormat": {
-    "schemaVersion": 4,
+    "schemaVersion": 5,
     "project.json": {
       "type": "object",
       "properties": {
@@ -10,7 +10,8 @@
             1,
             2,
             3,
-            4
+            4,
+            5
           ]
         },
         "title": {
@@ -291,6 +292,18 @@
                     ],
                     "additionalProperties": {}
                   },
+                  "rotation": {
+                    "type": "number",
+                    "enum": [
+                      90,
+                      180,
+                      270
+                    ]
+                  },
+                  "mirror": {
+                    "type": "boolean",
+                    "const": true
+                  },
                   "params": {
                     "default": {},
                     "type": "object",
@@ -540,6 +553,18 @@
                       ],
                       "additionalProperties": {}
                     },
+                    "rotation": {
+                      "type": "number",
+                      "enum": [
+                        90,
+                        180,
+                        270
+                      ]
+                    },
+                    "mirror": {
+                      "type": "boolean",
+                      "const": true
+                    },
                     "params": {
                       "default": {},
                       "type": "object",
@@ -779,6 +804,18 @@
                                 "centerY"
                               ],
                               "additionalProperties": {}
+                            },
+                            "rotation": {
+                              "type": "number",
+                              "enum": [
+                                90,
+                                180,
+                                270
+                              ]
+                            },
+                            "mirror": {
+                              "type": "boolean",
+                              "const": true
                             },
                             "params": {
                               "default": {},
@@ -1020,6 +1057,18 @@
                               ],
                               "additionalProperties": {}
                             },
+                            "rotation": {
+                              "type": "number",
+                              "enum": [
+                                90,
+                                180,
+                                270
+                              ]
+                            },
+                            "mirror": {
+                              "type": "boolean",
+                              "const": true
+                            },
                             "params": {
                               "default": {},
                               "type": "object",
@@ -1222,6 +1271,18 @@
                             "centerY"
                           ],
                           "additionalProperties": {}
+                        },
+                        "rotation": {
+                          "type": "number",
+                          "enum": [
+                            90,
+                            180,
+                            270
+                          ]
+                        },
+                        "mirror": {
+                          "type": "boolean",
+                          "const": true
                         },
                         "params": {
                           "default": {},
@@ -3736,6 +3797,18 @@
                         },
                         "zoom": {
                           "$ref": "#/$defs/__schema25"
+                        },
+                        "rotation": {
+                          "type": "number",
+                          "enum": [
+                            0,
+                            90,
+                            180,
+                            270
+                          ]
+                        },
+                        "mirror": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -4869,6 +4942,12 @@
                   "type": "string"
                 }
               },
+              "unchanged": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "affectedSpreads": {
                 "type": "array",
                 "items": {
@@ -5700,6 +5779,18 @@
                     },
                     "zoom": {
                       "$ref": "#/$defs/__schema21"
+                    },
+                    "rotation": {
+                      "type": "number",
+                      "enum": [
+                        0,
+                        90,
+                        180,
+                        270
+                      ]
+                    },
+                    "mirror": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -6088,6 +6179,12 @@
             "type": "boolean"
           },
           "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unchanged": {
             "type": "array",
             "items": {
               "type": "string"

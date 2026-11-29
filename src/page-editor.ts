@@ -32,7 +32,8 @@ function sourceState(sheet: SpreadState, item: KeptItem): BoxState | undefined {
   const state = displaced?.state ?? scopeState(sheet, item.location === 'spread' ? undefined : item.location)?.boxes[item.id];
   return state && (item.kind === 'photo' ? state.photo : state.text) === item.source ? state : undefined;
 }
-const assignment = (state: BoxState) => state.photo ? { photo: state.photo, ...(state.focus ? { focus: structuredClone(state.focus) } : {}) }
+const assignment = (state: BoxState) => state.photo ? { photo: state.photo, ...(state.focus ? { focus: structuredClone(state.focus) } : {}),
+    ...(state.rotation ? { rotation: state.rotation } : {}), ...(state.mirror ? { mirror: state.mirror } : {}) }
   : state.text ? { text: state.text } : {};
 
 // Place in... swaps assignments, as dragging content does. Box settings stay with their IDs; crops are reset for

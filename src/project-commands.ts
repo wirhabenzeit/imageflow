@@ -14,7 +14,7 @@ import { assetUsage } from './asset-usage';
 import { closestIds } from './closest-ids';
 import { coverLayoutsFor } from './cover';
 import type { LayoutState, PageSide, ProjectFiles, SpreadState, Values } from './project';
-import { maxZoom, setPlacement } from './spread';
+import { maxZoom, orientationOf, reorient, setPlacement } from './spread';
 import { insertionProblem, spreadOrder } from './spread-order';
 
 const id = identifier.refine((value) => value.length <= 256, 'Identifiers must be at most 256 characters.');
@@ -34,6 +34,10 @@ const placement = {
   zoom: z.number().min(1).max(maxZoom).describe('1 fills the box with the whole photo cropped to its shape; larger values zoom in.'),
 };
 const placementSchema = z.strictObject(placement);
+const orientation = {
+  rotation: z.literal([0, 90, 180, 270]).optional().describe('Turn the photo, degrees clockwise.'),
+  mirror: z.boolean().optional().describe('Mirror left to right, before turning.'),
+};
 const focus = z.strictObject({ centerX: placement.centerX, centerY: placement.centerY })
   .describe('The point to keep visible when the photo is cropped to other layouts.');
 const initialBox = z.strictObject({
@@ -137,9 +141,9 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('clear_box'), ...boxTarget.shape }).refine(validAddress, addressMessage).describe('Remove the content of a box.'),
   z.strictObject({ op: z.literal('swap_content'), from: boxTarget.describe('First box.'), to: boxTarget.describe('Second box.') })
     .describe('Exchange the contents of two boxes, on the same or different spreads.'),
-  z.strictObject({ op: z.literal('set_crop'), ...boxTarget.shape, ...placement })
+  z.strictObject({ op: z.literal('set_crop'), ...boxTarget.shape, ...placement, ...orientation })
     .refine(validAddress, addressMessage)
-    .describe('Set the crop of the photo in a box for the spread\'s current layout.'),
+    .describe('Set the crop of the photo in a box for the spread\'s current layout, measured on the photo as turned. A turn applies in every layout.'),
   z.strictObject({ op: z.literal('set_photo_metadata'), photo: id.describe('Photo source ID.'), values: z.strictObject({
     title: z.string().nullable().optional().describe('Short title of the photo.'),
     caption: z.string().nullable().optional().describe('Caption text that templates may print with the photo.'),
@@ -642,7 +646,7 @@ export function applyProjectCommands(
         const before = own(state.boxes, operation.box);
         const source = operation.kind === 'photo' ? before?.photo : before?.text;
         // It changes nothing, and says so in `unchanged`, so a batch's lists account for each of its commands (27 Nov).
-        if (source === operation.source && !before?.crops && !before?.focus) {
+        if (source === operation.source && !before?.crops && !before?.focus && !before?.rotation && !before?.mirror) {
           unchanged.push(operation.kind[0].toUpperCase() + operation.kind.slice(1) + ' ' + operation.source + ' was already in ' + operation.box + ' on ' + spread.id);
           break;
         }
@@ -664,6 +668,8 @@ export function applyProjectCommands(
         for (const { id, boxes } of places) for (const { state, location, box, aside } of boxes) {
           state.photo = operation.with;
           const where = (id === coverInstance ? 'cover' : id) + (location === 'spread' ? '' : ' ' + location) + ' ' + box + (aside ? ' (set aside)' : '');
+          // How the box turned the photo belongs with its crop: kept for the same picture, dropped for another.
+          if (!sameShape) { delete state.rotation; delete state.mirror; }
           if (!state.crops && !state.focus) { none.push(where); continue; }
           if (sameShape) { kept.push(where); continue; }
           delete state.crops; delete state.focus;
@@ -705,7 +711,7 @@ export function applyProjectCommands(
         const before = own(state.boxes, operation.box);
         // Saved content outside the current layout, including content no layout declares any more, can be cleared too.
         if (!before) findBox(state, operation.box);
-        if (!before || (!before.photo && !before.text && !before.crops && !before.focus)) break;
+        if (!before || (!before.photo && !before.text && !before.crops && !before.focus && !before.rotation && !before.mirror)) break;
         const layouts = operation.cover ? template.coverLayouts ?? {} : template.spreads;
         if (Object.values(layouts).some((layout) => own(layout.boxes, operation.box))) discardContent(state, operation.box);
         // No layout can show or edit this box, so its parameters go with its content.
@@ -730,7 +736,8 @@ export function applyProjectCommands(
           requireSource(kind, source);
         }
         if (moving.photo === displaced?.photo && moving.text === displaced?.text && !moving.crops && !displaced?.crops &&
-            moving.focus?.centerX === displaced?.focus?.centerX && moving.focus?.centerY === displaced?.focus?.centerY) break;
+            moving.focus?.centerX === displaced?.focus?.centerX && moving.focus?.centerY === displaced?.focus?.centerY &&
+            moving.rotation === displaced?.rotation && moving.mirror === displaced?.mirror) break;
         if (!displaced) to.boxes[operation.to.box] = { params: {} };
         swapContent(from, operation.from.box, to, operation.to.box);
         changed('Swapped content between ' + operation.from.box + ' and ' + operation.to.box, [fromSheet.id, toSheet.id], fromType === 'markdown');
@@ -743,6 +750,11 @@ export function applyProjectCommands(
         if (!box?.photo) fail('EMPTY_BOX', 'Assign a photo before setting its crop.');
         requireSource('photo', box.photo);
         const before = JSON.stringify(box);
+        if (operation.rotation !== undefined || operation.mirror !== undefined) {
+          const current = orientationOf(box);
+          // The crops saved for the spread's other layouts, and the focus, follow the picture.
+          reorient(box, { rotation: operation.rotation ?? current.rotation, mirror: operation.mirror ?? current.mirror });
+        }
         setPlacement(box, state.definition!, { centerX: operation.centerX, centerY: operation.centerY, zoom: operation.zoom });
         if (before !== JSON.stringify(box)) changed('Updated crop of ' + operation.box, [spread.id]);
         break;
