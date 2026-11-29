@@ -211,6 +211,32 @@ end
 
 -- The long edge asked for, in pixels: Lightroom answers with the preview level of at least this size it keeps.
 local thumbnailEdge = 1400
+-- The levels it keeps for that are 1440 px, or 720 px while a photo is edited in Develop. Just after the user leaves
+-- Develop, it may answer for the photo edited there with a picture at the photo's full size that holds only a few
+-- hundred pixels of detail (F-057: 3503 × 4475 and 7008 × 4672, then the 1440 px level a second later). An answer
+-- this much larger than asked for is not a preview: it is treated as refused, and the photo is asked for again.
+local largestThumbnail = thumbnailEdge * 1.5
+
+--- A JPEG's pixel size from its frame header, or nil. Walks the segments rather than searching the bytes.
+local function jpegSize(bytes)
+  if type(bytes) ~= 'string' or bytes:byte(1) ~= 0xFF or bytes:byte(2) ~= 0xD8 then return nil end
+  local position = 3
+  while position + 8 <= #bytes do
+    if bytes:byte(position) ~= 0xFF then return nil end
+    local marker = bytes:byte(position + 1)
+    if marker == 0xFF then position = position + 1
+    elseif marker == 0x01 or (marker >= 0xD0 and marker <= 0xD7) then position = position + 2
+    else
+      -- Start of frame: every SOFn but DHT (C4), JPG (C8) and DAC (CC).
+      if marker >= 0xC0 and marker <= 0xCF and marker ~= 0xC4 and marker ~= 0xC8 and marker ~= 0xCC then
+        return bytes:byte(position + 7) * 256 + bytes:byte(position + 8), bytes:byte(position + 5) * 256 + bytes:byte(position + 6)
+      end
+      if marker == 0xDA or marker == 0xD9 then return nil end
+      position = position + 2 + bytes:byte(position + 2) * 256 + bytes:byte(position + 3)
+    end
+  end
+end
+Catalog.jpegSize = jpegSize
 -- How long Lightroom may take for one job's thumbnails; it builds previews it does not have yet.
 local thumbnailTimeout = 60
 
@@ -238,7 +264,11 @@ function Catalog.thumbnails(items, folder)
       if answered or closed then return end
       answered = true
       waiting = waiting - 1
-      if type(jpeg) == 'string' and #jpeg > 0 then data[photo] = jpeg else problems[photo] = tostring(problem or 'Lightroom has no preview.') end
+      local width, height = jpegSize(jpeg)
+      if type(jpeg) ~= 'string' or #jpeg == 0 then problems[photo] = tostring(problem or 'Lightroom has no preview.')
+      elseif width and math.max(width, height) > largestThumbnail then
+        problems[photo] = 'Lightroom answered with a provisional picture (' .. width .. ' × ' .. height .. ' px), not a preview.'
+      else data[photo] = jpeg end
     end
     local ok, request = LrTasks.pcall(function() return photo:requestJpegThumbnail(thumbnailEdge, thumbnailEdge, answer) end)
     if ok then requests[index] = request else answer(nil, request) end

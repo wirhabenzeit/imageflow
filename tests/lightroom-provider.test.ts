@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import sharp from 'sharp';
 import { join, resolve } from 'node:path';
 import { LightroomBridge } from '../desktop/lightroom/bridge';
 import { captureTime, lightroomFacts, lightroomProvider } from '../desktop/providers/lightroom';
@@ -606,6 +607,22 @@ test('a thumbnail too small to lay out by is replaced by a render', async (t) =>
   f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
   assert.deepEqual((await f.changes(f.loaded)).reload, ['lr1']);
   assert.equal(renderJobs(f.plugin).length, 1);
+});
+
+test('a provisional picture at the photo’s full size, as Lightroom gives just after Develop, is never stored: the photo is rendered (F-057)', async (t) => {
+  const f = await bookWithLightroom(t);
+  const before = f.facts.get('lr1')!;
+  f.plugin.keptEdge.set(uuid(1), 6000);
+  f.plugin.keptColor.set(uuid(1), '#ff00ff');
+  f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
+  assert.deepEqual((await f.changes(f.loaded)).reload, ['lr1']);
+  assert.deepEqual(renderJobs(f.plugin).map((job) => [job.uuids, job.size]), [[[uuid(1)], 'preview']]);
+  const fact = f.facts.get('lr1')!;
+  assert.notEqual(fact.digest, before.digest);
+  const stored = await f.proxies.path(fact.digest);
+  const { dominant } = await sharp(stored!).stats();
+  assert.ok(dominant.g > 200 && dominant.r < 50, 'the render, not the provisional picture');
+  assert.equal(fact.revisions?.contentRevision, f.plugin.developHash(uuid(1)));
 });
 
 test('a small thumbnail of a panorama is too small by the panorama’s long edge, and its new shape is still reported', async (t) => {

@@ -204,6 +204,11 @@ function outOfDateFact(facts: AssetFacts, previous: AssetFact, { ref, facts: rep
 const compressions = 8;
 // A kept preview smaller than this on its long edge, of a larger photo, is replaced by one made from the photo.
 const smallestKept = 1000;
+// A kept preview larger than this is no preview: Lightroom keeps 1440 px ones, but just after the user leaves Develop
+// it may answer for the photo edited there with a picture at the photo's full size and only a few hundred pixels of
+// detail (F-057). Such a picture is never stored; the photo is made into a preview instead. Plugin 1.3.1 refuses it
+// itself; this covers older ones.
+const largestKept = previewEdge * 1.5;
 
 export type RefreshOptions = {
   staging: string; signal?: AbortSignal;
@@ -348,6 +353,12 @@ async function fetchPreviews(folder: string, provider: SourceProvider<Locator>, 
             const previous = facts.get(ref.id);
             // Too small to lay out by: used only until one made from the photo replaces it.
             const { width = 0, height = 0 } = result.kept ? await sharp(input).metadata() : {};
+            if (result.kept && Math.max(width, height) > largestKept) {
+              // The picture there was, if any, stays until the photo's own preview replaces it.
+              if (entry.held) keep(entry, 'Preview unavailable: The source answered with a provisional picture.');
+              next.push({ ...entry, rendering: 'always' });
+              return;
+            }
             const small = result.kept && Math.max(width, height) < Math.min(smallestKept, Math.max(reported.facts.width, reported.facts.height));
             const bytes = await compactPreview(input);
             const digest = createHash('sha256').update(bytes).digest('hex');
