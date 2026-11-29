@@ -1,4 +1,4 @@
-import { scopeSpread } from '../src/project';
+import { scopeSpread, sheetIn } from '../src/project';
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, copyFile, mkdir, readFile, readdir, realpath, rm, rmdir, stat, utimes } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { bundledFontCoverage } from './fonts';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { BuildFailure, Loader } from 'esbuild';
 import type { AuthoringDiagnostic } from '../src/authoring';
-import { boxBase, parseDocument, photoIndexSchema, projectSchema, unsupportedBookMessage, withBookFormat } from '../src/project';
+import { boxBase, coverInstance, parseDocument, photoIndexSchema, projectSchema, unsupportedBookMessage, withBookFormat } from '../src/project';
 import type { FixtureMarking, PhotoIndex, Project, ProjectFile, ProjectFiles, RenderProject } from '../src/project';
 import { renderOrigin } from '../src/desktop';
 import type { ImportCounts, ImportRequest, ProjectSummary } from '../src/desktop';
@@ -770,8 +770,9 @@ async function finishImport(book: OpenProject, { project, photoIndex }: ProjectF
   request: Pick<ImportRequest, 'target' | 'kind'>, progress: ((value: ImportProgress) => void) | undefined, checkpoint: SaveCheckpoint) {
   if (!imported.length || (!request.target && !(counts.photos + counts.texts + counts.files))) return book;
   if (request.target && request.kind && request.kind !== 'file') {
-    const spread = scopeSpread(project.spreads.find(({ id }) => id === request.target?.spread), request.target.page);
-    if (!spread) throw new Error('The selected spread no longer exists.');
+    // The target is a sheet of the book: a spread, or the exterior cover.
+    const spread = scopeSpread(sheetIn(project, request.target.spread), request.target.page);
+    if (!spread) throw new Error(request.target.spread === coverInstance ? 'The cover has no layout to place this in.' : 'The selected spread no longer exists.');
     const id = request.target.box;
     spread.boxes[id] = {
       ...boxBase(spread.boxes[id]),

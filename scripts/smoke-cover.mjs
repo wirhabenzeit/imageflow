@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
@@ -85,6 +85,22 @@ try {
   // The Inspector shows the cover as it shows a spread: its layouts as previews, and what is on it.
   const layouts = window.getByRole('radiogroup', { name: 'Layout', exact: true });
   await window.locator('.layout-picker.placed').waitFor();
+  // A layout dragged onto the cover is chosen for it, as one dragged onto a spread is.
+  const waitCover = async (matches, message) => {
+    for (let wait = Date.now(); !matches((await readProject()).cover); await new Promise((resolve) => setTimeout(resolve, 100))) {
+      if (Date.now() - wait > 20000) throw new Error(message);
+    }
+  };
+  const sheet = await window.locator(coverReady).boundingBox();
+  await window.evaluate(({ x, y }) => {
+    const data = new DataTransfer();
+    data.setData('application/x-imageflow-layout', 'wrapPhoto');
+    for (const type of ['dragover', 'drop']) document.querySelector('.canvas').dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: data }));
+  }, { x: sheet.x + sheet.width / 2, y: sheet.y + sheet.height / 2 });
+  await waitCover((cover) => cover?.definition === 'wrapPhoto', 'The layout dropped on the cover was not chosen.');
+  await undoBook(window, 'undo', false);
+  await waitCover((cover) => cover === undefined, 'Undo did not take the cover layout back.');
+  await window.locator(coverReady).waitFor();
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true }).click();
   await window.frameLocator(coverReady).locator('[data-box="hero"]').waitFor();
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true, checked: true }).waitFor();
@@ -162,6 +178,51 @@ try {
   }, fitted);
   await window.getByRole('button', { name: 'Return to Fit', exact: true }).click();
   await typeOnCover('A physical cover');
+
+  // What acts on a sheet acts on the cover. Pointing at its photo in the Inspector outlines the box on the cover.
+  await contents.getByRole('button', { name: 'Edit Cover photo', exact: true }).hover();
+  await window.locator('.box-highlight[data-canvas-spread=".cover"]').waitFor();
+  await window.mouse.move(1, 1);
+  await window.waitForFunction(() => !document.querySelector('.box-highlight[data-canvas-spread=".cover"]'));
+  // Replace Photo… in the box's menu imports a file into the cover's box: here a copy of a photo the book holds, which
+  // the import recognises and places.
+  const replacement = join(work, 'replacement.jpg');
+  await copyFile(join(folder, photos[other].path), replacement);
+  await app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }); }, [replacement]);
+  const canvasBox = await window.locator('.canvas').boundingBox();
+  const heroAt = async () => { const box = await inWindow('[data-box="hero"]'); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
+  let at = await heroAt();
+  await popupAction(app, window, window.locator('.canvas'), 'Replace Photo…', { button: 'right', position: { x: at.x - canvasBox.x, y: at.y - canvasBox.y } });
+  await waitCover((cover) => cover.boxes.hero.photo === other, 'The file chosen with Replace Photo… was not placed on the cover.');
+  await window.locator(coverReady).waitFor();
+  // A source selected in Assets takes the Inspector; a click on the cover selects the cover again, and opens nothing.
+  await popupAction(app, window, contents.getByRole('button', { name: 'Edit Cover photo', exact: true }), 'Show in Assets', { button: 'right' });
+  await contents.waitFor({ state: 'detached' });
+  at = await heroAt();
+  await window.mouse.click(at.x, at.y);
+  await contents.getByRole('button', { name: 'Edit Cover photo', exact: true }).waitFor();
+  assert.equal(await window.locator('.crop-editor').count(), 0);
+  for (let wait = Date.now(); (await readProject()).cover.boxes.hero.photo !== photo; await new Promise((resolve) => setTimeout(resolve, 250))) {
+    if (Date.now() - wait > 20000) throw new Error('The first photo dropped back on the cover was not placed.');
+    await dropOnCover(photo, at.x, at.y);
+  }
+  await window.locator(coverReady).waitFor();
+  // The book keeps its reading position while the cover is shown.
+  await window.getByRole('radio', { name: 'Content', exact: true }).click();
+  await window.locator(ready).waitFor();
+  const scrolled = await window.evaluate(async () => {
+    const canvas = document.querySelector('.canvas');
+    canvas.scrollTop = Math.round(canvas.scrollHeight / 2);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return canvas.scrollTop;
+  });
+  assert.ok(scrolled > 500, 'the book scrolls');
+  await window.getByRole('radio', { name: 'Cover', exact: true }).click();
+  await window.locator(coverReady).waitFor();
+  await window.getByRole('radio', { name: 'Content', exact: true }).click();
+  await window.waitForFunction((scrolled) => Math.abs(document.querySelector('.canvas').scrollTop - scrolled) < 4, scrolled);
+  await window.getByRole('radio', { name: 'Cover', exact: true }).click();
+  await window.locator(coverReady).waitFor();
 
   let destination = 0;
   async function exportPdf(name, pageCount, width, height, trimWidth, trimHeight, expectLegacyLimit = false) {

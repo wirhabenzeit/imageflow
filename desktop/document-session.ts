@@ -27,7 +27,7 @@ import { mkdtemp, realpath, readdir, rm, stat, mkdir, rename, rmdir } from 'node
 import { basename, dirname, join, relative } from 'node:path';
 import { channels, desktopScheme, issueText, renderOrigin, renderOrigins } from '../src/desktop';
 import type { AgentLeaseReply, BookMenuState, CanvasLayout, ImportRequest, Issue, ProjectChange, ProjectSummary, Result, TaskProgress } from '../src/desktop';
-import { coverInstance, identifier } from '../src/project';
+import { coverInstance, identifier, sheetIdentifier } from '../src/project';
 import { parseActiveEditor } from '../src/mcp-results';
 import type { RenderProject } from '../src/project';
 import { printBook, printProof, savePdf } from './export';
@@ -1694,7 +1694,7 @@ export class DocumentSession {
         !request.accept.every((ext) => typeof ext === 'string' && /^\.[a-z0-9]{1,10}$/.test(ext)))) {
       throw new Error('Invalid file import.');
     }
-    if (request.target && (!request.kind || !identifier.safeParse(request.target.box).success || !identifier.safeParse(request.target.spread).success)) {
+    if (request.target && (!request.kind || !identifier.safeParse(request.target.box).success || !sheetIdentifier.safeParse(request.target.spread).success)) {
       throw new Error('Invalid import target.');
     }
     let paths = request.paths;

@@ -1,4 +1,4 @@
-import { bookFormatOf, boxBase, coverInstance, scopeSpread } from '../src/project';
+import { bookFormatOf, boxBase, coverInstance, scopeSpread, sheetIn } from '../src/project';
 import { parseOrientation, upright } from '../src/spread';
 import { hidden } from './background-mode';
 import { AppUpdater } from './updates';
@@ -3168,7 +3168,7 @@ void app.whenReady().then(async () => {
         const path = await sourceOriginal(document.book.folder, source).catch(() => undefined);
         if (!path || path !== request.paths[0]) continue;
         const files = structuredClone({ project: document.book.project, photoIndex: document.book.photoIndex });
-        const spread = scopeSpread(files.project.spreads.find(({ id }) => id === request.target!.spread), request.target.page);
+        const spread = scopeSpread(sheetIn(files.project, request.target.spread), request.target.page);
         if (!spread) throw new Error('The spread changed.');
         spread.boxes[request.target.box] = { ...boxBase(spread.boxes[request.target.box]),
           ...(request.kind === 'photo' ? { photo: source.id } : { text: source.id }) };
