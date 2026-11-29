@@ -661,9 +661,10 @@ export class DocumentSession {
   private askingElsewhere = false;
   /**
    * Asks about a book that does not sync here but is a copy of one that does (`SyncService.copyOfSyncedBook`): sync it
-   * as that book, make it a separate book, or not sync it. Set by the app; looked at once per open.
+   * as that book, make it a separate book, or not sync it. Set by the app; looked at once per open, once the remote
+   * answered: false when it could not be read, and the next look at the remote (a focus) asks it again.
    */
-  syncCopy?: () => Promise<void>;
+  syncCopy?: () => Promise<boolean>;
   private copyLooked = false;
   /** The configured remote, for a book that syncs with it on this Mac. A stopped book has no traffic with it. */
   private async syncedRemote() {
@@ -692,9 +693,11 @@ export class DocumentSession {
         .finally(() => { this.askingElsewhere = false; });
     }
     // A copy of a synced book opens with no record of its own here (it is keyed by the package, ADR 0010).
-    if (standing.sync === 'off' && !this.syncing && !this.copyLooked && !this.book.readOnly && !this.syncExcluded && this.syncCopy) {
+    // Not while the remote cannot be read (`standing.error`): whether the book is a copy is not known then.
+    if (standing.sync === 'off' && !standing.error && !this.syncing && !this.copyLooked && !this.book.readOnly && !this.syncExcluded && this.syncCopy) {
       this.copyLooked = true;
-      void this.syncCopy().catch((error) => { if (!this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, errorMessage(error)); });
+      void this.syncCopy().then((looked) => { if (!looked) this.copyLooked = false; },
+        (error) => { if (!this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, errorMessage(error)); });
     }
     if (standing.sync !== 'syncing' && standing.sync !== 'unavailable') {
       if (notice && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, notice);

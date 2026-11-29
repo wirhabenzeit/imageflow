@@ -276,7 +276,7 @@ test('a copy of a synced book asks whether it continues as the book: iCloud by n
   const icloud = syncCopyQuestion({ title: 'Kyrgyzstan', backend: 'iCloud', icloud: true });
   assert.equal(icloud.message, 'This book is a copy of “Kyrgyzstan”, which syncs with iCloud.');
   assert.doesNotMatch(icloud.message + icloud.detail, /iCloud Drive|“iCloud”/);
-  assert.deepEqual([icloud.buttons, icloud.defaultId, icloud.cancelId], [['Continue Syncing', 'Make Separate Book', 'Don’t Sync'], 0, 2]);
+  assert.deepEqual([icloud.buttons, icloud.defaultId, icloud.cancelId], [['Continue Syncing', 'Make Separate Book', 'Don’t Sync', 'Not Now'], 0, 3], 'Escape is Not Now, which saves no answer');
   const folder = syncCopyQuestion({ title: 'Trip', backend: 'Books', icloud: false, original: '~/Documents/photobooks/Trip.imageflow' });
   assert.equal(folder.message, 'This book is a copy of “Trip”, which syncs with “Books”.');
   assert.match(folder.detail, /^The original is at ~\/Documents\/photobooks\/Trip\.imageflow and syncs on this Mac\. If this copy takes over, the original stops syncing here\./);

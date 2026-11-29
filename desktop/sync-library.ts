@@ -94,7 +94,8 @@ export function deleteFromSyncQuestion({ title, backend, here, away }: { title: 
  * What a book asks when it opens as a copy of a book that syncs (`SyncService.copyOfSyncedBook`): its sync record is
  * the package's, so a copy, or a move that made a new package, has none. `original` is the package on this Mac that
  * syncs as that book, when there is one: syncing this copy then stops it. iCloud is named as such; a folder or bucket
- * by its name in quotes. Buttons: sync this copy as the book (0), make it a separate book (1), don't sync (2).
+ * by its name in quotes. Buttons: sync this copy as the book (0), make it a separate book (1), don't sync (2), and
+ * Not Now (3), which Escape picks, so dismissing it saves no answer.
  */
 export function syncCopyQuestion({ title, backend, icloud, original }: { title: string; backend: string; icloud: boolean; original?: string }) {
   const where = icloud ? 'iCloud' : '“' + backend + '”';
@@ -103,7 +104,7 @@ export function syncCopyQuestion({ title, backend, icloud, original }: { title: 
     ? 'The original is at ' + original + ' and syncs on this Mac. If this copy takes over, the original stops syncing here. ' + separate
     : 'Continue syncing it as the same book, or make it a separate one. ' + separate;
   return { message: 'This book is a copy of “' + title + '”, which syncs with ' + where + '.', detail,
-    buttons: [original ? 'Sync This Copy Instead' : 'Continue Syncing', 'Make Separate Book', 'Don’t Sync'], defaultId: 0, cancelId: 2 };
+    buttons: [original ? 'Sync This Copy Instead' : 'Continue Syncing', 'Make Separate Book', 'Don’t Sync', 'Not Now'], defaultId: 0, cancelId: 3 };
 }
 
 /**

@@ -469,7 +469,8 @@ try {
   const movedWindow = await windowId(moved);
   const copyAsked = await waitForPrompt((prompt) => prompt.message === copyQuestion && prompt.window === movedWindow);
   assert.match(copyAsked.detail, /^The original is at .*Sync Book\.imageflow and syncs on this Mac\./);
-  assert.deepEqual(copyAsked.buttons, ['Sync This Copy Instead', 'Make Separate Book', 'Don’t Sync']);
+  assert.deepEqual(copyAsked.buttons, ['Sync This Copy Instead', 'Make Separate Book', 'Don’t Sync', 'Not Now']);
+  assert.equal(copyAsked.cancelId, 3, 'Escape is Not Now');
   await statusIs(moved, 'in-sync');
   assert.equal((await current(moved)).project.bookId, again, 'the copy continues as the same book');
   await waitForPage(desktop, () => !document.querySelector('.sync-status'));

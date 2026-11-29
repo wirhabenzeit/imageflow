@@ -2257,9 +2257,14 @@ core('a copy of a synced book opens with no record of its own, is found by its l
   assert.equal((await service.standing(separate.folder)).sync, 'off');
   const { remote } = await service.connect();
   assert.deepEqual((await remoteBooks(remote)).map((book) => book.bookId), [await bookId(copy)]);
-  // A copy of a book deleted from sync is no book to continue.
   const late: Mac = { ...a, folder: join(a.base, 'Late.imageflow') };
   await cp(copy.folder, late.folder, { recursive: true });
+  // While the remote cannot be read, whether a book is a copy is not known: it rejects, so the app looks again later.
+  await rename(backend.path, backend.path + ' away');
+  await assert.rejects(service.copyOfSyncedBook(late.folder), /not available/);
+  await rename(backend.path + ' away', backend.path);
+  assert.ok(await service.copyOfSyncedBook(late.folder));
+  // A copy of a book deleted from sync is no book to continue.
   await remote.deleteBook(await bookId(copy));
   assert.equal(await service.copyOfSyncedBook(late.folder), undefined);
 });
