@@ -163,8 +163,10 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
   useEffect(() => { onShown(ready && !failed); return () => onShown(false); }, [ready, failed]);
   // A caption belongs to the photo, so typing it here changes it wherever else the photo is placed: say where.
   const elsewhere = opened.caption?.photo && caption ? captionElsewhere(caption.usage, opened.caption.photo, spread.id) : undefined;
+  // After Done the editor stays open until its own save has rendered. That render pauses the held editor in App,
+  // but it is this editor's save, not a change to warn about, so no recovery message shows meanwhile.
   const message = problem || (stale ? (opened.caption ? 'This caption' : 'This field') + ' changed while you were typing. Copy your text below, then choose Discard to continue.'
-    : blocked ? blocked + ' Your typing is kept. Wait, or copy it below and choose Discard to continue.' : '') || error;
+    : blocked && !finishing ? blocked + ' Your typing is kept. Wait, or copy it below and choose Discard to continue.' : '') || error;
   const toolbar = host && createPortal(<div className="item-controls crop-toolbar inline-editor-bar inline-text-bar" ref={panel} role="toolbar"
     aria-label={'Edit ' + opened.param.label} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {

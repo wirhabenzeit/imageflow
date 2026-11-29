@@ -61,9 +61,17 @@ try {
     }, { key, shiftKey: combo.startsWith('Shift+') });
   }
   async function done() {
+    // The editor waits for its own save to render; that wait is not a pause, so no recovery panel shows meanwhile.
+    await w.evaluate(() => {
+      window.__doneRecovery = false;
+      window.__doneWatch?.disconnect();
+      window.__doneWatch = new MutationObserver(() => { if (document.querySelector('.inline-text-recovery')) window.__doneRecovery = true; });
+      window.__doneWatch.observe(document.body, { childList: true, subtree: true });
+    });
     await w.getByRole('button', { name: 'Done', exact: true }).click();
     await w.locator('.inline-text-editor').waitFor({ state: 'detached' });
     await w.locator(ready).waitFor();
+    assert.equal(await w.evaluate(() => { window.__doneWatch.disconnect(); return window.__doneRecovery; }), false, 'Done shows no recovery panel');
   }
   const baseline = await saved();
   await open(1);
