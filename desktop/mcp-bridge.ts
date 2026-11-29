@@ -51,7 +51,8 @@ async function start() {
     const server = new McpServer({ name: 'imageflow', version }, {
       instructions: 'ImageFlow edits photo books that are open in the ImageFlow app. Call list_projects for a book handle, then get_authoring_context; ' +
         'its topics list the template API reference, and docs: ["authoring-workflow"] explains the order of work. Edit template files with ' +
-        'workspace tools, save project data with apply_project_changes, and verify every edit with check_book.',
+        'workspace tools, save project data with apply_project_changes, and verify every edit with check_book. ' +
+        'At most ' + mcpLimits.callsPerClient + ' calls run at once per connection; a further call returns connection-busy, so send checks and previews in batches of ' + mcpLimits.callsPerClient + ' or fewer.',
     });
     // Tools are served as the running app describes them (mcpCatalog), falling back to this bridge's own copy: a
     // bridge started before an app update keeps running old code, and would otherwise reject new tools and arguments.

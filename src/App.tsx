@@ -2596,7 +2596,16 @@ export function App() {
           </div>}
           {openingLong && <div className="preview-message" role="status">Opening book…</div>}
           {summary && coverActive && coverGeometry && <CoverCanvas project={summary.id} geometry={coverGeometry} definition={coverDefinition}
-            guides={showGuides} toggleGuides={() => setShowGuides(!showGuides)} openInspector={() => showPanelState('right')} onStatus={setCoverStatus} />}
+            guides={showGuides} toggleGuides={() => setShowGuides(!showGuides)} openInspector={() => showPanelState('right')} onStatus={setCoverStatus}
+            place={canChangeBook && canvasReady && coverDefinition ? (box, photo) => {
+              const label = coverDefinition.boxes[box]?.label ?? box, layout = coverState?.definition;
+              if (!summary.photoIndex[photo] || summary.project.cover?.boxes[box]?.photo === photo) return;
+              void edit(({ project }) => {
+                if (project.format !== summary.project.format || !project.cover || project.cover.definition !== layout) return false;
+                project.cover.boxes[box] = { ...boxBase(project.cover.boxes[box]), photo };
+              }, (summary.photoIndex[photo]?.title || photo) + ' placed in ' + label);
+              setFocusBox({ box, at: Date.now() });
+            } : undefined} />}
         </div>
         {/* The panels show from the start, before the book has loaded: what they hold fills in as it arrives. */}
         {!panels.bottomHidden ? <PanelDivider side="bottom" size={panels.bottom} maximum={bottomMaximum} resize={resizePanel} onResizing={setResizing} /> : <div />}

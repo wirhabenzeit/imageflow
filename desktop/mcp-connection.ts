@@ -163,7 +163,7 @@ export async function createMcpConnection(options: {
       if (!call.success) { replyError({ code: 'invalid-message', message: 'The ImageFlow connection received an invalid request.' }); socket.end(); return; }
       const { id } = call.data;
       if (pending.has(id)) { replyError({ code: 'duplicate-request', message: 'This request is already running.' }, id); return; }
-      if (pending.size >= mcpLimits.callsPerClient) { replyError({ code: 'connection-busy', message: 'Too many ImageFlow requests are running. Wait for an earlier request to finish.' }, id); return; }
+      if (pending.size >= mcpLimits.callsPerClient) { replyError({ code: 'connection-busy', message: 'At most ' + mcpLimits.callsPerClient + ' ImageFlow requests run at once per connection, and ' + mcpLimits.callsPerClient + ' are running. Wait for one to finish, then send this request again.' }, id); return; }
       if (call.data.name === mcpCatalogCall) {
         const named = (call.data.args as { bridge?: unknown } | null)?.bridge;
         if (typeof named === 'string') bridge = named.slice(0, 60);
