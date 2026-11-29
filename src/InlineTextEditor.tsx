@@ -7,6 +7,7 @@ import type { SourceUsage } from './editing';
 import { useEditorFrame } from './editor-frame';
 import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } from './inline-caption';
 import type { CaptionPlace } from './inline-caption';
+import { backUpInlineDraft, forgetInlineDraft, inlineDraftField, recoverableInlineDraft } from './inline-draft';
 import { captionKey, captionParameter, saveInlineText, textEditorOwner, textProblem } from './inline-text';
 import type { Edit } from './Inspector';
 import { scopeSpread } from './project';
@@ -14,9 +15,10 @@ import type { Project, SpreadState } from './project';
 
 // `caption` is what a photo's caption (a target with `caption`, from ctx.Caption) is read and saved with: the photos'
 // own entries, and where each is placed, for the hint that the caption changes there too (UI-019).
-export function InlineTextEditor({ projectId, project, spread, template, target, zoom, host, canvasReady, blocked,
+export function InlineTextEditor({ projectId, book, project, spread, template, target, zoom, host, canvasReady, blocked,
   edit, close, step, shown, notice, caption }: {
-  projectId: string; project: Project; spread: SpreadState; template: TemplateInfo; target: BookGeometry['targets'][number];
+  // `book` identifies the book across saves, reloads and launches (unlike `projectId`, a revision): drafts are backed up under it.
+  projectId: string; book: string; project: Project; spread: SpreadState; template: TemplateInfo; target: BookGeometry['targets'][number];
   zoom: number; host: HTMLElement | null; canvasReady: boolean; blocked?: string;
   edit: (change: Edit, notice?: string) => Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
   shown: (showing: boolean) => void;
@@ -33,17 +35,25 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
       const at: CaptionPlace = { spread: spread.id, ...(target.page ? { page: target.page } : {}), box: target.caption, layout };
       const photo = captionPhoto(project, at);
       return { key: captionKey, param: captionParameter, layout, caption: { at, photo }, before: photo && caption ? printedCaption(caption.summary, photo) : '',
-        source: frameSource('&caption=' + encodeURIComponent(target.caption)) };
+        backup: inlineDraftField(book, spread.id, target.page, captionKey, target.caption), source: frameSource('&caption=' + encodeURIComponent(target.caption)) };
     }
     const field = resolveEditPath(template, layout, target.edits[0], target.page)!;
     return { key: field.path, param: field.param, layout, field, before: String(readEdit(project, spread, field)),
-      source: frameSource('&parameter=' + encodeURIComponent(field.path)) };
+      backup: inlineDraftField(book, spread.id, target.page, field.path), source: frameSource('&parameter=' + encodeURIComponent(field.path)) };
   });
+  // Return adds a line in multi-line text, so saving from the keyboard takes ⌘Return there.
+  const saveKey = opened.param.type === 'string' && opened.param.multiline ? '⌘↩' : '↩';
   const frame = useRef<HTMLIFrameElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const inlineBox = useRef<HTMLDivElement>(null);
   const draft = useRef(opened.before);
   const [typing, setTyping] = useState(opened.before);
+  // Typing is backed up as it changes, so that no way of closing the editor loses it: opening the field again offers
+  // the newest draft an earlier session left unsaved (see inline-draft).
+  const [session] = useState(() => crypto.randomUUID());
+  const [recovered, setRecovered] = useState(() => recoverableInlineDraft(opened.backup, session, opened.before));
+  // Escape with unsaved typing asks first; the Discard button does not.
+  const [confirming, setConfirming] = useState(false);
   const [textHeight, setTextHeight] = useState(0);
   const [problem, setProblem] = useState('');
   const saving = useRef(false);
@@ -62,14 +72,17 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
   const disabled = !!blocked || stale || finishing;
   const text = (reported: unknown) => {
     if (reported && typeof reported === 'object' && typeof (reported as Record<string, unknown>)[opened.key] === 'string') {
+      if (draft.current === (reported as Record<string, string>)[opened.key]) return;
       draft.current = (reported as Record<string, string>)[opened.key];
       setTyping(draft.current);
+      setConfirming(false);
+      backUpInlineDraft(opened.backup, { session, text: draft.current, before: opened.before, at: Date.now() });
     }
   };
   const { ready, error, failed, flush, flushing } = useEditorFrame(frame, {
     draft: text,
     done: (reported) => { text(reported); void apply(); },
-    cancel: () => { if (!saving.current) close(); },
+    cancel: () => requestDiscard(),
     step: (direction, reported) => { text(reported); after.current = () => latestStep.current(direction); void apply(); },
     textSize: setTextHeight,
   }, 'The text has not finished composing. Your typing is kept. Finish the input and try Done again, or choose Discard to continue.', { focusOnReady: false });
@@ -93,7 +106,10 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
       ? saveInlineCaption(files, captioned.summary, captioned.at, template.spreads[captioned.at.layout]?.boxes[captioned.at.box]?.parameters, captioned.photo, opened.before, value)
       : opened.field && saveInlineText(files.project, template, spread.id, opened.layout, opened.field, opened.before, value)) ? undefined : false,
     opened.param.label + ' updated');
-    if (applied) setSaved(true);
+    if (applied) {
+      forgetInlineDraft(opened.backup);
+      setSaved(true);
+    }
     else {
       saving.current = false;
       setFinishing(false);
@@ -107,6 +123,26 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
     close();
     after.current?.();
   }, [saved, canvasReady, close]);
+  function requestDiscard() {
+    if (saving.current) return;
+    if (draft.current === opened.before) close();
+    else setConfirming(true);
+  }
+  function keepEditing() {
+    setConfirming(false);
+    frame.current?.focus({ preventScroll: true });
+    frame.current?.contentWindow?.postMessage({ type: 'text-focus' }, renderOrigin);
+  }
+  function restore(draft: NonNullable<typeof recovered>) {
+    frame.current?.contentWindow?.postMessage({ type: 'text-replace', value: draft.text }, renderOrigin);
+    forgetInlineDraft(opened.backup, draft.session);
+    setRecovered(undefined);
+  }
+  function dismissRestore(draft: NonNullable<typeof recovered>) {
+    forgetInlineDraft(opened.backup, draft.session);
+    setRecovered(undefined);
+    keepEditing();
+  }
   function requestClose(action?: () => void) {
     if (action) after.current = action;
     if (saving.current || saved || flushing !== undefined) return;
@@ -171,7 +207,9 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
     aria-label={'Edit ' + opened.param.label} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
       event.stopPropagation();
-      if (event.key === 'Escape' && !saving.current) { event.preventDefault(); close(); }
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (confirming) keepEditing(); else requestDiscard();
     }}>
     <strong>{opened.param.label}</strong>
     {elsewhere && <span className="inline-caption-elsewhere" title="The caption belongs to the photo, wherever it is placed.">{elsewhere}</span>}
@@ -182,10 +220,25 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
           onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
           onClick={() => frame.current?.contentWindow?.postMessage({ type: 'text-format', mark }, renderOrigin)}>{letter}</button>)}
     </span>}
-    {message && <div className="inline-text-recovery" role="alert"><p>{message}</p>
-      <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>}
+    {confirming && !finishing ? <div className="inline-text-note inline-text-confirm" role="alertdialog" aria-label="Discard changes">
+      <p>Discard your changes to {opened.param.label}?</p>
+      <div className="inline-text-actions">
+        <button type="button" autoFocus onClick={keepEditing}>Keep Editing</button>
+        <button type="button" onClick={close}>Discard Changes</button>
+      </div></div>
+    : message ? <div className="inline-text-recovery" role="alert"><p>{message}</p>
+      <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>
+    : recovered && !finishing && <div className="inline-text-note inline-text-restore" role="status">
+      <p>Unsaved text from {draftTime(recovered.at)}{recovered.before !== opened.before ? ', typed before this field last changed' : ''}:</p>
+      <blockquote>{recovered.text.length > 160 ? recovered.text.slice(0, 160) + '…' : recovered.text || '(empty)'}</blockquote>
+      <div className="inline-text-actions">
+        <button type="button" disabled={disabled || !ready} onClick={() => restore(recovered)}>Restore</button>
+        <button type="button" onClick={() => dismissRestore(recovered)}>Dismiss</button>
+      </div></div>}
     <button type="button" disabled={finishing} onClick={close}>Discard</button>
-    <button type="button" className="primary" disabled={finishing || flushing !== undefined} onClick={() => requestClose()}>Done</button>
+    <button type="button" className="primary" aria-label="Done" title={'Save (' + saveKey + ')'}
+      disabled={finishing || flushing !== undefined} onClick={() => requestClose()}>
+      Done <kbd className="inline-text-shortcut">{saveKey}</kbd></button>
   </div>, host);
   return <>
     <div ref={inlineBox} className={'inline-editor inline-text-editor' + (ready && !failed ? ' showing' : '')}
@@ -198,4 +251,12 @@ export function InlineTextEditor({ projectId, project, spread, template, target,
     </div>
     {toolbar}
   </>;
+}
+
+// When a backed-up draft was typed: the time today, else the date and time.
+function draftTime(at: number) {
+  const date = new Date(at);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }

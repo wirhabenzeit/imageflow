@@ -92,7 +92,7 @@ try {
   await toolbar.getByRole('button', { name: 'Caption…' }).waitFor();
   assert.equal(await field.count(), 0, 'the caption stays closed');
 
-  // UI-019: the caption ctx.Caption prints is typed where it prints and saved with the photo; Escape keeps it.
+  // UI-019: the caption ctx.Caption prints is typed where it prints and saved with the photo; discarding with Escape keeps it.
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
   await toolbar.waitFor({ state: 'detached' });
   const ready = '.canvas .book-frame-book[data-current][data-ready]';
@@ -110,6 +110,8 @@ try {
   assert.equal(await typing.innerText(), 'At the pass', 'typing starts from the printed caption');
   await typing.fill('Discarded');
   await typing.evaluate((node) => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  // Escape asks before it discards typing.
+  await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard Changes', exact: true }).click();
   await page.locator('.inline-text-editor').waitFor({ state: 'detached' });
   assert.equal((await current(page)).photoIndex.shown.caption, 'At the pass', 'Escape keeps the saved caption');
   await openCaption();

@@ -148,7 +148,20 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   window.addEventListener('message', (event) => {
     if (event.source !== parent || event.origin !== editorOrigin) return;
     if (event.data?.type === 'editor-flush') finish(event.data.request);
-    else if (event.data?.type === 'text-disabled') node.contentEditable = event.data.disabled ? 'false' : 'true';
+    else if (event.data?.type === 'text-focus') node.focus({ preventScroll: true });
+    else if (event.data?.type === 'text-replace' && typeof event.data.value === 'string') {
+      // A restored draft replaces the text as one edit the field's Undo can take back.
+      node.focus({ preventScroll: true });
+      if (rich) rich.replace(event.data.value);
+      else {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        getSelection()?.removeAllRanges();
+        getSelection()?.addRange(range);
+        const text = plainText(event.data.value, !!param.multiline);
+        if (text) insertText(text); else document.execCommand('delete');
+      }
+    } else if (event.data?.type === 'text-disabled') node.contentEditable = event.data.disabled ? 'false' : 'true';
     else if (event.data?.type === 'text-format' && rich && ['bold', 'italic', 'strike'].includes(event.data.mark)) {
       node.focus({ preventScroll: true });
       rich.toggle(event.data.mark);

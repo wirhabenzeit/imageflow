@@ -144,6 +144,13 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
   return {
     read: (multiline: boolean) => serializeFormatted(readRich(node).chars.map((char) => multiline || char.ch !== '\n' ? char : { ...char, ch: ' ' })),
     checkpoint,
+    /** Replaces all text with a formatted value (a restored draft), as one Undo step. */
+    replace(value: string) {
+      checkpoint('replace', true);
+      pending = undefined;
+      const chars = segmentsToChars(parseFormatted(value));
+      show({ chars, start: chars.length, end: chars.length });
+    },
     undo: () => step(undo, redo),
     redo: () => step(redo, undo),
     toggle(mark: Mark) {

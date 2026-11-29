@@ -60,6 +60,13 @@ try {
       node.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
     }, { key, shiftKey: combo.startsWith('Shift+') });
   }
+  // Escape with unsaved typing asks before discarding it.
+  const discardPrompt = () => w.getByRole('alertdialog', { name: 'Discard changes' });
+  async function discardTyping() {
+    await frameKey('Escape');
+    await discardPrompt().getByRole('button', { name: 'Discard Changes', exact: true }).click();
+    await w.locator('.inline-text-editor').waitFor({ state: 'detached' });
+  }
   async function done() {
     // The editor waits for its own save to render; that wait is not a pause, so no recovery panel shows meanwhile.
     await w.evaluate(() => {
@@ -86,9 +93,44 @@ try {
   if (process.env.INLINE_TEXT_SCREENSHOT) await w.screenshot({ path: process.env.INLINE_TEXT_SCREENSHOT });
   assert.equal(await occurrence(0).innerText(), baseline, 'other occurrence stays confirmed');
   await frameKey('Escape');
-  await w.locator('.inline-text-editor').waitFor({ state: 'detached' });
+  await discardPrompt().getByRole('button', { name: 'Keep Editing', exact: true }).click();
+  await discardPrompt().waitFor({ state: 'detached' });
+  assert.equal(await input().innerText(), 'Pending heading', 'Keep Editing keeps the typing');
+  await discardTyping();
   assert.equal(await saved(), baseline);
   console.log('pending typing, occurrence and Escape passed');
+
+  // Typing closed without saving is backed up: opening the field again offers it back, also after an unrelated change and a
+  // reload (each gives the book a new revision id, which the backup must not be keyed by), and Dismiss forgets it.
+  {
+    const changed = JSON.parse(await readFile(projectFile, 'utf8'));
+    changed.spreads[0].params.subtitle = 'Unrelated change';
+    await writeFile(projectFile, JSON.stringify(changed, null, 2));
+    await artwork().getByText('Unrelated change').waitFor();
+  }
+  await open(1);
+  const offer = () => w.getByRole('status').filter({ hasText: 'Unsaved text from' });
+  await offer().getByRole('button', { name: 'Restore', exact: true }).click();
+  await offer().waitFor({ state: 'detached' });
+  for (let n = 0; n < 100 && await input().innerText() !== 'Pending heading'; n++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(await input().innerText(), 'Pending heading', 'the draft is restored into the field');
+  assert.equal(await saved(), baseline, 'a restored draft stays pending until Done');
+  await discardTyping();
+  await w.close();
+  w = await testBook(app, book, false);
+  w.setDefaultTimeout(20000);
+  await w.setViewportSize({ width: 1500, height: 1000 }).catch(() => {});
+  await open(1);
+  assert.match(await offer().innerText(), /Pending heading/, 'the draft is offered after a reload');
+  await offer().getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await offer().waitFor({ state: 'detached' });
+  await frameKey('Escape');
+  await w.locator('.inline-text-editor').waitFor({ state: 'detached' });
+  await open(1);
+  assert.equal(await offer().count(), 0, 'a dismissed draft is not offered again');
+  await frameKey('Escape');
+  await w.locator('.inline-text-editor').waitFor({ state: 'detached' });
+  console.log('draft backup and restore passed');
 
   // An agent's save on another spread goes through while text is edited on the page, and the editor keeps its
   // typing and saves it afterwards (#231). A save on the edited spread is still refused.
@@ -402,8 +444,7 @@ try {
   const pdfText = execFileSync('pdftotext', [pdf, '-'], { encoding: 'utf8' });
   assert.ok(pdfText.includes('External heading'));
   assert.ok(!pdfText.includes('Unconfirmed export typing'));
-  await frameKey('Escape');
-  await w.locator('.inline-text-editor').waitFor({ state: 'detached' });
+  await discardTyping();
   console.log('proof export contains confirmed text only');
 
   // A transformed node must retain the accessible parameter route.
