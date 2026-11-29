@@ -483,11 +483,10 @@ export function App() {
   // A shorter wait for the cursor, which says that something is happening without asking for attention: the book
   // changing, or a task of this window reporting progress, such as Copy into Book while Lightroom renders originals.
   const busyCursor = useDelayed(showingChange || !!busy, 100);
-  // Until the book has rendered once, the spread list would show placeholder names ("Spread 1", "Blank page"), and the
-  // thumbnails may arrive before or after the book view. The list appears once both show the book, in one step, or
-  // a second after the book view if its thumbnails are late.
-  const thumbnailsLate = useDelayed(!!lastReady && !thumbs, 1000);
-  const opening = !!summary && render?.state !== 'error' && (!lastReady || (!thumbs && !thumbnailsLate));
+  // Until the template is known, the spread list would show placeholder names ("Spread 1", "Blank page"). It appears
+  // with the template, which the book view reports before it has rendered the book (bookTemplate); the thumbnails
+  // follow in the places held for them (placeholderThumbs).
+  const opening = !!summary && render?.state !== 'error' && !template;
   const updatingText = reloadStage?.text ?? (reloadingFiles ? photoReload ? 'Updating photos from Lightroom…' : 'Updating the book after its files changed…' : 'Updating the book…');
   const agentText = 'Agent is updating the book…';
   const canvasReady = render?.state === 'ready' && !reload;
@@ -1070,6 +1069,12 @@ export function App() {
     setCheck(status.state === 'ready' ? { id, errors: status.errors, warnings: status.warnings } :
       { id, errors: [{ message: status.message }], warnings: [] });
   }
+  // A book that has not rendered yet takes its template's declarations from the book view as soon as it has loaded the
+  // template, so the spread list, Book settings and the Inspector fill in while the spreads still render. The template
+  // of a ready render replaces it; a book that shows a template already keeps it until then.
+  function bookTemplate(info: TemplateInfo, id: string) {
+    if (acceptCandidate(id)) setTemplate((shown) => shown ?? info);
+  }
   // Pictures the book view draws after it is ready (ADR 0006): their failures and how many are still drawing.
   function bookPictures(pictures: PictureStatus, id: string) {
     if (!acceptCandidate(id) && readyId.current !== id) return;
@@ -1171,6 +1176,16 @@ export function App() {
     observer.observe(view);
     return () => observer.disconnect();
   }, [projectInstance]);
+  // The width of the thumbnails frame, for the places the list holds until it shows.
+  const [thumbListWidth, setThumbListWidth] = useState(0);
+  useLayoutEffect(() => {
+    const list = thumbList.current;
+    if (!list) return;
+    setThumbListWidth(list.clientWidth);
+    const observer = new ResizeObserver(() => setThumbListWidth(list.clientWidth));
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [projectInstance, !!summary]);
   function pageMap() {
     return Object.fromEntries(spreads.map((spread, i) => [spread.id, sequence ? pageNumbers(sequence.spreads[i].page) : [i + 1]]));
   }
@@ -2086,6 +2101,9 @@ export function App() {
   const issue = previewError || error;
   // Agent activity shows in the status bar, not over the page (F-042).
   const previewNotice = previewError ? (geometry ? 'Showing the last successful preview' : 'Book preview unavailable') : '';
+  // A book that takes long to show says so: one message in one place from the window opening until its first pages
+  // show, whether the book is still loading or already rendering, and none at all for a book that opens quickly.
+  const openingLong = useDelayed(!geometry && !coverActive && !previewNotice && !(!summary && error), 2000);
   const blockedInline = editing?.held && !resumeInline && !keepInline && (canvasReady
     ? 'This field changed while you were editing. Close it and open the field again to continue.'
     : 'Editing is paused while the preview is out of date.');
@@ -2159,6 +2177,16 @@ export function App() {
   useEffect(() => exportPending(), [coverActive, pdfCommand.enabled, currentCoverStatus, render?.state]);
 
   const format = formatOf(template);
+  // Until the thumbnails show, the list holds their places as the thumbnails frame lays them out (bookLayout.thumbs):
+  // each spread as wide as the list, at the format's proportions, so the pictures appear where the names already are.
+  const placeholderThumbs = (() => {
+    if (thumbs || opening || !format || thumbListWidth <= bookLayout.thumbs.pad * 2) return undefined;
+    const { pad, gap } = bookLayout.thumbs;
+    const width = thumbListWidth - pad * 2, height = width * format.height / format.spreadWidth;
+    return { height: pad + spreads.length * (height + gap),
+      sheets: spreads.map(({ id }, i) => ({ spread: id, x: pad, y: pad + i * (height + gap), width, height })) };
+  })();
+  const thumbPlaces = thumbs ?? placeholderThumbs;
   // The Book check and export report a saved format the template no longer includes.
   // A template with one fixed format offers no choices and ignores the saved one.
   const missingFormat = !!template && Object.keys(template.formats).length > 0 && !!summary?.project.format &&
@@ -2237,14 +2265,17 @@ export function App() {
           failure={setError} changed={adoptSource} sourceAction={runSourceAction} usage={usage} writable={writable} busy={!!busy} importSources={importSources} quickLook={setQuick}
           importPaths={importSourcePaths} fileTypes={fileTypes} importFileRequest={importFileRequest} filters={stripFilters} setFilter={setStripFilter} />),
     [summary, sourcesView, sourceTab, selectedSource, usage, writable, busy, chooseSource, adoptSource, importSources, importSourcePaths, fileTypes, importFileRequest, stripFilters, setStripFilter]);
+  // The template is known before the book has rendered once (bookTemplate). Meanwhile the Inspector's layout previews
+  // wait: they share the book view's render process, and would hold up the book they preview.
+  const awaitingFirstRender = !lastReady && render?.state !== 'error';
   const inspectorPanel = useMemo(() => (summary && spread && <Inspector summary={summary} writable={writable}
         spread={spread} page={selectedSide ?? selectedPage} source={selectedSource} template={template} render={render ?? lastReady}
         usage={usage} quickLook={quickSource} focus={focusBox}
         targets={panelTargets}
         open={openInspectorOwner}
         openTarget={openInspectorTarget} place={placeInspector} chooseLayout={chooseInspectorLayout} showSource={showInspectorSource} editCaption={editInspectorCaption}
-        holdPreviews={!render && !!lastReady} targetsStale={targetsStale}
-        familyPicker={template && layoutFamily && (template.layoutFamilies?.[layoutFamily]?.picker?.choice
+        holdPreviews={(!render && !!lastReady) || awaitingFirstRender} targetsStale={targetsStale}
+        familyPicker={template && layoutFamily && !awaitingFirstRender && (template.layoutFamilies?.[layoutFamily]?.picker?.choice
           ? <FamilyChoice template={template} spread={spread} page={selectedPage} family={layoutFamily} readOnly={!writable}
             blocked={previewNotice || undefined} chooseLayout={chooseInspectorLayout} />
           : <HeldPicker
@@ -2310,7 +2341,7 @@ export function App() {
         <div ref={projectContent} className="project-panel-content" style={{ '--settings-height': settingsHeight + 'px' } as CSSProperties}>
         <div className="project-head">
 
-          <p className="muted" title={summary?.folder}>{summary ? (sequence ? sequence.count + ' pages · ' + spreads.length + ' spreads' : 'Loading book…') : ''}</p>
+          <p className="muted" title={summary?.folder}>{summary && sequence ? sequence.count + ' pages · ' + spreads.length + ' spreads' : '\u00a0'}</p>
         </div>
         {summary && template && <PanelSection id="project.settings" title="Book settings" state={bookSettings} className="document-settings template-controls">
           <fieldset disabled={!settingsWritable}>
@@ -2326,7 +2357,7 @@ export function App() {
           </fieldset>
         </PanelSection>}
         {summary && template && bookSettings[0] && <PanelDivider side="settings" size={settingsHeight} maximum={settingsMaximum} resize={resizeSettings} onResizing={setResizing} />}
-        {summary && <>
+        <>
           <div className="spread-bar" inert={coverActive}>
             <span className="eyebrow">Spreads</span>
             <div className="icon-actions">
@@ -2339,15 +2370,15 @@ export function App() {
                 onClick={() => deleteSelected(selectedSpreads)}><Icon name="delete" /></button>
             </div>
           </div>
-          <div ref={thumbScroll} className="thumbs-scroll" inert={coverActive} onScroll={measureThumbnails} onDragOver={reorder.over} onDragLeave={reorder.leave} onDrop={reorder.drop}>
-            <div ref={thumbList} className={(thumbs ? 'spread-thumbs placed' : 'spread-thumbs') + (opening ? ' opening' : '')} style={{ height: thumbs?.height }}
+          {summary && <div ref={thumbScroll} className="thumbs-scroll" inert={coverActive} onScroll={measureThumbnails} onDragOver={reorder.over} onDragLeave={reorder.leave} onDrop={reorder.drop}>
+            <div ref={thumbList} className={(thumbPlaces ? 'spread-thumbs placed' : 'spread-thumbs') + (opening ? ' opening' : '')} style={{ height: thumbPlaces?.height }}
               role="group" aria-label="Spreads" onKeyDown={thumbKeys}>
               {/* The buttons follow the thumbnails on show, as the canvas labels follow the book view: until the
                   thumbnails of an edit show, a deleted spread keeps its place (covered), and a new one has no button yet.
                   Then the spreads that moved slide to their new places together with their pictures (beta finding F-036). */}
               {(thumbs ? thumbs.sheets.map(({ spread }) => spread) : spreads.map(({ id }) => id)).map((id) => {
                 const i = spreads.findIndex((sheet) => sheet.id === id);
-                const rect = thumbs?.sheets.find(({ spread }) => spread === id);
+                const rect = thumbPlaces?.sheets.find(({ spread }) => spread === id);
                 const removed = !ordered.some((sheet) => sheet.id === id);
                 // A spread that is saving shows its picture and layout name; one deleted meanwhile is covered.
                 if (i < 0) return <div key={id} data-spread={id} className={'spread-thumb ' + (removed ? 'spread-thumb-removed' : 'spread-thumb-pending')} aria-hidden="true"
@@ -2369,6 +2400,7 @@ export function App() {
                   onKeyDown={(event) => {
                     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); void spreadMenu(id); }
                   }} onClick={(event) => { spreadSelection.choose(id, event); select(id); }}>
+                  {!thumbs && rect && <span className="spread-thumb-placeholder" aria-hidden="true" style={{ height: rect.height }} />}
                   <span className="spread-thumb-label">
                     {level && <span className={'issue-dot issue-' + level} />}
                     <span className="pages">{displayedPages}</span>
@@ -2381,8 +2413,8 @@ export function App() {
                 release={frameRelease} title="Spread thumbnails" onGeometry={setThumbs}
                 viewport={thumbnailViewport} hold={holdPreview} accept={acceptCandidate} />
             </div>
-          </div>
-        </>}
+          </div>}
+        </>
         </div>
       </aside>
       {!panels.leftHidden ? <PanelDivider side="left" size={panels.left} resize={resizePanel} onResizing={setResizing} /> : <div />}
@@ -2462,7 +2494,7 @@ export function App() {
               <div className="canvas-artwork-clip">
                 <div className="canvas-artwork">
                   <BookFrame busy={busyCursor} provisional={bookProvisional} project={summary.id} view="book" onPrepared={pairFrames ? (id) => preparedView(id, 'book') : undefined} onShown={(id) => preparedView(id, 'book')}
-                    release={frameRelease} title="Book preview" cropPreview={cropPreview} onGeometry={setCanvasGeometry} onStatus={bookStatus} onPictures={bookPictures}
+                    release={frameRelease} title="Book preview" cropPreview={cropPreview} onGeometry={setCanvasGeometry} onStatus={bookStatus} onTemplate={bookTemplate} onPictures={bookPictures}
                     viewport={frameViewport} hold={holdPreview} accept={acceptCandidate} inlineEditing={inlineEditing}
                     onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }} />
                 </div>
@@ -2556,20 +2588,23 @@ export function App() {
                   importText={() => importFiles({ kind: 'markdown', target: { spread: editing.spread, box: editing.owner!.id, page: inline.target.page } })} />}
               </EditPopover>}
             </div>}
-            {!summary && <p className="book-loading" role="status">{error || 'Opening book…'}</p>}
+            {/* A book that cannot open says why; one that takes long says so below (openingLong). */}
+            {!summary && error && <p className="book-loading" role="alert">{error}</p>}
           </main>
-          {summary && !coverActive && (previewNotice || !geometry) && <div className={geometry ? 'preview-state' : 'preview-message'} role="status">
-            {previewNotice || 'Rendering book…'}
+          {summary && !coverActive && previewNotice && <div className={geometry ? 'preview-state' : 'preview-message'} role="status">
+            {previewNotice}
           </div>}
+          {openingLong && <div className="preview-message" role="status">Opening book…</div>}
           {summary && coverActive && coverGeometry && <CoverCanvas project={summary.id} geometry={coverGeometry} definition={coverDefinition}
             guides={showGuides} toggleGuides={() => setShowGuides(!showGuides)} openInspector={() => showPanelState('right')} onStatus={setCoverStatus} />}
         </div>
-        {summary && (!panels.bottomHidden ? <PanelDivider side="bottom" size={panels.bottom} maximum={bottomMaximum} resize={resizePanel} onResizing={setResizing} /> : <div />)}
+        {/* The panels show from the start, before the book has loaded: what they hold fills in as it arrives. */}
+        {!panels.bottomHidden ? <PanelDivider side="bottom" size={panels.bottom} maximum={bottomMaximum} resize={resizePanel} onResizing={setResizing} /> : <div />}
         <div className="sources-host" inert={panels.bottomHidden} aria-hidden={panels.bottomHidden}>
-        {sourcesPanel}
+        {sourcesPanel || <section className="sources" aria-label="Sources" aria-busy="true"><div className="sources-bar" /></section>}
         </div>
       </div>
-      {summary && (!panels.rightHidden ? <PanelDivider side="right" size={panels.right} resize={resizePanel} onResizing={setResizing} /> : <div />)}
+      {!panels.rightHidden ? <PanelDivider side="right" size={panels.right} resize={resizePanel} onResizing={setResizing} /> : <div />}
       <div className={'inspector-host' + (panels.rightHidden ? ' is-collapsed' : '')} inert={panels.rightHidden} aria-hidden={panels.rightHidden || !summary}>
         {summary && coverActive ? <CoverInspector focus={focusBox} summary={summary} cover={coverState} layouts={coverLayouts} writable={canChangeBook && canvasReady}
           caption={{ usage, printed: (box) => printsCaption(captionBoxes, coverDefinition?.boxes[box]?.parameters), save: (box, photo, text) => {
@@ -2590,7 +2625,7 @@ export function App() {
               if (project.format !== summary.project.format || !project.cover || project.cover.definition !== coverState?.definition) return false;
               apply(project.cover);
             }, label);
-          }} /> : inspectorPanel}
+          }} /> : inspectorPanel || <aside className="inspector" aria-label="Inspector" aria-busy={!summary || undefined} />}
       </div>
     </div>
     {summary && template && elementEditor && !editorTargetGone(spreads, elementEditor) &&

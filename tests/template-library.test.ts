@@ -294,3 +294,44 @@ test('entries carry the preview image, a saved render of the opening spread, and
     assert.deepEqual((await readdir(cache)).sort(), [starter.hash + '.jpg']);
   } finally { await rm(work, { recursive: true, force: true }); }
 });
+
+test('a book with a built-in template validates only that built-in for its network sites, once per app version', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-library-'));
+  try {
+    const starter = await template(work, 'starter', { id: 'starter', version: '1.0.0' });
+    const calendar = await template(work, 'calendar', { id: 'calendar', version: '1.0.0' });
+    const validated: string[] = [];
+    const counting = async (folder: string) => {
+      validated.push(folder);
+      return { ...await validate(folder), ...(folder === starter ? { network: ['https://tiles.example'] } : {}) };
+    };
+    const renders = { cache: join(work, 'cache') };
+    const open = (validator = counting, capabilities = 'caps-1') => new TemplateLibrary(join(work, 'Templates'),
+      [{ template: starter }, { template: calendar }], validator, async () => {}, capabilities, undefined, renders);
+    const hash = await templateHash(starter);
+    assert.deepEqual(await open().builtInNetwork(hash), ['https://tiles.example']);
+    assert.deepEqual(validated, [starter], 'the other built-ins are not validated');
+    assert.equal(await open().builtInNetwork('f'.repeat(64)), undefined, 'a template of its own is no built-in');
+
+    // The next launch of the same app reads the sites it kept; another version validates again.
+    validated.length = 0;
+    assert.deepEqual(await open().builtInNetwork(hash), ['https://tiles.example']);
+    assert.deepEqual(validated, []);
+    assert.deepEqual(await open(counting, 'caps-2').builtInNetwork(hash), ['https://tiles.example']);
+    assert.deepEqual(validated, [starter]);
+
+    // The library lists the built-in validated for a book without validating it again.
+    validated.length = 0;
+    const library = open(counting, 'caps-3');
+    await library.builtInNetwork(hash);
+    await library.list();
+    assert.deepEqual(validated.sort(), [calendar, starter].sort());
+
+    // A built-in that fails to validate reaches nothing, and that is not kept.
+    const failing = async (folder: string): Promise<TemplateInfo> => { throw new TemplateImportError('Broken ' + folder, []); };
+    assert.deepEqual(await open(failing, 'caps-4').builtInNetwork(hash), []);
+    validated.length = 0;
+    assert.deepEqual(await open(counting, 'caps-4').builtInNetwork(hash), ['https://tiles.example']);
+    assert.deepEqual(validated, [starter]);
+  } finally { await rm(work, { recursive: true, force: true }); }
+});

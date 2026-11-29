@@ -137,6 +137,17 @@ export class TemplateLibrary {
       [template, await templateHash(template).catch(() => '')] as const)).then((pairs) => new Map(pairs));
     return this.builtInHashes;
   }
+  // Each built-in is validated once per launch, whether for the whole library or for the one a book opens with.
+  private builtInInfo = new Map<string, Promise<TemplateInfo>>();
+  private validateBuiltIn(folder: string) {
+    let info = this.builtInInfo.get(folder);
+    if (!info) {
+      info = this.validate(folder);
+      info.catch(() => {});
+      this.builtInInfo.set(folder, info);
+    }
+    return info;
+  }
   private loadBuiltIns() {
     this.builtInsLoaded ??= (async () => {
       const hashes = await this.hashBuiltIns();
@@ -144,7 +155,7 @@ export class TemplateLibrary {
         const hash = hashes.get(source.template) ?? '';
         let info: TemplateInfo | undefined;
         let problem: string | undefined;
-        try { info = await this.validate(source.template); }
+        try { info = await this.validateBuiltIn(source.template); }
         catch (error) { problem = error instanceof Error ? error.message : String(error); }
         const id = info?.id ?? 'built-in-' + this.builtIns.size;
         const packages = await templatePackages(source.template);
@@ -239,11 +250,41 @@ export class TemplateLibrary {
 
   /** The network origins a built-in template with this hash declares, or undefined when no built-in has the hash. */
   async builtInNetwork(hash: string) {
-    // Validating every built-in takes a second on the first call; a book with its own template need not wait for it.
-    if (!hash || ![...(await this.hashBuiltIns()).values()].includes(hash)) return undefined;
-    await this.loadBuiltIns();
-    const found = hash ? [...this.builtIns.values()].find(({ entry }) => entry.hash === hash) : undefined;
-    return found ? found.entry.network ?? [] : undefined;
+    // A book opening waits for this. Validating a built-in renders it (about a second each), so only the one with the
+    // book's hash is validated, once per app version: its origins are kept by hash, which names its exact files. A
+    // book with its own template need not wait at all.
+    if (!hash) return undefined;
+    const folder = [...(await this.hashBuiltIns())].find(([, builtIn]) => builtIn === hash)?.[0];
+    if (folder === undefined) return undefined;
+    const known = await this.knownNetworks();
+    const kept = known[hash];
+    if (Array.isArray(kept) && kept.every((origin) => typeof origin === 'string')) return [...kept];
+    // A built-in that fails to validate is listed as unavailable, without network origins; that is not kept.
+    const info = await this.validateBuiltIn(folder).catch(() => undefined);
+    if (info) await this.keepNetwork(hash, info.network ?? []);
+    return info?.network ?? [];
+  }
+  private networksFile() { return this.renders && join(this.renders.cache, 'built-in-network.json'); }
+  private async knownNetworks(): Promise<Record<string, string[]>> {
+    const file = this.networksFile();
+    if (!file) return {};
+    try {
+      const saved = JSON.parse(await readFile(file, 'utf8'));
+      return saved?.capabilities === this.capabilities && saved.networks && typeof saved.networks === 'object' ? saved.networks : {};
+    } catch { return {}; }
+  }
+  private async keepNetwork(hash: string, network: string[]) {
+    const file = this.networksFile();
+    if (!file) return;
+    try {
+      // Only this version's built-ins are kept: the file stays as small as the app's templates.
+      const current = new Set((await this.hashBuiltIns()).values());
+      const networks = Object.fromEntries(Object.entries({ ...await this.knownNetworks(), [hash]: network }).filter(([key]) => current.has(key)));
+      await mkdir(dirname(file), { recursive: true });
+      const temporary = file + '.' + randomUUID();
+      await writeFile(temporary, JSON.stringify({ capabilities: this.capabilities, networks }) + '\n');
+      await rename(temporary, file);
+    } catch (error) { console.warn('ImageFlow could not remember a built-in template’s network origins', error); }
   }
 
   /** Every template a book can be created from: built-ins, replaced by an imported template with the same ID. */
