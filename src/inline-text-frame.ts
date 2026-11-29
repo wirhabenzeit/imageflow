@@ -1,6 +1,55 @@
 import { formattedEditing } from './inline-format';
-import { plainText } from './inline-text';
+import { plainText, splitParagraphs } from './inline-text';
 import type { Parameter } from './parameters';
+
+const blockTags = new Set(['DIV', 'P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE']);
+
+function readBlockText(block: Node): string {
+  let out = '';
+  const walk = (parent: Node) => {
+    parent.childNodes.forEach((child) => {
+      if (child.nodeType === Node.TEXT_NODE) out += (child as Text).data;
+      else if (child instanceof HTMLElement) {
+        // A trailing <br> in a block is Chromium's caret placeholder, not a saved newline.
+        if (child.tagName === 'BR') { if (child.nextSibling) out += '\n'; return; }
+        if (blockTags.has(child.tagName) && out && !out.endsWith('\n')) out += '\n';
+        walk(child);
+      }
+    });
+  };
+  walk(block);
+  return plainText(out, true);
+}
+
+/** Reads `<p>` blocks from a plain `paragraphs` editable node, joining non-empty paragraphs with `\n\n`. */
+export function readPlainParagraphs(node: HTMLElement): string {
+  const blocks: string[] = [];
+  let loose = '';
+  const flush = () => { if (loose) { blocks.push(plainText(loose, true)); loose = ''; } };
+  node.childNodes.forEach((child) => {
+    if (child instanceof HTMLElement && blockTags.has(child.tagName)) {
+      flush();
+      blocks.push(readBlockText(child));
+    } else if (child.nodeType === Node.TEXT_NODE) {
+      loose += (child as Text).data;
+    } else if (child instanceof HTMLElement) {
+      if (child.tagName === 'BR') { if (child.nextSibling) loose += '\n'; }
+      else loose += readBlockText(child);
+    }
+  });
+  flush();
+  return blocks.filter((block) => block.length > 0).join('\n\n');
+}
+
+function renderPlainParagraphs(node: HTMLElement, text: string) {
+  const parts = splitParagraphs(text);
+  node.replaceChildren(...(parts.length ? parts : ['']).map((part) => {
+    const p = document.createElement('p');
+    if (part) p.append(document.createTextNode(part));
+    else p.append(document.createElement('br'));
+    return p;
+  }));
+}
 
 /** Edits one occurrence in a private copy of its complete template spread. Ancestors, fonts and layout are retained;
  * the viewport is cropped to the node. This frame never writes project data or updates other occurrences. `key` names
@@ -10,6 +59,7 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   const sheet = node.closest<HTMLElement>('.if-sheet')!;
   const rect = node.getBoundingClientRect();
   const sheetRect = sheet.getBoundingClientRect();
+  const paragraphs = node.hasAttribute('data-paragraphs');
   // Keep the full sheet's width: percentages, grid, inherited CSS and font sizing stay identical to the artwork.
   root.classList.add('if-inline-text-frame');
   sheet.style.position = 'absolute';
@@ -18,11 +68,15 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   node.dataset.textEditor = '';
   node.removeAttribute('data-empty');
   // `markdown: 'inline'` strings show their formatting while typing and keep their own Undo history.
-  const rich = param.markdown === 'inline' ? formattedEditing(node, value, () => { dirty = true; draft(); }) : undefined;
-  if (!rich) node.replaceChildren(document.createTextNode(value));
+  const rich = param.markdown === 'inline' ? formattedEditing(node, value, () => { dirty = true; draft(); }, paragraphs) : undefined;
+  if (!rich) {
+    if (paragraphs) renderPlainParagraphs(node, value);
+    else node.replaceChildren(document.createTextNode(value));
+  }
   // Chromium forces pre-wrap on plaintext-only regardless of author CSS. Use the normal editing surface with
   // plain-text input/paste guards so the page's own pre-line/normal/pre-wrap typography remains authoritative.
   node.contentEditable = 'true';
+  if (paragraphs && !rich) document.execCommand('defaultParagraphSeparator', false, 'p');
   node.setAttribute('role', 'textbox');
   node.setAttribute('aria-label', param.label);
   node.setAttribute('aria-multiline', String(!!param.multiline));
@@ -52,6 +106,17 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
     try { document.execCommand('insertText', false, text); }
     finally { restoreWhitespace(); }
   };
+  const insertPlainParagraphs = (text: string) => {
+    const parts = text.split(/\n(?:[ \t]*\n)+/);
+    parts.forEach((part, index) => {
+      if (index > 0) document.execCommand('insertParagraph', false);
+      const lines = part.split('\n');
+      lines.forEach((line, lineIndex) => {
+        if (lineIndex > 0) document.execCommand('insertLineBreak', false);
+        if (line) insertText(line);
+      });
+    });
+  };
   const values = () => {
     if (!dirty) return { [key]: value };
     // Chromium keeps a lone <br> as the caret container after deleting everything. It is not a saved newline.
@@ -64,6 +129,7 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
       node.style.setProperty('text-transform', 'none', 'important');
       node.style.setProperty('white-space', 'pre-wrap', 'important');
       if (rich) return { [key]: empty ? '' : rich.read(!!param.multiline) };
+      if (paragraphs) return { [key]: empty ? '' : readPlainParagraphs(node) };
       return { [key]: plainText(empty ? '' : node.innerText, !!param.multiline) };
     } finally {
       properties.forEach((key, i) => previous[i][0] ? node.style.setProperty(key, previous[i][0], previous[i][1]) : node.style.removeProperty(key));
@@ -108,7 +174,15 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
     // input operation, then restore the authored display before painting. Keep the browser's native Undo stack.
     prepareInput();
     if (event.isComposing || composing) return;
-    if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
+    if (event.inputType === 'insertParagraph') {
+      if (paragraphs && rich) { event.preventDefault(); restoreWhitespace(); rich.paragraph(); return; }
+      if (paragraphs) return;
+      event.preventDefault();
+      if (param.multiline && rich) rich.newline(() => insertText('\n'));
+      else if (param.multiline) insertText('\n');
+      else { restoreWhitespace(); finish(); }
+    } else if (event.inputType === 'insertLineBreak') {
+      if (paragraphs && !rich) return;
       event.preventDefault();
       if (param.multiline && rich) rich.newline(() => insertText('\n'));
       else if (param.multiline) insertText('\n');
@@ -117,9 +191,12 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   });
   node.addEventListener('paste', (event) => {
     event.preventDefault();
+    const pasted = plainText(event.clipboardData?.getData('text/plain') ?? '', !!param.multiline);
+    if (paragraphs && rich) { rich.paste(pasted); return; }
+    if (paragraphs) { insertPlainParagraphs(pasted); return; }
     // insertText keeps the browser's typing Undo history, unlike replacing textContent on every input.
     rich?.checkpoint('paste', true);
-    insertText(plainText(event.clipboardData?.getData('text/plain') ?? '', !!param.multiline));
+    insertText(pasted);
   });
   node.addEventListener('drop', (event) => { event.preventDefault(); });
   node.addEventListener('keydown', (event) => {
@@ -159,7 +236,10 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
         getSelection()?.removeAllRanges();
         getSelection()?.addRange(range);
         const text = plainText(event.data.value, !!param.multiline);
-        if (text) insertText(text); else document.execCommand('delete');
+        if (paragraphs) {
+          document.execCommand('delete');
+          if (text) insertPlainParagraphs(text);
+        } else if (text) insertText(text); else document.execCommand('delete');
       }
     } else if (event.data?.type === 'text-disabled') node.contentEditable = event.data.disabled ? 'false' : 'true';
     else if (event.data?.type === 'text-format' && rich && ['bold', 'italic', 'strike'].includes(event.data.mark)) {

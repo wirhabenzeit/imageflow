@@ -690,15 +690,21 @@ type Placement = { rect?: Rect };
 export type Language = { lang?: string };
 /** HTML tags `Text` can render. */
 export type TextTag = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'p' | 'span' | 'div' | 'blockquote' | 'figcaption';
+/** HTML container tags `Text` can render when `paragraphs` is set. */
+export type ParagraphContainerTag = 'div' | 'blockquote' | 'figcaption';
 /**
- * Props of `ctx.Text`. It shows the string parameter's value in an `as` tag (default `p`) and marks it for editing.
+ * Props of `ctx.Text`. It shows the string parameter's value in an `as` tag (default `p`, or `div` with `paragraphs`)
+ * and marks it for editing. With `paragraphs`, a multiline string parameter renders one `<p>` per paragraph (split on
+ * blank lines) inside the container, and inline editing edits those `<p>` elements and saves paragraphs joined by `\n\n`.
  * Empty or whitespace-only values inherit `fallback`, without saving it. `fallbackLabel` identifies its source
  * in the editor; `hidden` suppresses the node explicitly. With neither value nor fallback, edit mode shows
  * `placeholder` (default: the parameter's placeholder or label), and export shows an empty node.
  * `presentation="inline"` opts a string parameter into on-page typing (included in the contract-1 baseline), the same word
  * as an editor's `presentation`. Without it, or with `'dialog'`, the node opens the parameter panel. Multiline inline strings default to preserving line breaks; template CSS and `style` take precedence.
  */
-export type TextProps<Path extends string = string> = Styling & Placement & IssueMarker & Decorative & Language & { parameter: Path; as?: TextTag; presentation?: EditorPresentation; placeholder?: string; fallback?: string; fallbackLabel?: string; hidden?: boolean };
+export type TextProps<Path extends string = string> = Styling & Placement & IssueMarker & Decorative & Language & {
+  parameter: Path; presentation?: EditorPresentation; placeholder?: string; fallback?: string; fallbackLabel?: string; hidden?: boolean;
+} & ({ paragraphs?: false; as?: TextTag } | { paragraphs: true; as?: ParagraphContainerTag });
 /**
  * Props of `ctx.Caption`. It shows the caption of the photo in photo box `box` in an `as` tag (default `p`) and marks
  * it, so clicking it in the editor types the caption on the page. The caption is the photo's, saved with it and shown

@@ -544,6 +544,71 @@ export default defineTemplate({id:'imageflow-starter',version:'1',contract:1,
   await w.locator('.element-editor').getByRole('button',{name:'Close',exact:true}).click();
   await w.locator('.element-editor').waitFor({state:'detached'});
   console.log('custom editor ownership and unowned box text passed');
+
+  // Multi-paragraph ctx.Text (F-056): one <p> per paragraph, top-aligned across columns, editable on the page.
+  const paraBook = join(work, 'Paragraphs.imageflow');
+  await copySample(join(root, 'sample', 'starter'), paraBook);
+  await writeFile(join(paraBook, 'template/styles.css'), `
+.intro { column-count: 2; column-gap: 12mm; column-fill: auto; font: 11pt/1.4 Georgia, serif; }
+.intro p { margin: 0; }
+.intro p + p { margin-top: 6pt; }
+`);
+  await writeFile(join(paraBook, 'template/index.tsx'), `
+import { defineTemplate, p, Spread, printFormat, mm } from 'imageflow';
+import './styles.css';
+export default defineTemplate({id:'imageflow-starter',version:'1',contract:1,
+  format:printFormat({label:'Test',trim:{width:mm(200),height:mm(200)},bleed:mm(0),safe:mm(5),ends:'inside-covers',pageCount:{min:2,max:20,step:2}}),
+  spreads:({spread})=>({intro:spread({label:'Intro',
+    parameters:{
+      richIntro:p.string({label:'Rich intro',default:'',multiline:true,markdown:'inline'}),
+      plainIntro:p.string({label:'Plain intro',default:'',multiline:true}),
+    },
+    render:(ctx)=><Spread>
+      <ctx.Text parameter="richIntro" presentation="inline" paragraphs className="intro" rect={{x:20,y:20,width:160,height:24}}/>
+      <ctx.Text parameter="plainIntro" presentation="inline" paragraphs className="intro" rect={{x:220,y:20,width:160,height:24}}/>
+    </Spread>})})});`);
+  const paraProjectFile = join(paraBook, 'project.json');
+  const paraSaved = async (path) => JSON.parse(await readFile(paraProjectFile, 'utf8')).spreads[0].params[path];
+  await writeFile(paraProjectFile, JSON.stringify({
+    ...initial,
+    spreads: [{ id: firstId, definition: 'intro', params: {
+      richIntro: 'First paragraph with enough words to fill the entire first column cleanly right down to its bottom edge before breaking.\n\nSecond paragraph starts at the top of the second column.',
+      plainIntro: 'Alpha paragraph\n\nBeta paragraph',
+    }, boxes: {}, elements: {} }],
+  }));
+  await w.close(); w = await testBook(app, paraBook, false);
+  await w.setViewportSize({ width: 1500, height: 1000 }).catch(() => {});
+  await w.locator(ready).waitFor();
+  const richNode = occurrence(0, 'richIntro');
+  assert.equal(await richNode.locator('p').count(), 2, 'renders one <p> per paragraph');
+  const rects = await richNode.locator('p').evaluateAll((ps) => ps.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top }; }));
+  assert.ok(rects[1].left > rects[0].left + 20, 'second paragraph lands in the second column: ' + JSON.stringify(rects));
+  assert.ok(Math.abs(rects[0].top - rects[1].top) < 2, 'second column paragraph aligns with first column top: ' + JSON.stringify(rects));
+  // Inline-edit formatted paragraphs: Enter starts a new <p>, Shift+Enter adds a soft break, **bold** converts.
+  await open(0, 'richIntro');
+  assert.equal(await input().locator('p').count(), 2, 'inline editor edits the same <p> structure');
+  await w.keyboard.press('Backspace');
+  await w.keyboard.type('First **bold**');
+  await w.keyboard.press('Shift+Enter');
+  await w.keyboard.type('soft line');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('Second *para*');
+  assert.equal(await input().locator('p').count(), 2, 'Enter created a second <p>');
+  await done();
+  assert.equal(await paraSaved('richIntro'), 'First **bold**\nsoft line\n\nSecond *para*');
+  assert.equal(await richNode.locator('p').count(), 2);
+  assert.equal(await richNode.locator('p strong').innerText(), 'bold');
+  assert.equal(await richNode.locator('p em').innerText(), 'para');
+  // Plain paragraphs: Enter creates a new <p> and saves joined by \n\n.
+  await open(0, 'plainIntro');
+  assert.equal(await input().locator('p').count(), 2);
+  await w.keyboard.press('Backspace');
+  await w.keyboard.type('One');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('Two');
+  await done();
+  assert.equal(await paraSaved('plainIntro'), 'One\n\nTwo');
+  console.log('multi-paragraph ctx.Text passed');
   console.log('Inline text smoke passed:', work);
 } catch (error) {
   if (app) {

@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { RenderedImage } from './rendered-image';
 import { Choice } from './choice';
 import { parseFormatted, plainFormatted } from './formatted-text';
+import { splitParagraphs } from './inline-text';
 import { renderingSpread } from './purity';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { z } from 'zod';
@@ -1099,7 +1100,9 @@ export function Element({ id, className, style, rect, children, decorative, lang
 }
 
 export type TextTag = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'p' | 'span' | 'div' | 'blockquote' | 'figcaption';
+export type ParagraphContainerTag = 'div' | 'blockquote' | 'figcaption';
 const textTags = new Set<string>(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'div', 'blockquote', 'figcaption']);
+const paragraphContainerTags = new Set<string>(['div', 'blockquote', 'figcaption']);
 // The declaration and resolved value a parameter path names: `heading`, `document.title`, `boxes.hero.credit`.
 function parameterAt({ definition, documentParameters, values }: Pick<NonNullable<ReturnType<typeof useSpread>>, 'definition' | 'documentParameters' | 'values'>,
   path: string) {
@@ -1116,13 +1119,16 @@ function parameterAt({ definition, documentParameters, values }: Pick<NonNullabl
 }
 
 // Shows a string parameter and marks the node for editing. Empty, it shows an editor-only placeholder.
-export function Text({ parameter, as = 'p', presentation, placeholder, fallback, fallbackLabel = 'inherited text', hidden = false, decorative, lang, className, style, rect, ...marker }: Styling & Placement & IssueMarker & DecorativeMarker &
-  Language & { parameter: string; as?: TextTag; presentation?: EditorPresentation; placeholder?: string; fallback?: string; fallbackLabel?: string; hidden?: boolean }) {
+export function Text({ parameter, as, presentation, paragraphs = false, placeholder, fallback, fallbackLabel = 'inherited text', hidden = false, decorative, lang, className, style, rect, ...marker }: Styling & Placement & IssueMarker & DecorativeMarker &
+  Language & { parameter: string; as?: TextTag; presentation?: EditorPresentation; paragraphs?: boolean; placeholder?: string; fallback?: string; fallbackLabel?: string; hidden?: boolean }) {
   const data = useSpread();
   const { param, value } = parameterAt(data, parameter);
   if (!param) throw new Error('Text shows parameter ' + parameter + ', which this layout does not declare.');
   if (param.type === 'list') throw new Error('Text shows parameter ' + parameter + ', which is a list. Show its items with their own markup.');
-  if (!textTags.has(as)) throw new Error('Text cannot render as ' + as + '. Use one of ' + [...textTags].join(', ') + '.');
+  const tag = as ?? (paragraphs ? 'div' : 'p');
+  if (!textTags.has(tag)) throw new Error('Text cannot render as ' + tag + '. Use one of ' + [...textTags].join(', ') + '.');
+  if (paragraphs && (param.type !== 'string' || !param.multiline)) throw new Error('Text with paragraphs needs a multiline string parameter: ' + parameter + '.');
+  if (paragraphs && !paragraphContainerTags.has(tag)) throw new Error('Text with paragraphs cannot render as ' + tag + '. Use one of ' + [...paragraphContainerTags].join(', ') + '.');
   if (presentation !== undefined && presentation !== 'inline' && presentation !== 'dialog') throw new Error("Text presentation must be 'inline' or 'dialog'.");
   const inline = presentation === 'inline';
   if (inline && param.type !== 'string') throw new Error('Inline Text needs a string parameter: ' + parameter + '.');
@@ -1133,15 +1139,28 @@ export function Text({ parameter, as = 'p', presentation, placeholder, fallback,
   const text = saved.trim() ? saved : inherited ? fallback! : '';
   const empty = !text && renderView(data.book) === 'canvas';
   const hint = placeholder ?? (param.type === 'string' && param.placeholder ? param.placeholder : param.label);
-  const Tag = as;
+  const formatted = !inherited && param.type === 'string' && param.markdown === 'inline';
+  const Tag = tag;
+  const content = paragraphs
+    ? empty
+      ? <p><span className="if-text-placeholder">{hint}</span></p>
+      : splitParagraphs(text).map((paragraph, index) => (
+        <p key={index}>
+          {inherited && renderView(data.book) === 'canvas'
+            ? <span className="if-text-inherited" title={'Using ' + fallbackLabel}>{paragraph}</span>
+            : formatted ? <FormattedText value={paragraph} /> : paragraph}
+        </p>
+      ))
+    : empty ? <span className="if-text-placeholder">{hint}</span> : inherited && renderView(data.book) === 'canvas'
+      ? <span className="if-text-inherited" title={'Using ' + fallbackLabel}>{text}</span>
+      : formatted ? <FormattedText value={text} /> : text;
   // The edit marker stays in export, like ctx.edit(), so checks can name the parameter this text shows.
   return <Tag data-edit={parameter} data-empty={empty ? '' : undefined} data-inline-text={inline ? '' : undefined}
     data-multiline={inline && param.type === 'string' && param.multiline ? '' : undefined}
+    data-paragraphs={paragraphs ? '' : undefined}
     data-text-fallback={fallback?.trim() ? fallback : undefined} data-text-fallback-label={fallback?.trim() ? fallbackLabel : undefined}
     className={className} style={place(rect, style)} lang={language} {...decorativeOn(decorative)} {...issueOn(marker)}>
-    {empty ? <span className="if-text-placeholder">{hint}</span> : inherited && renderView(data.book) === 'canvas'
-      ? <span className="if-text-inherited" title={'Using ' + fallbackLabel}>{text}</span>
-      : !inherited && param.type === 'string' && param.markdown === 'inline' ? <FormattedText value={text} /> : text}
+    {content}
   </Tag>;
 }
 

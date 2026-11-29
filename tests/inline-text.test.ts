@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { plainText, saveInlineText, textEditorOwner, textFits, textProblem } from '../src/inline-text';
+import { plainText, saveInlineText, splitParagraphs, textEditorOwner, textFits, textProblem } from '../src/inline-text';
+import { convertClosing } from '../src/formatted-text';
+import { parseRichValue, serializeRichValue } from '../src/inline-format';
 import { readEdit, resolveEditPath } from '../src/editing';
 import { p } from '../src/parameters';
 import { projectSchema } from '../src/project';
@@ -17,6 +19,18 @@ test('inline text normalizes paste without truncating invalid drafts', () => {
   const field = p.string({ label: 'Heading', default: '', maxLength: 3 });
   assert.equal(textProblem(field, ''), '');
   assert.match(textProblem(field, 'four'), /at most 3 characters.*typing is kept/);
+});
+
+test('splitParagraphs and rich paragraph serialization round-trip blank-line separated prose', () => {
+  assert.deepEqual(splitParagraphs(''), []);
+  assert.deepEqual(splitParagraphs('Single'), ['Single']);
+  assert.deepEqual(splitParagraphs('First\n\nSecond'), ['First', 'Second']);
+  assert.deepEqual(splitParagraphs('Line 1\nLine 2\r\n\r\nSecond\n \n\nThird\n\n'), ['Line 1\nLine 2', 'Second', 'Third']);
+  const rich = parseRichValue('First **bold**\nsoft\n\nSecond *italic*', true);
+  assert.equal(serializeRichValue(rich, true, true), 'First **bold**\nsoft\n\nSecond *italic*');
+  // Live marker conversion does not match across a paragraph boundary.
+  const across = parseRichValue('Start *one\n\ntwo*', true);
+  assert.equal(convertClosing(across, across.length), undefined);
 });
 
 test('small, transformed and non-opted-in targets use the parameter panel', () => {

@@ -43,8 +43,15 @@ export const captionKey = 'caption';
 export const captionParameter: Extract<Parameter, { type: 'string' }> = { type: 'string', label: 'Caption', default: '', multiline: true };
 
 export function plainText(value: string, multiline: boolean) {
-  const normalized = value.replace(/\r\n?/g, '\n');
+  const normalized = value.replace(/\r\n?|\u2029/g, '\n');
   return multiline ? normalized : normalized.replace(/\n/g, ' ');
+}
+
+/** Splits a string into paragraphs separated by one or more blank lines. */
+export function splitParagraphs(value: string): string[] {
+  const normalized = value.replace(/\r\n?|\u2029/g, '\n');
+  if (!normalized) return [];
+  return normalized.split(/\n(?:[ \t]*\n)+/).filter((paragraph) => paragraph.length > 0);
 }
 
 export function textProblem(param: Parameter, value: string) {

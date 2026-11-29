@@ -196,7 +196,7 @@ export function convertClosing(chars: RichChar[], caret: number): { chars: RichC
   if (!last || /\s/.test(last.ch) || last.ch === '\\') return;
   for (let innerStart = closeStart - 1; innerStart > 0; innerStart--) {
     const ch = chars[innerStart - 1].ch;
-    if (ch === '\n') return;
+    if (ch === '\n' || ch === '\u2029') return;
     if (ch !== char) continue;
     let openStart = innerStart - 1;
     while (is(openStart - 1)) openStart--;
