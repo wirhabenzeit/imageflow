@@ -209,13 +209,16 @@ function Catalog.render(uuids, size, folder)
   return { renders = renders, missing = missing, failed = failed }
 end
 
--- The long edge asked for, in pixels: Lightroom answers with the preview level of at least this size it keeps.
+-- The long edge asked for, in pixels: Lightroom answers with the preview level of at least this size it keeps. The
+-- levels are halvings of the catalog's Standard Preview Size (1440 → 1440 px; Auto on a 5K display → 2560 px), and
+-- with 1:1 previews built the photo's full size may be the first level of at least this size.
 local thumbnailEdge = 1400
--- The levels it keeps for that are 1440 px, or 720 px while a photo is edited in Develop. Just after the user leaves
--- Develop, it may answer for the photo edited there with a picture at the photo's full size that holds only a few
--- hundred pixels of detail (F-057: 3503 × 4475 and 7008 × 4672, then the 1440 px level a second later). An answer
--- this much larger than asked for is not a preview: it is treated as refused, and the photo is asked for again.
-local largestThumbnail = thumbnailEdge * 1.5
+-- Just after the user leaves Develop, Lightroom may answer for the photo edited there with a provisional picture at
+-- the photo's full size that holds only a few hundred pixels of detail, and with its preview 1–2 s later (F-057:
+-- 3503 × 4475 and 7008 × 4672). An answer larger than any level a Standard Preview Size gives is asked for again, a
+-- few times: a smaller answer replaces it, and one that stays is a 1:1 preview and is kept.
+local largestLevel = thumbnailEdge * 2
+local askAgain, askAgainAfter = 3, 2
 
 --- A JPEG's pixel size from its frame header, or nil. Walks the segments rather than searching the bytes.
 local function jpegSize(bytes)
@@ -232,13 +235,48 @@ local function jpegSize(bytes)
         return bytes:byte(position + 7) * 256 + bytes:byte(position + 8), bytes:byte(position + 5) * 256 + bytes:byte(position + 6)
       end
       if marker == 0xDA or marker == 0xD9 then return nil end
-      position = position + 2 + bytes:byte(position + 2) * 256 + bytes:byte(position + 3)
+      local length = bytes:byte(position + 2) * 256 + bytes:byte(position + 3)
+      if length < 2 then return nil end
+      position = position + 2 + length
     end
   end
 end
-Catalog.jpegSize = jpegSize
+
+local function oversized(jpeg)
+  local width, height = jpegSize(jpeg)
+  return width ~= nil and math.max(width, height) > largestLevel
+end
+
 -- How long Lightroom may take for one job's thumbnails; it builds previews it does not have yet.
 local thumbnailTimeout = 60
+
+--- Asks Lightroom once for the thumbnail of each photo and waits for the answers: the JPEG of each photo that has one,
+--- and why for each that has none.
+local function requestThumbnails(photos)
+  local data, problems, waiting, closed = {}, {}, 0, false
+  -- A request Lightroom's own collector takes back is never answered, so each is held until the answers are in.
+  local requests = {}
+  for index, photo in ipairs(photos) do
+    waiting = waiting + 1
+    local answered = false
+    local function answer(jpeg, problem)
+      -- Lightroom may call more than once; the first answer counts.
+      if answered or closed then return end
+      answered = true
+      waiting = waiting - 1
+      if type(jpeg) == 'string' and #jpeg > 0 then data[photo] = jpeg else problems[photo] = tostring(problem or 'Lightroom has no preview.') end
+    end
+    local ok, request = LrTasks.pcall(function() return photo:requestJpegThumbnail(thumbnailEdge, thumbnailEdge, answer) end)
+    if ok then requests[index] = request else answer(nil, request) end
+  end
+  local waited = 0
+  while waiting > 0 and waited < thumbnailTimeout do
+    LrTasks.sleep(0.02)
+    waited = waited + 0.02
+  end
+  closed = true
+  return data, problems
+end
 
 --- The thumbnails job: the previews Lightroom keeps itself, written into the folder ImageFlow named (ADR 0011, section
 --- 2). Lightroom keys them by the develop settings, so it never hands out one from before an edit: while a photo that
@@ -253,32 +291,20 @@ function Catalog.thumbnails(items, folder)
   end
   local found, missing, uuidOf = photosFor(catalog, uuids)
   local before = Catalog.revisions(found)
-  local data, problems, waiting, closed = {}, {}, 0, false
-  -- A request Lightroom's own collector takes back is never answered, so each is held until the job ends.
-  local requests = {}
-  for index, photo in ipairs(found) do
-    waiting = waiting + 1
-    local answered = false
-    local function answer(jpeg, problem)
-      -- Lightroom may call more than once; the first answer counts.
-      if answered or closed then return end
-      answered = true
-      waiting = waiting - 1
-      local width, height = jpegSize(jpeg)
-      if type(jpeg) ~= 'string' or #jpeg == 0 then problems[photo] = tostring(problem or 'Lightroom has no preview.')
-      elseif width and math.max(width, height) > largestThumbnail then
-        problems[photo] = 'Lightroom answered with a provisional picture (' .. width .. ' × ' .. height .. ' px), not a preview.'
-      else data[photo] = jpeg end
+  local data, problems = requestThumbnails(found)
+  -- A provisional picture is gone a second or two later (see largestLevel).
+  for _ = 1, askAgain do
+    local again = {}
+    for _, photo in ipairs(found) do if oversized(data[photo]) then again[#again + 1] = photo end end
+    if #again == 0 then break end
+    LrTasks.sleep(askAgainAfter)
+    local newer, refusals = requestThumbnails(again)
+    for _, photo in ipairs(again) do
+      -- Refused now: the large answer was provisional, and the photo is asked for again later (Bridge.lua).
+      if newer[photo] then data[photo] = newer[photo]
+      elseif refusals[photo] then data[photo] = nil; problems[photo] = refusals[photo] end
     end
-    local ok, request = LrTasks.pcall(function() return photo:requestJpegThumbnail(thumbnailEdge, thumbnailEdge, answer) end)
-    if ok then requests[index] = request else answer(nil, request) end
   end
-  local waited = 0
-  while waiting > 0 and waited < thumbnailTimeout do
-    LrTasks.sleep(0.02)
-    waited = waited + 0.02
-  end
-  closed = true
   local after = Catalog.revisions(found)
   local thumbnails, refused = {}, {}
   for index, photo in ipairs(found) do

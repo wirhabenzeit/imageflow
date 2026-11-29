@@ -87,10 +87,11 @@ export type PreviewRendering = 'fallback' | 'never' | 'always';
 export type PreviewOptions = MaterializeOptions & { rendering?: PreviewRendering };
 /**
  * A preview, as `Materialized`. `kept` marks one the provider kept rather than made, which the host checks a little
- * more. A `deferred` photo has no preview now and may have one later: the host keeps the older picture, marked out of
- * date, and asks again when the provider's `watch` reports the photo.
+ * more; `sized` one whose size the provider checked itself, so it is not a provisional picture (F-057). A `deferred`
+ * photo has no preview now and may have one later: the host keeps the older picture, marked out of date, and asks again
+ * when the provider's `watch` reports the photo.
  */
-export type Previewed = (Materialized & { kept?: true }) | { id: string; deferred: true };
+export type Previewed = (Materialized & { kept?: true; sized?: true }) | { id: string; deferred: true };
 
 /** What can be offered to the user for a photo the provider cannot read. Retry is always offered and re-observes. */
 /** `allow`: the provider needs a permission the user gives, such as access to the Photos library (ADR 0013). */
