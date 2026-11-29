@@ -34,7 +34,7 @@ import type { BaseWindow, IpcMainInvokeEvent, MenuItemConstructorOptions } from 
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { networkInterfaces } from 'node:os';
+import { homedir, networkInterfaces } from 'node:os';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, isAbsolute, parse, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -55,7 +55,7 @@ import { BookDeletedError, BookDeleteError, BookNotDeletedError, remoteTips } fr
 import type { BookUsage, SyncRemote } from './sync-remote';
 import { configureSyncSetup, readSyncState, startNewBook, startsWithSetup, SyncElsewhereError } from './sync-pull';
 import { ClosedBookSyncs } from './sync-closed';
-import { deleteFromSyncQuestion, libraryBook, libraryListing, limited, syncsWithRemote } from './sync-library';
+import { deleteFromSyncQuestion, libraryBook, libraryListing, limited, syncCopyQuestion, syncsWithRemote } from './sync-library';
 import { insideBook, pendingUploadsText, SyncService, UntrustedBookError } from './sync-service';
 import { cloudKitPush } from './sync-auto';
 import { settleSyncSetup, syncExcludedBook as excludedFrom } from './sync-start';
@@ -673,6 +673,11 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       document.syncExcluded = await syncExcludedBook(folder);
       const asking = document;
       asking.syncElsewhere = async () => { if (await offerSyncHere(asking)) void asking.syncNow().catch((error) => report(asking.window, error)); };
+      asking.syncCopy = async () => {
+        const outcome = await offerSyncCopy(asking);
+        if (outcome === 'syncs') void asking.syncNow().catch((error) => report(asking.window, error));
+        return outcome !== 'unknown';
+      };
       document.dependencyCache = dependencyCache();
       document.authoringTypes = join(__dirname, 'authoring-types');
       document.authoringSkills = join(__dirname, 'skills');
@@ -1323,6 +1328,52 @@ async function askSyncHere(owner: BrowserWindow, folder: string) {
     detail: 'Start syncing “' + bookName(folder) + '” with “' + (syncService.name ?? 'this Mac’s sync') + '”, as a new history? What it synced before stays where it is. ' +
       'If you don’t, it does not sync on this Mac until you choose File → Sync → Start Syncing.' });
   return response === 0;
+}
+
+/**
+ * A book that does not sync here but is a copy of one that does (`SyncService.copyOfSyncedBook`): a Finder copy, a move
+ * that made a new package, or a book copied from another Mac. Its sync record belongs to the package it was copied
+ * from, so this asks: sync it as that book (stopping the package on this Mac that synced as it, if there is one), make
+ * it a separate book (a new lineage), don't sync it (stopped here, so it is not asked again; Start Syncing starts it as
+ * the same book), or not now (Escape: nothing is saved, and the next open asks again). `syncs` when the book now syncs
+ * here, for the caller to sync it; `unknown` when the remote could not be read, for the caller to look again later.
+ */
+async function offerSyncCopy(document: DocumentSession, owner = document.window): Promise<'syncs' | 'done' | 'unknown'> {
+  if (document.closing) return 'done';
+  let found;
+  try { found = await syncService.copyOfSyncedBook(document.book.folder); }
+  catch (error) { console.warn('ImageFlow could not tell whether the book is a copy of a synced book', error); return 'unknown'; }
+  if (!found || document.closing || owner.isDestroyed()) return 'done';
+  const { bookId, connection } = found;
+  const here = await documentIdentity(document.book.folder);
+  // The package on this Mac that syncs as this book with this remote, open or among the recent books.
+  const candidates = [...new Set([...[...documents.values()].filter((other) => !other.closing && other.book.project.bookId === bookId).map((other) => other.book.folder),
+    ...(await recents.list()).filter((entry) => entry.available && entry.bookId === bookId).map((entry) => entry.path)])];
+  let original: string | undefined;
+  for (const folder of candidates) {
+    const identity = await documentIdentity(folder).catch(() => undefined);
+    if (!identity || identity.identity === here.identity) continue;
+    const state = await readSyncState(identity.folder).catch(() => undefined);
+    if (state?.remoteId === connection.remoteId && state.enabled !== false) { original = identity.folder; break; }
+  }
+  const home = homedir();
+  const shown = original && (original === home || original.startsWith(home + '/')) ? '~' + original.slice(home.length) : original;
+  const { response } = await dialog.showMessageBox(owner, { type: 'question', ...syncCopyQuestion({ title: document.book.project.title || bookName(document.book.folder),
+    backend: connection.name, icloud: syncService.kind === 'icloud', ...(shown ? { original: shown } : {}) }) });
+  if (document.closing) return 'done';
+  if (response === 1) { await document.makeSeparateBook(); return 'done'; }
+  if (response === 2) { await document.stopSyncing(); return 'done'; }
+  if (response !== 0) return 'done';
+  // Only a trusted book starts syncing, here too: trust belongs to the package, so a copy is asked about.
+  const trust = !await bookTrusted(document.book.folder);
+  if (trust && !await offerTrust(document, owner)) return 'done';
+  if (original) {
+    const open = [...documents.values()].find((other) => !other.closing && other.book.folder === original);
+    if (open) await open.stopSyncing();
+    else { await closedSyncs.stop(original); await syncService.stop(original); }
+  }
+  await document.startSyncing({ trust });
+  return 'syncs';
 }
 
 /**

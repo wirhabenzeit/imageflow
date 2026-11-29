@@ -10,7 +10,7 @@ import { syncPlace, syncRows, syncRowState, syncSwitch } from '../src/sync-rows'
 import { channels } from '../src/desktop';
 import type { LibraryRemote, RecentDocument } from '../src/desktop';
 import { maximumRecents, RecentDocuments } from '../desktop/documents';
-import { coverDataUrl, deleteFromSyncQuestion, libraryBook, libraryListing, limited, networkNotice, syncsWithRemote } from '../desktop/sync-library';
+import { coverDataUrl, deleteFromSyncQuestion, libraryBook, libraryListing, limited, networkNotice, syncCopyQuestion, syncsWithRemote } from '../desktop/sync-library';
 import { memoryRemote, remoteTips, StoreRemote } from '../desktop/sync-remote';
 import { CloudKitStore } from '../desktop/sync-store-cloudkit';
 import { MemoryKeyIndexCache } from '../desktop/sync-key-index';
@@ -270,6 +270,17 @@ test('Delete from Sync says what goes: a book only on the remote is deleted for 
   assert.match(deleteFromSyncQuestion({ title: 'Trip', backend: 'books', here: true, away: 12 }).detail, /12 originals of this book are not on this Mac: they are removed with it, unless another Mac has them\.$/);
   assert.match(deleteFromSyncQuestion({ title: 'Trip', backend: 'books', here: true }).detail, /Originals that are not on this Mac are removed with it, unless another Mac has them\.$/);
   for (const here of [true, false]) assert.match(deleteFromSyncQuestion({ title: 'Trip', backend: 'books', here }).detail, /^It is removed from “books”, and every Mac stops syncing it\./);
+});
+
+test('a copy of a synced book asks whether it continues as the book: iCloud by name, a folder in quotes, and the original named when it is on this Mac', () => {
+  const icloud = syncCopyQuestion({ title: 'Kyrgyzstan', backend: 'iCloud', icloud: true });
+  assert.equal(icloud.message, 'This book is a copy of “Kyrgyzstan”, which syncs with iCloud.');
+  assert.doesNotMatch(icloud.message + icloud.detail, /iCloud Drive|“iCloud”/);
+  assert.deepEqual([icloud.buttons, icloud.defaultId, icloud.cancelId], [['Continue Syncing', 'Make Separate Book', 'Don’t Sync', 'Not Now'], 0, 3], 'Escape is Not Now, which saves no answer');
+  const folder = syncCopyQuestion({ title: 'Trip', backend: 'Books', icloud: false, original: '~/Documents/photobooks/Trip.imageflow' });
+  assert.equal(folder.message, 'This book is a copy of “Trip”, which syncs with “Books”.');
+  assert.match(folder.detail, /^The original is at ~\/Documents\/photobooks\/Trip\.imageflow and syncs on this Mac\. If this copy takes over, the original stops syncing here\./);
+  assert.equal(folder.buttons[0], 'Sync This Copy Instead');
 });
 
 test('a book that syncs here by its record but that the remote does not have reads as not synced yet', () => {

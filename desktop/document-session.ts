@@ -64,7 +64,7 @@ import { rebuildTemplateDependencies } from './dependency-install';
 import type { DependencyRebuild } from './dependency-install';
 import { AssetFacts } from './asset-facts';
 import { StoreFullError } from './sync-store';
-import { describeLocalChange, describeSync, originalsNotHere, placeOriginals, stageOriginals, ensureBookId, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
+import { describeLocalChange, describeSync, originalsNotHere, placeOriginals, stageOriginals, ensureBookId, newLineage, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
 import type { SyncOptions, SyncOutcome, UploadedPreviews } from './sync-engine';
 import { BookDeletedError } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
@@ -659,6 +659,13 @@ export class DocumentSession {
    */
   syncElsewhere?: () => Promise<void>;
   private askingElsewhere = false;
+  /**
+   * Asks about a book that does not sync here but is a copy of one that does (`SyncService.copyOfSyncedBook`): sync it
+   * as that book, make it a separate book, or not sync it. Set by the app; looked at once per open, once the remote
+   * answered: false when it could not be read, and the next look at the remote (a focus) asks it again.
+   */
+  syncCopy?: () => Promise<boolean>;
+  private copyLooked = false;
   /** The configured remote, for a book that syncs with it on this Mac. A stopped book has no traffic with it. */
   private async syncedRemote() {
     if (!this.syncService) throw new Error('Sync is not available.');
@@ -684,6 +691,13 @@ export class DocumentSession {
       this.askingElsewhere = true;
       void this.syncElsewhere().catch((error) => { if (!this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, errorMessage(error)); })
         .finally(() => { this.askingElsewhere = false; });
+    }
+    // A copy of a synced book opens with no record of its own here (it is keyed by the package, ADR 0010).
+    // Not while the remote cannot be read (`standing.error`): whether the book is a copy is not known then.
+    if (standing.sync === 'off' && !standing.error && !this.syncing && !this.copyLooked && !this.book.readOnly && !this.syncExcluded && this.syncCopy) {
+      this.copyLooked = true;
+      void this.syncCopy().then((looked) => { if (!looked) this.copyLooked = false; },
+        (error) => { if (!this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, errorMessage(error)); });
     }
     if (standing.sync !== 'syncing' && standing.sync !== 'unavailable') {
       if (notice && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, notice);
@@ -968,6 +982,22 @@ export class DocumentSession {
     if (reverted && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, (reverted === 1 ? '1 photo shows' : reverted + ' photos show') +
       ' the version on this Mac again: ' + (reverted === 1 ? 'its newer original was' : 'their newer originals were') + ' only in the deleted book.');
     return this.syncNow();
+  }
+  /**
+   * Makes a copy of a synced book a separate book (`newLineage`): through the session, which holds the writer lock, the
+   * book gets a new lineage and the editor takes the new project.json. It does not start syncing.
+   */
+  async makeSeparateBook() {
+    await this.settleSync();
+    await this.whenIdle();
+    await this.hold(async () => {
+      this.stopWatch();
+      try {
+        await newLineage(this.book.folder);
+        this.notify({ value: this.activate(await loadProject(this.book.folder, this.cache), true) });
+      } finally { this.watchProject(this.book); }
+    });
+    await this.refreshSync();
   }
   /**
    * Templates → Stop Trusting This Book's Template…: withdraws the trust, and an untrusted book stops syncing on this

@@ -10,6 +10,7 @@ import { bookSync, readSyncState, startsWithSetup, startSyncing, stopSyncing, up
 import type { BookSync } from './sync-pull';
 import { BookDeleteError, BookNotDeletedError, remoteCommits } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
+import { NewerSyncFormatError } from '../src/sync-snapshot';
 import { StoreAccessError } from './sync-store';
 import type { StoreAccessReason } from './sync-store';
 import { folderRemote } from './sync-store-folder';
@@ -207,6 +208,34 @@ export class SyncService {
       return { sync: state.enabled === false ? 'stopped' : state.remoteId ? 'unavailable' : 'off', error: message(error),
         ...(error instanceof StoreAccessError ? { access: error.reason } : {}) };
     }
+  }
+
+  /**
+   * Whether a book that never synced on this Mac is a copy of a book that syncs: its lineage (`bookId`) has commits on
+   * the configured remote and was not deleted from it. Its sync record is keyed by the package's filesystem identity
+   * (ADR 0010), so a Finder copy, a move that made a new package (a copy, then the original removed) or a book copied
+   * from another Mac opens with none, and would otherwise read as a book that does not sync. Undefined for any other
+   * book. Throws when the remote cannot be read, so the caller can look again later rather than take it for no copy.
+   */
+  async copyOfSyncedBook(folder: string): Promise<{ bookId: string; connection: SyncConnection } | undefined> {
+    if (!this.configured) return undefined;
+    let bookId: unknown;
+    try {
+      const state = await readSyncState(folder);
+      // Only a book with no record of its own here: one that syncs, was stopped, or synced elsewhere is asked about otherwise.
+      if (state.remoteId || state.enabled !== undefined || state.lastSynced || state.pull || state.abandoned) return undefined;
+      ({ bookId } = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')) as { bookId?: unknown });
+    } catch { return undefined; }
+    if (typeof bookId !== 'string') return undefined;
+    const connection = await this.connect(folder);
+    // The list of books first: asking for the commits of a book the remote does not have costs a failed request on
+    // iCloud. A book deleted from sync, or synced by a newer version, is no book to continue.
+    const listed = (await connection.remote.listBooks()).find((book) => book.bookId === bookId);
+    if (!listed || listed.deleted || listed.newer) return undefined;
+    let commits;
+    try { commits = await remoteCommits(connection.remote, bookId); }
+    catch (error) { if (error instanceof NewerSyncFormatError) return undefined; throw error; }
+    return commits.length ? { bookId, connection } : undefined;
   }
 
   /**
