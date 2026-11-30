@@ -140,3 +140,73 @@ test('a sync backend this version cannot read leaves sync off and keeps the othe
   const readable = new SettingsStore(file); await readable.load();
   assert.deepEqual(readable.value.sync, { kind: 'folder', path: '/Volumes/Sync' });
 });
+
+test('settings a newer version added are kept in the file and cost the known settings nothing', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-settings-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  const later = { pageTurn: 'slide', library: { sort: 'date', folders: ['/Volumes/Books'] } };
+  await writeFile(file, JSON.stringify({ appearance: 'dark', automaticUpdates: false, updateChannel: 'stable', agentAccess: true, ...later, importMode: 'link' }));
+  const warn = t.mock.method(console, 'warn', () => {});
+  const store = new SettingsStore(file); await store.load();
+  assert.equal(warn.mock.callCount(), 0, 'a later setting is not a fault');
+  assert.deepEqual(store.value, { appearance: 'dark', automaticUpdates: false, updateChannel: 'stable', agentAccess: true });
+  await store.update({ newBookSize: { width: 800, height: 600 } });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')),
+    { appearance: 'dark', automaticUpdates: false, updateChannel: 'stable', agentAccess: true, newBookSize: { width: 800, height: 600 }, ...later });
+  assert.equal('pageTurn' in store.value, false, 'what this version does not know stays out of its settings');
+  // A window still may not write a setting this version does not know, nor one that was removed.
+  await assert.rejects(store.update({ pageTurn: 'fade' }), /Invalid app settings/);
+  await assert.rejects(store.update({ importMode: 'link' }), /Invalid app settings/);
+  const reopened = new SettingsStore(file); await reopened.load();
+  await reopened.update({ appearance: 'light' });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).library, later.library, 'kept through every later write');
+});
+
+test('a value this version cannot read keeps its default, leaves the others alone and stays in the file until it is set here', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-settings-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  await writeFile(file, JSON.stringify({ appearance: 'sepia', automaticUpdates: false, updateChannel: 'nightly', newBookSize: { width: 800, height: 600 }, keepOriginals: false }));
+  const warn = t.mock.method(console, 'warn', () => {});
+  const store = new SettingsStore(file); await store.load();
+  assert.equal(warn.mock.callCount(), 2);
+  assert.deepEqual(store.value, { appearance: 'system', automaticUpdates: false, updateChannel: 'stable', newBookSize: { width: 800, height: 600 }, keepOriginals: false });
+  await store.update({ automaticUpdates: true });
+  const written = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(written.appearance, 'sepia');
+  assert.equal(written.updateChannel, 'nightly');
+  await store.update({ appearance: 'dark' });
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).appearance, 'dark', 'a value set here replaces the one that was kept');
+});
+
+test('a sync backend of a later kind stays in the file with its set-up until sync is decided here', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-settings-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  const setup = '0f0e0d0c-0b0a-4908-8706-050403020100';
+  const later = { sync: { kind: 'later', where: 'x' }, syncSetup: setup };
+  await writeFile(file, JSON.stringify({ appearance: 'dark', automaticUpdates: true, updateChannel: 'stable', ...later }));
+  t.mock.method(console, 'warn', () => {});
+  const store = new SettingsStore(file); await store.load();
+  assert.equal(store.value.sync, undefined);
+  assert.equal(store.value.syncSetup, undefined);
+  await store.update({ appearance: 'light' });
+  await store.update({ syncSetup: setup, syncBooksUnchosen: null });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { appearance: 'light', automaticUpdates: true, updateChannel: 'stable', ...later });
+  await store.update({ sync: null });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { appearance: 'light', automaticUpdates: true, updateChannel: 'stable' });
+});
+
+test('a settings file that is not an object leaves the defaults', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-settings-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  const warn = t.mock.method(console, 'warn', () => {});
+  for (const content of ['[1]', 'null', '{ "appearance": ']) {
+    await writeFile(file, content);
+    const store = new SettingsStore(file); await store.load();
+    assert.deepEqual(store.value, defaultSettings);
+  }
+  assert.equal(warn.mock.callCount(), 3);
+});

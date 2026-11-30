@@ -26,9 +26,20 @@ function syncBackend(value: unknown): SyncBackend {
   throw new Error('Invalid sync setting.');
 }
 
+// The settings a patch may name. The three of sync are read from the file together: they belong to one backend.
+const plainKeys = ['appearance', 'newBookSize', 'automaticUpdates', 'updateChannel', 'agentAccess', 'keepOriginals', 'syncAutomatically'];
+const syncKeys = ['sync', 'syncSetup', 'syncBooksUnchosen'];
+// Removed during the betas, and dropped from a file that still has them. The former development-only app default
+// (`importMode`) does not override a book's own future-import policy. Faster book updates (beta.12 to beta.15) was
+// removed: rendering each edit in new frames measured as fast. So was the folder for downloaded books (up to beta.22):
+// Download asks where each book goes (#303).
+const removedKeys = ['importMode', 'fasterBookUpdates', 'booksFolder'];
+
+// Strict: a patch comes from this version's own code or from a window over IPC, so a key it does not know is a mistake.
+// Reading the file is lenient instead (`load`), because a newer version may have written it.
 function applyPatch(current: AppSettings, patch: unknown): AppSettings {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch) ||
-      Object.keys(patch).some((key) => key !== 'appearance' && key !== 'newBookSize' && key !== 'automaticUpdates' && key !== 'updateChannel' && key !== 'agentAccess' && key !== 'keepOriginals' && key !== 'syncAutomatically' && key !== 'sync' && key !== 'syncSetup' && key !== 'syncBooksUnchosen')) throw new Error('Invalid app settings.');
+      Object.keys(patch).some((key) => !plainKeys.includes(key) && !syncKeys.includes(key))) throw new Error('Invalid app settings.');
   const appearance = 'appearance' in patch ? patch.appearance : current.appearance;
   if (appearance !== 'light' && appearance !== 'dark' && appearance !== 'system') throw new Error('Invalid appearance setting.');
   const newBookSize = 'newBookSize' in patch ? patch.newBookSize as { width?: unknown; height?: unknown } : current.newBookSize;
@@ -60,32 +71,55 @@ function applyPatch(current: AppSettings, patch: unknown): AppSettings {
 export class SettingsStore {
   value: AppSettings;
   private writes = Promise.resolve();
+  // What the file holds that this version does not use: keys it does not know, and values of known keys it cannot read
+  // (a later appearance, a sync backend of a kind a newer version added). Both are written back as they were, so a
+  // newer version finds them again after this one saved its own settings, as a book keeps the fields an older
+  // version does not know (ADR 0010). A kept value stands in the file in place of this version's default for its key,
+  // until a value is set here.
+  private kept: Record<string, unknown> = {};
   constructor(private file: string, initial: AppSettings = defaultSettings) { this.value = { ...initial }; }
 
   async load() {
+    let saved: Record<string, unknown>;
     try {
-      // The former development-only app default does not override a book's own future-import policy. Faster book
-      // updates (beta.12 to beta.15) was removed: rendering each edit in new frames measured as fast. So was the folder
-      // for downloaded books (up to beta.22): Download asks where each book goes (#303).
-      const { importMode: _legacy, fasterBookUpdates: _removed, booksFolder: _asked, sync, syncSetup, syncBooksUnchosen, ...saved } = JSON.parse(await readFile(this.file, 'utf8'));
-      this.value = applyPatch(this.value, saved);
-      // A sync backend this version cannot read (a kind a newer version added) leaves sync off here; it does not cost
-      // the other settings their values.
-      try { this.value = applyPatch(this.value, { sync, ...(syncSetup !== undefined ? { syncSetup } : {}), ...(syncBooksUnchosen === true ? { syncBooksUnchosen } : {}) }); }
-      catch (error) { console.warn('ImageFlow could not read its sync setting; sync is off.', error); }
+      const parsed: unknown = JSON.parse(await readFile(this.file, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid app settings.');
+      saved = parsed as Record<string, unknown>;
     }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('ImageFlow could not read its settings; using defaults.', error);
+      return;
     }
+    const kept: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(saved)) if (!plainKeys.includes(key) && !syncKeys.includes(key) && !removedKeys.includes(key)) kept[key] = value;
+    // One setting at a time: a value this version cannot read keeps its default here and costs the others nothing.
+    for (const key of plainKeys) {
+      if (!(key in saved)) continue;
+      try { this.value = applyPatch(this.value, { [key]: saved[key] }); }
+      catch (error) { kept[key] = saved[key]; console.warn('ImageFlow could not read its ' + key + ' setting; using the default.', error); }
+    }
+    // A sync backend this version cannot read (a kind a newer version added) leaves sync off here.
+    const { sync, syncSetup, syncBooksUnchosen } = saved;
+    try { this.value = applyPatch(this.value, { sync, ...(syncSetup !== undefined ? { syncSetup } : {}), ...(syncBooksUnchosen === true ? { syncBooksUnchosen } : {}) }); }
+    catch (error) {
+      for (const key of syncKeys) if (key in saved) kept[key] = saved[key];
+      console.warn('ImageFlow could not read its sync setting; sync is off.', error);
+    }
+    this.kept = kept;
   }
 
   update(patch: unknown): Promise<AppSettings> {
     const write = this.writes.then(async () => {
       const next = applyPatch(this.value, patch);
+      const kept = { ...this.kept };
+      // Choosing a backend, or turning sync off, decides all of sync: the set-up kept with an unread backend goes too.
+      // That set-up is not replaced by itself: without a backend this version reads, a set-up has nothing to belong to.
+      for (const key of Object.keys(patch as object)) for (const named of key === 'sync' ? syncKeys : syncKeys.includes(key) ? [] : [key]) delete kept[named];
       await mkdir(dirname(this.file), { recursive: true });
-      await writeFile(this.file + '.tmp', JSON.stringify(next, null, 2) + '\n');
+      await writeFile(this.file + '.tmp', JSON.stringify({ ...next, ...kept }, null, 2) + '\n');
       await rename(this.file + '.tmp', this.file);
       this.value = next;
+      this.kept = kept;
       return next;
     });
     this.writes = write.then(() => {}, () => {});
