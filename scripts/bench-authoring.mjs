@@ -120,8 +120,8 @@ export default defineTemplate({
       <PhotoBox id="right" style={{position:'absolute',left:'225mm',top:'20mm',width:'180mm',height:'120mm'}} />
       <p className="caption" style={{left:'15mm'}}>{ctx.boxes.left.photo?.title}</p>
       <MarkdownBox id="story" className="story" />
-      <span className="folio" style={{left:'15mm'}}>{ctx.page.left}</span>
-      <span className="folio" style={{left:'225mm'}}>{ctx.page.right}</span>
+      <span className="folio" style={{left:'15mm'}}>{ctx.pageNumbers.left}</span>
+      <span className="folio" style={{left:'225mm'}}>{ctx.pageNumbers.right}</span>
     </Spread>},
   },
 });

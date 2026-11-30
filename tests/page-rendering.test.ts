@@ -34,7 +34,7 @@ const template = chooseFormat(templateSchema.parse(normalizeTemplate({ id: 'page
       render: (ctx: RenderContext) => createElement(Page, { className: ctx.side },
         createElement(ctx.Text, { parameter: 'heading', rect: ctx.geometry.page('safe') }),
         createElement(ctx.MarkdownBox, { id: 'story', rect: ctx.geometry.page() }),
-        createElement(ctx.Element, { id: 'grid' }, JSON.stringify(ctx.page))) }),
+        createElement(ctx.Element, { id: 'grid' }, JSON.stringify(ctx.pageNumbers))) }),
   }) })));
 const book = (spread: SpreadState = split): RenderProject => ({
   project: projectSchema.parse({ schemaVersion: 2, title: 'Pages', template: { id: 'pages', version: '1' },

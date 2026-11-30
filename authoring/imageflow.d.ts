@@ -384,12 +384,12 @@ export type EditorPresentation = 'dialog' | 'inline';
  * another photo, a changed document setting or format refresh it. The editor's own draft is applied to it: an
  * element editor's element values and owned layout parameters, or a document editor's own document parameters. Markdown boxes'
  * `text` is null, since flow positions are known only to the book render. Pure helpers that take
- * `Pick<RenderContext, 'page' | 'book' | 'document'>` serve `render` and editors alike. Opened from the exterior cover,
- * it is what the cover layout's `render` reads: `page` is empty, `spread` is `'.cover'`, and element bounds are in the
+ * `Pick<RenderContext, 'pageNumbers' | 'book' | 'document'>` serve `render` and editors alike. Opened from the exterior cover,
+ * it is what the cover layout's `render` reads: `pageNumbers` is empty, `spread` is `'.cover'`, and element bounds are in the
  * cover's trim coordinates.
  */
 export type EditorContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> =
-  Pick<RenderContext<S, D>, 'params' | 'document' | 'boxes' | 'page' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'> & {
+  Pick<RenderContext<S, D>, 'params' | 'document' | 'boxes' | 'pageNumbers' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'> & {
     /** Actual rendered bounds in trim coordinates (mm). Null while the current page is pending or the element is hidden. */
     elements: SpreadDeclaration extends S ? Record<string, { params: Values; rect: Rect | null }>
       : { [K in keyof RenderContext<S, D>['elements']]: RenderContext<S, D>['elements'][K] & { rect: Rect | null } };
@@ -523,7 +523,7 @@ export type Anchor = { id: string; title?: string; spread: string; page: number;
 /** A photo box of a spread's current layout, in `BookContext.spreads`. */
 export type BookPhotoPlacement = {
   /** The shown page this placement belongs to, when the spread is shown as pages. */
-  readonly page?: 'left' | 'right';
+  readonly side?: 'left' | 'right';
   /** The box ID in the spread's current layout. */
   readonly box: string;
   /** The assigned photo's ID, or `null` for an empty box. The same photo placed twice appears in both placements. */
@@ -539,7 +539,7 @@ export type BookSpread = {
   readonly layout?: string;
   pages?: Partial<Record<'left' | 'right', { layout?: string; photos: BookPhotoPlacement[] }>>;
   /** Book page numbers: `left` and `right`, only one of them for a single page at a book end, or `number` without facing pages. */
-  readonly page: Readonly<{ left?: number; right?: number; number?: number }>;
+  readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number }>;
   /** The current layout's photo boxes in declaration order. Content kept from other layouts is not listed. */
   readonly photos: readonly BookPhotoPlacement[];
 };
@@ -548,7 +548,7 @@ export type BookTextPlacement = {
   /** The spread's stable instance ID, as in `BookContext.spreads`. */
   readonly spread: string;
   /** The shown page the box is on, when the spread is shown as pages. */
-  readonly page?: 'left' | 'right';
+  readonly side?: 'left' | 'right';
   /** The box ID in the layout. */
   readonly box: string;
   /** This box's place in the text's chain, as `text.part` in its render context: 1 where the text starts. */
@@ -742,7 +742,7 @@ export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D ext
   boxes: { [K in keyof S['boxes']]: BoxContext<S['boxes'][K]> };
   elements: { [K in keyof S['elements']]: { params: ValuesOf<S['elements'][K]> } };
   /** Book page numbers of this spread's pages: `left` and `right`, or `number` for a page without facing pages. */
-  page: { left?: number; right?: number; number?: number };
+  pageNumbers: { left?: number; right?: number; number?: number };
   side?: 'left' | 'right' | 'page';
   format: ResolvedFormat;
   /** The chosen key of `formats`, or `'default'` for a template with a single `format`. */
@@ -809,7 +809,7 @@ export type UntypedRenderContext = {
   document: Values;
   boxes: Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null }>;
   elements: Record<string, { params: Values }>;
-  page: { left?: number; right?: number; number?: number };
+  pageNumbers: { left?: number; right?: number; number?: number };
   side?: 'left' | 'right' | 'page';
   format: ResolvedFormat;
   formatId: string;
@@ -868,13 +868,13 @@ export const capabilities: readonly Capability[];
 
 /**
  * The context passed to a cover layout's `render`: what a spread layout reads, without what places a spread among the
- * pages (`page`, `side`, `spread`). `book` is the whole book, as every spread sees it: its page count, spreads with
+ * pages (`pageNumbers`, `side`, `spread`). `book` is the whole book, as every spread sees it: its page count, spreads with
  * their photos, texts, anchors and credits, so a cover can show the book's first photo or its page count on the spine.
  * `format` is the interior format the cover wraps; the cover's own sheet is `cover`, in millimetres from the trim's
  * upper-left corner, so `geometry` has only the helpers that need no format. `edit`, `Text` and `Caption` mark nodes
  * for editing on the cover as on a page.
  */
-export type CoverRenderContext = Omit<UntypedRenderContext, 'page' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
+export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
   cover: ResolvedCover;
   /** The interior's page count, blank pages included, that the cover's spine is sized for. */
   interiorPages: number;
