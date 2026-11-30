@@ -1822,6 +1822,14 @@ function installMenu() {
       { role: 'undo', id: 'native-undo', visible: false, acceleratorWorksWhenHidden: false },
       { role: 'redo', id: 'native-redo', visible: false, acceleratorWorksWhenHidden: false },
       { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'delete' }, { role: 'selectAll' },
+      // Find in a Markdown editor's text (updateMenus): the window shows its own find bar.
+      { type: 'separator' }, { id: 'find-menu', label: 'Find', enabled: false, submenu: ([['find', 'Find…', 'CmdOrCtrl+F'], ['find-next', 'Find Next', 'CmdOrCtrl+G'],
+        ['find-previous', 'Find Previous', 'CmdOrCtrl+Shift+G']] as const).map(([id, label, accelerator]) => ({ id, label, accelerator, enabled: false,
+        click: (_item: Electron.MenuItem, from?: BaseWindow) => {
+          const owner = from ?? BrowserWindow.getFocusedWindow();
+          const editor = markdownWindows.windows().find((window) => window === owner);
+          if (editor && !editor.isDestroyed()) editor.webContents.send(channels.command, id);
+        } })) },
     ] },
     { label: 'Book', submenu: [
       registered('add-spread'), registered('duplicate-spread'), registered('delete-spread'),
@@ -1927,6 +1935,8 @@ function updateMenus() {
   for (const [id, applies] of [['sync-setup', !syncService.configured], ['sync-manage', syncService.configured]] as const) {
     const item = menu?.getMenuItemById(id); if (item) { item.visible = applies; item.enabled = applies; }
   }
+  const finds = !!owner && markdownWindows.windows().includes(owner);
+  for (const id of ['find-menu', 'find', 'find-next', 'find-previous']) { const item = menu?.getMenuItemById(id); if (item) item.enabled = finds; }
   const zoomAlias = menu?.getMenuItemById('zoom-in-equals');
   if (zoomAlias) zoomAlias.enabled = commandState('zoom-in', state).enabled;
   // A presentation zooms itself (UI-021), within its own limits, whatever the editor's zoom is.

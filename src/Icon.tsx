@@ -26,6 +26,7 @@ const icons = {
   export: 'M8 10V2M5 5l3-3 3 3M3 8v5h10V8',
   import: 'M8 2v8M5 7l3 3 3-3M3 8v5h10V8',
   chevron: 'M5 6l3 3 3-3',
+  chevronUp: 'M5 10l3-3 3 3',
   play: 'M5 3l8 5-8 5z',
   add: 'M8 3v10M3 8h10',
   duplicate: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7',
