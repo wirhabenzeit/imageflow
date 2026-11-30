@@ -2,7 +2,7 @@ import { fromJsonSchema, McpServer } from '@modelcontextprotocol/server';
 import type { CallToolResult, JSONObject, JsonSchemaValidator, RegisteredTool } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { join, resolve } from 'node:path';
-import { mcpCatalog, mcpLimits } from '../src/mcp-contract';
+import { mcpCatalog, mcpErrorCode, mcpLimits } from '../src/mcp-contract';
 import type { McpCatalogTool, McpToolName } from '../src/mcp-contract';
 import { McpAppClient, McpConnectionError } from './mcp-connection';
 import { bridgeSkills } from './mcp-skills';
@@ -10,8 +10,12 @@ import { bridgeSkills } from './mcp-skills';
 declare const __IMAGEFLOW_VERSION__: string | undefined;
 const version = typeof __IMAGEFLOW_VERSION__ === 'string' ? __IMAGEFLOW_VERSION__ : '0.0.0';
 
+// A result is an MCP error exactly when the call failed, and then it carries error: { code, message }. A check or an
+// inspection that ran and found problems in the book says so with state and diagnostics, and is a successful call.
 function toolResult(result: Record<string, unknown>): CallToolResult {
   const { image, ...metadata } = result;
+  const failure = typeof result.error === 'object' && result.error !== null ? result.error as { code?: unknown } : undefined;
+  if (failure) metadata.error = { ...failure, ...(typeof failure.code === 'string' ? { code: mcpErrorCode(failure.code) } : {}) };
   const artwork = image as { data?: unknown; mimeType?: unknown } | undefined;
   const content: CallToolResult['content'] = [];
   if (artwork && typeof artwork.data === 'string' && (artwork.mimeType === 'image/png' || artwork.mimeType === 'image/jpeg')) {
@@ -23,18 +27,18 @@ function toolResult(result: Record<string, unknown>): CallToolResult {
   const reply = {
     content,
     structuredContent: metadata as JSONObject,
-    ...(result.state === 'error' || result.error !== undefined ? { isError: true } : {}),
+    ...(failure ? { isError: true } : {}),
   };
   // Include the text/structured metadata copies in the emitted payload budget.
   if (Buffer.byteLength(JSON.stringify(reply)) > mcpLimits.responseBytes - 1024) {
-    return errorResult(new McpConnectionError('payload-too-large', 'The ImageFlow result exceeds 8 MiB. Request fewer results, fewer source files, or a smaller image.'));
+    return errorResult(new McpConnectionError('PAYLOAD_TOO_LARGE', 'The ImageFlow result exceeds 8 MiB. Request fewer results, fewer source files, or a smaller image.'));
   }
   return reply;
 }
 
 function errorResult(error: unknown): CallToolResult {
   return toolResult({ state: 'error', error: {
-    code: error instanceof McpConnectionError ? error.code : 'bridge-error',
+    code: error instanceof McpConnectionError ? error.code : 'BRIDGE_ERROR',
     message: error instanceof Error ? error.message : 'The ImageFlow request failed.',
   } });
 }
@@ -52,7 +56,7 @@ async function start() {
       instructions: 'ImageFlow edits photo books that are open in the ImageFlow app. Call list_projects for a book handle, then get_authoring_context; ' +
         'its topics list the template API reference, and docs: ["authoring-workflow"] explains the order of work. Edit template files with ' +
         'workspace tools, save project data with apply_project_changes, and verify every edit with check_book. ' +
-        'At most ' + mcpLimits.callsPerClient + ' calls run at once per connection; a further call returns connection-busy, so send checks and previews in batches of ' + mcpLimits.callsPerClient + ' or fewer.',
+        'At most ' + mcpLimits.callsPerClient + ' calls run at once per connection; a further call returns CONNECTION_BUSY, so send checks and previews in batches of ' + mcpLimits.callsPerClient + ' or fewer.',
     });
     // Tools are served as the running app describes them (mcpCatalog), falling back to this bridge's own copy: a
     // bridge started before an app update keeps running old code, and would otherwise reject new tools and arguments.

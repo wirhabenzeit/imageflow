@@ -76,7 +76,7 @@ try {
   const absent = await call('check_book', { project: firstHandle, expectedRevision: summary.revision,
     preview: { target: { page: 1 }, maxEdge: 300 } });
   assert.equal(absent.response.isError, true);
-  assert.ok(absent.data.diagnostics.some((finding) => finding.code === 'preview-target-not-found'), JSON.stringify(absent.data));
+  assert.equal(absent.data.error.code, 'PREVIEW_TARGET_NOT_FOUND', JSON.stringify(absent.data));
   const context = await good('get_authoring_context', { project: firstHandle });
   assert.deepEqual(context.template.openingSpreads, [{ layout: 'page', params: { heading: 'Opening' } }]);
   assert.deepEqual(context.template.spreads.page.elements.note.editor.spread, ['subtitle']);

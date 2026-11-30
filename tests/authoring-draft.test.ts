@@ -178,12 +178,9 @@ test('invalid drafts fail as request errors and stale drafts follow the current 
   assert.match(stale.notice ?? '', /pass revision as expectedRevision/);
   // A page-number preview may show another spread at the current revision, so it still requires the exact one.
   const rendered = renders.length;
-  const paged = await call('check_book', {
+  await assert.rejects(call('check_book', {
     expectedRevision: 'f'.repeat(64), draft: { operations: [{ op: 'set_title', title: 'Draft title' }] }, preview: { target: { page: 1 } },
-  }) as AuthoringCheckResult;
-  assert.equal(paged.state, 'error');
-  assert.deepEqual(paged.draft, { applied: false, committed: false });
-  assert.equal(paged.diagnostics[0].code, 'revision-conflict');
+  }), { code: 'REVISION_CONFLICT', details: { currentRevision: expectedRevision } });
   assert.equal(renders.length, rendered);
 });
 

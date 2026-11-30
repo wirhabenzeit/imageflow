@@ -163,7 +163,11 @@ try {
   assert.equal(check.data.checks.typescript,'not-run');
   const wrongSide=await call('check_book',{project,preview:{target:{spread:'first',side:'page'},maxEdge:300}});
   assert.equal(wrongSide.response.isError,true);
-  assert.ok(wrongSide.data.diagnostics.some(d=>d.code==='preview-target-not-found' && d.message.includes('use left, right or omit side')),JSON.stringify(wrongSide.data));
+  assert.equal(wrongSide.data.error.code,'PREVIEW_TARGET_NOT_FOUND',JSON.stringify(wrongSide.data));
+  assert.ok(wrongSide.data.error.message.includes('use left, right or omit side'),wrongSide.data.error.message);
+  const noSpread=await call('check_book',{project,preview:{target:{spread:'nothing-like-it'},maxEdge:300}});
+  assert.equal(noSpread.response.isError,true);
+  assert.equal(noSpread.data.error.code,'SPREAD_NOT_FOUND',JSON.stringify(noSpread.data));
   let revision=check.data.revision;
   await ready();
 
@@ -401,7 +405,10 @@ try {
   const shown=await window.locator('iframe.book-frame-book[data-ready]').first().getAttribute('data-revision');
   await writeFile(entry,authored+'\nconst broken = ;');
   const broken=await call('check_book',{project,preview:{target:{spread:'first'},maxEdge:300}});
-  assert.equal(broken.response.isError,true);
+  // The check ran and found the template broken: a successful call that says so in state and diagnostics.
+  assert.ok(!broken.response.isError,JSON.stringify(broken.data));
+  assert.equal(broken.data.state,'error');
+  assert.equal(broken.data.error,undefined);
   assert.ok(broken.data.checks,JSON.stringify(broken.data));
   assert.equal(broken.data.checks.bundle,'failed');
   assert.ok(broken.data.diagnostics[0].location.line);
@@ -479,7 +486,9 @@ try {
   // Revocation disconnects the bridge; re-enabling gives it a new token and it reconnects.
   await window.evaluate(()=>window.imageflow.mcpSettings(false));
   await window.getByRole('button', { name: /^(Connected:|No agent connected)/ }).waitFor({ state: 'detached' });
-  assert.equal((await call('list_projects')).response.isError,true);
+  const revoked=await call('list_projects');
+  assert.equal(revoked.response.isError,true);
+  assert.equal(revoked.data.error.code,'CONNECTION_UNAVAILABLE',JSON.stringify(revoked.data));
   await window.evaluate(()=>window.imageflow.mcpSettings(true));
   await window.getByRole('button', { name: /^(Connected:|No agent connected)/ }).waitFor();
   assert.equal((await good('list_projects')).projects[0].project,project);

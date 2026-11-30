@@ -498,6 +498,20 @@ test('failed compiles remain inspectable and are rechecked after source repair',
   assert.equal(checks(), 3);
 });
 
+test('a broken template is a finding of a check and the error of a write', async (t) => {
+  const { call, folder, session } = await fixture(t);
+  await writeFile(join(folder, 'template/index.tsx'), 'export default );');
+  // The check ran and found the template broken: a result with state and diagnostics, not a failed call.
+  const checked = await call('check_book');
+  assert.deepEqual([checked.state, (checked.checks as { bundle: string }).bundle, 'error' in checked], ['error', 'failed', false]);
+  assert.ok((checked.diagnostics as AuthoringDiagnostic[]).some(({ code }) => code === 'template-compile-error'));
+  // A write cannot be planned against it: that call fails, with what the check found.
+  session.book.readOnly = false;
+  await assert.rejects(call('apply_project_changes', { expectedRevision: checked.revision, idempotencyKey: 'broken', label: 'Title', operations: [{ op: 'set_title', title: 'New' }] }),
+    (error) => error instanceof AuthoringError && error.code === 'TEMPLATE_COMPILE_ERROR' && /nothing was planned or saved/.test(error.message) &&
+      (error.details?.diagnostics as AuthoringDiagnostic[]).some(({ code }) => code === 'template-compile-error'));
+});
+
 test('a mutation reuses the validated baseline and invalidates it after saving', async (t) => {
   const { hooks, call, session } = await fixture(t);
   const checks = countChecks(hooks);
@@ -708,14 +722,17 @@ test('a rejected preview target cannot seed a cached whole-book report', async (
   const { hooks, call } = await fixture(t);
   const check = hooks.check;
   hooks.check = (book, request, signal, index) => request.preview
-    ? checkProject(book, book.cache, request, async () => { throw new PreviewError('preview-target-not-found', 'The requested spread is missing.'); }, signal, index)
+    ? checkProject(book, book.cache, request, async () => { throw new PreviewError('preview-target-not-found', 'Spread one has no left page.'); }, signal, index)
     : check(book, request, signal, index);
   const checks = countChecks(hooks);
   await call('inspect_book');
-  const failed = await call('check_book', { preview: { target: { spread: 'missing' } } });
-  assert.equal(failed.state, 'error');
+  // A target the book does not have fails the call, with one code per condition; it is not a finding of the check.
+  await assert.rejects(call('check_book', { preview: { target: { spread: 'one', side: 'left' } } }),
+    (error) => error instanceof AuthoringError && error.code === 'PREVIEW_TARGET_NOT_FOUND' && error.message === 'Spread one has no left page.');
   await call('inspect_book');
   assert.equal(checks(), 3);
+  await assert.rejects(call('check_book', { preview: { target: { spread: 'missing' } } }),
+    (error) => error instanceof AuthoringError && error.code === 'SPREAD_NOT_FOUND' && /Spread missing does not exist/.test(error.message));
 });
 
 for (const operation of ['apply_project_changes', 'import_sources']) {
@@ -1000,7 +1017,7 @@ test('inspect_book names a spread by the start of its ID in every view, and refu
     const found = await call('inspect_book', { view, spread: '75c40095' });
     assert.deepEqual([(found.items as { id: string }[]).map(({ id }) => id), found.total], [['75c40095-a'], 1]);
     for (const [spread, message] of [['75c400', /Several spreads start with/], ['nothing', /does not exist/]] as const) {
-      await assert.rejects(call('inspect_book', { view, spread }), (error) => error instanceof PreviewError && error.code === 'preview-target-not-found' && message.test(error.message));
+      await assert.rejects(call('inspect_book', { view, spread }), (error) => error instanceof PreviewError && error.code === 'spread-not-found' && message.test(error.message));
     }
   }
 });

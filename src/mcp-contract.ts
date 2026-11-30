@@ -253,6 +253,16 @@ export function parseMcpArguments(name: string, args: unknown): { name: McpToolN
   return { name: tool, args: parsed.data };
 }
 
+/**
+ * An error code as every error result carries it: SCREAMING_SNAKE. The app and the bridge write their codes that way; this
+ * also turns the kebab-case codes of an app or bridge from before 1.0 (`connection-busy`) into today's, when one of them
+ * outlived an update of the other.
+ */
+export function mcpErrorCode(code: string) {
+  const normal = code.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+  return normal === 'REQUEST_CANCELLED' ? 'CANCELLED' : normal;
+}
+
 export const mcpLimits = {
   requestBytes: 1024 * 1024,
   responseBytes: 8 * 1024 * 1024,

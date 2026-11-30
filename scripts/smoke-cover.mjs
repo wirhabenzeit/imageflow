@@ -395,7 +395,7 @@ try {
   assert.equal(await calendarWindow.locator('.cover-thumb').count(), 0);
   const calendarProject = (await call('list_projects')).data.projects.find((item) => item.folder === calendar).project;
   const unavailable = await call('check_book', { project: calendarProject, preview: { target: { cover: true } } }, true);
-  assert.ok(unavailable.data.diagnostics.some(({ code }) => code === 'cover-unavailable'));
+  assert.equal(unavailable.data.error.code, 'COVER_UNAVAILABLE', JSON.stringify(unavailable.data));
   console.log('Cover editing, PDF geometry, MCP draft and saved edits, format switching, Undo, and calendar opt-out passed.');
 } finally {
   await client?.close();

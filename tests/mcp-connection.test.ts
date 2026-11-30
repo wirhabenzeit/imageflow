@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { createMcpConnection, McpAppClient } from '../desktop/mcp-connection';
-import { advertisedSchemas, mcpLimits, mcpTools, parseMcpArguments } from '../src/mcp-contract';
+import { advertisedSchemas, mcpErrorCode, mcpLimits, mcpTools, parseMcpArguments } from '../src/mcp-contract';
 
 type ConnectionOptions = Parameters<typeof createMcpConnection>[0];
 const hash = 'a'.repeat(64);
@@ -76,7 +76,7 @@ test('local connection is private, tracks clients, multiplexes replies and remov
   ]);
   assert.deepEqual(results.map(({ offset }) => offset), [1, 2]);
   assert.deepEqual(clients(), [{ name: 'Transport test' }]);
-  await assert.rejects(createMcpConnection({ descriptorPath, onCall: async () => ({}) }), { code: 'connection-already-enabled' });
+  await assert.rejects(createMcpConnection({ descriptorPath, onCall: async () => ({}) }), { code: 'CONNECTION_ALREADY_ENABLED' });
   await connection.close();
   await connection.close();
   await eventually(() => clients().length === 0);
@@ -88,7 +88,7 @@ test('authentication and argument validation reject requests before reaching the
   let calls = 0;
   const { descriptor, clients } = await fixture(t, async () => { calls++; return {}; });
   const rejected = await rawClient(t, descriptor, '0'.repeat(64));
-  assert.equal((rejected.ready.error as { code: string }).code, 'connection-unauthorized');
+  assert.equal((rejected.ready.error as { code: string }).code, 'CONNECTION_UNAUTHORIZED');
   assert.deepEqual(clients(), []);
   const { socket, ready } = await rawClient(t, descriptor);
   assert.equal(ready.type, 'ready');
@@ -97,20 +97,20 @@ test('authentication and argument validation reject requests before reaching the
     project: 'book', expectedRevision: hash, idempotencyKey: 'one', kind: 'photo', paths: ['inbox/../outside.jpg'],
   } }) + '\n');
   const invalid = await reply;
-  assert.equal((invalid.error as { code: string }).code, 'invalid-tool-arguments');
+  assert.equal((invalid.error as { code: string }).code, 'INVALID_TOOL_ARGUMENTS');
   assert.equal(calls, 0);
 });
 
 test('oversized input and output are bounded and a rejected large result leaves the connection usable', async (t) => {
   const { descriptor, app } = await fixture(t, async (_name, args) => args.offset === 1
     ? { tooLarge: 'x'.repeat(mcpLimits.responseBytes) } : { state: 'ready' });
-  await assert.rejects(app.call('inspect_book', { project: 'book', view: 'summary', offset: 1 }), { code: 'payload-too-large' });
+  await assert.rejects(app.call('inspect_book', { project: 'book', view: 'summary', offset: 1 }), { code: 'PAYLOAD_TOO_LARGE' });
   assert.equal((await app.call('list_projects', {})).state, 'ready');
   const { socket } = await rawClient(t, descriptor);
   const reply = nextFrame(socket);
   socket.write('x'.repeat(mcpLimits.requestBytes));
   const oversized = await reply;
-  assert.equal((oversized.error as { code: string }).code, 'payload-too-large');
+  assert.equal((oversized.error as { code: string }).code, 'PAYLOAD_TOO_LARGE');
 });
 
 test('cancellation reaches the app and revocation invalidates pending calls and old credentials', async (t) => {
@@ -130,12 +130,12 @@ test('cancellation reaches the app and revocation invalidates pending calls and 
   controller.abort(new Error('Stopped test'));
   await result;
   await eventually(() => cancelled);
-  const next = assert.rejects(app.call('list_projects', {}), { code: 'connection-closed' });
+  const next = assert.rejects(app.call('list_projects', {}), { code: 'CONNECTION_CLOSED' });
   // Closed while this call is in the app: waiting a fixed 10 ms let a loaded machine close it before it arrived.
   await eventually(() => calls === 2);
   await connection.close();
   await next;
-  await assert.rejects(app.call('list_projects', {}), { code: 'connection-unavailable' });
+  await assert.rejects(app.call('list_projects', {}), { code: 'CONNECTION_UNAVAILABLE' });
   const replacement = await createMcpConnection({ descriptorPath, onCall: async () => ({ state: 'ready', reconnected: true }) });
   t.after(() => replacement.close());
   const current = JSON.parse(await readFile(descriptorPath, 'utf8'));
@@ -191,7 +191,7 @@ test('official MCP client lists every tool and receives image content without du
     const invalid = await client.callTool({ name, arguments: args });
     assert.equal(invalid.isError, true);
     const error = (invalid.structuredContent as Record<string, unknown>)?.error as { code: string; message: string };
-    assert.equal(error.code, 'invalid-tool-arguments');
+    assert.equal(error.code, 'INVALID_TOOL_ARGUMENTS');
     assert.ok(error.message.startsWith(path), error.message);
     assert.ok(error.message.length < 500, error.message);
     if (path.endsWith('.after')) assert.match(error.message, /insert_spread.*"\$chapter"/);
@@ -207,6 +207,80 @@ test('official MCP client lists every tool and receives image content without du
   assert.equal(failed.isError, true);
   assert.equal(((failed.structuredContent as Record<string, unknown>)?.error as { code: string }).code, 'TEST_FAILURE');
   assert.equal(errors, '');
+});
+
+const checks = { bundle: 'failed', declarations: 'not-run', layout: 'not-run', typescript: 'not-run', fixtures: 'not-run', print: 'not-run' };
+
+async function bridgeClient(t: TestContext, work: string, descriptorPath: string) {
+  const bridge = join(work, 'bridge.cjs');
+  await build({ entryPoints: [resolve('desktop/mcp-bridge.ts')], outfile: bridge, bundle: true, platform: 'node', format: 'cjs', target: 'node22', logLevel: 'silent' });
+  const client = new Client({ name: 'Error shape test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [bridge, '--connection', descriptorPath], stderr: 'pipe' }));
+  return client;
+}
+const errorOf = (result: { isError?: unknown; structuredContent?: unknown }) => {
+  assert.equal(result.isError, true, JSON.stringify(result));
+  const content = result.structuredContent as { state: string; error: { code: string; message: string } };
+  assert.equal(content.state, 'error');
+  assert.equal(typeof content.error.message, 'string');
+  return content.error;
+};
+
+test('a check that found problems is a successful call, and only a failed call is an MCP error', async (t) => {
+  const findings = { state: 'error', revision: hash, checks,
+    diagnostics: [{ code: 'template-compile-error', stage: 'template', severity: 'error', message: 'Unexpected token', location: { path: 'template/index.tsx', line: 1, column: 9 } }] };
+  const { descriptorPath, work } = await fixture(t, async (name, args) => name === 'check_book' ? findings
+    : name === 'inspect_book' && args.view === 'elements' ? { project: 'book', ...findings }
+    : { state: 'error', error: { code: 'SPREAD_NOT_FOUND', message: 'Spread nothing does not exist in this book.', operationIndex: 0 } });
+  const client = await bridgeClient(t, work, descriptorPath);
+  const checked = await client.callTool({ name: 'check_book', arguments: { project: 'book' } });
+  assert.equal(checked.isError, undefined, JSON.stringify(checked));
+  assert.deepEqual(checked.structuredContent, findings, 'the findings are the result, validated against the output schema');
+  const inspected = await client.callTool({ name: 'inspect_book', arguments: { project: 'book', view: 'elements', spread: 'one' } });
+  assert.equal(inspected.isError, undefined, JSON.stringify(inspected));
+  assert.equal((inspected.structuredContent as { state: string }).state, 'error');
+  const failed = await client.callTool({ name: 'inspect_book', arguments: { project: 'book', view: 'spreads', spread: 'nothing' } });
+  assert.deepEqual(errorOf(failed), { code: 'SPREAD_NOT_FOUND', message: 'Spread nothing does not exist in this book.', operationIndex: 0 });
+});
+
+test('every error of the bridge and the connection carries a SCREAMING_SNAKE code', async (t) => {
+  // The codes the two files can produce, read from their source: none is left in another casing.
+  for (const file of ['desktop/mcp-connection.ts', 'desktop/mcp-bridge.ts']) {
+    const source = await readFile(resolve(file), 'utf8');
+    const codes = [...source.matchAll(/McpConnectionError\('([^']+)'|\bcode: '([^']+)'|\? error\.code : '([^']+)'/g)].map((match) => match[1] ?? match[2] ?? match[3]);
+    assert.ok(codes.length >= 2, file);
+    for (const code of codes) assert.match(code, /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$/, file + ': ' + code);
+  }
+  assert.deepEqual(['connection-busy', 'request-cancelled', 'CANCELLED', 'payload.too large', 'SPREAD_NOT_FOUND'].map(mcpErrorCode),
+    ['CONNECTION_BUSY', 'CANCELLED', 'CANCELLED', 'PAYLOAD_TOO_LARGE', 'SPREAD_NOT_FOUND']);
+
+  let release = () => {}, holding = 0;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const { descriptorPath, work, connection } = await fixture(t, async (name, args) => {
+    if (name === 'list_templates') throw new Error('The library folder is unreadable.');
+    // An app from before 1.0 answers in kebab-case; the bridge reports today's code.
+    if (name === 'rebuild_dependencies') return { state: 'error', error: { code: 'npm-unavailable', message: 'npm is not installed.' } };
+    if (args.offset === 1) return { state: 'ready', project: 'book', revision: hash, diagnostics: [], checks, filler: 'x'.repeat(mcpLimits.responseBytes - 4096) };
+    if (args.offset === 2) { holding++; await held; }
+    return { state: 'ready', project: 'book', revision: hash, diagnostics: [], checks };
+  });
+  const client = await bridgeClient(t, work, descriptorPath);
+  const call = (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
+  const inspect = (offset: number) => call('inspect_book', { project: 'book', view: 'spreads', offset });
+  assert.equal(errorOf(await call('import_sources', { project: 'book' })).code, 'INVALID_TOOL_ARGUMENTS');
+  assert.equal(errorOf(await call('list_templates')).code, 'APP_CALL_FAILED');
+  assert.equal(errorOf(await call('rebuild_dependencies', { project: 'book' })).code, 'NPM_UNAVAILABLE');
+  const running = Array.from({ length: mcpLimits.callsPerClient }, () => inspect(2));
+  // Calls reach the app in no fixed order, so the fifth is sent once the four are running.
+  await eventually(() => holding === mcpLimits.callsPerClient);
+  assert.equal(errorOf(await inspect(3)).code, 'CONNECTION_BUSY');
+  release();
+  for (const result of await Promise.all(running)) assert.equal(result.isError, undefined, JSON.stringify(result));
+  // The result fits the socket, but not the MCP reply that repeats it as text and structured content.
+  assert.equal(errorOf(await inspect(1)).code, 'PAYLOAD_TOO_LARGE');
+  await connection.close();
+  assert.equal(errorOf(await call('list_projects')).code, 'CONNECTION_UNAVAILABLE');
 });
 
 test('a bridge older than the app serves the app’s tools and arguments, and tells the client they changed', async (t) => {

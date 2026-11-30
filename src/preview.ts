@@ -78,7 +78,9 @@ export type CoverPreviewMetadata = Omit<PagePreviewMetadata, 'spread' | 'side' |
 };
 export type PreviewMetadata = PagePreviewMetadata | ContactSheetMetadata | CoverPreviewMetadata | PickerPreviewMetadata;
 
-type PreviewErrorCode = 'invalid-preview-request' | 'preview-target-not-found' |
+// An unknown spread has the code commands give it (SPREAD_NOT_FOUND); other targets a book does not have, such as a page,
+// a side, a box that is not drawn or a picker control, are preview-target-not-found.
+type PreviewErrorCode = 'invalid-preview-request' | 'spread-not-found' | 'preview-target-not-found' |
   'cover-unavailable' | 'render-failed' | 'render-timeout' | 'preview-capture-failed';
 
 export class PreviewError extends Error {
@@ -113,7 +115,7 @@ export function spreadByPrefix(ids: readonly string[], id: string) {
   if (ids.includes(id)) return id;
   const matches = id.length >= 6 ? ids.filter((candidate) => candidate.startsWith(id)) : [];
   if (matches.length === 1) return matches[0];
-  throw new PreviewError('preview-target-not-found', matches.length ? 'Several spreads start with ' + id + ': ' + matches.slice(0, 5).join(', ') + '.'
+  throw new PreviewError('spread-not-found', matches.length ? 'Several spreads start with ' + id + ': ' + matches.slice(0, 5).join(', ') + '.'
     : 'Spread ' + id + ' does not exist in this book. List spreads with inspect_book view spreads.');
 }
 
@@ -127,7 +129,7 @@ export function artworkTarget(spreads: Pick<SpreadState, 'id'>[], sequence: Retu
     return { index, side, page: side === 'page' ? { number: target.page } : { [side]: target.page }, spread: spreads[index].id };
   }
   const index = spreads.findIndex(({ id }) => id === target.spread);
-  if (index < 0) throw new PreviewError('preview-target-not-found', 'Spread ' + target.spread + ' does not exist in this book.');
+  if (index < 0) throw new PreviewError('spread-not-found', 'Spread ' + target.spread + ' does not exist in this book.');
   const { span, page } = sequence.spreads[index];
   // A unit without facing pages is one page; a single-page layout in a facing format is drawn as a spread.
   const side = ('side' in target ? target.side : 'page' in target ? target.page : undefined) ?? (page.number !== undefined ? 'page' : span === 'page' ? 'spread' : span);

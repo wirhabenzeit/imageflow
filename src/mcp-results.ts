@@ -10,7 +10,9 @@ import type { ActiveBookEditor } from './desktop';
 
 // Output schemas for the result shapes that MCP capability discovery freezes (#77): the input revision, the diagnostic
 // envelope, check coverage, template identity, image metadata and command results. Objects are loose: a later version
-// may add fields, but never removes or retypes the ones declared here. Errors (isError results) are not validated.
+// may add fields, but never removes or retypes the ones declared here. Errors (isError results) are not validated: a
+// result is one exactly when the call failed, and then it is { state: 'error', error: { code, message, … } } (docs/mcp.md).
+// A check that found problems is a successful result, with state 'error' and its diagnostics.
 
 const revision = z.string().regex(/^[a-f0-9]{64}$/).nullable()
   .describe('SHA-256 of the book inputs this result describes, or null when they could not be captured. Pass it as expectedRevision.');
@@ -108,6 +110,7 @@ export const photoSheetImageSchema = z.looseObject({
 });
 
 const state = z.enum(['ready', 'error']);
+const checkState = state.describe('error: the book could not be rendered, for the reasons in diagnostics. The call itself succeeded.');
 const superseded = z.looseObject({ revision: z.string() }).optional()
   .describe('Saved again during the check; this is the revision now.');
 const checkedRevision = z.string().optional().describe('The revision of diagnostics and checks, when it is an earlier one.');
@@ -184,7 +187,7 @@ export const mcpOutputSchemas = {
     image: photoSheetImageSchema.optional(),
   }),
   check_book: z.looseObject({
-    state, ...reportFields, superseded,
+    state: checkState, ...reportFields, superseded,
     image: imageSchema.optional(),
     typecheck: z.looseObject({ files: z.array(z.string()), totalDiagnostics: z.number(), truncated: z.boolean(), elapsedMs: z.number() }).optional(),
     draft: z.looseObject({ applied: z.boolean(), committed: z.literal(false), ...commandFields }).optional()
@@ -194,11 +197,10 @@ export const mcpOutputSchemas = {
   }),
   apply_project_changes: z.looseObject({
     state, revision,
-    committed: z.union([z.boolean(), z.literal('pending')]).describe('Whether the batch was saved. A failed check before planning returns false with diagnostics.'),
+    committed: z.union([z.boolean(), z.literal('pending')]).describe('Whether the batch was saved: false for a dry run.'),
     dryRun: z.boolean().optional(), ...commandFields, revisionMoved,
     replayed: z.literal(true).optional().describe('This idempotencyKey was already applied; this is the original result.'),
     ...checkpointFields,
-    diagnostics: z.array(diagnosticSchema).optional(), checks: checksSchema.optional(),
     history: history.optional(), notice: z.string().optional(),
   }),
   list_book_checkpoints: z.looseObject({
@@ -246,7 +248,6 @@ export const mcpOutputSchemas = {
     sources: z.array(z.looseObject({ id: z.string(), path: z.string(), kind: z.enum(['photo', 'markdown', 'file']) })).optional()
       .describe('Registered source IDs, in the order of paths.'),
     replayed: z.literal(true).optional(), ...checkpointFields,
-    diagnostics: z.array(diagnosticSchema).optional(), checks: checksSchema.optional(),
     history: history.optional(), notice: z.string().optional(),
   }),
   rename_source: z.looseObject({
