@@ -90,9 +90,8 @@ function textOf(issue: Issue): CheckText & { key: string } {
     const { title, ...rest } = states[state];
     return { key: code + ':' + state, title: code === 'project-input' ? title + ' (not placed)' : title, ...rest };
   }
-  // A finding that names no problem of its own, such as a template's plain `data-issue` or a render that failed: its
-  // message is all there is.
-  if (!code || code === 'template-issue') return { key: 'message:' + message, title: message.replace(/\.$/, '') };
+  // A finding that names no problem of its own, such as a render that failed: its message is all there is.
+  if (!code) return { key: 'message:' + message, title: message.replace(/\.$/, '') };
   if (Object.hasOwn(texts, code)) return { key: code, ...texts[code] };
   return { key: code, title: codeTitle(code), ...(code.startsWith('template:') && issue.suggestion ? { fix: issue.suggestion } : {}) };
 }

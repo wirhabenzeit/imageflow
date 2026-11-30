@@ -4,7 +4,7 @@
   "template": {
     "id": "imageflow-starter",
     "version": "0.13.0",
-    "hash": "11405e835237bca2353bda8bd3e063b3eddaa755f73f96ecbf47dc38f049ccbe"
+    "hash": "a5483fdde61f7ff39009ecb44e87751d92dca20086d360927360847b563337e9"
   },
   "params": {},
   "texts": {
@@ -13,7 +13,7 @@
     "return": "texts/return.md"
   },
   "files": {
-    "senja-road": "files/senja-road.gpx"
+    "kvaenan": "files/kvaenan.gpx"
   },
   "spreads": [
     {

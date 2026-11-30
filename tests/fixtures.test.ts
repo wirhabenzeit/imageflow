@@ -40,7 +40,7 @@ const template: TemplateInfo = {
     chapter: { label: 'Divider', span: 'spread', parameters: { rule: p.boolean({ label: 'Rule', default: false }) }, boxes: {}, elements: {} },
     map: { label: 'Map', span: 'spread', parameters: {}, boxes: {},
       elements: { route: { label: 'Route', parameters: { track: p.file({ label: 'Track', accept: ['.gpx'] }) } } } },
-    cover: { label: 'Cover', span: 'right', parameters: { title: p.string({ label: 'Title', default: '', placeholder: 'Summer' }) }, boxes: {}, elements: {} },
+    cover: { label: 'Cover', span: 'spread', parameters: { title: p.string({ label: 'Title', default: '', placeholder: 'Summer' }) }, boxes: {}, elements: {} },
   },
 };
 const ids: FixtureSourceIds = { photo: { landscape: 'land', portrait: 'port' }, file: (extension) => 'file' + extension.replace('.', '-'),

@@ -5,6 +5,8 @@
 //
 //   node scripts/generate-notices.mjs [staged app]     writes the file into a staged app (default .build/desktop)
 //   node scripts/generate-notices.mjs --refresh-vendored   rewrites scripts/notices/starter-vendor.json (needs npm)
+//       and the licence files it holds in the Photobook starter's template/vendor/LICENSES/
+//   node scripts/generate-notices.mjs --starter-licences   rewrites only those licence files, from the saved texts
 //
 // Three sets are read:
 //   a. the packages copied into the staged app (node_modules, the esbuild executable, the declarations in
@@ -14,7 +16,7 @@
 //   c. files vendored in the repository that ship in the built-in templates: the Photobook starter's saved
 //      dependency bundle (vendor/) and the fonts of every starter.
 // A package without a licence field or without a licence text stops the build; see `overrides` below.
-import { mkdtemp, readFile, readdir, rm, stat, writeFile, cp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile, cp } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -185,7 +187,8 @@ async function bundledPackages(mainBuild) {
 
 /**
  * Packages that maplibre-gl and maplibre-contour already contain when they are published: their dist files are
- * bundles, so the starter's vendor/manifest.json and vendor/LICENSES/ name only the two packages themselves.
+ * bundles, so the starter's vendor/manifest.json names only the two packages themselves, and a dependency rebuild
+ * writes only their two licence files (see starterLicences for the others).
  * maplibre-gl's list is the `sources` of its dist/maplibre-gl.js.map (5.24.1); maplibre-contour's (0.1.1) is the
  * packages its src/ imports, which its package.json lists as devDependencies. Their versions are those the template's
  * package-lock.json resolves; the published bundles may hold another patch version. tslib is not in the lockfile:
@@ -201,6 +204,35 @@ export const prebundled = {
   'maplibre-contour': { verified: '0.1.1', packages: ['@mapbox/vector-tile', 'pbf'] },
 };
 const starterTemplate = join(root, 'sample', 'starter', 'template');
+
+/**
+ * The licence files of the packages in `prebundled`, by file name in the starter's template/vendor/LICENSES/, from the
+ * texts saved in scripts/notices/starter-vendor.json. They are in the template so that a book made from the starter,
+ * and a template exported from one, carries them. A dependency rebuild of the starter replaces vendor/ and leaves them
+ * out: write them again with --starter-licences (tests/notices.test.ts fails until then).
+ */
+export function starterLicences(saved) {
+  const hosts = new Map();
+  for (const [host, { packages }] of Object.entries(prebundled)) for (const name of packages) hosts.set(name, [...hosts.get(name) ?? [], host]);
+  return Object.fromEntries([...hosts].sort(([a], [b]) => a.localeCompare(b)).map(([name, inside]) => {
+    const record = saved.packages[name];
+    if (!record?.texts?.length) throw new Error('scripts/notices/starter-vendor.json has no licence text for ' + name + '. Run node scripts/generate-notices.mjs --refresh-vendored.');
+    const heading = name + (record.version ? ' ' + record.version : '') + ' (' + record.licence + '), inside the published bundle of ' + inside.join(' and ') +
+      (record.note ? '; ' + record.note : '') + '.';
+    // Named as the dependency rebuild names licence files (desktop/dependencies.ts).
+    return [name.replace(/\//g, '__') + '.txt', [heading, ...record.texts.map(({ text }) => text)].join('\n\n') + '\n'];
+  }));
+}
+async function writeStarterLicences() {
+  const files = starterLicences(JSON.parse(await read(join(data, 'starter-vendor.json'))));
+  const folder = join(starterTemplate, 'vendor', 'LICENSES');
+  await mkdir(folder, { recursive: true });
+  // A package that left the bundles leaves no licence file behind; the bundled packages' own files stay.
+  const own = Object.values(JSON.parse(await read(join(starterTemplate, 'vendor', 'manifest.json'))).licenses ?? {}).map((file) => basename(file));
+  for (const file of await readdir(folder)) if (file.endsWith('.txt') && !(file in files) && !own.includes(file)) await rm(join(folder, file));
+  for (const [file, text] of Object.entries(files)) await writeFile(join(folder, file), text);
+  console.log('Wrote ' + Object.keys(files).length + ' licence files to ' + relative(root, join(starterTemplate, 'vendor', 'LICENSES')));
+}
 const fontFamilies = {
   inter: { name: 'Inter', source: 'https://github.com/rsms/inter' },
   'source-serif-4': { name: 'Source Serif 4', source: 'https://github.com/adobe-fonts/source-serif' },
@@ -405,12 +437,14 @@ async function refreshVendored() {
     }
     await writeFile(join(data, 'starter-vendor.json'), JSON.stringify(saved, null, 2) + '\n');
     console.log('Updated ' + relative(root, join(data, 'starter-vendor.json')));
+    await writeStarterLicences();
   } finally { await rm(work, { recursive: true, force: true }); }
 }
 
 // Not awaited at the top level: stage-desktop.mjs imports this module, and may only be imported once it has loaded.
 async function main() {
   if (process.argv.includes('--refresh-vendored')) return refreshVendored();
+  if (process.argv.includes('--starter-licences')) return writeStarterLicences();
   const staged = resolve(process.argv[2] ?? join(root, '.build', 'desktop'));
   if (!await exists(join(staged, 'node_modules'))) throw new Error('No staged app in ' + staged + '. Run npm run build && node scripts/stage-desktop.mjs, which also writes the notices.');
   const { mainBuild } = await import('./stage-desktop.mjs');

@@ -5,6 +5,14 @@ an earlier version can bring over what it wants. A book's template is its own co
 it. Compare the two with the `read_library_template` agent tool, port the parts you want by hand, and then raise
 `basedOn.version` in your template.
 
+## 0.14.1
+
+- `vendor/LICENSES/` also holds the licence texts of the packages that the published bundles of MapLibre GL JS and
+  maplibre-contour contain (17 files, such as `pbf.txt` and `@mapbox__vector-tile.txt`), so a book or an exported
+  template carries them. No code changed. A template copied from an earlier starter can copy these files over; a
+  dependency rebuild writes only the licence files of the packages the template imports itself, so copy them again
+  after one.
+
 ## 0.14.0
 
 - Uses the template API's names as they are fixed for ImageFlow 1.0.0; a template with the old names no longer loads

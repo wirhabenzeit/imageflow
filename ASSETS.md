@@ -32,12 +32,11 @@ permission.
 
 ## Sample route and texts
 
-- `sample/starter/files/kvaenan.gpx` is a route recorded by an ImageFlow author. Copyright © 2026 the ImageFlow
-  authors; the terms of the sample photographs apply to it.
+- `sample/starter/files/kvaenan.gpx` and its copy `tests/compat/books/starter/files/kvaenan.gpx` are a route recorded
+  by an ImageFlow author. Copyright © 2026 the ImageFlow authors; the terms of the sample photographs apply to it.
 - The sample texts and captions (`sample/*/texts/`, `sample/*/photos.json`, `sample/*/project.json`) were written for
-  ImageFlow with a language model and are covered by the MIT License like the rest of the repository. So is the
-  generated route `senja-road.gpx` kept in the compatibility snapshot (`tests/compat/books/starter/files/`) and in the
-  test fixture `tests/fixtures/spread-starter/files/`.
+  ImageFlow with a language model and are covered by the MIT License like the rest of the repository. So is
+  `tests/fixtures/spread-starter/files/senja-road.gpx`, a generated route kept in a test fixture.
 
 ## Third-party files
 
@@ -47,9 +46,11 @@ These keep their own licences, which are included next to them:
 - MapLibre GL JS and maplibre-contour: BSD-3-Clause (`template/vendor/LICENSES/` in the photobook starter). Both are
   published as bundles that already contain other packages, among them `@mapbox/point-geometry`, `@mapbox/tiny-sdf`,
   `@mapbox/vector-tile`, `@maplibre/geojson-vt`, `@maplibre/vt-pbf`, `gl-matrix`, `kdbush`, `pbf` and `potpack`, under
-  MIT, ISC, BSD and similar licences. `template/vendor/LICENSES/` does not hold their texts; the app's third-party
-  notices do (the list is `prebundled` in `scripts/generate-notices.mjs`, the texts are in
-  `scripts/notices/starter-vendor.json`).
+  MIT, ISC, BSD and similar licences. `template/vendor/LICENSES/` holds a licence file for each of them too, so a book
+  made from the starter and a template exported from one carry the texts; the app's third-party notices list them as
+  well. The list is `prebundled` in `scripts/generate-notices.mjs` and the texts are saved in
+  `scripts/notices/starter-vendor.json`; `node scripts/generate-notices.mjs --starter-licences` writes the files from
+  them, and a unit test (`tests/notices.test.ts`) fails when one is missing or differs.
 - React and csstype type declarations: MIT. Their folder, `template/.imageflow-sdk/`, is not in the repository: the
   build writes it into each starter and the app writes it into every book it creates (`desktop/authoring-sdk.ts`),
   each package with its `LICENSE`.

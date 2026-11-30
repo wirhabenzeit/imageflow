@@ -31,7 +31,7 @@ const template: TemplateInfo = {
       label: 'Minimal', span: 'spread', parameters: { heading: p.string({ label: 'Short heading', default: '', maxLength: 5 }) },
       boxes: { hero: photo }, elements: {},
     },
-    end: { label: 'End', span: 'left', parameters: {}, boxes: { hero: photo }, elements: {} },
+    end: { label: 'End', span: 'page', sides: ['left'], parameters: {}, boxes: { hero: photo }, elements: {} },
   },
 };
 function files(): ProjectFiles {

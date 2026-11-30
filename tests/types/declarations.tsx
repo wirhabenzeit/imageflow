@@ -571,3 +571,14 @@ defineTemplate({ id: 'language', version: '1', contract: 1, format, language: 'd
   }) });
 // @ts-expect-error A language is a tag string, not a list.
 defineTemplate({ id: 'languages', version: '1', contract: 1, format, language: ['de', 'en'], spreads: { a: imported } });
+
+// Removed before 1.0.0: a single end page is a page layout restricted to its side, and print formats have no font policy.
+defineTemplate({ id: 'ends', version: '1', contract: 1, format, spreads: ({ spread, page }) => ({
+  // @ts-expect-error span: 'right' was removed.
+  a: spread({ label: 'A', span: 'right', render: () => <Spread /> }),
+  // @ts-expect-error span: 'left' was removed.
+  b: spread({ label: 'B', span: 'left', render: () => <Spread /> }),
+  c: page({ label: 'C', sides: ['right'], render: () => <Page /> }),
+}) });
+// @ts-expect-error output.fonts was removed.
+printFormat({ label: 'F', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5), pageCount: { min: 2, max: 20, step: 2 }, output: { fonts: { allowType3: false, allowSystemFonts: false } } });

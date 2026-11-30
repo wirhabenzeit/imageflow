@@ -8,7 +8,7 @@ import { splitParagraphs } from './inline-text';
 import { renderingSpread } from './purity';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { z } from 'zod';
-import { cssMM, formatSchema, hasFacingPages, hasSingleEnds, inch, mm, pageSequence, printFormat, pt, resolveFormat, spanAllowedAt, spanFits, spanRequiredAt } from './format';
+import { cssMM, formatSchema, hasFacingPages, inch, mm, pageSequence, printFormat, pt, resolveFormat, spanAllowedAt, spanFits, spanRequiredAt } from './format';
 import type { PrintFormat, ResolvedFormat, Span, UnitPages } from './format';
 import { presentationPhotoSource } from './presentation-model';
 import { proofPhotoPixels } from './proof-sheet';
@@ -454,7 +454,7 @@ type CoverLayout = z.infer<typeof coverLayout>;
 const definition = z.object({
   label: z.string().min(1),
   // Defaults to 'page' when no format of the template has facing pages, else to 'spread' (see withSpans).
-  span: z.enum(['spread', 'left', 'right', 'page']).default('spread'),
+  span: z.enum(['spread', 'page']).default('spread'),
   sides: z.array(z.enum(['left', 'right'])).min(1).max(2).refine((sides) => new Set(sides).size === sides.length, 'Page sides must be unique.').optional(),
   parameters: parametersSchema,
   boxes: z.record(identifier, boxSchema).default({}),
@@ -657,24 +657,15 @@ function openingSpreadProblems({ spreads, openingSpreads, format, formats, defau
         return;
       }
       // Opening spreads may be only part of a book, so full spreads may sit anywhere; the Book check reports a
-      // missing opening or closing page. Single pages must still be at their own end.
+      // missing opening or closing page. A page layout on facing pages must be at a book end, on a side it allows.
       const { span } = definition!;
       if (span === 'page' && hasFacingPages(choice)) {
         if (!spanAllowedAt(span, index, declared.length, choice, definition!.sides)) problems.push({ path: ['openingSpreads', index, 'layout'], message: 'Page layout ' + entry.layout + ' is not allowed at this book position.' });
         return;
       }
-      if (spanFits(span, choice) && (span === 'right' ? index === 0 : span === 'left' ? index === declared.length - 1 : true)) return;
-      const where = formats ? 'format ' + id : 'the format';
-      if ((span === 'page') === hasFacingPages(choice)) {
-        problems.push({ path: ['openingSpreads', index, 'layout'], message: 'Layout ' + entry.layout + (hasFacingPages(choice)
-          ? " is a single page (span: 'page'), but " + where + ' has facing pages.'
-          : ' is for facing pages, but ' + where + " has none. Use a layout with span: 'page'.") });
-        return;
-      }
-      const ends = hasSingleEnds(choice);
-      problems.push({ path: ['openingSpreads', index, 'layout'], message: 'Layout ' + entry.layout + ' is a single ' +
-        definition!.span + ' page. ' + (ends ? 'In ' + where + ' it can only be the ' + (definition!.span === 'right' ? 'first' : 'last') +
-          ' opening spread.' : where[0].toUpperCase() + where.slice(1) + ' has no single pages at the book ends.') });
+      if (spanFits(span, choice)) return;
+      problems.push({ path: ['openingSpreads', index, 'layout'], message: 'Layout ' + entry.layout + ' is for facing pages, but ' +
+        (formats ? 'format ' + id : 'the format') + " has none. Use a layout with span: 'page'." });
     });
   }
   return problems;
@@ -1245,7 +1236,7 @@ export function setTemplateFiles(next: Record<string, ProjectFile>) {
   files = next;
 }
 // The content of a file parameter's value, or undefined when none is assigned or the file cannot be read (the Book
-// check reports the latter). Templates parse it themselves and mark problems with `data-issue` on a rendered node.
+// check reports the latter). Templates parse it themselves and report problems with `issue()` on a rendered node.
 export function file(id: string): { name: string; extension: string; text: string } | undefined {
   const found = id && Object.hasOwn(files, id) ? files[id] : undefined;
   return found?.text === undefined ? undefined : { name: found.name, extension: found.extension, text: found.text };

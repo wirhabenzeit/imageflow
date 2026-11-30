@@ -13,10 +13,10 @@ type Insets = { top: Length; bottom: Length; outside: Length; binding: Length };
 /** Insets of a format without facing pages, named by the page's own edges. */
 type PageInsets = { top: Length; bottom: Length; left: Length; right: Length };
 /**
- * The pages a layout occupies. `'spread'` (two facing pages), `'left'` and `'right'` (a single page at a book end)
- * fit formats with facing pages. `'page'` uses local page coordinates on either side, or without facing pages.
+ * The pages a layout occupies. `'spread'` is two facing pages. `'page'` is one page in page-local coordinates: either
+ * side of facing pages, a single page at a book end, or the unit of a format without facing pages.
  */
-export type Span = 'spread' | 'left' | 'right' | 'page';
+export type Span = 'spread' | 'page';
 export type Resolution = { min: number; target: number; max: number };
 
 type FormatOutput = {
@@ -28,8 +28,6 @@ type FormatOutput = {
   minTextSize?: Length;
   /** Maximum PDF size in bytes. */
   maxFileSize?: { pages: number; cover?: number };
-  /** @deprecated Omit this field. Print always rejects Type 3 and fonts outside the template bundle. */
-  fonts?: { allowType3: false; allowSystemFonts: false };
 };
 /** A format with facing pages: layouts are designed as spreads. */
 export type FacingFormat = {
@@ -441,8 +439,9 @@ export type DocumentEditor<D extends Parameters = Parameters, K extends keyof D 
 export type ElementDeclaration = { label: string; parameters?: Parameters; controls?: Controls; editor?: ElementEditor };
 export type SpreadDeclaration = {
   label: string;
-  /** `left` or `right` for a single page at the start or end of the book. Default `spread`. */
+  /** Default `'spread'`, or `'page'` when no format of the template has facing pages. `page()` sets `'page'`. */
   span?: Span;
+  /** The sides of facing pages a page layout may be on. Default both. Only with `span: 'page'`. */
   sides?: readonly ('left' | 'right')[];
   parameters?: Parameters;
   controls?: Controls;
@@ -828,14 +827,12 @@ export type UntypedRenderContext = {
 };
 
 /**
- * Declares a spread's anchors from its saved values. ImageFlow calls it for every spread before rendering, so it must
- * be a pure function of `params` and `document`.
- */
-/**
- * What `anchors` reads: the spread's parameters, the document's and its boxes as `render` sees them, including a
- * Markdown box's `text` with its source's header fields, so an anchor can be named after its text. `spread` is the
- * sheet's ID and `side` the page a page layout is on, as in `render`; `book.texts` lists every text the book places
- * with its header and boxes, so a page without a Markdown box can name its anchor after the text beside it.
+ * What `anchors` reads. A layout's `anchors` function declares the spread's anchors from its saved values; ImageFlow
+ * calls it for every spread before rendering, so it must be a pure function of this context: the spread's parameters,
+ * the document's and its boxes as `render` sees them, including a Markdown box's `text` with its source's header
+ * fields, so an anchor can be named after its text. `spread` is the sheet's ID and `side` the page a page layout is
+ * on, as in `render`; `book.texts` lists every text the book places with its header and boxes, so a page without a
+ * Markdown box can name its anchor after the text beside it.
  */
 export type AnchorContext<P = Values, D = Values, B = Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null }>> =
   { params: P; document: D; boxes: B; spread: string; side?: 'left' | 'right'; book: { readonly texts: readonly BookText[] } };
@@ -934,8 +931,9 @@ export type SpreadBuilder<D extends Parameters, IsPage extends boolean = false> 
   const F extends string = never,
 >(definition: {
   label: string;
-  /** `left` or `right` for a single page at the start or end of the book. Default `spread`. */
+  /** Default `'spread'`, or `'page'` when no format of the template has facing pages. `page()` sets `'page'`. */
   span?: IsPage extends true ? never : Span;
+  /** The sides of facing pages a page layout may be on. Default both. Only with `span: 'page'`. */
   sides?: readonly ('left' | 'right')[];
   parameters?: P & ParametersChecked<P>;
   /** Arranges the controls of this layout's own parameters in the sidebar. */
@@ -1123,9 +1121,12 @@ export type ImageFlowElement = { readonly type: unknown; readonly props: unknown
 export type ImageFlowNode = ImageFlowElement | string | number | bigint | boolean | null | undefined | Iterable<ImageFlowNode>;
 type Styling = { className?: string; style?: CSSProperties };
 
-/** The root of every spread. Sets `--trim-width`, `--trim-height`, `--bleed-*`, and `--safe-*` CSS variables. */
-/** Page-local artwork, rendered into a sheet and clipped at the fold by ImageFlow. */
+/**
+ * The root of every page layout: page-local artwork, rendered into a sheet and clipped at the fold by ImageFlow. Sets
+ * `--trim-width`, `--trim-height`, `--bleed-*` and `--safe-*` CSS variables for its own page.
+ */
 export function Page(props: Styling & IssueMarker & Language & { children?: ImageFlowNode }): ImageFlowElement;
+/** The root of every spread layout. Sets `--trim-width`, `--trim-height`, `--bleed-*`, and `--safe-*` CSS variables. */
 export function Spread(props: Styling & IssueMarker & Language & { children?: ImageFlowNode }): ImageFlowElement;
 /**
  * What a PhotoBox render callback receives about its photo. Lengths are CSS pixels (96 per inch) of the printed page,
@@ -1292,7 +1293,7 @@ export type TemplateIssue = {
  * Attributes that report a finding. Spread them onto a rendered node or a platform component such as `Element`;
  * a hidden node works in export:
  * `<span hidden {...issue({ code: 'gpx-invalid', message, element: 'route', parameter: 'track', file: track })} />`.
- * The plain `data-issue="…"` attribute still works and reports a `template-issue` warning.
+ * A `data-issue` attribute written by hand is not a finding: the Book check reports it as `template-issue-invalid`.
  */
 export function issue(found: TemplateIssue): Required<IssueMarker>;
 
@@ -1301,7 +1302,7 @@ export function asset(path: string): string;
 /**
  * The content of a file parameter's value, read as UTF-8 text before rendering, so preview and export see the same
  * input. Undefined when no file is assigned, or when the assigned file is missing or unreadable; ImageFlow reports the
- * latter in the Book check. Parse the text yourself and mark problems on a rendered node with `data-issue="…"`.
+ * latter in the Book check. Parse the text yourself and report problems on a rendered node with `issue()`.
  */
 export function file(id: string): { name: string; extension: string; text: string } | undefined;
 

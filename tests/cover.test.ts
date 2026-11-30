@@ -61,7 +61,7 @@ const blurb = {
 } satisfies { interior: PrintSpecification['interior']; cover: Wrap };
 
 function interiorSequence(spec: PrintSpecification, spreads: number) {
-  return pageSequence(['right', ...Array<Span>(spreads).fill('spread'), 'left'], spec.interior);
+  return pageSequence(['page', ...Array<Span>(spreads).fill('spread'), 'page'], spec.interior);
 }
 
 test('the WhiteWall wrap uses the physical cover panels and grows at the expected interior page count', () => {

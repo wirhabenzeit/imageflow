@@ -3,12 +3,13 @@
 An element editor or a document editor can ask to be shown on the page instead of in the panel, with `presentation: 'inline'`:
 
 ```tsx
-export default defineTemplate({
-  contract: 1,
-  // ...
+// One layout of the template's `spreads: ({ spread }) => ({ … })`. An element is declared in the layout that draws it.
+map: spread({
+  label: 'Map',
   elements: { map: { label: 'Map', parameters: mapParameters,
     editor: { parameters: ['longitude', 'latitude', 'zoom'], component: MapEditor, presentation: 'inline' } } },
-});
+  render: (ctx) => <Spread><ctx.Element id="map" rect={ctx.geometry.spread('bleed')} /></Spread>,
+}),
 ```
 
 - **Where it is drawn:** the component runs in its own sandboxed frame, as in the panel, placed over what it was opened from: the element, or for a document editor the marked node that was clicked (the calendar's column of days). The frame has that rectangle's printed size in CSS pixels, so the template's CSS in millimetres and points applies as on the page, and ImageFlow scales it with the page. It follows the page as it scrolls, zooms, resizes and re-renders, and as the format or layout changes the rectangle. Nothing in it is remounted by saving, by the book redrawing or by moving the canvas: a map keeps its camera, a field its focus. While the editor shows, the page hides that occurrence's own artwork, so nothing is drawn twice; the rest of the page stays visible around it, and shows through wherever the editor draws nothing. Artwork drawn over the rectangle by other nodes (a title over a map) is covered by the frame; draw it in the editor too if it matters for the composition, as the starter's map does with its title.

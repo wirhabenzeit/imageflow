@@ -37,7 +37,7 @@ import type { ListItem } from './parameters';
 import { fileErrors } from './file-findings';
 import type { Parameters } from './parameters';
 import { flow } from './text-flow';
-import { declarationWarnings, loadIssues, placeControlWarnings, renamedFields } from './declaration-check';
+import { declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
 import { bookIndex, chooseFormat, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, textComposition } from './template';
 import type { AnchorLookup, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
@@ -195,14 +195,19 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
         { code: 'parameter-invalid', ...onPage(page), element: id, suggestion: parameterFix });
     }
   }
-  // Templates report problems with their input, such as a file they cannot parse, on the node concerned.
-  // Structured findings (`issue(...)`) carry their own code and location; repeated identical nodes report once.
+  // Templates report problems with their input, such as a file they cannot parse, on the node concerned, with
+  // `issue(...)`: a finding carries its own code and location; repeated identical nodes report once. A `data-issue`
+  // attribute written by hand is not a finding (removed before 1.0.0) and is reported as a template mistake.
   const reported = new Set<string>();
   for (const node of sheet.querySelectorAll<HTMLElement>('[data-issue]')) {
     if (!node.dataset.issue) continue;
     let finding: Issue;
     let severity: 'error' | 'warning' = 'warning';
-    if (node.dataset.issueInfo !== undefined) {
+    if (node.dataset.issueInfo === undefined) {
+      finding = issue('The layout sets a plain data-issue attribute ("' + node.dataset.issue + '"), which ImageFlow no longer reads as a finding.', {
+        code: 'template-issue-invalid', ...ownerOf(node),
+        suggestion: 'Report it with issue({ code, message }) from imageflow and spread the result onto the node.' });
+    } else {
       let info: unknown;
       try { info = JSON.parse(node.dataset.issueInfo); } catch { info = undefined; }
       const parsed = templateIssueSchema.safeParse(info);
@@ -216,7 +221,7 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
         finding = issue(message, { code: 'template:' + code, ...owner, ...(parameter ? { parameter } : {}), ...(file ? { source: file } : {}),
           ...(details ? { details } : {}), ...(suggestion ? { suggestion } : {}) });
       }
-    } else finding = issue(node.dataset.issue, { code: 'template-issue', ...ownerOf(node) });
+    }
     const key = severity + JSON.stringify(finding);
     if (reported.has(key)) continue;
     reported.add(key);
@@ -1544,7 +1549,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
       const spread = { ...state, id: definition };
       const page = pageLayout && format.facingPages ? { [previewSide]: sequence.spreads[index].page[previewSide] ?? sequence.spreads[index].page.left ?? sequence.spreads[index].page.right } : sequence.spreads[index].page;
       return { definition, span: pageLayout ? 'page' : template.spreads[definition].span, spread, page,
-        crop: format.facingPages ? pageLayout ? previewSide : template.spreads[definition].span === 'left' ? 'left' : template.spreads[definition].span === 'right' ? 'right' : undefined : undefined };
+        crop: format.facingPages && pageLayout ? previewSide : undefined };
     });
   // The spread's own layout, or its page's: its preview draws its pictures as they are (RenderedImage).
   const current = side && spreads[index].split ? spreads[index].pages?.[side]?.definition : spreads[index].definition;
@@ -2469,11 +2474,12 @@ export async function startRender(root: HTMLElement) {
     const exported = normalizeTemplate(module.default);
     const declaration = declarationWarnings(exported, templateSchema as unknown as Schema);
     const declared = templateSchema.safeParse(exported);
-    // A field under its name from before 1.0.0 stops the load, with the new name, also where the schema would ignore it.
-    const renamed = renamedFields(exported);
-    if (!declared.success || renamed.length) {
+    // A field under its name from before 1.0.0, or a feature removed before it, stops the load with its replacement,
+    // also where the schema would ignore it.
+    const retired = [...renamedFields(exported), ...removedFeatures(exported)];
+    if (!declared.success || retired.length) {
       // A misspelt property often causes the schema error, such as `lable` leaving `label` missing: name it too.
-      const issues = loadIssues(renamed,
+      const issues = loadIssues(retired,
         (declared.error?.issues ?? []).map((issue) => ({ path: issue.path.join('.'), message: issue.message })), declaration);
       const [first] = issues;
       throw new DeclarationError('Template' + (first.path ? ' → ' + first.path.split('.').join(' → ') : '') + ': ' + first.message, issues);
@@ -2671,7 +2677,7 @@ export async function startRender(root: HTMLElement) {
         ({ ...(spread ? located(spread, text) : message(text)), code, ...onPage(page), details: { ...details, path }, suggestion })),
       ...sourceWarnings(book.sources),
       ...(book.template.warnings ?? []).map((text) => ({ ...message(text), code: 'template-dependencies',
-        suggestion: 'Run npm install in template/, then run the template dependency rebuild script.' })),
+        suggestion: 'Rebuild the template dependencies: call rebuild_dependencies, or choose Rebuild Template Dependencies in the app.' })),
       ...parameterWarnings(template.parameters, book.project.params, 'Document').map((text) => ({ ...message(text), code: 'parameter-invalid',
         suggestion: 'Use set_parameter with scope document and an allowed value, or reset_parameter to remove the saved value.' })),
     ];

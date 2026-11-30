@@ -15,7 +15,7 @@ test('presentation photo renditions are screen-sized and bounded', () => {
   assert.equal(presentationPhotoSource(source, 20000, false), source + '/8192');
 });
 const template = (format: ReturnType<typeof printFormat>) => templateInfo(chooseFormat(templateSchema.parse({ id: 't', version: '1', contract: 1, format,
-  spreads: { full: { label: 'Full', span: 'spread', render: () => null }, cover: { label: 'Cover', span: 'right', render: () => null }, back: { label: 'Back', span: 'left', render: () => null }, page: { label: 'Page', span: 'page', render: () => null } } })));
+  spreads: { full: { label: 'Full', span: 'spread', render: () => null }, cover: { label: 'Cover', span: 'page', sides: ['right'], render: () => null }, back: { label: 'Back', span: 'page', sides: ['left'], render: () => null }, page: { label: 'Page', span: 'page', render: () => null } } })));
 
 test('presentation centres single covers and keeps spreads together regardless of PDF delivery', () => {
   const book = template(printFormat({ ...base, ends: 'single-pages' }));

@@ -14,14 +14,12 @@ const pageCount = <S extends z.ZodType>(step: S) => z.object({ min: z.int().posi
   .refine(({ min, max }) => max >= min, 'Maximum page count must be at least the minimum.');
 
 export const printOutputSchema = z.object({
-  container: z.literal('pdf', 'This draft supports PDF delivery.'),
+  container: z.literal('pdf', "container must be 'pdf': ImageFlow delivers print files as PDF."),
   colorSpace: z.literal('sRGB'),
-  transparency: z.enum(['allow', 'forbid'], 'This draft supports allowing or forbidding transparency.'),
+  transparency: z.enum(['allow', 'forbid'], "transparency must be 'allow' or 'forbid'."),
   resolution: resolution.optional(),
   minTextSize: positiveLength.optional(),
   maxFileSize: z.object({ pages: z.number().positive(), cover: z.number().positive().optional() }).optional(),
-  // Deprecated compatibility field. Print always rejects Type 3 and unbundled fonts, with or without it.
-  fonts: z.object({ allowType3: z.literal(false), allowSystemFonts: z.literal(false) }).optional(),
 });
 const common = {
   label: z.string().trim().min(1),
@@ -108,9 +106,12 @@ export function printFormat(options: PrintFormatOptions): PrintFormat {
     output,
   };
 }
-// Page layouts draw in local coordinates, on either side of facing pages or as the unit without facing pages.
-export type Span = 'spread' | 'left' | 'right' | 'page';
-export type PrintSide = Span;
+// What a layout covers: both facing pages, or one page. Page layouts draw in local coordinates, on either side of
+// facing pages or as the unit without facing pages.
+export type Span = 'spread' | 'page';
+// What a unit of the book shows, and what one PDF page shows: a spread, its left or right page, or the page of a
+// format without facing pages.
+export type PrintSide = 'spread' | 'left' | 'right' | 'page';
 
 export function toMillimeters({ value, unit }: Length) {
   if (unit === 'in') return value * 25.4;
@@ -242,15 +243,13 @@ export function trimBox(format: ResolvedFormat, side: PrintSide) {
 export const hasSingleEnds = (format: Pick<PrintFormat, 'structure'>) =>
   hasFacingPages(format) && format.structure.delivery === 'pages' && format.structure.ends === 'single-pages';
 
-// Whether a layout fits the format anywhere: page layouts work with either kind; legacy left/right layouts need single ends.
+// Whether a layout fits the format anywhere: page layouts fit both kinds, spread layouts only facing pages.
 export function spanFits(span: Span, format: Pick<PrintFormat, 'structure'>) {
-  if (!hasFacingPages(format)) return span === 'page';
-  return span === 'page' || span === 'spread' || ((span === 'left' || span === 'right') && hasSingleEnds(format));
+  return span === 'page' || hasFacingPages(format);
 }
-// The span a position requires, or undefined when any fitting span is allowed there. With single ends, the format
-// requires the first spread to be a single right page and the last a single left page, with full spreads between
-// them. A book of one spread so far may hold its opening page.
-export function spanRequiredAt(index: number, count: number, format: Pick<PrintFormat, 'structure'>): Span {
+// What a position holds. With single ends, the format requires the first unit to be a single right page and the last
+// a single left page, with full spreads between them. A book of one unit so far may hold its opening page.
+export function spanRequiredAt(index: number, count: number, format: Pick<PrintFormat, 'structure'>): PrintSide {
   if (!hasFacingPages(format)) return 'page';
   if (!hasSingleEnds(format)) return 'spread';
   return index === 0 ? 'right' : index === count - 1 ? 'left' : 'spread';
@@ -269,20 +268,10 @@ export const pageLabel = (page: UnitPages) => pageNumbers(page).join('–');
 // "Pages 3–4" or "Page 3".
 export const pagesText = (page: UnitPages) => (pageNumbers(page).length > 1 ? 'Pages ' : 'Page ') + pageLabel(page);
 
-// Why a facing spread is in the wrong place, with the layout to switch to.
-function endIssue(span: Span, index: number, count: number, format: Pick<PrintFormat, 'label' | 'structure'>) {
-  const required = spanRequiredAt(index, count, format);
-  const where = 'Spread ' + (index + 1);
-  const is = span === 'spread' ? 'is a full spread' : 'is a single ' + span + ' page';
-  if (required === 'right') {
-    return where + ' ' + is + ', but ' + format.label + " requires the book to open on a single right page. Switch it to a layout with span: 'right'.";
-  }
-  if (required === 'left') {
-    return where + ' ' + is + ', but ' + format.label + " requires the book to close on a single left page. Switch it to a layout with span: 'left'.";
-  }
-  return where + ' ' + is + (hasSingleEnds(format)
-    ? ', but single pages belong only at the book ends. Switch it to a full spread layout.'
-    : ', but ' + format.label + ' has no single pages at the book ends. Switch it to a full spread layout.');
+// Why a spread layout cannot sit at a book end that requires a single page, with the layout to switch to.
+function endIssue(required: 'left' | 'right', index: number, format: Pick<PrintFormat, 'label' | 'structure'>) {
+  return 'Spread ' + (index + 1) + ' is a full spread, but ' + format.label + ' requires the book to ' +
+    (required === 'right' ? 'open on a single right' : 'close on a single left') + ' page. Switch it to a page layout that allows the ' + required + ' side.';
 }
 
 /**
@@ -302,22 +291,23 @@ export function pageSequence(spans: (Span | { span: Span; sides?: readonly ('lef
     if (!facing) {
       // A layout for facing pages in a format without them is still drawn, on one page, and reported.
       if (span !== 'page') {
-        issues.push({ kind: 'layout', text: 'Page ' + (count + 1) + ' uses a ' + (span === 'spread' ? 'spread' : 'single ' + span + ' page') + ' layout, but ' +
+        issues.push({ kind: 'layout', text: 'Page ' + (count + 1) + ' uses a spread layout, but ' +
           format.label + ' has no facing pages. Switch it to a single-page layout.' });
       }
       const page: UnitPages = { number: ++count };
       return { span, page, sides: ['page'] as PrintSide[] };
     }
     const required = spanRequiredAt(index, spans.length, format);
+    // A page layout shows the side its position requires. A spread layout where a single page is required is still
+    // drawn as a spread, and reported.
     const shown = span === 'page' ? required : span;
-    if (!spanAllowedAt(span, index, spans.length, format, allowedSides)) {
-      issues.push(span === 'page' && required !== 'spread' && allowedSides && !allowedSides.includes(required as 'left' | 'right')
-        ? { kind: 'layout', text: 'Spread ' + (index + 1) + ' requires a single ' + required + ' page, but this layout allows only the ' + allowedSides.join(' and ') + ' side. Choose a page layout that allows ' + required + '.' }
-        : span === 'page' && required === 'spread'
-          ? { kind: 'layout', text: 'Spread ' + (index + 1) + ' uses a single-page layout without being shown as pages. Choose a spread layout or split it into page layouts.' }
-          // With single ends, a spread at an end or a single page between them is where a growing book is between its
-          // ends; a format without single ends has no single pages at all.
-          : { kind: hasSingleEnds(format) ? 'end' : 'layout', text: endIssue(shown, index, spans.length, format) });
+    if (span === 'page' && required === 'spread') {
+      issues.push({ kind: 'layout', text: 'Spread ' + (index + 1) + ' uses a single-page layout without being shown as pages. Choose a spread layout or split it into page layouts.' });
+    } else if (span === 'page' && required !== 'spread' && allowedSides && !allowedSides.includes(required as 'left' | 'right')) {
+      issues.push({ kind: 'layout', text: 'Spread ' + (index + 1) + ' requires a single ' + required + ' page, but this layout allows only the ' + allowedSides.join(' and ') + ' side. Choose a page layout that allows ' + required + '.' });
+    } else if (span === 'spread' && (required === 'left' || required === 'right')) {
+      // A spread at an end is where a growing book is between its ends.
+      issues.push({ kind: 'end', text: endIssue(required, index, format) });
     }
     const left = shown === 'right' ? undefined : ++count;
     const right = shown === 'left' ? undefined : ++count;
@@ -328,7 +318,7 @@ export function pageSequence(spans: (Span | { span: Span; sides?: readonly ('lef
   });
   // A book of one spread may open correctly, but it cannot close on a single left page too.
   if (facing && hasSingleEnds(format) && spans.length === 1 && spreads[0].span === 'right') {
-    issues.push({ kind: 'end', text: 'The book has only its opening page, but ' + format.label + " requires it to close on a single left page. Add a layout with span: 'left' at the end." });
+    issues.push({ kind: 'end', text: 'The book has only its opening page, but ' + format.label + " requires it to close on a single left page. Add a page layout that allows the left side at the end." });
   }
   const { min, max, step } = format.structure.pageCount;
   const shortfall = pageCountShortfall(count, format.structure.pageCount);

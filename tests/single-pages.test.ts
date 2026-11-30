@@ -123,9 +123,9 @@ test('a growing book\'s page count and ends are warnings until export, a layout 
   assert.deepEqual(exported.warnings, []);
   assert.deepEqual(exported.errors.map(({ code }) => code), ['page-sequence', 'page-sequence']);
   // Only the opening page: its closing page is missing.
-  assert.deepEqual(pageSequence(['right'], facing).issues.map(({ kind }) => kind), ['end', 'count']);
+  assert.deepEqual(pageSequence(['page'], facing).issues.map(({ kind }) => kind), ['end', 'count']);
   // A page layout that allows only the other side, and a spread layout in a format without facing pages.
-  const sided = pageSequence([{ span: 'page', sides: ['left'] }, ...Array(13).fill('spread'), 'left'], facing);
+  const sided = pageSequence([{ span: 'page', sides: ['left'] }, ...Array(13).fill('spread'), 'page'], facing);
   assert.deepEqual(sided.issues.map(({ kind }) => kind), ['layout']);
   const calendarIssues = pageSequence([...Array(12).fill('page'), 'spread'], calendar);
   assert.deepEqual(calendarIssues.issues.map(({ kind }) => kind), ['layout']);
@@ -193,7 +193,7 @@ test('export trim boxes are inset by the bleed on each edge', () => {
   assert.deepEqual(trimBox(spreads, 'spread'), { x: 3, y: 3, width: 400, height: 200 });
 });
 
-const layout = (span?: 'spread' | 'page' | 'left' | 'right') => ({ label: span ?? 'Default', ...(span ? { span } : {}), render: () => null });
+const layout = (span?: 'spread' | 'page') => ({ label: span ?? 'Default', ...(span ? { span } : {}), render: () => null });
 const declare = (extra: Record<string, unknown>) => ({ id: 'calendar', version: '1', contract: 1, requires: ['single-pages'], ...extra });
 
 test('span defaults to page when no format has facing pages, and to spread otherwise', () => {
@@ -225,7 +225,7 @@ test('opening spreads must fit the formats of the default format’s kind', () =
 });
 
 const mixed = templateSchema.parse(declare({ formats: { calendar, book },
-  spreads: { month: layout('page'), year: layout('page'), body: layout('spread'), other: layout('spread'), end: layout('left') } }));
+  spreads: { month: layout('page'), year: layout('page'), body: layout('spread'), other: layout('spread') } }));
 const info = (format: string): TemplateInfo => templateInfo(chooseFormat(mixed, format));
 
 test('layout choices follow the chosen format, and a mismatched layout may switch to one that fits', () => {
@@ -268,7 +268,7 @@ test('MCP commands insert and switch only layouts that fit the book’s format',
   assert.deepEqual(switched.files.project.spreads.map(({ definition }) => definition), ['month', 'other']);
   // There, the first spread must become a single right page.
   assert.throws(() => applyProjectCommands(files(), template, [{ op: 'select_format', format: 'book' }, { op: 'switch_layout', spread: 'jan', definition: 'body' }]),
-    (error) => error instanceof ProjectCommandError && /requires a layout with span: 'right' in Square/.test(error.message));
+    (error) => error instanceof ProjectCommandError && /requires a page layout that allows the right side in Square/.test(error.message));
   const closing = applyProjectCommands(files(), template, [{ op: 'select_format', format: 'book' }, { op: 'insert_spread', definition: 'year' }]);
   assert.equal(closing.files.project.spreads.at(-1)?.definition, 'year');
 });
@@ -286,7 +286,7 @@ export const kinds: [SinglePageFormat['structure']['facingPages'], ResolvedForma
 
 
 test('an unsplit page layout in the middle retains the full-spread footprint until repaired', () => {
-  const sequence = pageSequence(['right', 'page', 'spread', 'left'], book);
+  const sequence = pageSequence(['page', 'page', 'spread', 'page'], book);
   assert.deepEqual(sequence.spreads.map(({ page }) => page), [
     { left: undefined, right: 1 }, { left: 2, right: 3 }, { left: 4, right: 5 }, { left: 6, right: undefined },
   ]);

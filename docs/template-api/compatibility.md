@@ -34,6 +34,16 @@ Identifiers start with a letter or digit, then contain letters, digits, undersco
 
 New projects copy the starter template. Updating the app does not replace existing project templates. Every supported contract-1 runtime provides the baseline above. Extensions after the first public release will use `requires`; keep the app and authoring declarations aligned. Renaming an ID or moving a parameter between scopes requires an explicit project-data migration; there is no automatic migration framework. Photobook starter 0.9.0 replaced the document `paper` and `accent` parameters with `theme`, moved `textSize` from the story and text layouts to the document, replaced the grids' `gutter` with the document `spacing`, removed the calendar layout (the Wall calendar starter has its own) and anchors stories as `section` under `chapter` openers; books made from earlier versions keep their own template and are not migrated.
 
+Three deprecated features of the betas were removed before 1.0.0, without a compatibility path. A template that still uses one of the first two fails to load, with an error that names the replacement; the third is reported by the Book check:
+
+| Removed | Use instead |
+| --- | --- |
+| `span: 'left'`, `span: 'right'` on a layout (a single end page drawn in spread coordinates) | A page layout: `page({ … })` from the `spreads` builder, or `span: 'page'`, with `sides: ['left']` or `['right']` to keep it to one side, rendering `<Page>` in page-local coordinates (`ctx.geometry.page(area)`, `design(canvas).page(…)`). See [Page layouts](page-layouts.md). |
+| `output.fonts` in a print format or cover format | Nothing: remove the field. Print always rejects Type 3 fonts and fonts outside the template bundle. |
+| A `data-issue="…"` attribute written by hand | `issue({ code, message, … })`, spread onto the node ([Template findings](template-findings.md)). The hand-written attribute is reported as `template-issue-invalid` and no longer as the template's own finding. |
+
+A book whose template copy used `span: 'left'` or `'right'` keeps its saved content: an end page stays one unit under the same layout ID, so only the template has to change.
+
 Before 1.0.0 these names of the template API changed, without aliases. A template written for a beta has to be changed by hand; the built-in templates were (Photobook starter 0.14.0, Wall calendar 1.3.0, Typography 0.2.0), and the starter's `CHANGELOG.md` says where.
 
 | Before | From 1.0.0 |

@@ -352,7 +352,7 @@ The authoring types reject declaration mistakes that used to load silently:
 
 At runtime, for templates that are not type-checked, an unknown property anywhere in the declaration (template, format, spread, box, element, element editor or parameter) is reported as a `declaration-unknown-property` warning that names the property, its path and the property it probably meant. It is a warning rather than an error so that contract-1 templates that loaded before keep loading. When an unknown property makes the declaration invalid, for example `lable` leaving `label` missing, the declaration error lists it next to the schema error.
 
-The print output fields that were renamed before 1.0.0 are the exception: a format or cover format that still declares `minimumTextSize`, `maximumFileSize`, or `minimum` or `maximum` in `resolution`, fails to load, with an error that names the old field and the new one ([renames](#persistence-and-evolution)). Ignored, the book would lose a check or a limit without notice.
+The print output fields that were renamed before 1.0.0 are the exception: a format or cover format that still declares `minimumTextSize`, `maximumFileSize`, or `minimum` or `maximum` in `resolution`, fails to load, with an error that names the old field and the new one ([renames](#persistence-and-evolution)). Ignored, the book would lose a check or a limit without notice. The same holds for the declarations removed before 1.0.0, `output.fonts` in a format or cover format and `span: 'left'` or `span: 'right'` on a layout: the load fails with an error that names what replaces them.
 
 ### Reusable declarations and typed IDs
 
@@ -737,26 +737,25 @@ The Wall calendar starter, `sample/calendar/template/index.tsx`, is a complete e
 | `span` | Fits | Pages |
 |---|---|---|
 | `'spread'` | formats with facing pages | two facing pages |
-| `'right'`, `'left'` | formats with facing pages, `ends: 'single-pages'` and `delivery: 'pages'` | a single first page (`right`) or last page (`left`); the inactive half is shown as an inside cover and not exported |
 | `'page'` | any format, subject to `sides` | one page; one half of a facing sheet, a single book end, or a non-facing unit |
 
 `span` defaults to `'page'` when no format of the template has facing pages, and to `'spread'` otherwise, so a calendar template does not repeat it on every layout. A layout whose `span` fits none of the template's formats loads with a `declaration-span-unused` warning.
 
-Page designs should use `page()` and `<Page>` with page-local coordinates, with optional `sides` restrictions. `span: 'left'/'right'` remains supported for older end-page layouts drawn in spread coordinates. See [Page layouts](#page-layouts).
+Page designs use `page()` and `<Page>` with page-local coordinates, with optional `sides` restrictions. See [Page layouts](#page-layouts). `span: 'left'` and `span: 'right'`, the end-page layouts of the betas drawn in spread coordinates, were removed before 1.0.0: a template that declares one fails to load, with an error that names `page()` and `sides` ([removed features](#persistence-and-evolution)).
 
 ### Book ends
 
-The template and the format each have one job. The template offers layouts with a `span`: a page layout allowing the right side for the opening, a page layout allowing the left side for the closing, and spread layouts or two composed page layouts in between. Legacy `right`/`left` layouts still work. The format states what the printer expects, and export follows the format alone. `ends` is therefore a requirement, not a permission:
+The template and the format each have one job. The template offers layouts with a `span`: a page layout allowing the right side for the opening, a page layout allowing the left side for the closing, and spread layouts or two composed page layouts in between. The format states what the printer expects, and export follows the format alone. `ends` is therefore a requirement, not a permission:
 
 | `ends` | First spread | Last spread | In between |
 |---|---|---|---|
-| `'single-pages'` (e.g. Blurb) | a page layout allowing right, or legacy `span: 'right'` | a page layout allowing left, or legacy `span: 'left'` | full sheets: one spread layout or two page layouts |
+| `'single-pages'` (e.g. Blurb) | a page layout allowing right | a page layout allowing left | full sheets: one spread layout or two page layouts |
 | `'inside-covers'` (e.g. Saal) | full spread; left half printed on the inside cover | full spread; right half printed on the inside cover | full spreads |
 
-- **Page sequence.** A book that breaks the rule gets a `page-sequence` finding naming the first or last spread, with the span to switch it to. While the book is edited, checked or saved (in the app and with MCP), it is a warning: a growing book often breaks the rule for a while, and nothing refuses a save because of it. PDF export and the proof report it as an error; PDF export asks for confirmation before saving. A book of only its opening page is reported as missing its closing page. The cover follows the interior: while it is edited and checked, an interior that does not fit yet is a warning on the cover (`cover-page-count`, `cover-page-sequence`), and cover export is blocked until it fits.
-- **`delivery` and `ends`.** Single end pages need page delivery: `delivery: 'spreads'` with `ends: 'single-pages'` is a schema error, because a PDF of whole spreads cannot open on a single right page. `printFormat` defaults `ends` to `'inside-covers'` when `delivery` is `'spreads'`, else to `'single-pages'`. `right` and `left` layouts fit only formats with `ends: 'single-pages'` and `delivery: 'pages'`; in other formats they are filtered and reported like `span: 'page'` layouts.
-- **Editor.** With `'single-pages'`, nothing is inserted before the opening page or after the closing page, spreads do not move into or out of the end positions, and the end pages are not duplicated. The layout picker at the first and last positions offers page layouts allowed on that side and compatible legacy `right`/`left` layouts. An empty book starts with a layout allowed on the right. Removing an end spread stays possible and is reported by the page sequence. MCP supports page-addressed edits and `insert_page_pair` (see [Page layouts](#page-layouts)); whole-sheet commands `insert_spread`, `duplicate_spread` and `move_spread` follow the same rules and fail with `INVALID_POSITION`; `switch_layout` fails with `INCOMPATIBLE_LAYOUT` naming the span the position requires.
-- **Declaration check.** A template with a `'single-pages'` format but no layout allowed on the right or no layout allowed on the left loads with a `declaration-ends-missing` warning.
+- **Page sequence.** A book that breaks the rule gets a `page-sequence` finding naming the first or last spread, with the kind of layout to switch it to. While the book is edited, checked or saved (in the app and with MCP), it is a warning: a growing book often breaks the rule for a while, and nothing refuses a save because of it. PDF export and the proof report it as an error; PDF export asks for confirmation before saving. A book of only its opening page is reported as missing its closing page. The cover follows the interior: while it is edited and checked, an interior that does not fit yet is a warning on the cover (`cover-page-count`, `cover-page-sequence`), and cover export is blocked until it fits.
+- **`delivery` and `ends`.** Single end pages need page delivery: `delivery: 'spreads'` with `ends: 'single-pages'` is a schema error, because a PDF of whole spreads cannot open on a single right page. `printFormat` defaults `ends` to `'inside-covers'` when `delivery` is `'spreads'`, else to `'single-pages'`. A page layout is a whole unit only at a single book end; in a format with `ends: 'inside-covers'` it is used on one side of a sheet shown as pages.
+- **Editor.** With `'single-pages'`, nothing is inserted before the opening page or after the closing page, spreads do not move into or out of the end positions, and the end pages are not duplicated. The layout picker at the first and last positions offers page layouts allowed on that side. An empty book starts with a layout allowed on the right. Removing an end spread stays possible and is reported by the page sequence. MCP supports page-addressed edits and `insert_page_pair` (see [Page layouts](#page-layouts)); whole-sheet commands `insert_spread`, `duplicate_spread` and `move_spread` follow the same rules and fail with `INVALID_POSITION`; `switch_layout` fails with `INCOMPATIBLE_LAYOUT` naming the kind of layout the position requires.
+- **Declaration check.** A template with a `'single-pages'` format but no page layout allowed on the right or no page layout allowed on the left loads with a `declaration-ends-missing` warning.
 - **Opening spreads** may be only the start of a book, so full spreads may come first or last among them; single pages must still be at their own end.
 
 A template may offer formats of both kinds side by side. The layout picker, new spreads and fixtures use only the layouts that fit the chosen format. A format change never restructures saved sheets. A split sheet in a format without facing pages remains split and reports a `layout-format-mismatch` error; choose a page layout to merge it into one unit, or switch back. A book that switches to a format its layouts do not fit still previews (a page layout is drawn on a spread, a spread layout on one page), but the Book check, `check_book` and export report a `layout-format-mismatch` error ("Layouts don’t fit the format") naming each such spread or page, until its layouts are switched. Unlike a page count or book ends that a growing book has not reached yet, a layout of the wrong kind or side is an error everywhere, also on the cover; a page layout that allows only the other side at a book end is one too. The picker of a mismatched spread offers the layouts that fit the new format. Switching back to the earlier format restores the book; assignments, crops and text sources are kept, as with any format change. Opening spreads are checked against the formats of the default format's kind, because a new book starts in the default format.
@@ -807,7 +806,7 @@ defineTemplate({
 - A `{ layout, params? }` entry creates one ordinary layout state: a spread, a single end page, or a unit without facing pages, according to the layout and format. A `{ pages }` entry creates a sheet shown as independent pages, with page parameters stored separately. It is available only for facing formats and full-sheet positions.
 - Each `pages.left`/`pages.right` state can name a page layout and its own `params`. Omit a side, or use `{}` for that side, to leave it blank. Layout IDs must name page designs, and side restrictions must allow their placement.
 - The template fails to load if an entry names an undeclared layout, sets a parameter the layout does not have, or sets a value the parameter does not allow. Parameter checks are per page for a page pair. TypeScript also checks declared layout IDs.
-- Single opening and closing pages use ordinary page layouts allowed on the required side, or compatible legacy `right`/`left` layouts. They are not page pairs.
+- Single opening and closing pages use ordinary page layouts allowed on the required side. They are not page pairs.
 - The opening sequence need not meet the format's page-count rule; books can be built up from it. Validation checks its layouts and page composition against the formats of the default format's kind.
 - Without `openingSpreads`, a new book starts with no spreads. An empty book offers every layout that can start it, including reusable page designs. In a facing full-sheet position, a page design starts on an allowed side with the other side blank. The Book check reports `book-empty` until a unit is added.
 
@@ -1225,7 +1224,7 @@ type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPla
 const page = ctx.pageNumbers.left ?? ctx.pageNumbers.right ?? ctx.pageNumbers.number ?? 0;
 const pagesOf = (text: BookText) => text.boxes.flatMap(({ pageNumbers: n }) => [n.left, n.right, n.number]).filter((p) => p !== undefined);
 const beside = ctx.book.texts.find((text) => text.boxes.some((placed) => placed.spread === ctx.spread && placed.side !== ctx.side));
-const around = ctx.book.texts.findLast((text) => Math.min(...pagesOf(text)) <= page);
+const around = ctx.book.texts.filter((text) => Math.min(...pagesOf(text)) <= page).at(-1);
 const places = (beside ?? around)?.meta.places;
 ```
 
@@ -1361,12 +1360,13 @@ export default defineTemplate({
 An element editor or a document editor can ask to be shown on the page instead of in the panel, with `presentation: 'inline'`:
 
 ```tsx
-export default defineTemplate({
-  contract: 1,
-  // ...
+// One layout of the template's `spreads: ({ spread }) => ({ … })`. An element is declared in the layout that draws it.
+map: spread({
+  label: 'Map',
   elements: { map: { label: 'Map', parameters: mapParameters,
     editor: { parameters: ['longitude', 'latitude', 'zoom'], component: MapEditor, presentation: 'inline' } } },
-});
+  render: (ctx) => <Spread><ctx.Element id="map" rect={ctx.geometry.spread('bleed')} /></Spread>,
+}),
 ```
 
 - **Where it is drawn:** the component runs in its own sandboxed frame, as in the panel, placed over what it was opened from: the element, or for a document editor the marked node that was clicked (the calendar's column of days). The frame has that rectangle's printed size in CSS pixels, so the template's CSS in millimetres and points applies as on the page, and ImageFlow scales it with the page. It follows the page as it scrolls, zooms, resizes and re-renders, and as the format or layout changes the rectangle. Nothing in it is remounted by saving, by the book redrawing or by moving the canvas: a map keeps its camera, a field its focus. While the editor shows, the page hides that occurrence's own artwork, so nothing is drawn twice; the rest of the page stays visible around it, and shows through wherever the editor draws nothing. Artwork drawn over the rectangle by other nodes (a title over a map) is covered by the frame; draw it in the editor too if it matters for the composition, as the starter's map does with its title.
@@ -1428,7 +1428,7 @@ A template reports problems with its input, such as an assigned file it cannot p
 - `details` carries measured or related values (strings or numbers). `suggestion` is advice for a person or agent; ImageFlow never applies it.
 - A finding is reported once per spread render, however many identical nodes carry it. Findings render from the same input every time, so editor, check and export report the same ones.
 
-A plain `data-issue="…"` attribute still works. It reports a `template-issue` warning on the containing box or element. An `issue()` value that fails validation is reported as `template-issue-invalid`.
+Report findings only with `issue()`. A `data-issue="…"` attribute written by hand is not a finding (it was one in the betas, removed before 1.0.0): the Book check reports it as a `template-issue-invalid` warning on the containing box or element, with the attribute's text and the advice to use `issue()`. An `issue()` value that fails validation is reported as `template-issue-invalid` too.
 
 ## Geometry helpers
 
@@ -1595,7 +1595,7 @@ The text flow measures with the same hyphenation as the printed page, because it
 
 ### Fonts and output
 
-- Fonts are declared with `@font-face` in template CSS, from files in `template/fonts/`. Static files only; system fonts are not allowed. Export fails if the PDF contains Type 3 fonts or fonts not shipped with the template. These are platform rules, independent of the format. Omit `output.fonts`: the old `{ allowType3: false, allowSystemFonts: false }` field is deprecated, accepted only for compatibility, and does not change validation. Values of `true` remain invalid.
+- Fonts are declared with `@font-face` in template CSS, from files in `template/fonts/`. Static files only; system fonts are not allowed. Export fails if the PDF contains Type 3 fonts or fonts not shipped with the template. These are platform rules, independent of the format: a print format has no font setting. The `output.fonts` field of the betas, which could only repeat these rules, was removed before 1.0.0, and a format that still declares it fails to load with an error that says to remove it.
 - Effects that create transparency (opacity, `rgba()` fills, shadows, blend modes, filters, gradients, rounded clipping) are allowed; whether they pass depends on the format's transparency policy, checked at export.
 - Text below the format's minimum size and text outside the safe area are reported in edit mode.
 - **Characters and strokes.** The Book check reports text whose characters the bundled font has no glyphs for (`font-coverage`, with the characters), since they would print in a system font, and stroked text (`text-stroked`: an SVG `stroke` on text or `-webkit-text-stroke`), since Chromium prints stroked glyphs as a Type 3 font. Both cover text inside SVG too, such as the labels of a vector map. Draw a halo as filled copies of the text shifted around it instead of a stroke.
@@ -1616,7 +1616,7 @@ When the template is loaded:
 When a spread renders:
 
 - Every declared box rendered once; no undeclared box or element ids.
-- Assigned files of file parameters exist, are readable, and have an accepted extension; template findings from `issue()` or `data-issue`.
+- Assigned files of file parameters exist, are readable, and have an accepted extension; template findings from `issue()`.
 - Valid anchor declarations; each `ctx.book.anchor(id)` lookup finds exactly one anchor (otherwise a warning).
 - No rendered content extends beyond the spread's bleed (Markdown overflow is handled by the flow and reported as unplaced text).
 
@@ -1702,6 +1702,16 @@ Identifiers start with a letter or digit, then contain letters, digits, undersco
 `project.json` has `schemaVersion` (the book format: 1, or 2 for a book with page states, which ImageFlow writes only when a book has them; see [ADR 0009](https://github.com/wirhabenzeit/imageflow/blob/main/docs/decisions/0009-page-templates.md)), `title`, `template: { id, version }`, document `params`, `texts` (ID → relative path), and ordered `spreads`. Each spread has `id`, `definition` (its current layout), and one `params`, `boxes` and `elements` state shared by all its layouts; see [Switching layouts](#switching-layouts). The example above shows one spread, not a complete project. Photo metadata is keyed by stable photo ID in `photos.json`; dimensions are derived from image files. Crop centers are normalized 0–1; zoom is 1–20. Constraints are checked on rendering; invalid saved values remain stored and render using defaults. Sources remain in the project even when no box uses them.
 
 New projects copy the starter template. Updating the app does not replace existing project templates. Every supported contract-1 runtime provides the baseline above. Extensions after the first public release will use `requires`; keep the app and authoring declarations aligned. Renaming an ID or moving a parameter between scopes requires an explicit project-data migration; there is no automatic migration framework. Photobook starter 0.9.0 replaced the document `paper` and `accent` parameters with `theme`, moved `textSize` from the story and text layouts to the document, replaced the grids' `gutter` with the document `spacing`, removed the calendar layout (the Wall calendar starter has its own) and anchors stories as `section` under `chapter` openers; books made from earlier versions keep their own template and are not migrated.
+
+Three deprecated features of the betas were removed before 1.0.0, without a compatibility path. A template that still uses one of the first two fails to load, with an error that names the replacement; the third is reported by the Book check:
+
+| Removed | Use instead |
+| --- | --- |
+| `span: 'left'`, `span: 'right'` on a layout (a single end page drawn in spread coordinates) | A page layout: `page({ … })` from the `spreads` builder, or `span: 'page'`, with `sides: ['left']` or `['right']` to keep it to one side, rendering `<Page>` in page-local coordinates (`ctx.geometry.page(area)`, `design(canvas).page(…)`). See [Page layouts](#page-layouts). |
+| `output.fonts` in a print format or cover format | Nothing: remove the field. Print always rejects Type 3 fonts and fonts outside the template bundle. |
+| A `data-issue="…"` attribute written by hand | `issue({ code, message, … })`, spread onto the node ([Template findings](#template-findings)). The hand-written attribute is reported as `template-issue-invalid` and no longer as the template's own finding. |
+
+A book whose template copy used `span: 'left'` or `'right'` keeps its saved content: an end page stays one unit under the same layout ID, so only the template has to change.
 
 Before 1.0.0 these names of the template API changed, without aliases. A template written for a beta has to be changed by hand; the built-in templates were (Photobook starter 0.14.0, Wall calendar 1.3.0, Typography 0.2.0), and the starter's `CHANGELOG.md` says where.
 

@@ -1,4 +1,4 @@
-import { box, defineTemplate, FormattedText, geometry, issue, mm, p, plainText, printFormat, pt, Spread } from 'imageflow';
+import { box, defineTemplate, FormattedText, geometry, issue, mm, p, Page, plainText, printFormat, pt, Spread } from 'imageflow';
 import type { BookSpread, ImageFlowNode, LayoutPickerProps, Photo, PhotoBoxState, PhotoRender, Rect, RenderContext, ResolvedFormat } from 'imageflow';
 import './styles.css';
 import { MapEditor, mapEditorParameters, mapOrigin, mapParameters, MapView } from './map';
@@ -59,6 +59,19 @@ function Paper({ context, bled = {}, children }: {
     {document.showPageNumbers && page.left && !bled.left && <span className="folio left-folio">{page.left}</span>}
     {document.showPageNumbers && page.right && !bled.right && <span className="folio right-folio">{page.right}</span>}
   </Spread>;
+}
+
+/** Paper and folio of a single page at a book end, drawn in the page's own coordinates. */
+function PagePaper({ context, bled = false, children }: {
+  context: Pick<Context, 'document' | 'pageNumbers' | 'side' | 'geometry'>; bled?: boolean; children?: ImageFlowNode;
+}) {
+  const { document, pageNumbers: page } = context;
+  const number = page.left ?? page.right;
+  return <Page className={bookClass(document)} style={{ '--text-size': document.textSize + 'pt' }}>
+    <div className="paper" style={context.geometry.css(context.geometry.page('bleed'))} />
+    {children}
+    {document.showPageNumbers && number && !bled && <span className={'folio ' + (context.side === 'left' ? 'left-folio' : 'right-folio')}>{number}</span>}
+  </Page>;
 }
 
 function Caption({ context, box, rect, className = 'caption' }: {
@@ -199,12 +212,11 @@ const boxPages: Record<string, Record<string, 'left' | 'right' | 'both'>> = {
   grid9: Object.fromEntries(gridSizes['3x3'].ids.map((id) => [id, 'right'])),
   feature3: { second: 'right', third: 'right' },
   feature5: { second: 'right', third: 'right', fourth: 'right', fifth: 'right' },
-  cover: { hero: 'right' },
 };
 function pagesOf(spread: BookSpread, box: string): number[] {
   const { left, right, number } = spread.pageNumbers;
   if (number !== undefined) return [number];
-  const side = boxPages[spread.layout]?.[box] ?? 'left';
+  const side = boxPages[spread.layout ?? '']?.[box] ?? 'left';
   const pages = side === 'both' ? [left, right] : side === 'right' ? [right ?? left] : [left ?? right];
   return pages.filter((at): at is number => at !== undefined);
 }
@@ -233,10 +245,12 @@ const maxDetailLines = 3;
 // Generous average width of an 8 pt sans character, in millimetres, so the estimate errs towards an extra line.
 const detailCharWidth = 1.7;
 
+// The columns of one Picture list unit, measured from the trim edge of its first page: the spread's two pages, or
+// the closing page alone. Worked out without naming a page, since a page layout cannot read the facing page's geometry.
 function pictureColumns(layout: string, at: ReturnType<Context['geometry']['design']>): Rect[] {
-  const sides = layout === 'pictures' ? (['left', 'right'] as const) : (['left'] as const);
-  return sides.flatMap((side) => {
-    const area = at[side](margin, 58, page - 2 * margin, layout === 'pictures' ? 202 : 172);
+  const pages = layout === 'pictures' ? [0, 1] : [0];
+  return pages.flatMap((index) => {
+    const area = { x: at.width(index * page + margin), y: at.height(58), width: at.width(page - 2 * margin), height: at.height(layout === 'pictures' ? 202 : 172) };
     const width = (area.width - pictureColumnGap) / 2;
     return [{ ...area, width }, { ...area, x: area.x + width + pictureColumnGap, width }];
   });
@@ -265,7 +279,8 @@ function picturePage(ctx: PictureContext) {
   const pictures = pictureList(ctx.book.spreads);
   // The spread being drawn counts with the layout drawn, so a layout preview shows what the spread would hold.
   const lists = ctx.book.spreads
-    .map(({ id, layout }) => ({ id, layout: id === ctx.spread ? ctx.layout : layout }))
+    // A sheet shown as two pages has no layout of its own, and holds no picture list in this book.
+    .map(({ id, layout }) => ({ id, layout: (id === ctx.spread ? ctx.layout : layout) ?? '' }))
     .filter(({ layout }) => pictureLayouts.includes(layout));
   const own: PictureEntry[] = [];
   let next = 0;
@@ -372,53 +387,53 @@ export default defineTemplate({
     feature: { label: 'Feature and details', picker: { label: 'Photos', component: variantPicker('photos', 'Number of photos', { 3: '3 photos', 5: '5 photos' }) } },
   },
   // `spread` types each layout's context from its own declarations and the document parameters above.
-  spreads: ({ spread }) => ({
-    // Book ends: a first right page and a last left page.
-    title: spread({
-      label: 'Title page', span: 'right',
+  spreads: ({ spread, page: pageLayout }) => ({
+    // Book ends: page layouts for a first right page and a last left page.
+    title: pageLayout({
+      label: 'Title page', sides: ['right'],
       parameters: { heading, subtitle: p.string({ label: 'Subtitle', default: 'A book made in ImageFlow' }) },
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
-        return <Paper context={ctx}>
-          <div className="compass" style={ctx.geometry.css(at.right(margin, 60, 14, 14))}>{compass}</div>
-          <ctx.Text presentation="inline" parameter="heading" as="h1" rect={at.right(margin, 120, page - 2 * margin, 110)} />
-          <div className="rule" style={ctx.geometry.css(at.right(margin, 232, 24, .6))} />
-          <ctx.Text presentation="inline" parameter="subtitle" className="subtitle" rect={at.right(margin, 240, page - 2 * margin, 20)} />
-        </Paper>;
+        return <PagePaper context={ctx}>
+          <div className="compass" style={ctx.geometry.css(at.page(margin, 60, 14, 14))}>{compass}</div>
+          <ctx.Text presentation="inline" parameter="heading" as="h1" rect={at.page(margin, 120, page - 2 * margin, 110)} />
+          <div className="rule" style={ctx.geometry.css(at.page(margin, 232, 24, .6))} />
+          <ctx.Text presentation="inline" parameter="subtitle" className="subtitle" rect={at.page(margin, 240, page - 2 * margin, 20)} />
+        </PagePaper>;
       },
     }),
-    cover: spread({
-      label: 'Title photo', span: 'right',
+    cover: pageLayout({
+      label: 'Title photo', sides: ['right'],
       parameters: { heading, subtitle: p.string({ label: 'Subtitle', default: 'A book made in ImageFlow' }) },
       boxes: { hero: box.photo('Title photo') },
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
-        const right = ctx.geometry.page('right', 'bleed');
-        return <Paper context={ctx} bled={{ right: true }}>
+        const right = ctx.geometry.page('bleed');
+        return <PagePaper context={ctx} bled>
           <ctx.PhotoBox id="hero" rect={right} />
           <Shade context={ctx} rect={{ ...right, y: right.y + right.height * .45, height: right.height * .55 }} />
           {/* The title stands on the subtitle, however many lines it takes. */}
-          <div className="cover-title" style={ctx.geometry.css(at.right(margin, 110, page - 2 * margin, 156))}>
+          <div className="cover-title" style={ctx.geometry.css(at.page(margin, 110, page - 2 * margin, 156))}>
             <ctx.Text presentation="inline" parameter="heading" as="h1" className="on-photo" />
             <ctx.Text presentation="inline" parameter="subtitle" className="subtitle on-photo" />
           </div>
-        </Paper>;
+        </PagePaper>;
       },
     }),
-    closing: spread({
-      label: 'Closing page', span: 'left',
+    closing: pageLayout({
+      label: 'Closing page', sides: ['left'],
       // Not `heading`: an ID means the same thing in every layout, and a closing line is not a spread heading.
       parameters: { closingLine: p.string({ label: 'Closing line', default: 'Until next time' }) },
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
-        return <Paper context={ctx}>
-          <ctx.Text presentation="inline" parameter="closingLine" as="h2" className="closing" rect={at.left(margin, 120, page - 2 * margin, 60)} />
-          <div className="compass small" style={ctx.geometry.css(at.left(page / 2 - 5, 200, 10, 10))}>{compass}</div>
-        </Paper>;
+        return <PagePaper context={ctx}>
+          <ctx.Text presentation="inline" parameter="closingLine" as="h2" className="closing" rect={at.page(margin, 120, page - 2 * margin, 60)} />
+          <div className="compass small" style={ctx.geometry.css(at.page(page / 2 - 5, 200, 10, 10))}>{compass}</div>
+        </PagePaper>;
       },
     }),
-    credits: spread({
-      label: 'Picture list', span: 'left',
+    credits: pageLayout({
+      label: 'Picture list', sides: ['left'],
       parameters: {
         listHeading: p.string({ label: 'Heading', default: 'Pictures' }),
         colophon: p.string({ label: 'Colophon', default: 'Made with ImageFlow.', multiline: true, maxLength: 300,
@@ -426,13 +441,13 @@ export default defineTemplate({
       },
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
-        return <Paper context={ctx}>
+        return <PagePaper context={ctx}>
           {/* No heading over an empty list when earlier Picture list spreads already hold every photo. */}
           {listsSomething(ctx) &&
-            <ctx.Text presentation="inline" parameter="listHeading" as="h3" rect={at.left(margin, 36, page - 2 * margin, 14)} />}
+            <ctx.Text presentation="inline" parameter="listHeading" as="h3" rect={at.page(margin, 36, page - 2 * margin, 14)} />}
           <PictureList context={ctx} columns={pictureColumns('credits', at)} />
-          <ctx.Text presentation="inline" parameter="colophon" className="colophon" rect={at.left(margin, 244, page - 2 * margin, 22)} />
-        </Paper>;
+          <ctx.Text presentation="inline" parameter="colophon" className="colophon" rect={at.page(margin, 244, page - 2 * margin, 22)} />
+        </PagePaper>;
       },
     }),
 

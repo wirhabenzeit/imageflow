@@ -8,8 +8,8 @@ type Book = { spreads: TemplateInfo['spreads']; format: Pick<PrintFormat, 'struc
 
 // Why a new spread of this span cannot go at `position` (0 = before the first), or undefined when it can. Where the
 // format requires a single opening and closing page, nothing goes before the opening page or after the closing page,
-// an opening page only goes first and a closing page only last; a book still missing one may get it. Other formats
-// take any fitting span anywhere (layoutChoices and spanFits decide what fits).
+// and a page layout only goes first or last, on a side it allows; a book still missing an end page may get it. Other
+// formats take any fitting span anywhere (layoutChoices and spanFits decide what fits).
 export function insertionProblem(spreads: SpreadState[], position: number, span: Span, template: Book, sides?: readonly ('left' | 'right')[]) {
   if (!hasSingleEnds(template.format)) return undefined;
   const spanOf = (spread: SpreadState | undefined, side: 'left' | 'right') => {
@@ -23,8 +23,6 @@ export function insertionProblem(spreads: SpreadState[], position: number, span:
     if (spreads.length && position === spreads.length && last !== 'left' && (!sides || sides.includes('left'))) return undefined;
     return 'A page layout can only open or close this book on a side it allows.';
   }
-  if (span === 'right') return position === 0 && first !== 'right' ? undefined : 'A single right page can only open the book, before its first spread.';
-  if (span === 'left') return position === spreads.length && last !== 'left' ? undefined : 'A single left page can only close the book, after its last spread.';
   if (position === 0) return 'The book must open on a single right page, so nothing can go before ' + (first === 'right' ? 'it.' : 'its first spread.');
   if (position === spreads.length && last === 'left') return 'The book must close on a single left page, so nothing can go after it.';
   return undefined;

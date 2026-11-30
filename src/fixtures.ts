@@ -258,9 +258,7 @@ export function planFixtures(template: TemplateInfo, request: FixtureRequest): F
   layouts = layouts.filter((layout) => !unfit.includes(layout));
   for (const layout of layouts) {
     for (const format of formats) {
-      if (!fixtureFits(template, layout, format)) skipped.push({ layout, format, reason: 'The layout does not fit this format: ' +
-        (template.spreads[layout].span === 'left' || template.spreads[layout].span === 'right'
-          ? 'the format has no single end pages.' : 'it is for facing pages, and the format has none.') });
+      if (!fixtureFits(template, layout, format)) skipped.push({ layout, format, reason: 'The layout does not fit this format: it is for facing pages, and the format has none.' });
     }
   }
   const cases = request.cases ? [...new Set(request.cases)] : [...fixtureCases];

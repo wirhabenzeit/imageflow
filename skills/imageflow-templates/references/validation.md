@@ -12,7 +12,7 @@ When the template is loaded:
 When a spread renders:
 
 - Every declared box rendered once; no undeclared box or element ids.
-- Assigned files of file parameters exist, are readable, and have an accepted extension; template findings from `issue()` or `data-issue`.
+- Assigned files of file parameters exist, are readable, and have an accepted extension; template findings from `issue()`.
 - Valid anchor declarations; each `ctx.book.anchor(id)` lookup finds exactly one anchor (otherwise a warning).
 - No rendered content extends beyond the spread's bleed (Markdown overflow is handled by the flow and reported as unplaced text).
 

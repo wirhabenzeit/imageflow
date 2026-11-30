@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -68,4 +68,19 @@ test('the notices are grouped by licence and sorted, with the libvips paragraph 
     from = at;
   }
   assert.ok(!text.includes('\r'));
+});
+
+test('the Photobook starter holds a licence file for every package inside its published bundles', async () => {
+  const { prebundled, starterLicences } = await generator();
+  const folder = join('sample', 'starter', 'template', 'vendor', 'LICENSES');
+  const manifest = JSON.parse(await readFile(join('sample', 'starter', 'template', 'vendor', 'manifest.json'), 'utf8'));
+  const expected: Record<string, string> = starterLicences(JSON.parse(await readFile(join('scripts', 'notices', 'starter-vendor.json'), 'utf8')));
+  const inside = [...new Set(Object.values(prebundled as Record<string, { packages: string[] }>).flatMap(({ packages }) => packages))];
+  assert.deepEqual(Object.keys(expected).sort(), inside.map((name) => name.replace(/\//g, '__') + '.txt').sort());
+  // A dependency rebuild writes only the bundled packages' own files; the others come from --starter-licences.
+  for (const [file, text] of Object.entries(expected)) {
+    assert.equal(await readFile(join(folder, file), 'utf8').catch(() => ''), text, file + ': run node scripts/generate-notices.mjs --starter-licences');
+  }
+  const own = Object.values(manifest.licenses as Record<string, string>).map((file) => file.replace(/^LICENSES\//, ''));
+  assert.deepEqual((await readdir(folder)).filter((name) => !name.startsWith('.')).sort(), [...own, ...Object.keys(expected)].sort(), 'no licence file of a package the starter no longer ships');
 });

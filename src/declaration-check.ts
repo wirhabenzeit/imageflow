@@ -12,13 +12,20 @@ export type DeclarationWarning = {
   message: string; path: string; details: Record<string, string>; suggestion: string;
 };
 
+const record = (value: unknown): Record<string, unknown> => plain(value) ? value : {};
+// Every print format and cover format a declaration holds, with its path.
+function declaredFormats(template: Record<string, unknown>): [string, unknown][] {
+  return [['format', template.format],
+    ...Object.entries(record(template.formats)).map(([id, format]): [string, unknown] => ['formats.' + id, format]),
+    ...Object.entries(record(template.coverFormats)).map(([id, format]): [string, unknown] => ['coverFormats.' + id, format])];
+}
+
 // Print output fields renamed before 1.0.0. A template that still uses an old name must not load: the schema would
 // ignore `minimumTextSize` and `maximumFileSize` as unknown properties, and the book would lose a check or a limit
 // without anyone noticing.
 const renamedOutput = { minimumTextSize: 'minTextSize', maximumFileSize: 'maxFileSize' };
 const renamedResolution = { minimum: 'min', maximum: 'max' };
 export function renamedFields(declared: unknown): { path: string; message: string }[] {
-  const record = (value: unknown): Record<string, unknown> => plain(value) ? value : {};
   const template = record(declared);
   const found: { path: string; message: string }[] = [];
   const check = (value: unknown, path: string, renamed: Record<string, string>) => {
@@ -26,10 +33,7 @@ export function renamedFields(declared: unknown): { path: string; message: strin
       if (Object.hasOwn(record(value), old)) found.push({ path: path + '.' + old, message: old + ' was renamed ' + name + '. Use ' + path + '.' + name + '.' });
     }
   };
-  const formats: [string, unknown][] = [['format', template.format],
-    ...Object.entries(record(template.formats)).map(([id, format]): [string, unknown] => ['formats.' + id, format]),
-    ...Object.entries(record(template.coverFormats)).map(([id, format]): [string, unknown] => ['coverFormats.' + id, format])];
-  for (const [path, format] of formats) {
+  for (const [path, format] of declaredFormats(template)) {
     const output = record(format).output;
     check(output, path + '.output', renamedOutput);
     check(record(output).resolution, path + '.output.resolution', renamedResolution);
@@ -37,14 +41,39 @@ export function renamedFields(declared: unknown): { path: string; message: strin
   return found;
 }
 
-// What a declaration that does not load reports: the renamed fields, the schema's errors and the unknown properties.
-// A renamed field is also an unknown property to the schema; it is reported once, as renamed.
-export function loadIssues(renamed: { path: string; message: string }[], schemaIssues: { path: string; message: string }[],
+// Declarations removed before 1.0.0, with what replaces them. A template that still uses one must not load: the
+// schema would ignore `output.fonts` as an unknown property, and reject a left or right span without naming page layouts.
+export function removedFeatures(declared: unknown): { path: string; message: string }[] {
+  const template = record(declared);
+  const found: { path: string; message: string }[] = [];
+  for (const [path, format] of declaredFormats(template)) {
+    if (Object.hasOwn(record(record(format).output), 'fonts')) {
+      found.push({ path: path + '.output.fonts', message: 'output.fonts was removed. Print always rejects Type 3 fonts and fonts outside the template bundle. Remove ' + path + '.output.fonts.' });
+    }
+  }
+  for (const [id, definition] of Object.entries(record(template.spreads))) {
+    const span = record(definition).span;
+    if (span !== 'left' && span !== 'right') continue;
+    found.push({ path: 'spreads.' + id + '.span', message: "span: '" + span + "' was removed. Declare the layout with page() and sides: ['" + span +
+      "'], and render <Page> in page-local coordinates." });
+  }
+  return found;
+}
+
+// What a declaration that does not load reports: the renamed fields and removed features, the schema's errors and
+// the unknown properties. A renamed or removed declaration is also unknown or invalid to the schema; it is reported
+// once, with its replacement.
+export function loadIssues(retired: { path: string; message: string }[], schemaIssues: { path: string; message: string }[],
   warnings: DeclarationWarning[]): { path: string; message: string }[] {
-  const named = new Set(renamed.map(({ path }) => path));
+  const named = new Set(retired.map(({ path }) => path));
+  // A strict object reports its unknown keys at its own path: left out when every key it names is a retired one.
+  const repeats = ({ path, message }: { path: string; message: string }) => {
+    const keys = /^Unrecognized keys?: /.test(message) ? [...message.matchAll(/"([^"]+)"/g)].map(([, key]) => key) : [];
+    return keys.length > 0 && keys.every((key) => named.has(path + '.' + key));
+  };
   return [
-    ...renamed,
-    ...schemaIssues,
+    ...retired,
+    ...schemaIssues.filter((issue) => !named.has(issue.path) && !repeats(issue)),
     ...warnings.filter(({ code, path }) => code === 'declaration-unknown-property' && !named.has(path))
       .map(({ path, message, suggestion }) => ({ path, message: message + ' ' + suggestion })),
   ].slice(0, 20);
@@ -167,7 +196,7 @@ export function declarationWarnings(declared: unknown, schema: Schema): Declarat
   return found.slice(0, 50);
 }
 
-// Page layouts fit both format kinds. Legacy left/right layouts require single ends, and spread layouts need facing pages.
+// Page layouts fit both format kinds; spread layouts need facing pages.
 function spanWarnings(declared: Record<string, unknown>, found: DeclarationWarning[]) {
   if (!plain(declared.spreads)) return;
   const formats = (plain(declared.formats) ? Object.values(declared.formats) : [declared.format]).filter(plain);
@@ -175,34 +204,27 @@ function spanWarnings(declared: Record<string, unknown>, found: DeclarationWarni
   const facing = formats.filter((format) => structure(format).facingPages !== false);
   // Single end pages belong to page delivery with ends: 'single-pages', as the schema requires.
   const ends = facing.filter((format) => structure(format).delivery === 'pages' && structure(format).ends === 'single-pages');
-  const spans = Object.entries(declared.spreads).filter(([, definition]) => plain(definition))
-    .map(([id, definition]) => [id, (definition as Record<string, unknown>).span ?? (facing.length || !formats.length ? 'spread' : 'page')] as const);
-  for (const [id, span] of spans) {
-    const fits = span === 'page' ? formats.length > 0 : span === 'left' || span === 'right' ? ends.length > 0 : facing.length > 0 || !formats.length;
-    if (fits) continue;
+  const layouts = Object.entries(declared.spreads).filter((entry): entry is [string, Record<string, unknown>] => plain(entry[1]))
+    .map(([id, definition]) => ({ id, span: definition.span ?? (facing.length || !formats.length ? 'spread' : 'page'), sides: definition.sides }));
+  for (const { id, span } of layouts) {
+    if (span === 'page' || facing.length > 0 || !formats.length) continue;
     found.push({
       code: 'declaration-span-unused', path: 'spreads.' + id + '.span',
-      message: 'spreads → ' + id + ': ' + (span === 'page'
-        ? "the layout is a single page (span: 'page'), but every format of the template has facing pages. No book can use it."
-        : span === 'left' || span === 'right'
-          ? 'the layout is a single ' + span + " end page, but no format of the template has ends: 'single-pages' with delivery: 'pages'. No book can use it."
-          : 'the layout is for facing pages (span: ' + JSON.stringify(span) + '), but no format of the template has facing pages. No book can use it.'),
+      message: 'spreads → ' + id + ': the layout is for facing pages (span: ' + JSON.stringify(span) + '), but no format of the template has facing pages. No book can use it.',
       details: { spread: id, span: String(span) },
-      suggestion: span === 'page' ? 'Add a format with facingPages: false, or give the layout a facing span.'
-        : span === 'left' || span === 'right' ? "Add a format with ends: 'single-pages', or make the layout a full spread."
-        : "Set span: 'page' on the layout, or add a format with facing pages.",
+      suggestion: "Set span: 'page' on the layout, or add a format with facing pages.",
     });
   }
   // A format with single ends requires a right page to open and a left page to close the book.
   if (ends.length) {
     for (const side of ['right', 'left'] as const) {
-      if (spans.some(([id, span]) => span === side || (span === 'page' && (!(declared.spreads as Record<string, { sides?: string[] }>)[id].sides || (declared.spreads as Record<string, { sides?: string[] }>)[id].sides!.includes(side))))) continue;
+      if (layouts.some(({ span, sides }) => span === 'page' && (!Array.isArray(sides) || sides.includes(side)))) continue;
       found.push({
         code: 'declaration-ends-missing', path: 'spreads',
         message: "spreads: a format has ends: 'single-pages', which requires every book to " + (side === 'right' ? 'open on a single right' : 'close on a single left') +
-          " page, but no layout has span: '" + side + "'. No such book can pass the Book check.",
-        details: { span: side },
-        suggestion: "Add a layout with span: '" + side + "', or use ends: 'inside-covers' for that format.",
+          ' page, but no page layout allows the ' + side + ' side. No such book can pass the Book check.',
+        details: { side },
+        suggestion: "Add a page layout (page(), or span: 'page') that allows the " + side + " side, or use ends: 'inside-covers' for that format.",
       });
     }
   }

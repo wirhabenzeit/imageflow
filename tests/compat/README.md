@@ -14,8 +14,9 @@ When the script writes them, the photos (copied from `sample/shared/photos/` by 
 are byte-identical to the samples', so git stores them only once. They were last written when the template API's names
 were fixed for 1.0.0 (`ctx.pageNumbers`, `pageCount`, `min`/`max` in the print output; see
 [compatibility](../../docs/template-api/compatibility.md#persistence-and-evolution)): a template with the old names no
-longer loads, on purpose, so the books of before could not stay. They hold Photobook starter 0.14.0, with its cover
-and page layouts, Wall calendar 1.3.0 and Typography 0.2.0.
+longer loads, on purpose, so the books of before could not stay; and written again when the deprecated template
+features were removed and the starter's `vendor/LICENSES/` was completed. They hold Photobook starter 0.14.1, with its
+cover and page layouts and the sample's recorded route, Wall calendar 1.3.0 and Typography 0.2.0.
 
 - `tests/compat-books.test.ts` (unit tests, every CI run): each book opens with the current schema, resolves every
   source, bundles its own template copy with the recorded hash, and is not changed by opening. A book with a newer
