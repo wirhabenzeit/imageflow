@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -93,6 +93,16 @@ try {
   await page.keyboard.press('Delete');
   await until(async () => await tabs.count() === 2);
   assert.deepEqual(await tabs.allTextContents(), ['Photos 2', 'Texts 1']);
+  await page.locator('.source-items-photo').waitFor();
+  // Rename… on a text of the strip edits the name in its tile, as in a row of the Assets window.
+  await page.getByRole('tab', { name: /^Texts/ }).click();
+  await page.locator('.source-text[data-id="text"]').click({ button: 'right' });
+  await page.getByRole('textbox', { name: 'New name for Story.md' }).waitFor();
+  await page.keyboard.type('Tale');
+  await page.keyboard.press('Enter');
+  await page.locator('.source-text[data-id="text"] .source-title', { hasText: 'Tale.md' }).waitFor();
+  assert.equal(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).texts.text, 'texts/Tale.md');
+  await page.getByRole('tab', { name: /^Photos/ }).click();
   await page.locator('.source-items-photo').waitFor();
   // The Assets window lists the files the book no longer uses, and moves them to the Trash when asked. The file removed
   // a moment ago is not among them: Undo needs it.

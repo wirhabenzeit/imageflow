@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { libraryUpdateLabel, useUpdateState } from './useUpdateState';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { bookName } from './book-name';
 import { libraryRows, libraryStateLabels } from './book-library';
@@ -19,6 +20,8 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month
  * the other rows usable (#305).
  */
 export function StartWindow({ api }: { api?: DesktopApi }) {
+  // Names the Update action by what it does now (libraryUpdateLabel).
+  const updateLabel = libraryUpdateLabel(useUpdateState(api));
   const [recents, setRecents] = useState<RecentDocument[]>([]);
   const [remote, setRemote] = useState<Remote>();
   const [books, setBooks] = useState<Record<string, LibraryBook | { error: string }>>({});
@@ -112,7 +115,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
     if (bookId && downloading(bookId)) return { items: [{ id: 'cancel', label: 'Cancel Download' }], run: () => cancelDownload(bookId) };
     if (row.kind === 'remote') {
       // A book a newer ImageFlow synced is not this version's to delete: only Update.
-      return { items: row.state === 'newer' ? [{ id: 'update', label: 'Update ImageFlow…' }]
+      return { items: row.state === 'newer' ? [{ id: 'update', label: updateLabel }]
         : [{ id: 'download', label: 'Download…' }, { type: 'separator' }, manage],
       run: (id) => void (id === 'download' ? download(row.bookId) : id === 'manage' ? api?.showSync() : library({ action: id as 'update', bookId: row.bookId })) };
     }
@@ -165,7 +168,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
           <button disabled={!!busy} title="Stop syncing this book on this Mac. It stays here." onClick={() => void library({ action: 'keep-here', id: book.id })}>Keep Here Only</button>
           <button disabled={!!busy} title="Sync this book again, as a new book." onClick={() => void library({ action: 'sync-again', id: book.id })}>Sync Again</button>
         </>}
-        {state === 'newer' && configured && book.bookId && <button disabled={!!busy} onClick={() => void library({ action: 'update', bookId: book.bookId! })}>Update…</button>}
+        {state === 'newer' && configured && book.bookId && <button disabled={!!busy} onClick={() => void library({ action: 'update', bookId: book.bookId! })}>{updateLabel}</button>}
         {removable && !progress && <button className="recent-remove" aria-label={'Remove ' + name + ' from Recents'} title="Remove from Recents" disabled={!!busy} onClick={() => void act('remove', book.id)}>×</button>}
       </div>
     </li>;
@@ -187,7 +190,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
         {configured && remote === undefined && <span className="library-note" role="status"> · Looking at sync…</span>}</h2>
       {rows.length ? <ul>{rows.map((row) => row.kind === 'local' ? localRow(row)
         : <RemoteRow key={row.bookId} row={row} book={books[row.bookId]} name={listing?.name} load={load} reload={reload} busy={!!busy} handlers={menuHandlers(row)}
-          progress={downloading(row.bookId)} cancel={() => cancelDownload(row.bookId)} download={() => void download(row.bookId)} update={() => void library({ action: 'update', bookId: row.bookId })} />)}</ul>
+          progress={downloading(row.bookId)} cancel={() => cancelDownload(row.bookId)} download={() => void download(row.bookId)} update={() => void library({ action: 'update', bookId: row.bookId })} updateLabel={updateLabel} />)}</ul>
         : <div className="recent-empty"><img src={bookIcon} alt="" /><h3>A place for your stories</h3></div>}
     </section>
     <div className="start-status" role={error ? 'alert' : 'status'}>{error || (busy ? 'Opening…' : '')}</div>
@@ -195,9 +198,9 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
 }
 
 /** A book only on the remote: its title and cover load as it comes into view. */
-function RemoteRow({ row, book, name, load, reload, busy, handlers, progress, cancel, download, update }: { row: Extract<LibraryRow, { kind: 'remote' }>; book?: LibraryBook | { error: string }; name?: string;
+function RemoteRow({ row, book, name, load, reload, busy, handlers, progress, cancel, download, update, updateLabel }: { row: Extract<LibraryRow, { kind: 'remote' }>; book?: LibraryBook | { error: string }; name?: string;
   load: (bookId: string) => void; reload: number; busy: boolean; handlers: Record<string, unknown>; progress?: BookDownload; cancel: () => void;
-  download: () => void; update: () => void }) {
+  download: () => void; update: () => void; updateLabel: string }) {
   const item = useRef<HTMLLIElement>(null);
   useEffect(() => {
     const node = item.current;
@@ -218,7 +221,7 @@ function RemoteRow({ row, book, name, load, reload, busy, handlers, progress, ca
       <span className="recent-description"><strong>{title}</strong><span>{line}</span></span>
     </button>
     <div className="recent-actions">
-      {progress ? <DownloadProgress download={progress} title={details?.title || 'this book'} cancel={cancel} /> : newer ? <button disabled={busy} onClick={update}>Update…</button> : <button disabled={busy || !details} onClick={download}>Download…</button>}
+      {progress ? <DownloadProgress download={progress} title={details?.title || 'this book'} cancel={cancel} /> : newer ? <button disabled={busy} onClick={update}>{updateLabel}</button> : <button disabled={busy || !details} onClick={download}>Download…</button>}
     </div>
   </li>;
 }

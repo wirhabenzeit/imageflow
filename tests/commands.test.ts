@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandRegistry, commandState, emptyMenuState } from '../src/commands';
+import { commandRegistry, commandState, emptyMenuState, photoGroupRadios, photoGroupRests } from '../src/commands';
 import type { BookMenuState } from '../src/desktop';
 
 const book: BookMenuState = { ...emptyMenuState, document: true, writable: true,
@@ -96,4 +96,24 @@ test('from a book’s other windows only the commands that make sense there are 
     assert.equal(commandState(id, { ...open, window: 'assets' }).enabled, true, id);
     assert.equal(commandState(id, { ...open, window: 'other' }).enabled, false, id);
   }
+});
+
+test('Group Photos checks exactly the items that say how the photos are grouped', () => {
+  const view = { sort: 'capture', group: 'none', gapMinutes: 120, showTime: false, showSource: true } as NonNullable<BookMenuState['photoView']>;
+  // Each radio group has exactly one item checked: one of its commands, or its hidden item when none applies.
+  const checked = (photoView: typeof view) => (Object.keys(photoGroupRadios) as (keyof typeof photoGroupRadios)[]).flatMap((rest) => {
+    const state = { ...book, photoView };
+    const items = [...photoGroupRadios[rest].filter((id) => commandState(id, state).checked), ...(photoGroupRests(rest, state) ? [rest] : [])];
+    assert.equal(items.length, 1, rest);
+    return items;
+  });
+  assert.deepEqual(checked(view), ['photos-group-none', 'photos-gap-rest']);
+  assert.deepEqual(checked({ ...view, group: 'day' }), ['photos-group-day', 'photos-gap-rest']);
+  assert.deepEqual(checked({ ...view, group: 'gap' }), ['photos-group-rest', 'photos-gap-120']);
+  // A custom gap is none of the presets.
+  assert.deepEqual(checked({ ...view, group: 'gap', gapMinutes: 45 }), ['photos-group-rest', 'photos-gap-rest']);
+});
+test('the canvas menu names importing a photo file apart from choosing one of the book’s photos', () => {
+  assert.equal(commandState('box-replace-photo', book).label, 'Choose Photo File…');
+  assert.equal(commandState('box-replace-text', book).label, 'Choose Markdown File…');
 });

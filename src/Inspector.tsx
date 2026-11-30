@@ -5,6 +5,7 @@ import { sourceFileName } from './source-locations';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Fields } from './Fields';
+import { resolveParams, sameValue } from './parameters';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
 import type { BookGeometry, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
@@ -313,12 +314,15 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       {/* The selection's own settings, the layout's variant first: a sibling of Layout, so collapsing the layout
           choice leaves them in reach. */}
       {template && definition && (familyPicker || settingsFields) && <PanelSection id="inspector.settings" title={cover ? 'Cover settings' : selectedPage ? 'Page settings' : 'Spread settings'}
-        summaryProps={Object.keys(definition.parameters).length === 0 ? undefined : { onKeyDown: (event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        summaryProps={settingIds.length === 0 ? undefined : { onKeyDown: (event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
           event.preventDefault(); event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
         } }, onContextMenu: async (event) => {
           event.preventDefault();
-          const result = await window.imageflow?.showContextMenu(['reset-defaults'], assetMenuState(false));
-          if (result?.command === 'reset-defaults') changeSpread((item) => { for (const id of Object.keys(definition.parameters)) delete item.params[id]; }, (cover ? 'Cover' : selectedPage ? 'Page' : 'Spread') + ' settings reset');
+          // Only the settings this section shows, and only while one of them differs from its default: what is edited on the page stays.
+          const defaults = resolveParams(definition.parameters, {});
+          const changed = settingIds.some((id) => Object.hasOwn(spread.params, id) && !sameValue(spread.params[id], defaults[id]));
+          const result = await window.imageflow?.showContextMenu([{ command: 'reset-defaults', enabled: changed }], assetMenuState(false));
+          if (result?.command === 'reset-defaults') changeSpread((item) => { for (const id of settingIds) delete item.params[id]; }, (cover ? 'Cover' : selectedPage ? 'Page' : 'Spread') + ' settings reset');
         } }}>
         {familyPicker}
         {settingsFields}

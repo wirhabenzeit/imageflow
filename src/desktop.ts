@@ -43,7 +43,7 @@ export const channels = {
   command: 'project:command', changed: 'project:changed',
   export: 'project:export', progress: 'project:progress', cancel: 'project:cancel',
   check: 'project:check', cancelCheck: 'project:cancel-check',
-  bookMenu: 'editor:book-menu',
+  bookMenu: 'editor:book-menu', assetsTextEditing: 'assets:text-editing',
   settings: 'app:settings', updateSettings: 'app:update-settings', settingsChanged: 'app:settings-changed',
   showSettings: 'app:show-settings', settingsPane: 'app:settings-pane', fitSettings: 'app:fit-settings',
   library: 'library:list', libraryChanged: 'library:changed', libraryImport: 'library:import', libraryRemove: 'library:remove',
@@ -398,6 +398,8 @@ export type DesktopApi = {
   syncCleanUp(): Promise<Result<{ bytes: number; objects: number } | { cancelled: true }>>;
   // The window's panel and canvas layout state, so the View menu can show it.
   setBookMenuState(state: BookMenuState): Promise<void>;
+  /** From the Assets window: whether a text field has the keyboard, so Undo and Redo are the field's own. */
+  setAssetsTextEditing(editing: boolean): Promise<void>;
   openProject(action: OpenAction): Promise<Result<ProjectSummary | null>>;
   saveProject(id: string, files: ProjectFiles, label?: string): Promise<Result<ProjectSummary>>;
   history(id: string, direction: 'undo' | 'redo'): Promise<Result<ProjectSummary>>;

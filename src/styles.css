@@ -1228,6 +1228,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 /* Markdown sources keep their editor in a separate native window. */
 .source-text { position: relative; }
 .source-text > .source-title { padding-right: 26px; }
+.source-title .asset-rename { width: 100%; }
 .studio .source-text > .markdown-edit { position: absolute; top: 3px; right: 3px; padding: 3px; min-height: 22px; display: grid; place-items: center; }
 .studio .new-markdown { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .asset-status > .markdown-edit { margin-right: 8px; vertical-align: middle; }

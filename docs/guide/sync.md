@@ -77,14 +77,14 @@ The Welcome window (**Window → Welcome to ImageFlow**) lists the books on this
 | On this Mac, not syncing | **Not syncing** | Open |
 | Only in your sync | Its cover, title and last change | Download… |
 | Deleted from sync on another Mac | **Removed from sync** | Keep Here Only, Sync Again |
-| Synced by a newer ImageFlow | **Needs an update** | Update… |
+| Synced by a newer ImageFlow | **Needs an update** | Update ImageFlow…, or Restart to Update |
 
 Right-click a book (or press Shift-F10) for its actions; **Manage Synced Books…** opens the Synced Books window, which lists the same books to turn them on and off. Right-click a book there for **Delete from Sync…** and the rest.
 
 - **Download…** asks where to save the book, with its title as the name, and opens it. It never replaces a book: if the name is taken there, choose another. A book Macs changed at once asks first which version to download. The book's row shows how much has arrived, with a button to cancel; a cancelled download leaves nothing on your Mac. The book arrives trusted; the first time its template loads maps or data, ImageFlow names the sites once.
 - **Stop Syncing on This Mac…** leaves the book and its copy in your sync as they are; your other Macs keep syncing it.
 - **Delete from Sync…** removes the book from your sync for every Mac, after asking. The copies on your Macs stay where they are, but only with what each Mac has: an original that no Mac downloaded (with **Keep originals** off, or still to download) is lost with the book, and a book that is on no Mac is gone for good. The question says how many originals of this Mac's copy are not on this Mac. Your other Macs show the book as **Removed from sync** and push nothing for it; there, **Keep Here Only** keeps it on that Mac without syncing, and **Sync Again** syncs it as a new book. A book synced by a newer ImageFlow can be deleted only from that version.
-- **Update…** (**Update ImageFlow…** in the book’s menu) checks for a newer ImageFlow in **Settings → General**, or restarts into one that is ready.
+- **Update ImageFlow…** checks for a newer ImageFlow in **Settings → General**. Once an update is downloaded the button reads **Restart to Update**, and restarts into it.
 
 A book that syncs on this Mac stays in the list, however many books you open; to take it off, stop syncing it first. To remove a book from your Mac, move it to the Trash in Finder.
 

@@ -9,7 +9,7 @@ import { updateBaseURL, releaseChannel } from '../src/update-feed';
 import { defaultSettings } from '../src/settings';
 import { MarkdownWindows } from './markdown-windows';
 import { PresentationWindows } from './presentation-windows';
-import { commandRegistry, commandState, emptyMenuState } from '../src/commands';
+import { commandRegistry, commandState, emptyMenuState, photoGroupRadios, photoGroupRests } from '../src/commands';
 import type { ContextMenuItem, ContextMenuResult } from '../src/desktop';
 import type { RegisteredCommand } from '../src/commands';
 import { lightroomUpdateLabel, propertyCommand } from '../src/photo-view';
@@ -128,7 +128,8 @@ const presentationWindows = new PresentationWindows({
   error: (document, error) => report(document.window, error),
 });
 let templatesWindow: BrowserWindow | null = null;
-const assetsWindows = new Map<DocumentSession, { window: BrowserWindow; accept: string[] }>();
+// `textEditing`: a text field of the window has the keyboard, as the book window reports in its menu state.
+const assetsWindows = new Map<DocumentSession, { window: BrowserWindow; accept: string[]; textEditing?: boolean }>();
 const markdownWindows = new MarkdownWindows({
   window: () => ({ webPreferences: windowOptions() }), secure: secureWindow, focus,
   focused: (document) => { lastDocument = document; updateMenus(); },
@@ -1854,7 +1855,10 @@ function installMenu() {
       { label: 'Photos', id: 'photos-view', submenu: [
         { label: 'Sort Photos By', submenu: [registered('photos-sort-capture', undefined, 'radio'), registered('photos-sort-name', undefined, 'radio'), registered('photos-sort-import', undefined, 'radio')] },
         { label: 'Group Photos', submenu: [registered('photos-group-none', undefined, 'radio'), registered('photos-group-day', undefined, 'radio'),
-          { label: 'By Time Gap', submenu: [registered('photos-gap-30', undefined, 'radio'), registered('photos-gap-120', undefined, 'radio'), registered('photos-gap-360', undefined, 'radio'), registered('photos-gap-custom')] }] },
+          // The hidden last item of each radio group holds the check while none of the others applies (photoGroupRadios).
+          { id: 'photos-group-rest', label: 'Time Gap', type: 'radio', visible: false },
+          { label: 'By Time Gap', submenu: [registered('photos-gap-30', undefined, 'radio'), registered('photos-gap-120', undefined, 'radio'), registered('photos-gap-360', undefined, 'radio'),
+            { id: 'photos-gap-rest', label: 'Other Gap', type: 'radio', visible: false }, registered('photos-gap-custom')] }] },
         { type: 'separator' }, registered('photos-show-time', undefined, 'checkbox'), registered('photos-show-source', undefined, 'checkbox'),
         // A submenu of marks for each provider that declares any (ADR 0014), shown by updateMenus() only while the book
         // has photos of it. Lightroom Classic's ends in a line to the plugin update while the one connected is too old.
@@ -1898,8 +1902,13 @@ function updateMenus() {
     // Electron selects a radio item when its setter is used, even when assigned false.
     if (next.checked !== undefined && (item.type !== 'radio' || next.checked)) item.checked = next.checked;
   }
+  // So a radio group none of whose items applies unchecks them: its hidden item takes the check.
+  for (const id of Object.keys(photoGroupRadios) as (keyof typeof photoGroupRadios)[]) {
+    const item = menu?.getMenuItemById(id);
+    if (item && photoGroupRests(id, state)) item.checked = true;
+  }
   const inAssets = !!document && owner === assetsWindows.get(document)?.window;
-  const native = (!inBook && !inAssets) || (inBook && state.textEditing);
+  const native = (!inBook && !inAssets) || (inBook && state.textEditing) || (inAssets && !!assetsWindows.get(document)?.textEditing);
   const stopTrusting = menu?.getMenuItemById('stop-trusting-book');
   // Only a trusted book has trust to withdraw. Both ask and report in the book window.
   if (document && !document.closing) readTrust(document);
@@ -3253,6 +3262,11 @@ void app.whenReady().then(async () => {
   });
   ipcMain.handle(channels.check, (event, id: string, request: AuthoringCheckRequest) => fromEditor(event, (document) => document.checkOpenBook(document.currentBook(id), request)));
   ipcMain.handle(channels.cancelCheck, (event) => { editorOwner(event)?.cancelCheck(); });
+  ipcMain.handle(channels.assetsTextEditing, (event, editing: unknown) => {
+    const document = assetsOwner(event);
+    const entry = document && assetsWindows.get(document);
+    if (entry && entry.textEditing !== (editing === true)) { entry.textEditing = editing === true; updateMenus(); }
+  });
   ipcMain.handle(channels.bookMenu, (event, state: BookMenuState) => {
     const document = editorOwner(event);
     if (!document || !state || typeof state.enabled !== 'object' || !state.enabled ||
