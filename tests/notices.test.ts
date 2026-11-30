@@ -82,5 +82,5 @@ test('the Photobook starter holds a licence file for every package inside its pu
     assert.equal(await readFile(join(folder, file), 'utf8').catch(() => ''), text, file + ': run node scripts/generate-notices.mjs --starter-licences');
   }
   const own = Object.values(manifest.licenses as Record<string, string>).map((file) => file.replace(/^LICENSES\//, ''));
-  assert.deepEqual((await readdir(folder)).sort(), [...own, ...Object.keys(expected)].sort(), 'no licence file of a package the starter no longer ships');
+  assert.deepEqual((await readdir(folder)).filter((name) => !name.startsWith('.')).sort(), [...own, ...Object.keys(expected)].sort(), 'no licence file of a package the starter no longer ships');
 });

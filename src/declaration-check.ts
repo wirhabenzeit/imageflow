@@ -66,9 +66,14 @@ export function removedFeatures(declared: unknown): { path: string; message: str
 export function loadIssues(retired: { path: string; message: string }[], schemaIssues: { path: string; message: string }[],
   warnings: DeclarationWarning[]): { path: string; message: string }[] {
   const named = new Set(retired.map(({ path }) => path));
+  // A strict object reports its unknown keys at its own path: left out when every key it names is a retired one.
+  const repeats = ({ path, message }: { path: string; message: string }) => {
+    const keys = /^Unrecognized keys?: /.test(message) ? [...message.matchAll(/"([^"]+)"/g)].map(([, key]) => key) : [];
+    return keys.length > 0 && keys.every((key) => named.has(path + '.' + key));
+  };
   return [
     ...retired,
-    ...schemaIssues.filter(({ path }) => !named.has(path)),
+    ...schemaIssues.filter((issue) => !named.has(issue.path) && !repeats(issue)),
     ...warnings.filter(({ code, path }) => code === 'declaration-unknown-property' && !named.has(path))
       .map(({ path, message, suggestion }) => ({ path, message: message + ' ' + suggestion })),
   ].slice(0, 20);

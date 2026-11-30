@@ -16,7 +16,7 @@
 //   c. files vendored in the repository that ship in the built-in templates: the Photobook starter's saved
 //      dependency bundle (vendor/) and the fonts of every starter.
 // A package without a licence field or without a licence text stops the build; see `overrides` below.
-import { mkdtemp, readFile, readdir, rm, stat, writeFile, cp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile, cp } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -225,7 +225,12 @@ export function starterLicences(saved) {
 }
 async function writeStarterLicences() {
   const files = starterLicences(JSON.parse(await read(join(data, 'starter-vendor.json'))));
-  for (const [file, text] of Object.entries(files)) await writeFile(join(starterTemplate, 'vendor', 'LICENSES', file), text);
+  const folder = join(starterTemplate, 'vendor', 'LICENSES');
+  await mkdir(folder, { recursive: true });
+  // A package that left the bundles leaves no licence file behind; the bundled packages' own files stay.
+  const own = Object.values(JSON.parse(await read(join(starterTemplate, 'vendor', 'manifest.json'))).licenses ?? {}).map((file) => basename(file));
+  for (const file of await readdir(folder)) if (file.endsWith('.txt') && !(file in files) && !own.includes(file)) await rm(join(folder, file));
+  for (const [file, text] of Object.entries(files)) await writeFile(join(folder, file), text);
   console.log('Wrote ' + Object.keys(files).length + ' licence files to ' + relative(root, join(starterTemplate, 'vendor', 'LICENSES')));
 }
 const fontFamilies = {

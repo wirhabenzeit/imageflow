@@ -107,6 +107,11 @@ test('declarations removed before 1.0.0 stop the load and name what replaces the
   const warnings = check(declared, templateSchema as unknown as Schema);
   assert.ok(warnings.some(({ code, path }) => code === 'declaration-unknown-property' && path === 'format.output.fonts'));
   assert.deepEqual(loadIssues(removed, schemaIssues, warnings), removed);
+  // A strict object names its unknown keys at its own path: dropped when all are retired, kept when another is not.
+  const cover = [{ path: 'coverFormats.a4.output.fonts', message: 'output.fonts was removed.' }];
+  assert.deepEqual(loadIssues(cover, [{ path: 'coverFormats.a4.output', message: 'Unrecognized key: "fonts"' }], []), cover);
+  const mixed = { path: 'coverFormats.a4.output', message: 'Unrecognized keys: "fonts", "colour"' };
+  assert.deepEqual(loadIssues(cover, [mixed], []), [...cover, mixed]);
   // Current declarations report nothing, whatever shape the rest has.
   assert.deepEqual(removedFeatures({ format, spreads: { main: { label: 'Main', span: 'page', sides: ['left'], render } } }), []);
   assert.deepEqual(removedFeatures({ format: null, spreads: 'none' }), []);
