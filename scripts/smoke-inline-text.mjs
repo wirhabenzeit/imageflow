@@ -75,6 +75,7 @@ try {
       window.__doneWatch = new MutationObserver(() => { if (document.querySelector('.inline-text-recovery')) window.__doneRecovery = true; });
       window.__doneWatch.observe(document.body, { childList: true, subtree: true });
     });
+    assert.match(await w.getByRole('button', { name: 'Done', exact: true }).getAttribute('title'), /^Done \((↩|⌘↩)\)$/, 'Done names itself and its key');
     await w.getByRole('button', { name: 'Done', exact: true }).click();
     await w.locator('.inline-text-editor').waitFor({ state: 'detached' });
     await w.locator(ready).waitFor();

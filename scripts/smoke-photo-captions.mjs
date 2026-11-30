@@ -68,6 +68,18 @@ try {
   await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
   await page.getByRole('button', { name: 'Edit Photo', exact: true }).click();
   const toolbar = page.locator('.crop-toolbar');
+  // The photo's bar is named after its box like the other bars, its buttons are one height, and Done shows its key.
+  assert.equal(await page.getByRole('toolbar', { name: 'Edit Photo', exact: true }).count(), 1);
+  assert.equal(await toolbar.getByRole('button', { name: 'Done', exact: true }).getAttribute('title'), 'Done (↩)');
+  const heights = await toolbar.locator('button').evaluateAll((nodes) => [...new Set(nodes.map((node) => node.getBoundingClientRect().height))]);
+  assert.equal(heights.length, 1, 'the toolbar’s buttons are one height: ' + heights.join(', '));
+  // Reset Crop is named and reported as elsewhere.
+  const status = () => page.locator('.status-bar .status').innerText();
+  await toolbar.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  await until(async () => (await status()).startsWith('Crop updated'), 'zooming updates the crop');
+  assert.match(await toolbar.getByRole('button', { name: 'Reset Crop', exact: true }).getAttribute('title'), /^Fit the photo to its frame/);
+  await toolbar.getByRole('button', { name: 'Reset Crop', exact: true }).click();
+  await until(async () => (await status()).startsWith('Crop reset'), 'Reset Crop says “Crop reset”');
   await toolbar.getByRole('button', { name: 'Caption…' }).click();
   await toolbar.getByRole('textbox', { name: 'Caption of shown' }).fill('At the pass');
   await page.locator('.spread-thumb[data-spread="one"]').click();

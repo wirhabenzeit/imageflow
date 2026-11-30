@@ -456,11 +456,12 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .crop-editor.settling .crop-window { pointer-events: none; }
 .crop-window img { position: absolute; max-width: none; user-select: none; }
 .crop-editor.settling .crop-window { outline-color: transparent; box-shadow: none; }
-.crop-toolbar { display: flex; align-items: center; gap: 6px; padding: 5px 7px;
+/* The bars shown while editing on the page (photo, text, element and Markdown box; see EditingBar.tsx) share one
+   surface. Their buttons keep the size of the app's push buttons, so neighbours in a bar are the same height. */
+.editing-bar { display: flex; align-items: center; gap: 6px; padding: 5px 7px;
   pointer-events: auto; border-radius: 9px; background: var(--control-surface); border: 1px solid var(--control-border); box-shadow: 0 8px 26px #0003;
   white-space: nowrap; font-size: 12px; }
-.studio .crop-toolbar button { min-height: 26px; padding: 2px 9px; font-size: 12px; }
-.studio .crop-toolbar button[aria-label^="Zoom"] { width: 26px; padding: 0; font-size: 15px; }
+.studio .crop-toolbar button[aria-label^="Zoom"] { width: 24px; padding: 0; }
 .crop-toolbar input[type="range"] { width: 110px; accent-color: var(--accent); }
 .crop-params { display: flex; align-items: center; gap: 10px; padding-left: 4px; border-left: 1px solid var(--control-border); }
 /* An inline element editor: its frame on the page at the element's printed size, scaled like the sheet, above the
@@ -486,8 +487,9 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .inline-text-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .inline-text-restore blockquote { margin: 0 0 10px; padding: 6px 8px; max-height: 96px; overflow: auto; white-space: pre-wrap;
   border-left: 2px solid var(--edge); color: var(--muted); font-size: 12px; }
-/* On the primary Done button: white on translucent white in either appearance, not the light control surface (F-059). */
-.inline-text-shortcut { margin-left: 4px; font: inherit; font-size: 11px; color: inherit; background: #ffffff2e; border-color: #ffffff66; }
+/* The key on the primary Done button: white on translucent white in either appearance, not the light control surface. */
+/* It is no taller than the button's own line, so Done is as high as its neighbours. */
+.bar-shortcut { margin-left: 4px; padding-block: 0; font: inherit; font-size: 11px; line-height: 14px; color: inherit; background: #ffffff2e; border-color: #ffffff66; }
 /* Formatting buttons for `markdown: 'inline'` text: each letter shows its own style. */
 .inline-text-format { display: flex; flex: none; gap: 2px; }
 .inline-text-format button { min-width: 26px; padding-inline: 6px; font-family: Georgia, serif; }
@@ -663,8 +665,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .studio :is(.ep-close, .ql-close) { width: 24px; height: 24px; min-height: 24px; border: 0; background: transparent; color: var(--muted); box-shadow: none; }
 .studio .ql-nav button { width: 26px; height: 26px; min-height: 26px; }
 .studio :is(.ep-close, .ql-close):hover:not(:disabled) { background: var(--subtle-hover); }
-.studio .crop-toolbar button { min-height: 26px; font-size: 11px; }
-.studio :is(.edit-popover, .crop-toolbar, .book-check-panel) { background: var(--popup-surface); border-color: var(--control-border); box-shadow: 0 8px 28px #00000020, 0 1px 3px var(--subtle-hover); }
+.studio :is(.edit-popover, .editing-bar, .book-check-panel) { background: var(--popup-surface); border-color: var(--control-border); box-shadow: 0 8px 28px #00000020, 0 1px 3px var(--subtle-hover); }
 .ep-head { margin-bottom: 9px; }
 .inspector details > summary { display: flex; align-items: baseline; gap: 7px; list-style: none; font-size: 12px; font-weight: 500; }
 .inspector details > summary::-webkit-details-marker { display: none; }
@@ -858,7 +859,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .edit-popover .box-content .box-photo { margin: 0; }
 /* Photo actions open above the toolbar, without changing its width. */
 .canvas-wrap { container-type: size; }
-.crop-toolbar { width: max-content; flex-wrap: wrap; justify-content: center; }
+.editing-bar { width: max-content; flex-wrap: wrap; justify-content: center; }
 .crop-actions { font-size: 12px; }
 .crop-more > summary { list-style: none; cursor: default; display: flex; align-items: center; justify-content: center; padding: 0 6px; min-width: 28px; min-height: 28px; border-radius: 4px; }
 .crop-more > summary::-webkit-details-marker { display: none; }

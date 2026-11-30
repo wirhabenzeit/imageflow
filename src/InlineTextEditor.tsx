@@ -4,6 +4,7 @@ import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { SourceUsage } from './editing';
+import { DoneButton } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } from './inline-caption';
 import type { CaptionPlace } from './inline-caption';
@@ -203,7 +204,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   // but it is this editor's save, not a change to warn about, so no recovery message shows meanwhile.
   const message = problem || (stale ? (opened.caption ? 'This caption' : 'This field') + ' changed while you were typing. Copy your text below, then choose Discard to continue.'
     : blocked && !finishing ? blocked + ' Your typing is kept. Wait, or copy it below and choose Discard to continue.' : '') || error;
-  const toolbar = host && createPortal(<div className="item-controls crop-toolbar inline-editor-bar inline-text-bar" ref={panel} role="toolbar"
+  const toolbar = host && createPortal(<div className="item-controls editing-bar inline-editor-bar" ref={panel} role="toolbar"
     aria-label={'Edit ' + opened.param.label} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
       event.stopPropagation();
@@ -236,9 +237,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
         <button type="button" onClick={() => dismissRestore(recovered)}>Dismiss</button>
       </div></div>}
     <button type="button" disabled={finishing} onClick={close}>Discard</button>
-    <button type="button" className="primary" aria-label="Done" title={'Save (' + saveKey + ')'}
-      disabled={finishing || flushing !== undefined} onClick={() => requestClose()}>
-      Done <kbd className="inline-text-shortcut">{saveKey}</kbd></button>
+    <DoneButton shortcut={saveKey} disabled={finishing || flushing !== undefined} done={() => requestClose()} />
   </div>, host);
   return <>
     <div ref={inlineBox} className={'inline-editor inline-text-editor' + (ready && !failed ? ' showing' : '')}

@@ -1,3 +1,4 @@
+import { DoneButton } from './EditingBar';
 import { Icon } from './Icon';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,12 +17,16 @@ import type { Dimensions, Placement, Turn } from './spread';
 // A box the template draws with a render callback (`custom`) is not covered by a plain copy of the photo: the book frame
 // draws the gesture's placement through the template (`preview`), and the frame here only takes the gestures, so the
 // template's mask or artwork follows the crop. The faded photo still shows around the frame.
-export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, custom = false, preview, children }: {
+export function CropEditor({ label, frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, custom = false, preview, children }: {
+  // The box's label, which names the toolbar as the other bars are named: "Edit Main photo".
+  label: string;
   frame: Rect; photo: Dimensions; src: string; placement?: Placement; toolbarHost?: HTMLElement | null;
   // Backspace or Delete: takes the photo out of its box (UI-020), as Remove photo does.
   remove?: () => void;
   inchesPerPixel?: number; resolution?: { minimum: number; target: number };
-  settling: boolean; save: (placement: Placement) => void; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
+  settling: boolean;
+  // `notice` replaces the status line's "Crop updated", for Reset Crop.
+  save: (placement: Placement, notice?: string) => void; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
   children?: ReactNode;
 }) {
   const aspect = frame.width / frame.height;
@@ -42,17 +47,17 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
   }, [savedKey]);
 
   // Saves the current placement now, or after a pause for gestures that arrive as many small events.
-  function commit() {
+  function commit(notice?: string) {
     clearTimeout(pending.current);
     pending.current = undefined;
     setActive(false);
     // The App compares with the project when the edit applies; an unchanged crop saves nothing.
-    save(latest.current);
+    save(latest.current, notice);
   }
   function commitSoon() {
     setActive(true);
     clearTimeout(pending.current);
-    pending.current = setTimeout(commit, 450);
+    pending.current = setTimeout(() => commit(), 450);
   }
   function finish() {
     if (pending.current) commit();
@@ -222,7 +227,7 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
       {!custom && <img src={src} alt="" draggable={false} style={{ left: left - frame.x, top: top - frame.y, ...image }} />}
     </div>
-    {!settling && toolbarHost && createPortal(<div ref={toolbar} className="item-controls crop-toolbar" role="toolbar" aria-label="Photo"
+    {!settling && toolbarHost && createPortal(<div ref={toolbar} className="item-controls editing-bar crop-toolbar" role="toolbar" aria-label={'Edit ' + label}
       onPointerDown={(event) => event.stopPropagation()}>
       <button type="button" aria-label="Zoom out" onClick={zoomButton(1 / 1.25)}><Icon name="minus" /></button>
       <input type="range" aria-label="Zoom" min={0} max={Math.log(maxZoom)} step={0.01} value={Math.log(placement.zoom)}
@@ -230,19 +235,19 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
           zoomAround(Math.exp(event.target.valueAsNumber) / latest.current.zoom);
           // Keys and drags on the slider save after a pause, so a run of steps is one Undo step.
           commitSoon();
-        }} onPointerUp={commit} />
+        }} onPointerUp={() => commit()} />
       <button type="button" aria-label="Zoom in" onClick={zoomButton(1.25)}><Icon name="plus" /></button>
       <span className="crop-zoom">{placement.zoom.toFixed(1)}×</span>
       {ppi !== undefined && <span className={'crop-ppi' + quality}
         title={resolution ? 'Print resolution · minimum ' + resolution.minimum + ' ppi, target ' + resolution.target + ' ppi' : 'Print resolution'}>
         {Math.round(ppi)} ppi</span>}
-      <button type="button" onClick={() => {
+      <button type="button" title="Fit the photo to its frame" onClick={() => {
         latest.current = normal(centered);
         setPlacement(latest.current);
-        commit();
-      }}>Fit</button>
+        commit('Crop reset');
+      }}>Reset Crop</button>
       {children}
-      <button type="button" className="primary" onClick={finish}>Done</button>
+      <DoneButton shortcut="↩" done={finish} />
     </div>, toolbarHost)}
   </div>;
 }

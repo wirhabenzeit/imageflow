@@ -222,6 +222,8 @@ try {
   const toolbar = page.locator('.edit-popover-compact');
   await toolbar.waitFor();
   assert.ok((await toolbar.boundingBox()).height < 90, 'Markdown toolbar stays one row');
+  const doneButton = toolbar.getByRole('button', { name: 'Done', exact: true });
+  assert.deepEqual(await doneButton.evaluate((node) => [node.type, node.classList.contains('primary'), node.title]), ['button', true, 'Done (↩)'], 'Done is the same primary button as in the other bars');
   await page.screenshot({ path: join(work, 'toolbar.png') });
   await toolbar.getByRole('radio', { name: '2 columns' }).click();
   await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('12.5');

@@ -243,7 +243,7 @@ export async function waitForPage(page, predicate, argument, { timeout = 30000 }
 export async function clickPage(page, x, y) {
   const other = await page.evaluate(([x, y]) => {
     const hit = document.elementFromPoint(x, y);
-    if (!hit?.closest('.canvas .stage') || hit.closest('.inline-editor, .inline-text-editor, .edit-popover, .crop-toolbar, .element-editor')) return false;
+    if (!hit?.closest('.canvas .stage') || hit.closest('.inline-editor, .inline-text-editor, .edit-popover, .editing-bar, .element-editor')) return false;
     const sheet = document.querySelector('.canvas .sheet-selection');
     const active = sheet?.dataset.layoutMode === 'spread' ? document.querySelector('.canvas .active-spread-page') : sheet;
     const selected = active?.getBoundingClientRect();

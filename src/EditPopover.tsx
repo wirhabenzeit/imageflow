@@ -1,4 +1,5 @@
 import { compactParameter } from './compact-controls';
+import { DoneButton } from './EditingBar';
 import { Icon } from './Icon';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -214,7 +215,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       {children}
       {compact ? <>{render(inline, true)}{overflow.length > 0 && <details className="compact-overflow"><summary title="More settings" aria-label="More settings">⚙</summary><div>{render(overflow)}</div></details>}</> : render(shown)}
     </fieldset>
-    {compact && <button className="ep-done" onClick={() => { commit(); close(); }}>Done</button>}
+    {compact && <DoneButton shortcut="↩" done={() => { commit(); close(); }} />}
     {actions && !blocked && <div className="ep-actions">{actions}</div>}
   </div>, host);
 }

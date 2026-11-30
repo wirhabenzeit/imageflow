@@ -26,7 +26,9 @@ export function useEditorFrame(frame: RefObject<HTMLIFrameElement | null>, handl
   textSize?(height: number): void;
   warning?(message: unknown): void;
   import?(data: Extract<FrameMessage, { type: 'editor-import' }>): void;
-}, flushError = 'The editor did not respond, so nothing was saved. Try Done again, or Cancel.',
+},
+// Shown when the frame does not answer a flush. Each host that flushes names its own way to try again or leave.
+flushError = 'The editor did not respond, so nothing was saved. Try again.',
 options: { initialHeight?: number; minimumHeight?: number; focusOnReady?: boolean } = {}) {
   const [height, setHeight] = useState(options.initialHeight ?? 240);
   const measured = useRef(false);

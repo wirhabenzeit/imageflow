@@ -10,6 +10,7 @@ import { scopeSpread } from './project';
 import type { SpreadState, Values } from './project';
 import { controlLayout } from './controls';
 import { CompactListsContext, ControlList, Field, ProjectFilesContext } from './Fields';
+import { DoneButton } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
@@ -131,7 +132,7 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
       if (failed || stale || blocked || rejected.current || !importFile || !accept.length) reply();
       else void importFile(accept, data.mode === 'copy' || data.mode === 'link' ? data.mode : undefined).then(reply, () => reply());
     },
-  }, 'The editor has not finished the current field. Click × again to close without the unfinished typing.');
+  }, 'The editor has not finished the current field. Click ' + (presentation === 'inline' ? 'Done' : '×') + ' again to close without the unfinished typing.');
 
   const latestClose = useRef(requestClose);
   latestClose.current = requestClose;
@@ -334,13 +335,13 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
         style={{ left: at.x, top: at.y, width: at.width, height: at.height }}>
         <span className="inline-editor-loading-label" role="status"><span className="status-spinner" aria-hidden="true" />Loading {subject}…</span>
       </div>, stage)}
-      {host && createPortal(<div ref={panel} className="item-controls crop-toolbar inline-editor-bar" role="toolbar" aria-label={title} {...contain}>
+      {host && createPortal(<div ref={panel} className="item-controls editing-bar inline-editor-bar" role="toolbar" aria-label={title} {...contain}>
         {problem && <p className={'inline-editor-status' + (error || stale || saveRejected ? ' error-text' : '')} role={error || stale || saveRejected ? 'alert' : 'status'}
           title={problem}>{problem}</p>}
         <strong className="inline-editor-title">{subject}</strong>
         {fields && <fieldset className="crop-params inline-editor-fields" disabled={disabled}>
           <CompactListsContext.Provider value={true}>{fields}</CompactListsContext.Provider></fieldset>}
-        <button type="button" className="primary" disabled={flushing !== undefined} onClick={() => requestClose()}>Done</button>
+        <DoneButton shortcut="⌘↩" disabled={flushing !== undefined} done={() => requestClose()} />
       </div>, host)}
     </>;
   }
