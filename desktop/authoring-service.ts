@@ -1080,7 +1080,8 @@ export function createAuthoringService(hooks: Hooks) {
     // What is left are the writes: apply_book_changes, import_sources and rename_source.
     if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.');
     const request = JSON.stringify({ name, ...args });
-    const receipt = session.receipts.get(args.idempotencyKey);
+    // A dry run saves nothing and has no receipt, so it consults neither this session's receipts nor the book history.
+    const receipt = args.dryRun ? undefined : session.receipts.get(args.idempotencyKey);
     if (receipt) {
       if (receipt.request !== request) throw new AuthoringError('IDEMPOTENCY_CONFLICT', 'This key was already used for a different request.');
       return { ...receipt.result, replayed: true };

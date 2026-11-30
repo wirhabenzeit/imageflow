@@ -174,6 +174,24 @@ test('rename_source renames a stored text, keeps its ID, records a checkpoint an
     (error: { code?: string }) => error.code === 'SOURCE_NOT_FOUND');
 });
 
+test('a dry run never consults the history: a key that was committed, in this session or an earlier one, plans again', async (t) => {
+  const { folder, cache } = await book(t);
+  const first = await open(t, folder, cache);
+  const request = { expectedRevision: await first.revision(), idempotencyKey: 'add-chapter', label: 'Add chapter', operations: [insertChapter] };
+  const saved = await first.call('apply_book_changes', request);
+  assert.equal(saved.committed, true);
+  const again = async (agent: typeof first) => {
+    const dry = await agent.call('apply_book_changes', { ...request, expectedRevision: await agent.revision(), dryRun: true });
+    assert.deepEqual([dry.committed, dry.dryRun, dry.replayed, dry.checkpointId], [false, true, undefined, undefined]);
+    assert.equal((dry.changes as string[]).length, 1);
+  };
+  await again(first);
+  first.session.close();
+  await again(await open(t, folder, cache));
+  assert.equal((await readSaveLedger(folder)).records.length, 1);
+  assert.equal((await spreads(folder)).filter(({ definition }) => definition === 'chapter').length, 1);
+});
+
 test('dry runs, no-op batches and failures before commit add no checkpoints', async (t) => {
   const { folder, cache } = await book(t);
   const agent = await open(t, folder, cache);
