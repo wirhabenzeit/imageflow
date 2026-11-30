@@ -39,7 +39,7 @@ await copySample(join(root, 'sample', 'starter'), book);
 const projectFile = join(book, 'project.json');
 const project = JSON.parse(await readFile(projectFile, 'utf8'));
 project.spreads.splice(1, 0, { id: 'route', definition: 'map', params: { mapTitle: 'Senja' }, boxes: {},
-  elements: { map: { params: { tracks: [{ id: 'senja', track: 'senja-road' }], style: 'liberty', longitude: 17.4, latitude: 69.3, zoom: 9 } } } });
+  elements: { map: { params: { tracks: [{ id: 'senja', track: 'kvaenan' }], style: 'liberty', longitude: 17.4, latitude: 69.3, zoom: 9 } } } });
 await writeFile(projectFile, JSON.stringify(project, null, 2) + '\n');
 const saved = async () => JSON.parse(await readFile(projectFile, 'utf8')).spreads.find(({ id }) => id === 'route').elements.map.params;
 
@@ -212,8 +212,8 @@ try {
   const added = (await saved()).tracks[1];
   assert.match(added.id, /^i[0-9a-f]{10}$/, 'a new item has a stable ID');
   // The new item opens to its fields: assign the sample GPX track and label it.
-  await list.getByRole('combobox', { name: 'GPX track' }).selectOption('senja-road');
-  await until((params) => params.tracks?.[1]?.track === 'senja-road', 'the item saves its track');
+  await list.getByRole('combobox', { name: 'GPX track' }).selectOption('kvaenan');
+  await until((params) => params.tracks?.[1]?.track === 'kvaenan', 'the item saves its track');
   const label = list.getByRole('textbox', { name: 'Label' });
   await label.fill('Day 2');
   await label.press('Enter');

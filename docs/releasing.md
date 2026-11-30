@@ -2,7 +2,7 @@
 
 The **Release** workflow builds Apple silicon downloads when a `v*.*.*` tag is pushed. It checks the tag against `package.json` and verifies that the tagged commit belongs to `origin/main`, then builds and tests the Developer ID signed app, notarizes and staples the app and DMG, then stages the ZIP and DMG in a draft with generated notes and automatically publishes beta and stable releases. Approving the protected **release** environment is the only release approval. The workflow explicitly starts **Pages** on `main` to refresh and verify the update feeds. Rehearsal and other experimental prerelease tags remain drafts. Ordinary PR checks stay separate.
 
-The seven release secrets in [Mac signing and notarization](signing.md) (six for signing and notarization, and the provisioning profile for iCloud) must be configured in the protected **release** environment first, with no repository-level copies. It accepts only `v*` tags, requires approval by `wirhabenzeit`, and disables administrator bypass. Before the first public release, make this repository public so release downloads and channel feeds are accessible without credentials.
+The seven release secrets in [Mac signing and notarization](signing.md) (six for signing and notarization, and the provisioning profile for iCloud) must be configured in the protected **release** environment first, with no repository-level copies. It accepts only `v*` tags, requires approval by `wirhabenzeit`, and disables administrator bypass. The repository is public, so release downloads and channel feeds are accessible without credentials; they would stop working for users if it were made private.
 
 ## Prepare and tag
 
@@ -19,6 +19,8 @@ The seven release secrets in [Mac signing and notarization](signing.md) (six for
    ```
 
    Commit `package.json`, `package-lock.json` and `sample/released-templates.json`, open a PR, and merge after checks pass. The release workflow stops before approval when a built-in template's hash is missing from that list. To withdraw trust from a released built-in, for example because a site it uses changed owner, remove its hash in a later release. **ImageFlow → About ImageFlow** shows this version; packaged checks verify it against the Mac bundle and running app.
+
+   The third-party notices need no step: every build regenerates `THIRD-PARTY-NOTICES.txt` from what it ships and stops when a shipped package has no licence text (`npm run generate:notices` writes it into an already staged app; after changing the Photobook starter's packages, run `node scripts/generate-notices.mjs --refresh-vendored`).
 
    The **Packaged app** workflow runs on every push to `main`. It builds the app and runs the packaged smoke tests the release repeats after signing, so a break shows up when it merges, not when you tag. Before tagging, check that the run for the commit you will tag is green.
 
@@ -57,6 +59,14 @@ The seven release secrets in [Mac signing and notarization](signing.md) (six for
 
 After approval and successful automated checks, the release is public under **GitHub → Releases**. Review the generated notes and download the DMG for an installation spot check. On an Apple silicon Mac that has not run ImageFlow before, open it, drag ImageFlow to Applications, eject the disk image, then launch the installed app. Check that Gatekeeper accepts it, **About ImageFlow** shows the expected version, and a new book made from a built-in template opens, accepts a few imported photos and exports a proof PDF.
 
+After a stable release, refresh the documentation's template screenshots. Nothing does it automatically: the release is published with the workflow's token, which starts no release-event workflow (see [Template screenshots](development/docs-site.md#template-screenshots)).
+
+```sh
+gh workflow run template-screenshots.yml --ref main
+```
+
+Review and merge the pull request it opens on `automation/template-screenshots`, if the images changed.
+
 No separate **Publish release** click is needed for beta or stable tags. Keep both assets attached under their original names. The built-in updater uses the public ZIP. Publishing a release does not add update support to builds that predate the updater.
 
 ## Test tags and retries
@@ -86,7 +96,7 @@ The app compares semantic versions before starting Electron's native updater. It
 
 Publishing, editing, unpublishing or deleting a release starts the **Pages** workflow on `main`; it doesn't deploy from the release's tag. (For `v1.0.0-beta.3`, deployments made in the tag context reported success but GitHub Pages kept serving the previous site, so the beta feed stayed empty until `main` deployed again.) Every deployment ends with a **verify** job that waits for the live stable and beta feeds to announce the versions just built, so a deployment that doesn't go live turns the run red. After publishing, check that this run succeeded.
 
-GitHub Pages is configured to use Actions, with its protected `github-pages` environment allowing `main` and `v*` tags. After this PR merges:
+GitHub Pages is configured to use Actions, with its protected `github-pages` environment allowing `main` and `v*` tags. To keep it working:
 
 1. Keep the default site URL above stable (feed requests refuse redirects, so adding a Pages custom domain would make every check fail until the app's feed URL changes) and retain the environment's `main` and `v*` policies (published-release events run in their tag context).
 2. Run **Actions → Pages** from `main`. Check that both URLs return JSON without credentials. Published beta assets must also be downloadable without credentials.

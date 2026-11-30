@@ -1,6 +1,6 @@
 # Spike: Markdown text flow across boxes
 
-Phase 2 experiment from `docs/validation-plan.md` (on the `docs/content-template-contract` branch). It tests whether one Markdown source can flow reliably through a chain of differently sized and styled boxes in Chrome, and whether the PDF keeps the preview's line breaks.
+Phase 2 experiment from [`docs/validation-plan.md`](../../docs/validation-plan.md). It tests whether one Markdown source can flow reliably through a chain of differently sized and styled boxes in Chrome, and whether the PDF keeps the preview's line breaks.
 
 Run on 2026-11-09 with Google Chrome 156 via Playwright, `mdast-util-from-markdown` 2.0.2, Source Serif 4 and Inter (static WOFF2).
 

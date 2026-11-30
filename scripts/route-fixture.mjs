@@ -31,6 +31,6 @@ export async function createRouteFixture(folder) {
   const manifest = join(folder, 'project.json');
   const project = JSON.parse(await readFile(manifest, 'utf8'));
   project.title = basename(folder, '.imageflow');
-  project.spreads.find(({ id }) => id === 'road').elements = { route: { params: { track: 'senja-road' } } };
+  project.spreads.find(({ id }) => id === 'road').elements = { route: { params: { track: 'kvaenan' } } };
   await writeFile(manifest, JSON.stringify(project, null, 2) + '\n');
 }
