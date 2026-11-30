@@ -49,7 +49,7 @@ export const mcpToolSchemas = {
       .describe('summary: book details and the spread count, without the spreads. spreads and cover: saved layout state; split sheets give restoreDefinition, not definition. sources: registry, usage and counts per kind. parameters: saved values and declarations. elements: bounds, typography and edit paths.'),
     offset: z.int().min(0).default(0).describe('Index of the first item to return, for paging.'),
     limit: z.int().min(1).max(100).optional().describe('Number of items to return, by default 30, or every named photo. Continue from nextOffset.'),
-    spread: z.string().min(1).max(256).optional().describe('Spread ID for element measurements or to filter spreads and parameters.'),
+    spread: z.string().min(1).max(256).optional().describe('Spread ID or its unique start (6+ characters), for element measurements or to filter spreads and parameters.'),
     cover: z.literal(true).optional().describe('Elements view only: measure the exterior cover.'),
     page: z.enum(['left', 'right']).optional().describe('Elements view only: facing page of a split sheet.'),
     box: z.string().min(1).max(256).optional().describe('Elements view only: measure just this box.'),
@@ -82,9 +82,9 @@ export const mcpToolSchemas = {
     include: z.array(z.enum(['units', 'flow', 'anchors', 'occurrences'])).max(4).optional()
       .describe('Render lists to return for the whole book, not just the addressed spreads; occurrences: every place of a finding.'),
     expectedRevision: revision.optional()
-      .describe('Required for drafts and page-number previews. Changed inputs return revision-conflict.'),
+      .describe('Required for drafts and page-number previews. A changed book fails with REVISION_CONFLICT; a draft without a page-number preview is planned at the current revision instead (revisionMoved).'),
     preview: makePreviewRequestSchema(spreadReference).optional()
-      .describe('Render artwork of a page, spread, cover, box, element or contact sheet.'),
+      .describe('Render artwork of a page, spread, cover, box, element, contact sheet or layout-family picker.'),
     inspect: makeInspectionSchema(spreadReference).optional()
       .describe('Measure boxes and elements of one cover or spread. Photo boxes include print: original pixels and effective ppi, measured or estimated.'),
     typescript: z.boolean().optional()
@@ -139,7 +139,7 @@ export const mcpToolSchemas = {
   }),
   // One object, not a union by kind: clients that show only top-level properties would show none (API-016).
   import_sources: z.strictObject({ ...importFields,
-    kind: z.enum(['photo', 'markdown', 'file']).describe('photo: .jpg, .jpeg, .png, .webp, .avif, .heic, .heif. markdown: .md texts. file: for file parameters, such as GPX tracks.'),
+    kind: z.enum(['photo', 'markdown', 'file']).describe('photo: .jpg, .jpeg, .png, .webp, .avif, and .heic, .heif where this Mac decodes them. markdown: .md texts. file: for file parameters, such as GPX tracks.'),
     accept: extensions.optional(),
   }).superRefine(({ kind, accept }, context) => {
     if (kind === 'file' && !accept) context.addIssue({ code: 'custom', path: ['accept'], message: 'Name the extensions the file parameter accepts.' });
@@ -168,7 +168,7 @@ export const mcpTools: { name: McpToolName; title: string; description: string; 
   { name: 'apply_book_changes', title: 'Apply changes', readOnly: false,
     description: 'Save commands atomically as one Undo step. See get_authoring_context with docs: ["project-commands"] for examples.' },
   { name: 'list_book_checkpoints', title: 'List book checkpoints', readOnly: true,
-    description: 'List saved project and photo manifests, newest first. Look up a lost reply by idempotencyKey after reopening.' },
+    description: 'List the book history, newest first: a checkpoint per committed save, with what it changed. Look up a lost reply by idempotencyKey after reopening.' },
   { name: 'rebuild_dependencies', title: 'Rebuild template dependencies', readOnly: false,
     description: 'Install the npm packages listed in template/package.json outside the book, in a cache ImageFlow manages, and bundle the ones the template imports into template/vendor/, which is all the book renders. Call it after changing template/package.json or adding a package import; never run npm install in template/. A long install answers state "installing": call again until it is "ready", then check_book.' },
   { name: 'list_templates', title: 'List library templates', readOnly: true,

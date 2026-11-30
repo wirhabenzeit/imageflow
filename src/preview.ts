@@ -11,7 +11,8 @@ const owner = identifier.refine((id) => id.length <= 256);
 const paddingMm = z.number().min(0).max(20).default(2).describe('Margin around the box or element, in millimetres.');
 // `spread` validates the spread target. Draft checks also accept `$alias` batch references, resolved before rendering.
 export const makePreviewRequestSchema = (spread: z.ZodType<string, string>) => {
-  const spreadId = spread.describe('Spread ID, or a $ref of a spread inserted by the draft.');
+  // An ID may be given by its start (spreadByPrefix); commands need the exact ID.
+  const spreadId = spread.describe('Spread ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.');
   return z.strictObject({
     target: z.union([
       z.strictObject({ spread: spreadId, side: z.enum(['left', 'right', 'page']).optional()
@@ -33,7 +34,7 @@ export const makePreviewRequestSchema = (spread: z.ZodType<string, string>) => {
       z.strictObject({ spreads: z.array(spreadId).min(1).max(12).describe('Up to 12 spreads, in order.'),
         columns: z.int().min(1).max(4).default(3).describe('Spreads per row.') })
         .describe('A labelled contact sheet of several spreads.'),
-    ]).describe('Spread, page, close-up or contact sheet.'),
+    ]).describe('Spread, page, cover, close-up, picker or contact sheet.'),
     bounds: z.enum(['trim', 'bleed']).default('trim').describe('Crop to the trimmed page, or include the bleed.'),
     maxEdge: z.int().min(1).max(maxPreviewEdge).default(1000).describe('Longest image edge in pixels. Contact sheets need at least 128.'),
     format: z.enum(['png', 'jpeg']).default('png').describe('Image encoding. JPEG is smaller for photo-heavy spreads.'),

@@ -1940,7 +1940,7 @@ async function installMcp(target: McpClientTarget) {
   }
   if (target === 'codex') {
     const codex = await findCodex();
-    if (!codex) throw new Error('Neither the ChatGPT desktop app nor the Codex CLI was found. Install one, or add the configuration under Other agents manually.');
+    if (!codex) throw new Error('Neither the ChatGPT desktop app nor the Codex CLI was found. Install one, or add the configuration under Claude Code and other agents manually.');
     await addToCodex(codex, launch);
     return 'Added ImageFlow to ChatGPT and Codex. Start a new task in ChatGPT or Codex to load its tools.';
   }

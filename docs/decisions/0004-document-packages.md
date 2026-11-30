@@ -30,7 +30,7 @@ The app registers `open-file` before readiness and queues cold-launch requests. 
 
 ## Agent routing
 
-Agent access is enabled app-wide. `list_projects` returns all open authorized books. Other requests select a live session handle explicitly; window focus never changes a request's destination. Each document has an independent queue and editor lease. Closing one expires its handle and cancels its requests without disconnecting other books or the transport. Merely reopening an already-open package preserves its handle.
+Agent access is enabled app-wide. `list_books` returns all open authorized books. Other requests select a live session handle explicitly; window focus never changes a request's destination. Each document has an independent queue and editor lease. Closing one expires its handle and cancels its requests without disconnecting other books or the transport. Merely reopening an already-open package preserves its handle.
 
 ## Next phase
 
