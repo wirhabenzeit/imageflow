@@ -25,7 +25,13 @@ export function FindableTextarea({ handle, value, onKeyDown, ...props }: Omit<Co
   // Bumped to focus the find field, and to scroll the current match into view, once the render shows them.
   const [summoned, setSummoned] = useState(0);
   const [revealed, setRevealed] = useState(0);
-  const { matches, capped } = useMemo(() => findMatches(value, query, { caseSensitive }), [value, query, caseSensitive]);
+  // A textarea counts a line break as one character, whatever the file has: its selection is in offsets of this text.
+  const text = useMemo(() => value.replace(/\r\n?/g, '\n'), [value]);
+  // With the bar closed the text is searched only to step to a match (⌘G), and mirrored only to scroll it into view.
+  const [revealing, setRevealing] = useState(false);
+  const live = open || revealing;
+  const { matches, capped } = useMemo(() => live ? findMatches(text, query, { caseSensitive }) : { matches: [], capped: false },
+    [live, text, query, caseSensitive]);
   const index = matches.findIndex(({ start }) => start === current);
 
   // After an edit moved or removed the current match, the one nearest the cursor is current. Typing must not move the
@@ -39,18 +45,19 @@ export function FindableTextarea({ handle, value, onKeyDown, ...props }: Omit<Co
     if (!match || !area.current) { setCurrent(-1); return; }
     setCurrent(match.start);
     area.current.setSelectionRange(match.start, match.end);
-    setRevealed((count) => count + 1);
+    setRevealed((count) => count + 1); setRevealing(true);
   };
   // From the selection, so that stepping continues from where the writer clicked as well as from the current match.
   const step = (direction: 1 | -1) => {
-    const text = area.current;
-    if (!text || !matches.length) return;
-    go(matches[matchFrom(matches, direction === 1 ? text.selectionEnd : text.selectionStart, direction)]);
+    const textarea = area.current;
+    const found = live ? matches : findMatches(text, query, { caseSensitive }).matches;
+    if (!textarea || !found.length) return;
+    go(found[matchFrom(found, direction === 1 ? textarea.selectionEnd : textarea.selectionStart, direction)]);
   };
   // A new query or case looks again from the start of the selection: a longer query stays on the match it extends.
   const search = (nextQuery: string, nextCase: boolean) => {
     setQuery(nextQuery); setCaseSensitive(nextCase);
-    const found = findMatches(value, nextQuery, { caseSensitive: nextCase }).matches;
+    const found = findMatches(text, nextQuery, { caseSensitive: nextCase }).matches;
     go(found[matchFrom(found, area.current?.selectionStart ?? 0, 1)]);
   };
   const close = () => { setOpen(false); area.current?.focus(); };
@@ -58,9 +65,10 @@ export function FindableTextarea({ handle, value, onKeyDown, ...props }: Omit<Co
   useImperativeHandle(handle, () => ({
     command(command) {
       if (command === 'find' || !query) {
-        const text = area.current;
-        const selected = text ? value.slice(text.selectionStart, text.selectionEnd) : '';
-        // A selected word or phrase is what to look for; a selection over several lines is not.
+        // A word or phrase selected in the text is what to look for; a selection over several lines is not. ⌘F in the
+        // find field only selects the query there.
+        const textarea = area.current;
+        const selected = textarea && document.activeElement === textarea ? text.slice(textarea.selectionStart, textarea.selectionEnd) : '';
         if (selected && !selected.includes('\n') && selected.length <= 200) search(selected, caseSensitive);
         setOpen(true); setSummoned((count) => count + 1);
       } else step(command === 'find-next' ? 1 : -1);
@@ -75,42 +83,45 @@ export function FindableTextarea({ handle, value, onKeyDown, ...props }: Omit<Co
   // The mirror has the textarea's inner size, which leaves out a scrollbar, and so wraps its lines in the same places.
   const mirrored = !!query && matches.length > 0;
   useLayoutEffect(() => {
-    const text = area.current, copy = mirror.current;
-    if (!mirrored || !text || !copy) return;
+    const textarea = area.current, copy = mirror.current;
+    if (!mirrored || !textarea || !copy) return;
     const fit = () => {
-      copy.style.width = text.clientWidth + 'px'; copy.style.height = text.clientHeight + 'px';
-      copy.scrollTop = text.scrollTop;
+      copy.style.width = textarea.clientWidth + 'px'; copy.style.height = textarea.clientHeight + 'px';
+      copy.scrollTop = textarea.scrollTop;
     };
     fit();
     const observer = new ResizeObserver(fit);
-    observer.observe(text);
-    const scrolled = () => { copy.scrollTop = text.scrollTop; };
-    text.addEventListener('scroll', scrolled);
-    return () => { observer.disconnect(); text.removeEventListener('scroll', scrolled); };
+    observer.observe(textarea);
+    const scrolled = () => { copy.scrollTop = textarea.scrollTop; };
+    textarea.addEventListener('scroll', scrolled);
+    return () => { observer.disconnect(); textarea.removeEventListener('scroll', scrolled); };
   }, [mirrored]);
   // A change of the text can change how far the textarea scrolls.
   useLayoutEffect(() => { if (mirror.current && area.current) mirror.current.scrollTop = area.current.scrollTop; });
 
   useLayoutEffect(() => {
-    const text = area.current, mark = mirror.current?.querySelector<HTMLElement>('mark[data-current]');
-    if (!revealed || !text || !mark) return;
-    const margin = Math.min(40, text.clientHeight / 4);
-    if (mark.offsetTop < text.scrollTop + margin || mark.offsetTop + mark.offsetHeight > text.scrollTop + text.clientHeight - margin) {
-      text.scrollTop = Math.max(0, mark.offsetTop - text.clientHeight / 3);
+    if (!revealed) return;
+    const textarea = area.current, mark = mirror.current?.querySelector<HTMLElement>('mark[data-current]');
+    if (textarea && mark) {
+      const margin = Math.min(40, textarea.clientHeight / 4);
+      if (mark.offsetTop < textarea.scrollTop + margin || mark.offsetTop + mark.offsetHeight > textarea.scrollTop + textarea.clientHeight - margin) {
+        textarea.scrollTop = Math.max(0, mark.offsetTop - textarea.clientHeight / 3);
+      }
+      mirror.current!.scrollTop = textarea.scrollTop;
     }
-    mirror.current!.scrollTop = text.scrollTop;
+    setRevealing(false);
   }, [revealed]);
 
   const parts: ReactNode[] = [];
   if (mirrored) {
     let at = 0;
     matches.forEach((match, position) => {
-      parts.push(value.slice(at, match.start));
-      parts.push(<mark key={position} data-current={position === index || undefined}>{value.slice(match.start, match.end)}</mark>);
+      parts.push(text.slice(at, match.start));
+      parts.push(<mark key={position} data-current={position === index || undefined}>{text.slice(match.start, match.end)}</mark>);
       at = match.end;
     });
     // A final line break ends a line the textarea shows, and so must the mirror.
-    parts.push(value.slice(at) + '​');
+    parts.push(text.slice(at) + '\u200b');
   }
   const total = matches.length + (capped ? '+' : '');
   const count = !query ? '' : !matches.length ? 'No matches' : index < 0 ? total + ' matches' : (index + 1) + ' of ' + total;

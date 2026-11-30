@@ -147,6 +147,27 @@ try {
   assert.equal(await textBox(editor).inputValue(), shared);
   assert.equal((await current(page)).texts.arrival, shared);
   console.log('find bar counts, steps, wraps and closes without editing the text');
+  // With the bar closed, Find Next still selects the next match. ⌘F in the find field keeps what it holds.
+  const [before] = await selection();
+  await menuFind('find-next');
+  await until(async () => (await selection())[0] === before + paragraph, 'Find Next with the bar closed');
+  assert.equal(await findBar.count(), 0);
+  await menuFind('find');
+  await findBar.getByRole('textbox', { name: 'Find' }).fill('Markdown editorx');
+  await until(async () => await findCount() === 'No matches');
+  await menuFind('find');
+  assert.equal(await findBar.getByRole('textbox', { name: 'Find' }).inputValue(), 'Markdown editorx');
+  await findBar.getByRole('textbox', { name: 'Find' }).press('Escape');
+  // A file with Windows line endings: the textarea counts each as one character, and so does Find.
+  const arrivalFile = join(folder, 'texts/arrival.md');
+  await writeFile(arrivalFile, 'First line\r\nSecond line\r\n\r\nThe Markdown editor.\r\n');
+  await until(async () => await textBox(editor).inputValue() === 'First line\nSecond line\n\nThe Markdown editor.\n', 'CRLF text loads');
+  await menuFind('find');
+  await findBar.getByRole('textbox', { name: 'Find' }).fill('Markdown');
+  await until(async () => await findCount() === '1 of 1');
+  assert.deepEqual((await selection()).slice(0, 2), [28, 36]);
+  await findBar.getByRole('textbox', { name: 'Find' }).press('Escape');
+  console.log('Find Next with the bar closed, ⌘F in the find field and CRLF text passed');
 
   const arrival = join(folder, 'texts/arrival.md');
   await writeFile(arrival, 'Clean outside edit');
