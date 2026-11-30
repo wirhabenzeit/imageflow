@@ -149,7 +149,7 @@ test('a Lightroom photo is elsewhere while its catalog cannot be reached, and a 
 
 test('a message names its source in place of its ID and path, and leaves its words alone', () => {
   const named = (message: string, id: string, name: string, path?: string) => namedMessage(message, { id, path, name });
-  assert.equal(named('Missing Markdown source a.', 'a', 'alps.md'), 'Missing Markdown source alps.md.');
+  assert.equal(named('Missing text a.', 'a', 'alps.md'), 'Missing text alps.md.');
   assert.equal(named('Cover photo is missing photo cover.', 'cover', 'Harbour'), 'Cover photo is missing photo Harbour.');
   assert.equal(named('Text box is missing text text.', 'text', 'Story'), 'Text box is missing text Story.');
   assert.equal(named('Main is missing photo ph-12-ab.', 'ph-12-ab', 'Harbour'), 'Main is missing photo Harbour.');

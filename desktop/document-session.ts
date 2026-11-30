@@ -273,7 +273,7 @@ export class DocumentSession {
       // As Rename… in the Assets panel: a change of the source's location, not an Undo step.
       rename: async (key, name, base, checkpoint) => {
         const next = await renameSource(base, key, name, checkpoint);
-        if (next !== base) this.projectSession!.record(next, 'Source location changed', false);
+        if (next !== base) this.projectSession!.record(next, 'Asset location changed', false);
         return next;
       },
     });

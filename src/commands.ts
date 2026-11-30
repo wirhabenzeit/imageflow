@@ -120,5 +120,7 @@ export function commandState(id: RegisteredCommand, state: BookMenuState) {
 }
 export const emptyMenuState: BookMenuState = { document: false, writable: false, busy: false, editing: false, textEditing: false,
   canExport: false, enabled: { 'add-spread': false, 'duplicate-spread': false, 'delete-spread': false, 'move-spread-up': false, 'move-spread-down': false } };
-// The label of a command whose label does not depend on the book, for a popup that offers the same action.
-export const commandLabel = (id: RegisteredCommand) => commandState(id, emptyMenuState).label;
+// The label of a command, for a popup that offers the same action. Only for a label that does not depend on the book:
+// one that does has no state to follow here.
+type FixedLabelCommand = { [K in RegisteredCommand]: (typeof commandRegistry)[K]['label'] extends string ? K : never }[RegisteredCommand];
+export const commandLabel = (id: FixedLabelCommand): string => commandRegistry[id].label;

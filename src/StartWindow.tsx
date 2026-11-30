@@ -165,7 +165,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
           <button disabled={!!busy} title="Stop syncing this book on this Mac. It stays here." onClick={() => void library({ action: 'keep-here', id: book.id })}>Keep Here Only</button>
           <button disabled={!!busy} title="Sync this book again, as a new book." onClick={() => void library({ action: 'sync-again', id: book.id })}>Sync Again</button>
         </>}
-        {state === 'newer' && configured && book.bookId && <button disabled={!!busy} onClick={() => void library({ action: 'update', bookId: book.bookId! })}>Update</button>}
+        {state === 'newer' && configured && book.bookId && <button disabled={!!busy} onClick={() => void library({ action: 'update', bookId: book.bookId! })}>Update…</button>}
         {removable && !progress && <button className="recent-remove" aria-label={'Remove ' + name + ' from Recents'} title="Remove from Recents" disabled={!!busy} onClick={() => void act('remove', book.id)}>×</button>}
       </div>
     </li>;
@@ -218,7 +218,7 @@ function RemoteRow({ row, book, name, load, reload, busy, handlers, progress, ca
       <span className="recent-description"><strong>{title}</strong><span>{line}</span></span>
     </button>
     <div className="recent-actions">
-      {progress ? <DownloadProgress download={progress} title={details?.title || 'this book'} cancel={cancel} /> : newer ? <button disabled={busy} onClick={update}>Update</button> : <button disabled={busy || !details} onClick={download}>Download…</button>}
+      {progress ? <DownloadProgress download={progress} title={details?.title || 'this book'} cancel={cancel} /> : newer ? <button disabled={busy} onClick={update}>Update…</button> : <button disabled={busy || !details} onClick={download}>Download…</button>}
     </div>
   </li>;
 }

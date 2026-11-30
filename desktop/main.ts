@@ -2759,7 +2759,7 @@ void app.whenReady().then(async () => {
       return { summary: document.summary, message: trashed === 1 ? 'Moved 1 file to the Trash.' : 'Moved ' + trashed + ' files to the Trash.' };
     }
     if (request.action === 'reveal' || request.action === 'open' || request.action === 'preview') {
-      if (!source) throw new Error('Choose a registered source.');
+      if (!source) throw new Error('Choose an asset of this book.');
       const path = await sourceOriginal(document.book.folder, source);
       if (request.action === 'reveal') for (const entry of chosen) shell.showItemInFolder(await sourceOriginal(document.book.folder, entry));
       else if (request.action === 'open') { const error = await shell.openPath(path); if (error) throw new Error(error); }
@@ -2844,10 +2844,10 @@ void app.whenReady().then(async () => {
         const result = await relinkFolder(document.book, choice.filePaths[0]);
         next = result.book;
         const names = new Map(sourceEntries(document.book).map((entry) => [entry.key as string, entry.name]));
-        message = result.repaired + ' sources located.' + (result.ambiguous.length ? ' Multiple matches need Locate… for: ' + result.ambiguous.map((key) => names.get(key) ?? 'a source').join(', ') : '');
+        message = result.repaired + (result.repaired === 1 ? ' asset located.' : ' assets located.') + (result.ambiguous.length ? ' Multiple matches need Locate… for: ' + result.ambiguous.map((key) => names.get(key) ?? 'an asset').join(', ') : '');
       }
     } else {
-      if (!source) throw new Error('Choose a registered source.');
+      if (!source) throw new Error('Choose an asset of this book.');
       // A linked file, or a photo without a file; one in the package is in the book already.
       if (request.action === 'copy') {
         if (!await confirmCopy(owner, document, chosen)) return { summary: document.summary };
@@ -2859,11 +2859,11 @@ void app.whenReady().then(async () => {
         if (request.action === 'locate' && status && status.state !== 'available' && !status.repairs?.includes('locate')) throw new Error(source.name + ' cannot be located as a file.');
         if (source.kind === 'file' && !request.accept?.length) throw new Error('This template does not declare a compatible file parameter.');
         const choice = await dialog.showOpenDialog(owner, { title: request.action === 'replace' ? 'Replace Original' : 'Locate Original', properties: ['openFile'],
-          filters: [{ name: source.kind === 'photo' ? 'Photos' : 'Source', extensions: source.kind === 'photo' ? ['jpg', 'jpeg', 'png', 'webp'] : source.kind === 'file' ? request.accept!.map((extension) => extension.slice(1)) : ['md'] }] });
+          filters: [{ name: source.kind === 'photo' ? 'Photos' : source.kind === 'file' ? 'Files' : 'Markdown Files', extensions: source.kind === 'photo' ? ['jpg', 'jpeg', 'png', 'webp'] : source.kind === 'file' ? request.accept!.map((extension) => extension.slice(1)) : ['md'] }] });
         if (!choice.canceled && choice.filePaths[0]) next = await relocateSource(document.book, source.key, choice.filePaths[0], false, request.accept);
       } else throw new Error('Unknown source action.');
     }
-    document.projectSession.record(next, 'Source location changed', false);
+    document.projectSession.record(next, 'Asset location changed', false);
     return { summary: activate(document.activate(next)), message };
   }));
   ipcMain.handle(channels.syncState, (event): Result<unknown> => {
