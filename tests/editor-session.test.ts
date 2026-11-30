@@ -81,9 +81,9 @@ test('the editor context is what render reads, and follows reordering and photo 
   const opened = editorContext(rendered(state), template, 'feb')!;
   assert.equal(opened.context.spread, 'feb');
   assert.equal(opened.context.layout, 'month');
-  assert.deepEqual(opened.context.page, { left: 3, right: 4 });
+  assert.deepEqual(opened.context.pageNumbers, { left: 3, right: 4 });
   // The book's anchors tell the page which month it is: February is the second month page.
-  assert.equal(opened.context.book.anchors('month').findIndex((anchor) => anchor.page === opened.context.page.right), 1);
+  assert.equal(opened.context.book.anchors('month').findIndex((anchor) => anchor.page === opened.context.pageNumbers.right), 1);
   assert.equal(opened.context.document.firstMonth, '2027-01-01');
   assert.equal(opened.context.boxes.hero.photo, null);
 
@@ -91,7 +91,7 @@ test('the editor context is what render reads, and follows reordering and photo 
   const reordered = project([months()[1], months()[0], months()[2]]);
   const moved = editorContext(rendered(reordered), template, 'feb')!;
   assert.notEqual(moved.key, opened.key);
-  assert.equal(moved.context.book.anchors('month').findIndex((anchor) => anchor.page === moved.context.page.right), 0);
+  assert.equal(moved.context.book.anchors('month').findIndex((anchor) => anchor.page === moved.context.pageNumbers.right), 0);
 
   // A photo assigned to the page shows in the context, with its metadata and without its file location.
   const withPhoto = project(months().map((spread) => spread.id === 'feb' ? { ...spread, boxes: { hero: { photo: 'cliffs' } } } : spread));

@@ -1,4 +1,5 @@
-import { packagedMacExecutable } from './mac-paths.mjs';
+import { packagedMacApp, packagedMacExecutable } from './mac-paths.mjs';
+import { noticesName } from './generate-notices.mjs';
 import { menuAction, exportAction, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -87,6 +88,10 @@ try {
   };
 
   await expectStatus('');
+  // Help ends with Acknowledgements, and the third-party notices it opens are in this build.
+  assert.equal(await instance.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find((item) => item.role === 'help').submenu.items.at(-1).label), 'Acknowledgements');
+  const notices = await readFile(join(packaged ? join(packagedMacApp(root), 'Contents/Resources/app.asar.unpacked') : join(build, 'desktop'), noticesName), 'utf8');
+  for (const expected of ['sharp ', 'LGPL-3.0-or-later', 'react-dom ', 'maplibre-gl ', 'SIL OPEN FONT LICENSE']) assert.ok(notices.includes(expected), 'The third-party notices name ' + expected.trim());
   // Sync ships (#283) but is off until a backend is set up: File → Sync offers Set Up Sync…, and a sync action on a book
   // changes nothing.
   assert.deepEqual(await instance.evaluate(({ Menu }) => ['sync-now', 'sync-start', 'sync-stop', 'sync-setup'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.enabled)),

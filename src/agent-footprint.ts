@@ -30,7 +30,7 @@ const parameters = new Set(['set_parameter', 'reset_parameter', 'insert_list_ite
 
 /** The footprint of an MCP mutation, from its raw (not yet validated) arguments. */
 export function agentFootprint(tool: string, args: Record<string, unknown>): AgentFootprint {
-  if (tool !== 'apply_project_changes' || !Array.isArray(args.operations) || !args.operations.length) return whole;
+  if (tool !== 'apply_book_changes' || !Array.isArray(args.operations) || !args.operations.length) return whole;
   const units: AgentUnit[] = [];
   for (const operation of args.operations as unknown[]) {
     if (!operation || typeof operation !== 'object') return whole;

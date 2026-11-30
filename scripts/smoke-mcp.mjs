@@ -77,7 +77,7 @@ try {
   assert.match((await window.evaluate(()=>window.imageflow.installMcp('claude'))).error,/only available to Settings/);
   await closeSettings(app);
   const tools = await client.listTools();
-  assert.deepEqual(tools.tools.map(t=>t.name).sort(),['apply_project_changes','check_book','get_authoring_context','import_sources','inspect_book','list_book_checkpoints','list_projects','list_templates','read_library_template','rebuild_dependencies','rename_source','save_template_to_library'].sort());
+  assert.deepEqual(tools.tools.map(t=>t.name).sort(),['apply_book_changes','check_book','get_authoring_context','import_sources','inspect_book','list_book_checkpoints','list_books','list_templates','read_library_template','rebuild_dependencies','rename_source','save_template_to_library'].sort());
   // The skill comes with the connection, from the files beside the bridge (outside app.asar in a package).
   assert.ok((await client.listResources()).resources.some(r=>r.uri==='skill://imageflow-templates/SKILL.md'));
   const reference=await client.readResource({uri:'skill://imageflow-templates/references/authoring-workflow.md'});
@@ -91,14 +91,19 @@ try {
     assert.ok(!response.isError,JSON.stringify(data));
     return data;
   };
-  const discovered=await good('list_projects');
+  const discovered=await good('list_books');
   const project=discovered.projects[0].project;
   assert.equal(discovered.projects[0].folder,folder);
+  // The two names from the betas are accepted, not listed.
+  const listedTools=(await client.listTools()).tools.map(({name})=>name);
+  assert.ok(listedTools.includes('list_books') && listedTools.includes('apply_book_changes'),listedTools.join());
+  assert.ok(!listedTools.includes('list_projects') && !listedTools.includes('apply_project_changes'),listedTools.join());
+  assert.deepEqual((await good('list_projects')).projects.map(item=>item.project),[project]);
   // Typical clients request context and inspection concurrently. Both requests must finish.
   const parallel = await Promise.all([
     good('get_authoring_context',{project}),
     good('inspect_book',{project,view:'summary'}),
-    good('list_projects'),
+    good('list_books'),
   ]);
   assert.equal(parallel[0].project,project);
   assert.equal(parallel[2].projects[0].project,project);
@@ -163,7 +168,11 @@ try {
   assert.equal(check.data.checks.typescript,'not-run');
   const wrongSide=await call('check_book',{project,preview:{target:{spread:'first',side:'page'},maxEdge:300}});
   assert.equal(wrongSide.response.isError,true);
-  assert.ok(wrongSide.data.diagnostics.some(d=>d.code==='preview-target-not-found' && d.message.includes('use left, right or omit side')),JSON.stringify(wrongSide.data));
+  assert.equal(wrongSide.data.error.code,'PREVIEW_TARGET_NOT_FOUND',JSON.stringify(wrongSide.data));
+  assert.ok(wrongSide.data.error.message.includes('use left, right or omit side'),wrongSide.data.error.message);
+  const noSpread=await call('check_book',{project,preview:{target:{spread:'nothing-like-it'},maxEdge:300}});
+  assert.equal(noSpread.response.isError,true);
+  assert.equal(noSpread.data.error.code,'SPREAD_NOT_FOUND',JSON.stringify(noSpread.data));
   let revision=check.data.revision;
   await ready();
 
@@ -183,7 +192,7 @@ try {
     {op:'insert_spread',definition:'chapter',ref:'chapter',after:'first',params:{heading:'A new chapter'}},
     {op:'set_parameter',scope:'document',key:'color',value:'#ff0000'},
   ]};
-  const dry=await good('apply_project_changes',{...batch,dryRun:true});
+  const dry=await good('apply_book_changes',{...batch,dryRun:true});
   assert.equal(dry.committed,false);
   assert.equal(await readFile(join(folder,'project.json'),'utf8'),before);
   const overview=await good('check_book',{project,expectedRevision:revision,draft:{operations:batch.operations},
@@ -216,17 +225,17 @@ try {
   const missingAlias=await call('check_book',{project,expectedRevision:revision,draft:{operations:[{op:'set_title',title:'Draft'}]},preview:{target:{spread:'$chapter'}}});
   assert.equal(missingAlias.data.error.code,'REFERENCE_NOT_FOUND');
   await ready();
-  const applied=await good('apply_project_changes',batch);
+  const applied=await good('apply_book_changes',batch);
   assert.equal(applied.committed,true);
   assert.ok(applied.references.chapter);
   await ready();
-  assert.equal((await good('apply_project_changes',batch)).replayed,true);
+  assert.equal((await good('apply_book_changes',batch)).replayed,true);
   assert.equal(JSON.parse(await readFile(join(folder,'project.json'),'utf8')).spreads.length,2);
   // The committed batch is in the book history under its key, once.
   const history=await good('list_book_checkpoints',{project,idempotencyKey:batch.idempotencyKey});
   assert.deepEqual(history.checkpoints.map(c=>[c.checkpointId,c.origin,c.mcp.requestFingerprint]),[[applied.checkpointId,'mcp',applied.requestFingerprint]]);
-  assert.equal((await call('apply_project_changes',{...batch,idempotencyKey:'stale'})).data.error.code,'REVISION_CONFLICT');
-  const invalid=await call('apply_project_changes',{...batch,expectedRevision:applied.revision,idempotencyKey:'invalid',operations:[{op:'set_title',title:'Must not save'},{op:'remove_spread',spread:'missing'}]});
+  assert.equal((await call('apply_book_changes',{...batch,idempotencyKey:'stale'})).data.error.code,'REVISION_CONFLICT');
+  const invalid=await call('apply_book_changes',{...batch,expectedRevision:applied.revision,idempotencyKey:'invalid',operations:[{op:'set_title',title:'Must not save'},{op:'remove_spread',spread:'missing'}]});
   assert.equal(invalid.data.error.code,'SPREAD_NOT_FOUND');
   assert.equal(JSON.parse(await readFile(join(folder,'project.json'),'utf8')).title,'MCP book');
 
@@ -242,15 +251,15 @@ try {
   if (!await window.locator('.template-controls').getAttribute('open')) await window.locator('.template-controls > summary').click();
   const title=window.getByLabel('Note', {exact:true});
   await title.fill('Human draft');
-  revision=(await good('list_projects')).projects[0].revision;
-  const blocked=await call('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'draft-test',label:'Agent title',operations:[{op:'set_title',title:'Agent title'}]});
+  revision=(await good('list_books')).projects[0].revision;
+  const blocked=await call('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'draft-test',label:'Agent title',operations:[{op:'set_title',title:'Agent title'}]});
   assert.equal(blocked.data.error.code,'EDIT_IN_PROGRESS');
   assert.equal(blocked.data.error.activeEditor.label,'Note');
   assert.match(blocked.data.error.message,/Note/);
   const editingSummary=await good('inspect_book',{project,view:'summary'});
   assert.deepEqual(editingSummary.activeEditor,blocked.data.error.activeEditor);
   assert.ok(!JSON.stringify(editingSummary).includes('Human draft'));
-  const whileEditing=await good('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'draft-validation',label:'Validate title',dryRun:true,operations:[{op:'set_title',title:'Validated title'}]});
+  const whileEditing=await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'draft-validation',label:'Validate title',dryRun:true,operations:[{op:'set_title',title:'Validated title'}]});
   assert.equal(whileEditing.committed,false);
   assert.equal(whileEditing.dryRun,true);
   assert.equal(await title.inputValue(),'Human draft');
@@ -263,13 +272,13 @@ try {
   await window.getByRole('button', { name: 'Edit Heading', exact: true }).click();
   const popover = window.getByRole('dialog', { name: 'Edit Heading', exact: true });
   await popover.waitFor();
-  revision=(await good('list_projects')).projects[0].revision;
-  const blockedByHeading=await call('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'heading-editor',label:'Agent title',operations:[{op:'set_title',title:'Agent title'}]});
+  revision=(await good('list_books')).projects[0].revision;
+  const blockedByHeading=await call('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'heading-editor',label:'Agent title',operations:[{op:'set_title',title:'Agent title'}]});
   assert.equal(blockedByHeading.data.error.code,'EDIT_IN_PROGRESS');
   assert.deepEqual(blockedByHeading.data.error.activeEditor,{label:'parameter editor',spread:'first',field:'heading'});
   assert.match(blockedByHeading.data.error.message,/can be saved meanwhile/);
   // The editor keeps only its own spread (#231): a change to another spread saves, and the editor stays open and usable.
-  const sameSpread=await call('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'heading-editor-same',label:'Agent heading',
+  const sameSpread=await call('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'heading-editor-same',label:'Agent heading',
     operations:[{op:'set_parameter',scope:'spread',spread:'first',key:'heading',value:'Agent heading'}]});
   assert.equal(sameSpread.data.error.code,'EDIT_IN_PROGRESS');
   // The user is typing in the editor when the agent saves elsewhere: the editor keeps its focus and draft, and is
@@ -277,7 +286,7 @@ try {
   const headingField=popover.getByLabel('Heading',{exact:true});
   await headingField.waitFor();
   await headingField.fill('Typed while the agent saved');
-  const elsewhere=await good('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'heading-editor-elsewhere',label:'Agent chapter',
+  const elsewhere=await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'heading-editor-elsewhere',label:'Agent chapter',
     operations:[{op:'set_parameter',scope:'spread',spread:applied.references.chapter,key:'heading',value:'Saved beside an editor'}]});
   assert.equal(elsewhere.committed,true);
   await ready();
@@ -296,8 +305,8 @@ try {
   assert.equal(besideEditor.spreads.find(s=>s.id===applied.references.chapter).params.heading,'Saved beside an editor');
   await ready();
   // The render-failure check below needs the chapter's original heading.
-  revision=(await good('list_projects')).projects[0].revision;
-  await good('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'heading-editor-restore',label:'Restore chapter',
+  revision=(await good('list_books')).projects[0].revision;
+  await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'heading-editor-restore',label:'Restore chapter',
     operations:[{op:'set_parameter',scope:'spread',spread:applied.references.chapter,key:'heading',value:'A new chapter'}]});
   await ready();
 
@@ -316,8 +325,8 @@ try {
   await writeFile(entry,current+'\n// reloading\n');
   await window.waitForFunction((shown)=>document.querySelector('.canvas[aria-busy="true"]') &&
     [...document.querySelectorAll('iframe.book-frame-book')].some((frame)=>frame.dataset.revision!==shown),shownBefore);
-  revision=(await good('list_projects')).projects[0].revision;
-  const duringReload=await good('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'during-reload',label:'Saved during a reload',
+  revision=(await good('list_books')).projects[0].revision;
+  const duringReload=await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'during-reload',label:'Saved during a reload',
     operations:[{op:'set_parameter',scope:'spread',spread:applied.references.chapter,key:'heading',value:'Saved during a reload'}]});
   assert.equal(duringReload.committed,true);
   await window.evaluate(() => { window.holdRenderStatus = false; });
@@ -325,13 +334,13 @@ try {
   assert.equal((await window.evaluate(() => window.imageflow.currentProject())).value.project.spreads.find((s)=>s.id===applied.references.chapter).params.heading,'Saved during a reload');
   await writeFile(entry,current);
   await ready();
-  revision=(await good('list_projects')).projects[0].revision;
-  await good('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'after-reload-restore',label:'Restore chapter',
+  revision=(await good('list_books')).projects[0].revision;
+  await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'after-reload-restore',label:'Restore chapter',
     operations:[{op:'set_parameter',scope:'spread',spread:applied.references.chapter,key:'heading',value:'A new chapter'}]});
   await ready();
 
   // A UI save that lands while the agent is requesting its lease must not be rejected by agent busy state.
-  revision=(await good('list_projects')).projects[0].revision;
+  revision=(await good('list_books')).projects[0].revision;
   await app.evaluate(({BrowserWindow}) => {
     const contents=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==='imageflow://editor/').webContents;
     const send=contents.send;
@@ -346,7 +355,7 @@ try {
       return send.call(contents,channel,...args);
     };
   });
-  const waitingAgent=call('apply_project_changes',{project,expectedRevision:revision,idempotencyKey:'lease-race',label:'Agent title',operations:[{op:'set_title',title:'Must not replace human save'}]});
+  const waitingAgent=call('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'lease-race',label:'Agent title',operations:[{op:'set_title',title:'Must not replace human save'}]});
   void waitingAgent.catch(() => {});
   for (let attempts=0;;attempts++) {
     if (await app.evaluate(()=>globalThis.leaseGate.waiting)) break;
@@ -360,7 +369,7 @@ try {
   await app.evaluate(()=>globalThis.leaseGate.release());
   assert.ok(['REVISION_CONFLICT','EDIT_IN_PROGRESS'].includes((await waitingAgent).data.error.code));
   await ready();
-  revision=(await good('list_projects')).projects[0].revision;
+  revision=(await good('list_books')).projects[0].revision;
   const imported=await good('import_sources',{project,expectedRevision:revision,idempotencyKey:'photo-import',kind:'photo',paths:['inbox/green.png']});
   assert.equal(imported.sources.length,1);
   await ready();
@@ -372,7 +381,7 @@ try {
   assert.deepEqual([choosing.data.image.kind,choosing.data.image.cells[0].photo,choosing.data.image.cells[0].missing],['photo-sheet',photo,undefined]);
   const sheet=await sharp(Buffer.from(choosing.response.content.find(c=>c.type==='image').data,'base64')).metadata();
   assert.deepEqual([sheet.width,sheet.height],[choosing.data.image.width,choosing.data.image.height]);
-  const assigned=await good('apply_project_changes',{project,expectedRevision:imported.revision,idempotencyKey:'assign-photo',label:'Place photo',operations:[{op:'assign_source',spread:'first',box:'hero',kind:'photo',source:photo}]});
+  const assigned=await good('apply_book_changes',{project,expectedRevision:imported.revision,idempotencyKey:'assign-photo',label:'Place photo',operations:[{op:'assign_source',spread:'first',box:'hero',kind:'photo',source:photo}]});
   await ready();
   const spreads=await good('inspect_book',{project,view:'spreads',limit:1});
   assert.equal(spreads.items[0].boxes.hero.photo,photo);
@@ -401,7 +410,10 @@ try {
   const shown=await window.locator('iframe.book-frame-book[data-ready]').first().getAttribute('data-revision');
   await writeFile(entry,authored+'\nconst broken = ;');
   const broken=await call('check_book',{project,preview:{target:{spread:'first'},maxEdge:300}});
-  assert.equal(broken.response.isError,true);
+  // The check ran and found the template broken: a successful call that says so in state and diagnostics.
+  assert.ok(!broken.response.isError,JSON.stringify(broken.data));
+  assert.equal(broken.data.state,'error');
+  assert.equal(broken.data.error,undefined);
   assert.ok(broken.data.checks,JSON.stringify(broken.data));
   assert.equal(broken.data.checks.bundle,'failed');
   assert.ok(broken.data.diagnostics[0].location.line);
@@ -438,7 +450,7 @@ try {
   // The settled render failure does not block the agent: the same operations commit, render, and undo in the app.
   const chapterHeading=async()=>JSON.parse(await readFile(join(folder,'project.json'),'utf8')).spreads.find(s=>s.id===applied.references.chapter).params.heading;
   assert.equal(await chapterHeading(),'A new chapter');
-  const committedRepair=await good('apply_project_changes',{project,expectedRevision:failing.data.revision,idempotencyKey:'repair-heading',label:'Repair heading',operations:[repair]});
+  const committedRepair=await good('apply_book_changes',{project,expectedRevision:failing.data.revision,idempotencyKey:'repair-heading',label:'Repair heading',operations:[repair]});
   assert.equal(committedRepair.committed,true);
   assert.equal(await chapterHeading(),'Recovered');
   await window.waitForFunction(()=>!document.querySelector('.status-error'));
@@ -479,10 +491,12 @@ try {
   // Revocation disconnects the bridge; re-enabling gives it a new token and it reconnects.
   await window.evaluate(()=>window.imageflow.mcpSettings(false));
   await window.getByRole('button', { name: /^(Connected:|No agent connected)/ }).waitFor({ state: 'detached' });
-  assert.equal((await call('list_projects')).response.isError,true);
+  const revoked=await call('list_books');
+  assert.equal(revoked.response.isError,true);
+  assert.equal(revoked.data.error.code,'CONNECTION_UNAVAILABLE',JSON.stringify(revoked.data));
   await window.evaluate(()=>window.imageflow.mcpSettings(true));
   await window.getByRole('button', { name: /^(Connected:|No agent connected)/ }).waitFor();
-  assert.equal((await good('list_projects')).projects[0].project,project);
+  assert.equal((await good('list_books')).projects[0].project,project);
   // Template packages install outside the book (ADR 0006): a local package, bundled into template/vendor/ by
   // rebuild_dependencies, renders, and nothing is installed into the template.
   const local=join(work,'tiny-local');
@@ -515,7 +529,7 @@ try {
   await menuAction(app, 'Open project…');
   await ready();
   assert.equal(await window.locator('iframe.book-frame-book[data-current]').getAttribute('data-revision'), priorFrame);
-  assert.equal((await good('list_projects')).projects[0].project, project);
+  assert.equal((await good('list_books')).projects[0].project, project);
   await client.close();
   client = undefined;
   const waiting = window.getByRole('button', { name: 'No agent connected', exact: true });

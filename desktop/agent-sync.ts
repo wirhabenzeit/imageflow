@@ -5,7 +5,7 @@ import { AuthoringError } from './authoring-service';
 
 /**
  * A book's sync between Macs as agents see it (API-025), apart from Electron so it can be tested: the compact state
- * `list_projects` and `inspect_book` report, and what an agent's write does about a book that is behind.
+ * `list_books` and `inspect_book` report, and what an agent's write does about a book that is behind.
  *
  * The states follow the app's own words (the status bar and the Sync window): `in-sync` "In sync", `to-fetch` "Changes
  * to fetch", `to-send` "Changes to send", `diverged` "Changed on two Macs", `arriving` "Still arriving", `interrupted`

@@ -1,0 +1,376 @@
+{
+  "schemaVersion": 1,
+  "title": "Along the coast",
+  "template": {
+    "id": "imageflow-starter",
+    "version": "0.9.0",
+    "hash": "f5405aed54ec8398654b97ba5ea6fdb9263178b4fa8c8ee83e8b19f63443d068"
+  },
+  "params": {},
+  "texts": {
+    "arrival": "texts/arrival.md",
+    "notebook": "texts/notebook.md",
+    "return": "texts/return.md"
+  },
+  "files": {
+    "senja-road": "files/senja-road.gpx"
+  },
+  "spreads": [
+    {
+      "id": "title",
+      "definition": "cover",
+      "params": {
+        "heading": "Along the coast",
+        "subtitle": "A week on Senja in March"
+      },
+      "boxes": {
+        "hero": {
+          "photo": "sunset"
+        }
+      }
+    },
+    {
+      "id": "contents",
+      "definition": "contents",
+      "params": {},
+      "boxes": {
+        "hero": {
+          "photo": "peaks",
+          "crops": {
+            "contents": {
+              "centerX": 0.82,
+              "centerY": 0.4,
+              "zoom": 1.6
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "coast",
+      "definition": "opener",
+      "params": {
+        "heading": "The coast"
+      },
+      "boxes": {
+        "hero": {
+          "photo": "aurora"
+        }
+      }
+    },
+    {
+      "id": "arriving",
+      "definition": "story",
+      "params": {
+        "heading": "Arriving"
+      },
+      "boxes": {
+        "hero": {
+          "photo": "segla",
+          "params": {
+            "caption": true
+          }
+        },
+        "body": {
+          "text": "arrival"
+        }
+      }
+    },
+    {
+      "id": "headlands",
+      "definition": "panorama",
+      "params": {},
+      "boxes": {
+        "hero": {
+          "photo": "shore",
+          "params": {
+            "caption": true
+          }
+        }
+      }
+    },
+    {
+      "id": "settlements",
+      "definition": "grid",
+      "params": {
+        "heading": "Settlements",
+        "note": "Four views along the outer road, from the ridge to the last boathouses before the ferry."
+      },
+      "boxes": {
+        "hero": {
+          "photo": "segla"
+        },
+        "second": {
+          "photo": "shore"
+        },
+        "third": {
+          "photo": "cottage"
+        },
+        "fourth": {
+          "photo": "light"
+        }
+      }
+    },
+    {
+      "id": "still",
+      "definition": "statement",
+      "params": {
+        "quote": "Each turn opened a different view of the same water.",
+        "attribution": "From the notebook"
+      },
+      "boxes": {
+        "hero": {
+          "photo": "island"
+        }
+      }
+    },
+    {
+      "id": "turning",
+      "definition": "storyRight",
+      "params": {
+        "heading": "A turn in the path"
+      },
+      "boxes": {
+        "hero": {
+          "photo": "hiker"
+        },
+        "body": {
+          "text": "arrival"
+        }
+      }
+    },
+    {
+      "id": "details",
+      "definition": "feature3",
+      "params": {},
+      "boxes": {
+        "hero": {
+          "photo": "peaks",
+          "params": {
+            "caption": true
+          }
+        },
+        "second": {
+          "photo": "sunset",
+          "crops": {
+            "feature3": {
+              "centerX": 0.8,
+              "centerY": 0.45,
+              "zoom": 2.2
+            }
+          }
+        },
+        "third": {
+          "photo": "cottage",
+          "crops": {
+            "feature3": {
+              "centerX": 0.75,
+              "centerY": 0.62,
+              "zoom": 2.4
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "notebook",
+      "definition": "text",
+      "params": {
+        "heading": "From the notebook"
+      },
+      "boxes": {
+        "body": {
+          "text": "notebook"
+        },
+        "continuation": {
+          "text": "notebook"
+        }
+      }
+    },
+    {
+      "id": "weather",
+      "definition": "opener",
+      "params": {
+        "heading": "Changing weather"
+      },
+      "boxes": {
+        "hero": {
+          "photo": "light"
+        }
+      }
+    },
+    {
+      "id": "water",
+      "definition": "pair",
+      "params": {
+        "framed": false
+      },
+      "boxes": {
+        "hero": {
+          "photo": "shore",
+          "params": {
+            "caption": false
+          }
+        },
+        "second": {
+          "photo": "island",
+          "params": {
+            "caption": false
+          }
+        }
+      }
+    },
+    {
+      "id": "cottage",
+      "definition": "single",
+      "params": {
+        "note": "The red boathouses looked small against the mountains. From the road they felt like the only lights for miles."
+      },
+      "boxes": {
+        "hero": {
+          "photo": "cottage",
+          "params": {
+            "shape": "arch",
+            "caption": true
+          }
+        }
+      }
+    },
+    {
+      "id": "road",
+      "definition": "panorama",
+      "params": {},
+      "boxes": {
+        "hero": {
+          "photo": "sunset",
+          "params": {
+            "caption": true
+          }
+        }
+      }
+    },
+    {
+      "id": "frames",
+      "definition": "grid9",
+      "params": {
+        "heading": "Details",
+        "note": ""
+      },
+      "boxes": {
+        "hero": {
+          "photo": "segla",
+          "crops": {
+            "grid9": {
+              "centerX": 0.62,
+              "centerY": 0.28,
+              "zoom": 2.2
+            }
+          }
+        },
+        "second": {
+          "photo": "shore",
+          "crops": {
+            "grid9": {
+              "centerX": 0.72,
+              "centerY": 0.5,
+              "zoom": 2.3
+            }
+          }
+        },
+        "fifth": {
+          "photo": "cottage",
+          "crops": {
+            "grid9": {
+              "centerX": 0.75,
+              "centerY": 0.62,
+              "zoom": 3
+            }
+          }
+        },
+        "third": {
+          "photo": "light",
+          "crops": {
+            "grid9": {
+              "centerX": 0.3,
+              "centerY": 0.7,
+              "zoom": 2
+            }
+          }
+        },
+        "fourth": {
+          "photo": "aurora",
+          "crops": {
+            "grid9": {
+              "centerX": 0.7,
+              "centerY": 0.22,
+              "zoom": 2
+            }
+          }
+        },
+        "sixth": {
+          "photo": "island",
+          "crops": {
+            "grid9": {
+              "centerX": 0.6,
+              "centerY": 0.8,
+              "zoom": 2.2
+            }
+          }
+        },
+        "seventh": {
+          "photo": "peaks",
+          "crops": {
+            "grid9": {
+              "centerX": 0.85,
+              "centerY": 0.35,
+              "zoom": 2
+            }
+          }
+        },
+        "eighth": {
+          "photo": "hiker",
+          "crops": {
+            "grid9": {
+              "centerX": 0.33,
+              "centerY": 0.4,
+              "zoom": 2.8
+            }
+          }
+        },
+        "ninth": {
+          "photo": "sunset",
+          "crops": {
+            "grid9": {
+              "centerX": 0.8,
+              "centerY": 0.45,
+              "zoom": 2.2
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "last-notes",
+      "definition": "text",
+      "params": {
+        "heading": "The last notes"
+      },
+      "boxes": {
+        "body": {
+          "text": "return"
+        },
+        "continuation": {
+          "text": "return"
+        }
+      }
+    },
+    {
+      "id": "closing",
+      "definition": "credits",
+      "params": {
+        "colophon": "Field notes from Senja, made with ImageFlow.\nThe sample photographs are placeholders: replace them with your own."
+      },
+      "boxes": {}
+    }
+  ]
+}

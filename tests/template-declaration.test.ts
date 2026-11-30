@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { closest, declarationWarnings as check } from '../src/declaration-check';
+import { closest, declarationWarnings as check, loadIssues, renamedFields } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
 import { formatSchema, mm, printFormat, pt, resolveFormat } from '../src/format';
 import { geometry } from '../src/geometry';
@@ -44,10 +44,39 @@ test('printFormat expands inset shorthands into an ordinary, complete PrintForma
   });
   const explicit = { top: mm(1), bottom: mm(2), outside: mm(3), binding: mm(4) };
   const custom = printFormat({ label: 'C', trim: { width: mm(100), height: mm(100) }, bleed: explicit, safe: explicit,
-    pageCount: { min: 4, max: 40, step: 4 }, output: { transparency: 'forbid', minimumTextSize: pt(6) } });
+    pageCount: { min: 4, max: 40, step: 4 }, output: { transparency: 'forbid', minTextSize: pt(6) } });
   assert.deepEqual(custom.bleed, explicit);
-  assert.deepEqual(custom.output, { container: 'pdf', colorSpace: 'sRGB', transparency: 'forbid', minimumTextSize: pt(6) });
+  assert.deepEqual(custom.output, { container: 'pdf', colorSpace: 'sRGB', transparency: 'forbid', minTextSize: pt(6) });
   assert.equal(custom.structure.ends, 'single-pages');
+});
+
+test('output fields under their names from before 1.0.0 are named with their replacement', () => {
+  const old = { ...format, output: { ...format.output, minimumTextSize: pt(6), maximumFileSize: { pages: 1 }, resolution: { minimum: 150, target: 300, maximum: 300 } } };
+  assert.deepEqual(renamedFields({ format: old }), [
+    { path: 'format.output.minimumTextSize', message: 'minimumTextSize was renamed minTextSize. Use format.output.minTextSize.' },
+    { path: 'format.output.maximumFileSize', message: 'maximumFileSize was renamed maxFileSize. Use format.output.maxFileSize.' },
+    { path: 'format.output.resolution.minimum', message: 'minimum was renamed min. Use format.output.resolution.min.' },
+    { path: 'format.output.resolution.maximum', message: 'maximum was renamed max. Use format.output.resolution.max.' },
+  ]);
+  assert.deepEqual(renamedFields({ formats: { a4: { output: { minimumTextSize: pt(6) } } }, coverFormats: { a4: { output: { maximumFileSize: 1 } } } }).map(({ path }) => path),
+    ['formats.a4.output.minimumTextSize', 'coverFormats.a4.output.maximumFileSize']);
+  const current = { ...format, output: { ...format.output, minTextSize: pt(6), maxFileSize: { pages: 1 }, resolution: { min: 150, target: 300, max: 300 } } };
+  assert.deepEqual(renamedFields({ format: current, formats: undefined, coverFormats: null }), []);
+  assert.ok(formatSchema.safeParse(current).success);
+  assert.deepEqual(renamedFields(null), []);
+});
+
+test('a renamed output field is reported once, not also as an unknown property', () => {
+  const old = { ...format, output: { ...format.output, minimumTextSize: pt(6), resolution: { minimum: 150, target: 300, maximum: 300 } } };
+  const declared = { id: 'renamed', version: '1', contract: 1, format: old, lable: 'Old', spreads: { main: { label: 'Main', render: () => null } } };
+  const renamed = renamedFields(declared);
+  const warnings = declarationWarnings(declared);
+  const unknown = warnings.filter(({ code }) => code === 'declaration-unknown-property').map(({ path }) => path);
+  for (const { path } of renamed) assert.ok(unknown.includes(path), path + ' is unknown to the schema');
+  const issues = loadIssues(renamed, [{ path: 'format.output.resolution.min', message: 'Invalid input' }], warnings);
+  assert.deepEqual(issues.map(({ path }) => path), ['format.output.minimumTextSize', 'format.output.resolution.minimum',
+    'format.output.resolution.maximum', 'format.output.resolution.min', 'lable']);
+  assert.match(issues[0].message, /renamed minTextSize/);
 });
 
 test('box.photos declares explicitly named photo boxes', () => {

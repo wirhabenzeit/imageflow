@@ -80,6 +80,8 @@ async function reconnect(page) {
     client = new Client({ name: 'Signed upgrade test', version: '1' });
     await client.connect(new StdioClientTransport({ ...bridgeConfig, stderr: 'pipe' }));
   } else assert.deepEqual(connection.value.launch, bridgeConfig, 'MCP launch configuration must survive the upgrade');
+  // The bridge was started by the build the upgrade begins from, and outlives it: the tool's former name works with
+  // every build on the way, as an agent's open conversation relies on.
   const result = await client.callTool({ name: 'list_projects', arguments: {} });
   assert.ok(!result.isError, JSON.stringify(result));
   assert.ok(result.structuredContent.projects.some((project) => project.folder === plan.book));

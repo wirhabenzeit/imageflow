@@ -12,7 +12,7 @@ const format = printFormat({
   safe: { all: mm(12), binding: mm(15) },
   ends: 'inside-covers',
   pageCount: { min: 2, max: 40, step: 2 },
-  output: { minimumTextSize: pt(7) },
+  output: { minTextSize: pt(7) },
 });
 
 const paper = '#f6f2ea';
@@ -20,7 +20,7 @@ const ink = '#1d1b18';
 
 export default defineTemplate({
   id: 'imageflow-typography',
-  version: '0.1.0',
+  version: '0.2.0',
   label: 'Typography',
   description: 'A photobook built around title typography: two-tone, cropped, stacked, fitted and effect type, with photo and story pages.',
   contract: 1,

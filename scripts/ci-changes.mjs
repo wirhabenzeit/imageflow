@@ -9,9 +9,9 @@ import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const ignored = [
-  /^site\//, /^spikes\//,
+  /^site\//, /^spikes\//, /^notes\//,
   /^docs\/(?:decisions|benchmarks|performance|images)\//,
-  /^docs\/(?:releasing|signing)\.md$/, /^docs\/beta-testing-/,
+  /^docs\/(?:releasing|signing)\.md$/,
   /^(?:README|ASSETS)\.md$/, /^LICENSE$/,
   // Other workflows and repository settings do not change the app. ci.yml defines this job, so it stays relevant.
   /^\.github\/(?!workflows\/ci\.yml$)/,

@@ -30,7 +30,7 @@ const whiteWall = {
     outer: { kind: 'wrap', insets: all(mm(10)) },
     safe: { back: all(mm(5)), spine: all(mm(2)), front: all(mm(5)) },
     foldAvoidance: { back: mm(12), front: mm(12) },
-    output: { ...output, maximumFileSize: 250_000_000 },
+    output: { ...output, maxFileSize: 250_000_000 },
   },
 } satisfies { interior: PrintSpecification['interior']; cover: Wrap };
 
@@ -80,7 +80,7 @@ test('the WhiteWall wrap uses the physical cover panels and grows at the expecte
     { x: 284, y: 0, width: 12, height: 296 },
     { x: 307, y: 0, width: 12, height: 296 },
   ]);
-  assert.equal(output.maximumFileSize, 250_000_000);
+  assert.equal(output.maxFileSize, 250_000_000);
 
   const interim = resolveCover(spec, interiorSequence(spec, 16).count);
   assert.equal(interim.status, 'provisional');

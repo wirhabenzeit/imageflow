@@ -45,7 +45,7 @@ How an agent edits an ImageFlow book through the MCP server. The template API to
 
 ### Orientation
 
-1. Call `list_projects` to get the handle and input revision of the open, authorized book.
+1. Call `list_books` to get the handle and input revision of each open book. Several books can be open: pass the handle of the one you mean as `project` in every later call. Its `folder` tells books with the same title apart.
 2. Call `get_authoring_context`. It returns the parsed template declarations (`template`), saved and current template identity, the files under `template/`, a table of contents of the API reference (`topics`) and the shipped examples (`examples`). Ask for the topics you need with `docs: ['list-parameters', …]`, for example sources with `includeExamples: ['minimal']`, and for template or Markdown files with `includeSource`. Those calls return just what they ask for, without the declarations again; one for topics or examples alone has no `revision` either.
 3. Call `inspect_book` for the saved spreads, sources and parameter values. The `elements` view measures boxes and elements of one spread after whole-book text flow.
 
@@ -53,11 +53,11 @@ How an agent edits an ImageFlow book through the MCP server. The template API to
 
 - Edit `template/` TSX, CSS and assets directly with your workspace tools.
 - Edit registered Markdown at its source location; linked Markdown stays outside the package.
-- Edits to Markdown and `template/` files are not Undo steps in ImageFlow, and the book's history records their names, not their contents: only `apply_project_changes`, `import_sources` and `rename_source` saves can be undone in the app. Before a larger pass over texts or template files, such as a proofreading or translation pass, keep a copy of the files you change (or use the book's git repository, if it has one) and tell the user how to go back.
-- Use `apply_project_changes` for sheet/page changes in `project.json` and metadata changes in `photos.json`. See [Project commands and preview targets](#project-commands-and-preview-targets) for examples. Address split-page content with `page: 'left' | 'right'` beside `spread`; unaddressed content commands return `SPREAD_SHOWN_AS_PAGES`.
+- Edits to Markdown and `template/` files are not Undo steps in ImageFlow, and the book's history records their names, not their contents: only `apply_book_changes` and `import_sources` saves can be undone in the app. A `rename_source` is recorded in the book's history, but is not an Undo step. Before a larger pass over texts or template files, such as a proofreading or translation pass, keep a copy of the files you change (or use the book's git repository, if it has one) and tell the user how to go back.
+- Use `apply_book_changes` for sheet/page changes in `project.json` and metadata changes in `photos.json`. See [Project commands and preview targets](#project-commands-and-preview-targets) for examples. Address split-page content with `page: 'left' | 'right'` beside `spread`; unaddressed content commands return `SPREAD_SHOWN_AS_PAGES`.
 - While an editor is active, dry runs and draft checks still validate against saved inputs. Saves that change only other spreads go through; a blocked save (one touching the editor's spread or page, or anything book-wide) reports `EDIT_IN_PROGRESS` with the active editor when available. `inspect_book` with `view: "summary"` also shows it.
 - Copy new content into `inbox/` and call `import_sources`. Then assign the returned IDs with a command batch.
-- Parameter commands use saved scopes: `document`, `spread`, `box` or `element`. An element editor can also own spread parameters; use `scope: 'spread'` for those fields, not `scope: 'element'`.
+- Parameter commands use saved scopes: `document`, `spread`, `cover`, `box` or `element`. An element editor can also own spread parameters; use `scope: 'spread'` for those fields, not `scope: 'element'`.
 - Mark a single user-written string the page prints with `<ctx.Text presentation="inline">`, so it is typed where it prints ([inline-text](#inline-plain-text-inline-text)). Small text at whole-spread zoom opens the panel instead.
 - To find the parameter a request means, read each parameter's description with its unit, range and options. Give new parameters a description when their meaning or direction is not obvious from the label.
 - To start or extend a template, read the [package](#package) topic's example table, fetch the closest example with `includeExamples` and copy its layout.
@@ -66,9 +66,10 @@ How an agent edits an ImageFlow book through the MCP server. The template API to
 
 ### Verifying
 
+- A tool result is an error (`isError`) only when the call itself failed, and then has `error: { code, message }` with a SCREAMING_SNAKE `code`, such as `SPREAD_NOT_FOUND` or `REVISION_CONFLICT`. A check that ran and found problems is a successful result: read its `state`, `checks` and `diagnostics`, whose codes are kebab-case, such as `text-overflow`.
 - Call `check_book` with a spread preview after every edit. Images include whole-book text flow. Layout errors carry the spread and template source line; text that runs out of its box or overlaps other text is reported per block.
 - Set `typescript: true` to type-check template sources against the installed runtime. Type errors do not suppress usable images.
-- Preview a new or unused layout before saving it: call `check_book` with `draft.operations` (an `insert_spread` with a `ref`) and target the preview at its `$ref`. Then apply the same operations with `apply_project_changes` to save them. A book whose page count the format does not take yet (one spread added to a book that grows in steps of four pages) gets a `page-sequence` warning that names the pages to fill before export; save it anyway, and fit the page count before export, where it is an error.
+- Preview a new or unused layout before saving it: call `check_book` with `draft.operations` (an `insert_spread` with a `ref`) and target the preview at its `$ref`. Then apply the same operations with `apply_book_changes` to save them. A book whose page count the format does not take yet (one spread added to a book that grows in steps of four pages) gets a `page-sequence` warning that names the pages to fill before export; save it anyway, and fit the page count before export, where it is an error.
 - Use `preview.target.spreads` for a contact sheet of up to 12 spreads, and `box` or `element` targets for close-ups. `guides` and `labels` add trim, safe-area and box outlines.
 - Stress-test layouts with `check_book` `fixtures`: synthetic typical, long, empty, portrait-photo, valid-GPX and malformed-file content per format, with a coverage matrix and a bannered fixture contact sheet that is never the saved book. Coverage names the checks that did not run. `params` and `document` test settings at other values than their defaults, such as `{ "photoEdge": "bleed" }`.
 - To choose photos, call `inspect_book` with `view: "sources"`, `unplaced: true` or `captured: { from, to }`, and `sheet: {}`: an image of up to 48 photos, uncropped, with their IDs and capture times. Photo records carry the original's `width` and `height` in pixels where they are known.
@@ -76,11 +77,11 @@ How an agent edits an ImageFlow book through the MCP server. The template API to
 
 ### Revisions
 
-Every result carries the input `revision`. Pass it as `expectedRevision` to commands, page-number previews and drafts. A `REVISION_CONFLICT` means the book changed: inspect or check again before editing. Its `changed` lists the files that differ from the revision you passed (`project.json`, a text, a template file), where ImageFlow still knows that revision, and its message names the first few. Template files are inputs too, so editing `template/` also changes the revision: after a template edit, take the new `revision` from `check_book` before the next `apply_project_changes`, or it is rejected once. When the user saves the book in ImageFlow during a check, or photos change in Lightroom, the result stands for the `revision` it names, and `superseded.revision` is the one to edit next; `get_authoring_context` and `inspect_book` then return the book as it is now, with `checkedRevision` for the diagnostics of the one before. When template files, texts or photo files change, the call is repeated for you until the book is quiet; a `SOURCE_CHANGED` error means it kept changing, and names what changed. A dry run or draft against a revision that has since changed is planned at the current one and says so in `revisionMoved` and `notice`; a commit always needs the exact revision. Commands need a unique `idempotencyKey`, so a retry of the same request after a lost reply returns the original result instead of applying the batch twice, also after ImageFlow restarts. After reopening a book, `list_book_checkpoints` with the key confirms whether a batch was committed and lists what changed since.
+`list_books`, `get_authoring_context`, `inspect_book`, `check_book` and the write tools (`apply_book_changes`, `import_sources`, `rename_source`) return the input `revision`. A context call for topics or examples alone, `list_book_checkpoints`, `rebuild_dependencies` and the template library tools do not. Pass it as `expectedRevision` to commands, page-number previews and drafts. A `REVISION_CONFLICT` means the book changed: inspect or check again before editing. Its `changed` lists the files that differ from the revision you passed (`project.json`, a text, a template file), where ImageFlow still knows that revision, and its message names the first few. Template files are inputs too, so editing `template/` also changes the revision: after a template edit, take the new `revision` from `check_book` before the next `apply_book_changes`, or it is rejected once. When the user saves the book in ImageFlow during a check, or photos change in Lightroom, the result stands for the `revision` it names, and `superseded.revision` is the one to edit next; `get_authoring_context` and `inspect_book` then return the book as it is now, with `checkedRevision` for the diagnostics of the one before. When template files, texts or photo files change, the call is repeated for you until the book is quiet; a `SOURCE_CHANGED` error means it kept changing, and names what changed. A dry run or draft against a revision that has since changed is planned at the current one and says so in `revisionMoved` and `notice`; a commit always needs the exact revision. Commands need a unique `idempotencyKey`, so a retry of the same request after a lost reply returns the original result instead of applying the batch twice, also after ImageFlow restarts. After reopening a book, `list_book_checkpoints` with the key confirms whether a batch was committed and lists what changed since.
 
 ## Project commands and preview targets
 
-Pass these operations to `apply_project_changes` with `project`, `expectedRevision`, a unique `idempotencyKey`, and an Undo `label`. The same operations work in `check_book.draft.operations` with `project` and `expectedRevision`. A batch holds 1–100 operations in execution order. Use `dryRun: true` to validate without saving.
+Pass these operations to `apply_book_changes` with `project`, `expectedRevision`, a unique `idempotencyKey`, and an Undo `label`. The same operations work in `check_book.draft.operations` with `project` and `expectedRevision`. A batch holds 1–100 operations in execution order. Use `dryRun: true` to validate without saving.
 
 Use layout, format and parameter IDs from `get_authoring_context`; use spread and source IDs from `inspect_book`. A command that creates a spread can name it with `"ref":"chapter"`. Later commands and draft preview targets refer to it with the string `"$chapter"`. Use an earlier spread ID or reference in `after`, or use `null` to insert at the start. With no `after`, inserts append, before the closing page of a book that has to close on one, and duplicates follow the original.
 
@@ -117,7 +118,7 @@ The result's `affectedSpreads` lists the inserted, removed, moved or changed spr
 
 ### Parameter and list operations
 
-Use `scope:"document"` with just a `key`, or `scope:"spread"` with a `spread` and `key`. Use `scope:"box"` or `scope:"element"` with the owning box or element ID in `owner`. Add `page:"left"` or `"right"` when addressing a split page. Omit `page` for unsplit units.
+Use `scope:"document"` with just a `key`, or `scope:"spread"` with a `spread` and `key`. Use `scope:"cover"` with just a `key` for a parameter of the cover layout. Use `scope:"box"` or `scope:"element"` with the owning box or element ID in `owner`. Add `page:"left"` or `"right"` when addressing a split page. Omit `page` for unsplit units.
 
 | Operation | Example |
 | --- | --- |
@@ -160,6 +161,8 @@ Put one of these objects in `check_book.preview.target`. Page-number targets and
 | A layout family's picker, as the settings show it; `"page"` on a split sheet, and `"choose"` clicks the control with that label | `{"spread":"arrival","picker":true}` |
 | The exterior cover, or one of its boxes or elements | `{"cover":true}`, `{"cover":true,"box":"hero"}` |
 | Contact sheet of up to 12 spreads | `{"spreads":["arrival","$pair"],"columns":2}` |
+
+A preview target, `inspect.spread` and `inspect_book`'s `spread` may name a spread by the start of its ID, at least six characters that only one spread starts with; commands need the whole ID or a `$ref`. A spread that does not exist fails with `SPREAD_NOT_FOUND`, and another target the book does not have, such as a page number or a box that is not drawn, with `PREVIEW_TARGET_NOT_FOUND`.
 
 Use `side:"page"` for a format without facing pages. Close-ups and `inspect_book` element requests use `page:"left"` or `"right"` to locate a box or element on a split sheet. Contact sheets need a `preview.maxEdge` of at least 128 pixels.
 
@@ -349,6 +352,8 @@ The authoring types reject declaration mistakes that used to load silently:
 
 At runtime, for templates that are not type-checked, an unknown property anywhere in the declaration (template, format, spread, box, element, element editor or parameter) is reported as a `declaration-unknown-property` warning that names the property, its path and the property it probably meant. It is a warning rather than an error so that contract-1 templates that loaded before keep loading. When an unknown property makes the declaration invalid, for example `lable` leaving `label` missing, the declaration error lists it next to the schema error.
 
+The print output fields that were renamed before 1.0.0 are the exception: a format or cover format that still declares `minimumTextSize`, `maximumFileSize`, or `minimum` or `maximum` in `resolution`, fails to load, with an error that names the old field and the new one ([renames](#persistence-and-evolution)). Ignored, the book would lose a check or a limit without notice.
+
 ### Reusable declarations and typed IDs
 
 Declarations are plain objects, so share them as constants. `box.photo(label, parameters?)` and `box.markdown(label, { flowOrder?, parameters? })` declare boxes without repeating `type`. `box.photos(ids, label, parameters?)` declares several photo boxes with explicit IDs, typed without casts: `boxes: box.photos(['one', 'two', 'three'], (id, i) => 'Photo ' + (i + 1))`. The ID stays where the box is declared, which keeps its saved identity explicit:
@@ -405,7 +410,7 @@ A page layout's `label` names its tile in the sidebar, which shows about 10 char
 
 Page coordinates start at that page's left trim edge. `ctx.geometry.page(area?)` returns its trim, safe or bleed rectangle; `ctx.geometry.design(canvas).page(x, y, width, height)` scales a design into those local coordinates. `ctx.geometry.spread()` and requests for the facing page's geometry throw. Use `ctx.side` (`'left'`, `'right'`, or `'page'` without facing pages) to mirror artwork when needed. `<Page>` exposes the same value as `data-side` and supplies the side's outside/binding safe and bleed variables.
 
-`ctx.page` contains only this page's number: `{ left }`, `{ right }`, or `{ number }` without facing pages. A page reads only its own parameters, boxes and elements. The whole-book index remains available through `ctx.book`; anchors and credits declared by a page belong to that page, regardless of a declaration's `side`. Text flow visits the left page first, then the right, using each page's own `flowOrder`. Identical box IDs on the two pages are independent boxes.
+`ctx.pageNumbers` contains only this page's number: `{ left }`, `{ right }`, or `{ number }` without facing pages. A page reads only its own parameters, boxes and elements. The whole-book index remains available through `ctx.book`; anchors and credits declared by a page belong to that page, regardless of a declaration's `side`. Text flow visits the left page first, then the right, using each page's own `flowOrder`. Identical box IDs on the two pages are independent boxes.
 
 ### Choosing pages in the editor
 
@@ -610,7 +615,20 @@ formats: {
 defaultFormat: 'square',   // optional; otherwise the first format
 ```
 
-`printFormat({ label, trim, bleed, safe, pageCount, delivery?, ends?, output? })` builds a complete `PrintFormat` with less repetition. `bleed` and `safe` take one length for all four sides (`mm(12)`), `{ all, …sides }` where named sides override `all` (`{ all: mm(3), binding: mm(0) }`), or all four sides. `delivery` defaults to `'pages'`, `ends` to `'single-pages'`, and `output` to `{ container: 'pdf', colorSpace: 'sRGB', transparency: 'allow' }`, with given fields replacing those. The result is an ordinary `PrintFormat`. `get_authoring_context` reports every preset in full under `template.printFormats` (by format ID, `default` for a single `format`), next to the active `template.format`, its `formatId` and the `formats` labels. It describes geometry, not a printer's product: page counts, resolution, minimum text size, font rules and file-size limits come from the printer's specification.
+`printFormat({ label, trim, bleed, safe, pageCount, delivery?, ends?, output? })` builds a complete `PrintFormat` with less repetition. `bleed` and `safe` take one length for all four sides (`mm(12)`), `{ all, …sides }` where named sides override `all` (`{ all: mm(3), binding: mm(0) }`), or all four sides. `delivery` defaults to `'pages'`, `ends` to `'single-pages'` (to `'inside-covers'` when `delivery` is `'spreads'`, since a PDF of whole spreads cannot open on a single page), and `output` to `{ container: 'pdf', colorSpace: 'sRGB', transparency: 'allow' }`, with given fields replacing those. The result is an ordinary `PrintFormat`. `get_authoring_context` reports every preset in full under `template.printFormats` (by format ID, `default` for a single `format`), next to the active `template.format`, its `formatId` and the `formats` labels. It describes geometry, not a printer's product: page counts, resolution, minimum text size, font rules and file-size limits come from the printer's specification.
+
+`output` says what the printer's PDF must be. Only `container`, `colorSpace` and `transparency` are required, and `printFormat` fills those in; a check whose field is left out does not run.
+
+| Field | Value | What it does |
+| --- | --- | --- |
+| `container` | `'pdf'` | The file format. PDF is the only one. |
+| `colorSpace` | `'sRGB'` | The colour space of the PDF. sRGB is the only one. |
+| `transparency` | `'allow'` or `'forbid'` | With `'forbid'`, export reports every page whose PDF uses transparency. |
+| `resolution` | `{ min, target, max }` in ppi, with `min` ≤ `target` ≤ `max` | A placed photo below `min` at its printed size is an error (`photo-resolution-low`), and the crop toolbar marks it low, or fair below `target`. `<RenderedImage>` pictures are drawn at `target` for export (300 when left out). Export loads photos no larger than `max` needs (300 when left out). |
+| `minTextSize` | A length, such as `pt(7)` | The Book check warns about smaller text (`text-too-small`), except in nodes marked `decorative`. |
+| `maxFileSize` | `{ pages, cover? }` in bytes; in a cover format's `output`, one number | Export reports a larger PDF (`pdf-file-size`): `pages` limits the content PDF, `cover` the cover PDF unless the cover format has a limit of its own. |
+
+A cover format's `output` has the same fields, with `maxFileSize` as a number. Photos on the cover are checked and loaded by the cover's `resolution`.
 
 Each entry is a complete `PrintFormat`, so presets may differ in bleed, safe area, page-count rules and output limits, not only in trim. Every format is validated when the template loads (schema and geometry: PDF edges between 10 and 1000 mm, binding bleed within the facing page, safe insets leaving room inside the trim), so a broken preset is a template error rather than something a book discovers after switching to it. The choice is stored as `format` in `project.json` and applies to the whole book. A project without it uses `defaultFormat`, else the first format. A project naming a format the template no longer has is previewed in the default format, but the Book check reports an error, so export asks for confirmation until a format is chosen again. A template with a single `format` ignores the project's choice.
 
@@ -624,9 +642,9 @@ Declare `coverFormats` keyed by interior format ID, and `coverLayouts`. Covers a
 
 Each cover layout renders one full exterior sheet. It can declare photo boxes, parameters, and elements with generated controls. The render context provides `cover.sheet`, `cover.trim`, and `cover.regions` for the back, spine, front and optional flaps, in millimetres. Use `cover.safe` for text placement. A region can have a `null` safe area if its insets consume the available space. `cover.sheet` starts at negative trim-relative coordinates so artwork can extend into the wrap or bleed.
 
-Otherwise a cover layout reads what a spread layout reads (`CoverRenderContext`): `params`, `document`, `boxes` and `elements`, `edit`, `Text`, `Caption`, `PhotoBox` and `Element`, `mode` and `view`, and `book`, the whole book as every spread sees it. A cover can name the book's page count on the spine (`ctx.book.pages`, or `ctx.interiorPages` for the count its spine is sized for), show the first photo of the book (`ctx.book.spreads`), or read an anchor's page. `format` is the interior format the cover wraps, so the cover can match the pages' type sizes. Only what places a spread among the pages is missing: `page`, `side` and `spread`, and `geometry` has only `inset`, `grid` and `css`, since the cover's own sheet is `cover`.
+Otherwise a cover layout reads what a spread layout reads (`CoverRenderContext`): `params`, `document`, `boxes` and `elements`, `edit`, `Text`, `Caption`, `PhotoBox` and `Element`, `mode` and `view`, and `book`, the whole book as every spread sees it. A cover can name the book's page count on the spine (`ctx.book.pageCount`, or `ctx.interiorPageCount` for the count its spine is sized for), show the first photo of the book (`ctx.book.spreads`), or read an anchor's page. `format` is the interior format the cover wraps, so the cover can match the pages' type sizes. Only what places a spread among the pages is missing: `pageNumbers`, `side` and `spread`, and `geometry` has only `inset`, `grid` and `css`, since the cover's own sheet is `cover`.
 
-The editor shows the cover as the book's first sheet, above the first spread, in the canvas and the thumbnails. It is selected and edited as a spread is: its boxes and elements are clicked to edit, `presentation="inline"` text is typed on the cover, photos are cropped and dropped on it, an element with an `editor` opens it over the cover, a node marked with document parameters a document editor owns opens that editor, and the Inspector's layout picker previews the cover in each of its layouts. Element editors opened from the cover get the cover's context: `context.page` is empty and `context.spread` is `'.cover'`. Export exports the selected sheet's PDF, and the menu beside it the other one. Switching a cover's layout keeps its content by box, element and parameter ID. The Book check runs the spreads' checks on it too: undeclared or missing boxes, template `issue()` findings, photo resolution, sources, fonts, text size and safe areas (fold avoidance counts as outside them), and text that overflows or overlaps.
+The editor shows the cover as the book's first sheet, above the first spread, in the canvas and the thumbnails. It is selected and edited as a spread is: its boxes and elements are clicked to edit, `presentation="inline"` text is typed on the cover, photos are cropped and dropped on it, an element with an `editor` opens it over the cover, a node marked with document parameters a document editor owns opens that editor, and the Inspector's layout picker previews the cover in each of its layouts. Element editors opened from the cover get the cover's context: `context.pageNumbers` is empty and `context.spread` is `'.cover'`. Export exports the selected sheet's PDF, and the menu beside it the other one. Switching a cover's layout keeps its content by box, element and parameter ID. The Book check runs the spreads' checks on it too: undeclared or missing boxes, template `issue()` findings, photo resolution, sources, fonts, text size and safe areas (fold avoidance counts as outside them), and text that overflows or overlaps.
 
 Print specifications can use fixed widths or inclusive page-count bands for the spine and both flaps. Bands cover every valid interior page count, with printer rounding applied in the source unit. Interior page counts include blank pages. Guides and provisional sizing appear in the editor and preview metadata.
 
@@ -708,7 +726,7 @@ In `PrintFormat` the flag is `structure.facingPages`, and the format's schema de
 
 The `all` shorthand of `bleed` and `safe` works in both. A side name of the other kind is a schema error with a hint. Geometry is validated the same way: without facing pages, the PDF page is the trim plus the left and right bleed wide, and the safe insets must leave space inside the trim.
 
-Layouts for these formats use `span: 'page'` (see [Spread spans](#spread-spans)). In a format without facing pages, `ctx.format` and `ctx.geometry` describe one page: `ctx.format.facingPages` is `false`, `bleed` and `safe` have `left` and `right`, `spreadWidth` is the page width, `ctx.geometry.page(area?)` takes no side and `ctx.geometry.spread()` throws. `ctx.page` is `{ number }`, anchors report `side: 'page'`, and `ctx.book.pages` counts pages as usual. `<Spread>` sets `--bleed-left`, `--bleed-right`, `--safe-left` and `--safe-right` instead of the outside and binding variables. The export has one PDF page per unit, with bleed on all four sides and a TrimBox inset by the bleed on each edge.
+Layouts for these formats use `span: 'page'` (see [Spread spans](#spread-spans)). In a format without facing pages, `ctx.format` and `ctx.geometry` describe one page: `ctx.format.facingPages` is `false`, `bleed` and `safe` have `left` and `right`, `spreadWidth` is the page width, `ctx.geometry.page(area?)` takes no side and `ctx.geometry.spread()` throws. `ctx.pageNumbers` is `{ number }`, anchors report `side: 'page'`, and `ctx.book.pageCount` counts pages as usual. `<Spread>` sets `--bleed-left`, `--bleed-right`, `--safe-left` and `--safe-right` instead of the outside and binding variables. The export has one PDF page per unit, with bleed on all four sides and a TrimBox inset by the bleed on each edge.
 
 The Wall calendar starter, `sample/calendar/template/index.tsx`, is a complete example: two landscape formats without facing pages, a cover and a month layout, months numbered by `month` anchors (`ctx.book.anchors('month')`), and type sizes scaled with the trim width.
 
@@ -920,10 +938,10 @@ type RenderContext = {
       location?: { latitude: number; longitude: number };
       camera?: { make?: string; model?: string };
     } | null;
-    text?: { title?: string; part: number; parts: number; meta: TextMeta } | null;  // flow position and YAML header fields for Markdown boxes
+    text?: { title?: string; part: number; partCount: number; meta: TextMeta } | null;  // flow position and YAML header fields for Markdown boxes
   }>;
   elements: Record<ElementId, { params: ElementParams }>;
-  page: { left?: number; right?: number; number?: number };  // page numbers: left/right, or number without facing pages
+  pageNumbers: { left?: number; right?: number; number?: number };  // page numbers: left/right, or number without facing pages
   side?: 'left' | 'right' | 'page';          // definite for a page() layout; see Page layouts
   format: ResolvedFormat;                   // trim, bleed, safe area in mm, for the chosen format
   formatId: string;                         // the chosen key of `formats`, or 'default'
@@ -936,7 +954,7 @@ type RenderContext = {
   PhotoBox; MarkdownBox; Element;          // the platform components, typed to this layout's IDs
   Text;                                     // shows a string parameter and makes it editable
   book: {                                   // the whole book, as seen from this spread
-    pages: number;
+    pageCount: number;
     anchor(id: string): Anchor | undefined; // the anchor with this ID (see Anchors)
     anchors(id?: string): Anchor[];         // all anchors with this ID, or all anchors, in page order
     spreads: BookSpread[];                  // every spread's pages and placed photos (see Book index)
@@ -1170,25 +1188,25 @@ An anchor marks a whole page, not a point found by measuring the render. Text fl
 `ctx.book.spreads` lists every spread of the book in order, with its pages and the photos placed on it, for photo credits, picture indexes and contents pages. No anchors are needed for it:
 
 ```ts
-type BookPhotoPlacement = { page?: 'left' | 'right'; box: string; photoId: string | null; photo: Photo | null };
+type BookPhotoPlacement = { side?: 'left' | 'right'; box: string; photoId: string | null; photo: Photo | null };
 type BookSpread = {
   id: string;                                  // the spread's stable instance ID
   layout?: string;                             // the shown spread layout; absent when split
   pages?: Partial<Record<'left' | 'right', { layout?: string; photos: BookPhotoPlacement[] }>>;
-  page: { left?: number; right?: number; number?: number };  // as ctx.page
-  photos: { page?: 'left' | 'right'; box: string; photoId: string | null; photo: Photo | null }[];
+  pageNumbers: { left?: number; right?: number; number?: number };  // as ctx.pageNumbers
+  photos: { side?: 'left' | 'right'; box: string; photoId: string | null; photo: Photo | null }[];
 };
 ```
 
 ```tsx
 for (const spread of ctx.book.spreads)
-  for (const { photo } of spread.photos) if (photo?.credit) credits.push([photo.credit, spread.page.left ?? spread.page.number]);
+  for (const { photo } of spread.photos) if (photo?.credit) credits.push([photo.credit, spread.pageNumbers.left ?? spread.pageNumbers.number]);
 ```
 
 [`photo-story.tsx`](examples/photo-story.tsx) has a complete credits layout; the photobook starter's *Picture list* page lists every photo once with its pages and credit. It works out each entry's height from its text before rendering, so it knows where every entry goes: the list continues across every *Picture list spread* in book order, the last one reports `template:picture-list-full` in the Book check when photos are left over, and `template:picture-credit-cut` names a photo whose credit or page list is too long to show in full. To find or leave out the current spread, compare with `ctx.spread`: `ctx.book.spreads.filter(({ id }) => id !== ctx.spread)`.
 
 - **From saved data, before render.** Like anchors, the index is built from the saved book and the template's declarations before any spread renders. It never looks at another spread's rendered output, so every spread, the editor's context, MCP artwork and export read the same index, and the same book always gives the same index. It is frozen; changing it throws. The Inspector's layout previews redraw when it changes, such as when a photo is placed or its credit edited on another spread.
-- **Pages.** `page` is the spread's own `ctx.page`: `left` and `right`, one of them for a single page at a book end, or `number` in a format without facing pages. For a spread layout, which page a box is on is the layout's business. On a split sheet each placement carries `page`, and `pages.left`/`pages.right` expose the shown page layout and photos independently.
+- **Pages.** `pageNumbers` is the spread's own `ctx.pageNumbers`: `left` and `right`, one of them for a single page at a book end, or `number` in a format without facing pages. For a spread layout, which page a box is on is the layout's business. On a split sheet each placement carries `side`, and `pages.left`/`pages.right` expose the shown page layout and photos independently.
 - **Photos.** `photos` lists the photo boxes of the spread's current layout, in declaration order, including empty ones. `photoId` is `null` for an empty box. `photo` is the photo's metadata, the same object shape as `ctx.boxes[id].photo`, or `null` when the box is empty or its photo is missing from the book. A photo placed in several boxes appears once per placement. Content a spread keeps from a layout it no longer uses is not listed, and a spread whose layout the template no longer declares lists no photos. Markdown boxes are not listed.
 - **No images.** The index has metadata and assignments only, no photo URLs or rendered thumbnails.
 
@@ -1197,23 +1215,23 @@ for (const spread of ctx.book.spreads)
 `ctx.book.texts` lists every Markdown source the book places, in the order the book first shows them, with its [header fields](#text-metadata) and the boxes it flows through. A page without a Markdown box of its own reads a text's header here: a map marks the places of the story on its facing page, a photo page between two story pages carries their running header.
 
 ```ts
-type BookTextPlacement = { spread: string; page?: 'left' | 'right'; box: string; part: number;
+type BookTextPlacement = { spread: string; side?: 'left' | 'right'; box: string; part: number;
   pageNumbers: { left?: number; right?: number; number?: number } };
 type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPlacement[] };
 ```
 
 ```tsx
 // The text on this sheet's other page, or around this page: the last text that starts before it.
-const page = ctx.page.left ?? ctx.page.right ?? ctx.page.number ?? 0;
+const page = ctx.pageNumbers.left ?? ctx.pageNumbers.right ?? ctx.pageNumbers.number ?? 0;
 const pagesOf = (text: BookText) => text.boxes.flatMap(({ pageNumbers: n }) => [n.left, n.right, n.number]).filter((p) => p !== undefined);
-const beside = ctx.book.texts.find((text) => text.boxes.some((placed) => placed.spread === ctx.spread && placed.page !== ctx.side));
+const beside = ctx.book.texts.find((text) => text.boxes.some((placed) => placed.spread === ctx.spread && placed.side !== ctx.side));
 const around = ctx.book.texts.findLast((text) => Math.min(...pagesOf(text)) <= page);
 const places = (beside ?? around)?.meta.places;
 ```
 
 - **Example.** The photobook starter's *Inset map* marks the `places` of the story on its facing page, in print and in its map editor, and reports `template:places-invalid` for entries it cannot mark. Its *Story* page names its `section` anchor after its text's `title` where the text starts.
 - **The template chooses.** Which text a page belongs to is the layout's decision: the one beside it, the one whose pages surround it, or one a parameter names by its `id`. ImageFlow lists facts and decides nothing.
-- **Pages.** `pageNumbers` are the book pages of the box's spread, or of its page on a split sheet, as `ctx.page`. Which page of a spread layout a box is on is the layout's business. `part` is the box's place in the chain, as its `text.part`: assigned boxes count whether or not the text reaches them.
+- **Pages.** `pageNumbers` are the book pages of the box's spread, or of its page on a split sheet, as `ctx.pageNumbers`; on a split sheet `side` names that page. Which page of a spread layout a box is on is the layout's business. `part` is the box's place in the chain, as its `text.part`: assigned boxes count whether or not the text reaches them.
 - **Same rules.** Like `spreads`, the list is built from the saved book before any spread renders and is frozen. Only shown layouts' boxes are listed, and a source whose file is missing is listed with `meta: {}`.
 
 Page layouts declare anchors for their own page, whatever `side` their declaration names. Two page layouts on one sheet may therefore declare two anchors with the same ID. Use `anchors(id)` when that is intentional; `anchor(id)` warns about ambiguity per asking page. Only shown page layouts contribute anchors and credits; remembered hidden layouts do not.
@@ -1302,7 +1320,7 @@ elements: { grid: {
 - **What ImageFlow owns:** the non-modal panel, × to close, Escape and ⌘↩, read-only mode, validation against the parameter schema, and saving. Each valid `set()` or `setSpread()` change is undoable. Closing leaves applied changes in place. Escape discards only uncommitted typing.
 - **Applying and closing:** `set()` applies changes immediately, so `set({ ... }); commit()` applies those changes and closes; `values` catches up on the next render. `commit()` finishes the active field and closes. `cancel()` closes without applying the active field; it does not revert earlier changes. These callbacks remain available to existing custom components.
 - **Changes `set()` and `setSpread()` cannot make:** a key that is not one of the editor's parameters, or a value the parameter does not allow (an enum value outside its options, a number out of range), is not applied. The other changes in the same call are. Each such problem is reported once, in the frame's console and in the dialog, with the parameters the editor edits or the values the parameter takes; it does not prevent valid edits or closing. `<Control>` for a parameter the editor does not own fails the editor with a message listing the ones it does.
-- **Context:** `context` is the spread the editor was opened from, read-only, with the same values `render` reads: `spread` and `layout` (its ID and layout), `params`, `document`, `boxes` (with each photo's metadata and each Markdown box's flow position and header fields), `elements`, `page`, `book` (page count, anchors, spreads and texts), `format` and `formatId`. The editor's own draft is applied to it: an element editor's element values (including the generated controls' draft) and the layout parameters it owns, or a document editor's own document parameters. The top-level `format` and an element editor's `document` are the context's, so they follow it too. Write helpers that need the page's place in the book against `Pick<RenderContext, 'page' | 'book' | 'document'>`, so `render` and the editor share them instead of saving a second, possibly inconsistent value. Included in the contract-1 baseline.
+- **Context:** `context` is the spread the editor was opened from, read-only, with the same values `render` reads: `spread` and `layout` (its ID and layout), `params`, `document`, `boxes` (with each photo's metadata and each Markdown box's flow position and header fields), `elements`, `pageNumbers`, `book` (page count, anchors, spreads and texts), `format` and `formatId`. The editor's own draft is applied to it: an element editor's element values (including the generated controls' draft) and the layout parameters it owns, or a document editor's own document parameters. The top-level `format` and an element editor's `document` are the context's, so they follow it too. Write helpers that need the page's place in the book against `Pick<RenderContext, 'pageNumbers' | 'book' | 'document'>`, so `render` and the editor share them instead of saving a second, possibly inconsistent value. Included in the contract-1 baseline.
 - **The context follows the book; the editor's values do not.** While the editor is open, every newer render of the book refreshes `context`: moving the spread, another photo, another format, or a changed document setting the editor does not edit. The draft is kept and nothing is reported. A change to the values the editor edits is a conflict, handled as below. Deleting the spread closes the editor.
 - **Changes from elsewhere:** if what the editor works on changes while it is open (a saved value after Reload or Undo, or a template edit that changes a default or a declaration of the parameters it handles), the panel says so and refuses to save; the user reopens the editor on the current values. During a reload, controls pause visibly and resume when the preview is ready. A rejected or failed save also pauses the editor with a message; reopening starts from confirmed saved values.
 - **Failures:** if the component throws while rendering, in an event handler or in async work, the panel shows the error and keeps Close available. Earlier applied changes remain saved. The editor counts as loaded once the component has mounted.
@@ -1390,7 +1408,7 @@ render: (ctx) => {
 - **Value:** the file's ID in the project's `files` registry, or `''`. Paths in the registry are relative to the project, so moving the project folder keeps its files.
 - **Content:** `file(id)` returns the file's name, extension and UTF-8 text, read when the project loads (files are limited to 20 MB). Preview and export render from the same text. It returns `undefined` when nothing is assigned or the assigned file cannot be read.
 - **Diagnostics:** ImageFlow reports an assigned file that is no longer registered, missing or unreadable, or whose extension is not in `accept`, as a Book check error for that element, which requires confirmation before PDF export. An unassigned file parameter is valid. The template parses the content. If it cannot, it should render without it and report a [template finding](#template-findings) that names the element, parameter and file.
-- **Example:** the starter's Map layout draws a list of GPX tracks ([List parameters](#list-parameters)) over a basemap it renders (see [Element editors](#element-editors)). A sample GPX file is available at `sample/starter/files/senja-road.gpx`.
+- **Example:** the starter's Map layout draws a list of GPX tracks ([List parameters](#list-parameters)) over a basemap it renders (see [Element editors](#element-editors)). A sample GPX file is available at `sample/starter/files/kvaenan.gpx`.
 
 ## Template findings
 
@@ -1684,6 +1702,23 @@ Identifiers start with a letter or digit, then contain letters, digits, undersco
 `project.json` has `schemaVersion` (the book format: 1, or 2 for a book with page states, which ImageFlow writes only when a book has them; see [ADR 0009](https://github.com/wirhabenzeit/imageflow/blob/main/docs/decisions/0009-page-templates.md)), `title`, `template: { id, version }`, document `params`, `texts` (ID → relative path), and ordered `spreads`. Each spread has `id`, `definition` (its current layout), and one `params`, `boxes` and `elements` state shared by all its layouts; see [Switching layouts](#switching-layouts). The example above shows one spread, not a complete project. Photo metadata is keyed by stable photo ID in `photos.json`; dimensions are derived from image files. Crop centers are normalized 0–1; zoom is 1–20. Constraints are checked on rendering; invalid saved values remain stored and render using defaults. Sources remain in the project even when no box uses them.
 
 New projects copy the starter template. Updating the app does not replace existing project templates. Every supported contract-1 runtime provides the baseline above. Extensions after the first public release will use `requires`; keep the app and authoring declarations aligned. Renaming an ID or moving a parameter between scopes requires an explicit project-data migration; there is no automatic migration framework. Photobook starter 0.9.0 replaced the document `paper` and `accent` parameters with `theme`, moved `textSize` from the story and text layouts to the document, replaced the grids' `gutter` with the document `spacing`, removed the calendar layout (the Wall calendar starter has its own) and anchors stories as `section` under `chapter` openers; books made from earlier versions keep their own template and are not migrated.
+
+Before 1.0.0 these names of the template API changed, without aliases. A template written for a beta has to be changed by hand; the built-in templates were (Photobook starter 0.14.0, Wall calendar 1.3.0, Typography 0.2.0), and the starter's `CHANGELOG.md` says where.
+
+| Before | From 1.0.0 |
+| --- | --- |
+| `ctx.page` (render and editor context) | `ctx.pageNumbers` |
+| `page` of a spread in `ctx.book.spreads` | `pageNumbers` |
+| `page` of a photo in `ctx.book.spreads[].photos` | `side` |
+| `page` of a box in `ctx.book.texts[].boxes` | `side` |
+| `ctx.book.pages` | `ctx.book.pageCount` |
+| `ctx.interiorPages` (cover layouts) | `ctx.interiorPageCount` |
+| `parts` of a Markdown box's `text` | `partCount` |
+| `output.resolution: { minimum, target, maximum }` | `{ min, target, max }` |
+| `output.minimumTextSize` | `output.minTextSize` |
+| `output.maximumFileSize` (formats and cover formats) | `output.maxFileSize` |
+
+A template that declares one of the old `output` names fails to load, with an error naming the old field and the new one. An old context name reads as `undefined`: type checking the template (`tsc`, or `check_book` with `typescript: true`) reports each use, and without it a page number is missing or the layout fails to render with the JavaScript error. `anchor.page`, `geometry.page()`, the `page` builder, `<Page>`, `credit.pages` and a spread's `pages` in `ctx.book.spreads` keep their names.
 
 ### Preview limitations
 

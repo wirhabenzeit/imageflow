@@ -1159,7 +1159,7 @@ export class DocumentSession {
       if (isReferenceCall(name, args) && !this.closing) return await this.service(name, args, signal, client);
       return await this.queue.run(async (queuedSignal) => {
         requestSignal = queuedSignal;
-        const mutation = (name === 'apply_project_changes' && args.dryRun !== true) || name === 'import_sources' || name === 'rename_source';
+        const mutation = (name === 'apply_book_changes' && args.dryRun !== true) || name === 'import_sources' || name === 'rename_source';
         let locked = false;
         // A book behind another Mac takes its changes before the write, or the reply says it is behind (API-025).
         // Not for a retry of a request this session committed already: its stored reply is answered as it was.

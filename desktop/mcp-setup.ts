@@ -25,7 +25,7 @@ export function claudeCodeCommand(launch: McpLaunch) {
  * keeps the extension valid when Claude Desktop does not preserve file modes and explains a moved app. */
 const launcherScript = `#!/bin/sh
 if [ ! -x "$1" ]; then
-  echo "ImageFlow is no longer at $1. Open ImageFlow, choose Connect an agent… and add it to Claude Desktop again." >&2
+  echo "ImageFlow is no longer at $1. Open ImageFlow, choose Help → Connect an Agent… and add it to Claude Desktop again." >&2
   exit 1
 fi
 ELECTRON_RUN_AS_NODE=1 exec "$@"

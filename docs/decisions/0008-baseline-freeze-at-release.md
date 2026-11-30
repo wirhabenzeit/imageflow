@@ -1,6 +1,6 @@
-# ADR 0008: The contract-1 baseline is fixed at the first public release
+# 0008: The contract-1 baseline is fixed at the first public release
 
-Status: accepted. Amends ADR 0007. Discussed in #115.
+Status: accepted, 2026-11-14. Amends [0007](0007-template-v1-baseline.md). Discussed in #115.
 
 ## Context
 

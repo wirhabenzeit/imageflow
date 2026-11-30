@@ -22,8 +22,8 @@ const bookFormat = (label: string, width: number, height: number) => printFormat
   safe: mm(5),
   pageCount: { min: 28, max: 112, step: 4 },
   output: {
-    resolution: { minimum: 180, target: 250, maximum: 300 }, minimumTextSize: pt(8),
-    maximumFileSize: { pages: 500_000_000 },
+    resolution: { min: 180, target: 250, max: 300 }, minTextSize: pt(8),
+    maxFileSize: { pages: 500_000_000 },
   },
 });
 
@@ -56,9 +56,9 @@ const bookClass = (document: Pick<Document, 'theme' | 'headingFont'>) => 'field-
 
 /** Paper, folios, and spread root. Pass `bled` for pages covered by a photo, which get no page number. */
 function Paper({ context, bled = {}, children }: {
-  context: Pick<Context, 'document' | 'page'>; bled?: { left?: boolean; right?: boolean }; children?: ImageFlowNode;
+  context: Pick<Context, 'document' | 'pageNumbers'>; bled?: { left?: boolean; right?: boolean }; children?: ImageFlowNode;
 }) {
-  const { document, page } = context;
+  const { document, pageNumbers: page } = context;
   return <Spread className={bookClass(document)} style={{ '--text-size': document.textSize + 'pt' }}>
     <div className="bleed paper" />
     {children}
@@ -69,9 +69,9 @@ function Paper({ context, bled = {}, children }: {
 
 /** Reusable page paper. Its geometry and folio belong only to the side being rendered. */
 function PagePaper({ context, bled = false, children }: {
-  context: Pick<Context, 'document' | 'page' | 'side' | 'geometry'>; bled?: boolean; children?: ImageFlowNode;
+  context: Pick<Context, 'document' | 'pageNumbers' | 'side' | 'geometry'>; bled?: boolean; children?: ImageFlowNode;
 }) {
-  const { document, page } = context;
+  const { document, pageNumbers: page } = context;
   const number = page.left ?? page.right ?? page.number;
   return <Page className={bookClass(document)} style={{ '--text-size': document.textSize + 'pt' }}>
     <div className="paper" style={context.geometry.css(context.geometry.page('bleed'))} />
@@ -154,8 +154,8 @@ const boxPages: Record<string, Record<string, 'both'>> = {
   panorama: { hero: 'both' },
 };
 function pagesOf(spread: BookSpread, box: string, side?: 'left' | 'right'): number[] {
-  if (side) { const number = spread.page[side]; return number === undefined ? [] : [number]; }
-  const { left, right, number } = spread.page;
+  if (side) { const number = spread.pageNumbers[side]; return number === undefined ? [] : [number]; }
+  const { left, right, number } = spread.pageNumbers;
   if (number !== undefined) return [number];
   const pages = boxPages[spread.layout ?? '']?.[box] === 'both' ? [left, right] : [left ?? right];
   return pages.filter((at): at is number => at !== undefined);
@@ -164,10 +164,10 @@ function pagesOf(spread: BookSpread, box: string, side?: 'left' | 'right'): numb
 /** Every photo in the book once, with the pages it is on, in book order. */
 function pictureList(spreads: readonly BookSpread[]) {
   const pictures = new Map<string, { photo: Photo; pages: number[] }>();
-  for (const spread of spreads) for (const { box, page, photoId, photo } of spread.photos) {
+  for (const spread of spreads) for (const { box, side, photoId, photo } of spread.photos) {
     if (!photoId || !photo) continue;
     const entry = pictures.get(photoId) ?? pictures.set(photoId, { photo, pages: [] }).get(photoId)!;
-    for (const at of pagesOf(spread, box, page)) if (!entry.pages.includes(at)) entry.pages.push(at);
+    for (const at of pagesOf(spread, box, side)) if (!entry.pages.includes(at)) entry.pages.push(at);
   }
   return [...pictures.values()];
 }
@@ -301,7 +301,7 @@ const compass = <svg viewBox="0 0 100 100" aria-hidden="true">
 
 export default defineTemplate({
   id: 'imageflow-starter',
-  version: '0.13.6',
+  version: '0.14.0',
   label: 'Photobook',
   description: 'A travel journal with full-bleed photographs, stories, grids, maps and a picture list, in a light or a dark theme.',
   preview: './preview.jpg',
@@ -310,7 +310,7 @@ export default defineTemplate({
   // it, in their editor, the page and export.
   network: [mapOrigin, elevationOrigin],
   formats: {
-    square: { ...whiteWall.format, output: { ...whiteWall.format.output, minimumTextSize: pt(8), maximumFileSize: { pages: 500_000_000 } } },
+    square: { ...whiteWall.format, output: { ...whiteWall.format.output, minTextSize: pt(8), maxFileSize: { pages: 500_000_000 } } },
     landscape: bookFormat('Landscape · 32 × 24 cm', 320, 240),
     blurbJacket: blurb.format,
   },

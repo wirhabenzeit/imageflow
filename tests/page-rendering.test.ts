@@ -34,7 +34,7 @@ const template = chooseFormat(templateSchema.parse(normalizeTemplate({ id: 'page
       render: (ctx: RenderContext) => createElement(Page, { className: ctx.side },
         createElement(ctx.Text, { parameter: 'heading', rect: ctx.geometry.page('safe') }),
         createElement(ctx.MarkdownBox, { id: 'story', rect: ctx.geometry.page() }),
-        createElement(ctx.Element, { id: 'grid' }, JSON.stringify(ctx.page))) }),
+        createElement(ctx.Element, { id: 'grid' }, JSON.stringify(ctx.pageNumbers))) }),
   }) })));
 const book = (spread: SpreadState = split): RenderProject => ({
   project: projectSchema.parse({ schemaVersion: 2, title: 'Pages', template: { id: 'pages', version: '1' },
@@ -85,7 +85,7 @@ test('text flow keys identical box IDs by page and orders the left page first', 
   assert.deepEqual(chains.get('story')?.map(({ spread, page, box }) => [spread, page, box]), [['s', 'left', 'story'], ['s', 'right', 'story']]);
   assert.equal(positions['s:left:story'].part, 1);
   assert.equal(positions['s:right:story'].part, 2);
-  assert.equal(positions['s:right:story'].parts, 2);
+  assert.equal(positions['s:right:story'].partCount, 2);
 });
 
 test('page layouts occupy ordinary opening and closing units with side restrictions', () => {

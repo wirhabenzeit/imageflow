@@ -1877,6 +1877,7 @@ function installMenu() {
       { id: 'help-templates', label: 'Template Authoring Guide', click: () => void shell.openExternal(site + 'templates/') },
       { id: 'help-issue', label: 'Report an Issue…', click: () => void shell.openExternal('https://github.com/wirhabenzeit/imageflow/issues/new') },
       { type: 'separator' }, { label: 'Connect an Agent…', click: () => showSettings('agents') },
+      { id: 'acknowledgements', label: 'Acknowledgements', click: () => void showAcknowledgements() },
     ] },
   ]));
 }
@@ -1943,6 +1944,17 @@ function updateMenus() {
 }
 const mcpDescriptorPath = () => join(app.getPath('userData'), 'mcp-connection.json');
 
+// Help → Acknowledgements opens the third-party notices in the default text viewer. Staging writes them
+// (scripts/generate-notices.mjs) and packaging keeps them outside app.asar, where another app can read them.
+const acknowledgementsPath = () => {
+  const appPath = app.getAppPath();
+  return join(appPath.endsWith('.asar') ? appPath + '.unpacked' : appPath, 'THIRD-PARTY-NOTICES.txt');
+};
+async function showAcknowledgements() {
+  const failure = await shell.openPath(acknowledgementsPath());
+  if (failure) dialog.showErrorBox('The acknowledgements could not be opened.', devServer ? 'They are written when the app is staged; npm run dev does not write them. Use npm start.' : failure);
+}
+
 function mcpLaunch() {
   // Packaging unpacks the bridge next to app.asar so ImageFlow's executable can run it as a plain Node script.
   const appPath = app.getAppPath();
@@ -1986,7 +1998,7 @@ async function installMcp(target: McpClientTarget) {
   }
   if (target === 'codex') {
     const codex = await findCodex();
-    if (!codex) throw new Error('Neither the ChatGPT desktop app nor the Codex CLI was found. Install one, or add the configuration under Other agents manually.');
+    if (!codex) throw new Error('Neither the ChatGPT desktop app nor the Codex CLI was found. Install one, or add the configuration under Claude Code and other agents manually.');
     await addToCodex(codex, launch);
     return 'Added ImageFlow to ChatGPT and Codex. Start a new task in ChatGPT or Codex to load its tools.';
   }
@@ -2193,7 +2205,7 @@ async function enableMcp() {
     onClientsChanged: (clients) => { mcpClients = clients; publishMcpSettings(); },
     onCall: async (name, args, signal, client) => {
       try {
-        if (name === 'list_projects') {
+        if (name === 'list_books') {
           const results = await Promise.all([...documents.values()].filter((document) => !document.closing)
             .map((document) => document.agentCall(name, args, signal)));
           return { projects: results.flatMap((result) => 'projects' in result && Array.isArray(result.projects) ? result.projects : []),
@@ -2203,11 +2215,11 @@ async function enableMcp() {
         if (name === 'read_library_template') {
           const book = args.project === undefined ? undefined
             : [...documents.values()].find((document) => !document.closing && document.projectSession.handle === args.project);
-          if (args.project !== undefined && !book) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_projects for current handles.');
+          if (args.project !== undefined && !book) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_books for current handles.');
           return await readLibraryTemplate(library, args as { template: string; path?: string }, book?.book.folder);
         }
         const document = [...documents.values()].find((document) => !document.closing && document.projectSession.handle === args.project);
-        if (!document) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_projects for current handles.');
+        if (!document) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_books for current handles.');
         // Queued with the book's other agent calls, so closing the book waits for the save.
         if (name === 'save_template_to_library') return await document.queue.run((queued) => saveBookTemplate(document.book.folder, args.replaceHash as string | undefined, queued), signal);
         return await document.agentCall(name, args, signal, client);
@@ -3270,7 +3282,7 @@ void app.whenReady().then(async () => {
   // The panel shows the bundle's app icon; the credits line carries the same tagline as the start window.
   app.setAboutPanelOptions({
     applicationName: 'ImageFlow', applicationVersion: app.getVersion(),
-    credits: 'Designed in code. Composed by eye.', copyright: '© 2026 The ImageFlow authors',
+    credits: 'Designed in code. Composed by eye.', copyright: '© 2026 the ImageFlow authors',
     website: 'https://github.com/wirhabenzeit/imageflow',
   });
   installMenu();

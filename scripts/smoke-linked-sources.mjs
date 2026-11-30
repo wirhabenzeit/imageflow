@@ -21,7 +21,7 @@ const file = join(external, 'Route.gpx');
 await sharp({ create: { width: 3200, height: 2400, channels: 3, background: '#275a48' } }).png().toFile(photo);
 await writeFile(text, '# Linked story\n\nWords from outside the book.');
 // Not byte for byte the book's own track, which an import would recognise as already in the book (F-044).
-await writeFile(file, (await readFile(join(root, 'sample/starter/files/senja-road.gpx'), 'utf8')) + '\n<!-- linked -->\n');
+await writeFile(file, (await readFile(join(root, 'sample/starter/files/kvaenan.gpx'), 'utf8')) + '\n<!-- linked -->\n');
 const packaged = process.argv.includes('--packaged');
 const app = await _electron.launch({ executablePath: packaged ? packagedMacExecutable(root) : electron, args: [...(packaged ? [] : [join(root, '.build/desktop')]), '--user-data-dir=' + join(work, 'profile')], env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' } });
 const stderr = [];

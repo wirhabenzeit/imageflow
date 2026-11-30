@@ -4,7 +4,9 @@ from blurb_probe import PAPERS, Samples, maximum_pages
 from blurb_bands import validate_boundaries
 from whitewall_rules import spine_width_mm
 ROOT=pathlib.Path(__file__).parent
-rows=json.loads((ROOT/'whitewall-samples.json').read_text());errors=[]
+# The measurements the app's tests check against (tests/print-presets.test.ts) are kept in tests/fixtures/cover-sizing.
+DATA=ROOT.parents[1]/'tests'/'fixtures'/'cover-sizing'
+rows=json.loads((DATA/'whitewall-samples.json').read_text());errors=[]
 summary=[]
 for r in rows:
  size,paper,n=r['url'].rsplit('/',1)[1][6:-5].split('_');n=int(n)
@@ -17,7 +19,7 @@ for r in rows:
  if r['bleed']!={'Top':10,'Bottom':10,'InsideOrLeft':bleedx,'OutsideOrRight':bleedx}:errors.append((r['url'],'bleed'))
  summary.append(dict(size=size,paper=paper,pages=n,spine=round(spine,3),pdfWidth=round(2*panel+spine+2*bleedx,3),pdfHeight=height+20))
 result={'whitewall':{'samples':len(rows),'failures':errors,'dimensions':summary}}
-if (ROOT/'blurb-samples.json').exists():
+if (DATA/'blurb-samples.json').exists():
  groups=collections.defaultdict(list)
  observations=list(Samples(offline=True).rows.values())
  for r in observations:
@@ -25,7 +27,7 @@ if (ROOT/'blurb-samples.json').exists():
   dims=[tuple(map(int,m)) for m in re.findall(r'(\d+) x (\d+)',s)]
   groups[(r['size'],r['paper'],r['cover'])].append(dict(pages=r['pages'],pdf=dims[0],trim=dims[1],spine=dims[-1][0],flap=(dims[2][0] if len(dims)==4 else None)))
  result['blurb']=[dict(size=k[0],paper=k[1],cover=k[2],samples=sorted(v,key=lambda r:r['pages'])) for k,v in groups.items()]
-bands={json.loads(p.read_text())['paper']:json.loads(p.read_text()) for p in ROOT.glob('blurb-bands-*.json')}
+bands={json.loads(p.read_text())['paper']:json.loads(p.read_text()) for p in DATA.glob('blurb-bands-*.json')}
 checks=[]
 for group in result.get('blurb',[]):
  for sample in group['samples']:

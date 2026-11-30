@@ -11,7 +11,8 @@ const owner = identifier.refine((id) => id.length <= 256);
 const paddingMm = z.number().min(0).max(20).default(2).describe('Margin around the box or element, in millimetres.');
 // `spread` validates the spread target. Draft checks also accept `$alias` batch references, resolved before rendering.
 export const makePreviewRequestSchema = (spread: z.ZodType<string, string>) => {
-  const spreadId = spread.describe('Spread ID, or a $ref of a spread inserted by the draft.');
+  // An ID may be given by its start (spreadByPrefix); commands need the exact ID.
+  const spreadId = spread.describe('Spread ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.');
   return z.strictObject({
     target: z.union([
       z.strictObject({ spread: spreadId, side: z.enum(['left', 'right', 'page']).optional()
@@ -33,7 +34,7 @@ export const makePreviewRequestSchema = (spread: z.ZodType<string, string>) => {
       z.strictObject({ spreads: z.array(spreadId).min(1).max(12).describe('Up to 12 spreads, in order.'),
         columns: z.int().min(1).max(4).default(3).describe('Spreads per row.') })
         .describe('A labelled contact sheet of several spreads.'),
-    ]).describe('Spread, page, close-up or contact sheet.'),
+    ]).describe('Spread, page, cover, close-up, picker or contact sheet.'),
     bounds: z.enum(['trim', 'bleed']).default('trim').describe('Crop to the trimmed page, or include the bleed.'),
     maxEdge: z.int().min(1).max(maxPreviewEdge).default(1000).describe('Longest image edge in pixels. Contact sheets need at least 128.'),
     format: z.enum(['png', 'jpeg']).default('png').describe('Image encoding. JPEG is smaller for photo-heavy spreads.'),
@@ -78,7 +79,9 @@ export type CoverPreviewMetadata = Omit<PagePreviewMetadata, 'spread' | 'side' |
 };
 export type PreviewMetadata = PagePreviewMetadata | ContactSheetMetadata | CoverPreviewMetadata | PickerPreviewMetadata;
 
-type PreviewErrorCode = 'invalid-preview-request' | 'preview-target-not-found' |
+// An unknown spread has the code commands give it (SPREAD_NOT_FOUND); other targets a book does not have, such as a page,
+// a side, a box that is not drawn or a picker control, are preview-target-not-found.
+type PreviewErrorCode = 'invalid-preview-request' | 'spread-not-found' | 'preview-target-not-found' |
   'cover-unavailable' | 'render-failed' | 'render-timeout' | 'preview-capture-failed';
 
 export class PreviewError extends Error {
@@ -113,7 +116,7 @@ export function spreadByPrefix(ids: readonly string[], id: string) {
   if (ids.includes(id)) return id;
   const matches = id.length >= 6 ? ids.filter((candidate) => candidate.startsWith(id)) : [];
   if (matches.length === 1) return matches[0];
-  throw new PreviewError('preview-target-not-found', matches.length ? 'Several spreads start with ' + id + ': ' + matches.slice(0, 5).join(', ') + '.'
+  throw new PreviewError('spread-not-found', matches.length ? 'Several spreads start with ' + id + ': ' + matches.slice(0, 5).join(', ') + '.'
     : 'Spread ' + id + ' does not exist in this book. List spreads with inspect_book view spreads.');
 }
 
@@ -127,7 +130,7 @@ export function artworkTarget(spreads: Pick<SpreadState, 'id'>[], sequence: Retu
     return { index, side, page: side === 'page' ? { number: target.page } : { [side]: target.page }, spread: spreads[index].id };
   }
   const index = spreads.findIndex(({ id }) => id === target.spread);
-  if (index < 0) throw new PreviewError('preview-target-not-found', 'Spread ' + target.spread + ' does not exist in this book.');
+  if (index < 0) throw new PreviewError('spread-not-found', 'Spread ' + target.spread + ' does not exist in this book.');
   const { span, page } = sequence.spreads[index];
   // A unit without facing pages is one page; a single-page layout in a facing format is drawn as a spread.
   const side = ('side' in target ? target.side : 'page' in target ? target.page : undefined) ?? (page.number !== undefined ? 'page' : span === 'page' ? 'spread' : span);

@@ -33,8 +33,8 @@ test('setting a kind writes one entry for it, without duplicates', () => {
 
 test('a page and its picker read the same month from the page position', () => {
   const book = { anchors: () => [{ page: 2 }, { page: 3 }, { page: 4 }] };
-  assert.equal(monthFor({ page: { number: 3 }, book, document: { firstMonth: '2027-11-01' } }).toISOString().slice(0, 10), '2027-12-01');
-  assert.equal(monthFor({ page: { number: 4 }, book, document: { firstMonth: '2027-11-01' } }).toISOString().slice(0, 10), '2028-01-01');
+  assert.equal(monthFor({ pageNumbers: { number: 3 }, book, document: { firstMonth: '2027-11-01' } }).toISOString().slice(0, 10), '2027-12-01');
+  assert.equal(monthFor({ pageNumbers: { number: 4 }, book, document: { firstMonth: '2027-11-01' } }).toISOString().slice(0, 10), '2028-01-01');
 });
 
 // Calendar files (.ics) exported from a calendar app.

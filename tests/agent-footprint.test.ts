@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { agentFootprint, leavesEditorAlone } from '../src/agent-footprint';
 import { coverInstance } from '../src/project';
 
-const batch = (...operations: unknown[]) => agentFootprint('apply_project_changes', { operations });
+const batch = (...operations: unknown[]) => agentFootprint('apply_book_changes', { operations });
 
 test('layout-local operations name their spread, page or cover', () => {
   assert.deepEqual(batch(
@@ -32,7 +32,7 @@ test('book-wide, structural, unknown and malformed changes take the whole book',
     { op: 'future_operation', spread: 'a' }, null, 'set_title',
   ]) assert.deepEqual(batch({ op: 'set_parameter', scope: 'spread', spread: 'z', key: 'k', value: 1 }, operation), { book: true }, JSON.stringify(operation));
   assert.deepEqual(batch(), { book: true });
-  assert.deepEqual(agentFootprint('apply_project_changes', {}), { book: true });
+  assert.deepEqual(agentFootprint('apply_book_changes', {}), { book: true });
   assert.deepEqual(agentFootprint('import_sources', { kind: 'photo', paths: ['a.jpg'] }), { book: true });
 });
 

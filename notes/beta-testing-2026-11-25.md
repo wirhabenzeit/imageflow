@@ -1,6 +1,6 @@
 # Follow-up to the 24–25 November 2026 beta session
 
-The session tested ImageFlow 1.0.0-beta.23 (beta.22 for the first sync) on the Kyrgyzstan book, with 992 photos imported
+The session tested ImageFlow 1.0.0-beta.23 (beta.22 for the first sync) on a tester's book, with 992 photos imported
 from Lightroom Classic.
 
 ## Fixed

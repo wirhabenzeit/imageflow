@@ -1,6 +1,8 @@
 # 0010: Sync, revision tracking, cloud assets and web readiness
 
-Status: proposed, 2026-11-21 (revised after PR #240 review). Builds on [0001](0001-rendering.md) (rendering), [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0006](0006-template-capabilities.md) (template capabilities), [0009](0009-page-templates.md) (book format gating), the save ledger (#201) and the web companion exploration (#212). Captures long-term architectural direction and the short-term guardrails it places on persistence, revisions, asset metadata, compatibility and trust. Sync transports, authentication and web editing scope remain deferred.
+Status: accepted, 2026-11-21 (revised after PR #240 review); the guardrails and milestone 1 implemented (#246, #250, #251). Builds on [0001](0001-rendering.md) (rendering), [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0006](0006-template-capabilities.md) (template capabilities), [0009](0009-page-templates.md) (book format gating), the save ledger (#201) and the web companion exploration (#212). Captures long-term architectural direction and the short-term guardrails it places on persistence, revisions, asset metadata, compatibility and trust. Sync transports, authentication and web editing scope remain deferred.
+
+Superseded in part by [0012](0012-sync-backend-and-library.md): a folder that a sync service manages is no longer offered as a transport (the folder store stays for tests and development), sync is set up once per Mac instead of per book, and a configured backend is inside the user's trust boundary.
 
 ## Problem
 

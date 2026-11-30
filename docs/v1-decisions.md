@@ -1,6 +1,8 @@
 # v1 decisions
 
-Status: agreed, 2026-11-09. These decisions narrow [content-template-contract.md](content-template-contract.md) for the first version. Where they conflict with open questions in the contract, this document wins for v1. The template API is specified in [template-api.md](template-api.md).
+> **Historical document, not maintained.** These are the decisions for the first version as agreed on 2026-11-09. Much of it was later decided differently (covers, editing on the canvas, Markdown editing in the app, `.imageflow` document packages, the template library): the [decision records](decisions/0001-rendering.md) from 0002 on, the [user guide](guide/getting-started.md) and the [template API](template-api.md) describe the app as it is.
+
+Status: historical (agreed 2026-11-09, since superseded as noted above). These decisions narrow [content-template-contract.md](content-template-contract.md) for the first version. Where they conflict with open questions in the contract, this document wins for v1. The template API is specified in [template-api.md](template-api.md).
 
 ## Rendering
 

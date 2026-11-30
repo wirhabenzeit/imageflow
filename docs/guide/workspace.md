@@ -14,7 +14,7 @@ The title bar shows the document name and icon, Undo, Redo and Export. Command-c
 | Templates | Manage Templates… |
 | View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Photos (Sort Photos By, Group Photos, Show Capture Time, Show Source Indicators), Presentation ⇧W, Present from Beginning ⌥⇧W |
 | Window | Minimize, Zoom, Welcome to ImageFlow ⇧⌘1, Bring All to Front |
-| Help | ImageFlow Help, Keyboard Shortcuts, Template Authoring Guide, Report an Issue…, Connect an Agent… |
+| Help | ImageFlow Help, Keyboard Shortcuts, Template Authoring Guide, Report an Issue…, Connect an Agent…, Acknowledgements |
 
 In a book with a cover, **Export PDF…** reads **Export Cover PDF…** while the cover is selected and **Export Content PDF…** otherwise. While the book holds photos from Lightroom Classic or Apple Photos, **View → Photos** also has a submenu for that source's marks. **Presentation** is unavailable while an editor is open on the page, and **Stop Trusting This Book’s Template…** applies only to a book you trust. **File → Sync** shows **Set Up Sync…** until sync is set up and **Manage Synced Books…** afterwards.
 

@@ -5,7 +5,7 @@ import type { LayoutPickerProps, RenderContext } from 'imageflow';
 const format = printFormat({
   label: 'Example · 20 × 20 cm', trim: { width: mm(200), height: mm(200) },
   bleed: { all: mm(3), binding: mm(0) }, safe: { all: mm(12), binding: mm(15) },
-  ends: 'inside-covers', pageCount: { min: 2, max: 200, step: 2 }, output: { minimumTextSize: pt(7) },
+  ends: 'inside-covers', pageCount: { min: 2, max: 200, step: 2 }, output: { minTextSize: pt(7) },
 });
 
 // Every variant is an ordinary layout with fixed boxes. Shared IDs carry content between them: the 2×2 boxes sit in

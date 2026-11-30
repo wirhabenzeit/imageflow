@@ -29,7 +29,7 @@ export function textAssignments(book: RenderProject, template: Template) {
     const text = book.texts[source];
     const meta = (text === undefined ? null : splitFrontmatter(text).meta) ?? {};
     chain.forEach(({ spread, page, box }, index) => {
-      positions[spread + ':' + (page ? page + ':' : '') + box] = { part: index + 1, parts: chain.length, title, meta };
+      positions[spread + ':' + (page ? page + ':' : '') + box] = { part: index + 1, partCount: chain.length, title, meta };
     });
   }
   return { chains, positions };

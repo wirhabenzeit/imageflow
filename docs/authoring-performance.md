@@ -1,5 +1,7 @@
 # Large-book authoring benchmark
 
+> **Historical document, not maintained.** This is a measurement of two commits from 2026-11-11, kept as the record of that optimization. The numbers are not those of the current app; `node scripts/bench-authoring.mjs` measures it again.
+
 On the fixture measured here, repeated context and inspection calls fell from about 31 seconds to 0.12 seconds. A requested preview fell from a 22.3-second median to 1.10 seconds. All 18 tool calls in each run completed successfully, with no layout diagnostics or timeouts.
 
 This comparison covers baseline `4b9f0b61072613b1b596dd7c3e8b81d8b8eba3e2` and optimized implementation `502b8aac17c6fa4d47ad56d29c1060c76a7728a4`. The changes combine a session input-digest index, reuse of completed inspection checks, and a bounded cache of photo renditions retained only after successful input verification. Explicit preview requests still render the complete book in a fresh private check folder.
