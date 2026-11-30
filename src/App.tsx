@@ -2626,7 +2626,7 @@ export function App() {
                 toolbarHost={canvasWrap.current}>
                 {/* The box's photo and its own parameters (such as Show caption) sit with the selected photo. Replacing or
                     removing the photo ends the selection. */}
-                {cropState && summary && <div className="crop-params crop-content">
+                {cropState && summary && <div className="crop-params">
                   <PhotoContent summary={summary} spread={scopeSpread(sheetById(cropping.spread), cropping.page)!} box={cropping.box} compact values
                     label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} turn={turnCropped}
                     change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />

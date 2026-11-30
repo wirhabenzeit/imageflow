@@ -9,7 +9,7 @@ import { Icon } from './Icon';
 // Done, the primary button of every bar, with the key that does the same in that bar: ↩, or ⌘↩ where Return belongs
 // to the field being edited. The accessible name stays "Done", without the key.
 export function DoneButton({ shortcut, disabled, done }: { shortcut: '↩' | '⌘↩'; disabled?: boolean; done: () => void }) {
-  return <button type="button" className="primary bar-done" aria-label="Done" title={'Done (' + shortcut + ')'} disabled={disabled} onClick={done}>
+  return <button type="button" className="primary" aria-label="Done" title={'Done (' + shortcut + ')'} disabled={disabled} onClick={done}>
     Done <kbd className="bar-shortcut">{shortcut}</kbd></button>;
 }
 
@@ -18,7 +18,7 @@ export function DoneButton({ shortcut, disabled, done }: { shortcut: '↩' | '�
 // host must not treat the field's loss of focus as leaving it (which applies typing) while the question is open.
 // Escape again keeps editing. Above a bar it is a flyout; `inline` puts it in the flow of a panel that scrolls.
 export function DiscardPrompt({ subject, keep, discard, inline = false }: { subject: string; keep: () => void; discard: () => void; inline?: boolean }) {
-  return <div className={inline ? 'discard-prompt discard-prompt-inline' : 'discard-prompt bar-flyout inline-text-note'} role="alertdialog" aria-label="Discard changes"
+  return <div className={inline ? 'discard-prompt-inline' : 'bar-flyout inline-text-note'} role="alertdialog" aria-label="Discard changes"
     onKeyDown={(event) => {
       // Return on a button here presses it; it is not the editor's Return, which would apply and close.
       event.stopPropagation();

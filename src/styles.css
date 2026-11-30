@@ -212,28 +212,6 @@ body { margin: 0; }
 .preview-state { position: absolute; top: 10px; right: 18px; z-index: 2; pointer-events: none;
   padding: 4px 8px; border-radius: 4px; background: var(--control-surface); box-shadow: 0 1px 3px #0002; font-size: 12px; }
 
-/* List parameters: rows collapsed to a summary, expanded to their fields; a popover from a button in toolbars. */
-.pc-list { display: grid; gap: 6px; min-width: 0; }
-.pc-list-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.pc-list-item { border: 1px solid var(--control-border); border-radius: 6px; background: var(--field-surface); min-width: 0; }
-.pc-list-item.dragging { opacity: .5; }
-.pc-list-row { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 2px; }
-.studio .pc-list-summary { all: unset; flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 4px; font-size: 12px; cursor: default; border-radius: 4px; }
-.studio .pc-list-summary:focus-visible { outline: 2px solid var(--accent); }
-.pc-list-swatch { flex: none; width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px #0003; }
-.pc-list-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pc-list-actions { display: flex; flex: none; gap: 1px; }
-.studio .pc-list-actions button { display: grid; place-items: center; width: 22px; height: 22px; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--muted); }
-.studio .pc-list-actions button:disabled { opacity: .35; }
-.pc-list-fields { display: grid; gap: 8px; padding: 6px 8px 8px; border-top: 1px solid var(--control-border); }
-.studio .pc-list-add { justify-self: start; display: flex; align-items: center; gap: 4px; }
-.pc-list-compact { position: relative; }
-.studio .pc-list-toggle { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-/* The toolbar sits under the canvas, so the list opens upwards, over the canvas (.bar-flyout). */
-.pc-list-popover { left: 0; width: 300px; max-width: 80vw; max-height: 60vh; overflow: auto; }
-.inline-editor-fields .pc-list-popover .field { display: grid; gap: 4px; white-space: normal; }
-.inline-editor-fields .pc-list-popover .pc-file .box-photo-info { display: grid; }
-
 /* Source inspector */
 .sources { min-width: 0; border-top: 1px solid var(--edge); display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .sources-bar { display: flex; align-items: center; gap: 6px; padding: 7px 12px 0; }
@@ -541,12 +519,9 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 
 .inspector .box-photo-info select.box-photo-pick { margin-top: 3px; padding: 3px 6px; font-size: 12px; }
 /* Template-supplied element editors */
-.element-editor { padding: 0; border: 0; border-radius: 12px; background: var(--control-surface); color: var(--text); box-shadow: 0 24px 80px #0007;
-  width: min(560px, 90vw); font: 13px/1.45 var(--ui-font); }
 .element-editor.item-controls { width: 560px; max-height: calc(100% - 32px); overflow: hidden; display: flex; flex-direction: column; }
 .element-editor.item-controls .ee-header { flex: none; }
 .ee-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.element-editor::backdrop { background: #00000033; }
 .ee-header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--edge); }
 .ee-header h2 { margin: 0; font-size: 15px; }
 .element-editor-frame { display: block; width: 100%; border: 0; background: var(--control-surface); }
@@ -865,9 +840,6 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .canvas-wrap { container-type: size; }
 .editing-bar { width: max-content; flex-wrap: wrap; justify-content: center; }
 .crop-actions { font-size: 12px; }
-.crop-more > summary { list-style: none; cursor: default; display: flex; align-items: center; justify-content: center; padding: 0 6px; min-width: 28px; min-height: 28px; border-radius: 4px; }
-.crop-more > summary::-webkit-details-marker { display: none; }
-.crop-more > summary:hover { background: var(--subtle-hover); }
 .crop-action-panel { right: 8px; width: 280px; max-width: calc(100cqw - 32px); max-height: max(100px, calc(100cqh - 80px)); overflow-y: auto; }
 .crop-action-panel header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .crop-photo-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

@@ -68,7 +68,7 @@ try {
   };
   const setCrop = async (box, values) => {
     await openBox(box);
-    const toolbar = w.locator('.crop-content');
+    const toolbar = w.locator('.crop-toolbar');
     await popupAction(app, w, toolbar.locator('.crop-more .action-menu-trigger'), 'Crop Values…');
     for (const [label, value] of Object.entries(values)) {
       await rerendered(async () => {
