@@ -210,3 +210,78 @@ test('a settings file that is not an object leaves the defaults', async (t) => {
   }
   assert.equal(warn.mock.callCount(), 3);
 });
+
+test('the update channel is stored only once it was chosen, and follows the running version until then', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-channel-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  const betaDefaults = { ...defaultSettings, updateChannel: 'beta' as const };
+  // A beta build writes other settings (a window resize is enough) without recording a channel.
+  const beta = new SettingsStore(file, betaDefaults); await beta.load();
+  await beta.update({ newBookSize: { width: 800, height: 600 } });
+  await beta.update({ automaticUpdates: false });
+  assert.equal(beta.value.updateChannel, 'beta');
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { appearance: 'system', automaticUpdates: false, newBookSize: { width: 800, height: 600 } });
+  // The same profile under a final release, and under a later beta again.
+  const final = new SettingsStore(file, defaultSettings, true); await final.load();
+  assert.equal(final.value.updateChannel, 'stable');
+  const later = new SettingsStore(file, betaDefaults); await later.load();
+  assert.equal(later.value.updateChannel, 'beta');
+  // Chosen once, it is stored and survives unrelated writes and reloads, whatever the build.
+  await later.update({ updateChannel: 'beta' });
+  await later.update({ appearance: 'dark' });
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).updateChannel, 'beta');
+  const reopened = new SettingsStore(file); await reopened.load();
+  assert.equal(reopened.value.updateChannel, 'beta');
+  await reopened.update({ appearance: 'light' });
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).updateChannel, 'beta');
+});
+
+test('the first final release drops the Beta that betas stored unasked, once, and keeps a Beta chosen after it', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-channel-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  const betaDefaults = { ...defaultSettings, updateChannel: 'beta' as const };
+  const stored = { appearance: 'dark', automaticUpdates: true, updateChannel: 'beta', newBookSize: { width: 800, height: 600 } };
+  await writeFile(file, JSON.stringify(stored));
+  // Later betas and development builds (which default to Stable) leave it: only a final release graduates.
+  for (const defaults of [betaDefaults, defaultSettings]) {
+    const store = new SettingsStore(file, defaults); await store.load();
+    assert.equal(store.value.updateChannel, 'beta');
+    await store.update({ appearance: 'dark' });
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), stored);
+  }
+  const final = new SettingsStore(file, defaultSettings, true); await final.load();
+  assert.deepEqual(final.value, { ...stored, updateChannel: 'stable' });
+  // Nothing was written yet, so a second launch finds the same file and does the same.
+  const again = new SettingsStore(file, defaultSettings, true); await again.load();
+  assert.equal(again.value.updateChannel, 'stable');
+  await again.update({ appearance: 'light' });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { appearance: 'light', automaticUpdates: true, newBookSize: { width: 800, height: 600 }, updateChannelGraduated: true });
+  // Beta chosen on the final release stays through its restarts, through the betas it brings and the next final release.
+  await again.update({ updateChannel: 'beta' });
+  for (const [defaults, finalRelease] of [[defaultSettings, true], [betaDefaults, false], [defaultSettings, true]] as const) {
+    const store = new SettingsStore(file, defaults, finalRelease); await store.load();
+    assert.equal(store.value.updateChannel, 'beta');
+    await store.update({ appearance: 'dark' });
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { appearance: 'dark', automaticUpdates: true, newBookSize: { width: 800, height: 600 }, updateChannel: 'beta', updateChannelGraduated: true });
+  }
+  await assert.rejects(again.update({ updateChannelGraduated: false }), /Invalid app settings/);
+});
+
+test('a stored Stable survives the first final release, and a fresh final installation keeps a later Beta', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-channel-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  await writeFile(file, JSON.stringify({ appearance: 'dark', automaticUpdates: true, updateChannel: 'stable' }));
+  const final = new SettingsStore(file, defaultSettings, true); await final.load();
+  await final.update({ appearance: 'light' });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { appearance: 'light', automaticUpdates: true, updateChannel: 'stable', updateChannelGraduated: true });
+  const beta = new SettingsStore(file, { ...defaultSettings, updateChannel: 'beta' }); await beta.load();
+  assert.equal(beta.value.updateChannel, 'stable', 'Stable was only ever stored by choice');
+  await rm(file);
+  const fresh = new SettingsStore(file, defaultSettings, true); await fresh.load();
+  await fresh.update({ updateChannel: 'beta' });
+  const reopened = new SettingsStore(file, defaultSettings, true); await reopened.load();
+  assert.equal(reopened.value.updateChannel, 'beta');
+});
