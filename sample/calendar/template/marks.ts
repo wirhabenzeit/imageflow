@@ -13,8 +13,8 @@ export const daysIn = (month: Date) => new Date(Date.UTC(month.getUTCFullYear(),
  * The month a month page shows: the first month, moved on by the month pages before this one. It reads only what
  * `render` and an editor's `context` both have, so the page and its day picker always agree.
  */
-export const monthFor = (context: { page: { number?: number }; book: { anchors(id: string): { page: number }[] }; document: { firstMonth: string } }) => {
-  const index = Math.max(0, context.book.anchors('month').findIndex((anchor) => anchor.page === context.page.number));
+export const monthFor = (context: { pageNumbers: { number?: number }; book: { anchors(id: string): { page: number }[] }; document: { firstMonth: string } }) => {
+  const index = Math.max(0, context.book.anchors('month').findIndex((anchor) => anchor.page === context.pageNumbers.number));
   return monthAt(context.document.firstMonth, index);
 };
 
