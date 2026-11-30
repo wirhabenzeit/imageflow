@@ -437,7 +437,7 @@ test('cached checks cannot satisfy a conflicting expected revision', async (t) =
   await call('inspect_book');
   session.book.readOnly = false;
   session.save = async () => assert.fail('A conflicting revision must not save.');
-  await assert.rejects(call('apply_project_changes', { expectedRevision: '0'.repeat(64), idempotencyKey: 'conflict',
+  await assert.rejects(call('apply_book_changes', { expectedRevision: '0'.repeat(64), idempotencyKey: 'conflict',
     label: 'Change title', operations: [{ op: 'set_title', title: 'Changed' }] }),
   (error) => error instanceof AuthoringError && error.code === 'REVISION_CONFLICT');
   assert.equal(checks(), 1);
@@ -448,7 +448,7 @@ test('a dry run against a revision that has since changed is planned at the curr
   session.book.readOnly = false;
   session.save = async () => assert.fail('A dry run must not save.');
   const current = (await session.inputs.capture()).revision;
-  const result = await call('apply_project_changes', { expectedRevision: '0'.repeat(64), idempotencyKey: 'moved',
+  const result = await call('apply_book_changes', { expectedRevision: '0'.repeat(64), idempotencyKey: 'moved',
     label: 'Change title', dryRun: true, operations: [{ op: 'set_title', title: 'Changed' }] });
   assert.equal(result.committed, false);
   assert.equal(result.revision, current);
@@ -507,7 +507,7 @@ test('a broken template is a finding of a check and the error of a write', async
   assert.ok((checked.diagnostics as AuthoringDiagnostic[]).some(({ code }) => code === 'template-compile-error'));
   // A write cannot be planned against it: that call fails, with what the check found.
   session.book.readOnly = false;
-  await assert.rejects(call('apply_project_changes', { expectedRevision: checked.revision, idempotencyKey: 'broken', label: 'Title', operations: [{ op: 'set_title', title: 'New' }] }),
+  await assert.rejects(call('apply_book_changes', { expectedRevision: checked.revision, idempotencyKey: 'broken', label: 'Title', operations: [{ op: 'set_title', title: 'New' }] }),
     (error) => error instanceof AuthoringError && error.code === 'TEMPLATE_COMPILE_ERROR' && /nothing was planned or saved/.test(error.message) &&
       (error.details?.diagnostics as AuthoringDiagnostic[]).some(({ code }) => code === 'template-compile-error'));
 });
@@ -518,7 +518,7 @@ test('a mutation reuses the validated baseline and invalidates it after saving',
   const context = await call('inspect_book');
   session.book.readOnly = false;
   hooks.changed = () => {};
-  const applied = await call('apply_project_changes', { expectedRevision: context.revision, idempotencyKey: 'title-change',
+  const applied = await call('apply_book_changes', { expectedRevision: context.revision, idempotencyKey: 'title-change',
     label: 'Agent title edit', operations: [{ op: 'set_title', title: 'Changed by agent' }] });
   assert.equal(applied.committed, true);
   assert.equal(checks(), 1);
@@ -535,12 +535,12 @@ test('listing and unchanged inspections share indexed photo digests across check
   await mkdir(join(folder, 'photos'));
   await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ff0000' } }).png().toFile(join(folder, 'photos/image.png'));
   await writeFile(join(folder, 'photos.json'), JSON.stringify({ image: { path: 'photos/image.png' } }));
-  await call('list_projects');
+  await call('list_books');
   const photoBytes = session.inputs.metrics.photoBytesHashed;
   assert.ok(photoBytes > 0);
   await call('inspect_book');
   await call('get_authoring_context');
-  await call('list_projects');
+  await call('list_books');
   await call('check_book');
   assert.equal(checks(), 2);
   assert.equal(session.inputs.metrics.photoBytesHashed, photoBytes);
@@ -624,7 +624,7 @@ test('calls stand while the user saves the book during every check, and say whic
   hooks.check = check;
   assert.equal((await call('check_book')).superseded, undefined);
   session.book.readOnly = false;
-  await assert.rejects(call('apply_project_changes', { label: 'Old', operations: [{ op: 'set_title', title: 'Must not save' }], expectedRevision: before, idempotencyKey: 'old' }),
+  await assert.rejects(call('apply_book_changes', { label: 'Old', operations: [{ op: 'set_title', title: 'Must not save' }], expectedRevision: before, idempotencyKey: 'old' }),
     (error) => error instanceof AuthoringError && error.code === 'REVISION_CONFLICT');
 });
 
@@ -735,7 +735,7 @@ test('a rejected preview target cannot seed a cached whole-book report', async (
     (error) => error instanceof AuthoringError && error.code === 'SPREAD_NOT_FOUND' && /Spread missing does not exist/.test(error.message));
 });
 
-for (const operation of ['apply_project_changes', 'import_sources']) {
+for (const operation of ['apply_book_changes', 'import_sources']) {
   test(operation + ' retries only preparation after a delayed event and commits once', async (t) => {
     const { hooks, call, session, folder } = await fixture(t);
     session.book.readOnly = false;
@@ -759,16 +759,16 @@ for (const operation of ['apply_project_changes', 'import_sources']) {
       if (++events === 1) session.inputs.invalidate('project.json');
     });
     const checks = countChecks(hooks);
-    const args = operation === 'apply_project_changes'
+    const args = operation === 'apply_book_changes'
       ? { label: 'Change title', operations: [{ op: 'set_title', title: 'One saved command' }] }
       : { kind: 'markdown', paths: ['inbox/note.md'] };
     const result = await call(operation, { ...args, expectedRevision, idempotencyKey: 'prepared-once' });
     assert.equal(result.committed, true);
     assert.equal(checks(), 2);
-    assert.equal(saved, operation === 'apply_project_changes' ? 1 : 0);
+    assert.equal(saved, operation === 'apply_book_changes' ? 1 : 0);
     assert.equal(imported, operation === 'import_sources' ? 1 : 0);
     assert.equal(session.receipts.size, 1);
-    if (operation === 'apply_project_changes') assert.equal(session.book.project.title, 'One saved command');
+    if (operation === 'apply_book_changes') assert.equal(session.book.project.title, 'One saved command');
     else {
       assert.equal(Object.keys(session.book.project.texts).length, 1);
       assert.equal((await readdir(join(folder, 'texts'))).length, 1);
@@ -786,7 +786,7 @@ for (const operation of ['apply_project_changes', 'import_sources']) {
     const expectedRevision = (await session.inputs.capture()).revision;
     changeDuringMutationPreparation(hooks, session, () => session.inputs.invalidate('project.json'));
     const checks = countChecks(hooks);
-    const args = operation === 'apply_project_changes'
+    const args = operation === 'apply_book_changes'
       ? { label: 'Change title', operations: [{ op: 'set_title', title: 'Must not save' }] }
       : { kind: 'markdown', paths: ['inbox/note.md'] };
     await assert.rejects(call(operation, { ...args, expectedRevision, idempotencyKey: 'unstable-preparation' }),
@@ -810,7 +810,7 @@ test('actual input changes during preparation reject the command without retryin
     session.inputs.invalidate('template/index.tsx');
   });
   const checks = countChecks(hooks);
-  await assert.rejects(call('apply_project_changes', { expectedRevision, idempotencyKey: 'changed-preparation',
+  await assert.rejects(call('apply_book_changes', { expectedRevision, idempotencyKey: 'changed-preparation',
     label: 'Change title', operations: [{ op: 'set_title', title: 'Must not save' }] }),
   (error) => error instanceof AuthoringError && error.code === 'REVISION_CONFLICT');
   assert.equal(checks(), 1);

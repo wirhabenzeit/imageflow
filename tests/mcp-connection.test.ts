@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { appendFile, cp, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { createConnection } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { createMcpConnection, McpAppClient } from '../desktop/mcp-connection';
-import { advertisedSchemas, mcpErrorCode, mcpLimits, mcpTools, parseMcpArguments } from '../src/mcp-contract';
+import { advertisedSchemas, mcpCatalog, mcpCatalogCall, mcpErrorCode, mcpFormerToolNames, mcpLimits, mcpTools, parseMcpArguments } from '../src/mcp-contract';
 
 type ConnectionOptions = Parameters<typeof createMcpConnection>[0];
 const hash = 'a'.repeat(64);
@@ -105,7 +105,7 @@ test('oversized input and output are bounded and a rejected large result leaves 
   const { descriptor, app } = await fixture(t, async (_name, args) => args.offset === 1
     ? { tooLarge: 'x'.repeat(mcpLimits.responseBytes) } : { state: 'ready' });
   await assert.rejects(app.call('inspect_book', { project: 'book', view: 'summary', offset: 1 }), { code: 'PAYLOAD_TOO_LARGE' });
-  assert.equal((await app.call('list_projects', {})).state, 'ready');
+  assert.equal((await app.call('list_books', {})).state, 'ready');
   const { socket } = await rawClient(t, descriptor);
   const reply = nextFrame(socket);
   socket.write('x'.repeat(mcpLimits.requestBytes));
@@ -125,27 +125,27 @@ test('cancellation reaches the app and revocation invalidates pending calls and 
     return {};
   });
   const controller = new AbortController();
-  const result = assert.rejects(app.call('list_projects', {}, controller.signal), /Stopped test/);
+  const result = assert.rejects(app.call('list_books', {}, controller.signal), /Stopped test/);
   await starting;
   controller.abort(new Error('Stopped test'));
   await result;
   await eventually(() => cancelled);
-  const next = assert.rejects(app.call('list_projects', {}), { code: 'CONNECTION_CLOSED' });
+  const next = assert.rejects(app.call('list_books', {}), { code: 'CONNECTION_CLOSED' });
   // Closed while this call is in the app: waiting a fixed 10 ms let a loaded machine close it before it arrived.
   await eventually(() => calls === 2);
   await connection.close();
   await next;
-  await assert.rejects(app.call('list_projects', {}), { code: 'CONNECTION_UNAVAILABLE' });
+  await assert.rejects(app.call('list_books', {}), { code: 'CONNECTION_UNAVAILABLE' });
   const replacement = await createMcpConnection({ descriptorPath, onCall: async () => ({ state: 'ready', reconnected: true }) });
   t.after(() => replacement.close());
   const current = JSON.parse(await readFile(descriptorPath, 'utf8'));
   assert.notEqual(current.token, descriptor.token);
-  assert.equal((await app.call('list_projects', {})).reconnected, true);
+  assert.equal((await app.call('list_books', {})).reconnected, true);
 });
 
 test('tool contracts require revisions for page numbers and restrict source paths to explicit project folders', () => {
   assert.throws(() => parseMcpArguments('check_book', { project: 'book', preview: { target: { page: 2 } } }), /revision/);
-  assert.throws(() => parseMcpArguments('get_authoring_context', { project: 'book', includeSource: ['project.json'] }), /project-relative/);
+  assert.throws(() => parseMcpArguments('get_authoring_context', { project: 'book', includeSource: ['project.json'] }), /relative to the book folder/);
   assert.throws(() => parseMcpArguments('import_sources', {
     project: 'book', expectedRevision: hash, idempotencyKey: 'file', kind: 'file', paths: ['inbox/file.gpx'],
   }), /accept/);
@@ -173,7 +173,7 @@ test('official MCP client lists every tool and receives image content without du
   assert.deepEqual(tools.map(({ name }) => name).sort(), mcpTools.map(({ name }) => name).sort());
   assert.ok(tools.every(({ inputSchema }) => inputSchema.type === 'object'));
   assert.ok(tools.every(({ title, annotations, outputSchema }) => title && annotations?.title === title && outputSchema?.type === 'object'));
-  for (const name of ['apply_project_changes', 'check_book', 'import_sources'] as const) {
+  for (const name of ['apply_book_changes', 'check_book', 'import_sources'] as const) {
     assert.deepEqual(tools.find((tool) => tool.name === name)?.inputSchema, advertisedSchemas(name).input);
   }
 
@@ -183,9 +183,9 @@ test('official MCP client lists every tool and receives image content without du
   const checkArguments = { project: 'book', expectedRevision: hash };
   const applyArguments = { ...checkArguments, idempotencyKey: 'validation-test', label: 'Test', dryRun: true };
   for (const [name, args, path] of [
-    ['apply_project_changes', { ...applyArguments, operations }, 'operations[22].after'],
+    ['apply_book_changes', { ...applyArguments, operations }, 'operations[22].after'],
     ['check_book', { ...checkArguments, draft: { operations } }, 'draft.operations[22].after'],
-    ['apply_project_changes', { ...applyArguments, operations: [{ op: 'set_format' }] }, 'operations[0].op'],
+    ['apply_book_changes', { ...applyArguments, operations: [{ op: 'set_format' }] }, 'operations[0].op'],
     ['check_book', { ...checkArguments, preview: { target: { kind: 'contactSheet' } } }, 'preview.target'],
   ] as const) {
     const invalid = await client.callTool({ name, arguments: args });
@@ -203,7 +203,7 @@ test('official MCP client lists every tool and receives image content without du
   assert.equal(checked.content[1].type, 'image');
   assert.deepEqual((checked.structuredContent as Record<string, unknown>)?.image, { mimeType: 'image/png', ...imageMetadata });
   assert.doesNotMatch((checked.content[0] as { text: string }).text, /aW1hZ2U=/);
-  const failed = await client.callTool({ name: 'list_projects', arguments: {} });
+  const failed = await client.callTool({ name: 'list_books', arguments: {} });
   assert.equal(failed.isError, true);
   assert.equal(((failed.structuredContent as Record<string, unknown>)?.error as { code: string }).code, 'TEST_FAILURE');
   assert.equal(errors, '');
@@ -280,8 +280,116 @@ test('every error of the bridge and the connection carries a SCREAMING_SNAKE cod
   // The result fits the socket, but not the MCP reply that repeats it as text and structured content.
   assert.equal(errorOf(await inspect(1)).code, 'PAYLOAD_TOO_LARGE');
   await connection.close();
-  assert.equal(errorOf(await call('list_projects')).code, 'CONNECTION_UNAVAILABLE');
+  assert.equal(errorOf(await call('list_books')).code, 'CONNECTION_UNAVAILABLE');
 });
+
+const formerNames = Object.keys(mcpFormerToolNames);
+const currentNames = mcpTools.map(({ name }) => name).sort();
+const listed = async (client: Client) => (await client.listTools()).tools.map(({ name }) => name).sort();
+
+test('the two former tool names are accepted and behave as the tools they name, without being listed', async (t) => {
+  assert.deepEqual(mcpFormerToolNames, { list_projects: 'list_books', apply_project_changes: 'apply_book_changes' });
+  const applied = { project: 'book', expectedRevision: hash, idempotencyKey: 'former', label: ' Title ', operations: [{ op: 'set_title', title: 'New' }] };
+  assert.deepEqual(parseMcpArguments('apply_project_changes', applied), parseMcpArguments('apply_book_changes', applied));
+  assert.equal(parseMcpArguments('list_projects', {}).name, 'list_books');
+  assert.throws(() => parseMcpArguments('list_project', {}), /Unknown ImageFlow tool list_project\./);
+
+  const calls: string[] = [];
+  const { descriptorPath, work } = await fixture(t, async (name, args) => { calls.push(name); return { state: 'ready', revision: hash, committed: false, projects: [], echoed: args.label }; });
+  const client = await bridgeClient(t, work, descriptorPath);
+  assert.deepEqual(await listed(client), currentNames);
+  for (const [former, current] of Object.entries(mcpFormerToolNames)) {
+    const args = current === 'apply_book_changes' ? applied : {};
+    const [byFormer, byCurrent] = [await client.callTool({ name: former, arguments: args }), await client.callTool({ name: current, arguments: args })];
+    assert.equal(byFormer.isError, undefined, JSON.stringify(byFormer));
+    assert.deepEqual(byFormer, byCurrent);
+  }
+  assert.deepEqual(calls, ['list_books', 'list_books', 'apply_book_changes', 'apply_book_changes'], 'the app is called by the current names');
+  assert.deepEqual(await listed(client), currentNames, 'still only the current names');
+  // A former name with arguments that do not fit fails as the tool itself does.
+  assert.match(errorOf(await client.callTool({ name: 'apply_project_changes', arguments: { project: 'book' } })).message, /expectedRevision/);
+});
+
+test('a bridge from an earlier beta is served the former names as tools, and its calls by them reach the app', async (t) => {
+  const calls: string[] = [];
+  const { descriptor } = await fixture(t, async (name) => { calls.push(name); return { projects: [] }; });
+  const { socket } = await rawClient(t, descriptor);
+  const ask = async (name: string, args: unknown) => {
+    const reply = nextFrame(socket);
+    socket.write(JSON.stringify({ type: 'call', id: name, name, args }) + '\n');
+    return (await reply) as { type: string; result?: { tools?: { name: string; description: string }[]; formerNames?: unknown } };
+  };
+  // beta.30's bridge names its version and nothing else; it registers exactly the tools the app lists.
+  const old = (await ask(mcpCatalogCall, { bridge: '1.0.0-beta.30' })).result!;
+  assert.deepEqual(old.tools!.map(({ name }) => name).sort(), [...currentNames, ...formerNames].sort());
+  assert.match(old.tools!.find(({ name }) => name === 'list_projects')!.description, /Former name of list_books/);
+  assert.equal((await ask('list_projects', {})).type, 'result');
+  assert.equal((await ask('apply_project_changes', { project: 'book', expectedRevision: hash, idempotencyKey: 'k', label: 'L', operations: [{ op: 'set_title', title: 'T' }] })).type, 'result');
+  assert.deepEqual(calls, ['list_books', 'apply_book_changes']);
+  // Today's bridge resolves former names itself, so it is given the current tools and the map of former names.
+  const current = (await ask(mcpCatalogCall, { bridge: '1.0.0', formerNames: true })).result!;
+  assert.deepEqual(current.tools!.map(({ name }) => name).sort(), currentNames);
+  assert.deepEqual(current.formerNames, mcpFormerToolNames);
+});
+
+// An app as an earlier beta was: it knows the two tools by their former names only, answers in kebab-case codes, and,
+// before 1.0.0-beta.10, does not describe its tools.
+async function earlierApp(t: TestContext, catalog: boolean) {
+  const work = await mkdtemp(join(tmpdir(), 'if-mcp-old-app-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const descriptor = { socket: join(work, 's'), token: 'b'.repeat(64) };
+  const calls: string[] = [];
+  const current = Object.values(mcpFormerToolNames) as string[];
+  const tools = mcpCatalog(true).filter(({ name }) => !current.includes(name));
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    let data = '';
+    sockets.add(socket);
+    socket.on('error', () => socket.destroy());
+    socket.on('data', (chunk) => {
+      data += chunk.toString('utf8');
+      for (let end = data.indexOf('\n'); end >= 0; end = data.indexOf('\n')) {
+        const message = JSON.parse(data.slice(0, end)) as { type: string; id: string; name: string };
+        data = data.slice(end + 1);
+        const reply = (frame: object) => socket.write(JSON.stringify(frame) + '\n');
+        if (message.type === 'hello') reply({ type: 'ready' });
+        else if (message.type !== 'call') continue;
+        else if (message.name === mcpCatalogCall && catalog) reply({ type: 'result', id: message.id, result: { tools } });
+        else if (message.name === 'check_book') reply({ type: 'error', id: message.id, error: { code: 'revision-conflict', message: 'The book inputs changed.' } });
+        else if (!tools.some(({ name }) => name === message.name)) reply({ type: 'error', id: message.id, error: { code: 'invalid-tool-arguments', message: 'Unknown ImageFlow tool ' + message.name + '.' } });
+        else { calls.push(message.name); reply({ type: 'result', id: message.id, result: { state: 'ready', revision: hash, committed: false, projects: [] } }); }
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(descriptor.socket, resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); for (const socket of sockets) socket.destroy(); }));
+  const descriptorPath = join(work, 'connection.json');
+  await writeFile(descriptorPath, JSON.stringify(descriptor) + '\n', { mode: 0o600 });
+  return { work, descriptorPath, calls };
+}
+
+for (const catalog of [true, false]) {
+  test('today’s bridge reaches an app from an earlier beta by either name' + (catalog ? '' : ', also one that does not describe its tools'), async (t) => {
+    const { work, descriptorPath, calls } = await earlierApp(t, catalog);
+    const client = await bridgeClient(t, work, descriptorPath);
+    // The bridge's instructions say list_books; the app knows list_projects.
+    for (const name of ['list_books', 'list_projects']) {
+      const result = await client.callTool({ name, arguments: {} });
+      assert.equal(result.isError, undefined, name + ': ' + JSON.stringify(result));
+    }
+    const applied = { project: 'book', expectedRevision: hash, idempotencyKey: 'k', label: 'L', operations: [{ op: 'set_title', title: 'T' }] };
+    for (const name of ['apply_book_changes', 'apply_project_changes']) {
+      const result = await client.callTool({ name, arguments: applied });
+      assert.equal(result.isError, undefined, name + ': ' + JSON.stringify(result));
+    }
+    assert.deepEqual(calls, ['list_projects', 'list_projects', 'apply_project_changes', 'apply_project_changes']);
+    // With a catalog the app's own names are what is listed; without one, the bridge's.
+    const names = await listed(client);
+    assert.deepEqual(names, catalog ? [...currentNames.filter((name) => !Object.values(mcpFormerToolNames).includes(name as never)), ...formerNames].sort() : currentNames);
+    // Its kebab-case code reaches the agent as today's.
+    assert.equal(errorOf(await client.callTool({ name: 'check_book', arguments: { project: 'book' } })).code, 'REVISION_CONFLICT');
+  });
+}
 
 test('a bridge older than the app serves the app’s tools and arguments, and tells the client they changed', async (t) => {
   const { descriptorPath, work } = await fixture(t, async (name, args) => ({ state: 'ready', project: args.project, name }));
@@ -289,10 +397,15 @@ test('a bridge older than the app serves the app’s tools and arguments, and te
   // outlived an app update does.
   const bridge = join(work, 'old-bridge.cjs');
   const contract = resolve('src/mcp-contract.ts');
+  const older = (source: string) => {
+    const changed = source.replace('= mcpTools.map(', "= mcpTools.filter((tool) => tool.name !== 'rebuild_dependencies').map(");
+    assert.notEqual(changed, source, 'the bridge was built without rebuild_dependencies');
+    return changed;
+  };
   await build({ entryPoints: [resolve('desktop/mcp-bridge.ts')], outfile: bridge, bundle: true, platform: 'node', format: 'cjs', target: 'node22', logLevel: 'silent',
     plugins: [{ name: 'older-contract', setup(builder) {
       builder.onLoad({ filter: /mcp-contract\.ts$/ }, async (loaded) => loaded.path !== contract ? undefined : ({ loader: 'ts',
-        contents: (await readFile(loaded.path, 'utf8')).replace('return mcpTools.map(', "return mcpTools.filter((tool) => tool.name !== 'rebuild_dependencies').map(") }));
+        contents: older(await readFile(loaded.path, 'utf8')) }));
     } }] });
   const transport = new StdioClientTransport({ command: process.execPath, args: [bridge, '--connection', descriptorPath], stderr: 'pipe' });
   let changed = 0;
@@ -336,7 +449,7 @@ test('the bridge serves the skills beside it, and the files an update puts there
   // A new connection to the app, here the first tool call, follows files that changed.
   const workflow = join(work, 'skills/imageflow-templates/references/authoring-workflow.md');
   await appendFile(workflow, '\nUpdated.\n');
-  await client.callTool({ name: 'list_projects', arguments: {} });
+  await client.callTool({ name: 'list_books', arguments: {} });
   let current = skill;
   for (let attempt = 0; attempt < 100; attempt++) {
     current = (await skills.get(uri)).skill;
@@ -365,21 +478,21 @@ test('a bridge from another version is told so where a conversation starts, and 
   t.after(() => connection.close());
   const bridge = (version?: string) => {
     const adopted: string[][] = [];
-    const client = new McpAppClient(descriptorPath, () => 'Version test', version === undefined ? undefined : { version, adopt: (tools) => adopted.push(tools.map(({ name }) => name)) });
+    const client = new McpAppClient(descriptorPath, () => 'Version test', version === undefined ? undefined : { version, adopt: (tools) => adopted.push((tools ?? []).map(({ name }) => name)) });
     t.after(() => client.close());
     return { client, adopted };
   };
   const current = bridge('2.0.0');
-  assert.deepEqual(await current.client.call('list_projects', {}), { projects: [] });
+  assert.deepEqual(await current.client.call('list_books', {}), { projects: [] });
   await eventually(() => current.adopted.length === 1);
   assert.deepEqual(current.adopted[0], mcpTools.map(({ name }) => name), 'the app’s own tools, with the first message');
   await assert.rejects(current.client.call('import_sources', {}), /your client dropped them/);
   await assert.rejects(current.client.call('import_sources', { kind: 'photo' }), (error: Error) => !/dropped/.test(error.message));
 
   const older = bridge('1.9.0');
-  assert.match(String((await older.client.call('list_projects', {})).notice), /started by ImageFlow 1\.9\.0, and ImageFlow 2\.0\.0 is running/);
+  assert.match(String((await older.client.call('list_books', {})).notice), /started by ImageFlow 1\.9\.0, and ImageFlow 2\.0\.0 is running/);
   assert.equal((await older.client.call('list_templates', {})).notice, undefined, 'not with every reply');
   await assert.rejects(older.client.call('import_sources', {}), /ImageFlow 1\.9\.0/);
   // A bridge from before it named its version.
-  assert.match(String((await bridge().client.call('list_projects', {})).notice), /an earlier version of ImageFlow/);
+  assert.match(String((await bridge().client.call('list_books', {})).notice), /an earlier version of ImageFlow/);
 });

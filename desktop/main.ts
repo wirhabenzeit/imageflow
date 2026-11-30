@@ -2147,7 +2147,7 @@ async function enableMcp() {
     onClientsChanged: (clients) => { mcpClients = clients; publishMcpSettings(); },
     onCall: async (name, args, signal, client) => {
       try {
-        if (name === 'list_projects') {
+        if (name === 'list_books') {
           const results = await Promise.all([...documents.values()].filter((document) => !document.closing)
             .map((document) => document.agentCall(name, args, signal)));
           return { projects: results.flatMap((result) => 'projects' in result && Array.isArray(result.projects) ? result.projects : []),
@@ -2157,11 +2157,11 @@ async function enableMcp() {
         if (name === 'read_library_template') {
           const book = args.project === undefined ? undefined
             : [...documents.values()].find((document) => !document.closing && document.projectSession.handle === args.project);
-          if (args.project !== undefined && !book) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_projects for current handles.');
+          if (args.project !== undefined && !book) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_books for current handles.');
           return await readLibraryTemplate(library, args as { template: string; path?: string }, book?.book.folder);
         }
         const document = [...documents.values()].find((document) => !document.closing && document.projectSession.handle === args.project);
-        if (!document) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_projects for current handles.');
+        if (!document) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_books for current handles.');
         // Queued with the book's other agent calls, so closing the book waits for the save.
         if (name === 'save_template_to_library') return await document.queue.run((queued) => saveBookTemplate(document.book.folder, args.replaceHash as string | undefined, queued), signal);
         return await document.agentCall(name, args, signal, client);

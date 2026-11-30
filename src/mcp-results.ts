@@ -22,7 +22,7 @@ const history = z.looseObject({
 }).describe('The app\'s shared Undo history after this call.');
 
 // A book's sync between Macs (API-025, desktop/agent-sync.ts): the state in the app's words. Like history.reset (LOG-089),
-// `sync` in list_projects, the inspect_book summary and write results is described in docs/mcp.md only: the advertised
+// `sync` in list_books, the inspect_book summary and write results is described in docs/mcp.md only: the advertised
 // output schemas have a size budget, and these objects are loose.
 export const agentSyncStates = ['in-sync', 'to-fetch', 'to-send', 'diverged', 'arriving', 'interrupted', 'needs-update', 'unavailable',
   'removed', 'syncing', 'unknown'] as const;
@@ -155,7 +155,7 @@ export function parseActiveEditor(value: unknown): ActiveBookEditor | undefined 
 }
 
 export const mcpOutputSchemas = {
-  list_projects: z.looseObject({
+  list_books: z.looseObject({
     projects: z.array(z.looseObject({
       project: z.string().describe('Handle for the other tools. It expires when the book closes or reopens.'),
       title: z.string(), folder: z.string(), writable: z.boolean(), revision, history,
@@ -195,7 +195,7 @@ export const mcpOutputSchemas = {
     fixtures: z.looseObject({}).optional().describe('Fixture coverage matrix and findings, present when fixtures were requested.'),
     revisionMoved, notice: z.string().optional(),
   }),
-  apply_project_changes: z.looseObject({
+  apply_book_changes: z.looseObject({
     state, revision,
     committed: z.union([z.boolean(), z.literal('pending')]).describe('Whether the batch was saved: false for a dry run.'),
     dryRun: z.boolean().optional(), ...commandFields, revisionMoved,

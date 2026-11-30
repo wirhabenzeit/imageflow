@@ -47,6 +47,7 @@ import type { PhotoChoice } from '../src/photo-sheet';
 import { closestIds } from '../src/closest-ids';
 import { templateFiles, templateHash } from './template-library';
 import { docTopics } from '../src/doc-topics';
+import { mcpFormerToolNames } from '../src/mcp-contract';
 
 // Fixture checks share the bridge's two-minute call deadline with queueing, so they stop starting renders after this.
 const fixtureBudgetMs = 60_000;
@@ -239,7 +240,7 @@ async function contained(root: string, path: string, allowed: string[]) {
   const within = relative(root, actual);
   if (within.startsWith('..' + sep) || isAbsolute(within) ||
       !allowed.some((prefix) => within.startsWith(prefix + sep))) {
-    throw new AuthoringError('PATH_NOT_ALLOWED', 'The source points outside the allowed project folder.');
+    throw new AuthoringError('PATH_NOT_ALLOWED', 'The path points outside the book folder it must be in.');
   }
   return actual;
 }
@@ -378,7 +379,7 @@ export const pixelsOf = (photo: { width?: number; height?: number } | undefined)
 
 const contextGuide = 'Start with docs: ["authoring-workflow"]. Use docs for topics, includeExamples for examples and includeSource for files; ' +
   'such calls return just those, without declarations, unless includeTemplate is true. ' +
-  'Edit template/ in the workspace. Save book edits with apply_project_changes and verify with check_book.';
+  'Edit template/ in the workspace. Save book edits with apply_book_changes and verify with check_book.';
 
 export function createAuthoringService(hooks: Hooks) {
   // Calls without a connection, such as tests, share one session for this service.
@@ -389,7 +390,7 @@ export function createAuthoringService(hooks: Hooks) {
   let cachedTemplateHash: { session: ProjectSession; observation: string; files: string; hash: string } | undefined;
   const get = (handle: unknown) => {
     const session = hooks.session();
-    if (!session || session.handle !== handle) throw new AuthoringError('PROJECT_CLOSED', 'This project is no longer open. Call list_projects for current handles.');
+    if (!session || session.handle !== handle) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_books for current handles.');
     return session;
   };
   // The files each report was checked against (`ProjectInputCapture.files`), for calls that combine it with what they read.
@@ -509,7 +510,7 @@ export function createAuthoringService(hooks: Hooks) {
       }
       let drafted;
       try { drafted = withProjectFiles(book, planned.files); }
-      catch (error) { throw new AuthoringError('INVALID_OPERATION', error instanceof Error ? error.message : 'The draft is not a valid project.'); }
+      catch (error) { throw new AuthoringError('INVALID_OPERATION', error instanceof Error ? error.message : 'The draft is not a valid book.'); }
       let target = preview?.target;
       const resolve = (reference: string) => {
         if (!reference.startsWith('$')) return reference;
@@ -718,7 +719,7 @@ export function createAuthoringService(hooks: Hooks) {
     const mcp = record.mcp!;
     return { state: 'ready', project: session.handle, committed: true, replayed: true, revision,
       checkpointId: record.checkpoint, requestFingerprint: mcp.requestFingerprint,
-      ...(name === 'apply_project_changes'
+      ...(name === 'apply_book_changes'
         ? { dryRun: false, changes: mcp.changes ?? [], affectedSpreads: mcp.affectedSpreads ?? [],
           ...(mcp.affectedCover ? { affectedCover: true } : {}), references: mcp.references ?? {} }
         : name === 'rename_source' ? renamed(session.book, args.source)
@@ -776,7 +777,7 @@ export function createAuthoringService(hooks: Hooks) {
         'Review the result; to save, pass revision as expectedRevision.' } };
   };
   const dispatch = async (name: string, args: Record<string, any>, signal: AbortSignal, client: McpClientSession): Promise<Record<string, unknown>> => {
-    if (name === 'list_projects') {
+    if (name === 'list_books') {
       const session = hooks.session();
       if (!session) return { projects: [] };
       let current: string | null = null;
@@ -802,7 +803,7 @@ export function createAuthoringService(hooks: Hooks) {
         .filter(({ record }) => !args.idempotencyKey || record.mcp?.idempotencyKey === args.idempotencyKey).reverse();
       const start = args.cursor ? matching.findIndex(({ record }) => record.checkpoint === args.cursor) + 1 : 0;
       if (args.cursor && !start) throw new AuthoringError('CURSOR_EXPIRED', 'That checkpoint is no longer retained. List again without cursor.');
-      const limit = args.limit ?? 20;
+      const limit: number = args.limit;
       const page = matching.slice(start, start + limit);
       return { project: session.handle, checkpoints: page.map(({ record, outside }) => checkpointView(record, outside, !!args.idempotencyKey || !!args.include?.includes('changes'))),
         nextCursor: start + limit < matching.length ? page.at(-1)!.record.checkpoint : null,
@@ -969,8 +970,8 @@ export function createAuthoringService(hooks: Hooks) {
             templateApi: { contract: 1, baseline: [...contract1Capabilities],
               extensions: [...templateCapabilities].filter((name) => !(contract1Capabilities as readonly string[]).includes(name)), exports: [...runtimeExports] },
             diagnostics: 'Codes, locations, measurements and suggested fixes.',
-            draftProtection: 'Active editors block saves and imports (EDIT_IN_PROGRESS). Dry runs and checks can read saved inputs.',
-            imports: 'Use project/inbox. Files are validated together and kept for Undo.',
+            draftProtection: 'An open editor keeps its own spread or page: a save that touches it, a book-wide change and any import wait for it (EDIT_IN_PROGRESS), and a save of other spreads goes through. Dry runs and checks read saved inputs.',
+            imports: 'Copy files into the book\'s inbox/ folder, then register them with import_sources. Files are validated together, and registering them is one Undo step.',
             idempotency: 'Replay up to 1000 successful requests per open handle. After reopening, the same request returns its retained checkpoint. Find keys with list_book_checkpoints.' },
         };
       } else {
@@ -980,7 +981,7 @@ export function createAuthoringService(hooks: Hooks) {
         const labels = project?.spreads.map((_, i) => pageLabel(sequence?.spreads[i].page ?? {})) ?? [];
         const sourcePlaces = (places: import('../src/editing').SourcePlace[] = []) => places.map(({ cover, spread, pages }) =>
           cover ? { cover, pages } : { spread, pages });
-        const view = args.view ?? 'summary';
+        const view: string = args.view;
         const coverFormat = template?.coverFormats && Object.hasOwn(template.coverFormats, template.formatId) &&
           (!project?.format || !Object.keys(template.formats).length || project.format === template.formatId)
           ? template.coverFormats[template.formatId] : undefined;
@@ -1068,16 +1069,16 @@ export function createAuthoringService(hooks: Hooks) {
       return result;
     }
     if (name === 'rebuild_dependencies') {
-      if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'Create an editable project in ImageFlow first.');
-      if (!hooks.dependencies) throw new AuthoringError('UNKNOWN_TOOL', 'Rebuilding dependencies is not available here.');
+      if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.');
+      if (!hooks.dependencies) throw new Error('Rebuilding dependencies is not set up.');
       try { return { project: session.handle, ...await hooks.dependencies(signal) }; }
       catch (error) {
         if (error instanceof DependencyInstallError) throw new AuthoringError(error.code.toUpperCase().replaceAll('-', '_'), error.message);
         throw error;
       }
     }
-    if (name !== 'apply_project_changes' && name !== 'import_sources' && name !== 'rename_source') throw new AuthoringError('UNKNOWN_TOOL', 'Unknown authoring tool.');
-    if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'Create an editable project in ImageFlow first.');
+    // What is left are the writes: apply_book_changes, import_sources and rename_source.
+    if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.');
     const request = JSON.stringify({ name, ...args });
     const receipt = session.receipts.get(args.idempotencyKey);
     if (receipt) {
@@ -1091,15 +1092,19 @@ export function createAuthoringService(hooks: Hooks) {
       const retained = await retainedReceipt(session, args.idempotencyKey);
       signal.throwIfAborted();
       if (retained) {
-        if (retained.mcp!.tool !== name || retained.mcp!.requestFingerprint !== fingerprint) {
+        // A request an earlier beta committed is recorded under the tool's former name, with the fingerprint of that name.
+        const recorded = retained.mcp!.tool;
+        const same = recorded === name ? retained.mcp!.requestFingerprint === fingerprint
+          : mcpFormerToolNames[recorded] === name && retained.mcp!.requestFingerprint === requestFingerprint(recorded, args);
+        if (!same) {
           throw new AuthoringError('IDEMPOTENCY_CONFLICT', 'This key was already used for a different request in this book.', { checkpointId: retained.checkpoint });
         }
         return await ledgerReplay(session, name, args, retained, signal);
       }
     }
-    if (session.receipts.size >= 1000) throw new AuthoringError('SESSION_LIMIT', 'This project session has reached 1000 requests. Reopen the book for a new handle.');
-    const checkpoint: SaveCheckpoint = { origin: 'mcp', label: name === 'apply_project_changes' ? args.label : name === 'rename_source' ? 'Rename source' : 'Import sources',
-      mcp: { tool: name, idempotencyKey: args.idempotencyKey, requestFingerprint: fingerprint, session: client.session, client: client.name } };
+    if (session.receipts.size >= 1000) throw new AuthoringError('SESSION_LIMIT', 'This book has taken 1000 write requests since it was opened. Close and reopen it for a new handle.');
+    const checkpoint: SaveCheckpoint = { origin: 'mcp', label: name === 'apply_book_changes' ? args.label : name === 'rename_source' ? 'Rename source' : 'Import sources',
+      mcp: { tool: name as 'apply_book_changes' | 'import_sources' | 'rename_source', idempotencyKey: args.idempotencyKey, requestFingerprint: fingerprint, session: client.session, client: client.name } };
     const commit = async (save: () => Promise<unknown>) => {
       try { return { value: await save() }; }
       catch (error) {
@@ -1114,11 +1119,11 @@ export function createAuthoringService(hooks: Hooks) {
     };
     // A dry run saves nothing, so a book changed since expectedRevision is planned at its current revision and the
     // reply says so, instead of failing with REVISION_CONFLICT (API-007). A commit still requires the exact revision.
-    const moved = name === 'apply_project_changes' && args.dryRun ? await movedRevision(session, args.expectedRevision, signal) : undefined;
+    const moved = name === 'apply_book_changes' && args.dryRun ? await movedRevision(session, args.expectedRevision, signal) : undefined;
     const { inputs, fresh, template } = await prepareMutation(session, moved?.current ?? args.expectedRevision, signal);
     signal.throwIfAborted();
     let result: Record<string, unknown>;
-    if (name === 'apply_project_changes') {
+    if (name === 'apply_book_changes') {
       let planned;
       try { planned = applyProjectCommands(fresh, template, args.operations, { photo: loadedPhoto(fresh) }); }
       catch (error) {
@@ -1139,8 +1144,9 @@ export function createAuthoringService(hooks: Hooks) {
       const entry = sourceEntries(fresh).find((source) => source.id === args.source);
       if (!entry) throw new AuthoringError('SOURCE_NOT_FOUND', 'The book has no source ' + args.source + '. List them with inspect_book view sources.');
       if (entry.kind === 'photo') throw new AuthoringError('INVALID_RENAME', 'A photo is named by its title. Change it with set_photo_metadata.');
+      // The app always supplies these hooks; a service set up without one, as in a test, has nothing to call.
       const rename = hooks.rename;
-      if (!rename) throw new AuthoringError('UNKNOWN_TOOL', 'Renaming sources is not available here.');
+      if (!rename) throw new Error('Renaming sources is not set up.');
       checkpoint.mcp!.sources = [entry.id];
       let next: OpenProject | undefined;
       const saved = await commit(async () => {

@@ -37,7 +37,7 @@ export default defineTemplate({ id:'mcp-pages',version:'1',contract:1,
     assert.ok(!response.isError, JSON.stringify(data));
     return {data,response};
   }
-  const project = (await call('list_projects')).data.projects.find(item=>item.folder===folder).project;
+  const project = (await call('list_books')).data.projects.find(item=>item.folder===folder).project;
   const context = (await call('get_authoring_context',{project})).data;
   const operations = [{op:'insert_page_pair',ref:'pair',pages:{left:{definition:'note'},right:{definition:'note'}}},
     {op:'set_parameter',spread:'$pair',page:'right',scope:'element',owner:'note',key:'color',value:'#0000ff'}];
@@ -46,7 +46,7 @@ export default defineTemplate({ id:'mcp-pages',version:'1',contract:1,
   assert.equal(draft.draft.committed,false);
   assert.equal(draft.render.inspection.items[0].page,'right');
   assert.equal(JSON.parse(await readFile(join(folder,'project.json'),'utf8')).spreads.length,0);
-  const inserted = (await call('apply_project_changes',{project,expectedRevision:context.revision,idempotencyKey:'pair',label:'Insert pages',operations})).data;
+  const inserted = (await call('apply_book_changes',{project,expectedRevision:context.revision,idempotencyKey:'pair',label:'Insert pages',operations})).data;
   assert.equal(inserted.committed,true);
   const spread = inserted.references.pair;
   const parameters = (await call('inspect_book',{project,view:'parameters',spread})).data.items[0];
@@ -68,7 +68,7 @@ export default defineTemplate({ id:'mcp-pages',version:'1',contract:1,
   }
   const before = await readFile(join(folder,'project.json'),'utf8');
   const check = (await call('check_book',{project})).data;
-  const changed = (await call('apply_project_changes',{project,expectedRevision:check.revision,idempotencyKey:'swap',label:'Swap pages',operations:[{op:'swap_pages',spread}]})).data;
+  const changed = (await call('apply_book_changes',{project,expectedRevision:check.revision,idempotencyKey:'swap',label:'Swap pages',operations:[{op:'swap_pages',spread}]})).data;
   assert.equal(changed.committed,true);
   assert.equal(JSON.parse(await readFile(join(folder,'project.json'),'utf8')).spreads[0].pages.left.elements.note.params.color,'#0000ff');
   await undoBook(window);

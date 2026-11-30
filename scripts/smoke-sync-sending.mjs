@@ -62,14 +62,14 @@ try {
 
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   await client.connect(new StdioClientTransport({ command: electron, args: [join(root, '.build/desktop/mcp-bridge.cjs'), '--connection', join(profile, 'mcp-connection.json')], env, stderr: 'pipe' }));
-  const listed = await call('list_projects');
+  const listed = await call('list_books');
   const project = listed.projects[0].project ?? listed.projects[0].handle;
   const context = await call('get_authoring_context', { project });
-  const agent = await call('apply_project_changes', { project, expectedRevision: context.revision, idempotencyKey: 'during-sync', label: 'Title', operations: [{ op: 'set_title', title: 'Saved by an agent' }] });
+  const agent = await call('apply_book_changes', { project, expectedRevision: context.revision, idempotencyKey: 'during-sync', label: 'Title', operations: [{ op: 'set_title', title: 'Saved by an agent' }] });
   assert.equal(await page.evaluate(() => document.querySelector('.sync-status')?.getAttribute('data-state')), 'syncing', 'the sync still sends');
   assert.equal((await commits()).length, 0, 'nothing is committed yet');
   assert.ok(Date.now() - started < sendingMs);
-  console.log('While the sync sent: list_projects ' + listed.took + ' ms, get_authoring_context ' + context.took + ' ms, apply_project_changes ' + agent.took + ' ms');
+  console.log('While the sync sent: list_books ' + listed.took + ' ms, get_authoring_context ' + context.took + ' ms, apply_book_changes ' + agent.took + ' ms');
   const edited = await page.evaluate(async () => {
     const { value } = await window.imageflow.currentProject();
     value.photoIndex.segla.caption = 'Saved in the editor';

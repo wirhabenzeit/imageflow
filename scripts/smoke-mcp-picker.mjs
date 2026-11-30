@@ -66,7 +66,7 @@ export default defineTemplate({ id: 'mcp-picker', version: '1', contract: 1,
     assert.ok(!result.response.isError, JSON.stringify(result.data));
     return result;
   };
-  const handle = (await good('list_projects')).data.projects.find((item) => item.folder === folder).project;
+  const handle = (await good('list_books')).data.projects.find((item) => item.folder === folder).project;
   const picker = (target) => good('check_book', { project: handle, preview: { target: { picker: true, ...target } } });
   const pixels = async (response) => {
     const image = response.content.find((item) => item.type === 'image');

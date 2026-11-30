@@ -5,7 +5,7 @@ import { createConnection, createServer } from 'node:net';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { mcpCallSchema, mcpCancelSchema, mcpCatalog, mcpCatalogCall, mcpDescriptorSchema, mcpErrorCode, mcpHelloSchema, mcpLimits, mcpReplySchema, mcpToolSchemas, parseMcpArguments } from '../src/mcp-contract';
+import { mcpCallSchema, mcpCancelSchema, mcpCatalog, mcpCatalogCall, mcpDescriptorSchema, mcpErrorCode, mcpFormerToolNames, mcpHelloSchema, mcpLimits, mcpReplySchema, mcpToolName, mcpToolSchemas, parseMcpArguments } from '../src/mcp-contract';
 import type { McpCatalogTool, McpDescriptor, McpToolName } from '../src/mcp-contract';
 
 type WireError = { code: string; message: string };
@@ -166,9 +166,10 @@ export async function createMcpConnection(options: {
       if (pending.has(id)) { replyError({ code: 'DUPLICATE_REQUEST', message: 'This request is already running.' }, id); return; }
       if (pending.size >= mcpLimits.callsPerClient) { replyError({ code: 'CONNECTION_BUSY', message: 'At most ' + mcpLimits.callsPerClient + ' ImageFlow requests run at once per connection, and ' + mcpLimits.callsPerClient + ' are running. Wait for one to finish, then send this request again.' }, id); return; }
       if (call.data.name === mcpCatalogCall) {
-        const named = (call.data.args as { bridge?: unknown } | null)?.bridge;
+        const { bridge: named, formerNames } = (call.data.args ?? {}) as { bridge?: unknown; formerNames?: unknown };
         if (typeof named === 'string') bridge = named.slice(0, 60);
-        try { send(socket, { type: 'result', id, result: { tools: mcpCatalog() } }, mcpLimits.responseBytes); }
+        // A bridge that does not resolve former tool names itself is given them as tools (mcpCatalog).
+        try { send(socket, { type: 'result', id, result: { tools: mcpCatalog(formerNames !== true), formerNames: mcpFormerToolNames } }, mcpLimits.responseBytes); }
         catch (error) { replyError(wireError(error), id); }
         return;
       }
@@ -178,7 +179,7 @@ export async function createMcpConnection(options: {
         // No arguments at all for a tool that needs some is how an outdated tool list shows (API-018 of 25 November, evening).
         const empty = !call.data.args || typeof call.data.args !== 'object' || !Object.keys(call.data.args).length;
         replyError({ code: 'INVALID_TOOL_ARGUMENTS', message: [error instanceof Error ? error.message : 'Invalid tool arguments.',
-          notice() ?? (empty && Object.hasOwn(mcpToolSchemas, call.data.name) ? droppedArguments : undefined)].filter(Boolean).join('\n') }, id);
+          notice() ?? (empty && Object.hasOwn(mcpToolSchemas, mcpToolName(call.data.name)) ? droppedArguments : undefined)].filter(Boolean).join('\n') }, id);
         return;
       }
       const controller = new AbortController();
@@ -193,7 +194,7 @@ export async function createMcpConnection(options: {
       void Promise.resolve().then(() => options.onCall(parsed.name, parsed.args, controller.signal, { name: clients.get(socket)!.name, session })).then((result) => {
         if (!finishCall(id)) return;
         // Said where a conversation starts, not with every reply.
-        const note = parsed.name === 'list_projects' || parsed.name === 'get_authoring_context' ? notice() : undefined;
+        const note = parsed.name === 'list_books' || parsed.name === 'get_authoring_context' ? notice() : undefined;
         if (note) result = { ...result, notice: [note, result.notice].filter(Boolean).join(' ') };
         try { send(socket, { type: 'result', id, result }, mcpLimits.responseBytes); }
         catch (error) { replyError(wireError(error), id); }
@@ -268,19 +269,36 @@ export class McpAppClient {
   private connecting?: Promise<void>;
   private pending = new Map<string, Awaiting>();
 
-  /** `adopt` gets the tools the app serves after each new connection, such as after ImageFlow restarted or updated. */
+  /**
+   * `adopt` gets the tools the app serves after each new connection, such as after ImageFlow restarted or updated, and
+   * the former names it accepts for them. It gets none from an app that predates the catalog (before 1.0.0-beta.10).
+   */
   constructor(private readonly descriptorPath: string, private readonly clientName: () => string,
-    private readonly bridge?: { version: string; adopt: (tools: McpCatalogTool[]) => void }) {}
+    private readonly bridge?: { version: string; adopt: (tools: McpCatalogTool[] | undefined, formerNames?: Record<string, string>) => void }) {}
 
   // The first message of a connection: which version this bridge is, and the tools the app serves now. An app that
-  // predates the catalog answers with an error, and the bridge keeps its own copy.
+  // predates the catalog answers that it knows no such tool, and the bridge keeps its own copy. The connection is
+  // ready for calls once this is answered, so the first call already names its tool as this app knows it.
   private announce(socket: Socket) {
-    if (!this.bridge) return;
+    if (!this.bridge) return Promise.resolve();
     const { version, adopt } = this.bridge;
     const id = randomUUID();
-    this.pending.set(id, { resolve: ({ tools }) => { if (Array.isArray(tools)) adopt(tools as McpCatalogTool[]); }, reject: () => {} });
-    try { send(socket, { type: 'call', id, name: mcpCatalogCall, args: { bridge: version } }, mcpLimits.requestBytes); }
-    catch { this.pending.delete(id); }
+    return new Promise<void>((answered) => {
+      const timer = setTimeout(answered, mcpLimits.handshakeMs);
+      const done = () => { clearTimeout(timer); answered(); };
+      this.pending.set(id, {
+        resolve: ({ tools, formerNames }) => {
+          if (Array.isArray(tools)) {
+            const names = formerNames && typeof formerNames === 'object' ? Object.entries(formerNames).filter((entry): entry is [string, string] => typeof entry[1] === 'string') : undefined;
+            adopt(tools as McpCatalogTool[], names && Object.fromEntries(names));
+          }
+          done();
+        },
+        reject: (error) => { if (error instanceof McpConnectionError && error.code === 'INVALID_TOOL_ARGUMENTS') adopt(undefined); done(); },
+      });
+      try { send(socket, { type: 'call', id, name: mcpCatalogCall, args: { bridge: version, formerNames: true } }, mcpLimits.requestBytes); }
+      catch { this.pending.delete(id); done(); }
+    });
   }
 
   async connect() {
@@ -304,7 +322,7 @@ export class McpAppClient {
         const parsed = mcpReplySchema.safeParse(message);
         if (!parsed.success) { fail(new McpConnectionError('INVALID_RESPONSE', 'ImageFlow returned an invalid connection message.')); return; }
         const frame = parsed.data;
-        if (frame.type === 'ready') { clearTimeout(timer); this.announce(socket); resolve(); return; }
+        if (frame.type === 'ready') { clearTimeout(timer); void this.announce(socket).then(resolve); return; }
         if (frame.type === 'error' && !frame.id) {
           fail(new McpConnectionError(frame.error?.code ? mcpErrorCode(frame.error.code) : 'CONNECTION_CLOSED', frame.error?.message ?? 'The ImageFlow connection closed.'));
           return;
@@ -331,10 +349,12 @@ export class McpAppClient {
     await connecting;
   }
 
-  async call(name: McpToolName, args: Record<string, unknown>, signal?: AbortSignal) {
+  /** `tool` may be a function: the name is then read once the app is connected and has said which tools it serves. */
+  async call(tool: string | (() => string), args: Record<string, unknown>, signal?: AbortSignal) {
     signal?.throwIfAborted();
     await this.connect();
     signal?.throwIfAborted();
+    const name = typeof tool === 'function' ? tool() : tool;
     const socket = this.socket!;
     const id = randomUUID();
     let abort = () => {};
