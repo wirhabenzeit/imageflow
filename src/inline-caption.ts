@@ -3,6 +3,7 @@ import type { ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import { editableSpread } from './page-editor';
 import type { Parameters } from './parameters';
+import { sheetIn } from './project';
 import type { PageSide, Project, ProjectFiles } from './project';
 
 // Typing a photo's caption where ctx.Caption prints it (UI-019). The caption is the photo's, so it is read from and
@@ -24,7 +25,7 @@ export type CaptionPlace = { spread: string; page?: PageSide; box: string; layou
 
 /** The photo a box shows, while the spread still shows the layout it was opened in. */
 export function captionPhoto(project: Project, at: CaptionPlace) {
-  const state = editableSpread(project.spreads.find(({ id }) => id === at.spread), at.page);
+  const state = editableSpread(sheetIn(project, at.spread), at.page);
   return state?.definition === at.layout && Object.hasOwn(state.boxes, at.box) ? state.boxes[at.box].photo : undefined;
 }
 
@@ -38,7 +39,7 @@ export function saveInlineCaption(files: ProjectFiles, summary: CaptionFiles, at
   if (captionPhoto(files.project, at) !== photo || !Object.hasOwn(files.photoIndex, photo)) return false;
   if (printedCaption({ photoIndex: files.photoIndex, photoProvided: summary.photoProvided }, photo) !== before) return false;
   captionEdit(summary, photo, value, parameters && { parameters, find: ({ project }) => {
-    const state = editableSpread(project.spreads.find(({ id }) => id === at.spread), at.page);
+    const state = editableSpread(sheetIn(project, at.spread), at.page);
     return state?.definition === at.layout ? state.boxes[at.box] : undefined;
   } })(files);
   return true;

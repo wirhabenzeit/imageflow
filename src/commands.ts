@@ -7,7 +7,8 @@ type Spec = { label: string | ((state: BookMenuState) => string); accelerator?: 
 const book = (s: BookMenuState) => s.document && !s.busy;
 const writable = (s: BookMenuState) => book(s) && s.writable;
 const spread = (id: keyof BookMenuState['enabled']) => (s: BookMenuState) => writable(s) && !s.editing && !!s.enabled[id];
-const interior = (s: BookMenuState) => s.document && s.view !== 'cover';
+// The canvas shows the cover with the spreads, so its layout and zoom apply whichever sheet is selected.
+const interior = (s: BookMenuState) => s.document;
 // A mark of a provider's library on the thumbnails (ADR 0014): its spec names it and says whether it shows by default.
 const property = (id: string): Spec => {
   const spec = propertySpec(id)!;
@@ -47,10 +48,12 @@ export const commandRegistry = {
   'layout-grid': { label: 'Grid', enabled: interior, checked: s => s.layout?.mode === 'grid' },
   'grid-columns': { label: 'Columns', enabled: s => interior(s) && s.layout?.mode === 'grid' },
   guides: { label: 'Show Guides', enabled: s => s.document, checked: s => !!s.guides },
+  // The cover's place on the canvas and in the spread list. A hidden cover is still checked and exported.
+  cover: { label: 'Show Cover', enabled: s => s.document && s.coverShown !== undefined, checked: s => s.coverShown === true },
   'zoom-in': { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', enabled: s => interior(s) && (s.zoom ?? 1) < 3 },
   'zoom-out': { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', enabled: s => interior(s) && (s.zoom ?? 1) > .3 },
   'zoom-actual': { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', enabled: interior },
-  // From the Cover view, presentation starts at the cover.
+  // With the cover selected, presentation starts at the cover.
   presentation: { label: 'Presentation', accelerator: 'Shift+W', registerAccelerator: false, enabled: s => !!s.document },
   'presentation-start': { label: 'Present from Beginning', accelerator: 'Alt+Shift+W', registerAccelerator: false, enabled: s => !!s.document },
   'photos-sort-capture': { label: 'Capture Time', enabled: book, checked: s => !s.photoView || s.photoView.sort === 'capture' },

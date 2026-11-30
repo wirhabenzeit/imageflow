@@ -132,10 +132,12 @@ export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, 
   sidebar?: boolean; inspector?: boolean; sources?: boolean; guides?: boolean; layout?: CanvasLayout; zoom?: number; photoView?: PhotoView;
   selectionCount?: number; selectedSpread?: string; saving?: boolean; importMode?: ImportMode; pageLabels?: Record<string, string>;
   view?: 'content' | 'cover'; coverBoxIds?: string[]; layoutBoxes?: LayoutBoxIds;
+  // Whether the canvas shows the cover (View > Show Cover); undefined when the book's format has none.
+  coverShown?: boolean;
   // The providers of the book's photos (src/source-properties.ts, bookPhotoProviders): View shows a submenu of marks
   // for each of them that declares any (ADR 0014).
   photoProviders?: string[] };
-export type Command = PhotoViewCommand | SpreadCommand | 'swap-pages' | 'book-check' | OpenAction | 'toggle-project' | 'toggle-inspector' | 'toggle-sources' | 'toggle-guides' | LayoutCommand | 'export' | 'export-proof' | 'import' | 'copy-assets' | 'presentation' | 'presentation-start' | 'manage-sources' | 'save-copy' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit' | 'revert-opened';
+export type Command = PhotoViewCommand | SpreadCommand | 'swap-pages' | 'book-check' | OpenAction | 'toggle-project' | 'toggle-inspector' | 'toggle-sources' | 'toggle-guides' | 'toggle-cover' | LayoutCommand | 'export' | 'export-proof' | 'import' | 'copy-assets' | 'presentation' | 'presentation-start' | 'manage-sources' | 'save-copy' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit' | 'revert-opened';
 export type ProjectSummary = ProjectFiles & {
   id: string; folder: string;
   handle?: string; history?: HistoryState; viewKey?: string;
@@ -528,7 +530,6 @@ export type Issue = {
   sourceKind?: import('./source-locations').SourceKind; state?: import('./source-locations').SourceState; problem?: string; away?: import('./source-locations').SourceAway;
 };
 export const issueText = ({ message, where, page }: Issue) => [where, page ? page + ' page' : undefined, message].filter(Boolean).join(' · ');
-export type CoverBoxRect = Rect & { id: string };
 export type RenderStatus = {
   state: 'ready'; template: TemplateInfo; pages: number;
   units: { side: PrintSide; spread: string; where: string }[];
@@ -538,8 +539,6 @@ export type RenderStatus = {
   anchors: { id: string; title?: string; spread: string; page: number; side: 'left' | 'right' | 'page' }[];
   inspection?: import('./inspection').ElementInspection;
   cover?: Exclude<CoverResolution, { status: 'unavailable' }>;
-  // In the editor's cover view: each photo box as drawn, in mm from the sheet's top left (bleed included).
-  coverBoxes?: CoverBoxRect[];
   photoResolution?: import('./photo-resolution').PhotoResolution;
 } | {
   state: 'error'; message: string; template?: TemplateInfo;

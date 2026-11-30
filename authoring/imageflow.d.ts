@@ -384,7 +384,9 @@ export type EditorPresentation = 'dialog' | 'inline';
  * another photo, a changed document setting or format refresh it. The editor's own draft is applied to it: an
  * element editor's element values and owned layout parameters, or a document editor's own document parameters. Markdown boxes'
  * `text` is null, since flow positions are known only to the book render. Pure helpers that take
- * `Pick<RenderContext, 'page' | 'book' | 'document'>` serve `render` and editors alike.
+ * `Pick<RenderContext, 'page' | 'book' | 'document'>` serve `render` and editors alike. Opened from the exterior cover,
+ * it is what the cover layout's `render` reads: `page` is empty, `spread` is `'.cover'`, and element bounds are in the
+ * cover's trim coordinates.
  */
 export type EditorContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> =
   Pick<RenderContext<S, D>, 'params' | 'document' | 'boxes' | 'page' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'> & {
@@ -864,8 +866,20 @@ export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issu
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 
-export type CoverRenderContext = Pick<UntypedRenderContext, 'params' | 'document' | 'boxes' | 'elements' | 'formatId' |
-  'layout' | 'mode' | 'view' | 'PhotoBox' | 'Text' | 'Caption' | 'Element'> & { cover: ResolvedCover; interiorPages: number };
+/**
+ * The context passed to a cover layout's `render`: what a spread layout reads, without what places a spread among the
+ * pages (`page`, `side`, `spread`). `book` is the whole book, as every spread sees it: its page count, spreads with
+ * their photos, texts, anchors and credits, so a cover can show the book's first photo or its page count on the spine.
+ * `format` is the interior format the cover wraps; the cover's own sheet is `cover`, in millimetres from the trim's
+ * upper-left corner, so `geometry` has only the helpers that need no format. `edit`, `Text` and `Caption` mark nodes
+ * for editing on the cover as on a page.
+ */
+export type CoverRenderContext = Omit<UntypedRenderContext, 'page' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
+  cover: ResolvedCover;
+  /** The interior's page count, blank pages included, that the cover's spine is sized for. */
+  interiorPages: number;
+  geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
+};
 export type CoverLayout = {
   label: string;
   /** Format IDs this layout supports. Omit to offer it for every cover format in the template. */
@@ -873,7 +887,8 @@ export type CoverLayout = {
   parameters?: Parameters;
   controls?: Controls;
   boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls }>;
-  elements?: Record<string, { label: string; parameters?: Parameters; controls?: Controls }>;
+  /** Elements as a spread layout declares them: an element editor opens over the cover as it does on a page. */
+  elements?: Record<string, ElementDeclaration>;
   render: (context: CoverRenderContext) => ImageFlowNode;
 };
 

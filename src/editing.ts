@@ -1,4 +1,4 @@
-import { coverInstance, scopeState, storedBoxes } from './project';
+import { coverInstance, scopeState, sheetIn, storedBoxes } from './project';
 import type { PageSide, Project, SpreadState, Values } from './project';
 import { resolveValue } from './parameters';
 import type { Parameter, Parameters } from './parameters';
@@ -180,8 +180,8 @@ export function readEdit(project: Project, spread: SpreadState, target: EditTarg
 // Document parameters need no spread, so a book without spreads can still change them.
 export function writeEdit(project: Project, spreadId: string | undefined, target: EditTarget, value: Values[string]) {
   if (target.scope === 'document') { project.params[target.key] = value; return; }
-  const spread = project.spreads.find(({ id }) => id === spreadId);
-  const state = spread ? scopeState(spread, target.page) : spreadId === coverInstance ? project.cover : undefined;
+  const sheet = sheetIn(project, spreadId);
+  const state = sheet && scopeState(sheet, target.page);
   const values = editValues(project, state, target, true);
   if (values) values[target.key] = value;
 }

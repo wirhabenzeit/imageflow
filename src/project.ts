@@ -187,6 +187,22 @@ export type CoverState = NonNullable<Project['cover']>;
 // Existing artwork and source controls identify layout instances with a string. The exterior cover's
 // internal ID is outside the book's spread-ID grammar and is never written as a spread.
 export const coverInstance = '.cover';
+/**
+ * A sheet of the book, by ID: a spread, or the exterior cover as `coverInstance`. The cover has a spread's shape
+ * (definition, params, boxes, elements), so whatever edits a sheet, in the editor or the main process, finds it here and
+ * need not know which of the two it has. The cover's own state object is returned, without an ID, so a change made
+ * through it is saved with the cover; a cover without a saved state yet is no sheet.
+ */
+export function sheetIn(project: { spreads: readonly SpreadState[]; cover?: CoverState }, id: string | undefined): SpreadState | undefined {
+  if (id === coverInstance) return project.cover as SpreadState | undefined;
+  return project.spreads.find((spread) => spread.id === id);
+}
+/** The ID of a sheet as a request names it: a spread's ID, or `coverInstance`. */
+export const sheetIdentifier = z.union([z.literal(coverInstance), identifier]);
+/** The exterior cover as the canvas reads it: a spread with the cover's ID. */
+export const coverSheet = (cover: CoverState | undefined): SpreadState | undefined => cover && { ...cover, id: coverInstance } as SpreadState;
+/** The cover before it has a saved state: no layout, nothing placed. */
+export const emptyCoverSheet = { id: coverInstance, definition: '', params: {}, boxes: {}, elements: {} } as SpreadState;
 export type PageSide = typeof pageSides[number];
 export type PageState = NonNullable<NonNullable<SpreadState['pages']>[PageSide]>;
 /** The state a box, element or parameter of a spread lives in: one of its pages', or the spread's own without a page. */

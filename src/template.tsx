@@ -15,6 +15,8 @@ import { proofPhotoPixels } from './proof-sheet';
 import { coverInstance, identifier, pageSides, renderView, scopeSpread, values } from './project';
 import type { CoverState, PageSide, Photo, ProjectFile, RenderProject, RenderView, SpreadState, Values } from './project';
 import { coverFormatSchema, coverLayoutsFor, printSpecificationSchema } from './cover';
+import { coverTemplate } from './cover-sheet';
+export { coverTemplate } from './cover-sheet';
 import type { CoverFormat, ResolvedCover } from './cover';
 import { textAssignments } from './text-assignments';
 import { splitFrontmatter } from './frontmatter';
@@ -74,9 +76,13 @@ export type RenderContext = {
   Text: typeof Text;
   Caption: typeof Caption;
 };
-export type CoverRenderContext = Pick<RenderContext, 'params' | 'document' | 'boxes' | 'elements' | 'formatId' | 'layout' | 'mode' | 'view' | 'PhotoBox' | 'Text' | 'Caption' | 'Element'> & {
+// A cover layout reads what a spread layout reads, the whole book included (`book`), except what places a spread among
+// the pages: its page numbers, side and ID. `format` is the interior's; the cover's own sheet is `cover`, so `geometry`
+// keeps only the helpers that need no format.
+export type CoverRenderContext = Omit<RenderContext, 'page' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
   cover: ResolvedCover;
   interiorPages: number;
+  geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
 };
 export type EditMarker = { 'data-edit'?: string };
 // Attributes returned by `issue()`. Platform components forward them to their own node, so a finding can sit on a box,
@@ -438,8 +444,8 @@ const coverLayout = z.strictObject({
   controls: controlsSchema,
   boxes: z.record(identifier, z.strictObject({ type: z.literal('photo'), label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema })
     .superRefine(({ parameters, controls }, context) => checkControls(context, parameters, controls))).default({}),
-  elements: z.record(identifier, z.strictObject({ label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema })
-    .superRefine(({ parameters, controls }, context) => checkControls(context, parameters, controls))).default({}),
+  // Elements as a spread layout declares them, an element editor included.
+  elements,
   render: z.custom<(context: CoverRenderContext) => ReactNode>((value) => typeof value === 'function', 'Expected a cover render function.'),
 }).superRefine(({ parameters, controls }, context) => checkControls(context, parameters, controls));
 type CoverLayout = z.infer<typeof coverLayout>;
@@ -732,7 +738,7 @@ export function templateInfo(template: Template): TemplateInfo {
     printFormats: { ...template.formats ?? { default: template.format } },
     ...(template.coverFormats ? { coverFormats: template.coverFormats } : {}),
     ...(template.coverLayouts ? { coverLayouts: Object.fromEntries(Object.entries(template.coverLayouts)
-      .map(([id, { render: _render, ...info }]) => [id, info])) } : {}),
+      .map(([id, { render: _render, elements, ...info }]) => [id, { ...info, elements: elementInfo(elements) }])) } : {}),
     id: template.id, version: template.version, ...(template.label ? { label: template.label } : {}),
     ...(template.description ? { description: template.description } : {}),
     ...(template.basedOn ? { basedOn: { ...template.basedOn } } : {}),
@@ -746,13 +752,17 @@ export function templateInfo(template: Template): TemplateInfo {
     }])),
     // Functions (render, editor components) stay in the render frame; the editor gets plain declarations.
     spreads: Object.fromEntries(Object.entries(template.spreads).map(([id, { render: _render, anchors: _anchors, credits: _credits, elements, ...info }]) => [id, {
-      ...info, declaresAnchors: !!_anchors, declaresCredits: !!_credits,
-      elements: Object.fromEntries(Object.entries(elements).map(([key, { editor, ...element }]) => [key, {
-        ...element, ...(editor ? { editor: { label: editor.label, parameters: editor.parameters,
-          ...(editor.spread?.length ? { spread: editor.spread } : {}), presentation: editor.presentation } } : {}),
-      }])),
+      ...info, declaresAnchors: !!_anchors, declaresCredits: !!_credits, elements: elementInfo(elements),
     }])),
   };
+}
+
+// A layout's elements as the editor gets them: an element editor's declaration, without its component.
+function elementInfo(elements: Template['spreads'][string]['elements']) {
+  return Object.fromEntries(Object.entries(elements).map(([key, { editor, ...element }]) => [key, {
+    ...element, ...(editor ? { editor: { label: editor.label, parameters: editor.parameters,
+      ...(editor.spread?.length ? { spread: editor.spread } : {}), presentation: editor.presentation } } : {}),
+  }]));
 }
 
 type SpreadValues = Pick<RenderContext, 'params' | 'document' | 'boxes' | 'elements'>;
@@ -1329,20 +1339,6 @@ function artworkValues(book: RenderProject, document: Parameters, spread: Spread
   return { params: resolveParams(definition.parameters, spread.params), document: resolveParams(document, book.project.params), boxes, elements };
 }
 
-export function CoverArtwork({ book, template, cover, geometry, interiorPages }: {
-  book: RenderProject; template: Template; cover: CoverState; geometry: ResolvedCover; interiorPages: number;
-}) {
-  const definition = template.coverLayouts?.[cover.definition];
-  if (!definition) throw new Error('The cover layout ' + cover.definition + ' is unavailable.');
-  const spread = { ...cover, id: coverInstance };
-  const values = artworkValues(book, template.parameters, spread, definition, {});
-  const format = { ...resolveFormat(template.format), resolution: geometry.output.resolution };
-  const layout = { ...values, cover: geometry, interiorPages, formatId: template.formatId, layout: cover.definition,
-    mode: book.mode, view: renderView(book), PhotoBox, Text, Caption, Element };
-  return <SpreadData.Provider value={{ book, spread, format, renderPhotos: true, definition, documentParameters: template.parameters,
-    values, lazyPhotos: false }}><definition.render {...layout} /></SpreadData.Provider>;
-}
-
 /**
  * The read-only context of an editor opened from this spread: what `render` reads, computed from the saved book the
  * same way. Undefined when the spread no longer exists or its layout is unknown. `key` is a serializable summary,
@@ -1350,6 +1346,21 @@ export function CoverArtwork({ book, template, cover, geometry, interiorPages }:
  */
 export function editorContext(book: RenderProject, template: Template, spreadId: string, side?: PageSide): { context: EditorContext; key: string } | undefined {
   const { spreads } = book.project;
+  // The cover's editors read what its layout reads (CoverRenderContext): the cover has no pages of its own.
+  if (spreadId === coverInstance) {
+    const covers = coverTemplate(template);
+    const cover = book.project.cover && Object.hasOwn(covers.spreads, book.project.cover.definition) ? { ...book.project.cover, id: coverInstance } as SpreadState : undefined;
+    if (!cover) return undefined;
+    const sequence = pageSequence(spreads.map((state) => layoutFootprint(state, template.spreads)), template.format);
+    const index = bookIndex(book, template, sequence);
+    const values = spreadValues(book, covers, cover, {});
+    const context: EditorContext = {
+      ...values, page: {}, side: undefined, format: resolveFormat(template.format), formatId: template.formatId,
+      elements: Object.fromEntries(Object.entries(values.elements).map(([id, element]) => [id, { ...element, rect: null }])),
+      book: bookContext(index, coverInstance), spread: coverInstance, layout: cover.definition,
+    };
+    return { context, key: JSON.stringify([coverInstance, cover.definition, index.pages, index.anchors, index.credits, index.spreads, values, template.formatId]) };
+  }
   const index = spreads.findIndex(({ id }) => id === spreadId);
   const spread = scopeSpread(spreads[index], side);
   const definition = spread && template.spreads[spread.definition];
@@ -1394,6 +1405,29 @@ export function withEditorDraft(context: EditorContext, draft: { document: Value
     elements: { ...context.elements, [draft.element]: { ...context.elements[draft.element], params: { ...context.elements[draft.element]?.params, ...draft.values } } } };
 }
 
+/**
+ * The exterior cover's sheet: the whole wrap, bleed included, with the cover's layout drawn at its trim. The platform
+ * draws the sheet, as `<Spread>` draws a spread's, so the cover layout returns only its artwork. `template` is the cover
+ * template (`coverTemplate`).
+ */
+// `placeholder`: in the editor's book view, a cover without a layout holds its place as a strip of the cover's width,
+// not as a blank sheet of its size, which would look like a cover that prints empty.
+export const coverPlaceholderHeight = 40;
+export function CoverSheet({ book, template, cover, geometry: resolved, interiorPages, index, placeholder = false }: {
+  book: RenderProject; template: Template; cover?: CoverState; geometry: ResolvedCover; interiorPages: number; index: BookIndex; placeholder?: boolean;
+}) {
+  const { sheet, trim } = resolved;
+  const known = !!cover && Object.hasOwn(template.spreads, cover.definition);
+  const unset = placeholder && !known;
+  return <div className={'if-sheet if-cover-sheet' + (unset ? ' if-cover-unset' : '')}
+    style={{ width: cssMM(sheet.width), height: cssMM(unset ? Math.min(sheet.height, coverPlaceholderHeight) : sheet.height) }}>
+    <div className="if-spread if-cover-trim" style={{ left: cssMM(-sheet.x), top: cssMM(-sheet.y), width: cssMM(trim.width), height: cssMM(trim.height) }}>
+      {known && <LayoutView key={cover.definition} book={book} template={template} format={resolveFormat(template.format)}
+        spread={{ ...cover, id: coverInstance } as SpreadState} page={{}} index={index} positions={{}} renderPhotos cover={{ geometry: resolved, interiorPages }} />}
+    </div>
+  </div>;
+}
+
 // `lazyPhotos` leaves photo sources in data-src until spreads come near the viewport.
 export function SpreadView(props: {
   book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; bookSpread?: string;
@@ -1419,14 +1453,16 @@ export function SpreadView(props: {
   })}</Sheet>;
 }
 
+// One layout instance: a spread's layout, a page's, or the exterior cover's (`cover`, with the cover template).
 function LayoutView({ book, template, format, spread, page, index, positions, renderPhotos, lazyPhotos = false, bookSpread = spread.id,
-  side: selected, scopePage }: {
+  side: selected, scopePage, cover }: {
   book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; bookSpread?: string;
   page: RenderContext['page']; index: BookIndex; positions: Record<string, FlowPosition>; renderPhotos: boolean; lazyPhotos?: boolean;
-  side?: PageSide; scopePage?: PageSide;
+  side?: PageSide; scopePage?: PageSide; cover?: { geometry: ResolvedCover; interiorPages: number };
 }) {
   const definition = template.spreads[spread.definition];
   if (!definition) throw new Error('Spread ' + spread.id + ' uses an unknown definition: ' + spread.definition + '.');
+  if (cover) return <CoverLayoutView {...{ book, template, format, spread, index, definition, cover }} />;
   if (scopePage && definition.span !== 'page') throw new Error('The ' + scopePage + ' page requires a page layout.');
   const side = definition.span === 'page' ? selected ?? (format.facingPages ? (page.left !== undefined ? 'left' : 'right') : 'page') : undefined;
   if (side && side !== 'page' && definition.sides && !definition.sides.includes(side)) throw new Error('Layout ' + spread.definition + ' is not allowed on the ' + side + ' page.');
@@ -1449,4 +1485,30 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
   }
   return <SpreadData.Provider value={{ book, spread, format, renderPhotos, definition, documentParameters: template.parameters,
     values, lazyPhotos, page: scopePage, side }}>{content}</SpreadData.Provider>;
+}
+
+// The cover's layout: the context of a spread layout without its place among the pages, and the cover's own sheet.
+function CoverLayoutView({ book, template, format, spread, index, definition, cover }: {
+  book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; index: BookIndex;
+  definition: Template['spreads'][string]; cover: { geometry: ResolvedCover; interiorPages: number };
+}) {
+  const values = spreadValues(book, template, spread, {});
+  renderingSpread(spread.id);
+  let content: ReactNode;
+  try {
+    const context: CoverRenderContext = {
+      ...values, format, formatId: template.formatId, mode: book.mode, view: renderView(book), layout: spread.definition,
+      edit: (...paths) => paths.length ? { 'data-edit': paths.join(' ') } : {},
+      book: bookContext(index, spread.id), geometry: { inset: geometry.inset, grid: geometry.grid, css: geometry.css },
+      cover: cover.geometry, interiorPages: cover.interiorPages, PhotoBox, Element, Text, Caption,
+    };
+    content = (definition.render as unknown as (context: CoverRenderContext) => ReactNode)(context);
+  } catch (error) {
+    throw new SpreadError(definition.label + ' could not render: ' + (error instanceof Error ? error.message : String(error)), spread.id, { cause: error });
+  } finally {
+    renderingSpread(undefined);
+  }
+  // Photos are sized for the cover's own output resolution.
+  return <SpreadData.Provider value={{ book, spread, format: { ...format, resolution: cover.geometry.output.resolution }, renderPhotos: true, definition,
+    documentParameters: template.parameters, values, lazyPhotos: false }}>{content}</SpreadData.Provider>;
 }
