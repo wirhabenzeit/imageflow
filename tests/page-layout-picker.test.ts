@@ -12,7 +12,7 @@ const page = (sides?: ('left' | 'right')[]) => ({ label: 'Page', span: 'page' as
 const layouts: Layouts = {
   full: { ...page(), span: 'spread' },
   photo: { ...page(), family: 'photos' }, alternative: { ...page(), family: 'photos' },
-  left: page(['left']), right: page(['right']), opening: { ...page(), span: 'right' }, closing: { ...page(), span: 'left' },
+  left: page(['left']), right: page(['right']),
 };
 const sheet = (): SpreadState => ({ id: 's', definition: 'full', params: {}, boxes: { hero: { params: {}, photo: 'spread' } }, elements: {} });
 const middle = { index: 1, count: 3 };
@@ -27,8 +27,8 @@ test('editor choices include page and spread layouts and respect the selected si
 
 test('ordinary end page layouts use the required side and remain unsplit', () => {
   const first = { index: 0, count: 3 }, last = { index: 2, count: 3 };
-  assert.deepEqual(editorLayoutChoices(layouts, sheet(), format, first, 'left'), ['photo', 'alternative', 'right', 'opening']);
-  assert.deepEqual(editorLayoutChoices(layouts, sheet(), format, last, 'right'), ['photo', 'alternative', 'left', 'closing']);
+  assert.deepEqual(editorLayoutChoices(layouts, sheet(), format, first, 'left'), ['photo', 'alternative', 'right']);
+  assert.deepEqual(editorLayoutChoices(layouts, sheet(), format, last, 'right'), ['photo', 'alternative', 'left']);
   const request = editorLayoutTarget(layouts, 'photo', format, first, 'right');
   assert.deepEqual(request, { definition: 'photo', side: 'right' });
   assert.equal(planLayoutChange(sheet(), request, layouts).spread.split, undefined);

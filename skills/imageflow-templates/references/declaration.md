@@ -90,7 +90,7 @@ The authoring types reject declaration mistakes that used to load silently:
 
 At runtime, for templates that are not type-checked, an unknown property anywhere in the declaration (template, format, spread, box, element, element editor or parameter) is reported as a `declaration-unknown-property` warning that names the property, its path and the property it probably meant. It is a warning rather than an error so that contract-1 templates that loaded before keep loading. When an unknown property makes the declaration invalid, for example `lable` leaving `label` missing, the declaration error lists it next to the schema error.
 
-The print output fields that were renamed before 1.0.0 are the exception: a format or cover format that still declares `minimumTextSize`, `maximumFileSize`, or `minimum` or `maximum` in `resolution`, fails to load, with an error that names the old field and the new one ([renames](compatibility.md#persistence-and-evolution)). Ignored, the book would lose a check or a limit without notice.
+The print output fields that were renamed before 1.0.0 are the exception: a format or cover format that still declares `minimumTextSize`, `maximumFileSize`, or `minimum` or `maximum` in `resolution`, fails to load, with an error that names the old field and the new one ([renames](compatibility.md#persistence-and-evolution)). Ignored, the book would lose a check or a limit without notice. The same holds for the declarations removed before 1.0.0, `output.fonts` in a format or cover format and `span: 'left'` or `span: 'right'` on a layout: the load fails with an error that names what replaces them.
 
 ## Reusable declarations and typed IDs
 

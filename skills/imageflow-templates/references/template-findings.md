@@ -16,4 +16,4 @@ A template reports problems with its input, such as an assigned file it cannot p
 - `details` carries measured or related values (strings or numbers). `suggestion` is advice for a person or agent; ImageFlow never applies it.
 - A finding is reported once per spread render, however many identical nodes carry it. Findings render from the same input every time, so editor, check and export report the same ones.
 
-A plain `data-issue="…"` attribute still works. It reports a `template-issue` warning on the containing box or element. An `issue()` value that fails validation is reported as `template-issue-invalid`.
+Report findings only with `issue()`. A `data-issue="…"` attribute written by hand is not a finding (it was one in the betas, removed before 1.0.0): the Book check reports it as a `template-issue-invalid` warning on the containing box or element, with the attribute's text and the advice to use `issue()`. An `issue()` value that fails validation is reported as `template-issue-invalid` too.

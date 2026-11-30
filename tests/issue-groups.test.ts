@@ -49,9 +49,9 @@ test('each finding has a key of its own, which a changed value keeps', () => {
   assert.deepEqual(keysOf(170), keysOf(175));
 });
 
-test('a problem this version has no words for is named by its code, and a template’s plain finding by its message', () => {
+test('a problem this version has no words for is named by its code, and a finding without a code by its message', () => {
   const rows = checkRows({ errors: [{ message: 'The caption is missing.', code: 'template:missing-caption', spread: 's1', suggestion: 'Write a caption.' }, { message: 'Template crashed.' }],
-    warnings: [{ message: 'No track chosen.', code: 'template-issue', spread: 's1' }, { message: 'No track chosen.', code: 'template-issue', spread: 's2' }] });
+    warnings: [{ message: 'No track chosen.', spread: 's1' }, { message: 'No track chosen.', spread: 's2' }] });
   assert.deepEqual(rows.map(({ title, fix, items }) => [title, fix, items.length]), [['Missing caption', 'Write a caption.', 1], ['Template crashed', undefined, 1], ['No track chosen', undefined, 2]]);
   assert.deepEqual(rowMessages(rows[0], plain), ['The caption is missing.']);
   assert.deepEqual(rowMessages(rows[2], plain), [], 'nothing is said twice');

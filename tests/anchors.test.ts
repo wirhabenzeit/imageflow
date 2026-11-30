@@ -20,11 +20,11 @@ function book(spreads: object[], anchors: Record<string, (context: { params: Rec
   const template = chooseFormat(templateSchema.parse({
     id: 'anchors', version: '1', contract: 1, format, parameters: {},
     spreads: {
-      opening: { label: 'Opening', span: 'right', render, anchors: anchors.opening },
+      opening: { label: 'Opening', span: 'page', sides: ['right'], render, anchors: anchors.opening },
       chapter: { label: 'Chapter', parameters: { heading }, render,
         anchors: anchors.chapter ?? (({ params }: { params: Record<string, unknown> }) => [{ id: 'chapter', title: params.heading, side: 'right' }]) },
       plain: { label: 'Plain', render },
-      closing: { label: 'Closing', span: 'left', render, anchors: anchors.closing },
+      closing: { label: 'Closing', span: 'page', sides: ['left'], render, anchors: anchors.closing },
     },
   }));
   const project = projectSchema.parse({ schemaVersion: 1, title: 'Anchors', template: { id: 'anchors', version: '1' }, spreads });

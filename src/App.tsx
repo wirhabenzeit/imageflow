@@ -532,9 +532,8 @@ export function App() {
     const position = list.findIndex(entry => entry.id === item.id);
     const currentItem = list[position];
     const footprint = template && currentItem && layoutFootprint(currentItem, template.spreads);
-    const closing = template && hasSingleEnds(template.format) && position === list.length - 1 && list.length > 1 &&
-      (footprint?.span === 'left' || footprint?.span === 'page');
-    return closing || footprint?.span === 'left' ? position : position + 1;
+    const closing = template && hasSingleEnds(template.format) && position === list.length - 1 && list.length > 1 && footprint?.span === 'page';
+    return closing ? position : position + 1;
   }
   const addLayouts = template ? spread ? editorLayoutsAt(template.spreads, template.format,
     { index: insertionAfter(spread, spreads), count: spreads.length + 1 }) : firstEditorLayouts(template.spreads, template.format) : [];

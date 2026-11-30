@@ -11,9 +11,9 @@ const pages = (ends: 'single-pages' | 'inside-covers') => printFormat({
   label: ends, trim: { width: mm(200), height: mm(200) }, bleed: mm(3), safe: mm(10), pageCount: { min: 2, max: 40, step: 2 }, ends,
 });
 const spreads = {
-  title: { label: 'Title', span: 'right', render },
+  title: { label: 'Title', span: 'page', sides: ['right'], render },
   story: { label: 'Story', parameters: { heading: p.string({ label: 'Heading', default: '', maxLength: 10 }) }, render },
-  closing: { label: 'Closing', span: 'left', render },
+  closing: { label: 'Closing', span: 'page', sides: ['left'], render },
 };
 const declare = (openingSpreads: unknown, formats: Record<string, unknown> = { single: pages('single-pages') }) =>
   templateSchema.safeParse({ id: 't', version: '1', contract: 1, formats, spreads, openingSpreads });
@@ -40,14 +40,14 @@ test('opening spreads must name declared layouts and set their own parameters to
   assert.ok(!declare([{ layout: 'story', extra: true }]).success);
 });
 
-test('single pages in opening spreads must sit at a book end every format allows', () => {
+test('page layouts in opening spreads must sit at a book end every format allows, on a side they allow', () => {
   assert.deepEqual(messages(declare([{ layout: 'story' }, { layout: 'title' }])),
-    ['openingSpreads.1.layout: Layout title is a single right page. In format single it can only be the first opening spread.']);
+    ['openingSpreads.1.layout: Page layout title is not allowed at this book position.']);
   assert.deepEqual(messages(declare([{ layout: 'closing' }, { layout: 'story' }])),
-    ['openingSpreads.0.layout: Layout closing is a single left page. In format single it can only be the last opening spread.']);
+    ['openingSpreads.0.layout: Page layout closing is not allowed at this book position.']);
   // A format without single pages at the ends rejects them anywhere.
   assert.deepEqual(messages(declare([{ layout: 'title' }, { layout: 'story' }], { single: pages('single-pages'), covers: pages('inside-covers') })),
-    ['openingSpreads.0.layout: Layout title is a single right page. Format covers has no single pages at the book ends.']);
+    ['openingSpreads.0.layout: Page layout title is not allowed at this book position.']);
 });
 
 test('a new book gets the opening spreads with fresh IDs, and an empty book is a valid project', () => {
@@ -65,7 +65,7 @@ test('a new book gets the opening spreads with fresh IDs, and an empty book is a
 });
 
 test('an empty book starts with a single right page where the format requires one, else with facing pages', () => {
-  const layouts = { title: { span: 'right' }, story: { span: 'spread' }, closing: { span: 'left' } } as never;
+  const layouts = { title: { span: 'page', sides: ['right'] }, story: { span: 'spread' }, closing: { span: 'page', sides: ['left'] } } as never;
   assert.deepEqual(firstSpreadLayouts(layouts, pages('single-pages')), ['title']);
   assert.deepEqual(firstSpreadLayouts(layouts, pages('inside-covers')), ['story']);
 });

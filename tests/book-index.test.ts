@@ -27,10 +27,10 @@ function setup(spreads: object[], facingPages = true) {
   const template = chooseFormat(templateSchema.parse({
     id: 'index', version: '1', contract: 1, format: format(facingPages), parameters: {},
     spreads: facingPages ? {
-      opening: { label: 'Opening', span: 'right', boxes: { hero: photo('Hero') }, render },
+      opening: { label: 'Opening', span: 'page', sides: ['right'], boxes: { hero: photo('Hero') }, render },
       pair: { label: 'Pair', boxes: { hero: photo('Hero'), second: photo('Second'), story: { type: 'markdown', label: 'Story', flowOrder: 1 } }, render },
       single: { label: 'Single', boxes: { hero: photo('Hero') }, render },
-      closing: { label: 'Closing', span: 'left', render },
+      closing: { label: 'Closing', span: 'page', sides: ['left'], render },
     } : { month: { label: 'Month', boxes: { hero: photo('Hero') }, render } },
   }));
   const project = projectSchema.parse({ schemaVersion: 1, title: 'Index', template: { id: 'index', version: '1' }, spreads });
@@ -141,10 +141,10 @@ test('credits are collected once per ID from every spread, with their pages, fro
   const template = chooseFormat(templateSchema.parse({
     id: 'credits', version: '1', contract: 1, format: format(), parameters: {},
     spreads: {
-      opening: { label: 'Opening', span: 'right', render },
+      opening: { label: 'Opening', span: 'page', sides: ['right'], render },
       map: { label: 'Map', elements: { map: { label: 'Map', parameters: { style: { type: 'enum', label: 'Style', default: 'plain', options: ['plain', 'contours'] } } } },
         credits: mapCredits, render },
-      closing: { label: 'Closing', span: 'left', render },
+      closing: { label: 'Closing', span: 'page', sides: ['left'], render },
     },
   }));
   const project = projectSchema.parse({ schemaVersion: 1, title: 'Credits', template: { id: 'credits', version: '1' }, spreads: [
@@ -170,7 +170,7 @@ test('credits read box parameters and photos, credit one page by side, reject sp
   const template = chooseFormat(templateSchema.parse({
     id: 'credits', version: '1', contract: 1, format: format(), parameters: {},
     spreads: {
-      opening: { label: 'Opening', span: 'right', render },
+      opening: { label: 'Opening', span: 'page', sides: ['right'], render },
       photo: { label: 'Photo', boxes: { hero: photo('Hero'), note: { type: 'markdown', label: 'Note', flowOrder: 1,
         parameters: { source: { type: 'string', label: 'Source', default: '' } } } },
         credits: ({ boxes }: Context) => [

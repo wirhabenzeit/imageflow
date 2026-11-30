@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { closest, declarationWarnings as check, loadIssues, renamedFields } from '../src/declaration-check';
+import { closest, declarationWarnings as check, loadIssues, removedFeatures, renamedFields } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
 import { formatSchema, mm, printFormat, pt, resolveFormat } from '../src/format';
 import { geometry } from '../src/geometry';
@@ -85,17 +85,32 @@ test('box.photos declares explicitly named photo boxes', () => {
   });
 });
 
-test('font policy fields may be omitted and legacy false-only declarations stay valid', () => {
+test('declarations removed before 1.0.0 stop the load and name what replaces them', () => {
   assert.ok(formatSchema.safeParse(format).success);
-  const legacy = { ...format, output: { ...format.output, fonts: { allowType3: false, allowSystemFonts: false } } };
-  assert.ok(formatSchema.safeParse(legacy).success);
-  const declared = { id: 'legacy', version: '1', contract: 1, format: legacy, spreads: { main: { label: 'Main', render: () => null } } };
-  assert.deepEqual(declarationWarnings(declared), []);
-  for (const field of ['allowType3', 'allowSystemFonts']) {
-    const parsed = formatSchema.safeParse({ ...legacy, output: { ...legacy.output, fonts: { ...legacy.output.fonts, [field]: true } } });
-    assert.equal(parsed.success, false);
-    assert.ok(parsed.error!.issues.some(({ path }) => path.join('.') === 'output.fonts.' + field));
-  }
+  const fonts = { ...format, output: { ...format.output, fonts: { allowType3: false, allowSystemFonts: false } } };
+  const render = () => null;
+  const declared = { id: 'removed', version: '1', contract: 1, format: fonts,
+    spreads: { title: { label: 'Title', span: 'right', render }, main: { label: 'Main', render }, end: { label: 'End', span: 'left', render } } };
+  const removed = removedFeatures(declared);
+  assert.deepEqual(removed, [
+    { path: 'format.output.fonts', message: 'output.fonts was removed. Print always rejects Type 3 fonts and fonts outside the template bundle. Remove format.output.fonts.' },
+    { path: 'spreads.title.span', message: "span: 'right' was removed. Declare the layout with page() and sides: ['right'], and render <Page> in page-local coordinates." },
+    { path: 'spreads.end.span', message: "span: 'left' was removed. Declare the layout with page() and sides: ['left'], and render <Page> in page-local coordinates." },
+  ]);
+  assert.deepEqual(removedFeatures({ formats: { a4: fonts }, coverFormats: { a4: { output: { fonts: {} } } } }).map(({ path }) => path),
+    ['formats.a4.output.fonts', 'coverFormats.a4.output.fonts']);
+  // The schema ignores output.fonts as an unknown property and rejects the spans; each is reported once, as removed.
+  const parsed = templateSchema.safeParse(declared);
+  assert.equal(parsed.success, false);
+  const schemaIssues = parsed.error!.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message }));
+  assert.deepEqual(schemaIssues.map(({ path }) => path).sort(), ['spreads.end.span', 'spreads.title.span']);
+  const warnings = check(declared, templateSchema as unknown as Schema);
+  assert.ok(warnings.some(({ code, path }) => code === 'declaration-unknown-property' && path === 'format.output.fonts'));
+  assert.deepEqual(loadIssues(removed, schemaIssues, warnings), removed);
+  // Current declarations report nothing, whatever shape the rest has.
+  assert.deepEqual(removedFeatures({ format, spreads: { main: { label: 'Main', span: 'page', sides: ['left'], render } } }), []);
+  assert.deepEqual(removedFeatures({ format: null, spreads: 'none' }), []);
+  assert.deepEqual(removedFeatures(undefined), []);
 });
 
 test('contract 1 accepts calendar and map declarations without feature opt-ins', () => {
@@ -254,8 +269,8 @@ test('layout families: declared variants load, and every family rule is checked 
     /^spreads\.text\.variant: Layout text has variant tags but no family/m);
   assert.match(problems(parse({ four: grid(), text: { label: 'Text', render } })).join('\n'),
     /^layoutFamilies\.grid: Family grid \(Photo grid\) has only layout four\. A family groups at least two layouts/m);
-  assert.match(problems(parse({ four: grid(), nine: grid(undefined, { span: 'left' }) })).join('\n'),
-    /^layoutFamilies\.grid: The layouts of family grid have different page footprints \(four: spread, nine: left\)/m);
+  assert.match(problems(parse({ four: grid(), nine: grid(undefined, { span: 'page' }) })).join('\n'),
+    /^layoutFamilies\.grid: The layouts of family grid have different page footprints \(four: spread, nine: page\)/m);
   assert.match(problems(parse({ four: grid({ size: '2x2' }), nine: grid() })).join('\n'),
     /^layoutFamilies\.grid: In family grid, four declare variant tags but nine do not\. Tag every variant, or none\./m);
   assert.match(problems(parse({ four: grid({ size: '2x2', text: false }), nine: grid({ text: false, size: '2x2' }) })).join('\n'),

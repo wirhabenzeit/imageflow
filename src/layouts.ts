@@ -70,26 +70,25 @@ export function declarationConflicts(layouts: Record<string, Pick<Layout, 'label
 // longer has may choose any. With the book's format, layouts that do not fit it are left out, and a spread whose
 // layout does not fit (the book switched to a format of the other kind) may choose any layout that does: a page
 // layout without facing pages, a spread layout with them. With its position in the book as well, a spread whose
-// layout is not the one the format requires there (a full spread at the start of a book that must open on a single
-// right page) may choose the required span instead. The current layout is always a choice.
+// layout is not the kind the format requires there (a full spread at the start of a book that must open on a single
+// right page) may choose a page layout that allows the required side. The current layout is always a choice.
 export function layoutChoices(layouts: Layouts, current: string, format?: Pick<PrintFormat, 'structure'>, position?: { index: number; count: number }) {
   const span = own(layouts, current)?.span;
   const required = format && position ? spanRequiredAt(position.index, position.count, format) : undefined;
   const fits = (id: string) => !format || spanFits(layouts[id].span, format);
-  const isEnd = (value: Span | undefined) => value === 'left' || value === 'right';
+  const end = required === 'left' || required === 'right' ? required : undefined;
   return Object.keys(layouts).filter((id) => {
     if (id === current) return true;
     const next = layouts[id];
     if (!fits(id)) return false;
-    if (next.span === 'page' && format && hasFacingPages(format)) {
-      const side = isEnd(required) ? required : isEnd(span) ? span : undefined;
-      return !!side && (!next.sides || next.sides.includes(side as PageSide));
-    }
+    // On facing pages a page layout is a choice only at a book end, on a side it allows.
+    if (next.span === 'page' && format && hasFacingPages(format)) return !!end && (!next.sides || next.sides.includes(end));
     if (!span) return true;
-    if (span === 'page' && format && hasFacingPages(format) && !isEnd(required)) return next.span === 'spread';
-    if (format && !spanFits(span, format)) return next.span === (required ?? (hasFacingPages(format) ? 'spread' : 'page'));
-    if (span === 'page' && format && hasFacingPages(format) && isEnd(required)) return next.span === required;
-    return next.span === span || (!!required && required !== span && next.span === required);
+    // A spread layout in a format without facing pages may choose a page layout.
+    if (format && !spanFits(span, format)) return next.span === 'page';
+    // A page layout on facing pages, without being shown as pages, may choose a spread layout between the ends.
+    if (span === 'page' && format && hasFacingPages(format)) return !end && next.span === 'spread';
+    return next.span === span;
   });
 }
 

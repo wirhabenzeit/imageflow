@@ -94,7 +94,7 @@ type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPla
 const page = ctx.pageNumbers.left ?? ctx.pageNumbers.right ?? ctx.pageNumbers.number ?? 0;
 const pagesOf = (text: BookText) => text.boxes.flatMap(({ pageNumbers: n }) => [n.left, n.right, n.number]).filter((p) => p !== undefined);
 const beside = ctx.book.texts.find((text) => text.boxes.some((placed) => placed.spread === ctx.spread && placed.side !== ctx.side));
-const around = ctx.book.texts.findLast((text) => Math.min(...pagesOf(text)) <= page);
+const around = ctx.book.texts.filter((text) => Math.min(...pagesOf(text)) <= page).at(-1);
 const places = (beside ?? around)?.meta.places;
 ```
 

@@ -11,9 +11,9 @@ const template = templateInfo(chooseFormat(templateSchema.parse({
   format: printFormat({ label: 'Test', trim: { width: mm(100), height: mm(100) }, bleed: mm(3), safe: mm(5),
     pageCount: { min: 20, max: 100, step: 2 } }),
   spreads: {
-    opening: { label: 'Opening', span: 'right', render: () => null },
+    opening: { label: 'Opening', span: 'page', sides: ['right'], render: () => null },
     body: { label: 'Body', render: () => null },
-    closing: { label: 'Closing', span: 'left', render: () => null },
+    closing: { label: 'Closing', span: 'page', sides: ['left'], render: () => null },
   },
 })));
 const facing = template.format as FacingFormat;

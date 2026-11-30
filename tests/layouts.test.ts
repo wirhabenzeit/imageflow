@@ -20,7 +20,7 @@ const layouts: Layouts = {
   pair: layout('Pair', { hero: photo('Left'), second: photo('Right') },
     { parameters: { heading: p.string({ label: 'Title', default: '', maxLength: 20 }) } }),
   text: layout('Text', { body: text('Story') }),
-  closing: layout('Closing', {}, { span: 'left' }),
+  closing: layout('Closing', {}, { span: 'page', sides: ['left'] }),
 };
 const gridSpread = (): SpreadState => ({
   id: 's1', definition: 'grid', params: {}, elements: {},
@@ -182,7 +182,7 @@ test('layout families: previews collapse a family with a picker to one, and grou
     text: layout('Text', { body: text('Story') }),
     grid9: layout('3×3', { hero: photo('1') }, { family: 'grid', variant: { size: '3x3' } }),
     wide: layout('Wide', {}, { family: 'banner' }),
-    closing: layout('Closing', {}, { span: 'left' }),
+    closing: layout('Closing', {}, { span: 'page', sides: ['left'] }),
     narrow: layout('Narrow', {}, { family: 'banner' }),
   };
   const families = { grid: { label: 'Photo grid', picker: {} }, banner: { label: 'Banner' } };

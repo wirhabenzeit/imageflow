@@ -627,7 +627,9 @@ export function applyProjectCommands(
         } else if (!layoutChoices(template.spreads, spread.definition, format, position).includes(operation.definition)) {
           const required = spanRequiredAt(position.index, position.count, format);
           if (template.spreads[operation.definition].span !== required && required !== own(template.spreads, spread.definition)?.span) {
-            fail('INCOMPATIBLE_LAYOUT', 'This position requires a layout with span: \'' + required + '\' in ' + format.label + '.');
+            fail('INCOMPATIBLE_LAYOUT', required === 'left' || required === 'right'
+              ? 'This position requires a page layout that allows the ' + required + ' side in ' + format.label + '.'
+              : 'This position requires a layout with span: \'' + required + '\' in ' + format.label + '.');
           }
           fail('INCOMPATIBLE_LAYOUT', spanFits(template.spreads[operation.definition].span, format)
             ? 'A layout switch must keep the same page footprint.'
