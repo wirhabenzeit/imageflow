@@ -2888,12 +2888,12 @@ void app.whenReady().then(async () => {
     // iCloud cannot copy inside the store (#285): a copy of a synced book uploads its originals again when it syncs.
     const icloud = syncService.kind === 'icloud' && !!(await readSyncState(document.book.folder).catch(() => undefined))?.lastSynced
       ? 'The copy syncs as a new book. iCloud cannot copy its originals, so they are uploaded again and count toward your iCloud storage a second time.' : undefined;
-    const choice = await showSavePanel<boolean>(document.window, { title: 'Duplicate Book', buttonLabel: 'Duplicate',
+    const choice = await showSavePanel<[boolean]>(document.window, { title: 'Duplicate Book', buttonLabel: 'Duplicate',
       defaultPath: join(app.getPath('documents'), bookName(document.book.folder) + ' Copy.imageflow'), filter: { name: 'ImageFlow Book', extension: 'imageflow' } },
     { label: 'Include all files', value: true, note: [linked, icloud].filter(Boolean).join('\n\n') || undefined });
     if (!choice) return null;
     let folder: string;
-    try { folder = await document.copying(document.window, (options) => saveDocumentCopy(document.book, choice.filePath, choice.value, undefined, false, options), 'Duplicating book'); }
+    try { folder = await document.copying(document.window, (options) => saveDocumentCopy(document.book, choice.filePath, choice.values[0], undefined, false, options), 'Duplicating book'); }
     catch (error) { if (error instanceof CopyCancelled) return null; throw error; }
     await openDocument(folder);
     return null;

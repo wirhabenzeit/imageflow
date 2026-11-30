@@ -9,6 +9,7 @@ import { parseDocument } from '../src/project';
 import type { Issue, RenderStatus } from '../src/desktop';
 import { isUnavailableSource } from '../src/source-diagnostics';
 import { renderIdleMs } from '../src/render-budget';
+import { proofCoverUnavailable } from '../src/export-errors';
 
 const name = PDFName.of;
 
@@ -93,9 +94,9 @@ async function renderOffscreen<T>(url: string, signal: AbortSignal, use: (window
  * A design proof (src/proof-sheet): the render view lays the spreads out on A4 sheets itself, so this only prints them.
  * No print-format preflight: the proof is for reading, and its photos are screen renditions by design.
  */
-export async function printProof(url: string, signal: AbortSignal, progress: (message: string) => void) {
+export async function printProof(url: string, signal: AbortSignal, progress: (message: string) => void, coverUrl?: string) {
   progress('Laying out proof…');
-  return renderOffscreen(url, signal, async (window, status) => {
+  const interior = await renderOffscreen(url, signal, async (window, status) => {
     if (status.state === 'error') throw new Error(status.message);
     if (!status.units.length) throw new Error('The book has no spreads yet. Add a spread before exporting.');
     progress('Printing proof…');
@@ -103,6 +104,23 @@ export async function printProof(url: string, signal: AbortSignal, progress: (me
       margins: { top: 0, bottom: 0, left: 0, right: 0 } });
     return { bytes: new Uint8Array(bytes), warnings: status.warnings satisfies Issue[], errors: status.errors satisfies Issue[] };
   });
+  if (!coverUrl) return interior;
+  // With the cover (F-061): its own A4 sheet, rendered on its own like Export Cover PDF, goes first. A cover that cannot be
+  // drawn, such as one this format does not have, leaves the proof without it and says so.
+  progress('Laying out cover…');
+  const cover = await renderOffscreen(coverUrl, signal, async (window, status) => {
+    if (status.state === 'error') return { drawn: false as const, message: status.message };
+    const bytes = await window.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true,
+      margins: { top: 0, bottom: 0, left: 0, right: 0 } });
+    return { drawn: true as const, bytes: new Uint8Array(bytes), warnings: status.warnings, errors: status.errors };
+  });
+  if (!cover.drawn) {
+    return { ...interior, warnings: [...interior.warnings, { message: 'The proof has no cover: ' + cover.message, code: proofCoverUnavailable, cover: true as const, where: 'Cover' }] };
+  }
+  const pdf = await PDFDocument.load(interior.bytes, { updateMetadata: false });
+  const [sheet] = await pdf.copyPages(await PDFDocument.load(cover.bytes, { updateMetadata: false }), [0]);
+  pdf.insertPage(0, sheet);
+  return { bytes: await pdf.save(), warnings: [...cover.warnings, ...interior.warnings], errors: [...cover.errors, ...interior.errors] };
 }
 
 export async function printBook(url: string, fontNames: string[], signal: AbortSignal, progress: (message: string) => void, surface?: 'cover') {

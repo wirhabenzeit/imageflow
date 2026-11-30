@@ -16,7 +16,7 @@ import type { CaptureTime } from '../src/photo-metadata';
 import { captureProjectInputs } from '../desktop/revisions';
 import { registerProvider } from '../desktop/providers';
 import { compactPreview, providedChanges, refreshProvided, strippedPreview, visibleChange } from '../desktop/provided-photos';
-import { materializePhotos, placedPhotos } from '../desktop/materialized-photos';
+import { coverPhotos, materializePhotos, placedPhotos } from '../desktop/materialized-photos';
 import { collectSources, saveDocumentCopy } from '../desktop/source-actions';
 import type { Materialized, MaterializeOptions, Observed, Revisions, SourceProvider, SourceRef, Unavailable } from '../desktop/source-provider';
 import { copySample } from '../desktop/sample-book.mjs';
@@ -755,6 +755,26 @@ test('a cancelled materialization stores nothing more, and leaves no staging fil
   assert.deepEqual(await leftovers(f), [], 'the file it wrote is removed');
   const content = (await readdir(join(f.root, 'source-cache', 'content'))).filter((name) => name.endsWith('.jpg'));
   assert.deepEqual(content, [(results.get('mem1') as { stored: { digest: string } }).stored.digest + '.jpg'], 'only the whole original is in the cache');
+});
+
+test('Export Cover PDF materializes only the photos the cover can show, not the interior\'s (F-060)', async (t) => {
+  const f = await fixture(t);
+  await place(f, ['mem1']);
+  const files = structuredClone({ project: f.book.project, photoIndex: f.book.photoIndex });
+  files.project.cover = { ...(files.project.cover ?? { definition: 'wrap', params: {}, elements: {} }), boxes: { ...files.project.cover?.boxes, front: { params: {}, photo: 'mem2' } } } as never;
+  f.book = await updateProject(f.book, files, true);
+  await settle(f.book);
+  assert.deepEqual([...coverPhotos(f.book)].filter((id) => id.startsWith('mem')), ['mem2']);
+  const job = join(f.cache, 'cover-job');
+  await mkdir(job);
+  const book = await loadProject(f.folder, job, true, true, { surface: 'cover' });
+  assert.deepEqual(f.provider.materialized, [['mem2']], 'the interior photo is not asked for');
+  assert.equal(book.sources!['photo:mem2'].previewOnly, undefined);
+  assert.equal(book.sources!['photo:mem1'].previewOnly, true, 'the interior photo stays a preview the cover never draws');
+  // The whole book's export still asks for both.
+  f.provider.materialized = [];
+  await exportLoad(f, 'book-job');
+  assert.deepEqual(f.provider.materialized, [['mem1']], 'mem2 was stored by the cover export and is reused');
 });
 
 test('an export prints a placed photo without a file from its pinned original, not as a proof', async (t) => {

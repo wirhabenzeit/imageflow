@@ -486,7 +486,8 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .inline-text-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .inline-text-restore blockquote { margin: 0 0 10px; padding: 6px 8px; max-height: 96px; overflow: auto; white-space: pre-wrap;
   border-left: 2px solid var(--edge); color: var(--muted); font-size: 12px; }
-.inline-text-shortcut { margin-left: 4px; font: inherit; font-size: 11px; opacity: .7; }
+/* On the primary Done button: white on translucent white in either appearance, not the light control surface (F-059). */
+.inline-text-shortcut { margin-left: 4px; font: inherit; font-size: 11px; color: inherit; background: #ffffff2e; border-color: #ffffff66; }
 /* Formatting buttons for `markdown: 'inline'` text: each letter shows its own style. */
 .inline-text-format { display: flex; flex: none; gap: 2px; }
 .inline-text-format button { min-width: 26px; padding-inline: 6px; font-family: Georgia, serif; }

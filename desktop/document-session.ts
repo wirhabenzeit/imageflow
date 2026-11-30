@@ -1821,8 +1821,9 @@ export class DocumentSession {
     finally { if (this.exportJob === job) this.exportJob = undefined; }
   }
 
-  // The density chosen last, for the next proof of any book.
+  // The density chosen last, for the next proof of any book, and whether it included the cover (F-061).
   static proofDensity: ProofDensity = 4;
+  static proofCover = true;
   /**
    * A design proof (src/proof-sheet): the open book as it is on screen, spreads kept together, several to an A4 sheet.
    * It renders the editor's revision with the editor's photo renditions and pictures, so it takes seconds where the
@@ -1832,13 +1833,20 @@ export class DocumentSession {
     const opened = this.book;
     const name = bookName(opened.folder).normalize('NFC');
     const fileName = name.replace(/[^\p{L}\p{M}\p{N} _-]/gu, '-').slice(0, 80) + ' - Proof.pdf';
-    const choice = await showSavePanel<ProofDensity>(owner, { title: 'Export Proof', buttonLabel: 'Export',
-      defaultPath: join(app.getPath('documents'), fileName), filter: { name: 'PDF', extension: 'pdf' } },
-    { label: 'Spreads per sheet', choices: proofDensities.map((value) => ({ label: String(value), value })), value: DocumentSession.proofDensity,
-      note: 'A quick PDF for reading and sharing, on A4 sheets. It uses screen-sized photos and is not for print.' });
+    const density = { label: 'Spreads per sheet', choices: proofDensities.map((value) => ({ label: String(value), value })), value: DocumentSession.proofDensity };
+    // About the proof as a whole, so under every option the panel shows.
+    const panel = { title: 'Export Proof', buttonLabel: 'Export', defaultPath: join(app.getPath('documents'), fileName), filter: { name: 'PDF', extension: 'pdf' },
+      note: 'A quick PDF for reading and sharing, on A4 sheets. It uses screen-sized photos and is not for print.' };
+    // A book with an exterior cover can have it on the proof's first sheet, the whole wrap with its folds (F-061): one
+    // whose format has a cover and whose cover has a layout, as the editor last reported (coverBoxIds), not a cover state
+    // kept from another format.
+    const choice = opened.project.cover && this.menuState?.coverBoxIds
+      ? await showSavePanel<[ProofDensity, boolean]>(owner, panel, density, { label: 'Include cover', value: DocumentSession.proofCover })
+      : await showSavePanel<[ProofDensity]>(owner, panel, density);
     if (!choice || owner.isDestroyed() || job.signal.aborted) return null;
-    const { filePath, value: perPage } = choice;
+    const { filePath, values: [perPage, withCover = false] } = choice;
     DocumentSession.proofDensity = perPage;
+    if (choice.values.length > 1) DocumentSession.proofCover = withCover;
     // The book as it is now: an agent's save or a reload may have come in while the save panel was open. It must not
     // change again until the proof is saved, or the proof would show a revision that no longer exists.
     const book = this.book;
@@ -1849,12 +1857,17 @@ export class DocumentSession {
     };
     const id = randomUUID();
     this.renders.set(id, { book: this.marked(book), mode: 'export', network: () => this.originsFor(book), pictures: this.previewPictures });
+    // The cover renders on its own, as Export Cover PDF's does, from the same book and renditions.
+    const coverId = withCover && book.project.cover ? randomUUID() : undefined;
+    if (coverId) this.renders.set(coverId, { book: this.marked(book), mode: 'export', network: () => this.originsFor(book), pictures: this.previewPictures });
     // Cancel stops an export at any stage.
     const progress = (stage: string, count?: { done: number; total: number }) => { if (!owner.isDestroyed()) owner.webContents.send(channels.progress, stage ? { text: stage, ...count, cancel: true } : ''); };
     try {
       const query = new URLSearchParams({ view: 'proof', per: String(perPage), title: book.project.title || name,
         date: new Date().toLocaleDateString(app.getLocale(), { dateStyle: 'medium' }) });
-      const { bytes, warnings, errors } = await printProof(renderOrigin + '/render/' + id + '?' + query, job.signal, progress);
+      const coverQuery = new URLSearchParams({ view: 'cover-proof', title: query.get('title')!, date: query.get('date')! });
+      const { bytes, warnings, errors } = await printProof(renderOrigin + '/render/' + id + '?' + query, job.signal, progress,
+        coverId && renderOrigin + '/render/' + coverId + '?' + coverQuery);
       if (await moved()) throw new Error('The book changed while the proof was made. No proof was saved; export it again.');
       progress('Saving PDF…');
       await savePdf(filePath, bytes, job.signal);
@@ -1866,6 +1879,7 @@ export class DocumentSession {
     } finally {
       progress('');
       this.renders.delete(id);
+      if (coverId) this.renders.delete(coverId);
     }
   }
 
@@ -1877,7 +1891,7 @@ export class DocumentSession {
     try {
       // Placed photos without a file are materialized first, where their provider can produce them now (ADR 0011, §4):
       // the export prints them from full-resolution originals instead of as proofs. Cancel stops it between photos.
-      const book = await loadProject(this.book.folder, privateCache, true, true, { signal: job.signal,
+      const book = await loadProject(this.book.folder, privateCache, true, true, { signal: job.signal, surface,
         progress: ({ done, total }) => { if (total) { if (done < total) progress('Preparing originals', { done, total }); else progress('Preparing export…'); } } });
       if (job.signal.aborted) return null;
       const loaded = await this.projectSession.inputs.capture();

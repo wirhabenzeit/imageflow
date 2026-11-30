@@ -1,5 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { assetUsage } from '../src/asset-usage';
+import { coverInstance } from '../src/project';
 import type { ProjectFiles } from '../src/project';
 import type { PhotoSourceEntry, SourceState } from '../src/source-locations';
 import type { Locator } from '../src/source-locator';
@@ -14,7 +15,7 @@ import type { SourceStore, StoredSource } from './source-store';
  * export or copy reuses it while the revision is the same and asks again once it moved. An export then pins it into
  * its job like the private copy of a file photo; Copy into Book and Save a Copy copy it into the package.
  *
- * Only what is asked for is materialized: an export asks for the placed photos (`placedPhotos`), never the whole pool
+ * Only what is asked for is materialized: an export asks for the placed photos (`placedPhotos`, or `coverPhotos` for the cover alone), never the whole pool
  * of candidates, and a copy for the photos chosen. Each provider is asked once for all its photos that have no valid
  * original stored, and once more for those whose result came from a photo that changed meanwhile.
  */
@@ -41,6 +42,13 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  * candidates are left out (ADR 0011, §4.1).
  */
 export const placedPhotos = (files: ProjectFiles) => new Set(Object.keys(assetUsage(files, []).photo));
+
+/**
+ * The placed photos a cover can show: those on the cover, in any of its boxes or parameters, and those held by the book's
+ * settings, which the cover template reads too. Export Cover PDF materializes only these, not the interior's (F-060).
+ */
+export const coverPhotos = (files: ProjectFiles) => new Set(Object.entries(assetUsage(files, []).photo)
+  .filter(([, places]) => places.some(({ spread }) => spread === coverInstance || spread === '')).map(([id]) => id));
 
 /**
  * Brings the full-resolution originals of `requests` into the source cache, reusing those stored for the current

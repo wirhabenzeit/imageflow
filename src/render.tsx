@@ -22,7 +22,7 @@ import type { BookGeometry, BookView, Issue, Rect, RenderStatus, TemplateInfo } 
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
 import { coverLayoutsFor, resolveCover } from './cover';
-import type { CoverResolution } from './cover';
+import type { CoverResolution, ResolvedCover } from './cover';
 import { animateReorder, reorderOffsets } from './reorder-motion';
 import type { ReorderOffset } from './reorder-motion';
 import type { PrintSide, ResolvedFormat } from './format';
@@ -66,7 +66,7 @@ import { Field, ProjectFilesContext } from './Fields';
 import { editorChanges, unknownControl } from './editor-changes';
 import { pictureTimeoutMs } from './render-budget';
 import { pendingNetwork, pictureFailureSuggestion } from './network-access';
-import { proofLayout, proofPhotoPixels, proofPixelRatio, proofSheet } from './proof-sheet';
+import { coverProofLayout, proofLayout, proofPhotoPixels, proofPixelRatio, proofSheet } from './proof-sheet';
 import { isUnavailableSource } from './source-diagnostics';
 import './render.css';
 
@@ -1210,6 +1210,63 @@ function makeProofPages(root: HTMLElement, sheets: HTMLElement[], sequence: Retu
   document.body.append(pages);
 }
 
+// The cover's sheet of a design proof (F-061): the whole wrap, cropped to its trim, with its folds marked, on an A4 sheet
+// headed like the spreads' sheets. The proof prints it first.
+function makeCoverProofPage(root: HTMLElement, sheet: HTMLElement, geometry: ResolvedCover, errors: Issue[],
+  options: { title: string; date: string; page: { width: number; height: number }; scale: number }) {
+  const { margin, header, label } = proofSheet;
+  const { page: size, scale } = options;
+  const style = document.createElement('style');
+  style.textContent = '@page { size: ' + cssMM(size.width) + ' ' + cssMM(size.height) + '; margin: 0; }';
+  document.head.append(style);
+  document.title = options.title + ' – Proof';
+  const element = (tag: string, className: string, text?: string) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const page = element('section', 'if-proof-page');
+  page.style.width = cssMM(size.width);
+  page.style.height = cssMM(size.height);
+  page.style.padding = cssMM(margin);
+  const head = element('header', 'if-proof-header');
+  head.style.height = cssMM(header);
+  head.append(element('span', 'if-proof-title', options.title), element('span', 'if-proof-meta',
+    'Proof' + (options.date ? ' · ' + options.date : '') + ' · Cover'));
+  const { trim } = geometry;
+  const crop = { x: trim.x - geometry.sheet.x, y: trim.y - geometry.sheet.y, widthMm: trim.width, heightMm: trim.height };
+  const cell = element('figure', 'if-proof-cell');
+  cell.style.height = cssMM(size.height - 2 * margin - header);
+  const frame = element('div', 'if-proof-frame');
+  frame.style.width = cssMM(trim.width * scale);
+  frame.style.height = cssMM(trim.height * scale);
+  const copy = croppedSheet(sheet, crop);
+  copy.className = 'if-proof-crop';
+  copy.style.transform = 'scale(' + scale + ')';
+  (copy.firstElementChild as HTMLElement).style.top = cssMM(-crop.y);
+  frame.append(copy);
+  for (const x of geometry.folds) {
+    const fold = element('div', 'if-proof-fold if-proof-cover-fold');
+    fold.style.left = cssMM((x - trim.x) * scale);
+    frame.append(fold);
+  }
+  const caption = element('figcaption', 'if-proof-label');
+  caption.style.height = cssMM(label);
+  caption.style.width = cssMM(trim.width * scale);
+  const panels = (['backFlap', 'back', 'spine', 'front', 'frontFlap'] as const).filter((region) => geometry.regions[region]);
+  const names = { backFlap: 'back flap', back: 'back', spine: 'spine', front: 'front', frontFlap: 'front flap' };
+  caption.append(element('span', 'if-proof-where', 'Cover · ' + panels.map((region) => names[region]).join(' | ')));
+  const missing = errors.filter(isUnavailableSource).length;
+  const problems = errors.length - missing;
+  if (missing || problems) caption.append(element('span', 'if-proof-problem',
+    [missing ? 'Original unavailable' : '', problems ? problems + (problems === 1 ? ' problem' : ' problems') : ''].filter(Boolean).join(' · ')));
+  cell.append(frame, caption);
+  page.append(head, cell);
+  root.hidden = true;
+  document.body.append(page);
+}
+
 function measuredBounds(node: HTMLElement, sheet: HTMLElement, format: Pick<ResolvedFormat, 'spreadWidth'>) {
   const outer = sheet.getBoundingClientRect(), rect = node.getBoundingClientRect();
   const scale = format.spreadWidth / outer.width;
@@ -2226,6 +2283,10 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   const location = coverLocation;
   const issue = (message: string, code: string, box?: string): Issue => ({ message, code, ...location, box });
   const printing = !edit && query.get('view') === 'cover';
+  // The cover's sheet of a design proof (F-061): drawn like the proof's spreads, from screen renditions, and laid out on
+  // an A4 sheet of its own. Like the proof, it shows the cover as it is, provisional spine and missing layout included.
+  const proof = book.mode === 'export' && query.get('view') === 'cover-proof'
+    ? { title: query.get('title') ?? '', date: query.get('date') ?? '', ...coverProofLayout(geometry.trim) } : undefined;
   // A growing interior is a warning on the cover until the cover is printed (API-023).
   const { errors, warnings } = coverPlanFindings(book, covers, { cover, interiorPages }, sequence, printing);
   const artwork = query.get('view') === 'cover-artwork' ? parsePreviewRequest(JSON.parse(query.get('request') ?? 'null')) : undefined;
@@ -2236,7 +2297,8 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   // The editor's canvas draws the cover in the book view (startRender). Here the inline text editor's frame draws it as
   // the canvas does and then shows only the text being typed; the presentation fits the cover to its frame.
   const textEditor = edit && query.get('view') === 'inline-text';
-  root.className = textEditor ? 'if-preview' : 'if-cover-root';
+  // The proof's sheet is appended to the body and printed over several pages' height; the cover root clips its document.
+  root.className = textEditor ? 'if-preview' : proof ? '' : 'if-cover-root';
   if (edit && !textEditor) {
     root.classList.add('if-preview');
     const fit = () => {
@@ -2249,8 +2311,19 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
     style.textContent = '@page { size: ' + cssMM(geometry.sheet.width) + ' ' + cssMM(geometry.sheet.height) + '; margin: 0; }';
     document.head.append(style);
   }
+  if (proof) {
+    // As in the proof of the spreads: photos as wide as they show on the sheet, pictures at the editor's pixel ratios.
+    book.proofScale = proof.scale;
+    for (const photo of Object.values(book.photos)) {
+      photo.src = presentationPhotoSource(photo.src.replace('/photo/', '/proof-photo/'), proofPhotoPixels(geometry.sheet.width, proof.scale), false);
+    }
+  }
   configureRenderedImages(edit ? { ...printPictures('preview'), pixelRatio: Math.min(window.devicePixelRatio || 1, 2) }
+    : proof ? { mode: 'preview', pixelRatio: proofPixelRatio(proof.scale), concurrency: 3, timeoutMs: pictureTimeoutMs.preview,
+      previewCache: window.location.pathname + '/picture/', wallClock: true }
     : printPictures(printing ? 'export' : artwork ? 'preview' : 'check', geometry.output.resolution?.target));
+  // Each template file's picture scope, as for the spreads: the proof's cover then finds the pictures the editor drew.
+  configureRenderedImages({ pictureScopes: book.template.pictureScopes, templateHash: book.template.hash });
   // The cover reads the book as the spreads do (ctx.book): its anchors, credits, texts and spreads.
   const lookups = new Map<string, AnchorLookup>();
   const index = { ...bookIndex(book, template, sequence), lookups };
@@ -2308,6 +2381,10 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
       nextOffset: inspect.offset + items.length < nodes.length ? inspect.offset + items.length : null };
   }
   if (artwork) coverArtworkPreview(root, sheet, cover, artwork, query);
+  if (proof) {
+    makeCoverProofPage(root, sheet, geometry, errors, proof);
+    await Promise.allSettled([...document.querySelectorAll<HTMLElement>('.if-proof-page')].flatMap((page) => decodable(page)).map((img) => img.decode()));
+  }
   publish({ state: 'ready', template: info, pages: interiorPages, units: [], errors, warnings: withoutReported(warnings, errors), flow: {}, anchors: [], cover, photoResolution,
     ...(inspection ? { inspection } : {}) });
 }
@@ -2435,7 +2512,7 @@ export async function startRender(root: HTMLElement) {
       return;
     }
     // A book's exterior cover renders on its own.
-    if (['cover', 'cover-check', 'cover-artwork'].includes(query.get('view') ?? '') ||
+    if (['cover', 'cover-check', 'cover-artwork', 'cover-proof'].includes(query.get('view') ?? '') ||
         (book.mode === 'edit' && ['inline-text', 'layouts'].includes(query.get('view') ?? '') && query.get('spread') === coverInstance)) {
       const sequence = pageSequence(book.project.spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
       if (query.get('view') === 'layouts') await renderCoverLayouts(root, book, template, info, sequence);

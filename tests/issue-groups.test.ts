@@ -4,7 +4,7 @@ import { checkRows, issueKeys, namedMessage, occurrenceText, rowMessages } from 
 import { cachedPreviewText, printProblem } from '../src/source-locations';
 import type { SourceStatus } from '../src/source-locations';
 import { awayDiagnostics, awayOriginal, awayProblem, awayText, sourceWarnings, takeAway, withoutReported } from '../src/away-originals';
-import { exportErrorList, foundText } from '../src/export-errors';
+import { exportErrorList, foundText, proofCoverUnavailable } from '../src/export-errors';
 import { isUnavailableSource } from '../src/source-diagnostics';
 import type { Issue } from '../src/desktop';
 
@@ -116,6 +116,13 @@ test('exports still name, count and mark originals that are elsewhere', () => {
   assert.ok(errors.filter(isUnavailableSource).every(({ code, spread, cover }) => code === 'source-unavailable' && (spread || cover)));
   assert.equal(foundText({ errors, warnings }, 'print'), ' 2 errors in Book check. 40 photos print from previews, on marked pages.');
   assert.equal(foundText({ errors: [], warnings: [] }, 'proof'), '');
+});
+
+test('a proof that left its cover out says why, and does not count that as a Book check warning (F-061)', () => {
+  const omitted: Issue = { message: 'The proof has no cover: This format does not have an exterior cover.', code: proofCoverUnavailable, cover: true, where: 'Cover' };
+  assert.equal(foundText({ errors: [], warnings: [omitted] }, 'proof'), ' The proof has no cover: This format does not have an exterior cover.');
+  assert.equal(foundText({ errors: [], warnings: [omitted, { message: 'Text overlaps.', code: 'text-overlap', spread: 's1' }] }, 'proof'),
+    ' 1 warning in Book check; problem spreads are marked in the proof. The proof has no cover: This format does not have an exterior cover.');
 });
 
 test('a check reports originals that are elsewhere as one warning with every place', () => {
