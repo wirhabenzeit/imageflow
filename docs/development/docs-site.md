@@ -18,7 +18,7 @@ Output is written to `site/.vitepress/dist/`.
 | Guide | `docs/guide/` |
 | Templates | `docs/templates/`, `docs/mcp.md`, `docs/template-api/` |
 | Development | `docs/development/`, `docs/releasing.md`, `docs/signing.md`, `docs/decisions/` |
-| History | Design notes marked with a historical banner |
+| History | Plans, proposals and dated measurements marked with a historical banner |
 
 The template API sidebar and topic table use `docs/template-api/topics.json`. Topic files are shared with the MCP server and template skill. The generated single-page `docs/template-api.md` is excluded.
 
@@ -26,7 +26,19 @@ Keep the README focused on an introduction, installation, development commands a
 
 Keep Markdown links relative for GitHub. The site redirects single-page API links to matching topics and links outside `docs/` to GitHub.
 
-Add pages to the sidebar in `site/.vitepress/config.mts`. Its `history` list controls the historical banner.
+Add pages to the sidebar in `site/.vitepress/config.mts`. Every Markdown file below `docs/` is built and searchable unless `srcExclude` in that file names it, whether or not a sidebar lists it, so a page that belongs in no sidebar does not belong in `docs/`.
+
+### Historical pages and working notes
+
+A plan that has been carried out, a superseded proposal or a dated measurement becomes a historical page in three steps:
+
+1. Add its path below `docs/`, without `.md`, to the `history` list in `site/.vitepress/config.mts`. The site then shows the historical banner on it.
+2. Move its sidebar entry to the **History** group.
+3. Make the first line under its title say so for readers on GitHub: `> **Historical document, not maintained.**`, followed by what superseded it and where the current description is. Set its `Status:` line to `historical` if it has one. Leave the rest as it was written.
+
+Decision records in `docs/decisions/` are not historical pages. Their text records the decision as it was made: a later change is a dated *Since then* note under the paragraph it concerns, and a later record that changes an earlier one is named under the earlier one's status (*Amended by*, *Superseded in part by*). The status line starts with `proposed`, `accepted` (decided, and for a decision that is a rule rather than a feature, in force) or `implemented`, or `accepted; phases 1–2 implemented` for a record built in part, followed by the date of the decision.
+
+Working notes do not go into `docs/`: follow-ups to a test session, review findings, anything that names a person's book or files. They go into `notes/` at the top of the repository, which is neither built into the site nor staged into the app (`scripts/stage-desktop.mjs` copies only `docs/template-api/` and `docs/examples/`). Raw measurements stay in `docs/benchmarks/` and `docs/performance/`, which the site excludes; a site page that links to them links to GitHub. Experiments are in `spikes/`, with the code that replaced each listed in its [README](../../spikes/README.md).
 
 ## Branding
 

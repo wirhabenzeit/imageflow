@@ -1,5 +1,7 @@
 # Physical cover implementation plan
 
+> **Historical document, not maintained.** This is the plan drafted for issue #154. Covers were built differently in one respect that runs through the whole text: there is no separate Cover editor or Content/Cover view switch; the cover is the book's first sheet. [Checking and exporting](../guide/checking-and-export.md) describes covers in the app, [Print format](../template-api/print-formats.md#exterior-covers) what a template declares, and [`src/cover.ts`](../../src/cover.ts) resolves the sizes.
+
 Draft for issue #154. [GitHub issue](https://github.com/wirhabenzeit/imageflow/issues/154)
 
 The desktop draft implements template opt-in, saved cover artwork, a separate Cover editor, cover checks and PDF export, and MCP discovery, previews, edits, and synthetic checks. The Photobook starter offers the WhiteWall and Blurb formats. [Resolver](../../src/cover.ts) · [Desktop smoke](../../scripts/smoke-cover.mjs)
