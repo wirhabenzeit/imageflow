@@ -73,8 +73,12 @@ try {
   assert.equal(await chooser.getByRole('button', { name: 'Explore a Sample', exact: true }).count(), 0);
   const fixture = join(runDir, 'FieldNotes.imageflow');
   await cp(join(root, 'tests/fixtures/field-notes'), fixture, { recursive: true, filter: (path) => !path.includes('/.imageflow') });
+  // View's Canvas Layout and Photos submenus are available with a book only, like the items in them.
+  const viewSubmenus = () => instance.evaluate(({ Menu }) => ['canvas-layout', 'photos-view'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.enabled));
+  assert.deepEqual(await viewSubmenus(), [false, false]);
   const window = await testBook(instance, fixture);
   window.setDefaultTimeout(15000);
+  assert.deepEqual(await viewSubmenus(), [true, true]);
   const status = window.locator('.status');
   const expectStatus = async (message) => {
     await window.waitForFunction((message) => /status-error/.test(document.querySelector('.status')?.className ?? '')

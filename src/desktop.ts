@@ -137,7 +137,7 @@ export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, 
   // The providers of the book's photos (src/source-properties.ts, bookPhotoProviders): View shows a submenu of marks
   // for each of them that declares any (ADR 0014).
   photoProviders?: string[];
-  // False while an inline editor, the crop or an element editor is open, which a presentation would cover.
+  // False while an inline editor, the crop, an element editor or Quick Look is open, which a presentation would cover.
   canPresent?: boolean;
   // Set by the app, not the editor: the book's window the menu bar serves when it is not the book window itself: its
   // Assets window, or another (a Markdown editor, a presentation).

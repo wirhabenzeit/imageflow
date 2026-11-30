@@ -60,7 +60,7 @@ test('View shows each provider\'s marks as checkboxes that follow the book\'s vi
   assert.equal(commandState('photos-show-photos-favorite', { ...book, busy: true }).enabled, false);
 });
 
-test('Presentation follows the toolbar: unavailable while an editor is open on the page', () => {
+test('Presentation follows the toolbar: unavailable while an editor or Quick Look is open', () => {
   for (const id of ['presentation', 'presentation-start'] as const) {
     assert.equal(commandState(id, book).enabled, true);
     assert.equal(commandState(id, { ...book, canPresent: false }).enabled, false);

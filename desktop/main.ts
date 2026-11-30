@@ -1757,7 +1757,9 @@ const site = 'https://wirhabenzeit.github.io/imageflow/';
 function installMenu() {
   const registered = (id: RegisteredCommand, command: Command | undefined = id as Command, type?: 'checkbox' | 'radio'): MenuItemConstructorOptions => {
     const item = commandState(id, emptyMenuState);
-    return { ...item, type, acceleratorWorksWhenHidden: false, click: (_item, owner) => {
+    return { ...item, type, acceleratorWorksWhenHidden: false, click: (_item, from) => {
+      // A click that names no window is for the focused one, in finding the book as in telling which of its windows it is.
+      const owner = from ?? BrowserWindow.getFocusedWindow();
       const document = focusedDocument(owner);
       // In a presentation the zoom commands zoom the presentation: AppKit runs a menu's shortcut before the page sees the key.
       if (document && owner instanceof BrowserWindow && presentationZoom.has(id) && presentationWindows.documentFor(owner) === document) {
@@ -1839,7 +1841,8 @@ function installMenu() {
       { label: 'Canvas Layout', id: 'canvas-layout', submenu: [registered('layout-vertical', 'layout-vertical', 'radio'), registered('layout-grid', 'layout-grid', 'radio'),
         { type: 'separator' }, { label: 'Columns', id: 'grid-columns', submenu: gridColumns.map((columns) => ({ id: 'grid-columns-' + columns,
           label: columns === 1 ? '1 Column' : columns + ' Columns', type: 'radio' as const,
-          click: (_item: Electron.MenuItem, owner?: BaseWindow) => {
+          click: (_item: Electron.MenuItem, from?: BaseWindow) => {
+            const owner = from ?? BrowserWindow.getFocusedWindow();
             const document = focusedDocument(owner);
             if (document?.layout.mode === 'grid' && !bookWindow(document, owner)) document.window.webContents.send(channels.command, `grid-columns-${columns}`);
           } })) }] },
@@ -1929,6 +1932,10 @@ function updateMenus() {
   for (const { provider } of sourceProperties) { const item = menu?.getMenuItemById('photos-provider-' + provider); if (item) item.visible = providers.includes(provider); }
   const outdated = lightroomOutdated();
   for (const id of ['lightroom-update-separator', 'lightroom-update']) { const item = menu?.getMenuItemById(id); if (item) item.visible = outdated; }
+  // A submenu whose items are all unavailable is unavailable itself: the canvas's in the book window, the photos' there and in Assets.
+  for (const [id, enabled] of [['canvas-layout', state.document && inBook], ['photos-view', state.document && (inBook || inAssets)]] as const) {
+    const item = menu?.getMenuItemById(id); if (item) item.enabled = enabled;
+  }
   for (const columns of gridColumns) {
     const item = menu?.getMenuItemById('grid-columns-' + columns);
     if (item) { item.enabled = state.document && inBook && state.layout?.mode === 'grid'; if (state.layout?.columns === columns) item.checked = true; }
