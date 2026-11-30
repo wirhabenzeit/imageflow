@@ -322,10 +322,7 @@ test('an unattributed fixture failure is bisected within the render budget', asy
 
 test('fixture checks require a loaded template and the expected revision', async (t) => {
   const { folder, call } = await service(t);
-  const stale = await call('check_book', { expectedRevision: 'a'.repeat(64), fixtures: {} }) as AuthoringCheckResult;
-  assert.equal(stale.fixtures, undefined);
-  assert.equal(stale.checks.fixtures, 'not-run');
-  assert.ok(stale.diagnostics.some(({ code }) => code === 'revision-conflict'));
+  await assert.rejects(call('check_book', { expectedRevision: 'a'.repeat(64), fixtures: {} }), { code: 'REVISION_CONFLICT' });
   await assert.rejects(call('check_book', { fixtures: { layouts: ['missing'] } }), { code: 'LAYOUT_NOT_FOUND' });
   await writeFile(join(folder, 'template/index.tsx'), 'export default { broken syntax');
   const broken = await call('check_book', { fixtures: {} }) as AuthoringCheckResult;

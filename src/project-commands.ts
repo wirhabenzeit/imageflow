@@ -46,7 +46,7 @@ const initialBox = z.strictObject({
   crops: z.record(id, placementSchema).optional().describe('Saved crop per layout ID.'), focus: focus.optional(),
 }).refine(({ photo, text, crops, focus }) => !(photo && text) && (!(crops || focus) || !!photo),
   'A box has one source, and only photos have crops or focus.');
-const spreadTarget = spreadReference.describe('Spread ID, or a $ref defined earlier in this batch.');
+const spreadTarget = spreadReference.describe('Exact spread ID, or a $ref defined earlier in this batch.');
 const boxId = id.describe('Box ID, as the spread\'s layout declares it.');
 const page = z.enum(['left', 'right']).optional().describe('Split-sheet page; omit for unsplit units.');
 const address = {

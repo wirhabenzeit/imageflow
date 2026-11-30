@@ -328,7 +328,7 @@ async function run(fixture, options) {
     }
     for (let round = 1; round <= repetitions; round++) {
       for (const [name, tool, args] of [
-        ['list', 'list_projects', {}], ['context', 'get_authoring_context', { project }],
+        ['list', 'list_books', {}], ['context', 'get_authoring_context', { project }],
         ['inspect', 'inspect_book', { project, view: 'summary' }], ['check-preview', 'check_book', { project, preview }],
       ]) {
         if ((failedCalls.get(tool) ?? 0) >= 2) {
@@ -339,8 +339,8 @@ async function run(fixture, options) {
         } else await measure('warm-' + name + '-' + round, tool, args);
       }
     }
-    const discovered = await measure('before-title-list', 'list_projects', {});
-    await measure('title-edit', 'apply_project_changes', { project, expectedRevision: discovered.data.projects[0].revision,
+    const discovered = await measure('before-title-list', 'list_books', {});
+    await measure('title-edit', 'apply_book_changes', { project, expectedRevision: discovered.data.projects[0].revision,
       idempotencyKey: options.label + '-title', label: 'Benchmark title edit', operations: [{ op: 'set_title', title: 'Large authoring benchmark edited' }] });
     await ready();
     const cssPath = join(fixture, 'book.imageflow/template/style.css');

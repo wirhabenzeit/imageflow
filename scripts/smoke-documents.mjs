@@ -180,7 +180,7 @@ try {
     const data = response.structuredContent ?? JSON.parse(response.content.find((item) => item.type === 'text').text);
     return { response, data };
   };
-  const listed = (await call('list_projects')).data.projects;
+  const listed = (await call('list_books')).data.projects;
   assert.equal(listed.length, 3);
   const firstHandle = (await current(one)).handle;
   const secondHandle = (await current(two)).handle;

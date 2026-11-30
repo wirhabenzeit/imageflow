@@ -66,7 +66,7 @@ export default defineTemplate({ id: 'mcp-picker', version: '1', contract: 1,
     assert.ok(!result.response.isError, JSON.stringify(result.data));
     return result;
   };
-  const handle = (await good('list_projects')).data.projects.find((item) => item.folder === folder).project;
+  const handle = (await good('list_books')).data.projects.find((item) => item.folder === folder).project;
   const picker = (target) => good('check_book', { project: handle, preview: { target: { picker: true, ...target } } });
   const pixels = async (response) => {
     const image = response.content.find((item) => item.type === 'image');
@@ -97,9 +97,9 @@ export default defineTemplate({ id: 'mcp-picker', version: '1', contract: 1,
 
   // Errors name what exists.
   const unknown = await call('check_book', { project: handle, preview: { target: { spread: 'grid', picker: true, choose: '4 columns' } } });
-  assert.ok(unknown.response.isError || unknown.data.diagnostics?.some(({ message }) => /2 columns/.test(message)), JSON.stringify(unknown.data));
+  assert.ok(unknown.response.isError && unknown.data.error.code === 'PREVIEW_TARGET_NOT_FOUND' && /2 columns/.test(unknown.data.error.message), JSON.stringify(unknown.data));
   const none = await call('check_book', { project: handle, preview: { target: { spread: 'text', picker: true } } });
-  assert.ok(none.response.isError || none.data.diagnostics?.some(({ message }) => /Families: pair, grid/.test(message)), JSON.stringify(none.data));
+  assert.ok(none.response.isError && none.data.error.code === 'PREVIEW_TARGET_NOT_FOUND' && /Families: pair, grid/.test(none.data.error.message), JSON.stringify(none.data));
   assert.equal((await picker({ spread: 'text', family: 'pair' })).data.image.current, 'stacked');
 
   // Nothing was saved.

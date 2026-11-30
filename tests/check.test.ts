@@ -268,7 +268,7 @@ test('a preview target may be the start of a spread ID, and one that names no sp
   for (const [spread, message] of [['75c400', /Several spreads start with 75c400: 75c40095-aaaa-bbbb, 75c4009f-other/], ['75c40', /does not exist/], ['nothing-like-it', /does not exist/]] as const) {
     const result = await check({ preview: { target: { spread } } });
     assert.equal(result.state, 'error');
-    assert.equal(result.diagnostics[0].code, 'preview-target-not-found');
+    assert.equal(result.diagnostics[0].code, 'spread-not-found');
     assert.match(result.diagnostics[0].message, message);
   }
   assert.deepEqual(rendered, [], 'nothing was rendered');

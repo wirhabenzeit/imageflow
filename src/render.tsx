@@ -2041,7 +2041,7 @@ type PickerTarget = Extract<ReturnType<typeof parsePreviewRequest>['target'], { 
  */
 async function renderPickerArtwork(book: RenderProject, template: Template, target: PickerTarget, width: number) {
   const sheet = book.project.spreads.find(({ id }) => id === target.spread);
-  if (!sheet) throw new PreviewError('preview-target-not-found', 'Spread ' + target.spread + ' does not exist in this book.');
+  if (!sheet) throw new PreviewError('spread-not-found', 'Spread ' + target.spread + ' does not exist in this book.');
   if (target.page && !sheet.split) throw new PreviewError('preview-target-not-found', 'Spread ' + target.spread + ' is not shown as two pages; omit page.');
   const spread = scopeSpread(sheet, target.page);
   const shown = sheet.split && !target.page ? undefined : spread?.definition;
@@ -2901,7 +2901,7 @@ export async function startRender(root: HTMLElement) {
     let inspection: ElementInspection | undefined;
     if (inspect) {
       const index = spreads.findIndex(({ id }) => id === inspect.spread);
-      if (index < 0) throw new PreviewError('preview-target-not-found', 'Spread ' + inspect.spread + ' does not exist in this book.');
+      if (index < 0) throw new PreviewError('spread-not-found', 'Spread ' + inspect.spread + ' does not exist in this book.');
       inspection = inspectElements(sheets[index], spreads[index], template, format, inspect, book.photos);
     }
     if (edit) {

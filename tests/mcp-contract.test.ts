@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { advertisedSchemas, mcpOutputSchemas, mcpToolSchemas, mcpTools, parseMcpArguments } from '../src/mcp-contract';
+import { advertisedSchemas, mcpCatalog, mcpErrorCode, mcpFormerToolNames, mcpOutputSchemas, mcpToolName, mcpToolSchemas, mcpTools, parseMcpArguments } from '../src/mcp-contract';
 import { parseActiveEditor } from '../src/mcp-results';
 import { projectOperationNames, projectOperationSchema } from '../src/project-commands';
 
@@ -62,7 +62,8 @@ test('output schemas keep the frozen result fields strict and allow later additi
 // add their entries and save results. The book history tool adds its entry and write results their checkpoint.
 // inspect_book's cover view and its sources filter by kind add their options. rename_source adds its entry and result.
 // inspect_book's photo choice and sheet (API-015) and fixture values (API-021) add their options and the sheet's metadata;
-// the evening session's checkpoint lists and version notices (#330) theirs.
+// the evening session's checkpoint lists and version notices (#330) theirs. The 1.0 contract review adds what spread IDs
+// may be given by their start, and what a changed revision does to a check and to a draft.
 test('every tool names its parameters at the top level of its schema (API-016)', () => {
   for (const { name } of mcpTools) {
     const { input } = advertisedSchemas(name) as { input: { properties?: object; required?: string[]; anyOf?: unknown } };
@@ -77,7 +78,7 @@ test('every tool names its parameters at the top level of its schema (API-016)',
 test('the advertised tool list stays within its size budget', () => {
   const bytes = (part: 'input' | 'output') => mcpTools.reduce((sum, { name }) => sum + JSON.stringify(advertisedSchemas(name)[part]).length, 0);
   const descriptions = mcpTools.reduce((sum, { title, description }) => sum + title.length + description.length, 0);
-  assert.ok(bytes('input') + descriptions <= 53_500, 'Input schemas and descriptions use ' + (bytes('input') + descriptions) + ' bytes.');
+  assert.ok(bytes('input') + descriptions <= 54_000, 'Input schemas and descriptions use ' + (bytes('input') + descriptions) + ' bytes.');
   assert.ok(bytes('output') <= 34_500, 'Output schemas use ' + bytes('output') + ' bytes.');
 });
 
@@ -90,6 +91,27 @@ test('a preview target that fits one shape reports that shape\'s issue, otherwis
   assert.match(message({ spread: 'one', box: 'b', page: 'top' }), /^preview\.target\.page: .*left.*right/);
   assert.match(message({ foo: 1 }), /^preview\.target: Use \{spread\} for a spread/);
   assert.match(message({ spread: 'one', box: 'b', element: 'c' }), /^preview\.target: Use \{spread\} for a spread/);
+});
+
+test('only the current tool names are listed; the two former names resolve to them', () => {
+  const names = mcpTools.map(({ name }) => name);
+  assert.deepEqual(Object.keys(mcpFormerToolNames).filter((name) => names.includes(name as never)), []);
+  assert.ok(Object.values(mcpFormerToolNames).every((name) => names.includes(name)));
+  assert.deepEqual(mcpCatalog().map(({ name }) => name), names);
+  // What a bridge that cannot resolve former names is served: the same tool under each former name.
+  const served = mcpCatalog(true);
+  assert.deepEqual(served.map(({ name }) => name), [...names, ...Object.keys(mcpFormerToolNames)]);
+  for (const [former, current] of Object.entries(mcpFormerToolNames)) {
+    const [a, b] = [served.find(({ name }) => name === former)!, served.find(({ name }) => name === current)!];
+    assert.deepEqual([a.input, a.output, a.readOnly, a.title], [b.input, b.output, b.readOnly, b.title]);
+    assert.equal(mcpToolName(former), current);
+  }
+  assert.equal(mcpToolName('check_book'), 'check_book');
+});
+
+test('error codes are normalized to one casing', () => {
+  assert.deepEqual(['invalid-tool-arguments', 'bridge-error', 'request-cancelled', 'SOURCE_CHANGED', 'app-call-failed'].map(mcpErrorCode),
+    ['INVALID_TOOL_ARGUMENTS', 'BRIDGE_ERROR', 'CANCELLED', 'SOURCE_CHANGED', 'APP_CALL_FAILED']);
 });
 
 test('an active editor reply from the window is parsed before it is trusted', () => {

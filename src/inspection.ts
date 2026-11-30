@@ -5,7 +5,7 @@ import type { PhotoPrint } from './photo-resolution';
 
 const id = identifier.refine((value) => value.length <= 256);
 export const makeInspectionSchema = (spread: z.ZodType<string, string>) => z.strictObject({
-  spread: spread.optional().describe('Spread to measure, or a $ref of a spread inserted by the draft.'),
+  spread: spread.optional().describe('Spread to measure: ID or its unique start (6+ characters), or a $ref of a spread inserted by the draft.'),
   cover: z.literal(true).optional().describe('Measure the cover. Omit spread and page.'),
   page: z.enum(['left', 'right']).optional().describe('Restrict measurements to one facing page of a split sheet.'),
   box: id.optional().describe('Measure just this box.'), element: id.optional().describe('Measure just this element.'),

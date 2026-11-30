@@ -89,4 +89,6 @@ test('preview failures retain their specific code when cancellation arrives conc
   assert.deepEqual(authoringErrorResult(error, signal), {
     state: 'error', error: { code: 'PREVIEW_TARGET_NOT_FOUND', message: error.message },
   });
+  // An unknown spread has the code commands give it.
+  assert.equal(authoringErrorResult(new PreviewError('spread-not-found', 'Spread nothing does not exist in this book.'), signal).error.code, 'SPREAD_NOT_FOUND');
 });

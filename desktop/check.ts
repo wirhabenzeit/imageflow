@@ -205,7 +205,7 @@ export async function checkProject(
     }
     else {
       const previewFailure = error instanceof PreviewError &&
-        ['invalid-preview-request', 'preview-target-not-found', 'preview-capture-failed', 'cover-unavailable'].includes(error.code);
+        ['invalid-preview-request', 'spread-not-found', 'preview-target-not-found', 'preview-capture-failed', 'cover-unavailable'].includes(error.code);
       if (phase === 'render' && !(error instanceof ProjectRevisionError)) {
         result.checks.layout = previewFailure
           ? error.code === 'preview-capture-failed' ? 'completed' : 'not-run'

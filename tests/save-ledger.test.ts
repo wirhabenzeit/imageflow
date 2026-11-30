@@ -68,8 +68,9 @@ async function open(t: TestContext, folder: string, cache: string, client = { na
     },
   });
   const call = (name: string, args: Record<string, unknown> = {}) =>
-    service(name, { project: session.handle, ...args }, new AbortController().signal, client).then((result) => checkedOutput(name, result));
-  const revision = async () => ((await call('list_projects')).projects as { revision: string }[])[0].revision;
+    // As the tool's schema fills in its defaults.
+    service(name, { project: session.handle, ...(name === 'list_book_checkpoints' ? { limit: 20 } : {}), ...args }, new AbortController().signal, client).then((result) => checkedOutput(name, result));
+  const revision = async () => ((await call('list_books')).projects as { revision: string }[])[0].revision;
   return { session, call, revision, client };
 }
 
@@ -77,16 +78,38 @@ const insertChapter = { op: 'insert_spread', definition: 'chapter', ref: 'chapte
 const spreads = async (folder: string) => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).spreads as { definition: string }[];
 const filesOf = (book: OpenProject) => structuredClone({ project: book.project, photoIndex: book.photoIndex });
 
+test('a batch an earlier beta committed as apply_project_changes is replayed by today\'s tool', async (t) => {
+  const { folder, cache } = await book(t);
+  const first = await open(t, folder, cache);
+  const request = { expectedRevision: await first.revision(), idempotencyKey: 'add-chapter', label: 'Add chapter', operations: [insertChapter] };
+  const lost = await first.call('apply_book_changes', request);
+  first.session.close();
+  // The checkpoint as beta.30 wrote it: the tool's former name, and the fingerprint of the request under that name.
+  const path = await ledgerPath(folder);
+  const former = requestFingerprint('apply_project_changes', { ...request, dryRun: false });
+  assert.notEqual(former, lost.requestFingerprint);
+  const written = await readFile(path, 'utf8');
+  await writeFile(path, written.replace('"tool":"apply_book_changes"', '"tool":"apply_project_changes"').replace(String(lost.requestFingerprint), former));
+  const second = await open(t, folder, cache);
+  const [record] = (await second.call('list_book_checkpoints', { idempotencyKey: 'add-chapter' })).checkpoints as { mcp: { tool: string } }[];
+  assert.equal(record.mcp.tool, 'apply_project_changes', 'recorded as it was');
+  const retried = await second.call('apply_book_changes', request);
+  assert.deepEqual([retried.replayed, retried.checkpointId, retried.requestFingerprint], [true, lost.checkpointId, former]);
+  assert.equal((await spreads(folder)).filter(({ definition }) => definition === 'chapter').length, 1);
+  // The same key with another request is still a conflict.
+  await assert.rejects(second.call('apply_book_changes', { ...request, label: 'Another' }), { code: 'IDEMPOTENCY_CONFLICT' });
+});
+
 test('a committed agent batch is found and replayed by its key after the reply is lost and the book reopens', async (t) => {
   const { folder, cache } = await book(t);
   const first = await open(t, folder, cache);
   const expectedRevision = await first.revision();
   const request = { expectedRevision, idempotencyKey: 'add-chapter', label: 'Add chapter', operations: [insertChapter] };
   // The reply to this call is lost: the agent never sees its checkpoint.
-  const lost = await first.call('apply_project_changes', request);
+  const lost = await first.call('apply_book_changes', request);
   assert.equal(lost.committed, true);
   assert.equal(typeof lost.checkpointId, 'string');
-  assert.equal(lost.requestFingerprint, requestFingerprint('apply_project_changes', { ...request, dryRun: false }));
+  assert.equal(lost.requestFingerprint, requestFingerprint('apply_book_changes', { ...request, dryRun: false }));
   first.session.close();
 
   // Reopen with a fresh handle and make a UI edit.
@@ -103,7 +126,7 @@ test('a committed agent batch is found and replayed by its key after the reply i
   assert.equal(record.mcp.session, first.client.session, 'The save keeps the session that committed it');
 
   // Retrying the exact request with its original revision returns the original checkpoint without applying it again.
-  const retried = await second.call('apply_project_changes', request);
+  const retried = await second.call('apply_book_changes', request);
   assert.equal(retried.replayed, true);
   assert.equal(retried.checkpointId, lost.checkpointId);
   assert.deepEqual(retried.changes, lost.changes);
@@ -122,7 +145,7 @@ test('a committed agent batch is found and replayed by its key after the reply i
   assert.equal(listed.filter(({ mcp }) => mcp?.idempotencyKey === 'add-chapter').length, 1);
   assert.deepEqual(all.changedOutsideSinceLatest, []);
 
-  await assert.rejects(second.call('apply_project_changes', { ...request, operations: [{ ...insertChapter, ref: 'other' }] }),
+  await assert.rejects(second.call('apply_book_changes', { ...request, operations: [{ ...insertChapter, ref: 'other' }] }),
     (error: { code?: string }) => error.code === 'IDEMPOTENCY_CONFLICT');
   await assert.rejects(second.call('import_sources', { expectedRevision, idempotencyKey: 'add-chapter', kind: 'photo', paths: ['inbox/a.jpg'] }),
     (error: { code?: string }) => error.code === 'IDEMPOTENCY_CONFLICT');
@@ -151,18 +174,36 @@ test('rename_source renames a stored text, keeps its ID, records a checkpoint an
     (error: { code?: string }) => error.code === 'SOURCE_NOT_FOUND');
 });
 
+test('a dry run never consults the history: a key that was committed, in this session or an earlier one, plans again', async (t) => {
+  const { folder, cache } = await book(t);
+  const first = await open(t, folder, cache);
+  const request = { expectedRevision: await first.revision(), idempotencyKey: 'add-chapter', label: 'Add chapter', operations: [insertChapter] };
+  const saved = await first.call('apply_book_changes', request);
+  assert.equal(saved.committed, true);
+  const again = async (agent: typeof first) => {
+    const dry = await agent.call('apply_book_changes', { ...request, expectedRevision: await agent.revision(), dryRun: true });
+    assert.deepEqual([dry.committed, dry.dryRun, dry.replayed, dry.checkpointId], [false, true, undefined, undefined]);
+    assert.equal((dry.changes as string[]).length, 1);
+  };
+  await again(first);
+  first.session.close();
+  await again(await open(t, folder, cache));
+  assert.equal((await readSaveLedger(folder)).records.length, 1);
+  assert.equal((await spreads(folder)).filter(({ definition }) => definition === 'chapter').length, 1);
+});
+
 test('dry runs, no-op batches and failures before commit add no checkpoints', async (t) => {
   const { folder, cache } = await book(t);
   const agent = await open(t, folder, cache);
   const expectedRevision = await agent.revision();
-  const dry = await agent.call('apply_project_changes', { expectedRevision, idempotencyKey: 'dry', label: 'Dry', operations: [insertChapter], dryRun: true });
+  const dry = await agent.call('apply_book_changes', { expectedRevision, idempotencyKey: 'dry', label: 'Dry', operations: [insertChapter], dryRun: true });
   assert.equal(dry.committed, false);
   // Setting a value to what is saved changes nothing.
-  const noop = await agent.call('apply_project_changes', { expectedRevision, idempotencyKey: 'noop', label: 'Nothing',
+  const noop = await agent.call('apply_book_changes', { expectedRevision, idempotencyKey: 'noop', label: 'Nothing',
     operations: [{ op: 'set_parameter', scope: 'spread', spread: 'one', key: 'heading', value: 'Hello' }] });
   assert.equal(noop.committed, true);
   assert.equal(noop.checkpointId, null);
-  await assert.rejects(agent.call('apply_project_changes', { expectedRevision: 'a'.repeat(64), idempotencyKey: 'stale', label: 'Stale', operations: [insertChapter] }),
+  await assert.rejects(agent.call('apply_book_changes', { expectedRevision: 'a'.repeat(64), idempotencyKey: 'stale', label: 'Stale', operations: [insertChapter] }),
     (error: { code?: string }) => error.code === 'REVISION_CONFLICT');
   await writeFile(join(folder, 'project.json'), JSON.stringify({ ...saved, title: 'Changed on disk' }));
   const files = filesOf(agent.session.book);
@@ -264,7 +305,7 @@ test('the ledger is pruned to its newest records, and an expired key is no longe
   ledgerLimits.retainedBytes = 2048;
   t.after(() => Object.assign(ledgerLimits, limits));
   const agent = await open(t, folder, cache);
-  const committed = await agent.call('apply_project_changes', { expectedRevision: await agent.revision(), idempotencyKey: 'early', label: 'Early batch', operations: [insertChapter] });
+  const committed = await agent.call('apply_book_changes', { expectedRevision: await agent.revision(), idempotencyKey: 'early', label: 'Early batch', operations: [insertChapter] });
   for (let i = 0; i < 16; i++) {
     const files = filesOf(agent.session.book);
     files.project.title = 'Title ' + i;
@@ -318,7 +359,7 @@ test('an unreadable history fails the receipt lookup before a batch commits', as
   await mkdir(await state(folder), { recursive: true });
   await writeFile(join(await state(folder), 'history'), 'not a folder');
   await assert.rejects(readSaveLedger(folder));
-  await assert.rejects(agent.call('apply_project_changes', request), (error: { code?: string }) => error.code === 'HISTORY_UNAVAILABLE');
+  await assert.rejects(agent.call('apply_book_changes', request), (error: { code?: string }) => error.code === 'HISTORY_UNAVAILABLE');
   await assert.rejects(agent.call('list_book_checkpoints'));
   assert.equal((await spreads(folder)).length, 1);
   await assert.rejects(fs.stat(await journalPath(folder)), { code: 'ENOENT' });
@@ -330,7 +371,7 @@ test('an unreadable history fails the receipt lookup before a batch commits', as
   await fs.chmod(await state(folder), 0o000);
   const locked = await state(folder);
   t.after(() => fs.chmod(locked, 0o700).catch(() => {}));
-  await assert.rejects(agent.call('apply_project_changes', request), (error: { code?: string }) => error.code === 'HISTORY_UNAVAILABLE');
+  await assert.rejects(agent.call('apply_book_changes', request), (error: { code?: string }) => error.code === 'HISTORY_UNAVAILABLE');
   await fs.chmod(await state(folder), 0o700);
   assert.equal((await spreads(folder)).length, 1);
 });

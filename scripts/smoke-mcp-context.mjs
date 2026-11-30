@@ -65,7 +65,7 @@ try {
     assert.ok(!response.isError, JSON.stringify(data));
     return data;
   }
-  const firstHandle = (await good('list_projects')).projects[0].project;
+  const firstHandle = (await good('list_books')).projects[0].project;
   const inspect = (project) => good('inspect_book', { project, view: 'summary' });
   const summary = await inspect(firstHandle);
   assert.equal(summary.total, 0);
@@ -76,11 +76,11 @@ try {
   const absent = await call('check_book', { project: firstHandle, expectedRevision: summary.revision,
     preview: { target: { page: 1 }, maxEdge: 300 } });
   assert.equal(absent.response.isError, true);
-  assert.ok(absent.data.diagnostics.some((finding) => finding.code === 'preview-target-not-found'), JSON.stringify(absent.data));
+  assert.equal(absent.data.error.code, 'PREVIEW_TARGET_NOT_FOUND', JSON.stringify(absent.data));
   const context = await good('get_authoring_context', { project: firstHandle });
   assert.deepEqual(context.template.openingSpreads, [{ layout: 'page', params: { heading: 'Opening' } }]);
   assert.deepEqual(context.template.spreads.page.elements.note.editor.spread, ['subtitle']);
-  const inserted = await good('apply_project_changes', { project: firstHandle, expectedRevision: context.revision,
+  const inserted = await good('apply_book_changes', { project: firstHandle, expectedRevision: context.revision,
     idempotencyKey: 'first-page', label: 'Insert first page', operations: [{ op: 'insert_spread', definition: 'page', ref: 'first', params: { heading: 'Opening' } }] });
   const spread = inserted.references.first;
   const preview = await call('check_book', { project: firstHandle, expectedRevision: inserted.revision,
@@ -108,14 +108,14 @@ try {
   await text.fill('Human heading');
   const old = await inspect(firstHandle);
   const headingEdit = mutation(old.revision, 'heading', [{ op: 'set_parameter', scope: 'spread', spread, key: 'heading', value: 'Agent heading' }]);
-  assert.equal((await call('apply_project_changes', headingEdit)).data.error.code, 'EDIT_IN_PROGRESS');
+  assert.equal((await call('apply_book_changes', headingEdit)).data.error.code, 'EDIT_IN_PROGRESS');
   assert.equal(await text.innerText(), 'Human heading');
   assert.equal((await read(first)).spreads[0].params.heading, 'Opening');
   await one.getByRole('button', { name: 'Done', exact: true }).click();
   await one.locator('.inline-text-editor').waitFor({ state: 'detached' });
   await waitForProject(one, (book) => book.project.spreads[0].params.heading === 'Human heading');
-  assert.equal((await call('apply_project_changes', headingEdit)).data.error.code, 'REVISION_CONFLICT');
-  const headingSaved = await good('apply_project_changes', { ...headingEdit, expectedRevision: (await inspect(firstHandle)).revision });
+  assert.equal((await call('apply_book_changes', headingEdit)).data.error.code, 'REVISION_CONFLICT');
+  const headingSaved = await good('apply_book_changes', { ...headingEdit, expectedRevision: (await inspect(firstHandle)).revision });
   assert.equal(headingSaved.history.undo, 'Agent heading');
   await undoBook(one, 'undo');
   assert.equal((await read(first)).spreads[0].params.heading, 'Human heading');
@@ -134,14 +134,14 @@ try {
     { op: 'set_parameter', scope: 'element', spread, owner: 'note', key: 'text', value: 'Agent note' },
     { op: 'set_parameter', scope: 'spread', spread, key: 'subtitle', value: 'Owned spread subtitle' },
   ]);
-  assert.equal((await call('apply_project_changes', noteEdit)).data.error.code, 'EDIT_IN_PROGRESS');
+  assert.equal((await call('apply_book_changes', noteEdit)).data.error.code, 'EDIT_IN_PROGRESS');
   assert.equal(await note.inputValue(), 'Human note');
   assert.equal((await read(first)).spreads[0].elements?.note?.params?.text, undefined);
   await one.getByRole('button', { name: 'Done', exact: true }).click();
   await one.locator('.inline-editor').waitFor({ state: 'detached' });
   await waitForProject(one, (book) => book.project.spreads[0].elements?.note?.params?.text === 'Human note');
-  assert.equal((await call('apply_project_changes', noteEdit)).data.error.code, 'REVISION_CONFLICT');
-  const noteSaved = await good('apply_project_changes', { ...noteEdit, expectedRevision: (await inspect(firstHandle)).revision });
+  assert.equal((await call('apply_book_changes', noteEdit)).data.error.code, 'REVISION_CONFLICT');
+  const noteSaved = await good('apply_book_changes', { ...noteEdit, expectedRevision: (await inspect(firstHandle)).revision });
   assert.equal(noteSaved.history.undo, 'Agent note');
   assert.equal((await read(first)).spreads[0].elements.note.params.text, 'Agent note');
   assert.equal((await read(first)).spreads[0].params.subtitle, 'Owned spread subtitle');
@@ -155,14 +155,14 @@ try {
   // Identical titles stay distinguishable, and focus never redirects a mutation.
   const two = await testBook(app, second);
   await two.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
-  const listed = (await good('list_projects')).projects;
+  const listed = (await good('list_books')).projects;
   assert.equal(listed.length, 2);
   assert.ok(listed.every((book) => book.title === 'Same title'));
   assert.equal(listed.find((book) => book.folder === first).project, firstHandle);
   const secondHandle = listed.find((book) => book.folder === second).project;
   assert.notEqual(secondHandle, firstHandle);
   await app.browserWindow(two).then((window) => window.evaluate((window) => { window.show(); window.focus(); }));
-  const renamed = await good('apply_project_changes', mutation((await inspect(firstHandle)).revision, 'rename', [{ op: 'set_title', title: 'Only first changed' }]));
+  const renamed = await good('apply_book_changes', mutation((await inspect(firstHandle)).revision, 'rename', [{ op: 'set_title', title: 'Only first changed' }]));
   assert.equal(renamed.committed, true);
   assert.equal((await read(first)).title, 'Only first changed');
   assert.equal((await inspect(secondHandle)).title, 'Same title');
@@ -171,7 +171,7 @@ try {
   assert.equal(stale.data.error.code, 'PROJECT_CLOSED');
   one = await testBook(app, first);
   await ready();
-  const reopenedHandle = (await good('list_projects')).projects.find((book) => book.folder === first).project;
+  const reopenedHandle = (await good('list_books')).projects.find((book) => book.folder === first).project;
   assert.notEqual(reopenedHandle, firstHandle);
   assert.equal((await call('inspect_book', { project: firstHandle, view: 'summary' })).data.error.code, 'PROJECT_CLOSED');
 
@@ -185,7 +185,7 @@ try {
       return send.call(this, channel, ...args);
     };
   }));
-  const pending = call('apply_project_changes', { ...mutation(reopened.revision, 'close-pending', [{ op: 'set_title', title: 'Must never save' }]), project: reopenedHandle });
+  const pending = call('apply_book_changes', { ...mutation(reopened.revision, 'close-pending', [{ op: 'set_title', title: 'Must never save' }]), project: reopenedHandle });
   let pendingSettled = false;
   void pending.then(() => { pendingSettled = true; }, () => { pendingSettled = true; });
   for (let attempt = 0; !await app.evaluate(() => globalThis.contextLeaseWaiting); attempt++) {
@@ -200,12 +200,12 @@ try {
   assert.ok(['CANCELLED', 'PROJECT_CLOSED'].includes(cancelled.data.error.code), JSON.stringify(cancelled.data));
   assert.equal((await read(first)).title, 'Only first changed');
   assert.equal((await inspect(secondHandle)).title, 'Same title');
-  assert.deepEqual((await good('list_projects')).projects.map((book) => book.project), [secondHandle]);
+  assert.deepEqual((await good('list_books')).projects.map((book) => book.project), [secondHandle]);
   // #136: a context call on the starter book stays near 8k tokens. The reference topics, examples and sources are
   // requested separately, so this budget covers the starter's declarations, file list and the table of contents.
   const starterFolder = join(work, 'Starter.imageflow');
   await testBook(app, starterFolder, true);
-  const starter = (await good('list_projects')).projects.find((book) => book.folder === starterFolder).project;
+  const starter = (await good('list_books')).projects.find((book) => book.folder === starterFolder).project;
   const starterContext = await good('get_authoring_context', { project: starter });
   const contextBytes = Buffer.byteLength(JSON.stringify(starterContext));
   console.log('Starter book context: ' + contextBytes + ' bytes (budget 30,000).');

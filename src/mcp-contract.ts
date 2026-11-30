@@ -8,7 +8,7 @@ import { docTopicIds } from './doc-topics';
 import { mcpOutputSchemas } from './mcp-results';
 export { mcpOutputSchemas };
 
-const project = z.string().min(1).max(128).describe('Book handle from list_projects.');
+const project = z.string().min(1).max(128).describe('Book handle from list_books.');
 const revision = z.string().regex(/^[a-f0-9]{64}$/, 'Expected a SHA-256 input revision.')
   .describe('The revision returned by the latest inspect, check or context call. The call fails with REVISION_CONFLICT when the book changed since.');
 const idempotencyKey = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Use a unique key with letters, digits, underscores or hyphens.')
@@ -19,7 +19,7 @@ function relativePath(prefixes: string[]) {
     if (path.includes('\\') || path.includes('\0')) return false;
     const parts = path.split('/');
     return parts.length > 1 && prefixes.includes(parts[0]) && parts.every((part) => part !== '' && part !== '.' && part !== '..');
-  }, 'Use a project-relative path inside ' + prefixes.join(' or ') + '.');
+  }, 'Use a path relative to the book folder, inside ' + prefixes.join(' or ') + '.');
 }
 
 const importFields = {
@@ -31,7 +31,7 @@ const extensions = z.array(z.string().regex(/^\.[a-z0-9]{1,10}$/).describe('A lo
   .describe('Required with kind file: the extensions the file parameter accepts, matching its accept option.');
 
 export const mcpToolSchemas = {
-  list_projects: z.strictObject({}),
+  list_books: z.strictObject({}),
   get_authoring_context: z.strictObject({
     project,
     docs: z.array(z.enum(docTopicIds)).max(12).optional()
@@ -49,7 +49,7 @@ export const mcpToolSchemas = {
       .describe('summary: book details and the spread count, without the spreads. spreads and cover: saved layout state; split sheets give restoreDefinition, not definition. sources: registry, usage and counts per kind. parameters: saved values and declarations. elements: bounds, typography and edit paths.'),
     offset: z.int().min(0).default(0).describe('Index of the first item to return, for paging.'),
     limit: z.int().min(1).max(100).optional().describe('Number of items to return, by default 30, or every named photo. Continue from nextOffset.'),
-    spread: z.string().min(1).max(256).optional().describe('Spread ID for element measurements or to filter spreads and parameters.'),
+    spread: z.string().min(1).max(256).optional().describe('Spread ID or its unique start (6+ characters), for element measurements or to filter spreads and parameters.'),
     cover: z.literal(true).optional().describe('Elements view only: measure the exterior cover.'),
     page: z.enum(['left', 'right']).optional().describe('Elements view only: facing page of a split sheet.'),
     box: z.string().min(1).max(256).optional().describe('Elements view only: measure just this box.'),
@@ -82,9 +82,9 @@ export const mcpToolSchemas = {
     include: z.array(z.enum(['units', 'flow', 'anchors', 'occurrences'])).max(4).optional()
       .describe('Render lists to return for the whole book, not just the addressed spreads; occurrences: every place of a finding.'),
     expectedRevision: revision.optional()
-      .describe('Required for drafts and page-number previews. Changed inputs return revision-conflict.'),
+      .describe('Required for drafts and page-number previews. A changed book fails with REVISION_CONFLICT; a draft without a page-number preview is planned at the current revision instead (revisionMoved).'),
     preview: makePreviewRequestSchema(spreadReference).optional()
-      .describe('Render artwork of a page, spread, cover, box, element or contact sheet.'),
+      .describe('Render artwork of a page, spread, cover, box, element, contact sheet or layout-family picker.'),
     inspect: makeInspectionSchema(spreadReference).optional()
       .describe('Measure boxes and elements of one cover or spread. Photo boxes include print: original pixels and effective ppi, measured or estimated.'),
     typescript: z.boolean().optional()
@@ -110,7 +110,7 @@ export const mcpToolSchemas = {
       context.addIssue({ code: 'custom', path: ['preview', 'target', 'spread'], message: 'Batch references such as $chapter can only target spreads inserted by a draft.' });
     }
   }),
-  apply_project_changes: z.strictObject({
+  apply_book_changes: z.strictObject({
     project, expectedRevision: revision, idempotencyKey,
     label: z.string().trim().min(1).max(120).describe('Name of the change in the Undo menu, such as "Add chapter spreads".'),
     operations: projectOperationsSchema,
@@ -139,7 +139,7 @@ export const mcpToolSchemas = {
   }),
   // One object, not a union by kind: clients that show only top-level properties would show none (API-016).
   import_sources: z.strictObject({ ...importFields,
-    kind: z.enum(['photo', 'markdown', 'file']).describe('photo: .jpg, .jpeg, .png, .webp, .avif, .heic, .heif. markdown: .md texts. file: for file parameters, such as GPX tracks.'),
+    kind: z.enum(['photo', 'markdown', 'file']).describe('photo: .jpg, .jpeg, .png, .webp, .avif, and .heic, .heif where this Mac decodes them. markdown: .md texts. file: for file parameters, such as GPX tracks.'),
     accept: extensions.optional(),
   }).superRefine(({ kind, accept }, context) => {
     if (kind === 'file' && !accept) context.addIssue({ code: 'custom', path: ['accept'], message: 'Name the extensions the file parameter accepts.' });
@@ -157,7 +157,7 @@ export type McpToolArguments = { [Name in McpToolName]: z.output<typeof mcpToolS
 
 // Descriptions say what each tool is for and when to call it; the facts about each argument are on its schema field.
 export const mcpTools: { name: McpToolName; title: string; description: string; readOnly: boolean }[] = [
-  { name: 'list_projects', title: 'List open books', readOnly: true,
+  { name: 'list_books', title: 'List open books', readOnly: true,
     description: 'List authorized open books: handles, revisions, sync state. Call first.' },
   { name: 'get_authoring_context', title: 'Get authoring context', readOnly: true,
     description: 'Read parsed declarations, template identity and files. Before editing a template, request reference topics, examples and source files: those calls return just what they request.' },
@@ -165,10 +165,10 @@ export const mcpTools: { name: McpToolName; title: string; description: string; 
     description: 'Read saved spreads, cover, sources (photos with pixel width and height) or parameters, see photos that are not placed, or measure layout elements (photo boxes with ppi). Returns the revision for checks and commands.' },
   { name: 'check_book', title: 'Check book', readOnly: true,
     description: 'Check content or the exterior cover without saving. Supports previews, type checks, drafts and synthetic fixtures.' },
-  { name: 'apply_project_changes', title: 'Apply changes', readOnly: false,
+  { name: 'apply_book_changes', title: 'Apply changes', readOnly: false,
     description: 'Save commands atomically as one Undo step. See get_authoring_context with docs: ["project-commands"] for examples.' },
   { name: 'list_book_checkpoints', title: 'List book checkpoints', readOnly: true,
-    description: 'List saved project and photo manifests, newest first. Look up a lost reply by idempotencyKey after reopening.' },
+    description: 'List the book history, newest first: a checkpoint per committed save, with what it changed. Look up a lost reply by idempotencyKey after reopening.' },
   { name: 'rebuild_dependencies', title: 'Rebuild template dependencies', readOnly: false,
     description: 'Install the npm packages listed in template/package.json outside the book, in a cache ImageFlow manages, and bundle the ones the template imports into template/vendor/, which is all the book renders. Call it after changing template/package.json or adding a package import; never run npm install in template/. A long install answers state "installing": call again until it is "ready", then check_book.' },
   { name: 'list_templates', title: 'List library templates', readOnly: true,
@@ -183,8 +183,14 @@ export const mcpTools: { name: McpToolName; title: string; description: string; 
     description: 'Rename a stored text or file, as Rename… in Assets does. Its ID and assignments stay. Photos are named by title (set_photo_metadata). Not undoable.' },
 ];
 
+// The names two tools had in the betas, before tools were named for books. A call to one is a call to the tool it names
+// now; only the current names are listed to clients and documented.
+export const mcpFormerToolNames: Readonly<Record<string, McpToolName>> = { list_projects: 'list_books', apply_project_changes: 'apply_book_changes' };
+/** A tool's name now, for one called by a former name. */
+export const mcpToolName = (name: string) => Object.hasOwn(mcpFormerToolNames, name) ? mcpFormerToolNames[name] : name;
+
 /** The JSON Schemas a tool advertises. Schemas used more than once, such as the command union that check_book drafts and
- * apply_project_changes share, are emitted once under $defs. MCP requires an object at the input root, including
+ * apply_book_changes share, are emitted once under $defs. MCP requires an object at the input root, including
  * tools with discriminated argument unions. */
 export function advertisedSchemas(name: McpToolName) {
   return {
@@ -195,11 +201,20 @@ export function advertisedSchemas(name: McpToolName) {
 
 // The tools a running app serves, with their schemas. The bridge an agent started can outlive an app update; it asks
 // the app for this on every new connection and serves these instead of the copy it was built with, so new tools and
-// arguments work without restarting the agent. Older apps answer this name with an unknown-tool error.
+// arguments work without restarting the agent. Apps before 1.0.0-beta.10 answer this name with an unknown-tool error.
+//
+// A bridge that says `formerNames: true` with the call accepts calls by former tool names itself, and gets the map of
+// them with the tools. One from an earlier beta removes every tool the catalog does not list, while its agent was told
+// to call list_projects: for it, `former` lists those names as tools of their own, so they keep working.
 export const mcpCatalogCall = '__imageflow_tool_catalog';
 export type McpCatalogTool = { name: string; title: string; description: string; readOnly: boolean; input: Record<string, unknown>; output: Record<string, unknown> };
-export function mcpCatalog(): McpCatalogTool[] {
-  return mcpTools.map((tool) => ({ ...tool, ...advertisedSchemas(tool.name) }));
+export function mcpCatalog(former = false): McpCatalogTool[] {
+  const tools: McpCatalogTool[] = mcpTools.map((tool) => ({ ...tool, ...advertisedSchemas(tool.name) }));
+  if (!former) return tools;
+  return [...tools, ...Object.entries(mcpFormerToolNames).map(([name, current]) => {
+    const tool = tools.find((candidate) => candidate.name === current)!;
+    return { ...tool, name, description: 'Former name of ' + current + ', which does the same: call that instead.' };
+  })];
 }
 
 // A preview target that fits no shape is answered with the list of shapes. When one shape fits its keys, that shape's
@@ -224,8 +239,9 @@ function misplacedKeys(issue: z.core.$ZodIssue) {
     ' inside preview.target, such as { "target": { "spreads": [...], "columns": 3 } }.' : undefined;
 }
 
-export function parseMcpArguments(name: string, args: unknown): { name: McpToolName; args: Record<string, unknown> } {
-  if (!Object.hasOwn(mcpToolSchemas, name)) throw new Error('Unknown ImageFlow tool ' + name + '.');
+export function parseMcpArguments(called: string, args: unknown): { name: McpToolName; args: Record<string, unknown> } {
+  const name = mcpToolName(called);
+  if (!Object.hasOwn(mcpToolSchemas, name)) throw new Error('Unknown ImageFlow tool ' + called + '.');
   const tool = name as McpToolName;
   const parsed = mcpToolSchemas[tool].safeParse(args);
   if (!parsed.success) {
@@ -253,13 +269,25 @@ export function parseMcpArguments(name: string, args: unknown): { name: McpToolN
   return { name: tool, args: parsed.data };
 }
 
+/**
+ * An error code as every error result carries it: SCREAMING_SNAKE. The app and the bridge write their codes that way; this
+ * also turns the kebab-case codes of an app or bridge from before 1.0 (`connection-busy`) into today's, when one of them
+ * outlived an update of the other.
+ */
+export function mcpErrorCode(code: string) {
+  const normal = code.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+  return normal === 'REQUEST_CANCELLED' ? 'CANCELLED' : normal;
+}
+
 export const mcpLimits = {
   requestBytes: 1024 * 1024,
   responseBytes: 8 * 1024 * 1024,
   clients: 8,
   callsPerClient: 4,
   handshakeMs: 5000,
-  callMs: 120_000,
+  // Longer than a stalled render (120 s without progress) and the check that gives it up (150 s), so a stalled check
+  // answers with its own finding before the call times out.
+  callMs: 180_000,
 } as const;
 
 // The stdio adapter and desktop service exchange one JSON object per line over their private socket.
