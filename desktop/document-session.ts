@@ -1833,11 +1833,14 @@ export class DocumentSession {
     const opened = this.book;
     const name = bookName(opened.folder).normalize('NFC');
     const fileName = name.replace(/[^\p{L}\p{M}\p{N} _-]/gu, '-').slice(0, 80) + ' - Proof.pdf';
-    const density = { label: 'Spreads per sheet', choices: proofDensities.map((value) => ({ label: String(value), value })), value: DocumentSession.proofDensity,
+    const density = { label: 'Spreads per sheet', choices: proofDensities.map((value) => ({ label: String(value), value })), value: DocumentSession.proofDensity };
+    // About the proof as a whole, so under every option the panel shows.
+    const panel = { title: 'Export Proof', buttonLabel: 'Export', defaultPath: join(app.getPath('documents'), fileName), filter: { name: 'PDF', extension: 'pdf' },
       note: 'A quick PDF for reading and sharing, on A4 sheets. It uses screen-sized photos and is not for print.' };
-    const panel = { title: 'Export Proof', buttonLabel: 'Export', defaultPath: join(app.getPath('documents'), fileName), filter: { name: 'PDF', extension: 'pdf' } };
-    // A book with an exterior cover can have it on the proof's first sheet, the whole wrap with its folds (F-061).
-    const choice = opened.project.cover
+    // A book with an exterior cover can have it on the proof's first sheet, the whole wrap with its folds (F-061): one
+    // whose format has a cover and whose cover has a layout, as the editor last reported (coverBoxIds), not a cover state
+    // kept from another format.
+    const choice = opened.project.cover && this.menuState?.coverBoxIds
       ? await showSavePanel<[ProofDensity, boolean]>(owner, panel, density, { label: 'Include cover', value: DocumentSession.proofCover })
       : await showSavePanel<[ProofDensity]>(owner, panel, density);
     if (!choice || owner.isDestroyed() || job.signal.aborted) return null;

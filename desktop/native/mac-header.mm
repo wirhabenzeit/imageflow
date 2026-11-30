@@ -256,8 +256,9 @@ static NSControl *savePanelControl(napi_env env, napi_value spec, NSView **view)
   return control;
 }
 
-// The options asked in a save panel (F-061), one under the other in the accessory view, each read back by its index.
-static NSArray<NSControl *> *savePanelControls(napi_env env, napi_value list, NSView **accessory) {
+// The options asked in a save panel (F-061), one under the other in the accessory view, each read back by its index,
+// and the panel's own note, about all of them, once under the last.
+static NSArray<NSControl *> *savePanelControls(napi_env env, napi_value list, NSString *note, NSView **accessory) {
   uint32_t count = 0;
   napi_get_array_length(env, list, &count);
   NSMutableArray<NSControl *> *controls = [NSMutableArray array];
@@ -271,6 +272,15 @@ static NSArray<NSControl *> *savePanelControls(napi_env env, napi_value list, NS
     popups = popups && [control isKindOfClass:NSPopUpButton.class];
     [controls addObject:control];
     [views addObject:view];
+  }
+  if (note.length) {
+    NSTextField *text = [NSTextField wrappingLabelWithString:note];
+    text.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    text.textColor = NSColor.secondaryLabelColor;
+    text.selectable = NO;
+    text.alignment = NSTextAlignmentCenter;
+    text.preferredMaxLayoutWidth = 330;
+    [views addObject:text];
   }
   NSStackView *stack = [NSStackView stackViewWithViews:views];
   stack.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -353,7 +363,7 @@ static napi_value savePanel(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   NSView *accessory;
-  NSArray<NSControl *> *controls = savePanelControls(env, list, &accessory);
+  NSArray<NSControl *> *controls = savePanelControls(env, list, stringValue(env, property(env, spec, "note")), &accessory);
   panel.accessoryView = accessory;
 
   napi_value promise, name;

@@ -6,8 +6,9 @@ type MacHeader = { configure(handle: Buffer): void; setDragRegions(handle: Buffe
   savePanel(handle: Buffer, panel: SavePanel): Promise<{ filePath: string; values: number[] } | null> };
 /** A save panel's option: a pop-up button (`options`, `value` the selected index) or a checkbox (`value` 1 when checked). */
 export type SavePanelOption = { label: string; note?: string; options?: string[]; value: number };
-/** A save panel with its options one under the other; it answers with each one's value, in order. */
-export type SavePanel = { defaultPath: string; extension: string; buttonLabel?: string; controls: SavePanelOption[] };
+/** A save panel with its options one under the other, and a note about all of them under the last; it answers with each
+ * option's value, in order. */
+export type SavePanel = { defaultPath: string; extension: string; buttonLabel?: string; controls: SavePanelOption[]; note?: string };
 export const macHeader = () => require(join(__dirname, 'native', 'mac-header.node')) as MacHeader;
 
 export function validToolbarDragRegions(value: unknown): value is Rect[] {

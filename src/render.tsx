@@ -2322,6 +2322,8 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
     : proof ? { mode: 'preview', pixelRatio: proofPixelRatio(proof.scale), concurrency: 3, timeoutMs: pictureTimeoutMs.preview,
       previewCache: window.location.pathname + '/picture/', wallClock: true }
     : printPictures(printing ? 'export' : artwork ? 'preview' : 'check', geometry.output.resolution?.target));
+  // Each template file's picture scope, as for the spreads: the proof's cover then finds the pictures the editor drew.
+  configureRenderedImages({ pictureScopes: book.template.pictureScopes, templateHash: book.template.hash });
   // The cover reads the book as the spreads do (ctx.book): its anchors, credits, texts and spreads.
   const lookups = new Map<string, AnchorLookup>();
   const index = { ...bookIndex(book, template, sequence), lookups };

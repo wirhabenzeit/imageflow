@@ -21,7 +21,10 @@ try {
   await copySample(join(root, 'sample/starter'), proofBook);
   const projectFile = join(proofBook, 'project.json');
   const starter = JSON.parse(await readFile(projectFile, 'utf8'));
-  starter.cover = { definition: 'wrapPhoto', params: { title: 'Proof' }, boxes: {}, elements: {} };
+  // Its photo is one the spreads place too, so the proof of the cover loads it as the spreads' sheets do.
+  const coverPhoto = starter.spreads.flatMap((spread) => Object.values(spread.boxes ?? {})).find((box) => box.photo)?.photo;
+  assert.ok(coverPhoto, 'the starter places a photo');
+  starter.cover = { definition: 'wrapPhoto', params: { title: 'Proof' }, boxes: { hero: { params: {}, photo: coverPhoto } }, elements: {} };
   await writeFile(projectFile, JSON.stringify(starter, null, 2) + '\n');
   const page = await testBook(app, proofBook);
   await page.waitForFunction(() => window.imageflow.currentProject);
@@ -52,6 +55,9 @@ try {
     assert.equal(prompts.length, 1, 'One panel asks for the density and the destination');
     assert.deepEqual(prompts[0].control.choices.map(({ label }) => label), ['1', '4', '12']);
     assert.deepEqual(prompts[0].controls.map(({ label }) => label), ['Spreads per sheet', 'Include cover'], 'The starter has a cover to include');
+    // Leaving the cover out is remembered too: the panel after the first offers it unchecked.
+    if (perPage !== 1) assert.equal(prompts[0].controls[1].value, false, 'the cover choice is remembered');
+    assert.match(prompts[0].note, /not for print/, 'the panel\'s note is about the proof as a whole');
     assert.match(prompts[0].defaultPath, /Proof - Proof\.pdf$/);
     const pdf = await PDFDocument.load(await readFile(output));
     assert.equal(pdf.getPageCount(), Math.ceil(spreads / perPage), 'spreads per sheet: ' + perPage);
@@ -62,7 +68,14 @@ try {
   // With the cover (F-061): the whole wrap on an A4 sheet of its own, first, before the spreads' sheets.
   const covered = join(work, 'proof-cover.pdf');
   await answer(covered, 12, false, true);
+  const coverRequests = [];
+  const watchCover = (window) => window.on('request', (request) => { if (/\/(proof-)?photo\//.test(request.url())) coverRequests.push(request.url()); });
+  app.on('window', watchCover);
   const withCover = await run('proof');
+  app.off('window', watchCover);
+  assert.deepEqual(withCover.result.value.errors.filter(({ code }) => /photo/.test(code ?? '')), [], 'the cover photo loads at its proof size');
+  assert.ok(coverRequests.some((url) => url.includes('/proof-photo/' + coverPhoto + '/')), 'the cover\'s photo loads: ' + coverRequests.length + ' requests');
+  for (const url of coverRequests) assert.match(url, /\/proof-photo\/[\w-]+\/(512|1024|1536|2048)$/, 'Every photo is proof sized: ' + url);
   assert.ok(withCover.result.value, JSON.stringify(withCover.result));
   assert.equal(withCover.result.value.warnings.filter(({ code }) => code === 'proof-cover-unavailable').length, 0, JSON.stringify(withCover.result.value.warnings));
   const coverPdf = await PDFDocument.load(await readFile(covered));

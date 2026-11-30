@@ -9,6 +9,7 @@ import { parseDocument } from '../src/project';
 import type { Issue, RenderStatus } from '../src/desktop';
 import { isUnavailableSource } from '../src/source-diagnostics';
 import { renderIdleMs } from '../src/render-budget';
+import { proofCoverUnavailable } from '../src/export-errors';
 
 const name = PDFName.of;
 
@@ -114,7 +115,7 @@ export async function printProof(url: string, signal: AbortSignal, progress: (me
     return { drawn: true as const, bytes: new Uint8Array(bytes), warnings: status.warnings, errors: status.errors };
   });
   if (!cover.drawn) {
-    return { ...interior, warnings: [...interior.warnings, { message: 'The proof has no cover: ' + cover.message, code: 'proof-cover-unavailable', cover: true as const, where: 'Cover' }] };
+    return { ...interior, warnings: [...interior.warnings, { message: 'The proof has no cover: ' + cover.message, code: proofCoverUnavailable, cover: true as const, where: 'Cover' }] };
   }
   const pdf = await PDFDocument.load(interior.bytes, { updateMetadata: false });
   const [sheet] = await pdf.copyPages(await PDFDocument.load(cover.bytes, { updateMetadata: false }), [0]);

@@ -29,10 +29,15 @@ export function exportErrorList(errors: Issue[]) {
 
 /** What a saved export leaves in Book check, with its own count of what prints from previews: Book check counts those originals nowhere. */
 export function foundText(result: { errors: Issue[]; warnings: Issue[] }, kind: 'proof' | 'print') {
-  const { errors, warnings, notes } = takeAway(result);
+  // A proof that had to leave its cover out says why in so many words: that is about the proof, not a Book check finding.
+  const omitted = result.warnings.filter(({ code }) => code === proofCoverUnavailable);
+  const { errors, warnings, notes } = takeAway({ ...result, warnings: result.warnings.filter(({ code }) => code !== proofCoverUnavailable) });
   const counted = (n: number, word: string) => n ? n + ' ' + word + (n === 1 ? '' : 's') : '';
   const found = [counted(errors.length, 'error'), counted(warnings.length, 'warning')].filter(Boolean).join(', ');
   const previews = new Set(notes.flatMap(({ placed }) => placed.map(({ source }) => source))).size;
   return (found ? ' ' + found + ' in Book check' + (kind === 'proof' ? '; problem spreads are marked in the proof.' : '.') : '') +
-    (previews ? ' ' + counted(previews, 'photo') + (previews === 1 ? ' prints from a preview, on a marked page.' : ' print from previews, on marked pages.') : '');
+    (previews ? ' ' + counted(previews, 'photo') + (previews === 1 ? ' prints from a preview, on a marked page.' : ' print from previews, on marked pages.') : '') +
+    omitted.map(({ message }) => ' ' + message.replace(/\.?$/, '.')).join('');
 }
+/** The warning of a proof whose cover could not be drawn, which is left out of it (F-061). */
+export const proofCoverUnavailable = 'proof-cover-unavailable';
