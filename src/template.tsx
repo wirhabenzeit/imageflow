@@ -577,10 +577,9 @@ export const templateSchema = z.preprocess(withSpans, z.object({
   for (const { path, message } of familyProblems(spreads, layoutFamilies)) context.addIssue({ code: 'custom', message, path });
 }).superRefine((template, context) => {
   for (const issue of openingSpreadProblems(template)) context.addIssue({ code: 'custom', ...issue });
-  const { format, formats, coverFormats, coverLayouts, requires } = template;
+  const { format, formats, coverFormats, coverLayouts } = template;
   if (!coverFormats && !coverLayouts) return;
   const problem = (path: (string | number)[], message: string) => context.addIssue({ code: 'custom', path, message });
-  if (!requires?.includes('physical-covers')) problem(['requires'], 'Cover templates must declare the physical-covers capability.');
   if (!coverFormats || !Object.keys(coverFormats).length) problem(['coverFormats'], 'Declare at least one cover format.');
   if (!coverLayouts || !Object.keys(coverLayouts).length) problem(['coverLayouts'], 'Declare at least one cover layout.');
   const interiors = formats ?? (format ? { default: format } : {});

@@ -301,12 +301,11 @@ const compass = <svg viewBox="0 0 100 100" aria-hidden="true">
 
 export default defineTemplate({
   id: 'imageflow-starter',
-  version: '0.13.5',
+  version: '0.13.6',
   label: 'Photobook',
   description: 'A travel journal with full-bleed photographs, stories, grids, maps and a picture list, in a light or a dark theme.',
   preview: './preview.jpg',
   contract: 1,
-  requires: ['physical-covers'],
   // The map layouts load OpenFreeMap styles and tiles, and Mapterhorn elevation for contour lines, once the user allows
   // it, in their editor, the page and export.
   network: [mapOrigin, elevationOrigin],

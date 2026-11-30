@@ -4,6 +4,8 @@ import { coverTrimBox, printSpecificationSchema, resolveCover } from '../src/cov
 import { mm, pageSequence, pdfPoints, printFormat, pt } from '../src/format';
 import type { PrintSpecification } from '../src/cover';
 import type { Span } from '../src/format';
+import { capabilities, contract1Capabilities } from '../src/runtime-exports';
+import { templateSchema } from '../src/template';
 
 type Wrap = NonNullable<PrintSpecification['cover']>;
 const all = (length: ReturnType<typeof mm>) => ({ top: length, right: length, bottom: length, left: length });
@@ -167,4 +169,17 @@ test('cover declarations reject gaps, overlaps, mismatched flap widths, and unpr
   assert.throws(() => printSpecificationSchema.parse({
     ...whiteWall, cover: { ...whiteWall.cover, foldAvoidance: { back: mm(297), front: mm(0) } },
   }), /Fold avoidance extends beyond its cover panel/);
+});
+
+test('a cover template needs no requires entry: covers are part of the contract-1 baseline', () => {
+  const declaration = (requires?: string[]) => ({
+    id: 'covered', version: '1', contract: 1, ...(requires ? { requires } : {}), parameters: {}, format: whiteWall.interior,
+    spreads: { main: { label: 'Main', render: () => null } },
+    coverFormats: { default: whiteWall.cover }, coverLayouts: { wrap: { label: 'Wrap', parameters: {}, render: () => null } },
+  });
+  const problems = (requires?: string[]) => templateSchema.safeParse(declaration(requires)).error?.issues.map(({ message }) => message) ?? [];
+  assert.deepEqual(problems(), []);
+  // Templates written for the betas, which had to name it, load as before.
+  assert.deepEqual(problems(['physical-covers']), []);
+  assert.ok(contract1Capabilities.includes('physical-covers') && capabilities.includes('physical-covers'));
 });

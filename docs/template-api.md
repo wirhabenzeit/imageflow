@@ -247,6 +247,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `template-lineage` | `basedOn`: the template a fork was copied from, so a fork can take an ID of its own ([Forks and starter updates](#forks-and-starter-updates)). |
 | `book-language` | `language`: the book's language as `lang` on every rendered page; `lang` on platform components; a Markdown text's `lang` header ([Language and hyphenation](#language-and-hyphenation)). |
 | `text-paragraphs` | `paragraphs` on `ctx.Text`: one `<p>` per paragraph of a multiline string, spaced by template CSS and typed on the page as paragraphs ([inline-text](#inline-plain-text-inline-text)). |
+| `physical-covers` | `coverFormats` and `coverLayouts`: the book's exterior cover as one sheet, sized by the printer's specification ([Exterior covers](#exterior-covers)). |
 | `text-composition` | `compositions`: named functions that compose a text from its blocks, adding, replacing or wrapping them; a Markdown box names one with `composition` ([Composing a text](#composing-a-text)). |
 
 
@@ -619,7 +620,7 @@ Arbitrary dimensions within declared limits, rather than named presets, are not 
 
 ### Exterior covers
 
-Declare `requires: ['physical-covers']`, `coverFormats` keyed by interior format ID, and `coverLayouts`. For a template with a single `format`, use the key `default`. A cover layout is available for every declared cover format unless its `formats` list names specific IDs. An interior format without a corresponding cover specification opens in the usual content editor.
+Declare `coverFormats` keyed by interior format ID, and `coverLayouts`. Covers are included in the contract-1 baseline as `physical-covers`; no `requires` entry is needed. For a template with a single `format`, use the key `default`. A cover layout is available for every declared cover format unless its `formats` list names specific IDs. An interior format without a corresponding cover specification opens in the usual content editor.
 
 Each cover layout renders one full exterior sheet. It can declare photo boxes, parameters, and elements with generated controls. The render context provides `cover.sheet`, `cover.trim`, and `cover.regions` for the back, spine, front and optional flaps, in millimetres. Use `cover.safe` for text placement. A region can have a `null` safe area if its insets consume the available space. `cover.sheet` starts at negative trim-relative coordinates so artwork can extend into the wrap or bleed.
 
@@ -641,7 +642,6 @@ const blurb = blurbLargeSquare({ paper: 'premiumMatte', cover: 'dustJacket' });
 
 export default defineTemplate({
   // …
-  requires: ['physical-covers'],
   formats: {
     whiteWall: { ...whiteWall.format, label: 'WhiteWall · 29 × 29 cm' },
     blurb: blurb.format,

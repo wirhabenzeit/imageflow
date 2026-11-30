@@ -13,6 +13,7 @@ Contract 1 stays open until ImageFlow's first public release.
 - Until then, additive features join `contract1Capabilities` in `src/runtime-exports.ts`. Templates and examples use them without `requires`. `inline-editors` is the first to move into the baseline.
 - At the first public release the baseline is fixed. From then on, `requires` and `capabilities` work as ADR 0007 describes: additive extensions are appended to `capabilities` and declared in `requires`, and a breaking change needs a new contract.
 - The baseline never shrinks. Names that were once extensions stay accepted in `requires`, like every baseline name.
+- `physical-covers` shipped in the betas as an extension that cover templates had to declare, against the first point. It joined the baseline before the release; templates that still name it in `requires` load as before.
 - Development builds before the release are not supported implementations of contract 1, as ADR 0007 already states for earlier builds.
 
 ## Consequences
