@@ -29,7 +29,7 @@ export const electronNotices = { electron: 'LICENSE.electron.txt', chromium: 'LI
 
 const read = (path) => readFile(path, 'utf8');
 const exists = (path) => stat(path).then(() => true, () => false);
-const clean = (text) => text.replace(/^﻿/, '').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim();
+const clean = (text) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim();
 // LICENSE, LICENSE.md, LICENCE.txt, LICENSE-MIT, COPYING, NOTICE…, but no source file that happens to start the same way.
 const licenceFile = /^(licen[cs]e|copying|notice)(?![^.-])(?!.*\.([cm]?[jt]s|json)$)/i;
 
@@ -58,7 +58,7 @@ export const overrides = [
     match: /^@img\/sharp-libvips-/,
     reason: 'publishes no licence file; the LGPL 3.0 and GPL 3.0 texts are the FSF\'s, the list of built-in libraries is the package\'s README',
     async texts({ directory }) {
-      const readme = await read(join(directory, 'README.md'));
+      const readme = (await read(join(directory, 'README.md'))).replace(/\r\n?/g, '\n');
       const licensing = readme.slice(readme.search(/^## Licensing$/m));
       if (!/^## Licensing$/m.test(readme) || !/libvips/.test(licensing)) throw new Error('The README of ' + directory + ' no longer lists the licences of its libraries.');
       return [
@@ -131,7 +131,9 @@ async function installedPackages(modules) {
   const found = [];
   for (const entry of (await readdir(modules, { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    const names = entry.name.startsWith('@') ? (await readdir(join(modules, entry.name))).sort().map((name) => join(entry.name, name)) : [entry.name];
+    // A scope folder can hold stray files (.DS_Store) beside its packages.
+    const names = !entry.name.startsWith('@') ? [entry.name] : (await readdir(join(modules, entry.name), { withFileTypes: true }))
+      .filter((sub) => sub.isDirectory() && !sub.name.startsWith('.')).map((sub) => join(entry.name, sub.name)).sort();
     for (const name of names) {
       found.push(join(modules, name));
       found.push(...await installedPackages(join(modules, name, 'node_modules')));
@@ -161,7 +163,8 @@ async function bundledPackages(mainBuild) {
   const { build } = await import('esbuild');
   const { mcpBuild } = await import('./build-mcp.mjs');
   const graph = async (options, part) => {
-    const result = await build({ ...options, write: false, metafile: true, logLevel: 'silent' });
+    // The metafile's paths are relative to the working directory, so it is set to the folder they are resolved against.
+    const result = await build({ ...options, absWorkingDir: root, write: false, metafile: true, logLevel: 'silent' });
     const inputs = Object.values(result.metafile.outputs).flatMap((output) => Object.keys(output.inputs));
     return inputs.map((input) => ({ directory: packageDirectory(resolve(root, input)), part })).filter(({ directory }) => directory);
   };
@@ -228,7 +231,8 @@ async function vendoredFiles() {
   for (const [name, inside] of [...hosts].sort(([a], [b]) => a.localeCompare(b))) {
     const record = saved.packages[name];
     const locked = lock['node_modules/' + name];
-    if (!record || (locked && locked.version !== record.version)) {
+    // Only tslib may be missing from the lockfile (see `prebundled`); any other package must be there, at the saved version.
+    if (!record || (locked ? locked.version !== record.version : name !== 'tslib')) {
       throw new Error('scripts/notices/starter-vendor.json has no licence text for ' + name + '@' + (locked?.version ?? '?') +
         ', which the Photobook starter ships inside ' + inside.join(' and ') + '. Run node scripts/generate-notices.mjs --refresh-vendored.');
     }
@@ -264,11 +268,14 @@ async function observeLibvips(staged) {
   const libvips = names.find((name) => name.startsWith('sharp-libvips-'));
   if (!libvips) return undefined;
   const addon = names.find((name) => name === libvips.replace('sharp-libvips-', 'sharp-'));
-  const library = (await readdir(join(scope, libvips, 'lib'))).find((name) => /^libvips-cpp\..*(dylib|so[.\d]*|dll)$/.test(name));
-  const binary = addon && (await readdir(join(scope, addon, 'lib'))).find((name) => name.endsWith('.node'));
+  const binary = addon && (await readdir(join(scope, addon, 'lib'))).sort().find((name) => name.endsWith('.node'));
+  const loaded = binary && await readFile(join(scope, addon, 'lib', binary));
   // sharp's addon must name the library as a dependency to load at run time; if it does not, libvips is linked
-  // into it some other way and the paragraph below would be untrue.
-  if (!library || !binary || !(await readFile(join(scope, addon, 'lib', binary))).includes(library)) {
+  // into it some other way and the paragraph below would be untrue. Of several files (a symlink beside the
+  // versioned library), the one the addon names is taken.
+  const library = loaded && (await readdir(join(scope, libvips, 'lib'))).sort()
+    .find((name) => /^libvips-cpp\..*(dylib|so[.\d]*|dll)$/.test(name) && loaded.includes(name));
+  if (!library) {
     throw new Error('@img/' + libvips + ' no longer ships libvips as a shared library that sharp\'s addon loads by name. ' +
       'Look at the package and rewrite the LGPL paragraph in scripts/generate-notices.mjs to say what is true.');
   }

@@ -1906,7 +1906,7 @@ const acknowledgementsPath = () => {
 };
 async function showAcknowledgements() {
   const failure = await shell.openPath(acknowledgementsPath());
-  if (failure) dialog.showErrorBox('The acknowledgements could not be opened.', app.isPackaged ? failure : 'They are written when the app is staged; npm run dev does not write them. Use npm start.');
+  if (failure) dialog.showErrorBox('The acknowledgements could not be opened.', devServer ? 'They are written when the app is staged; npm run dev does not write them. Use npm start.' : failure);
 }
 
 function mcpLaunch() {
