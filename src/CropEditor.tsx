@@ -170,7 +170,10 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
       return;
     }
     const step = event.shiftKey ? 0.05 : 0.01;
-    const nudge = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
+    // With Command, Control or Option these keys are not the photo's: ⌘+ and ⌘− zoom the canvas from the View menu,
+    // which only sees a key this handler leaves alone. Shift is the larger nudge.
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+    const nudge = plain ? { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key] : undefined;
     if (event.key === 'Escape' || event.key === 'Enter') finish();
     // Option is allowed: German and Swiss layouts, among others, type the brackets with it.
     else if (turn && (event.key === '[' || event.key === ']') && !event.metaKey && !event.ctrlKey) {
@@ -178,10 +181,10 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
       if (pending.current) commit();
       turn(event.key === '[' ? 'left' : 'right');
     }
-    else if (event.key === '+' || event.key === '=') {
+    else if (plain && (event.key === '+' || event.key === '=')) {
       zoomAround(1.1);
       commitSoon();
-    } else if (event.key === '-') {
+    } else if (plain && event.key === '-') {
       zoomAround(1 / 1.1);
       commitSoon();
     } else if (nudge) {
@@ -233,19 +236,19 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
     </div>
     {!settling && toolbarHost && createPortal(<div ref={toolbar} className="item-controls editing-bar crop-toolbar" role="toolbar" aria-label={'Edit ' + label}
       onPointerDown={(event) => event.stopPropagation()}>
-      <button type="button" aria-label="Zoom out" onClick={zoomButton(1 / 1.25)}><Icon name="minus" /></button>
+      <button type="button" aria-label="Zoom out" title="Zoom Out (−)" onClick={zoomButton(1 / 1.25)}><Icon name="minus" /></button>
       <input type="range" aria-label="Zoom" min={0} max={Math.log(maxZoom)} step={0.01} value={Math.log(placement.zoom)}
         onChange={(event) => {
           zoomAround(Math.exp(event.target.valueAsNumber) / latest.current.zoom);
           // Keys and drags on the slider save after a pause, so a run of steps is one Undo step.
           commitSoon();
         }} onPointerUp={() => commit()} />
-      <button type="button" aria-label="Zoom in" onClick={zoomButton(1.25)}><Icon name="plus" /></button>
+      <button type="button" aria-label="Zoom in" title="Zoom In (+)" onClick={zoomButton(1.25)}><Icon name="plus" /></button>
       <span className="crop-zoom">{placement.zoom.toFixed(1)}×</span>
       {ppi !== undefined && <span className={'crop-ppi' + quality}
         title={resolution ? 'Print resolution · minimum ' + resolution.minimum + ' ppi, target ' + resolution.target + ' ppi' : 'Print resolution'}>
         {Math.round(ppi)} ppi</span>}
-      <button type="button" title="Fit the photo to its frame" onClick={() => {
+      <button type="button" title="Fit the photo to its frame. Arrow keys move the photo, ⇧ with them in larger steps." onClick={() => {
         latest.current = normal(centered);
         setPlacement(latest.current);
         commit('Crop reset');

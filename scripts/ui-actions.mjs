@@ -154,7 +154,7 @@ export async function popupAction(app, page, trigger, label, click = {}) {
   await app.evaluate(({ Menu }, label) => {
     globalThis.popupItems = [];
     Menu.prototype.popup = function ({ callback }) {
-      globalThis.popupItems = this.items.map(({ label, enabled, type }) => ({ label, enabled, type }));
+      globalThis.popupItems = this.items.map(({ label, enabled, type, accelerator, registerAccelerator }) => ({ label, enabled, type, accelerator, registerAccelerator }));
       const item = this.items.find((item) => item.label === label);
       if (label && (!item || !item.enabled)) throw new Error('Unavailable popup action: ' + label);
       if (item) item.click(item);

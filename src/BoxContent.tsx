@@ -145,8 +145,9 @@ function CropPhotoActions({ summary, assigned, label, choose, remove, fields, tu
       {fields && <button type="button" onClick={() => setOpen('values')}>Crop Values…</button>}
       {turn && assigned && <>
         <hr />
-        <button type="button" onClick={() => turn('left')}>{commandLabel('box-rotate-left')}</button>
-        <button type="button" onClick={() => turn('right')}>{commandLabel('box-rotate-right')}</button>
+        {/* The brackets turn the selected photo (CropEditor); the menu shows them. */}
+        <button type="button" onClick={() => turn('left')} aria-keyshortcuts="[">{commandLabel('box-rotate-left')}</button>
+        <button type="button" onClick={() => turn('right')} aria-keyshortcuts="]">{commandLabel('box-rotate-right')}</button>
         <button type="button" onClick={() => turn('flip-horizontal')}>{commandLabel('box-flip-horizontal')}</button>
         <button type="button" onClick={() => turn('flip-vertical')}>{commandLabel('box-flip-vertical')}</button>
       </>}

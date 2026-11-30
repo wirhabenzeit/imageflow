@@ -280,10 +280,10 @@ export type LeftoverFile = { path: string; size: number; modified: number };
 export type ContextMenuItem = import('./commands').RegisteredCommand | { command: import('./commands').RegisteredCommand; value?: string; label?: string; enabled?: boolean; checked?: boolean; items?: ContextMenuItem[] } | { type: 'separator' };
 export type ContextMenuResult = { command: import('./commands').RegisteredCommand; value?: string };
 export type SourceCommand = { action: 'place'; keys: string[] } | { action: 'jump'; spread: string };
-// `shortcut`: a key shown beside the item, such as `Backspace`, which the page handles itself (see `popupShortcuts`).
+// `shortcut`: a key shown beside the item, such as `Backspace` or `[`, which the page handles itself (see `popupShortcuts`).
 export type PopupItem = { id?: string; label?: string; type?: 'separator'; enabled?: boolean; checked?: boolean; toolTip?: string; shortcut?: string; submenu?: PopupItem[] };
 /** The keys a popup menu item may show; the menu only shows them and registers none. */
-export const popupShortcuts = new Set(['Backspace', 'Delete']);
+export const popupShortcuts = new Set(['Backspace', 'Delete', '[', ']']);
 export type MarkdownState = {
   id: string; name: string; path: string; external: boolean; text: string; version: number; basis: number;
   dirty: boolean; saving: boolean; closing?: boolean; error?: string; conflict?: string;
