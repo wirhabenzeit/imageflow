@@ -725,10 +725,13 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
     const count = gridColumns || columns;
     root.style.setProperty('--if-columns', String(count));
     const column = (width - pad * 2 - (gridColumns ? gap : columnGap) * (count - 1)) / count;
-    for (const { sheet } of sheets) {
+    for (const { spread, sheet } of sheets) {
       const units = view === 'layouts' ? Number(sheet.parentElement?.dataset.layoutUnits) || 1 : 1;
       const available = column * units + columnGap * (units - 1);
-      const fitted = available / sheet.offsetWidth;
+      // The cover has a row of its own (render.css) and may be much wider than a spread, a jacket with its flaps: it is
+      // drawn at the spreads' scale where the row has the room, as in a grid, and else as wide as the row.
+      const fitted = spread === coverInstance ? Math.min((width - pad * 2) / sheet.offsetWidth, column / (format.spreadWidth * 96 / 25.4))
+        : available / sheet.offsetWidth;
       if (view === 'layouts') sheet.parentElement!.style.gridColumn = 'span ' + units;
       const scale = Math.max(0.01, Math.min(fitted, 1));
       const slot = sheet.parentElement!;
@@ -2506,7 +2509,7 @@ export async function startRender(root: HTMLElement) {
     const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
     flushSync(() => react.render([covered && covers && <div className="if-spread-container" data-span="spread" data-spread={coverInstance}
       data-layout={book.project.cover?.definition} key={coverInstance}>
-      <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={covered.cover.geometry} interiorPages={covered.interiorPages} index={index} />
+      <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={covered.cover.geometry} interiorPages={covered.interiorPages} index={index} placeholder />
     </div>, ...visible.map(({ spread, i }) => {
       const view = <SpreadView book={book} spread={spread} template={template} format={format} positions={positions}
         page={sequence.spreads[i].page} index={index} renderPhotos lazyPhotos={lazy || present || !!proof} />;
@@ -2688,9 +2691,10 @@ export async function startRender(root: HTMLElement) {
     }));
     if (layoutFailures.size) throw new LayoutRenderError(layoutFailures);
     const validated = layouts as Map<string, NonNullable<ReturnType<typeof validateSpread>>>;
-    // The cover's findings join the book view's, which is the editor's live Book check.
+    // The cover's findings join the book view's, which is the editor's live Book check, once the book has a cover: a
+    // format that offers one does not make a book without it wrong. Exporting the cover still refuses without a layout.
     const coverContainer = root.querySelector<HTMLElement>('.if-spread-container[data-spread="' + coverInstance + '"]');
-    if (covered && covers && coverContainer && view === 'book') {
+    if (covered && covers && coverContainer && view === 'book' && book.project.cover) {
       for (const found of [coverPlanFindings(book, covers, covered, sequence, false), coverSheetFindings(book, covers, covered, coverContainer, photos)]) {
         errors.push(...found.errors);
         warnings.push(...found.warnings);

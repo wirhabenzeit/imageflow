@@ -173,6 +173,8 @@ body { margin: 0; }
 
 /* Canvas: the whole book in one scrolling column */
 .canvas-wrap { position: relative; min-height: 0; }
+/* Over the place of a cover without a layout: the way to give it one. */
+.studio .cover-choose { position: absolute; z-index: 1; transform: translate(-50%, -50%); white-space: nowrap; }
 .cover-guides { position: absolute; pointer-events: none; overflow: hidden; }
 .cover-guides > div { position: absolute; }
 .cover-fold-avoidance { position: absolute; background: #d9ae192b; }

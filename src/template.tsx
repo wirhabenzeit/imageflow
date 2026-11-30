@@ -1410,12 +1410,17 @@ export function withEditorDraft(context: EditorContext, draft: { document: Value
  * draws the sheet, as `<Spread>` draws a spread's, so the cover layout returns only its artwork. `template` is the cover
  * template (`coverTemplate`).
  */
-export function CoverSheet({ book, template, cover, geometry: resolved, interiorPages, index }: {
-  book: RenderProject; template: Template; cover?: CoverState; geometry: ResolvedCover; interiorPages: number; index: BookIndex;
+// `placeholder`: in the editor's book view, a cover without a layout holds its place as a strip of the cover's width,
+// not as a blank sheet of its size, which would look like a cover that prints empty.
+export const coverPlaceholderHeight = 40;
+export function CoverSheet({ book, template, cover, geometry: resolved, interiorPages, index, placeholder = false }: {
+  book: RenderProject; template: Template; cover?: CoverState; geometry: ResolvedCover; interiorPages: number; index: BookIndex; placeholder?: boolean;
 }) {
   const { sheet, trim } = resolved;
   const known = !!cover && Object.hasOwn(template.spreads, cover.definition);
-  return <div className="if-sheet if-cover-sheet" style={{ width: cssMM(sheet.width), height: cssMM(sheet.height) }}>
+  const unset = placeholder && !known;
+  return <div className={'if-sheet if-cover-sheet' + (unset ? ' if-cover-unset' : '')}
+    style={{ width: cssMM(sheet.width), height: cssMM(unset ? Math.min(sheet.height, coverPlaceholderHeight) : sheet.height) }}>
     <div className="if-spread if-cover-trim" style={{ left: cssMM(-sheet.x), top: cssMM(-sheet.y), width: cssMM(trim.width), height: cssMM(trim.height) }}>
       {known && <LayoutView key={cover.definition} book={book} template={template} format={resolveFormat(template.format)}
         spread={{ ...cover, id: coverInstance } as SpreadState} page={{}} index={index} positions={{}} renderPhotos cover={{ geometry: resolved, interiorPages }} />}

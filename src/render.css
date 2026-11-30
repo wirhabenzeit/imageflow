@@ -71,6 +71,11 @@ html:has(.if-book), html:has(.if-book) body { overflow: hidden; }
   transform: scale(var(--if-zoom, 0.01));
 }
 /* A spread a frame has not laid out yet, such as one just added, appears with the layout, not at its default scale. */
+/* The cover, the first sheet, has the first row of a grid to itself: it is not one of the facing pairs. */
+.if-book.if-grid .if-spread-container[data-spread=".cover"] { grid-column: 1 / -1; }
+/* A cover without a layout yet: an empty place for one, not a sheet of paper. */
+.if-book .if-spread-container:has(> .if-cover-unset) { box-shadow: none; }
+.if-cover-sheet.if-cover-unset { background: #ffffff59; box-shadow: inset 0 0 0 .6mm #0000001f; border-radius: 1.5mm; }
 .if-book .if-spread-container:not([data-fitted]) { visibility: hidden; }
 .if-book .if-spread-container[hidden] { display: none; }
 html.if-busy, html.if-busy * { cursor: progress !important; }

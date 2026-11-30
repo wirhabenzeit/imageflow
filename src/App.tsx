@@ -832,7 +832,8 @@ export function App() {
     if (command === 'zoom-out') { setZoom((value) => Math.max(.3, value / 1.2)); return; }
     if (command === 'zoom-fit') { setZoom(1); return; }
     if (command === 'zoom-actual') {
-      const fittedScale = fittedGeometry?.sheets.find(sheet => sheet.spread === spreadId)?.zoom ?? fittedGeometry?.sheets[0]?.zoom;
+      // Each sheet is fitted on its own, and the cover may be drawn smaller than the spreads: the selected sheet's size counts.
+      const fittedScale = fittedGeometry?.sheets.find(sheet => sheet.spread === activeSheet?.id)?.zoom ?? fittedGeometry?.sheets.find(sheet => sheet.spread !== coverInstance)?.zoom;
       setZoom(fittedScale ? 1 / fittedScale : 1); return;
     }
     if (command === 'import') return importFiles({});
@@ -1530,7 +1531,13 @@ export function App() {
     clearCanvasEditors();
     setEditing(undefined);
     setElementEditor(undefined);
-    if (id === coverInstance) { select(id); return; }
+    if (id === coverInstance) {
+      select(id);
+      // Its first layout turns the cover's place into a sheet of its size: the canvas then shows that sheet from its top,
+      // not the part of it that lands where the place was.
+      if (!coverDefinition) pendingReveal.current = id;
+      return;
+    }
     const target = editorLayoutTarget(layouts, definition, template.format, { index: spreads.findIndex(item => item.id === id), count: spreads.length }, side);
     select(id, false, target.page ?? side);
   }
@@ -2084,17 +2091,24 @@ export function App() {
     if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || !spreadSelected || !spread) return;
     if ((event.target as HTMLElement).closest('input, textarea, select, button, [contenteditable], dialog')) return;
     if (editing || cropping || elementEditor || quick) return;
+    // The cover is the sheet before the first spread: the arrows step onto it and off it.
+    if (coverActive) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); select(spreads[0].id); }
+      return;
+    }
+    const toCover = () => { if (coverGeometry) { event.preventDefault(); select(coverInstance); } };
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       const next = stepPageSelection(spreads.map((item, i) => ({ id: item.id, page: sequence?.spreads[i]?.page ?? {} })),
         { spread: spread.id, side: selectedSide }, event.key === 'ArrowLeft' ? -1 : 1);
       if (next) { event.preventDefault(); select(next.spread, true, next.side); }
+      else if (event.key === 'ArrowLeft' && index === 0) toCover();
       return;
     }
     const step = columns
       ? { ArrowUp: -columns, ArrowDown: columns }[event.key]
       : { ArrowUp: -1, ArrowDown: 1 }[event.key];
     const next = step && spreads[index + step];
-    if (!next) return;
+    if (!next) { if (step && step < 0 && index + step < 0) toCover(); return; }
     event.preventDefault();
     select(next.id);
   }
@@ -2141,6 +2155,8 @@ export function App() {
   const foundBox = found && found.spread === activeSheet?.id ? geometry?.boxes.find(({ spread: owner, id, page }) => owner === found.spread && id === found.box && page === found.page) : undefined;
   const activeBox = dropTarget ? geometry?.boxes.find(({ spread, id, page }) => spread + ':' + (page ? page + ':' : '') + id === dropTarget) :
     highlight ? geometry?.boxes.find(({ spread: owner, id, page }) => owner === activeSheet?.id && id === highlight && page === activePage) : foundBox;
+  // The place of a cover without a layout yet, where the canvas offers to choose one.
+  const coverPlace = geometry?.sheets.find(({ spread: id }) => id === coverInstance);
   const selectedSheetRect = spreadSelected ? geometry?.sheets.find(({ spread: id }) => id === (coverActive ? coverInstance : spread?.id)) : undefined;
   const selectionPages = sequence?.spreads[index]?.page;
   const selectedLayoutMode = spread?.split ? 'pages' : selectionPages?.left !== undefined && selectionPages?.right !== undefined ? 'spread' : 'page';
@@ -2473,8 +2489,8 @@ export function App() {
             data-pan-ready={canvasGestures.panReady || undefined} data-panning={canvasGestures.panning || undefined} onScroll={() => { rememberViewAnchor(); measureView(); }}
             onContextMenu={(event) => void canvasMenu(event)} onBlur={(event) => { delete event.currentTarget.dataset.pointerFocus; }} onKeyDown={(event) => {
               delete event.currentTarget.dataset.pointerFocus;
-              // The spread commands (delete, move, arrows to other spreads) are not the cover's.
-              if (coverActive) return;
+              // The spread commands (its menu, delete) are not the cover's; the arrows step off it.
+              if (coverActive) { canvasArrowKeys(event); return; }
               if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); void spreadMenu(spreadId, [spreadId], selectedSide); } else { spreadDeleteKey(event); canvasArrowKeys(event); }
             }} onPointerDown={(event) => {
               if (!(event.target as HTMLElement).closest('input, textarea, select, button, [contenteditable]')) event.currentTarget.focus({ preventScroll: true });
@@ -2497,7 +2513,8 @@ export function App() {
                 if (moved.current) return;
                 setFound(undefined);
                 const { sheet, side, top, target } = locate(event);
-                if (!sheet || !sheetById(sheet)) return;
+                // A cover without a layout yet has no saved state, and is selected all the same, to choose one.
+                if (!sheet || (sheet !== coverInstance && !sheetById(sheet))) return;
                 // Select the clicked page first, even when one image spans both halves. Only a click on the
                 // already selected page opens its content editor. The cover has no pages to choose between.
                 const current = spreadSelected && activeSheet?.id === sheet && (coverActive || selectedLayoutMode === 'page' || selectionSide === side);
@@ -2561,8 +2578,11 @@ export function App() {
                 left: selectedSheet.x, top: selectedSheet.y, width: selectedSheet.width, height: selectedSheet.height }} />}
               {activeSpreadPage && <div data-canvas-spread={activeSpreadPage.spread} data-page={selectionSide} className="active-spread-page" aria-hidden="true" style={{
                 left: activeSpreadPage.x, top: activeSpreadPage.y, width: activeSpreadPage.width, height: activeSpreadPage.height }} />}
+              {coverGeometry && !coverDefinition && coverPlace && <button type="button" className="cover-choose" data-canvas-spread={coverInstance}
+                style={{ left: coverPlace.x + coverPlace.width / 2, top: coverPlace.y + coverPlace.height / 2 }}
+                onClick={(event) => { event.stopPropagation(); select(coverInstance, false); showPanelState('right'); }}>Choose a cover layout</button>}
               {showGuides && geometry?.sheets.map((sheet) => sheet.spread === coverInstance
-                ? coverGeometry && <CoverGuides key={sheet.spread} sheet={sheet} geometry={coverGeometry.geometry} />
+                ? coverGeometry && coverDefinition && <CoverGuides key={sheet.spread} sheet={sheet} geometry={coverGeometry.geometry} />
                 : format && <Guides key={sheet.spread} sheet={sheet} format={format} />)}
               {activeBox && <div data-canvas-spread={activeBox.spread} className="box-highlight" aria-hidden="true" style={{
                 left: activeBox.x, top: activeBox.y, width: activeBox.width, height: activeBox.height,

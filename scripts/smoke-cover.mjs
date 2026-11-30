@@ -71,7 +71,22 @@ try {
 
   // The cover is the book's first sheet, in the canvas and the thumbnails; selecting it shows it in the Inspector.
   await window.locator(coverLabel('623 × 316 mm')).waitFor();
-  await window.locator('.cover-thumb').click();
+  // A book without a cover yet is not wrong: the cover's place is a strip that offers to choose a layout, with no finding.
+  const coverStrip = await window.locator('.sheet-label[data-canvas-spread=".cover"]').evaluate((label) => {
+    const frame = document.querySelector('.canvas iframe.book-frame-book[data-current][data-ready]').getBoundingClientRect();
+    return { width: parseFloat(label.style.width), frame: frame.width };
+  });
+  const placeHeight = await window.frameLocator(coverReady).locator('[data-spread=".cover"]').evaluate((node) => node.getBoundingClientRect().height / node.getBoundingClientRect().width);
+  assert.ok(placeHeight < .1, 'a cover without a layout holds a strip, not a blank sheet');
+  assert.ok(coverStrip.width > coverStrip.frame * .8);
+  assert.equal(await window.locator('.cover-thumb .issue-dot, .sheet-label[data-canvas-spread=".cover"] .issue-dot').count(), 0);
+  await window.getByRole('button', { name: 'Choose a cover layout', exact: true }).click();
+  await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
+  // The arrows step off the cover onto the first spread, and back.
+  await window.locator('.canvas').focus();
+  await window.keyboard.press('ArrowDown');
+  await window.locator('.spread-thumb[data-spread="start"][aria-current="page"]').waitFor();
+  await window.keyboard.press('ArrowUp');
   await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
   // The cover's frame fills the canvas width; boxes are measured in the window from the frame's rectangle.
   const inWindow = async (selector) => {
