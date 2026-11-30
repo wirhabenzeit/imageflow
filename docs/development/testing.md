@@ -68,18 +68,18 @@ node scripts/bench-edits.mjs --book ~/Books/Trip.imageflow   # a copy of your ow
 
 For each edit it reports the first painted frame that shows it (*feedback*), when the book view shows its render (*shown*), and when the window stops changing (*settled*). With a profiling build (`IMAGEFLOW_PROFILE=1 npx vite build`), `--profile` adds the render steps and every picture drawn. A benchmark that shows no photos fails, rather than measuring a book without them.
 
-Older benchmarks are kept beside it; none of them runs in CI, and each says how to run it in its header:
+Older benchmarks are kept beside it; none of them runs in CI. `bench-insert.mjs`, `bench-render.mjs` and `profile-editor.mjs` say how to run them in their header; the table says it for the other two:
 
 | Script | Measures |
 | --- | --- |
 | `scripts/bench-insert.mjs --book <book>` | Adding a spread to a copy of an existing book, until the book view and thumbnails show it; `--double` for two in a row, `--profile` for CPU profiles of the new render frames. `bench-edits.mjs` covers the same edit on the heavy book. |
 | `scripts/bench-render.mjs` | One edit until every book frame is ready, memory, and rapid consecutive edits, on a book built from the starter's spreads. |
-| `scripts/bench-authoring.mjs` | The MCP authoring calls on a 300-photo book; see the [large-book authoring benchmark](../authoring-performance.md). |
-| `scripts/profile-editor.mjs`, `scripts/summarize-editor-profile.mjs` | React commits in the editor, by scenario and component; results of two passes are in [`docs/performance`](../performance/editor-2026-11-15/README.md). |
+| `scripts/bench-authoring.mjs` | The MCP authoring calls on a 300-photo book. Its commands are `prepare`, `prepare-baseline` and `run --app <staged desktop> --label <baseline\|current>`; the [large-book authoring benchmark](../authoring-performance.md) gives the full sequence under *Reproduce*. |
+| `scripts/profile-editor.mjs`, `scripts/summarize-editor-profile.mjs` | React commits in the editor, by scenario and component; `profile-editor.mjs` prints the folder it wrote its recordings to, and `node scripts/summarize-editor-profile.mjs <that folder>` prints a line per scenario and writes `summary.json` there. Results of two passes are in [`docs/performance`](../performance/editor-2026-11-15/README.md). |
 
 ## Environment variables
 
-Variables that tests, smoke scripts and development builds read. A packaged app ignores the ones that only serve tests and development: the `IMAGEFLOW_SYNC_TEST_*` delays, `IMAGEFLOW_LIGHTROOM_MODULES`, `IMAGEFLOW_BENCHMARK`, and the `IMAGEFLOW_DEV_*` and preview-rendering variables.
+Variables that tests, smoke scripts and development builds read. A packaged app ignores the ones that only serve tests and development: `IMAGEFLOW_SYNC_CREDENTIALS`, `IMAGEFLOW_SYNC_IDLE_MS`, `IMAGEFLOW_SYNC_POLL_MS`, the `IMAGEFLOW_SYNC_TEST_*` delays, `IMAGEFLOW_LIGHTROOM_MODULES`, `IMAGEFLOW_BENCHMARK`, and the `IMAGEFLOW_DEV_*` and preview-rendering variables. It does read `IMAGEFLOW_SYNC_FOLDER`.
 
 | Variable | Read by | What it does |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ Variables that tests, smoke scripts and development builds read. A packaged app 
 | `IMAGEFLOW_TEST_FULL` | `tests/sync.test.ts` | `1` runs every sync scenario, not the core set. Set by `npm run test:unit:full`. |
 | `IMAGEFLOW_SYNC_TEST_STORE` | `tests/sync.test.ts` | `folder`, `s3` or `cloudkit`: the store the sync scenarios run against (memory otherwise). Set by `tests/sync-folder-store.test.ts` and its siblings, which `--store=` of `scripts/test-unit.mjs` selects. |
 | `IMAGEFLOW_S3_TEST_*` | `tests/s3-remote.ts` | A real bucket for the S3 tests; see [above](#sync-through-an-s3-compatible-bucket). |
-| `IMAGEFLOW_SYNC_FOLDER`, `IMAGEFLOW_SYNC_CREDENTIALS`, `IMAGEFLOW_SYNC_IDLE_MS`, `IMAGEFLOW_SYNC_POLL_MS` | the app | The folder backend, keys kept in memory, and shorter waits for automatic sync; see [setup](setup.md). |
+| `IMAGEFLOW_SYNC_FOLDER`, `IMAGEFLOW_SYNC_CREDENTIALS`, `IMAGEFLOW_SYNC_IDLE_MS`, `IMAGEFLOW_SYNC_POLL_MS` | the app | The folder backend, keys kept in memory, and shorter waits for automatic sync; see [setup](setup.md). A packaged app reads only the first. |
 | `IMAGEFLOW_SYNC_TEST_SLOW_MS` | the app | Makes each automatic sync wait this long at its start, so a test's edit meets one (`smoke-sync-auto`, `smoke-sync-sending`). |
 | `IMAGEFLOW_SYNC_TEST_SENDING_MS` | the app | Makes a sync wait this long while it sends its previews, so `smoke-sync-sending` can read, save and stop during a long first sync. |
 | `IMAGEFLOW_SYNC_TEST_DOWNLOAD_MS` | the app | Slows a library download down, so `smoke-library` sees its progress. |
