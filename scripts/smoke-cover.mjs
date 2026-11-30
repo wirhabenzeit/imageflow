@@ -17,7 +17,9 @@ const projectFile = join(folder, 'project.json');
 const readProject = async () => JSON.parse(await readFile(projectFile, 'utf8'));
 const ready = '.canvas iframe.book-frame-book[data-current][data-ready]';
 // The Cover view draws the cover as a sheet of the canvas, from a frame of its own.
-const coverReady = '.canvas iframe.book-frame-cover[data-current][data-ready]';
+// The book view draws the cover as its first sheet: the cover is that sheet of the book frame.
+const coverReady = ready;
+const onCover = (frame, selector) => frame.frameLocator(ready).locator('[data-spread=".cover"] ' + selector);
 const coverLabel = (text) => '.sheet-label[data-canvas-spread=".cover"]:has-text("' + text + '")';
 const points = (mm) => Math.round(mm * 72 / 25.4 * 100) / 100;
 let app, client;
@@ -34,7 +36,20 @@ try {
   const withLegacyLimit = template.replace('blurbJacket: blurb.format,',
     'blurbJacket: { ...blurb.format, output: { ...blurb.format.output, maximumFileSize: { pages: 500_000_000, cover: 1024 } } },');
   assert.notEqual(withLegacyLimit, template);
-  await writeFile(templateFile, withLegacyLimit);
+  // A cover element with an editor of its own, which reads the book (context.book) as a spread's editors do.
+  const withBadge = withLegacyLimit.replace("boxes: { hero: { type: 'photo', label: 'Cover photo' } },",
+    `boxes: { hero: { type: 'photo', label: 'Cover photo' } },
+      elements: { badge: { label: 'Badge', parameters: { badge: p.string({ label: 'Badge text', default: 'New' }) },
+        editor: { label: 'Edit badge', parameters: ['badge'], component: ({ values, set, commit, context }) =>
+          <form onSubmit={(event) => { event.preventDefault(); commit(); }}>
+            <input aria-label="Badge text" value={String(values.badge)} onChange={(event) => set({ badge: event.target.value })} />
+            <output aria-label="Book pages">{context.book.pages}</output><button type="submit">Save badge</button>
+          </form> } } },`).replace('render: ({ cover, PhotoBox, Text }) => {', 'render: ({ cover, PhotoBox, Text, Element, elements }) => {')
+    .replace('<PhotoBox id="hero" rect={picture} />', `<PhotoBox id="hero" rect={picture} />
+            <Element id="badge" rect={{ x: picture.x + 4, y: picture.y + picture.height - 16, width: 40, height: 12 }}
+              style={{ background: '#fff', fontSize: '12pt' }}>{String(elements.badge.params.badge)}</Element>`);
+  assert.ok(withBadge.includes('id="badge"') && withBadge.includes('Edit badge'));
+  await writeFile(templateFile, withBadge);
   app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
   const window = await testBook(app, folder);
@@ -54,14 +69,14 @@ try {
   assert.equal(plain.render.cover, undefined);
   assert.ok(plain.diagnostics.every(({ location }) => !location?.cover));
 
-  await window.getByRole('radio', { name: 'Cover', exact: true }).click();
-  await window.locator(coverReady).waitFor();
+  // The cover is the book's first sheet, in the canvas and the thumbnails; selecting it shows it in the Inspector.
   await window.locator(coverLabel('623 × 316 mm')).waitFor();
-  assert.equal(await window.getByRole('group', { name: 'Spreads', exact: true }).count(), 0);
+  await window.locator('.cover-thumb').click();
+  await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
   // The cover's frame fills the canvas width; boxes are measured in the window from the frame's rectangle.
   const inWindow = async (selector) => {
     const iframe = window.locator(coverReady);
-    const box = await iframe.contentFrame().locator(selector).evaluate((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height }; });
+    const box = await iframe.contentFrame().locator('[data-spread=".cover"] ' + selector).evaluate((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height }; });
     const frame = await iframe.evaluate((node) => { const { x, y, width } = node.getBoundingClientRect(); return { x, y, scale: width / node.clientWidth }; });
     return { x: frame.x + box.x * frame.scale, y: frame.y + box.y * frame.scale, width: box.width * frame.scale, height: box.height * frame.scale };
   };
@@ -80,7 +95,7 @@ try {
     for (let wait = Date.now(); (await readProject()).cover.params.title !== text; await new Promise((resolve) => setTimeout(resolve, 100))) {
       if (Date.now() - wait > 20000) throw new Error('The title typed on the cover was not saved.');
     }
-    await window.frameLocator(coverReady).locator('[data-edit="title"]').filter({ hasText: text }).waitFor();
+    await onCover(window, '[data-edit="title"]').filter({ hasText: text }).waitFor();
   }
   // The Inspector shows the cover as it shows a spread: its layouts as previews, and what is on it.
   const layouts = window.getByRole('radiogroup', { name: 'Layout', exact: true });
@@ -91,7 +106,7 @@ try {
       if (Date.now() - wait > 20000) throw new Error(message);
     }
   };
-  const sheet = await window.locator(coverReady).boundingBox();
+  const sheet = await inWindow('.if-cover-sheet');
   await window.evaluate(({ x, y }) => {
     const data = new DataTransfer();
     data.setData('application/x-imageflow-layout', 'wrapPhoto');
@@ -102,7 +117,7 @@ try {
   await waitCover((cover) => cover === undefined, 'Undo did not take the cover layout back.');
   await window.locator(coverReady).waitFor();
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true }).click();
-  await window.frameLocator(coverReady).locator('[data-box="hero"]').waitFor();
+  await onCover(window, '[data-box="hero"]').waitFor();
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true, checked: true }).waitFor();
   const contents = window.locator('.inspector .spread-contents');
   await contents.getByRole('button', { name: 'Edit Cover title', exact: true }).waitFor();
@@ -111,9 +126,9 @@ try {
     const sheet = document.querySelector('.canvas-artwork');
     const transitions = [];
     const observer = new MutationObserver(() => {
-      const pending = sheet.querySelector('iframe.book-frame-cover[data-current]:not([data-ready])');
+      const pending = sheet.querySelector('iframe.book-frame-book[data-current]:not([data-ready])');
       if (!pending) return;
-      const shown = sheet.querySelector('iframe.book-frame-cover[data-ready]:not(.book-frame-pending)');
+      const shown = sheet.querySelector('iframe.book-frame-book[data-ready]:not(.book-frame-pending)');
       transitions.push(!!shown && getComputedStyle(shown).visibility === 'visible');
     });
     observer.observe(sheet, { childList: true, subtree: true, attributes: true });
@@ -135,7 +150,7 @@ try {
   await window.getByRole('combobox', { name: 'Choose photo for Cover photo' }).selectOption(photo);
   await window.getByRole('combobox', { name: 'Replace photo in Cover photo' }).waitFor();
   await window.keyboard.press('Escape');
-  await window.frameLocator(coverReady).locator('[data-box="hero"] img').waitFor();
+  await onCover(window, '[data-box="hero"] img').waitFor();
   assert.equal((await readProject()).cover.boxes.hero.photo, photo);
   // A photo dragged from the sidebar onto a cover box goes into that box, as on the pages (F-048).
   const hero = await inWindow('[data-box="hero"]');
@@ -170,12 +185,11 @@ try {
   await window.locator('.crop-editor .crop-window').waitFor();
   await window.keyboard.press('Escape');
   await window.locator('.crop-editor').waitFor({ state: 'detached' });
-  const fitted = (await window.locator(coverReady).boundingBox()).width;
+  const fitted = (await inWindow('[data-box="hero"]')).width;
   await window.getByRole('button', { name: 'Zoom book in', exact: true }).click();
-  await window.waitForFunction((fitted) => {
-    const frame = document.querySelector('.canvas iframe.book-frame-cover[data-current][data-ready]');
-    return frame && frame.getBoundingClientRect().width > fitted * 1.1;
-  }, fitted);
+  for (let wait = Date.now(); (await inWindow('[data-box="hero"]')).width <= fitted * 1.1; await new Promise((resolve) => setTimeout(resolve, 100))) {
+    if (Date.now() - wait > 10000) throw new Error('The canvas did not zoom the cover.');
+  }
   await window.getByRole('button', { name: 'Return to Fit', exact: true }).click();
   await typeOnCover('A physical cover');
 
@@ -207,22 +221,26 @@ try {
     await dropOnCover(photo, at.x, at.y);
   }
   await window.locator(coverReady).waitFor();
-  // The book keeps its reading position while the cover is shown.
-  await window.getByRole('radio', { name: 'Content', exact: true }).click();
-  await window.locator(ready).waitFor();
-  const scrolled = await window.evaluate(async () => {
-    const canvas = document.querySelector('.canvas');
-    canvas.scrollTop = Math.round(canvas.scrollHeight / 2);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    return canvas.scrollTop;
+  // A spread's thumbnail selects the spread, the cover's the cover again: one selected sheet.
+  await window.locator('.spread-thumb').first().click();
+  await window.locator('.cover-thumb[aria-pressed="false"]').waitFor();
+  await window.locator('.cover-thumb').click();
+  await contents.getByRole('button', { name: 'Edit Cover photo', exact: true }).waitFor();
+
+  // An element with an editor of its own opens it from the cover, with the cover's context, and saves to the cover.
+  const badge = await inWindow('[data-element="badge"]');
+  await window.mouse.click(badge.x + badge.width / 2, badge.y + badge.height / 2);
+  const badgeEditor = window.frameLocator('.element-editor iframe');
+  await badgeEditor.getByLabel('Badge text').waitFor();
+  assert.ok(Number(await badgeEditor.getByLabel('Book pages').textContent()) > 0, 'the editor reads the book');
+  await badgeEditor.getByLabel('Badge text').fill('Signed');
+  await badgeEditor.getByRole('button', { name: 'Save badge' }).click();
+  await waitCover((cover) => cover.elements.badge?.params.badge === 'Signed', 'The cover element\'s editor did not save.');
+  await window.locator('.element-editor').waitFor({ state: 'detached' }).catch(async () => {
+    await window.locator('.element-editor').getByRole('button', { name: 'Close', exact: true }).click();
+    await window.locator('.element-editor').waitFor({ state: 'detached' });
   });
-  assert.ok(scrolled > 500, 'the book scrolls');
-  await window.getByRole('radio', { name: 'Cover', exact: true }).click();
-  await window.locator(coverReady).waitFor();
-  await window.getByRole('radio', { name: 'Content', exact: true }).click();
-  await window.waitForFunction((scrolled) => Math.abs(document.querySelector('.canvas').scrollTop - scrolled) < 4, scrolled);
-  await window.getByRole('radio', { name: 'Cover', exact: true }).click();
-  await window.locator(coverReady).waitFor();
+  await onCover(window, '[data-element="badge"]').filter({ hasText: 'Signed' }).waitFor();
 
   let destination = 0;
   async function exportPdf(name, pageCount, width, height, trimWidth, trimHeight, expectLegacyLimit = false) {
@@ -290,12 +308,12 @@ try {
   };
   await commit([...operations, { op: 'insert_spread', after: '$more', definition: 'panorama' }], 'whitewall-36');
   await window.locator(coverLabel('624.5 × 316 mm')).waitFor();
-  await window.getByRole('radio', { name: 'Content', exact: true }).click();
+  await window.locator('.spread-thumb').first().click();
   await exportPdf('Export Content PDF…', 36, points(293), points(296), points(290), points(290));
-  // The menu beside the export icon exports the other PDF: it shows the cover, then exports it once checked.
+  // The menu beside the export icon exports the other PDF, whichever sheet is selected.
   await exportPdf(() => popupAction(app, window, window.locator('.export-menu .action-menu-trigger'), 'Export Cover PDF…'),
     1, points(624.5), points(316), points(604.5), points(296));
-  assert.equal(await window.getByRole('radio', { name: 'Cover', exact: true }).isChecked(), true, 'the cover is shown while it exports');
+  await window.locator('.cover-thumb').click();
 
   const blurb = await commit([{ op: 'select_format', format: 'blurbJacket' },
     ...Array.from({ length: 7 }, () => ({ op: 'insert_spread', after: 'spread-14', definition: 'panorama' })),
@@ -308,7 +326,7 @@ try {
   assert.equal(at50.interiorPages, 50);
   assert.equal(at50.artwork.boxes.hero.crops.wrapPhoto.zoom, 1.25);
   assert.equal(points(at50.geometry.regions.backFlap.width), 284);
-  await window.frameLocator(coverReady).locator('[data-edit="frontFlapText"]').filter({ hasText: 'Front flap proof' }).waitFor();
+  await onCover(window, '[data-edit="frontFlapText"]').filter({ hasText: 'Front flap proof' }).waitFor();
   await commit(operations, 'blurb-52');
   const at52 = await getCover();
   assert.equal(at52.interiorPages, 52);
@@ -317,7 +335,7 @@ try {
   await exportPdf('Export Cover PDF…', 1, 2377, 882, 2359, 864, true);
 
   await commit([{ op: 'select_format', format: 'landscape' }], 'landscape');
-  await window.getByRole('radiogroup', { name: 'Book view', exact: true }).waitFor({ state: 'detached' });
+  await window.locator('.cover-thumb').waitFor({ state: 'detached' });
   await window.getByRole('button', { name: 'Export PDF…', exact: true }).waitFor();
   assert.equal((await readProject()).cover.params.title, 'A physical cover');
   const retained = await getCover();
@@ -325,14 +343,14 @@ try {
   assert.equal(retained.artwork.params.title, 'A physical cover');
   assert.ok((await sources()).find(({ id }) => id === photo).usage.every(({ cover }) => !cover));
   await undoBook(window);
-  await window.getByRole('radio', { name: 'Cover', exact: true }).click();
-  await window.frameLocator(coverReady).locator('[data-edit="title"]').filter({ hasText: 'A physical cover' }).waitFor();
+  await window.locator('.cover-thumb').click();
+  await onCover(window, '[data-edit="title"]').filter({ hasText: 'A physical cover' }).waitFor();
 
   const calendar = join(work, 'Calendar.imageflow');
   await copySample(join(root, 'sample/calendar'), calendar);
   const calendarWindow = await testBook(app, calendar);
   await calendarWindow.locator(ready).waitFor();
-  assert.equal(await calendarWindow.getByRole('radiogroup', { name: 'Book view', exact: true }).count(), 0);
+  assert.equal(await calendarWindow.locator('.cover-thumb').count(), 0);
   const calendarProject = (await call('list_projects')).data.projects.find((item) => item.folder === calendar).project;
   const unavailable = await call('check_book', { project: calendarProject, preview: { target: { cover: true } } }, true);
   assert.ok(unavailable.data.diagnostics.some(({ code }) => code === 'cover-unavailable'));

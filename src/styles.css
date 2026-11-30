@@ -139,11 +139,11 @@ body { margin: 0; }
 .spread-thumbs .book-frame { z-index: 1; }
 /* Prepare replacements behind the displayed page artwork, without tinting it as the new frame loads. */
 .spread-thumbs .book-frame-pending { z-index: 0; }
-.studio .spread-thumb {
+.studio :is(.spread-thumb, .cover-thumb) {
   display: flex; align-items: flex-end; width: 100%; margin-bottom: 4px; padding: 0 5px 3px;
   border: 0; border-radius: 6px; background: transparent; font-size: 11px; font-weight: 500; text-align: left;
 }
-.studio .spread-thumbs.placed .spread-thumb { position: absolute; margin: 0; min-height: 0; }
+.studio .spread-thumbs.placed :is(.spread-thumb, .cover-thumb) { position: absolute; margin: 0; min-height: 0; }
 /* The place of a thumbnail that is still rendering (App: placeholderThumbs); the thumbnails frame draws over it. */
 .spread-thumb-placeholder { position: absolute; top: 5px; left: 5px; right: 5px; border-radius: 2px; background: var(--hover-surface);
   animation: spread-thumb-waiting 1.6s ease-in-out infinite alternate; }
@@ -152,9 +152,9 @@ body { margin: 0; }
 /* A deleted spread's thumbnail, until the thumbnails without it show: covered at once, above the picture. */
 .studio .spread-thumbs .spread-thumb-removed { z-index: 2; background: var(--sidebar-surface); pointer-events: none; }
 .studio .spread-thumbs .spread-thumb-pending { pointer-events: none; color: var(--muted); }
-.studio .spread-thumb:hover:not(:disabled) { background: var(--hover-surface); }
+.studio :is(.spread-thumb, .cover-thumb):hover:not(:disabled) { background: var(--hover-surface); }
 .studio .spread-thumb[aria-current="page"] { background: var(--selection-surface); box-shadow: inset 0 0 0 1.5px var(--selection-border); }
-.studio .spread-thumb:focus-visible { outline-offset: 0; }
+.studio :is(.spread-thumb, .cover-thumb):focus-visible { outline-offset: 0; }
 .studio .spread-thumb.reordering { opacity: .5; }
 .spread-insertion { position: absolute; left: 8px; right: 8px; height: 3px; border-radius: 2px;
   background: var(--accent); transform: translateY(-50%); z-index: 3; pointer-events: none; }
@@ -173,14 +173,6 @@ body { margin: 0; }
 
 /* Canvas: the whole book in one scrolling column */
 .canvas-wrap { position: relative; min-height: 0; }
-.book-view-switch { margin-inline: 6px; -webkit-app-region: no-drag; }
-.book-view-switch fieldset { padding: 0; margin: 0; border: 0; }
-.book-view-switch .field { margin: 0; }
-.workspace[data-cover-active] :is(.spread-bar, .thumbs-scroll) { visibility: hidden; }
-/* The Cover view shows the cover's frame in the canvas; the book view's frame stays beneath it, out of sight. */
-.workspace[data-cover-active] .canvas-artwork > .book-frame-book { visibility: hidden; }
-.cover-preview-message { position: absolute; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-.cover-preview-message[role="alert"] { color: #921c13; background: #fff; padding: 10px; }
 .cover-guides { position: absolute; pointer-events: none; overflow: hidden; }
 .cover-guides > div { position: absolute; }
 .cover-fold-avoidance { position: absolute; background: #d9ae192b; }
@@ -636,7 +628,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 }
 
 /* The same small control family in the Inspector, source strip, popovers and sheets. */
-.studio :is(.toolbar-icon, .spread-thumb, .layout-option, .ep-close, .book-check-toggle, .link),
+.studio :is(.toolbar-icon, .spread-thumb, .cover-thumb, .layout-option, .ep-close, .book-check-toggle, .link),
 .studio :is(.segmented, .pc-segmented, .icon-actions) button { box-shadow: none; }
 .studio :is(.segmented, .pc-segmented) { padding: 2px; gap: 1px; border: 1px solid #00000005; border-radius: 6px; background: var(--segment-surface); }
 .studio :is(.segmented, .pc-segmented) button { min-height: 22px; padding: 2px 8px; border: 0; border-radius: 4px; background: transparent; font-size: 11px; font-weight: 400; }
@@ -1252,7 +1244,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .compact-overflow > summary { list-style: none; cursor: pointer; padding: 3px 6px; }
 .compact-overflow > div { position: absolute; right: 0; bottom: calc(100% + 12px); background: var(--popup-surface); border: 1px solid var(--edge);
   border-radius: 9px; padding: 12px; width: 260px; max-height: 60vh; overflow: auto; box-shadow: 0 8px 28px #0003; z-index: 15; }
-.studio .spread-thumb[aria-pressed="true"] { background: var(--selection-surface); outline: 1px solid var(--accent); outline-offset: -1px; }
+.studio :is(.spread-thumb, .cover-thumb)[aria-pressed="true"] { background: var(--selection-surface); outline: 1px solid var(--accent); outline-offset: -1px; }
 
 /* Markdown sources keep their editor in a separate native window. */
 .source-text { position: relative; }

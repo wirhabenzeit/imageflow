@@ -1,6 +1,6 @@
 import type { TemplateInfo } from './desktop';
 import { resolveParams, sameValue } from './parameters';
-import { scopeSpread } from './project';
+import { scopeSpread, sheetIn } from './project';
 import type { PageSide, SpreadState, Values } from './project';
 
 // What an open custom editor works on, and the rules that keep its saves safe while the book changes around it.
@@ -25,8 +25,10 @@ export type EditorState = { spread: SpreadState; params: Values };
 // for an element editor the layout parameters it lists.
 export type EditorDraft = { values: Values; spread: Values };
 
-export function editorState(project: { spreads: readonly SpreadState[]; params: Values }, spread: string): EditorState | undefined {
-  const state = project.spreads.find(({ id }) => id === spread);
+// The sheet an editor was opened from, a spread or the cover (sheetIn).
+type Sheets = Parameters<typeof sheetIn>[0];
+export function editorState(project: Sheets & { params: Values }, spread: string): EditorState | undefined {
+  const state = sheetIn(project, spread);
   return state && { spread: state, params: project.params };
 }
 
@@ -73,8 +75,8 @@ export function editingContext(template: TemplateInfo, state: EditorState, targe
 }
 
 /** Whether what the editor was opened from is gone, so the editor closes instead of reporting a conflict. */
-export function editorTargetGone(spreads: readonly SpreadState[], target: EditorTarget) {
-  const sheet = spreads.find(({ id }) => id === target.spread);
+export function editorTargetGone(project: Sheets, target: EditorTarget) {
+  const sheet = sheetIn(project, target.spread);
   const spread = scopeSpread(sheet, target.page);
   return (!!target.page && !sheet?.split) || !spread || (target.kind === 'document' && spread.definition !== target.layout);
 }
@@ -116,10 +118,10 @@ export function applyEditorChanges(state: EditorState, target: EditorTarget, cha
  * values in the meantime), or the target is gone, nothing is written and the save reports false, so an old draft
  * never overwrites newer values.
  */
-export function queuedEditorSave(template: TemplateInfo, project: { spreads: SpreadState[]; params: Values }, target: EditorTarget,
+export function queuedEditorSave(template: TemplateInfo, project: Sheets & { params: Values }, target: EditorTarget,
   before: string, changes: EditorDraft) {
   const state = editorState(project, target.spread);
-  if (!state || editorTargetGone(project.spreads, target) || editingContext(template, state, target) !== before) return false;
+  if (!state || editorTargetGone(project, target) || editingContext(template, state, target) !== before) return false;
   applyEditorChanges(state, target, changes);
   return true;
 }

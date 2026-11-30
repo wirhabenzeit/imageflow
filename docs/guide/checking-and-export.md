@@ -14,9 +14,9 @@ Review errors and warnings before ordering a printed book.
 
 ## Export PDF
 
-When the selected format offers an exterior cover, choose **Cover** in the toolbar and select a layout in the Inspector. Use **Guides** to see the trim, safe areas, and folds. An unfinished content page count shows a provisional sheet. The Cover preview tells you the page count it uses. To place a cover photo, drag a photo from the strip onto its box in the preview, or choose one in the Inspector.
+When the selected format offers an exterior cover, the cover is the book's first sheet, above the first spread in the canvas and the spread list. Click it to select it, and choose its layout in the Inspector. It is edited like a spread: click its text and boxes, crop its photo, or drag a photo from the strip onto its box. Use **Guides** to see the trim, safe areas, and folds. Until the content has a supported page count, the cover's label says which page count its draft size uses.
 
-Use **Export Cover PDF…** in Cover and **Export Content PDF…** in Content to save the two printer files. Cover export requires a supported interior page count and a selected cover layout.
+With the cover selected, the export button saves **Export Cover PDF…**; with a spread selected, **Export Content PDF…**. The menu beside it saves either one. Cover export requires a supported interior page count and a selected cover layout.
 
 Choose **File → Export PDF…** (⌘E), or click **Export PDF…** in the toolbar. Export uses the book's print format, including trim size and bleed, and reduces photos to its maximum resolution. It checks page count, photo resolution, missing content, unplaced text, PDF fonts, transparency restrictions and file-size limits.
 

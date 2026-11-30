@@ -117,17 +117,17 @@ try {
   await closed;
   assert.equal(await throttling(editorWindow), throttled, 'Closing the presentation restores the editor');
 
-  // The cover is the presentation's first item, opened from the Cover view.
+  // The cover is the presentation's first item, opened with the cover selected.
   const cover = await testBook(app, covered);
   await cover.locator('.book-frame-book[data-current][data-ready]').waitFor({ timeout: 180_000 });
-  await cover.getByRole('radio', { name: 'Cover', exact: true }).click();
+  await cover.locator('.cover-thumb').click();
   await cover.locator('.layout-picker.placed').waitFor({ timeout: 60_000 });
   await cover.getByRole('radiogroup', { name: 'Layout', exact: true }).getByRole('radio', { name: 'Photo wrap', exact: true }).click();
   await waitForProject(cover, ({ project }) => !!project.cover);
-  await cover.locator('.canvas iframe.book-frame-cover[data-current][data-ready]').waitFor({ timeout: 60_000 });
+  await cover.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor({ timeout: 60_000 });
   // The sheet is also ready while the cover is empty. The editor presents the cover only once it has the chosen layout
-  // itself (the saved project reaches it after the main process has it), so wait for the prompt to go.
-  await cover.getByRole('button', { name: 'Choose a cover layout' }).waitFor({ state: 'detached', timeout: 60_000 });
+  // itself (the saved project reaches it after the main process has it), so wait for its label to name it.
+  await cover.locator('.sheet-label[data-canvas-spread=".cover"]:has-text("Photo wrap")').waitFor({ timeout: 60_000 });
   const showing = await present(cover);
   await showing.locator('.presentation-cover:not(.presentation-cover-hidden) .book-frame-cover[data-ready]').waitFor({ timeout: 20_000 })
     .catch(async (error) => { console.log(await showing.evaluate(() => document.body.innerHTML.replace(/<p>[^]*?<\/p>/g, '').slice(0, 3000))); throw error; });
@@ -145,7 +145,7 @@ try {
   const ended = showing.waitForEvent('close');
   await showing.keyboard.press('Escape').catch(() => {});
   await ended;
-  await cover.locator('.canvas iframe.book-frame-cover[data-current][data-ready]').waitFor();
-  console.log('The cover opens the presentation, and ending there returns to the Cover view.');
+  await cover.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor();
+  console.log('The selected cover opens the presentation, and ending there returns to the book.');
 } catch (error) { console.error('Presentation reload failure:', error); throw error; }
 finally { await closeApp(app); }

@@ -32,7 +32,7 @@ export function presentationPage(units: PresentationUnit[], page: number) {
   return units.findIndex((unit) => unit.pages.includes(page));
 }
 // The exterior cover opens the presentation when the book has one in a layout of its format (its own sheet: back,
-// spine and front, the way the Cover view shows it).
+// spine and front, the way the canvas shows it).
 export function presentsCover(cover: CoverState | undefined, template: Pick<TemplateInfo, 'coverFormats' | 'coverLayouts' | 'formatId'>) {
   return !!cover && !!template.coverFormats && Object.hasOwn(template.coverFormats, template.formatId) &&
     Object.hasOwn(coverLayoutsFor(template.coverLayouts, template.formatId), cover.definition);

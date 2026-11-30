@@ -384,7 +384,9 @@ export type EditorPresentation = 'dialog' | 'inline';
  * another photo, a changed document setting or format refresh it. The editor's own draft is applied to it: an
  * element editor's element values and owned layout parameters, or a document editor's own document parameters. Markdown boxes'
  * `text` is null, since flow positions are known only to the book render. Pure helpers that take
- * `Pick<RenderContext, 'page' | 'book' | 'document'>` serve `render` and editors alike.
+ * `Pick<RenderContext, 'page' | 'book' | 'document'>` serve `render` and editors alike. Opened from the exterior cover,
+ * it is what the cover layout's `render` reads: `page` is empty, `spread` is `'.cover'`, and element bounds are in the
+ * cover's trim coordinates.
  */
 export type EditorContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> =
   Pick<RenderContext<S, D>, 'params' | 'document' | 'boxes' | 'page' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'> & {
@@ -885,7 +887,8 @@ export type CoverLayout = {
   parameters?: Parameters;
   controls?: Controls;
   boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls }>;
-  elements?: Record<string, { label: string; parameters?: Parameters; controls?: Controls }>;
+  /** Elements as a spread layout declares them: an element editor opens over the cover as it does on a page. */
+  elements?: Record<string, ElementDeclaration>;
   render: (context: CoverRenderContext) => ImageFlowNode;
 };
 

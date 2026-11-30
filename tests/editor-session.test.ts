@@ -136,15 +136,15 @@ test('element editors keep their stale rule and ignore context changes', () => {
 test('an editor closes when what it was opened from is deleted, not when it moves', () => {
   const grid: EditorTarget = { kind: 'element', spread: 'feb', element: 'grid' };
   const spreads = project(months()).spreads;
-  assert.equal(editorTargetGone(spreads, markedDays), false);
-  assert.equal(editorTargetGone([spreads[1], spreads[0], spreads[2]], markedDays), false);
-  assert.equal(editorTargetGone([spreads[0], spreads[2]], markedDays), true);
-  assert.equal(editorTargetGone([spreads[0], spreads[2]], grid), true);
+  assert.equal(editorTargetGone({ spreads: spreads }, markedDays), false);
+  assert.equal(editorTargetGone({ spreads: [spreads[1], spreads[0], spreads[2]] }, markedDays), false);
+  assert.equal(editorTargetGone({ spreads: [spreads[0], spreads[2]] }, markedDays), true);
+  assert.equal(editorTargetGone({ spreads: [spreads[0], spreads[2]] }, grid), true);
   // Switching the page's layout removes the node a document editor was opened from. An element editor reports
   // that its values changed instead, as before.
   const switched = [spreads[0], { ...spreads[1], definition: 'plain' }, spreads[2]];
-  assert.equal(editorTargetGone(switched, markedDays), true);
-  assert.equal(editorTargetGone(switched, grid), false);
+  assert.equal(editorTargetGone({ spreads: switched }, markedDays), true);
+  assert.equal(editorTargetGone({ spreads: switched }, grid), false);
 });
 
 test('a queued save applies only to the values it was based on', () => {

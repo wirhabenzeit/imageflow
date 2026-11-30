@@ -10,7 +10,6 @@ import type { AgentFootprint } from './agent-footprint';
 import { coverLayoutsFor, resolveCover } from './cover';
 import { sheetTemplate } from './cover-sheet';
 import { CoverGuides } from './CoverGuides';
-import { Choice } from './choice';
 import type { PageSide } from './project';
 import { layoutFootprint, shownLayoutStates } from './layouts';
 import { CanvasHover } from './CanvasHover';
@@ -182,8 +181,8 @@ export function App() {
   const [selectedSide, setSelectedSide] = useState<PageSide>();
   useToolbarDrag();
   const [template, setTemplate] = useState<TemplateInfo>();
-  const [bookView, setBookView] = useState<'content' | 'cover'>('content');
-  const [coverStatus, setCoverStatus] = useState<{ project: string; status: RenderStatus }>();
+  // Whether the exterior cover, the book's first sheet when its format has one, is the selected sheet.
+  const [coverPicked, setCoverPicked] = useState(false);
   const [render, setRender] = useState<RenderStatus>();
   const [reload, setReload] = useState<'loading' | 'rendering' | { error: string }>();
   // What a reload the app started says it is doing (`ProjectChange.stage`), shown while the book loads again.
@@ -203,10 +202,6 @@ export function App() {
   // like "Flow 1 of 2" do not vanish for a moment and shift the panel.
   const [lastReady, setLastReady] = useState<RenderStatus>();
   const [fittedGeometry, setGeometry] = useState<BookGeometry>();
-  // The cover's frame on the canvas: its geometry, and the revision it last showed ready. While the Cover view is on,
-  // the canvas edits the cover's sheet (`coverInstance`) with that geometry, as it edits spreads with the book view's.
-  const [coverFitted, setCoverFitted] = useState<BookGeometry>();
-  const coverReadyId = useRef<string>(undefined);
   const [preparedViews, setPreparedViews] = useState<{ project: string; book?: boolean; thumbs?: boolean; start?: number }>();
   // A view that showed a revision before the views were paired (the thumbnails render in their own process and can be
   // first) counts as prepared for it: otherwise the other view waits for it forever.
@@ -232,9 +227,9 @@ export function App() {
     if (revision) shownRevision.current = revision;
     if (revision === summary?.id && template) adoptCanvasLabels();
     if (revision === summary?.id && summary) shownLayouts.current = { ...Object.fromEntries(summary.project.spreads.map((item) => [item.id, layoutOf(item)])),
-      ...(Object.hasOwn(shownLayouts.current, coverInstance) ? { [coverInstance]: shownLayouts.current[coverInstance] } : {}) };
+      [coverInstance]: layoutOf(coverSheet(summary.project.cover) ?? emptyCoverSheet) };
   }
-  // The layouts of the sheets as the canvas shows them (the spreads, and the cover while its view is on), so the
+  // The layouts of the sheets as the canvas shows them (the cover and the spreads), so the
   // Inspector knows when its targets are another layout's (F-035): right after a layout change, until it has rendered.
   const shownLayouts = useRef<Record<string, string>>({});
   const layoutOf = (item: SpreadState) => JSON.stringify([item.definition, item.pages?.left?.definition, item.pages?.right?.definition]);
@@ -264,7 +259,7 @@ export function App() {
     const target = geometry?.targets.find((item) => targetKey(item) === next.key);
     if (target?.inlineText && openTextOwner(target)) return;
     const state = sheetById(next.spread), declared = templateOf(next.spread);
-    const text = !!(!next.owner && !next.panel && canvasReady && canvasShown() === summary?.id && target && textFits(target));
+    const text = !!(!next.owner && !next.panel && canvasReady && readyId.current === summary?.id && target && textFits(target));
     // A photo's caption (ctx.Caption) has no parameter for the popover: where it cannot be typed on the page, because
     // it is too small, rotated or the book is read-only, it opens Edit Caption… instead (UI-019).
     if (target?.caption !== undefined && (!text || !writable)) { openCaption(target.spread, target.caption, target.page); return; }
@@ -311,8 +306,7 @@ export function App() {
     return () => clearTimeout(timer);
   }, [notice]);
   const [zoom, setZoomState] = useState(1);
-  const canvasFitted = bookView === 'cover' ? coverFitted : fittedGeometry;
-  const geometry = useMemo(() => canvasFitted && scaleBookGeometry(canvasFitted, zoom), [canvasFitted, zoom]);
+  const geometry = useMemo(() => fittedGeometry && scaleBookGeometry(fittedGeometry, zoom), [fittedGeometry, zoom]);
   const liveZoom = useRef(1);
   const fitAnchor = useRef<ViewAnchor>(undefined);
   const pinchAnchor = useRef<ViewAnchor>(undefined);
@@ -443,8 +437,10 @@ export function App() {
   // A structural edit (add, delete, move, duplicate) shows at once in the frames on show, before they are replaced:
   // from the edited spreads while the edit saves, then from the saved book until its frames show it.
   const ordered = pendingSpreads && pendingSpreads.base === summary?.id ? pendingSpreads.spreads : spreads;
-  const thumbsProvisional = useMemo(() => provisionalOrder(ordered, thumbs?.sheets.map(({ spread }) => spread)), [ordered, thumbs]);
-  const bookProvisional = useMemo(() => provisionalOrder(ordered, fittedGeometry?.sheets.map(({ spread }) => spread)), [ordered, fittedGeometry]);
+  // The cover, the frames' first sheet, has no place in the order of the spreads.
+  const spreadsShown = (shown?: BookGeometry) => shown?.sheets.map(({ spread }) => spread).filter((id) => id !== coverInstance);
+  const thumbsProvisional = useMemo(() => provisionalOrder(ordered, spreadsShown(thumbs)), [ordered, thumbs]);
+  const bookProvisional = useMemo(() => provisionalOrder(ordered, spreadsShown(fittedGeometry)), [ordered, fittedGeometry]);
   // The label of a spread that is not saved yet: its layout's, or the one it copies.
   const pendingLabel = (id: string) => {
     const spread = ordered.find((item) => item.id === id);
@@ -471,51 +467,24 @@ export function App() {
     const geometry = resolveCover({ interior: template.format, cover }, sequence.count);
     return geometry.status === 'unavailable' ? undefined : geometry;
   }, [template, sequence, coverLayouts, summary?.project.format]);
-  const coverActive = bookView === 'cover' && !!coverGeometry;
+  // The cover is the selected sheet: the Inspector, the outline, Book check and export follow it.
+  const coverActive = coverPicked && !!coverGeometry && !selectedSource;
   const coverState = summary?.project.cover;
   const coverDefinition = coverState && Object.hasOwn(coverLayouts, coverState.definition) ? coverLayouts[coverState.definition] : undefined;
-  const currentCoverStatus = coverStatus?.project === summary?.id ? coverStatus?.status : undefined;
   // The sheets by ID: a spread, or the cover (`coverInstance`). An edit finds the same sheet in the files with sheetIn.
   const coverAsSheet = useMemo(() => coverSheet(coverState), [coverState]);
   const sheetById = (id: string | undefined) => id === coverInstance ? coverAsSheet : spreads.find((item) => item.id === id);
   // The template a sheet's layouts, boxes and parameters are looked up in: the cover's layouts for the cover.
   const templateOf = (id: string | undefined) => template && sheetTemplate(template, id);
-  // The selected sheet, which the Inspector shows and the canvas outlines: the selected spread, or in the Cover view the
-  // cover, also before it has a layout. Only what changes the order of the spreads reads `spread`, which stays the
-  // selected spread while the Cover view is on, to return to.
+  // The selected sheet, which the Inspector shows and the canvas outlines: the selected spread, or the cover, also before
+  // it has a layout. Only what changes the order of the spreads reads `spread`, which stays the last selected spread
+  // while the cover is selected, to return to.
   const activeSheet = coverActive ? coverAsSheet ?? emptyCoverSheet : spread;
   const activePage = coverActive ? undefined : selectedPage;
   const activeSide = coverActive ? undefined : selectedSide ?? selectedPage;
-  // The revision the canvas shows ready: the book view's, or in the Cover view the cover frame's.
-  const canvasShown = () => coverActive ? coverReadyId.current : readyId.current;
-  // The cover's frame starts again each time the Cover view opens: what it showed before is not on the canvas.
-  useEffect(() => {
-    if (coverActive) return;
-    coverReadyId.current = undefined;
-    delete shownLayouts.current[coverInstance];
-    setCoverFitted(undefined);
-  }, [coverActive]);
-  // The reading position in the book while the Cover view is on, when the canvas holds the cover's sheet alone.
-  const contentAnchor = useRef<ViewAnchor>(undefined);
-  function showView(view: 'content' | 'cover') {
-    if (view === bookView) return;
-    // What is open on the canvas (a crop, a drop target, a hover) belongs to the sheets that leave it.
-    clearCanvasEditors();
-    if (view === 'cover') { rememberViewAnchor(); contentAnchor.current = pendingAnchor.current ?? viewAnchor.current; }
-    else { pendingAnchor.current = contentAnchor.current; contentAnchor.current = undefined; }
-    setBookView(view);
-  }
-  const coverLabel = coverGeometry ? 'Cover' + (coverDefinition ? ' · ' + coverDefinition.label : '') + ' · ' +
-    [coverGeometry.geometry.sheet.width, coverGeometry.geometry.sheet.height].map((mm) => Number(mm.toFixed(1))).join(' × ') + ' mm · ' +
-    coverGeometry.interiorPages + ' content pages' : 'Cover';
-  function coverFrameStatus(status: RenderStatus, id: string) {
-    if (current.current?.id !== id) return;
-    coverReadyId.current = status.state === 'ready' ? id : undefined;
-    if (status.state === 'ready') shownLayouts.current[coverInstance] = layoutOf(coverSheet(current.current?.project.cover) ?? emptyCoverSheet);
-    setCoverStatus({ project: id, status });
-    if (status.state === 'ready') setCropping((previous) => previous?.settling && previous.settling !== id ? undefined : previous);
-    else clearCanvasEditors();
-  }
+  const coverLabel = coverGeometry ? 'Cover' + (coverDefinition ? ' · ' + coverDefinition.label : ' · Choose a layout') + ' · ' +
+    [coverGeometry.geometry.sheet.width, coverGeometry.geometry.sheet.height].map((mm) => Number(mm.toFixed(1))).join(' × ') + ' mm' +
+    (coverGeometry.status === 'provisional' ? ' · draft size for ' + coverGeometry.previewPages + ' pages' : '') : 'Cover';
   const selectionSide = pageSelectionSide(sequence?.spreads[index]?.page ?? {}, selectedSide ?? selectedPage);
   const pageLabels = spreads.map((_, i) => pageLabel(sequence?.spreads[i]?.page ?? {}));
   const writable = !!summary && !reload && !agentWorking;
@@ -537,7 +506,7 @@ export function App() {
   const opening = !!summary && render?.state !== 'error' && !template;
   const updatingText = reloadStage?.text ?? (reloadingFiles ? photoReload ? 'Updating photos from Lightroom…' : 'Updating the book after its files changed…' : 'Updating the book…');
   const agentText = 'Agent is updating the book…';
-  const canvasReady = (coverActive ? currentCoverStatus?.state === 'ready' : render?.state === 'ready') && !reload;
+  const canvasReady = render?.state === 'ready' && !reload;
   const holdPreview = reload === 'loading' || typeof reload === 'object';
   const generation = inputGeneration.current;
   const spreadSelected = !selectedSource;
@@ -622,8 +591,6 @@ export function App() {
   }
 
   function adopt(next: ProjectSummary, reset = false, selected?: string) {
-    // Another book, or the book opened again, does not export a PDF asked for before.
-    if (reset) pendingExport.current = undefined;
     if (!reset) {
       preserveViewAnchor();
       if (current.current?.project.format !== next.project.format) revealedThumb.current = '';
@@ -639,9 +606,7 @@ export function App() {
       reloadFailed.current = false;
       setSelectedSide(undefined);
       setTemplate(undefined);
-      setBookView('content');
-      contentAnchor.current = undefined;
-      setCoverStatus(undefined);
+      setCoverPicked(false);
       setSelectedSource(undefined);
       setQuick(undefined);
       setStripFilters(noStripFilters);
@@ -707,7 +672,7 @@ export function App() {
       await agentSettled();
       const before = current.current;
       if (!api || !before || agentLocked.current || reloading.current || generation !== inputGeneration.current ||
-          (canvasId && (before.id !== canvasId || canvasShown() !== canvasId))) return;
+          (canvasId && (before.id !== canvasId || readyId.current !== canvasId))) return;
       const files = structuredClone({ project: before.project, photoIndex: before.photoIndex });
       if (change(files) === false) return;
       if (template) files.project.template.version = template.version;
@@ -730,7 +695,7 @@ export function App() {
   }
 
   function editCanvas(change: Edit, notice?: string | (() => string)) {
-    if (summary && canvasShown() === summary.id) edit(change, notice, undefined, summary.id);
+    if (summary && readyId.current === summary.id) edit(change, notice, undefined, summary.id);
   }
 
   function undo(direction: 'undo' | 'redo') {
@@ -755,7 +720,7 @@ export function App() {
       await agentSettled();
       const before = current.current;
       if (!api || !before || agentLocked.current || reloading.current || generation !== inputGeneration.current ||
-          (canvasId && (before.id !== canvasId || canvasShown() !== canvasId))) return;
+          (canvasId && (before.id !== canvasId || readyId.current !== canvasId))) return;
       setBusy('Importing files…');
       const result = await persist(() => api.importFiles(before.id, request));
       if ('error' in result) throw new Error(result.error);
@@ -816,10 +781,12 @@ export function App() {
     void api.startPresentation(id).then((result) => { if ('error' in result) setError(result.error); })
       .catch(() => setError('Could not open presentation.'));
   }
-  function act(command: Command) {
+  // `surface` exports the content's or the cover's PDF; without it, the selected sheet's.
+  function act(command: Command, surface?: 'content' | 'cover') {
+    const exportsCover = (surface ?? (coverActive ? 'cover' : 'content')) === 'cover';
     if (isPhotoViewCommand(command)) { photoView.command(command); return; }
     if (command === 'presentation' || command === 'presentation-start') {
-      // The cover opens the presentation when the book has one: from the start, or from the Cover view.
+      // The cover opens the presentation when the book has one: from the start, or when it is selected.
       const cover = !!coverGeometry && !!coverDefinition;
       present(cover && (coverActive || command === 'presentation-start') ? coverInstance
         : command === 'presentation-start' ? summary?.project.spreads[0]?.id ?? '' : spreadId);
@@ -830,7 +797,7 @@ export function App() {
       if (!controlFocused && !editing && !cropping && !elementEditor && !quick && selectedSpreads.length <= 1) swapSelectedPages();
       return;
     }
-    if (command === 'book-check') { setCheckScope(coverActive ? coverInstance : undefined); setCheckRequest((value) => value + 1); refreshCoverCheck(); return; }
+    if (command === 'book-check') { setCheckScope(coverActive ? coverInstance : undefined); setCheckRequest((value) => value + 1); return; }
     if ((spreadCommands as readonly string[]).includes(command)) {
       if (coverActive) return;
       // Native accelerators must never delete/reorder a spread while a field or another editor owns the keyboard.
@@ -891,17 +858,21 @@ export function App() {
         return;
       }
       if (command === 'export') {
-        if (!before || readyId.current !== before.id || (coverActive && (coverGeometry?.status !== 'ready' ||
-          !coverDefinition || currentCoverStatus?.state !== 'ready' || (sequence?.issues.length ?? 0) > 0))) return;
+        if (!before || readyId.current !== before.id || (exportsCover && (coverGeometry?.status !== 'ready' ||
+          !coverDefinition || (sequence?.issues.length ?? 0) > 0))) return;
         setBusy('Preparing export…');
         setExporting(true);
-        const result = await api.exportBook(before.id, coverActive ? 'cover' : undefined);
+        const result = await api.exportBook(before.id, exportsCover ? 'cover' : undefined);
         if ('error' in result) throw new Error(result.error);
         if (!result.value) return;
         // The export rendered the whole book; its result is the complete Book check for that project state.
         const { errors, warnings } = result.value;
         setNotice('PDF saved.' + foundText(result.value, 'print'));
-        if (!coverActive && before.id === current.current?.id) setCheck({ id: before.id, errors, warnings });
+        // The content's export checks the spreads only: the cover's findings stay as the book view found them.
+        const onCover = ({ cover }: Issue) => !!cover;
+        if (!exportsCover && before.id === current.current?.id) setCheck((previous) => ({ id: before.id,
+          errors: [...errors, ...(previous?.id === before.id ? previous.errors.filter(onCover) : [])],
+          warnings: [...warnings, ...(previous?.id === before.id ? previous.warnings.filter(onCover) : [])] }));
         return;
       }
       if (command === 'reload') {
@@ -1117,8 +1088,7 @@ export function App() {
       setLastReady(status);
       setTemplate(status.template);
       void decideNetwork(status.template);
-      // The editors open on the canvas follow the frame that draws their sheet: in the Cover view, the cover's.
-      if (!coverActive) setCropping((previous) => previous?.settling && previous.settling !== id ? undefined : previous);
+      setCropping((previous) => previous?.settling && previous.settling !== id ? undefined : previous);
       settleReadyWaiters();
     } else {
       settleReadyWaiters();
@@ -1126,7 +1096,8 @@ export function App() {
       readyId.current = undefined;
       if (reloading.current) failReload(status.message);
       else inputGeneration.current++;
-      if (!coverActive) { holdInlineEditor(); clearCanvasEditors(); }
+      holdInlineEditor();
+      clearCanvasEditors();
     }
     setCheck(status.state === 'ready' ? { id, errors: status.errors, warnings: status.warnings } :
       { id, errors: [{ message: status.message }], warnings: [] });
@@ -1144,36 +1115,13 @@ export function App() {
       errors: [...previous.errors.filter(({ code }) => code !== 'rendered-image-failed'), ...pictures.errors] });
   }
   const checkCurrent = !!check && check.id === summary?.id;
-  const [freshCoverCheck, setFreshCoverCheck] = useState<Pick<BookCheck, 'id' | 'errors' | 'warnings'>>();
-  const [checkingCover, setCheckingCover] = useState(false);
-  function refreshCoverCheck() {
-    if (!summary || !coverState || !coverGeometry || !api || checkingCover || busy || freshCoverCheck?.id === summary.id) return;
-    const id = summary.id;
-    setCheckingCover(true);
-    void api.checkBook(id, { cover: true }).then((result) => {
-      if (current.current?.id !== id || 'error' in result) return;
-      const status = result.value.render;
-      if (status?.state === 'ready') setFreshCoverCheck({
-        id, errors: status.errors, warnings: status.warnings,
-      });
-      else if (result.value.state === 'error') {
-        const failure = result.value.diagnostics.find(({ severity }) => severity === 'error');
-        if (failure) setFreshCoverCheck({ id, errors: [{ cover: true, where: 'Cover', code: failure.code, message: failure.message }], warnings: [] });
-      }
-    }).catch(() => {}).finally(() => setCheckingCover(false));
-  }
-  const currentCoverCheck = freshCoverCheck?.id === summary?.id ? freshCoverCheck
-    : currentCoverStatus?.state === 'ready' ? currentCoverStatus
-      : currentCoverStatus?.state === 'error' ? { errors: [{ cover: true as const, where: 'Cover', message: currentCoverStatus.message }], warnings: [] }
-        : undefined;
-  const combinedCheck = check && currentCoverCheck && coverState && coverGeometry && checkCurrent
-    ? { ...check, errors: [...check.errors, ...currentCoverCheck.errors],
-      warnings: withoutReported([...check.warnings, ...currentCoverCheck.warnings], currentCoverCheck.errors) } : check;
+  // The book view draws the cover as its first sheet, so its status has the cover's findings too.
+  const combinedCheck = check;
   const spreadIssues = new Map<string, 'error' | 'warning'>();
   // An original that is elsewhere marks no spread: nothing is wrong with it while editing (#308).
   const spreadFindings = takeAway({ errors: check?.errors ?? [], warnings: check?.warnings ?? [] });
   for (const [level, list] of [['warning', spreadFindings.warnings], ['error', spreadFindings.errors]] as const) {
-    for (const { spread } of list as Issue[]) if (spread) spreadIssues.set(spread, level);
+    for (const { spread, cover } of list as Issue[]) if (spread || cover) spreadIssues.set(cover ? coverInstance : spread!, level);
   }
 
   // The spreads on screen, or within `margin` of it, and the selected one: a view's replacement frame waits for the
@@ -1349,10 +1297,12 @@ export function App() {
     // Selection is exclusive: a sheet, the cover as much as a spread, takes it from a source of the strip.
     setSelectedSource(undefined);
     if (id === coverInstance) {
-      if (coverGeometry) showView('cover');
+      if (!coverGeometry) return;
+      setCoverPicked(true);
+      if (scroll) reveal(id);
       return;
     }
-    showView('content');
+    setCoverPicked(false);
     pendingAnchor.current = undefined;
     setSpreadId(id);
     setSelectedSide(side ?? (id === spreadId ? selectedSide : undefined));
@@ -1523,7 +1473,7 @@ export function App() {
   function changeFormat(format: string) {
     // Like the other book settings, the format may change during an agent's save beside the editor: the edit waits for it.
     if (!(settingsWritable && !busy && !exporting) || !template || !Object.hasOwn(template.formats, format)) return;
-    if (!template.coverFormats || !Object.hasOwn(template.coverFormats, format)) showView('content');
+    if (!template.coverFormats || !Object.hasOwn(template.coverFormats, format)) setCoverPicked(false);
     edit(({ project }) => { project.format = format; }, 'Format changed to ' + template.formats[format]);
   }
 
@@ -1622,7 +1572,7 @@ export function App() {
     const sheet = sheetRect?.spread;
     const at = spreads.findIndex(item => item.id === sheet);
     const side = sheetRect && pageSideAt(sheetRect, sequence?.spreads[at]?.page ?? {}, x, y);
-    if (canvasShown() !== summary?.id) return { sheet, side };
+    if (readyId.current !== summary?.id) return { sheet, side };
     const wanted = types?.includes(photoMime) ? 'photo' : types?.includes(textMime) ? 'markdown' : undefined;
     const box = geometry.boxes.findLast((rect) => rect.type !== 'element' && (!wanted || rect.type === wanted) && inside(rect));
     // The smallest edit target under the pointer wins, unless a smaller box sits on top of it. Of equal ones, such
@@ -1639,7 +1589,7 @@ export function App() {
   const closeEditor = useCallback(() => setEditing(undefined), []);
   // Tab moves between the edit targets of a spread in reading order.
   function stepEditor(direction: 1 | -1) {
-    if (!editing || !geometry || canvasShown() !== summary?.id) return;
+    if (!editing || !geometry || readyId.current !== summary?.id) return;
     const order = geometry.targets.filter(({ spread }) => spread === editing.spread)
       .sort((a, b) => Math.abs(a.y - b.y) > 4 ? a.y - b.y : a.x - b.x);
     const at = order.findIndex((target) => targetKey(target) === editKey);
@@ -1703,7 +1653,7 @@ export function App() {
     if (editing && !editing.held && liveInline) setEditing({ ...editing, held: liveInline });
   }
   useEffect(() => {
-    if (resumeInline && canvasShown() === summary?.id) setEditing((open) => open && !open.text ? { ...open, held: undefined } : open);
+    if (resumeInline && readyId.current === summary?.id) setEditing((open) => open && !open.text ? { ...open, held: undefined } : open);
   }, [resumeInline, summary?.id]);
 
   // Flow positions of the last finished render, kept while an edit re-renders so "Flow 1 of 2" does not flicker.
@@ -1758,7 +1708,7 @@ export function App() {
   const cropBox = cropping && templateOf(cropping.spread)?.spreads[cropping.layout]?.boxes[cropping.box];
   const cropAttached = cropping && template ? attachedEdits(ownerTarget(cropping.spread, { type: 'photo', id: cropping.box, page: cropping.page }), { type: 'photo', id: cropping.box, page: cropping.page }) : [];
   function cropBlocked(spread: string, box: string, page?: PageSide) {
-    if (canvasShown() !== summary?.id) return 'The book preview is updating.';
+    if (readyId.current !== summary?.id) return 'The book preview is updating.';
     const state = scopeSpread(sheetById(spread), page)?.boxes[box];
     const frame = geometry?.boxes.find((rect) => rect.spread === spread && rect.page === page && rect.id === box);
     if (!state?.photo || !summary?.photos[state.photo] || !summary.photoSizes[state.photo]) return 'Add a photo to this box first.';
@@ -1769,7 +1719,7 @@ export function App() {
   // with its other settings in the crop toolbar; an element with its own editor opens that; anything else opens its
   // popover. The sidebar's list of a spread's boxes and elements opens the same editors, also for empty ones.
   function openOwner(spread: string, owner: Owner) {
-    if (canvasShown() !== summary?.id) {
+    if (readyId.current !== summary?.id) {
       setNotice('The book preview is updating; try again in a moment.');
       return;
     }
@@ -1805,7 +1755,7 @@ export function App() {
     geometry?.targets.some((target) => target.caption === box && target.spread === spread && target.page === page)
       || printsCaption(captionBoxes, layout === undefined ? undefined : templateOf(spread)?.spreads[layout]?.boxes[box]?.parameters);
   function openCaption(spread: string, box: string, page?: PageSide) {
-    const ready = canvasShown() === summary?.id;
+    const ready = readyId.current === summary?.id;
     openOwner(spread, { type: 'photo', id: box, page });
     if (ready) setCaptionRequest((last) => ({ spread, box, page, at: (last?.at ?? 0) + 1 }));
   }
@@ -1836,13 +1786,11 @@ export function App() {
     return true;
   }
   function editorOf(spread: string, element: string, page?: PageSide) {
-    // Template editors render a spread of their own (view=editor); the cover's sheet has none yet.
-    if (spread === coverInstance) return undefined;
     const state = scopeSpread(sheetById(spread), page);
     return state && templateOf(spread)?.spreads[state.definition]?.elements[element]?.editor;
   }
   function openElementEditor(spread: string, element: string, page?: PageSide) {
-    if (canvasShown() !== summary?.id || !editorOf(spread, element, page)) return false;
+    if (readyId.current !== summary?.id || !editorOf(spread, element, page)) return false;
     setEditing(undefined);
     deselectPhoto();
     select(spread, false, page);
@@ -1853,9 +1801,9 @@ export function App() {
   }
   // A node marked only with document parameters a document editor owns opens that editor, with this spread's context.
   function openDocumentEditor(target: Target, click?: OpenEditor['click']) {
-    const editor = template && target.spread !== coverInstance && documentEditorFor(template, target.edits);
+    const editor = template && documentEditorFor(template, target.edits);
     const layout = scopeSpread(sheetById(target.spread), target.page)?.definition;
-    if (!editor || !layout || canvasShown() !== summary?.id) return false;
+    if (!editor || !layout || readyId.current !== summary?.id) return false;
     setEditing(undefined);
     deselectPhoto();
     select(target.spread, false, target.page);
@@ -1955,7 +1903,7 @@ export function App() {
   const [moving, setMoving] = useState<{ kind: 'photo' | 'text'; source: string; x: number; y: number }>();
   const moveDrag = useEffectEvent((event: PointerEvent) => {
     const start = pendingMove.current;
-    if (!start || canvasShown() !== summary?.id) return;
+    if (!start || readyId.current !== summary?.id) return;
     if (!moving && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
     setMoving({ kind: start.kind, source: start.source, x: event.clientX, y: event.clientY });
     const { box } = locate(event, [start.kind === 'photo' ? photoMime : textMime]);
@@ -2024,14 +1972,14 @@ export function App() {
   // An editor whose spread was deleted closes, as does a document editor whose spread switched layout and so lost
   // the node it was opened from. Reordering keeps it open; its context follows.
   useEffect(() => {
-    setElementEditor((open) => open && editorTargetGone(spreads, open) ? undefined : open);
-  }, [spreads]);
+    setElementEditor((open) => open && summary && editorTargetGone(summary.project, open) ? undefined : open);
+  }, [spreads, coverState]);
 
   function drop(event: DragEvent<HTMLElement>) {
     event.preventDefault();
     setDropTarget(undefined);
     if (event.dataTransfer.types.includes(spreadMime)) return;
-    if (!api || !writable || busy || !summary || canvasShown() !== summary.id) return;
+    if (!api || !writable || busy || !summary || readyId.current !== summary.id) return;
     if (event.dataTransfer.types.includes(layoutMime)) {
       const { sheet, side } = locate(event);
       const definition = event.dataTransfer.getData(layoutMime);
@@ -2193,16 +2141,17 @@ export function App() {
   const foundBox = found && found.spread === activeSheet?.id ? geometry?.boxes.find(({ spread: owner, id, page }) => owner === found.spread && id === found.box && page === found.page) : undefined;
   const activeBox = dropTarget ? geometry?.boxes.find(({ spread, id, page }) => spread + ':' + (page ? page + ':' : '') + id === dropTarget) :
     highlight ? geometry?.boxes.find(({ spread: owner, id, page }) => owner === activeSheet?.id && id === highlight && page === activePage) : foundBox;
-  const selectedSheetRect = spreadSelected ? geometry?.sheets.find(({ spread: id }) => id === spread?.id) : undefined;
+  const selectedSheetRect = spreadSelected ? geometry?.sheets.find(({ spread: id }) => id === (coverActive ? coverInstance : spread?.id)) : undefined;
   const selectionPages = sequence?.spreads[index]?.page;
   const selectedLayoutMode = spread?.split ? 'pages' : selectionPages?.left !== undefined && selectionPages?.right !== undefined ? 'spread' : 'page';
-  const selectedSheet = selectedSheetRect && pageSelectionRect(selectedSheetRect, selectedLayoutMode === 'spread' ? undefined : selectionSide);
-  const activeSpreadPage = selectedSheetRect && selectedLayoutMode === 'spread' && selectionSide
+  // The cover has no pages to choose between: it is outlined whole.
+  const selectedSheet = coverActive ? selectedSheetRect : selectedSheetRect && pageSelectionRect(selectedSheetRect, selectedLayoutMode === 'spread' ? undefined : selectionSide);
+  const activeSpreadPage = !coverActive && selectedSheetRect && selectedLayoutMode === 'spread' && selectionSide
     ? pageSelectionRect(selectedSheetRect, selectionSide) : undefined;
-  const facingSheet = selectedSheetRect && selectedLayoutMode === 'pages' && selectionSide
+  const facingSheet = !coverActive && selectedSheetRect && selectedLayoutMode === 'pages' && selectionSide
     ? pageSelectionRect(selectedSheetRect, selectionSide === 'left' ? 'right' : 'left') : undefined;
   // The thumbnails show the selected page of a spread shown as pages as the book view does, with its facing page.
-  const selectedThumbRect = spreadSelected && selectedLayoutMode === 'pages' && selectionSide && selectedSpreads.length <= 1 && !reorder.indicator?.swap
+  const selectedThumbRect = spreadSelected && !coverActive && selectedLayoutMode === 'pages' && selectionSide && selectedSpreads.length <= 1 && !reorder.indicator?.swap
     ? thumbs?.sheets.find(({ spread: id }) => id === spread?.id) : undefined;
   const thumbPage = selectedThumbRect && pageSelectionRect(selectedThumbRect, selectionSide);
   const thumbFacing = selectedThumbRect && pageSelectionRect(selectedThumbRect, selectionSide === 'left' ? 'right' : 'left');
@@ -2212,13 +2161,13 @@ export function App() {
   const previewNotice = previewError ? (geometry ? 'Showing the last successful preview' : 'Book preview unavailable') : '';
   // A book that takes long to show says so: one message in one place from the window opening until its first pages
   // show, whether the book is still loading or already rendering, and none at all for a book that opens quickly.
-  const openingLong = useDelayed(!geometry && !coverActive && !previewNotice && !(!summary && error), 2000);
+  const openingLong = useDelayed(!geometry && !previewNotice && !(!summary && error), 2000);
   const blockedInline = editing?.held && !resumeInline && !keepInline && (canvasReady
     ? 'This field changed while you were editing. Close it and open the field again to continue.'
     : 'Editing is paused while the preview is out of date.');
   // The agent's revision exports once it has rendered (the export waits for it).
   const canExport = (canvasReady || agentRendering) && !busy && (coverActive
-    ? coverGeometry?.status === 'ready' && !!coverDefinition && !sequence?.issues.length && currentCoverStatus?.state === 'ready'
+    ? coverGeometry?.status === 'ready' && !!coverDefinition && !sequence?.issues.length
     : spreads.length > 0);
   const canProof = (canvasReady || agentRendering) && !busy && spreads.length > 0;
   let activeEditor: ActiveBookEditor | undefined;
@@ -2250,40 +2199,8 @@ export function App() {
   const undoCommand = commandState('undo', toolbarState), redoCommand = commandState('redo', toolbarState);
   const pdfCommand = commandState('export', toolbarState);
   const pdfLabel = pdfCommand.label;
-  // The export menu's other PDF shows its view first, and exports once that has rendered and checked.
-  const pendingExport = useRef<{ surface: 'content' | 'cover'; arrived: boolean; at: number }>(undefined);
-  function exportSurface(surface: 'content' | 'cover') {
-    if ((surface === 'cover') === coverActive) {
-      // The view on show exports now, or says why it cannot; nothing waits to export it later.
-      pendingExport.current = undefined;
-      act('export');
-      return;
-    }
-    pendingExport.current = { surface, arrived: false, at: Date.now() };
-    showView(surface);
-  }
-  const exportPending = useEffectEvent(() => {
-    const pending = pendingExport.current;
-    if (!pending) return;
-    // A view that cannot export (its check failed, say) does not export much later, out of the blue.
-    if (Date.now() - pending.at > 30_000) { pendingExport.current = undefined; return; }
-    if ((pending.surface === 'cover') !== coverActive) {
-      // Left the view before it could export: the request lapses.
-      if (pending.arrived) pendingExport.current = undefined;
-      return;
-    }
-    pending.arrived = true;
-    if (!pdfCommand.enabled) {
-      // The view has rendered, and cannot export (its check failed, say): the request lapses, so the export does not
-      // start later, out of the blue, once something else makes it possible.
-      const settled = coverActive ? !!currentCoverStatus : render?.state === 'ready' || render?.state === 'error';
-      if (settled && !busy && !exporting) pendingExport.current = undefined;
-      return;
-    }
-    pendingExport.current = undefined;
-    act('export');
-  });
-  useEffect(() => exportPending(), [coverActive, pdfCommand.enabled, currentCoverStatus, render?.state]);
+  // The export menu exports either PDF, whichever sheet is selected.
+  const coverExportable = !!coverGeometry && coverGeometry.status === 'ready' && !!coverDefinition && !sequence?.issues.length;
 
   const format = formatOf(template);
   // Until the thumbnails show, the list holds their places as the thumbnails frame lays them out (bookLayout.thumbs):
@@ -2414,12 +2331,6 @@ export function App() {
           <button aria-label="Undo" title={undoCommand.label} disabled={!undoCommand.enabled} onClick={() => undo('undo')}><Icon name="undo" /></button>
           <button aria-label="Redo" title={redoCommand.label} disabled={!redoCommand.enabled} onClick={() => undo('redo')}><Icon name="redo" /></button>
         </div>}
-        {coverGeometry && <div className="book-view-switch">
-          <Choice label="Book view" hideLabel value={coverActive ? 'cover' : 'content'}
-            disabled={!!busy || !!editing || !!cropping || !!elementEditor || !!agentWorking || !!reload}
-            options={[{ value: 'content', label: 'Content' }, { value: 'cover', label: 'Cover' }]}
-            onChange={showView} />
-        </div>}
       </div>
       <div className="toolbar-actions">
         <button className="toolbar-icon" aria-label="Presentation" title="Presentation (⇧W)" disabled={!summary || !!editing || !!cropping} onClick={() => act('presentation')}><Icon name="play" /></button>
@@ -2433,15 +2344,14 @@ export function App() {
           </button>
           {coverGeometry && <ActionMenu className="export-menu" disabled={exporting || !summary || !!busy}
             label={<><Icon name="chevron" /><span className="visually-hidden">Export options</span></>}>
-            <button onClick={() => exportSurface('content')}>Export Content PDF…</button>
-            <button onClick={() => exportSurface('cover')}>Export Cover PDF…</button>
+            <button disabled={!spreads.length} onClick={() => act('export', 'content')}>Export Content PDF…</button>
+            <button disabled={!coverExportable} onClick={() => act('export', 'cover')}>Export Cover PDF…</button>
           </ActionMenu>}
         </div>
         <button className="toolbar-icon" aria-label="Toggle Inspector" aria-pressed={!panels.rightHidden} title="Toggle Inspector (⌥⌘I)" disabled={!summary} onClick={() => togglePanel('right')}><Icon name="sidebarRight" /></button>
       </div>
     </header>
     <div ref={workspace} inert={agentWorking === 'exclusive'} key={projectInstance} className="workspace"
-      data-cover-active={coverActive || undefined}
       data-resizing={resizing || undefined}
       style={{ '--left-content': panels.left + 'px', '--right-content': panels.right + 'px', '--left-panel': panels.leftHidden ? '0px' : panels.left + 'px', '--right-panel': panels.rightHidden ? '0px' : panels.right + 'px',
         '--bottom-panel': panels.bottomHidden ? '0px' : panels.bottom + 'px', '--bottom-divider': panels.bottomHidden ? '0px' : '6px',
@@ -2467,7 +2377,7 @@ export function App() {
         </PanelSection>}
         {summary && template && bookSettings[0] && <PanelDivider side="settings" size={settingsHeight} maximum={settingsMaximum} resize={resizeSettings} onResizing={setResizing} />}
         <>
-          <div className="spread-bar" inert={coverActive}>
+          <div className="spread-bar">
             <span className="eyebrow">Spreads</span>
             <div className="icon-actions">
               <button aria-label="Add" title="Add spread" disabled={!canAdd} onClick={() => add()}><Icon name="add" /></button>
@@ -2479,7 +2389,7 @@ export function App() {
                 onClick={() => deleteSelected(selectedSpreads)}><Icon name="delete" /></button>
             </div>
           </div>
-          {summary && <div ref={thumbScroll} className="thumbs-scroll" inert={coverActive} onScroll={measureThumbnails} onDragOver={reorder.over} onDragLeave={reorder.leave} onDrop={reorder.drop}>
+          {summary && <div ref={thumbScroll} className="thumbs-scroll" onScroll={measureThumbnails} onDragOver={reorder.over} onDragLeave={reorder.leave} onDrop={reorder.drop}>
             <div ref={thumbList} className={(thumbPlaces ? 'spread-thumbs placed' : 'spread-thumbs') + (opening ? ' opening' : '')} style={{ height: thumbPlaces?.height }}
               role="group" aria-label="Spreads" onKeyDown={thumbKeys}>
               {/* The buttons follow the thumbnails on show, as the canvas labels follow the book view: until the
@@ -2488,6 +2398,21 @@ export function App() {
               {(thumbs ? thumbs.sheets.map(({ spread }) => spread) : spreads.map(({ id }) => id)).map((id) => {
                 const i = spreads.findIndex((sheet) => sheet.id === id);
                 const rect = thumbPlaces?.sheets.find(({ spread }) => spread === id);
+                // The cover, the book's first sheet: selected like a spread, but not one of them (no `spread-thumb`), so it is never
+                // moved, deleted or counted among them.
+                if (id === coverInstance) {
+                  const level = spreadIssues.get(id);
+                  return <button key={id} data-list-id={id} data-spread={id} className="cover-thumb" aria-pressed={coverActive} aria-label={coverLabel}
+                    title={coverLabel + (level ? ' · ' + (level === 'error' ? 'Has errors' : 'Has warnings') : '')} tabIndex={coverActive ? 0 : -1}
+                    style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + 30 } : undefined}
+                    onClick={() => select(coverInstance)}>
+                    <span className="spread-thumb-label">
+                      {level && <span className={'issue-dot issue-' + level} />}
+                      <span className="pages">Cover</span>
+                      <span className="name">{coverDefinition?.label ?? 'Choose a layout'}</span>
+                    </span>
+                  </button>;
+                }
                 const removed = !ordered.some((sheet) => sheet.id === id);
                 // A spread that is saving shows its picture and layout name; one deleted meanwhile is covered.
                 if (i < 0) return <div key={id} data-spread={id} className={'spread-thumb ' + (removed ? 'spread-thumb-removed' : 'spread-thumb-pending')} aria-hidden="true"
@@ -2499,7 +2424,7 @@ export function App() {
                 const displayedPages = displayedPagesLabel.replace(/^Pages? /, '');
                 const level = spreadIssues.get(id);
                 return <button key={id} data-list-id={id} data-spread={id}
-                  aria-pressed={spreadSelected && (awaitingSelection ? id === outlined : selectedSpreads.includes(id))} aria-current={spreadSelected && index === i ? 'page' : undefined} aria-label={displayedLabel}
+                  aria-pressed={spreadSelected && !coverActive && (awaitingSelection ? id === outlined : selectedSpreads.includes(id))} aria-current={spreadSelected && !coverActive && index === i ? 'page' : undefined} aria-label={displayedLabel}
                   title={displayedLabel + (level ? ' · ' + (level === 'error' ? 'Has errors' : 'Has warnings') : '')}
                   className={'spread-thumb' + (reorder.dragging === id ? ' reordering' : '')} tabIndex={index === i ? 0 : -1}
                   draggable={selectedSpreads.length <= 1 && canReorder && (canMoveSpread(id, i - 1) || canMoveSpread(id, i + 1) || canSwapPagesOf(id))}
@@ -2561,7 +2486,7 @@ export function App() {
               const { box } = locate(event, event.dataTransfer.types);
               setDropTarget(box ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
             }} onDragLeave={() => setDropTarget(undefined)} onDrop={drop}>
-            {summary && !coverActive && !spreads.length && <EmptyBook template={template} writable={writable && !busy} start={start} />}
+            {summary && !spreads.length && <EmptyBook template={template} writable={writable && !busy} start={start} />}
             {summary && <div ref={stage} className="stage"
               // A grid fills the canvas width; the frame reports the height of all its rows.
               style={{ '--canvas-fit-width': columns ? '100cqw' : undefined, height: geometry?.height,
@@ -2580,7 +2505,7 @@ export function App() {
                 // A held editor blocks clicks while the preview is out of date. A click on another field that replays once
                 // the held one applied its text (InlineTextEditor) opens that field when the book shows the save: the held
                 // editor's context then differs only by its own change.
-                const showsCurrent = canvasReady && canvasShown() === summary?.id;
+                const showsCurrent = canvasReady && readyId.current === summary?.id;
                 if (!current || (blockedInline && (!showsCurrent || (target && targetKey(target) === editing?.key)))) return;
                 if (top) setFocusBox({ box: top.id, at: Date.now() });
                 // What is drawn on top decides: a box or element opens its own editor there (see openOwner). A smaller
@@ -2612,28 +2537,23 @@ export function App() {
               <div className="canvas-artwork-clip">
                 <div className="canvas-artwork">
                   <BookFrame busy={busyCursor} provisional={bookProvisional} project={summary.id} view="book" onPrepared={pairFrames ? (id) => preparedView(id, 'book') : undefined} onShown={(id) => preparedView(id, 'book')}
-                    release={frameRelease} title="Book preview" cropPreview={coverActive ? undefined : cropPreview} onGeometry={setCanvasGeometry} onStatus={bookStatus} onTemplate={bookTemplate} onPictures={bookPictures}
-                    viewport={frameViewport} hold={holdPreview} accept={acceptCandidate} inlineEditing={coverActive ? undefined : inlineEditing}
-                    onInlineEditing={(key) => { if (!coverActive && leavingEditor && key === 'null') leaveEditor(); }} />
-                  {/* The Cover view draws the cover's sheet in the same canvas, from a frame of its own (its own render
-                      and PDF), and the canvas edits it as it edits a spread. The book view stays beneath, hidden. */}
-                  {coverActive && <BookFrame busy={busyCursor} project={summary.id} view="cover" query="canvas" title="Exterior cover artwork" cropPreview={cropPreview}
-                    onGeometry={(next) => setCoverFitted(next)} onStatus={coverFrameStatus} hold={holdPreview} accept={(id) => current.current?.id === id}
-                    inlineEditing={inlineEditing} onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }} />}
+                    release={frameRelease} title="Book preview" cropPreview={cropPreview} onGeometry={setCanvasGeometry} onStatus={bookStatus} onTemplate={bookTemplate} onPictures={bookPictures}
+                    viewport={frameViewport} hold={holdPreview} accept={acceptCandidate} inlineEditing={inlineEditing}
+                    onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }} />
                 </div>
               </div>
               {geometry?.sheets.map(({ spread: id, x, y, width }) => {
                 const level = spreadIssues.get(id);
                 const at = spreads.findIndex(sheet => sheet.id === id);
                 const displayedLabel = id === coverInstance ? coverLabel : canvasLabels[id] ?? (at >= 0 ? pagesLabel(at) + ' · ' + label(at) : pendingLabel(id));
-                return <div key={id} data-canvas-spread={id} className={'sheet-label' + (spreadSelected && id === outlined ? ' selected' : '')} style={{ left: x, top: y - 26, width }}>
+                return <div key={id} data-canvas-spread={id} className={'sheet-label' + (spreadSelected && id === (coverActive ? coverInstance : outlined) ? ' selected' : '')} style={{ left: x, top: y - 26, width }}>
                   {level && <span className={'issue-dot issue-' + level} />}<span className="sheet-label-name" title={displayedLabel}>{displayedLabel}</span>
                   {spreadSelected && id === outlined && <span className="sheet-layout-mode" data-layout-mode={selectedLayoutMode} aria-label={selectedLayoutMode === 'pages' ? 'Two page layouts' : selectedLayoutMode === 'spread' ? 'Spread layout' : 'Single page'} title={selectedLayoutMode === 'pages' ? 'Two page layouts' : selectedLayoutMode === 'spread' ? 'Spread layout' : 'Single page'}>
                     <Icon name={selectedLayoutMode === 'pages' ? 'pageLayouts' : selectedLayoutMode === 'spread' ? 'spreadLayout' : 'pageLayout'} size={16} activeSide={selectionSide} />
                   </span>}
                 </div>;
               })}
-              <CanvasHover key={hoverEpoch} stage={stage} geometry={geometry} selected={spreadSelected} spread={coverActive ? activeSheet?.id : outlined || spread?.id}
+              <CanvasHover key={hoverEpoch} stage={stage} geometry={geometry} selected={spreadSelected} spread={coverActive ? coverInstance : outlined || spread?.id}
                 editKey={editKey} cropping={!!cropping} locate={locate} motion={canvasMotion} />
               {facingSheet && <div data-canvas-spread={facingSheet.spread} className="facing-page-selection" aria-hidden="true" style={{
                 left: facingSheet.x, top: facingSheet.y, width: facingSheet.width, height: facingSheet.height }} />}
@@ -2641,8 +2561,9 @@ export function App() {
                 left: selectedSheet.x, top: selectedSheet.y, width: selectedSheet.width, height: selectedSheet.height }} />}
               {activeSpreadPage && <div data-canvas-spread={activeSpreadPage.spread} data-page={selectionSide} className="active-spread-page" aria-hidden="true" style={{
                 left: activeSpreadPage.x, top: activeSpreadPage.y, width: activeSpreadPage.width, height: activeSpreadPage.height }} />}
-              {showGuides && (coverActive ? coverGeometry && geometry?.sheets.map((sheet) => <CoverGuides key={sheet.spread} sheet={sheet} geometry={coverGeometry.geometry} />)
-                : format && geometry?.sheets.map((sheet) => <Guides key={sheet.spread} sheet={sheet} format={format} />))}
+              {showGuides && geometry?.sheets.map((sheet) => sheet.spread === coverInstance
+                ? coverGeometry && <CoverGuides key={sheet.spread} sheet={sheet} geometry={coverGeometry.geometry} />
+                : format && <Guides key={sheet.spread} sheet={sheet} format={format} />)}
               {activeBox && <div data-canvas-spread={activeBox.spread} className="box-highlight" aria-hidden="true" style={{
                 left: activeBox.x, top: activeBox.y, width: activeBox.width, height: activeBox.height,
               }} />}
@@ -2716,16 +2637,10 @@ export function App() {
             {/* A book that cannot open says why; one that takes long says so below (openingLong). */}
             {!summary && error && <p className="book-loading" role="alert">{error}</p>}
           </main>
-          {summary && !coverActive && previewNotice && <div className={geometry ? 'preview-state' : 'preview-message'} role="status">
+          {summary && previewNotice && <div className={geometry ? 'preview-state' : 'preview-message'} role="status">
             {previewNotice}
           </div>}
           {openingLong && <div className="preview-message" role="status">Opening book…</div>}
-          {summary && coverActive && coverGeometry?.status === 'provisional' && <div className="preview-state" role="status">
-            Draft cover size based on {coverGeometry.previewPages} pages. Adjust the content page count before exporting.
-          </div>}
-          {summary && coverActive && (currentCoverStatus?.state === 'error'
-            ? <p className="cover-preview-message" role="alert">{currentCoverStatus.message}</p>
-            : !coverDefinition ? <button type="button" className="cover-preview-message" onClick={() => showPanelState('right')}>Choose a cover layout</button> : null)}
         </div>
         {/* The panels show from the start, before the book has loaded: what they hold fills in as it arrives. */}
         {!panels.bottomHidden ? <PanelDivider side="bottom" size={panels.bottom} maximum={bottomMaximum} resize={resizePanel} onResizing={setResizing} /> : <div />}
@@ -2738,8 +2653,8 @@ export function App() {
         {inspectorPanel || <aside className="inspector" aria-label="Inspector" aria-busy={!summary || undefined} />}
       </div>
     </div>
-    {summary && template && elementEditor && !editorTargetGone(spreads, elementEditor) &&
-      <ElementEditorDialog host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} template={template}
+    {summary && template && elementEditor && !editorTargetGone(summary.project, elementEditor) &&
+      <ElementEditorDialog host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} template={templateOf(elementEditor.spread)!}
         presentation={elementEditor.presentation} placement={placement} click={elementEditor.click} stage={stage.current} shown={setInlineShown}
         spread={sheetById(elementEditor.spread)!} params={summary.project.params} target={elementEditor}
         blocked={agentWorking === 'exclusive' ? 'Agent is updating the book…' : reloading.current ? 'Editing is paused while the book reloads…' : previewError || undefined}
@@ -2760,8 +2675,8 @@ export function App() {
       </span>
       {summary && <SyncStatus api={api} notice={setNotice} />}
       <AgentStatus api={api} />
-      {summary && <BookCheckIndicator requestSpread={checkScope} request={checkRequest} check={combinedCheck} checking={!checkCurrent || checkingCover}
-        spread={spreadSelected ? activeSheet?.id ?? '' : ''} summary={summary} select={showFinding} pages={findingPages} refresh={refreshCoverCheck}
+      {summary && <BookCheckIndicator requestSpread={checkScope} request={checkRequest} check={combinedCheck} checking={!checkCurrent}
+        spread={spreadSelected ? activeSheet?.id ?? '' : ''} summary={summary} select={showFinding} pages={findingPages}
         editing={!!(editing || elementEditor || cropping || quick || photoView.dialog)}
         locateFolder={writable && !busy ? () => void runSourceAction({ action: 'locate-folder' }) : undefined} />}
     </footer>
