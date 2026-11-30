@@ -48,6 +48,8 @@ export const commandRegistry = {
   'layout-grid': { label: 'Grid', enabled: interior, checked: s => s.layout?.mode === 'grid' },
   'grid-columns': { label: 'Columns', enabled: s => interior(s) && s.layout?.mode === 'grid' },
   guides: { label: 'Show Guides', enabled: s => s.document, checked: s => !!s.guides },
+  // The cover's place on the canvas and in the spread list. A hidden cover is still checked and exported.
+  cover: { label: 'Show Cover', enabled: s => s.document && s.coverShown !== undefined, checked: s => s.coverShown === true },
   'zoom-in': { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', enabled: s => interior(s) && (s.zoom ?? 1) < 3 },
   'zoom-out': { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', enabled: s => interior(s) && (s.zoom ?? 1) > .3 },
   'zoom-actual': { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', enabled: interior },

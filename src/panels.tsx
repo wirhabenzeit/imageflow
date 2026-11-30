@@ -107,6 +107,28 @@ function savedLayouts(): SavedLayouts {
     return saved && typeof saved === 'object' ? saved : {};
   } catch { return {}; }
 }
+const hiddenCoverKey = 'imageflow.canvas-cover-hidden.v1';
+function hiddenCovers(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(hiddenCoverKey) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((item): item is string => typeof item === 'string') : [];
+  } catch { return []; }
+}
+/** Whether the canvas shows a book's cover (View > Show Cover): it does, unless the cover was hidden for this book on this Mac. */
+export function useCoverShown(book?: string) {
+  const [state, setState] = useState<{ book?: string; shown: boolean }>({ shown: true });
+  // Adopt the book's own choice while rendering, so its first frame is asked for with it.
+  if (book && state.book !== book) setState({ book, shown: !hiddenCovers().includes(book) });
+  const setShown = (shown: boolean) => {
+    if (!book) return;
+    setState({ book, shown });
+    try {
+      // Keep the most recent books only.
+      localStorage.setItem(hiddenCoverKey, JSON.stringify([...hiddenCovers().filter((key) => key !== book), ...(shown ? [] : [book])].slice(-200)));
+    } catch { /* Preferences are optional. */ }
+  };
+  return [state.book === book ? state.shown : true, setShown] as const;
+}
 export function useCanvasLayout(book?: string) {
   const [layout, setLayout] = useState<CanvasLayout>(() => validLayout(savedLayouts().last) ?? defaultLayout);
   const [loaded, setLoaded] = useState<string>();

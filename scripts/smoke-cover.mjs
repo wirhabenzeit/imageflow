@@ -159,6 +159,23 @@ try {
   await window.locator('.book-check-panel .has-current').filter({ hasText: 'Empty photo box' }).locator('.bc-thumb.issue-current').waitFor();
   await window.locator('.book-check-list:not(.book-check-stale)').waitFor();
   await window.keyboard.press('Escape');
+  // View > Show Cover takes the cover's sheet off the canvas and out of the spread list, and the book remembers it. The
+  // cover's findings stay in the Book check, and going to one shows the cover again.
+  const hiddenCovers = () => window.evaluate(() => JSON.parse(localStorage.getItem('imageflow.canvas-cover-hidden.v1') ?? '[]').length);
+  await menuAction(app, 'Show Cover');
+  await window.locator('.cover-thumb').waitFor({ state: 'detached' });
+  await window.locator('.sheet-label[data-canvas-spread=".cover"]').waitFor({ state: 'detached' });
+  assert.equal(await hiddenCovers(), 1);
+  await window.locator('.book-check-toggle').click();
+  await window.locator('.book-check-list:not(.book-check-stale)').waitFor();
+  const onHiddenCover = window.locator('.book-check-panel .bc-row').filter({ hasText: 'Empty photo box' }).locator('.bc-thumb, .bc-place').filter({ hasText: 'Cover' });
+  await window.locator('.book-check-panel .bc-row').filter({ hasText: 'Empty photo box' }).locator('.bc-head').click();
+  await onHiddenCover.first().click();
+  await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
+  await window.locator(coverLabel('623 × 316 mm')).waitFor();
+  assert.equal(await hiddenCovers(), 0);
+  await window.keyboard.press('Escape');
+  await window.locator(coverReady).waitFor();
   const photos = JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8'));
   const photo = Object.keys(photos)[0];
   await contents.getByRole('button', { name: 'Edit Cover photo', exact: true }).click();

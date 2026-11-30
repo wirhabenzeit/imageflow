@@ -716,7 +716,20 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
   let gridColumns = view === 'book' ? initial?.columns ?? 0 : 0;
   let laidOut = '';
   // `moved` reports the geometry as a provisional order (above), so the app slides its labels with the sheets.
+  let awaitingRest = false;
   function fit(moved = false) {
+    // Sheets a reorder is sliding, or holds where they came from until it starts, are not where they are laid out:
+    // measured now, they would be reported at their old places, and stay there for the editor (its labels, outlines and
+    // reading position) until the next revision. This layout follows once they are at rest. A provisional order has
+    // cancelled its slides before it measures.
+    const sliding = moved ? [] : animations.filter((animation) => animation.playState === 'running' || animation.playState === 'paused');
+    if (sliding.length) {
+      if (!awaitingRest) {
+        awaitingRest = true;
+        void Promise.allSettled(sliding.map((animation) => animation.finished)).then(() => { awaitingRest = false; laidOut = ''; fit(); });
+      }
+      return;
+    }
     const width = root.clientWidth;
     const size = gridColumns + 'x' + width;
     if (size === laidOut) return;
@@ -2500,14 +2513,17 @@ export async function startRender(root: HTMLElement) {
     const index = { ...bookIndex(book, template, sequence), lookups };
     // The editor's book view and its thumbnails show the exterior cover as the book's first sheet, drawn and checked as
     // its own render does (renderPhysicalCover), so the canvas edits it with the spreads.
-    const covered = edit && (view === 'book' || view === 'thumbs') && !textEditor ? coverOf(book, template, sequence) : undefined;
+    // A cover hidden from the canvas (View > Show Cover) is still drawn in the book view, out of sight and out of the
+    // layout, so the live Book check keeps its findings; the thumbnails leave it out.
+    const coverHidden = query.get('cover') === 'hidden';
+    const covered = edit && (view === 'book' || (view === 'thumbs' && !coverHidden)) && !textEditor ? coverOf(book, template, sequence) : undefined;
     const covers = covered && coverTemplate(template);
     step('index');
 
     let renderError: unknown;
     const layoutFailures = new Map<string, Failure>();
     const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
-    flushSync(() => react.render([covered && covers && <div className="if-spread-container" data-span="spread" data-spread={coverInstance}
+    flushSync(() => react.render([covered && covers && <div className={'if-spread-container' + (coverHidden ? ' if-cover-hidden' : '')} data-span="spread" data-spread={coverInstance}
       data-layout={book.project.cover?.definition} key={coverInstance}>
       <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={covered.cover.geometry} interiorPages={covered.interiorPages} index={index} placeholder />
     </div>, ...visible.map(({ spread, i }) => {
@@ -2815,7 +2831,7 @@ export async function startRender(root: HTMLElement) {
     if (edit) {
       const laidOut: LaidSheet[] = [...validated].map(([spread, { sheet }]) => ({ spread, sheet }));
       const coverDrawn = coverContainer?.querySelector<HTMLElement>('.if-cover-sheet');
-      if (covered && coverDrawn) laidOut.unshift({ spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width });
+      if (covered && coverDrawn && !coverHidden) laidOut.unshift({ spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width });
       setGrid = layoutBook(root, laidOut, view, format, grid);
     }
     step('layout');

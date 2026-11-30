@@ -1816,7 +1816,7 @@ function installMenu() {
         click: (_item: Electron.MenuItem, owner?: BaseWindow) => {
           const document = focusedDocument(owner); if (document?.layout.mode === 'grid') document.window.webContents.send(channels.command, `grid-columns-${columns}`);
         } })) },
-      registered('guides', 'toggle-guides', 'checkbox'), { type: 'separator' },
+      registered('guides', 'toggle-guides', 'checkbox'), registered('cover', 'toggle-cover', 'checkbox'), { type: 'separator' },
       registered('zoom-in'), { ...registered('zoom-in'), id: 'zoom-in-equals', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true },
       registered('zoom-out'), registered('zoom-actual'), registered('zoom-fit'),
       { type: 'separator' },

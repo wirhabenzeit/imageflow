@@ -37,7 +37,7 @@ import { bookLayout, gridColumns, isRenderOrigin, renderOrigin, spreadCommands, 
 import { resolveTarget, targetAnchor, targetKey } from './edit-targets';
 import type { TargetAnchor } from './edit-targets';
 import type { BookGeometry, CanvasLayout, Command, ImportRequest, Issue, PreviewProgress, ProjectChange, ProjectSummary, Rect, RenderStatus, SourceAction, TemplateInfo } from './desktop';
-import { PanelDivider, useCanvasLayout, usePanels, useSectionOpen } from './panels';
+import { PanelDivider, useCanvasLayout, useCoverShown, usePanels, useSectionOpen } from './panels';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
 import { ActionMenu } from './ActionMenu';
@@ -432,6 +432,8 @@ export function App() {
   const [saving, setSaving] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useCanvasLayout(summary?.folder);
+  // By the book's own key, as its photo view is: the folder's name alone is shared by books of the same name.
+  const [coverShown, setCoverShown] = useCoverShown(summary?.viewKey ?? summary?.folder);
   const columns = layout.mode === 'grid' ? layout.columns : 0;
   const spreads = summary?.project.spreads ?? [];
   // A structural edit (add, delete, move, duplicate) shows at once in the frames on show, before they are replaced:
@@ -468,7 +470,7 @@ export function App() {
     return geometry.status === 'unavailable' ? undefined : geometry;
   }, [template, sequence, coverLayouts, summary?.project.format]);
   // The cover is the selected sheet: the Inspector, the outline, Book check and export follow it.
-  const coverActive = coverPicked && !!coverGeometry && !selectedSource;
+  const coverActive = coverPicked && !!coverGeometry && coverShown && !selectedSource;
   const coverState = summary?.project.cover;
   const coverDefinition = coverState && Object.hasOwn(coverLayouts, coverState.definition) ? coverLayouts[coverState.definition] : undefined;
   // The sheets by ID: a spread, or the cover (`coverInstance`). An edit finds the same sheet in the files with sheetIn.
@@ -819,6 +821,15 @@ export function App() {
       return;
     }
     if (command === 'toggle-guides') { setShowGuides((value) => !value); return; }
+    if (command === 'toggle-cover') {
+      if (!coverGeometry) return;
+      // The frames draw the book again without the cover, or with it; the reading position stays.
+      preserveViewAnchor();
+      clearCanvasEditors();
+      if (coverShown) setCoverPicked(false);
+      setCoverShown(!coverShown);
+      return;
+    }
     if (command === 'layout-vertical' || command === 'layout-grid') {
       changeLayout({ ...layout, mode: command === 'layout-grid' ? 'grid' : 'vertical' });
       return;
@@ -1299,6 +1310,8 @@ export function App() {
     setSelectedSource(undefined);
     if (id === coverInstance) {
       if (!coverGeometry) return;
+      // Going to a hidden cover, to a Book check finding on it say, shows it again.
+      if (!coverShown) { preserveViewAnchor(); setCoverShown(true); }
       setCoverPicked(true);
       if (scroll) reveal(id);
       return;
@@ -2096,7 +2109,7 @@ export function App() {
       if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); select(spreads[0].id); }
       return;
     }
-    const toCover = () => { if (coverGeometry) { event.preventDefault(); select(coverInstance); } };
+    const toCover = () => { if (coverGeometry && coverShown) { event.preventDefault(); select(coverInstance); } };
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       const next = stepPageSelection(spreads.map((item, i) => ({ id: item.id, page: sequence?.spreads[i]?.page ?? {} })),
         { spread: spread.id, side: selectedSide }, event.key === 'ArrowLeft' ? -1 : 1);
@@ -2203,7 +2216,7 @@ export function App() {
     writable, busy: !!busy || exporting || !!reload || !!agentWorking, history: summary?.history,
     canExport, canProof, canSwapPages: !coverActive && !!spread && !!template && hasFacingPages(template.format) && sequence?.spreads[index]?.span === 'spread' && canSwapPages(spread, template.spreads),
     sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value, selectionCount: selectedSpreads.length,
-    saving, activeEditor, photoProviders, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverBoxIds, layoutBoxes,
+    saving, activeEditor, photoProviders, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
     pageLabels: Object.fromEntries(spreads.map(({ id }, i) => [id, pageLabels[i]])) };
   const menuKey = JSON.stringify(menuState);
   useEffect(() => { void api?.setBookMenuState(menuState); }, [api, menuKey]);
@@ -2466,7 +2479,7 @@ export function App() {
                 left: reorder.indicator.rect.x, top: reorder.indicator.rect.y, width: reorder.indicator.rect.width, height: reorder.indicator.rect.height }}>
                 <Icon name="swap" /></div>}
               {reorder.indicator && !reorder.indicator.swap && <div className="spread-insertion" aria-hidden="true" style={{ top: reorder.indicator.top }} />}
-              <BookFrame busy={busyCursor} provisional={thumbsProvisional} project={summary.id} view="thumbs" onPrepared={pairFrames ? (id) => preparedView(id, 'thumbs') : undefined} onShown={(id) => preparedView(id, 'thumbs')}
+              <BookFrame busy={busyCursor} provisional={thumbsProvisional} project={summary.id} view="thumbs" query={coverShown ? '' : 'cover=hidden'} onPrepared={pairFrames ? (id) => preparedView(id, 'thumbs') : undefined} onShown={(id) => preparedView(id, 'thumbs')}
                 release={frameRelease} title="Spread thumbnails" onGeometry={setThumbs}
                 viewport={thumbnailViewport} hold={holdPreview} accept={acceptCandidate} />
             </div>
@@ -2553,7 +2566,7 @@ export function App() {
               >
               <div className="canvas-artwork-clip">
                 <div className="canvas-artwork">
-                  <BookFrame busy={busyCursor} provisional={bookProvisional} project={summary.id} view="book" onPrepared={pairFrames ? (id) => preparedView(id, 'book') : undefined} onShown={(id) => preparedView(id, 'book')}
+                  <BookFrame busy={busyCursor} provisional={bookProvisional} project={summary.id} view="book" query={coverShown ? '' : 'cover=hidden'} onPrepared={pairFrames ? (id) => preparedView(id, 'book') : undefined} onShown={(id) => preparedView(id, 'book')}
                     release={frameRelease} title="Book preview" cropPreview={cropPreview} onGeometry={setCanvasGeometry} onStatus={bookStatus} onTemplate={bookTemplate} onPictures={bookPictures}
                     viewport={frameViewport} hold={holdPreview} accept={acceptCandidate} inlineEditing={inlineEditing}
                     onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }} />
