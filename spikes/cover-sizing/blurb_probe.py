@@ -10,6 +10,8 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).parent
+# The measurements the app's tests check against (tests/print-presets.test.ts) are kept in tests/fixtures/cover-sizing.
+DATA = ROOT.parents[1] / 'tests' / 'fixtures' / 'cover-sizing'
 URL = 'https://www.blurb.com/make/pdf_to_book/booksize_calculator'
 PAPERS = ('standard', 'premium-matte', 'pro-uncoated-paper',
           'pro-medium-gloss-paper', 'pro_uncoated_layflat', 'pro_photo_layflat')
@@ -120,7 +122,7 @@ class Client:
 
 
 class Samples:
-    def __init__(self, root=ROOT, offline=False):
+    def __init__(self, root=DATA, offline=False):
         self.root = root
         self.offline = offline
         self.lock = threading.Lock()

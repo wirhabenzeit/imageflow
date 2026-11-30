@@ -1,7 +1,7 @@
 """Recover spine bands and verify both sides of every change across constructions."""
 import argparse
 import concurrent.futures
-from blurb_probe import (Client, PAPERS, ROOT, Samples, combinations, maximum_pages,
+from blurb_probe import (Client, DATA, PAPERS, Samples, combinations, maximum_pages,
                          spine_width, write_json)
 
 
@@ -78,7 +78,7 @@ def recover(paper, samples):
     with samples.lock:
         baseline = [row for key, row in sorted(samples.rows.items())
                     if key[:3] == ('large_square', paper, 'lithowrap')]
-    write_json(ROOT / f'blurb-bands-{paper}.json', dict(
+    write_json(DATA / f'blurb-bands-{paper}.json', dict(
         paper=paper, bands=bands, samples=baseline, boundaryVerification=verified))
     print(paper, bands, flush=True)
 

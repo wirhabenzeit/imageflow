@@ -11,7 +11,8 @@ import type { FacingFormat } from '../src/format';
 
 // The Photobook starter's print presets are template code: they import `imageflow`, which only the renderer provides.
 // Bundle them against the app's own `mm`, `pt` and `printFormat`, then check every preset against the raw printer
-// measurements in spikes/cover-sizing rather than against numbers copied from the presets.
+// measurements in tests/fixtures/cover-sizing (gathered by spikes/cover-sizing, whose README says how) rather than
+// against numbers copied from the presets.
 type Preset = { format: FacingFormat; coverFormat: CoverFormat; researched: string; sources: string[] };
 type Presets = {
   whiteWallGallerySquare(options: { paper: WhiteWallPaper }): Preset;
@@ -31,7 +32,7 @@ async function loadPresets(): Promise<Presets> {
   }
 }
 const presets = loadPresets();
-const spike = async (name: string) => JSON.parse(await readFile(resolve('spikes/cover-sizing', name), 'utf8'));
+const spike = async (name: string) => JSON.parse(await readFile(resolve('tests/fixtures/cover-sizing', name), 'utf8'));
 
 const whiteWallPapers = {
   'paper-fujiCrystal-glossy': 'fujiCrystalArchive', 'paper-fujiCrystal-semi-matte': 'fujiCrystalArchive',
