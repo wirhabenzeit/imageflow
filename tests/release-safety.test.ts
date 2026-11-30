@@ -9,7 +9,7 @@ function capture(source: string) {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { generateKeyPairSync } from 'node:crypto';
-    import { validateReleaseSecrets } from ${JSON.stringify(script('release-secrets'))};
+    import { validateReleaseSecrets, validateProvisioningProfile } from ${JSON.stringify(script('release-secrets'))};
     import { publishRelease } from ${JSON.stringify(script('release-publish'))};
     import { findRelease, publishDraft } from ${JSON.stringify(script('release-draft'))};
     import { retryBookRefresh } from ${JSON.stringify(script('ui-actions'))};
@@ -75,6 +75,23 @@ test('release preflight rejects empty or invalid API keys before any file or bui
   }
   assert.throws(() => validateReleaseSecrets({ ...secrets, APPLE_API_KEY_BASE64: '%%%%' }), /APPLE_API_KEY_BASE64 must contain valid base64/);
   assert.throws(() => validateReleaseSecrets({ ...secrets, APPLE_API_KEY_BASE64: Buffer.from('invalid PEM').toString('base64') }), /must decode to a valid P-256 private key/);
+`));
+
+test('a tag that will be published is not signed without the provisioning profile; rehearsals and local builds may be', () => check(`
+  const profile = Buffer.from('test profile').toString('base64');
+  for (const tag of ['v1.0.0', 'v1.2.3', 'v1.0.0-beta.31']) {
+    const env = { ...secrets, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: tag };
+    assert.equal(validateProvisioningProfile({ ...env, APPLE_PROVISIONING_PROFILE_BASE64: profile }), true);
+    for (const value of [undefined, '', String.fromCharCode(32, 10)]) {
+      assert.throws(() => validateProvisioningProfile({ ...env, APPLE_PROVISIONING_PROFILE_BASE64: value }), /APPLE_PROVISIONING_PROFILE_BASE64 is required and must not be empty.*has no iCloud/);
+    }
+    assert.throws(() => validateProvisioningProfile({ ...env, APPLE_PROVISIONING_PROFILE_BASE64: '%%%%' }), /must contain valid base64/);
+  }
+  // Rehearsal and other experimental tags stay drafts; a branch run or a local build is not a release.
+  for (const env of [{ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.1.0-test.1' }, { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v1.0.0-rc.1' },
+    { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'v1.0.0' }, {}]) assert.equal(validateProvisioningProfile({ ...secrets, ...env }), false);
+  // The six signing and notarization secrets are validated as before, with or without the profile.
+  validateReleaseSecrets(secrets);
 `));
 
 test('transient source retries depend on codes and remain bounded when wording changes', () => check(`

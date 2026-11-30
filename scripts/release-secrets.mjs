@@ -22,7 +22,23 @@ export function validateReleaseSecrets(env = process.env) {
     throw new Error('APPLE_API_KEY_BASE64 must decode to a valid P-256 private key.');
   }
 }
+/** The tags the release workflow publishes: final versions and betas. Rehearsals (`-test.N`) and other prereleases stay drafts (release-publish.mjs). */
+export const publishedTag = (tag) => /^v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(tag ?? '');
+/**
+ * A release people install needs the Developer ID provisioning profile: without it the app is signed without iCloud
+ * (docs/signing.md), which nothing else would notice. Required when the workflow runs for a tag it will publish;
+ * a rehearsal tag, an upgrade-test fixture or a local build may go without. Returns whether it was required.
+ */
+export function validateProvisioningProfile(env = process.env) {
+  if (env.GITHUB_REF_TYPE !== 'tag' || !publishedTag(env.GITHUB_REF_NAME)) return false;
+  try { decodeSecret(env, 'APPLE_PROVISIONING_PROFILE_BASE64'); }
+  catch (error) { throw new Error(error.message + ' ' + env.GITHUB_REF_NAME + ' will be published, and a release signed without the provisioning profile has no iCloud.'); }
+  return true;
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   validateReleaseSecrets();
-  console.log('Required release secrets are present and the API private key is valid.');
+  // The profile is checked here once the workflow step passes it (an unset secret arrives as an empty value), so its
+  // absence stops the release before the build; `mac-credentials.mjs sign` requires it in any case.
+  const profile = 'APPLE_PROVISIONING_PROFILE_BASE64' in process.env && validateProvisioningProfile();
+  console.log('Required release secrets are present and the API private key is valid.' + (profile ? ' The provisioning profile is present.' : ''));
 }
