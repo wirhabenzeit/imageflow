@@ -50,7 +50,7 @@ try {
   // Copy/link belongs to this book and is undoable.
   await page.locator('.canvas').focus();
   const policyBefore = await page.evaluate(async () => (await window.imageflow.currentProject()).value.id);
-  await menuAction(app, 'Copy Assets into Book');
+  await menuAction(app, 'Copy Imported Files into Book');
   await until(async () => { const value = await current(page); return value.id !== policyBefore && value.project.importMode === 'link'; });
   await ready(page);
   const undoBefore = await page.evaluate(async () => (await window.imageflow.currentProject()).value.id);
@@ -131,7 +131,7 @@ try {
   assert.ok(returned.sheet.y < returned.viewport.y + returned.viewport.height && returned.sheet.y + returned.sheet.height > returned.viewport.y, 'Editor reveals the last presented spread');
   // Mixed recursive imports skip unknown files and hidden folders, following the book's policy.
   const importBefore = await page.evaluate(async () => (await window.imageflow.currentProject()).value.id);
-  await menuAction(app, 'Copy Assets into Book');
+  await menuAction(app, 'Copy Imported Files into Book');
   await until(async () => { const value = await current(page); return value.id !== importBefore && value.project.importMode === 'link'; });
   await ready(page);
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, external);

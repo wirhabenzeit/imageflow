@@ -130,7 +130,7 @@ export async function testBook(app, path, create = false) {
   return page;
 }
 export async function menuAction(app, name) {
-  const labels = { 'New project…': 'New Book…', 'Open project…': 'Open…', Reload: 'Reload from Disk', 'Reload Book': 'Reload from Disk',
+  const labels = { 'New project…': 'New Book…', 'Open project…': 'Open…', Reload: 'Version on Disk', 'Reload Book': 'Version on Disk',
     'Agent Connections…': 'Connect an Agent…', 'Move Spread Down': 'Move Down', 'Move Spread Up': 'Move Up', 'Add Spread': 'New Spread',
     'Show Book Check': 'Check Book', 'Save a Copy…': 'Duplicate…', 'Assets…': 'Manage Assets…' };
   const ids = { 'Delete Spread': 'delete-spread', 'Undo Book Edit': 'undo', 'Redo Book Edit': 'redo', 'Undo Project Edit': 'undo', 'Redo Project Edit': 'redo' };
@@ -155,7 +155,7 @@ export async function popupAction(app, page, trigger, label, click = {}) {
   await app.evaluate(({ Menu }, label) => {
     globalThis.popupItems = [];
     Menu.prototype.popup = function ({ callback }) {
-      globalThis.popupItems = this.items.map(({ label, enabled, type }) => ({ label, enabled, type }));
+      globalThis.popupItems = this.items.map(({ label, enabled, type, accelerator, registerAccelerator }) => ({ label, enabled, type, accelerator, registerAccelerator }));
       const item = this.items.find((item) => item.label === label);
       if (label && (!item || !item.enabled)) throw new Error('Unavailable popup action: ' + label);
       if (item) item.click(item);
@@ -244,7 +244,7 @@ export async function waitForPage(page, predicate, argument, { timeout = 30000 }
 export async function clickPage(page, x, y) {
   const other = await page.evaluate(([x, y]) => {
     const hit = document.elementFromPoint(x, y);
-    if (!hit?.closest('.canvas .stage') || hit.closest('.inline-editor, .inline-text-editor, .edit-popover, .crop-toolbar, .element-editor')) return false;
+    if (!hit?.closest('.canvas .stage') || hit.closest('.inline-editor, .inline-text-editor, .edit-popover, .editing-bar, .element-editor')) return false;
     const sheet = document.querySelector('.canvas .sheet-selection');
     const active = sheet?.dataset.layoutMode === 'spread' ? document.querySelector('.canvas .active-spread-page') : sheet;
     const selected = active?.getBoundingClientRect();

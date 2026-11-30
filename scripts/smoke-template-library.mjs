@@ -228,6 +228,16 @@ try {
     dialog.showMessageBox = async (...args) => { globalThis.messages.push(args.at(-1)); return { response: responses.shift() ?? 1, checkboxChecked: false }; };
   });
   const trusted = await editor.locator('iframe.book-frame-book[data-current][data-ready]').getAttribute('src');
+  // The item is in the Book menu, and only a trusted book offers it.
+  const stopTrusting = async (expected) => {
+    for (let attempt = 0; ; attempt++) {
+      const enabled = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(({ label }) => label === 'Book').submenu.getMenuItemById('stop-trusting-book')?.enabled);
+      if (enabled === expected) return;
+      assert.ok(attempt < 100, 'Stop Trusting This Book’s Template… is ' + (expected ? 'enabled' : 'disabled') + ': ' + enabled);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+  await stopTrusting(true);
   await app.evaluate(({ BrowserWindow, Menu }) => {
     const owner = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === 'imageflow://editor/');
     Menu.getApplicationMenu().getMenuItemById('stop-trusting-book').click(undefined, owner);
@@ -237,6 +247,7 @@ try {
     const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
     return frame && frame.getAttribute('src') !== src;
   }, trusted);
+  await stopTrusting(false);
   // Opening an editor asks, as for a book from elsewhere.
   assert.deepEqual(await editorNetwork(editor), []);
   const question = await shown('Trust this book’s template?');

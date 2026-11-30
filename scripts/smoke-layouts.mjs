@@ -68,7 +68,7 @@ try {
   };
   const setCrop = async (box, values) => {
     await openBox(box);
-    const toolbar = w.locator('.crop-content');
+    const toolbar = w.locator('.crop-toolbar');
     await popupAction(app, w, toolbar.locator('.crop-more .action-menu-trigger'), 'Crop Values…');
     for (const [label, value] of Object.entries(values)) {
       await rerendered(async () => {
@@ -179,8 +179,20 @@ try {
   // Undo restores the previous layout in one step, and closes crop mode opened on the switched spread.
   await openBox('Left photo');
   await w.locator('.crop-editor').waitFor();
+  // While the crop is open, Presentation is unavailable in the View menu as on the toolbar.
+  const presents = async (expected) => {
+    for (let attempt = 0; ; attempt++) {
+      const enabled = await app.evaluate(({ Menu }) => ['presentation', 'presentation-start'].map((id) => Menu.getApplicationMenu().getMenuItemById(id).enabled));
+      if (enabled.every((value) => value === expected)) return;
+      assert.ok(attempt < 100, 'Presentation is ' + (expected ? 'available' : 'unavailable') + ': ' + enabled);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  };
+  await presents(false);
+  assert.equal(await button('Presentation').isDisabled(), true);
   await rerendered(() => button('Undo').click());
   await w.waitForFunction(() => !document.querySelector('.crop-editor'));
+  await presents(true);
   assert.equal((await settlements()).definition, 'grid');
   await rerendered(() => button('Redo').click());
   assert.equal((await settlements()).definition, 'pair');

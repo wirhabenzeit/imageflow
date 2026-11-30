@@ -1,3 +1,4 @@
+import { DoneButton } from './EditingBar';
 import { Icon } from './Icon';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,12 +17,16 @@ import type { Dimensions, Placement, Turn } from './spread';
 // A box the template draws with a render callback (`custom`) is not covered by a plain copy of the photo: the book frame
 // draws the gesture's placement through the template (`preview`), and the frame here only takes the gestures, so the
 // template's mask or artwork follows the crop. The faded photo still shows around the frame.
-export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, custom = false, preview, children }: {
+export function CropEditor({ label, frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, custom = false, preview, children }: {
+  // The box's label, which names the toolbar as the other bars are named: "Edit Main photo".
+  label: string;
   frame: Rect; photo: Dimensions; src: string; placement?: Placement; toolbarHost?: HTMLElement | null;
   // Backspace or Delete: takes the photo out of its box (UI-020), as Remove photo does.
   remove?: () => void;
   inchesPerPixel?: number; resolution?: { min: number; target: number };
-  settling: boolean; save: (placement: Placement) => void; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
+  settling: boolean;
+  // `notice` replaces the status line's "Crop updated", for Reset Crop.
+  save: (placement: Placement, notice?: string) => void; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
   children?: ReactNode;
 }) {
   const aspect = frame.width / frame.height;
@@ -42,19 +47,23 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
   }, [savedKey]);
 
   // Saves the current placement now, or after a pause for gestures that arrive as many small events.
-  function commit() {
+  function commit(notice?: string) {
     clearTimeout(pending.current);
     pending.current = undefined;
     setActive(false);
     // The App compares with the project when the edit applies; an unchanged crop saves nothing.
-    save(latest.current);
+    save(latest.current, notice);
   }
   function commitSoon() {
     setActive(true);
     clearTimeout(pending.current);
-    pending.current = setTimeout(commit, 450);
+    pending.current = setTimeout(() => commit(), 450);
   }
   function finish() {
+    // A value being typed in one of the toolbar's fields applies, as it does on leaving the field. A press outside
+    // gets here before the field loses focus, and the field is gone before it would.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && toolbar.current?.contains(focused)) focused.blur();
     if (pending.current) commit();
     close();
   }
@@ -132,11 +141,13 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
   }, []);
 
   // Canvas shortcuts apply only when no control has focus: a focused button or the zoom slider handles its own
-  // Enter, Space and arrow keys. Escape and Enter deselect the photo, from its toolbar too.
+  // Enter, Space and arrow keys. Escape and Enter deselect the photo, as Done does: every gesture is already saved as
+  // its own Undo step, so there is nothing for Escape to discard. Escape does so from the toolbar too.
   const keys = useEffectEvent((event: KeyboardEvent) => {
-    if (settling || event.defaultPrevented) return;
-    // The nested menu or action panel handles Escape first, before it can end crop editing.
-    if (event.key === 'Escape' && toolbar.current?.querySelector('.crop-actions [role="dialog"], .crop-actions details[open]')) return;
+    if (settling || event.defaultPrevented || event.isComposing) return;
+    // A flyout open above the toolbar (photo actions, the caption, More settings, a list) handles Escape first, before
+    // it can end crop editing.
+    if (event.key === 'Escape' && toolbar.current?.querySelector('[role="dialog"]')) return;
     const control = (event.target as HTMLElement).closest?.('button, summary, input, select, textarea, a[href], [role="radio"], [role="option"], [contenteditable]');
     // A button has no use for Backspace or Delete: they remove the photo from a button that selected it too, such as
     // the Inspector's Edit button (UI-020). Text fields, lists and menus keep them.
@@ -156,12 +167,16 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
       if (event.key === 'Escape' && toolbar.current?.contains(control)) {
         event.preventDefault();
         event.stopPropagation();
+        // Escape is Done here.
         finish();
       }
       return;
     }
     const step = event.shiftKey ? 0.05 : 0.01;
-    const nudge = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
+    // With Command, Control or Option these keys are not the photo's: ⌘+ and ⌘− zoom the canvas from the View menu,
+    // which only sees a key this handler leaves alone. Shift is the larger nudge.
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+    const nudge = plain ? { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key] : undefined;
     if (event.key === 'Escape' || event.key === 'Enter') finish();
     // Option is allowed: German and Swiss layouts, among others, type the brackets with it.
     else if (turn && (event.key === '[' || event.key === ']') && !event.metaKey && !event.ctrlKey) {
@@ -169,10 +184,10 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
       if (pending.current) commit();
       turn(event.key === '[' ? 'left' : 'right');
     }
-    else if (event.key === '+' || event.key === '=') {
+    else if (plain && (event.key === '+' || event.key === '=')) {
       zoomAround(1.1);
       commitSoon();
-    } else if (event.key === '-') {
+    } else if (plain && event.key === '-') {
       zoomAround(1 / 1.1);
       commitSoon();
     } else if (nudge) {
@@ -222,27 +237,27 @@ export function CropEditor({ frame, photo, src, placement: saved, inchesPerPixel
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
       {!custom && <img src={src} alt="" draggable={false} style={{ left: left - frame.x, top: top - frame.y, ...image }} />}
     </div>
-    {!settling && toolbarHost && createPortal(<div ref={toolbar} className="item-controls crop-toolbar" role="toolbar" aria-label="Photo"
+    {!settling && toolbarHost && createPortal(<div ref={toolbar} className="item-controls editing-bar crop-toolbar" role="toolbar" aria-label={'Edit ' + label}
       onPointerDown={(event) => event.stopPropagation()}>
-      <button type="button" aria-label="Zoom out" onClick={zoomButton(1 / 1.25)}><Icon name="minus" /></button>
+      <button type="button" aria-label="Zoom out" title="Zoom Out (−)" onClick={zoomButton(1 / 1.25)}><Icon name="minus" /></button>
       <input type="range" aria-label="Zoom" min={0} max={Math.log(maxZoom)} step={0.01} value={Math.log(placement.zoom)}
         onChange={(event) => {
           zoomAround(Math.exp(event.target.valueAsNumber) / latest.current.zoom);
           // Keys and drags on the slider save after a pause, so a run of steps is one Undo step.
           commitSoon();
-        }} onPointerUp={commit} />
-      <button type="button" aria-label="Zoom in" onClick={zoomButton(1.25)}><Icon name="plus" /></button>
+        }} onPointerUp={() => commit()} />
+      <button type="button" aria-label="Zoom in" title="Zoom In (+)" onClick={zoomButton(1.25)}><Icon name="plus" /></button>
       <span className="crop-zoom">{placement.zoom.toFixed(1)}×</span>
       {ppi !== undefined && <span className={'crop-ppi' + quality}
         title={resolution ? 'Print resolution · minimum ' + resolution.min + ' ppi, target ' + resolution.target + ' ppi' : 'Print resolution'}>
         {Math.round(ppi)} ppi</span>}
-      <button type="button" onClick={() => {
+      <button type="button" title="Fit the photo to its frame. Arrow keys move the photo, ⇧ with them in larger steps." onClick={() => {
         latest.current = normal(centered);
         setPlacement(latest.current);
-        commit();
-      }}>Fit</button>
+        commit('Crop reset');
+      }}>Reset Crop</button>
       {children}
-      <button type="button" className="primary" onClick={finish}>Done</button>
+      <DoneButton shortcut="↩" done={finish} />
     </div>, toolbarHost)}
   </div>;
 }

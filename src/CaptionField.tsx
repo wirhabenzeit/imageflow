@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { CloseButton, DiscardPrompt } from './EditingBar';
 import type { ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import type { Edit } from './Inspector';
@@ -55,7 +56,7 @@ export function captionEdit(summary: Pick<ProjectSummary, 'photoIndex' | 'photoP
 }
 
 // The caption as typed, saved on leaving the field, on ⌘Return, and when the field goes away, such as when a click
-// elsewhere deselects the photo; Escape keeps the saved caption.
+// elsewhere deselects the photo; Escape keeps the saved caption, after asking when one was typed.
 // `printed` is false at a box whose layout never prints the caption (`printsCaption`); the field says so, as a caption
 // typed there changes nothing on this page.
 export function CaptionField({ summary, photo, label = 'Caption', usage, save, autoFocus = false, done, printed }: {
@@ -71,21 +72,43 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
   const live = useRef({ saved, save });
   live.current = { saved, save };
   const type = (value: string | undefined) => { typed.current = value; setDraft(value); };
+  // Escape asks before it takes back a caption that was typed (DiscardPrompt). While it asks, the field losing focus to
+  // the question does not save (`held`); the field going away still does.
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [asking, setAsking] = useState(false);
+  const held = useRef(false);
+  const answer = (keep: boolean) => {
+    held.current = false;
+    setAsking(false);
+    if (!keep) type(undefined);
+    if (!keep && done) done(); else field.current?.focus();
+  };
   const commit = () => {
+    if (held.current) return;
     const value = typed.current;
     typed.current = undefined;
     if (value !== undefined && value !== live.current.saved) live.current.save(value);
   };
   useEffect(() => { if (typed.current === undefined) setDraft(undefined); }, [saved]);
-  useEffect(() => () => commit(), []);
+  useEffect(() => () => { held.current = false; commit(); }, []);
   const places = usage.photo[photo]?.length ?? 0;
   return <div className="field caption-field">
     <label className="field-name" htmlFor={id}>{label}</label>
-    <textarea id={id} rows={3} value={draft ?? saved} placeholder={provided} aria-label={'Caption of ' + photoName(summary, photo)}
+    <textarea ref={field} id={id} rows={3} value={draft ?? saved} placeholder={provided} aria-label={'Caption of ' + photoName(summary, photo)}
       data-autofocus={autoFocus || undefined} onFocus={autoFocus ? (event) => event.target.select() : undefined}
-      onChange={(event) => type(event.target.value)} onBlur={commit}
+      onChange={(event) => { held.current = false; setAsking(false); type(event.target.value); }} onBlur={commit}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') type(undefined);
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Escape') {
+          // Escape again keeps editing, from the field as from the question.
+          if (asking) { event.preventDefault(); event.stopPropagation(); answer(true); return; }
+          // With nothing typed, Escape is left to the panel or editor around the field, which closes.
+          if (typed.current === undefined || typed.current === live.current.saved) { type(undefined); return; }
+          event.preventDefault();
+          event.stopPropagation();
+          held.current = true;
+          setAsking(true);
+        }
         // ⌘Return saves; it closes the caption's own panel, or is left to the editor around the field, which closes then.
         else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
           commit();
@@ -93,6 +116,7 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
         }
         else if (event.key === 'Enter') event.stopPropagation();
       }} />
+    {asking && <DiscardPrompt inline subject="Caption" keep={() => answer(true)} discard={() => answer(false)} />}
     {printed === false && <small className="field-description caption-not-printed">This layout doesn’t print captions.</small>}
     <small className="field-description">{places > 1 ? 'Belongs to the photo, also in the ' + (places - 1) + (places === 2 ? ' other place' : ' other places') + ' it is placed.' : 'Belongs to the photo, wherever it is placed.'}</small>
   </div>;
@@ -120,8 +144,15 @@ export function CaptionButton({ summary, photo, usage, save, request, printed }:
     if (!open) return;
     root.current?.querySelector('textarea')?.focus();
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
-    // After the field's own handler, which takes back what was typed.
-    const keys = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
+    // After the field's own handler, which keeps Escape to itself while there is typing to ask about. While the field
+    // asks, Escape from anywhere else in the panel keeps editing too: closing would save the caption being asked about.
+    const keys = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const keep = root.current?.querySelector<HTMLElement>('[role="alertdialog"] button');
+      if (keep) keep.click(); else close();
+    };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', keys);
     return () => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', keys); };
@@ -129,8 +160,8 @@ export function CaptionButton({ summary, photo, usage, save, request, printed }:
   if (printed === false && !open) return null;
   return <div ref={root} className="crop-actions">
     {printed !== false && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Caption…</button>}
-    {open && <div className="crop-action-panel" role="dialog" aria-label="Photo caption">
-      <header><strong>Caption</strong><button type="button" aria-label="Close caption" onClick={close}>×</button></header>
+    {open && <div className="bar-flyout crop-action-panel" role="dialog" aria-label="Photo caption">
+      <header><strong>Caption</strong><CloseButton label="Close caption" close={close} /></header>
       <CaptionField key={photo} summary={summary} photo={photo} usage={usage} save={save} autoFocus done={close} label="Text" printed={printed} />
     </div>}
   </div>;

@@ -191,7 +191,7 @@ try {
     // A file of its own: the same bytes as the book's track would be recognised as already in the book (F-044).
     await writeFile(original, (await readFile(sample, 'utf8')) + '\n<!-- ' + mode + ' -->\n');
     await openDialog([original]);
-    if (((await read()).importMode ?? 'copy') !== mode) await rerendered(() => menuAction(app, 'Copy Assets into Book'));
+    if (((await read()).importMode ?? 'copy') !== mode) await rerendered(() => menuAction(app, 'Copy Imported Files into Book'));
     await openRoute();
     assert.equal(await routeEditor.getByRole('combobox', { name: 'File import mode' }).count(), 0);
     await routeEditor.getByRole('combobox', { name: 'GPX track' }).selectOption(':choose');

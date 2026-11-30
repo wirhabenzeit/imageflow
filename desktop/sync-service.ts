@@ -340,7 +340,7 @@ export class SyncService {
   }
 
   /**
-   * Templates → Stop Trusting This Book's Template…: an untrusted book never continues syncing, so it also stops here
+   * Book → Stop Trusting This Book's Template…: an untrusted book never continues syncing, so it also stops here
    * (`enabled: false`). Local to this Mac: other Macs keep the book trusted and syncing.
    */
   async distrust(folder: string) {

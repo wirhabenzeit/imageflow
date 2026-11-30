@@ -42,7 +42,7 @@ export function claudeExtension(options: { launch: McpLaunch; version: string; t
     long_description: 'Connects Claude to the ImageFlow app on this Mac. Keep ImageFlow open with agent access turned on. Edits go through ImageFlow with Undo.',
     author: { name: 'ImageFlow', url: 'https://github.com/wirhabenzeit/imageflow' },
     homepage: 'https://github.com/wirhabenzeit/imageflow',
-    documentation: 'https://github.com/wirhabenzeit/imageflow/blob/main/docs/mcp.md',
+    documentation: 'https://wirhabenzeit.github.io/imageflow/mcp',
     support: 'https://github.com/wirhabenzeit/imageflow/issues',
     repository: { type: 'git', url: 'https://github.com/wirhabenzeit/imageflow.git' },
     license: 'MIT',

@@ -4,6 +4,7 @@ import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { SourceUsage } from './editing';
+import { DiscardPrompt, DoneButton } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } from './inline-caption';
 import type { CaptionPlace } from './inline-caption';
@@ -203,11 +204,11 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   // but it is this editor's save, not a change to warn about, so no recovery message shows meanwhile.
   const message = problem || (stale ? (opened.caption ? 'This caption' : 'This field') + ' changed while you were typing. Copy your text below, then choose Discard to continue.'
     : blocked && !finishing ? blocked + ' Your typing is kept. Wait, or copy it below and choose Discard to continue.' : '') || error;
-  const toolbar = host && createPortal(<div className="item-controls crop-toolbar inline-editor-bar inline-text-bar" ref={panel} role="toolbar"
+  const toolbar = host && createPortal(<div className="item-controls editing-bar inline-editor-bar" ref={panel} role="toolbar"
     aria-label={'Edit ' + opened.param.label} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
       event.stopPropagation();
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
       event.preventDefault();
       if (confirming) keepEditing(); else requestDiscard();
     }}>
@@ -220,15 +221,10 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
           onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
           onClick={() => frame.current?.contentWindow?.postMessage({ type: 'text-format', mark }, renderOrigin)}>{letter}</button>)}
     </span>}
-    {confirming && !finishing ? <div className="inline-text-note inline-text-confirm" role="alertdialog" aria-label="Discard changes">
-      <p>Discard your changes to {opened.param.label}?</p>
-      <div className="inline-text-actions">
-        <button type="button" autoFocus onClick={keepEditing}>Keep Editing</button>
-        <button type="button" onClick={close}>Discard Changes</button>
-      </div></div>
-    : message ? <div className="inline-text-recovery" role="alert"><p>{message}</p>
+    {confirming && !finishing ? <DiscardPrompt subject={opened.param.label} keep={keepEditing} discard={close} />
+    : message ? <div className="bar-flyout inline-text-recovery" role="alert"><p>{message}</p>
       <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>
-    : recovered && !finishing && <div className="inline-text-note inline-text-restore" role="status">
+    : recovered && !finishing && <div className="bar-flyout inline-text-note inline-text-restore" role="status">
       <p>Unsaved text from {draftTime(recovered.at)}{recovered.before !== opened.before ? ', typed before this field last changed' : ''}:</p>
       <blockquote>{recovered.text.length > 160 ? recovered.text.slice(0, 160) + '…' : recovered.text || '(empty)'}</blockquote>
       <div className="inline-text-actions">
@@ -236,9 +232,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
         <button type="button" onClick={() => dismissRestore(recovered)}>Dismiss</button>
       </div></div>}
     <button type="button" disabled={finishing} onClick={close}>Discard</button>
-    <button type="button" className="primary" aria-label="Done" title={'Save (' + saveKey + ')'}
-      disabled={finishing || flushing !== undefined} onClick={() => requestClose()}>
-      Done <kbd className="inline-text-shortcut">{saveKey}</kbd></button>
+    <DoneButton shortcut={saveKey} disabled={finishing || flushing !== undefined} done={() => requestClose()} />
   </div>, host);
   return <>
     <div ref={inlineBox} className={'inline-editor inline-text-editor' + (ready && !failed ? ' showing' : '')}

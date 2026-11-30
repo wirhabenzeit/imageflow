@@ -446,15 +446,17 @@ function secureWindow(owner: BrowserWindow) {
   followAppearance(owner);
   owner.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 }
+// The windows below keep the title they are opened with, which the Window menu lists: the page's own is the app's name.
 function showStart() {
   if (quitting) return;
   if (startWindow && !startWindow.isDestroyed()) { focus(startWindow); return; }
-  const owner = new BrowserWindow({ title: 'ImageFlow', width: 800, height: 570, minWidth: 680, minHeight: 480,
+  const owner = new BrowserWindow({ title: 'Welcome to ImageFlow', width: 800, height: 570, minWidth: 680, minHeight: 480,
     show: false, ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : {}), webPreferences: windowOptions() });
   startWindow = owner;
   secureWindow(owner);
   owner.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   owner.once('ready-to-show', () => { if (!hidden) owner.show(); });
+  owner.on('page-title-updated', (event) => event.preventDefault());
   owner.once('closed', () => { if (startWindow === owner) startWindow = null; });
   void owner.loadURL(startURL).catch((error) => console.error('ImageFlow could not open its start window', error));
 }
@@ -467,6 +469,7 @@ function showTemplates() {
   secureWindow(owner);
   owner.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   owner.once('ready-to-show', () => focus(owner));
+  owner.on('page-title-updated', (event) => event.preventDefault());
   owner.once('closed', () => { if (templatesWindow === owner) templatesWindow = null; });
   void owner.loadURL(templatesURL).catch((error) => report(owner, error));
 }
@@ -513,6 +516,7 @@ function showSync() {
   secureWindow(owner);
   owner.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   owner.once('ready-to-show', () => focus(owner));
+  owner.on('page-title-updated', (event) => event.preventDefault());
   owner.once('closed', () => { if (syncWindow === owner) syncWindow = null; });
   void owner.loadURL(syncURL).catch((error) => report(owner, error));
 }
@@ -1090,6 +1094,7 @@ async function stopTrustingBook(owner: BaseWindow | undefined) {
   // An untrusted book never continues syncing (ADR 0012, section 2): it stops on this Mac, and the remote is left as it
   // is. Through the session, so it waits for nothing and never interrupts a sync of the book.
   await document.stopTrusting();
+  updateMenus();
 }
 
 /** Library entries with why their network access needs no question, for Manage Templates and New Book. */
@@ -1731,16 +1736,36 @@ function syncBackendChanged() {
 }
 
 const presentationZoom = new Set<RegisteredCommand>(['zoom-in', 'zoom-out', 'zoom-actual', 'zoom-fit']);
+/** Which of a book's windows the menu bar serves, when it is not the book window: see `BookMenuState.window`. */
+function bookWindow(document: DocumentSession, owner: BaseWindow | null | undefined): BookMenuState['window'] {
+  if (!owner || owner === document.window) return undefined;
+  return owner === assetsWindows.get(document)?.window ? 'assets' : 'other';
+}
+/**
+ * Whether each open book is trusted, as the menus last read it: the answer comes from the book's grants, so the menus
+ * are updated again when it differs from the one they showed.
+ */
+const trustedBooks = new WeakMap<DocumentSession, boolean>();
+function readTrust(document: DocumentSession) {
+  void bookTrusted(document.book.folder).then((trusted) => {
+    if (trustedBooks.get(document) === trusted) return;
+    trustedBooks.set(document, trusted);
+    if (!document.closing) updateMenus();
+  }, () => {});
+}
+const site = 'https://wirhabenzeit.github.io/imageflow/';
 function installMenu() {
   const registered = (id: RegisteredCommand, command: Command | undefined = id as Command, type?: 'checkbox' | 'radio'): MenuItemConstructorOptions => {
     const item = commandState(id, emptyMenuState);
-    return { ...item, type, acceleratorWorksWhenHidden: false, click: (_item, owner) => {
+    return { ...item, type, acceleratorWorksWhenHidden: false, click: (_item, from) => {
+      // A click that names no window is for the focused one, in finding the book as in telling which of its windows it is.
+      const owner = from ?? BrowserWindow.getFocusedWindow();
       const document = focusedDocument(owner);
       // In a presentation the zoom commands zoom the presentation: AppKit runs a menu's shortcut before the page sees the key.
       if (document && owner instanceof BrowserWindow && presentationZoom.has(id) && presentationWindows.documentFor(owner) === document) {
         owner.webContents.send(channels.command, id); return;
       }
-      if (!document || !commandState(id, document.menuState ?? emptyMenuState).enabled) return;
+      if (!document || !commandState(id, { ...emptyMenuState, ...document.menuState, window: bookWindow(document, owner) }).enabled) return;
       if ((id === 'undo' || id === 'redo') && owner === assetsWindows.get(document)?.window) {
         void document.run(async () => document.notify({ value: document.activate(await document.projectSession.undo(id)) }))
           .then((result) => { if ('error' in result) report(owner as BrowserWindow, new Error(result.error)); });
@@ -1761,6 +1786,7 @@ function installMenu() {
       { role: 'about' }, { type: 'separator' },
       { id: 'check-updates', label: 'Check for Updates…', click: () => { showSettings('general'); updates.check(); } },
       { id: 'restart-update', label: 'Restart to Update', enabled: updates.state.status === 'ready', click: () => updates.restart() },
+      { type: 'separator' },
       { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => showSettings() },
       { type: 'separator' }, { role: 'services' }, { type: 'separator' },
       { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
@@ -1773,7 +1799,7 @@ function installMenu() {
       } },
       { role: 'recentDocuments', submenu: [{ role: 'clearRecentDocuments' }] },
       { type: 'separator' }, { role: 'close' }, registered('save-copy'), registered('rename-book'), registered('move-book'),
-      { label: 'Revert To', submenu: [registered('revert-opened'), registered('reload')] },
+      registered('reveal-book'), { label: 'Revert To', submenu: [registered('revert-opened'), registered('reload')] },
       { type: 'separator' },
       registered('export'), registered('export-proof'), { type: 'separator' },
       { label: 'Sync', submenu: [
@@ -1785,10 +1811,10 @@ function installMenu() {
             if (document && !document.closing) void syncCommand(document, action).catch((error) => report(document.window, error));
           } }]),
         { type: 'separator' as const },
-        { id: 'sync-manage', label: 'Manage Synced Books…', enabled: false, click: () => showSync() },
+        // One of the two, whichever applies (updateMenus): the books that sync once sync is set up, its set-up before.
+        { id: 'sync-manage', label: 'Manage Synced Books…', visible: false, click: () => showSync() },
         { id: 'sync-setup', label: 'Set Up Sync…', click: () => showSettings('sync') },
       ] },
-      { type: 'separator' }, registered('reveal-book'),
     ] },
     { label: 'Edit', submenu: [
       registered('undo'), registered('redo'),
@@ -1798,49 +1824,59 @@ function installMenu() {
     ] },
     { label: 'Book', submenu: [
       registered('add-spread'), registered('duplicate-spread'), registered('delete-spread'),
-      { type: 'separator' }, registered('move-spread-up'), registered('move-spread-down'), registered('swap-pages'),
+      { type: 'separator' }, registered('move-spread-up'), registered('move-spread-down'), registered('move-spread-start'), registered('move-spread-end'), registered('swap-pages'),
       { type: 'separator' }, registered('book-check'),
+      // The book's own template, as opposed to the library in Templates.
+      { type: 'separator' }, { id: 'rebuild-dependencies', label: 'Rebuild Template Dependencies', enabled: false, click: (_item, owner) => void rebuildBookDependencies(owner) },
+      { id: 'stop-trusting-book', label: 'Stop Trusting This Book’s Template…', enabled: false, click: (_item, owner) => void stopTrustingBook(owner) },
     ] },
     { label: 'Assets', submenu: [
-      registered('import'), registered('import-lightroom'), registered('import-photos'),
-      { type: 'separator' }, registered('manage-sources'), registered('copy-assets', 'copy-assets', 'checkbox'),
+      registered('import'), registered('import-lightroom'), registered('import-photos'), registered('copy-assets', 'copy-assets', 'checkbox'),
+      { type: 'separator' }, registered('manage-sources'),
     ] },
-    { label: 'Templates', submenu: [{ label: 'Manage Templates…', click: () => showTemplates() },
-      { type: 'separator' }, { id: 'rebuild-dependencies', label: 'Rebuild Template Dependencies', enabled: false, click: (_item, owner) => void rebuildBookDependencies(owner) },
-      { id: 'stop-trusting-book', label: 'Stop Trusting This Book’s Template…', enabled: false, click: (_item, owner) => void stopTrustingBook(owner) }] },
+    { label: 'Templates', submenu: [{ label: 'Manage Templates…', click: () => showTemplates() }] },
     { label: 'View', submenu: [
       registered('sidebar', 'toggle-project'), registered('inspector', 'toggle-inspector'), registered('sources', 'toggle-sources'),
-      { type: 'separator' }, registered('layout-vertical', 'layout-vertical', 'radio'), registered('layout-grid', 'layout-grid', 'radio'),
-      { label: 'Columns', id: 'grid-columns', submenu: gridColumns.map((columns) => ({ id: 'grid-columns-' + columns,
-        label: columns === 1 ? '1 Column' : columns + ' Columns', type: 'radio' as const,
-        click: (_item: Electron.MenuItem, owner?: BaseWindow) => {
-          const document = focusedDocument(owner); if (document?.layout.mode === 'grid') document.window.webContents.send(channels.command, `grid-columns-${columns}`);
-        } })) },
-      registered('guides', 'toggle-guides', 'checkbox'), registered('cover', 'toggle-cover', 'checkbox'), { type: 'separator' },
-      registered('zoom-in'), { ...registered('zoom-in'), id: 'zoom-in-equals', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true },
-      registered('zoom-out'), registered('zoom-actual'), registered('zoom-fit'),
       { type: 'separator' },
-      { label: 'Sort Photos By', submenu: [registered('photos-sort-capture', undefined, 'radio'), registered('photos-sort-name', undefined, 'radio'), registered('photos-sort-import', undefined, 'radio')] },
-      { label: 'Group Photos', submenu: [registered('photos-group-none', undefined, 'radio'), registered('photos-group-day', undefined, 'radio'),
-        { label: 'By Time Gap', submenu: [registered('photos-gap-30', undefined, 'radio'), registered('photos-gap-120', undefined, 'radio'), registered('photos-gap-360', undefined, 'radio'), registered('photos-gap-custom')] }] },
-      registered('photos-show-time', undefined, 'checkbox'), registered('photos-show-source', undefined, 'checkbox'),
-      // A submenu of marks for each provider that declares any (ADR 0014), shown by updateMenus() only while the book
-      // has photos of it. Lightroom Classic's ends in a line to the plugin update while the one connected is too old.
-      ...sourceProperties.map(({ provider, label, properties }): MenuItemConstructorOptions => ({ id: 'photos-provider-' + provider, label, visible: false, submenu: [
-        ...properties.map((spec) => registered(propertyCommand(spec.id), undefined, 'checkbox')),
-        ...provider === 'lightroom' ? [{ id: 'lightroom-update-separator', type: 'separator' as const, visible: false },
-          { id: 'lightroom-update', label: lightroomUpdateLabel, visible: false, click: () => showSettings('sources') }] : [],
-      ] })),
+      { label: 'Canvas Layout', id: 'canvas-layout', submenu: [registered('layout-vertical', 'layout-vertical', 'radio'), registered('layout-grid', 'layout-grid', 'radio'),
+        { type: 'separator' }, { label: 'Columns', id: 'grid-columns', submenu: gridColumns.map((columns) => ({ id: 'grid-columns-' + columns,
+          label: columns === 1 ? '1 Column' : columns + ' Columns', type: 'radio' as const,
+          click: (_item: Electron.MenuItem, from?: BaseWindow) => {
+            const owner = from ?? BrowserWindow.getFocusedWindow();
+            const document = focusedDocument(owner);
+            if (document?.layout.mode === 'grid' && !bookWindow(document, owner)) document.window.webContents.send(channels.command, `grid-columns-${columns}`);
+          } })) }] },
+      { type: 'separator' }, registered('guides', 'toggle-guides', 'checkbox'), registered('cover', 'toggle-cover', 'checkbox'), { type: 'separator' },
+      registered('zoom-actual'), registered('zoom-fit'),
+      registered('zoom-in'), { ...registered('zoom-in'), id: 'zoom-in-equals', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true },
+      registered('zoom-out'),
+      { type: 'separator' },
+      { label: 'Photos', id: 'photos-view', submenu: [
+        { label: 'Sort Photos By', submenu: [registered('photos-sort-capture', undefined, 'radio'), registered('photos-sort-name', undefined, 'radio'), registered('photos-sort-import', undefined, 'radio')] },
+        { label: 'Group Photos', submenu: [registered('photos-group-none', undefined, 'radio'), registered('photos-group-day', undefined, 'radio'),
+          { label: 'By Time Gap', submenu: [registered('photos-gap-30', undefined, 'radio'), registered('photos-gap-120', undefined, 'radio'), registered('photos-gap-360', undefined, 'radio'), registered('photos-gap-custom')] }] },
+        { type: 'separator' }, registered('photos-show-time', undefined, 'checkbox'), registered('photos-show-source', undefined, 'checkbox'),
+        // A submenu of marks for each provider that declares any (ADR 0014), shown by updateMenus() only while the book
+        // has photos of it. Lightroom Classic's ends in a line to the plugin update while the one connected is too old.
+        ...sourceProperties.map(({ provider, label, properties }): MenuItemConstructorOptions => ({ id: 'photos-provider-' + provider, label, visible: false, submenu: [
+          ...properties.map((spec) => registered(propertyCommand(spec.id), undefined, 'checkbox')),
+          ...provider === 'lightroom' ? [{ id: 'lightroom-update-separator', type: 'separator' as const, visible: false },
+            { id: 'lightroom-update', label: lightroomUpdateLabel, visible: false, click: () => showSettings('sources') }] : [],
+        ] })),
+      ] },
       { type: 'separator' }, registered('presentation'), registered('presentation-start'),
       // macOS supplies its own full-screen item, including the system keyboard shortcut.
       ...process.platform === 'darwin' ? [] : [{ type: 'separator' as const }, { role: 'togglefullscreen' as const }],
     ] },
-    { role: 'windowMenu', submenu: [{ label: 'Welcome to ImageFlow', accelerator: 'CmdOrCtrl+Shift+1', click: () => showStart() },
-      { type: 'separator' }, { role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }] },
+    { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' },
+      { label: 'Welcome to ImageFlow', accelerator: 'CmdOrCtrl+Shift+1', click: () => showStart() },
+      { type: 'separator' }, { role: 'front' }] },
     { role: 'help', submenu: [
-      { label: 'ImageFlow Help', click: () => void shell.openExternal('https://github.com/wirhabenzeit/imageflow#readme') },
-      { label: 'Connect an Agent…', click: () => showSettings('agents') },
-      { label: 'Template Authoring Guide', click: () => void shell.openExternal('https://github.com/wirhabenzeit/imageflow/blob/main/docs/template-api.md') },
+      { id: 'help-guide', label: 'ImageFlow Help', click: () => void shell.openExternal(site + 'guide/getting-started') },
+      { id: 'help-shortcuts', label: 'Keyboard Shortcuts', click: () => void shell.openExternal(site + 'guide/workspace') },
+      { id: 'help-templates', label: 'Template Authoring Guide', click: () => void shell.openExternal(site + 'templates/') },
+      { id: 'help-issue', label: 'Report an Issue…', click: () => void shell.openExternal('https://github.com/wirhabenzeit/imageflow/issues/new') },
+      { type: 'separator' }, { label: 'Connect an Agent…', click: () => showSettings('agents') },
       { id: 'acknowledgements', label: 'Acknowledgements', click: () => void showAcknowledgements() },
     ] },
   ]));
@@ -1850,7 +1886,8 @@ function updateMenus() {
   const owner = BrowserWindow.getFocusedWindow() ?? document?.window;
   const inBook = !!document && owner === document.window;
   const state: BookMenuState = { ...emptyMenuState, ...document?.menuState, document: !!document && !document.closing,
-    sidebar: document?.sidebar, inspector: document?.inspector, sources: document?.sources, guides: document?.guides, layout: document?.layout };
+    sidebar: document?.sidebar, inspector: document?.inspector, sources: document?.sources, guides: document?.guides, layout: document?.layout,
+    window: document && bookWindow(document, owner) };
   if (!inBook) { state.editing = true; state.canExport = false; state.canProof = false; }
   const menu = Menu.getApplicationMenu();
   for (const id of Object.keys(commandRegistry) as RegisteredCommand[]) {
@@ -1864,9 +1901,11 @@ function updateMenus() {
   const inAssets = !!document && owner === assetsWindows.get(document)?.window;
   const native = (!inBook && !inAssets) || (inBook && state.textEditing);
   const stopTrusting = menu?.getMenuItemById('stop-trusting-book');
-  if (stopTrusting) stopTrusting.enabled = state.document;
+  // Only a trusted book has trust to withdraw. Both ask and report in the book window.
+  if (document && !document.closing) readTrust(document);
+  if (stopTrusting) stopTrusting.enabled = state.document && inBook && trustedBooks.get(document!) === true;
   const rebuild = menu?.getMenuItemById('rebuild-dependencies');
-  if (rebuild) rebuild.enabled = state.document && state.writable;
+  if (rebuild) rebuild.enabled = state.document && inBook && state.writable;
   const sync = document && !document.closing ? document.syncView : undefined;
   const standing = document && !document.closing ? document.bookSync : 'unconfigured';
   const syncs = standing === 'syncing' || standing === 'unavailable';
@@ -1874,8 +1913,11 @@ function updateMenus() {
     // Originals another Mac is still uploading cannot be downloaded yet.
     'sync-download': !!sync && !sync.syncing && !sync.downloading && (sync.status?.pendingOriginals ?? 0) > (sync.status?.notUploaded ?? 0),
     'sync-start': state.document && state.writable && (standing === 'off' || standing === 'stopped' || standing === 'elsewhere'),
-    'sync-stop': (syncs && !sync?.syncing) || !!sync?.sending, 'sync-setup': !syncService.configured, 'sync-manage': syncService.configured };
+    'sync-stop': (syncs && !sync?.syncing) || !!sync?.sending };
   for (const [id, enabled] of Object.entries(syncEnabled)) { const item = menu?.getMenuItemById(id); if (item) item.enabled = enabled; }
+  for (const [id, applies] of [['sync-setup', !syncService.configured], ['sync-manage', syncService.configured]] as const) {
+    const item = menu?.getMenuItemById(id); if (item) { item.visible = applies; item.enabled = applies; }
+  }
   const zoomAlias = menu?.getMenuItemById('zoom-in-equals');
   if (zoomAlias) zoomAlias.enabled = commandState('zoom-in', state).enabled;
   // A presentation zooms itself (UI-021), within its own limits, whatever the editor's zoom is.
@@ -1891,9 +1933,13 @@ function updateMenus() {
   for (const { provider } of sourceProperties) { const item = menu?.getMenuItemById('photos-provider-' + provider); if (item) item.visible = providers.includes(provider); }
   const outdated = lightroomOutdated();
   for (const id of ['lightroom-update-separator', 'lightroom-update']) { const item = menu?.getMenuItemById(id); if (item) item.visible = outdated; }
+  // A submenu whose items are all unavailable is unavailable itself: the canvas's in the book window, the photos' there and in Assets.
+  for (const [id, enabled] of [['canvas-layout', state.document && inBook], ['photos-view', state.document && (inBook || inAssets)]] as const) {
+    const item = menu?.getMenuItemById(id); if (item) item.enabled = enabled;
+  }
   for (const columns of gridColumns) {
     const item = menu?.getMenuItemById('grid-columns-' + columns);
-    if (item) { item.enabled = state.document && state.layout?.mode === 'grid'; if (state.layout?.columns === columns) item.checked = true; }
+    if (item) { item.enabled = state.document && inBook && state.layout?.mode === 'grid'; if (state.layout?.columns === columns) item.checked = true; }
   }
 }
 const mcpDescriptorPath = () => join(app.getPath('userData'), 'mcp-connection.json');
@@ -3222,7 +3268,7 @@ void app.whenReady().then(async () => {
       layout && typeof layout === 'object' && layout.boxes && typeof layout.boxes === 'object' ? [[id, { boxes: Object.fromEntries(Object.entries(layout.boxes)
         .flatMap(([box, declared]) => declared?.type === 'photo' || declared?.type === 'markdown' ? [[box, { type: declared.type }]] : [])) }]] : [])) : undefined;
     const photoProviders = Array.isArray(state.photoProviders) ? state.photoProviders.filter((provider) => typeof provider === 'string').slice(0, 20) : undefined;
-    document.menuState = { ...emptyMenuState, ...state, photoProviders,
+    document.menuState = { ...emptyMenuState, ...state, window: undefined, canPresent: state.canPresent !== false, photoProviders,
       pageLabels, coverBoxIds, layoutBoxes, enabled: Object.fromEntries(spreadCommands.map((id) => [id, state.enabled[id] === true])) as BookMenuState['enabled'] };
     if (previousLabels !== JSON.stringify([pageLabels, coverBoxIds, layoutBoxes])) publishAssets(document);
     document.window.setDocumentEdited(state.saving === true);

@@ -25,7 +25,7 @@ Updates require a Developer ID signed release in a writable location. Move Image
 5. Click the [Book check](checking-and-export.md#book-check) icon in the status bar to review issues.
 6. Choose **File → Export PDF…**. If the checks find errors, review them and choose whether to export anyway.
 
-Each book opens in its own window. Closing the last book returns to the start window. **Window → Welcome to ImageFlow** opens it at any time.
+Each book opens in its own window. Closing the last book returns to the Welcome window. **Window → Welcome to ImageFlow** opens it at any time.
 
 
 ## Built-in templates

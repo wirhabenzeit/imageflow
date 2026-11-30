@@ -177,6 +177,7 @@ try {
   assert.equal(await instance(), 'first', 'resizing and scrolling keep the editor');
 
   // Done closes it; the page shows its own map again, drawn with the saved view.
+  assert.equal(await toolbar.getByRole('button', { name: 'Done', exact: true }).getAttribute('title'), 'Done (⌘↩)', 'Done shows the key that works beside an element editor');
   await toolbar.getByRole('button', { name: 'Done' }).click();
   await w.locator('.inline-editor').waitFor({ state: 'detached' });
   await page.locator('[data-element="map"]:not([data-if-editing])').waitFor({ state: 'attached' });

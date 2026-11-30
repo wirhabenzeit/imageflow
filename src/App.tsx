@@ -799,6 +799,11 @@ export function App() {
       return;
     }
     if (command === 'book-check') { setCheckScope(coverActive ? coverInstance : undefined); setCheckRequest((value) => value + 1); return; }
+    if (command === 'move-spread-start' || command === 'move-spread-end') {
+      if (coverActive || controlFocused || editing || cropping || elementEditor || quick) return;
+      if (command === 'move-spread-start' ? canMoveUp : canMoveDown) moveSelected(selectedSpreads, command === 'move-spread-start' ? 'start' : 'end');
+      return;
+    }
     if ((spreadCommands as readonly string[]).includes(command)) {
       if (coverActive) return;
       // Native accelerators must never delete/reorder a spread while a field or another editor owns the keyboard.
@@ -1415,7 +1420,7 @@ export function App() {
   }
   function moveSelected(ids: string[], direction: 'up' | 'down' | 'start' | 'end') {
     if (!canReorder || !template) return;
-    edit(({ project }) => { const next = spreadSelectionOrder(project.spreads, ids, direction, template); if (!next) return false; project.spreads = next; }, ids.length + ' spreads moved');
+    edit(({ project }) => { const next = spreadSelectionOrder(project.spreads, ids, direction, template); if (!next) return false; project.spreads = next; }, ids.length === 1 ? 'Spread moved' : ids.length + ' spreads moved');
   }
   async function spreadMenu(id: string, ids = spreadSelection.selected.includes(id) ? spreadSelection.selected : [id], side?: PageSide) {
     const selected = spreads.find((spread) => spread.id === id);
@@ -1430,9 +1435,12 @@ export function App() {
       'move-spread-up': canReorder && !!spreadSelectionOrder(spreads, ids, 'up', template), 'move-spread-down': canReorder && !!spreadSelectionOrder(spreads, ids, 'down', template),
     } };
     const choices = editorLayoutPreviews(template.spreads, selected, template.layoutFamilies ?? {}, template.format, { index: at, count: spreads.length }, side);
-    const result = await api.showContextMenu(['add-spread', { command: 'duplicate-spread', label: ids.length > 1 ? 'Duplicate ' + ids.length + ' Spreads' : undefined }, 'move-spread-up', 'move-spread-down',
-      'move-spread-start', 'move-spread-end', ...(swappable ? ['swap-pages' as const] : []), ...(choices.length > 1 && ids.length === 1 ? [{ command: 'change-layout' as const, items: choices.map((value) => ({ command: 'change-layout' as const, value, label: template.spreads[value].label, checked: value === (selected.split ? selected.pages?.[side ?? 'left']?.definition : selected.definition) })) }] : []),
-      { type: 'separator' }, ...(spreadIssues.has(id) ? [{ command: 'book-check' as const, label: 'Check This Spread' }] : []), { command: 'delete-spread', label: ids.length > 1 ? 'Delete ' + ids.length + ' Spreads' : undefined }], state);
+    // Grouped as the Book menu is: create, move, layout, check, delete.
+    const result = await api.showContextMenu(['add-spread', { command: 'duplicate-spread', label: ids.length > 1 ? 'Duplicate ' + ids.length + ' Spreads' : undefined },
+      { type: 'separator' }, 'move-spread-up', 'move-spread-down', 'move-spread-start', 'move-spread-end', ...(swappable ? ['swap-pages' as const] : []),
+      ...(choices.length > 1 && ids.length === 1 ? [{ type: 'separator' as const }, { command: 'change-layout' as const, items: choices.map((value) => ({ command: 'change-layout' as const, value, label: template.spreads[value].label, checked: value === (selected.split ? selected.pages?.[side ?? 'left']?.definition : selected.definition) })) }] : []),
+      ...(spreadIssues.has(id) ? [{ type: 'separator' as const }, { command: 'book-check' as const, label: 'Check This Spread' }] : []),
+      { type: 'separator' }, { command: 'delete-spread', label: ids.length > 1 ? 'Delete ' + ids.length + ' Spreads' : undefined }], state);
     if (current.current?.id !== summary?.id) return;
     const command = result?.command;
     if (command === 'change-layout' && result?.value && choices.includes(result.value)) applyEditorLayout(id, result.value, side);
@@ -1456,13 +1464,14 @@ export function App() {
     const photo = top.type === 'photo';
     const items: import('./desktop').ContextMenuItem[] = photo ? ['box-replace-photo',
       { command: 'box-adjust-crop', enabled: !!source && !cropBlocked(sheet, top.id, top.page) }, { command: 'box-reset-crop', enabled: !!source },
-      { type: 'separator' }, ...(['box-rotate-left', 'box-rotate-right', 'box-flip-horizontal', 'box-flip-vertical'] as const).map((command) => ({ command, enabled: !!source }))]
+      ...(source ? ['box-edit-caption' as const] : []), { type: 'separator' }, ...(['box-rotate-left', 'box-rotate-right', 'box-flip-horizontal', 'box-flip-vertical'] as const).map((command) => ({ command, enabled: !!source }))]
       : ['box-edit-text', 'box-replace-text'];
-    if (source && photo) items.push('box-edit-caption');
     const entry = source?.kind === 'photo' ? sourceEntries(summary).find(({ key }) => key === 'photo:' + source.id) : undefined;
     if (source) items.push({ type: 'separator' }, 'asset-preview', 'box-show-assets',
       ...(entry && sourceProvider(entry) === 'lightroom' ? [{ command: 'asset-show-lightroom' as const, enabled: showsInLightroom(summary, entry) }] : []),
-      ...(entry && sourceProvider(entry) === 'photos' ? [{ command: 'asset-show-photos' as const, enabled: showsInPhotos(summary, entry) }] : []), photo ? 'box-remove-photo' : 'box-remove-text');
+      ...(entry && sourceProvider(entry) === 'photos' ? [{ command: 'asset-show-photos' as const, enabled: showsInPhotos(summary, entry) }] : []),
+      // Alone at the end, as Remove from Book is in an asset's menu.
+      { type: 'separator' }, photo ? 'box-remove-photo' : 'box-remove-text');
     const result = await api.showContextMenu(items, { ...menuState, editing: false });
     if (!result || current.current?.id !== summary.id) return;
     switch (result.command) {
@@ -1480,7 +1489,7 @@ export function App() {
       case 'asset-show-lightroom': if (entry) void runSourceAction({ action: 'show-lightroom', keys: [entry.key] }); break;
       case 'asset-show-photos': if (entry) void runSourceAction({ action: 'show-photos', keys: [entry.key] }); break;
       case 'box-show-assets': if (source) { choose(source); showPanel('bottom'); } break;
-      case 'box-remove-photo': case 'box-remove-text': changeSpreadAt(sheet, (spread) => { spread.boxes[top.id] = boxBase(spread.boxes[top.id]); }, photo ? 'Photo removed' : 'Text removed', top.page); setCropping(undefined); break;
+      case 'box-remove-photo': case 'box-remove-text': changeSpreadAt(sheet, (spread) => { spread.boxes[top.id] = boxBase(spread.boxes[top.id]); }, (photo ? 'Photo removed from ' : 'Text removed from ') + ownerLabel(sheetById(sheet)!, { type: photo ? 'photo' : 'markdown', id: top.id, page: top.page }), top.page); setCropping(undefined); break;
     }
   }
   function changeFormat(format: string) {
@@ -1867,7 +1876,7 @@ export function App() {
   }
   // Saves the selected photo's crop; the photo stays selected. The edit compares with the project when it applies,
   // so an unchanged crop saves nothing.
-  function saveCrop(placement: Placement) {
+  function saveCrop(placement: Placement, notice = 'Crop updated') {
     if (!cropping || cropping.settling || !cropFrame || !cropPhoto || !summary || reloading.current ||
         generation !== inputGeneration.current) return;
     const size = cropSize;
@@ -1882,7 +1891,7 @@ export function App() {
       // Repeated crop edits can queue while an earlier crop renders. Check that this is still the same photo and layout.
       if (target?.photo !== cropPhoto || state?.definition !== layout) return;
       setPlacement(target, layout, fits ? centered : placement);
-    }, 'Crop updated');
+    }, notice);
     setCropping({ ...cropping, saved: summary.id });
   }
   // Backspace or Delete on a selected photo (UI-020): the box is emptied as by Remove photo, and the selection ends. The
@@ -2227,7 +2236,7 @@ export function App() {
     writable, busy: !!busy || exporting || !!reload || !!agentWorking, history: summary?.history,
     canExport, canProof, canSwapPages: !coverActive && !!spread && !!template && hasFacingPages(template.format) && sequence?.spreads[index]?.span === 'spread' && canSwapPages(spread, template.spreads),
     sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value, selectionCount: selectedSpreads.length,
-    saving, activeEditor, photoProviders, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
+    saving, activeEditor, photoProviders, canPresent: !editing && !cropping && !elementEditor && !quick, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
     pageLabels: Object.fromEntries(spreads.map(({ id }, i) => [id, pageLabels[i]])) };
   const menuKey = JSON.stringify(menuState);
   useEffect(() => { void api?.setBookMenuState(menuState); }, [api, menuKey]);
@@ -2373,7 +2382,7 @@ export function App() {
         </div>}
       </div>
       <div className="toolbar-actions">
-        <button className="toolbar-icon" aria-label="Presentation" title="Presentation (⇧W)" disabled={!summary || !!editing || !!cropping} onClick={() => act('presentation')}><Icon name="play" /></button>
+        <button className="toolbar-icon" aria-label="Presentation" title="Presentation (⇧W)" disabled={!commandState('presentation', menuState).enabled} onClick={() => act('presentation')}><Icon name="play" /></button>
         <div className="export-area">
           {/* One icon in one place: it exports what the book view shows, and cancels while exporting, so the toolbar never
               moves. The stages show in the status bar. The menu beside it exports the other PDF of a book with a cover. */}
@@ -2507,7 +2516,7 @@ export function App() {
             <span className="canvas-zoom-value" title={zoom > 1 ? 'Zoom relative to Fit. Hold Space and drag to pan.' : 'Zoom relative to the fitted view'}>{zoom === 1 ? 'Fit' : Math.round(zoom * 100) + '%'}</span>
             <button type="button" aria-label="Zoom book in" title="Zoom In (⌘+)" disabled={!(canvasReady || agentRendering) || zoom >= 3}
               onClick={() => setZoom((value) => value * 1.2)}><Icon name="plus" /></button>
-            {zoom !== 1 && <button type="button" className="canvas-return-fit" onClick={() => setZoom(1)} title="Restore the fitted view and reading position">Return to Fit</button>}
+            {zoom !== 1 && <button type="button" className="canvas-return-fit" onClick={() => setZoom(1)} title="Restore the fitted view and reading position (⌘9)">Return to Fit</button>}
           </div>}
           <main ref={canvas} className={'canvas' + (geometry?.columns ? ' canvas-grid' : '')} aria-label="Book preview" tabIndex={0} aria-busy={updating || undefined} data-zoomed={zoom > 1 || undefined}
             data-pan-ready={canvasGestures.panReady || undefined} data-panning={canvasGestures.panning || undefined} onScroll={() => { rememberViewAnchor(); measureView(); }}
@@ -2616,7 +2625,7 @@ export function App() {
               {moving?.kind === 'text' && summary && <span className="text-move-ghost" style={{ left: moving.x, top: moving.y }}>
                 <span className="content-kind" aria-hidden="true">Aa</span>{sourceTitle(summary, 'text', moving.source)}</span>}
               {cropping && cropFrame && cropPhoto && cropSize && summary && <CropEditor key={cropping.spread + ':' + cropping.box + ':' + orientationKey(orientationOf(cropState))}
-                frame={cropFrame} photo={cropSize} src={orientedSource(renderOrigin + '/render/' + summary.id + '/photo/' + cropPhoto, cropState)}
+                label={cropBox?.label ?? cropping.box} frame={cropFrame} photo={cropSize} src={orientedSource(renderOrigin + '/render/' + summary.id + '/photo/' + cropPhoto, cropState)}
                 turn={turnCropped}
                 placement={cropPlacement} settling={!!cropping.settling}
                 inchesPerPixel={cropPrint && cropSheet ? cropPrint.width / cropSheet.width / 25.4 : undefined}
@@ -2625,7 +2634,7 @@ export function App() {
                 toolbarHost={canvasWrap.current}>
                 {/* The box's photo and its own parameters (such as Show caption) sit with the selected photo. Replacing or
                     removing the photo ends the selection. */}
-                {cropState && summary && <div className="crop-params crop-content">
+                {cropState && summary && <div className="crop-params">
                   <PhotoContent summary={summary} spread={scopeSpread(sheetById(cropping.spread), cropping.page)!} box={cropping.box} compact values
                     label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} turn={turnCropped}
                     change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />
@@ -2652,10 +2661,7 @@ export function App() {
                 zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={canvasReady} blocked={blockedInline || undefined}
                 edit={edit} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} />}
               {editing && inline && summary && !textInline && <EditPopover key={editing.session}
-                compact={editing.owner?.type === 'markdown'} anchor={() => {
-                  const stageRect = stage.current?.getBoundingClientRect(), host = canvasWrap.current?.getBoundingClientRect();
-                  return stageRect && host ? { x: stageRect.left - host.left + inline.target.x, y: stageRect.top - host.top + inline.target.y, width: inline.target.width, height: inline.target.height } : undefined;
-                }} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={canvasWrap.current}
+                compact={editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={canvasWrap.current}
                 textFallback={inline.target.textFallback}
                 blocked={blockedInline || undefined}
                 edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}
