@@ -30,6 +30,14 @@ book made from it, and the opening spreads shown in the template library. You ma
 test ImageFlow and its templates, including books made with the development-build **Sample book (dev)** option. Other uses, such as publishing or selling the photographs on their own or in stock or image collections, need
 permission.
 
+## Sample route and texts
+
+- `sample/starter/files/kvaenan.gpx` is a route recorded by an ImageFlow author. Copyright © 2026 the ImageFlow
+  authors; the terms of the sample photographs apply to it.
+- The sample texts and captions (`sample/*/texts/`, `sample/*/photos.json`, `sample/*/project.json`) were written for
+  ImageFlow with a language model and are covered by the MIT License like the rest of the repository. So is
+  `tests/compat/books/starter/files/senja-road.gpx`, a generated route kept in the compatibility snapshot.
+
 ## Third-party files
 
 These keep their own licences, which are included next to them:
