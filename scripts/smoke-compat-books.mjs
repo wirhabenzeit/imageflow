@@ -8,7 +8,8 @@ import electron from 'electron';
 import { PDFDocument } from 'pdf-lib';
 import { _electron } from 'playwright-core';
 
-// #77: the compatibility books in tests/compat/books/ open in the current app without render errors or warnings, keep
+// #77: the compatibility books in tests/compat/books/ open in the current app without render errors or warnings
+// (except the warnings tests/compat/expected.json records for a book), keep
 // their format, page count and trim size (tests/compat/expected.json), export a print PDF with one trimmed page per
 // book page, and are not rewritten by any of it. A book in a newer book format is refused with
 // a request to update ImageFlow and left unchanged. See tests/compat/README.md.
@@ -59,7 +60,9 @@ try {
     const status = await w.frameLocator(ready).locator('body').evaluate(() => window.imageflowRenderStatus);
     assert.equal(status.state, 'ready', name);
     assert.deepEqual(status.errors, [], name + ': ' + JSON.stringify(status.errors));
-    assert.deepEqual(status.warnings ?? [], [], name + ': ' + JSON.stringify(status.warnings));
+    // A sample book may show an unfinished page on purpose, such as the starter's two empty example boxes: those
+    // warnings are recorded with the book, and any other fails.
+    assert.deepEqual((status.warnings ?? []).map(({ code, spread, box }) => ({ code, spread, box })), want.warnings ?? [], name + ': ' + JSON.stringify(status.warnings));
     assert.equal(status.pages, want.pages, name + ' page count');
     assert.equal(status.template.formatId, want.format, name + ' format');
     const trim = [points(status.template.format.trim.width), points(status.template.format.trim.height)];

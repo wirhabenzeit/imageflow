@@ -93,10 +93,11 @@ export async function canvasArtworkBounds(page, selector) {
     width: rect.width * parent.scaleX, height: rect.height * parent.scaleY };
 }
 
-// Generic spread-editor regressions use this fixed book rather than depending on the evolving page starter.
-// Its authored template stays byte-identical to the compatibility fixture; only the temporary book title changes.
+// Generic spread-editor regressions use this fixed book rather than depending on the evolving page starter: the
+// sample book of Photobook starter 0.9.0, whose layouts are all spreads, with its template kept on the current
+// template API. Only the temporary book title changes.
 export async function copySpreadStarter(path) {
-  await copySample(fileURLToPath(new URL('../tests/compat/books/starter', import.meta.url)), path, {
+  await copySample(fileURLToPath(new URL('../tests/fixtures/spread-starter', import.meta.url)), path, {
     shared: fileURLToPath(new URL('../sample/shared', import.meta.url)),
   });
   const file = path + '/project.json';

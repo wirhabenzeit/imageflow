@@ -55,8 +55,8 @@ for (const name of names) {
     const { folder, cache } = await copy(t, name);
     const before = await contents(folder);
     const book = await loadProject(folder, cache);
-    // Books without page states stay in format 1, which every released version reads.
-    assert.equal(book.project.schemaVersion, 1);
+    // Books without page states stay in format 1, which every released version reads; the starter's page pairs need 2.
+    assert.equal(book.project.schemaVersion, book.project.spreads.some(({ split }) => split) ? 2 : 1);
     assert.deepEqual(Object.values(book.sources!).filter(({ problem }) => problem), []);
     assert.ok(book.project.spreads.length > 0);
     // Every registered source resolved.

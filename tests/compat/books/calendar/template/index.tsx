@@ -27,8 +27,8 @@ const calendarFormat = (label: string, width: number, height: number) => printFo
   // Any number of pages: twelve months with or without a cover, or longer calendars.
   pageCount: { min: 1, max: 36, step: 1 },
   output: {
-    resolution: { minimum: 150, target: 300, maximum: dpi }, minimumTextSize: pt(6),
-    maximumFileSize: { pages: 1_000_000_000 },
+    resolution: { min: 150, target: 300, max: dpi }, minTextSize: pt(6),
+    maxFileSize: { pages: 1_000_000_000 },
   },
 });
 
@@ -218,7 +218,7 @@ function MarkedDaysGrid({ values, set, context, readOnly, Control }: DocumentEdi
 
 export default defineTemplate({
   id: 'imageflow-calendar',
-  version: '1.2.0',
+  version: '1.3.0',
   label: 'Wall calendar',
   description: 'A landscape wall calendar: one full-bleed photo a month, with the place and the days on a dark strip.',
   // New Book shows a month page instead of a render of the cover, the first opening spread.
@@ -261,7 +261,7 @@ export default defineTemplate({
       anchors: () => [{ id: 'month' }],
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
-        const index = Math.max(0, ctx.book.anchors('month').findIndex((anchor) => anchor.page === ctx.page.number));
+        const index = Math.max(0, ctx.book.anchors('month').findIndex((anchor) => anchor.page === ctx.pageNumbers.number));
         const month = monthFor(ctx);
         const language = ctx.document.language;
         const marked = ctx.document.markedDates;
