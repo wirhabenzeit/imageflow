@@ -29,6 +29,11 @@ export class McpConnectionError extends Error {
   }
 }
 
+// A call the MCP client cancelled rejects with the reason of its signal, which is not one of these errors.
+export function callFailure(error: unknown, signal: AbortSignal) {
+  return signal.aborted ? new McpConnectionError('CANCELLED', 'The ImageFlow request was cancelled.') : error;
+}
+
 function wireError(error: unknown): WireError {
   if (error instanceof McpConnectionError) return { code: error.code, message: error.message };
   return { code: 'APP_CALL_FAILED', message: error instanceof Error ? error.message : 'ImageFlow could not complete the request.' };
@@ -193,8 +198,8 @@ export async function createMcpConnection(options: {
       pending.set(id, { controller, timer });
       void Promise.resolve().then(() => options.onCall(parsed.name, parsed.args, controller.signal, { name: clients.get(socket)!.name, session })).then((result) => {
         if (!finishCall(id)) return;
-        // Said where a conversation starts, not with every reply.
-        const note = parsed.name === 'list_books' || parsed.name === 'get_authoring_context' ? notice() : undefined;
+        // Said where a conversation starts, not with every reply, and not beside an error.
+        const note = (parsed.name === 'list_books' || parsed.name === 'get_authoring_context') && !result.error ? notice() : undefined;
         if (note) result = { ...result, notice: [note, result.notice].filter(Boolean).join(' ') };
         try { send(socket, { type: 'result', id, result }, mcpLimits.responseBytes); }
         catch (error) { replyError(wireError(error), id); }
@@ -284,7 +289,7 @@ export class McpAppClient {
     const { version, adopt } = this.bridge;
     const id = randomUUID();
     return new Promise<void>((answered) => {
-      const timer = setTimeout(answered, mcpLimits.handshakeMs);
+      const timer = setTimeout(() => { this.pending.delete(id); answered(); }, mcpLimits.handshakeMs);
       const done = () => { clearTimeout(timer); answered(); };
       this.pending.set(id, {
         resolve: ({ tools, formerNames }) => {

@@ -12,7 +12,7 @@ import { build } from 'esbuild';
 import { Client } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { createMcpConnection, McpAppClient } from '../desktop/mcp-connection';
+import { callFailure, createMcpConnection, McpAppClient, McpConnectionError } from '../desktop/mcp-connection';
 import { advertisedSchemas, mcpCatalog, mcpCatalogCall, mcpErrorCode, mcpFormerToolNames, mcpLimits, mcpTools, parseMcpArguments } from '../src/mcp-contract';
 
 type ConnectionOptions = Parameters<typeof createMcpConnection>[0];
@@ -141,6 +141,18 @@ test('cancellation reaches the app and revocation invalidates pending calls and 
   const current = JSON.parse(await readFile(descriptorPath, 'utf8'));
   assert.notEqual(current.token, descriptor.token);
   assert.equal((await app.call('list_books', {})).reconnected, true);
+});
+
+test('a call the MCP client cancelled fails with CANCELLED, whatever its signal was aborted with', async (t) => {
+  const { app } = await fixture(t, (_name, _args, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })));
+  const controller = new AbortController();
+  const call = app.call('list_books', {}, controller.signal).catch((error: unknown) => callFailure(error, controller.signal));
+  controller.abort();
+  const failure = await call;
+  assert.ok(failure instanceof McpConnectionError);
+  assert.deepEqual([failure.code, failure.message], ['CANCELLED', 'The ImageFlow request was cancelled.']);
+  const other = new Error('The socket broke.');
+  assert.equal(callFailure(other, new AbortController().signal), other, 'another failure keeps its own error');
 });
 
 test('tool contracts require revisions for page numbers and restrict source paths to explicit project folders', () => {
@@ -474,7 +486,8 @@ test('a bridge from another version is told so where a conversation starts, and 
   const work = await mkdtemp(join(tmpdir(), 'if-mcp-test-'));
   t.after(() => rm(work, { recursive: true, force: true }));
   const descriptorPath = join(work, 'connection.json');
-  const connection = await createMcpConnection({ descriptorPath, version: '2.0.0', onCall: async () => ({ projects: [] }) });
+  const connection = await createMcpConnection({ descriptorPath, version: '2.0.0',
+    onCall: async (name) => name === 'get_authoring_context' ? { state: 'error', error: { code: 'PROJECT_CLOSED', message: 'This book was closed.' } } : { projects: [] } });
   t.after(() => connection.close());
   const bridge = (version?: string) => {
     const adopted: string[][] = [];
@@ -492,6 +505,7 @@ test('a bridge from another version is told so where a conversation starts, and 
   const older = bridge('1.9.0');
   assert.match(String((await older.client.call('list_books', {})).notice), /started by ImageFlow 1\.9\.0, and ImageFlow 2\.0\.0 is running/);
   assert.equal((await older.client.call('list_templates', {})).notice, undefined, 'not with every reply');
+  assert.deepEqual(Object.keys(await older.client.call('get_authoring_context', { project: 'book' })), ['state', 'error'], 'nor beside an error');
   await assert.rejects(older.client.call('import_sources', {}), /ImageFlow 1\.9\.0/);
   // A bridge from before it named its version.
   assert.match(String((await bridge().client.call('list_books', {})).notice), /an earlier version of ImageFlow/);

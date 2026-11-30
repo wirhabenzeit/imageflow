@@ -4,7 +4,7 @@ import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/s
 import { join, resolve } from 'node:path';
 import { mcpCatalog, mcpErrorCode, mcpFormerToolNames, mcpLimits } from '../src/mcp-contract';
 import type { McpCatalogTool } from '../src/mcp-contract';
-import { McpAppClient, McpConnectionError } from './mcp-connection';
+import { callFailure, McpAppClient, McpConnectionError } from './mcp-connection';
 import { bridgeSkills } from './mcp-skills';
 
 declare const __IMAGEFLOW_VERSION__: string | undefined;
@@ -110,7 +110,7 @@ async function start() {
         annotations: { title: tool.title, readOnlyHint: tool.readOnly, destructiveHint: !tool.readOnly, idempotentHint: true, openWorldHint: false },
       }, async (args, context) => {
         try { return toolResult(await app.call(() => formerApp ? formerOf(tool.name) ?? tool.name : served(tool.name), args, context.mcpReq.signal)); }
-        catch (error) { return errorResult(error); }
+        catch (error) { return errorResult(callFailure(error, context.mcpReq.signal)); }
       }) });
       return true;
     };

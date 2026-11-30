@@ -49,7 +49,7 @@ import { templateFiles, templateHash } from './template-library';
 import { docTopics } from '../src/doc-topics';
 import { mcpFormerToolNames } from '../src/mcp-contract';
 
-// Fixture checks share the bridge's two-minute call deadline with queueing, so they stop starting renders after this.
+// Fixture checks share the bridge's three-minute call deadline with queueing, so they stop starting renders after this.
 const fixtureBudgetMs = 60_000;
 
 // Retries of calls whose inputs changed while they ran (API-007): each waits a little longer, and for the book to be
@@ -472,7 +472,7 @@ export function createAuthoringService(hooks: Hooks) {
   const unplannable = (report: AuthoringCheckResult) => {
     const first = report.diagnostics.find(({ severity }) => severity === 'error');
     return new AuthoringError(report.checks.bundle === 'failed' ? 'TEMPLATE_COMPILE_ERROR' : 'BOOK_CHECK_FAILED',
-      'The book\'s template does not load, so nothing was planned or saved' + (first ? ': ' + first.message.split('\n', 1)[0].slice(0, 300) : '.') +
+      'The book\'s template does not load, so nothing was planned or saved' + (first ? ': ' + first.message.split('\n', 1)[0].slice(0, 300).replace(/\.?$/, '.') : '.') +
       ' Fix what check_book reports, then retry.', { diagnostics: compactDiagnostics(report.diagnostics).slice(0, 20) });
   };
   const prepareMutation = async (session: ProjectSession, expected: unknown, signal: AbortSignal) => {
@@ -1079,6 +1079,7 @@ export function createAuthoringService(hooks: Hooks) {
       }
     }
     // What is left are the writes: apply_book_changes, import_sources and rename_source.
+    if (name !== 'apply_book_changes' && name !== 'import_sources' && name !== 'rename_source') throw new Error('Unhandled authoring tool ' + name + '.');
     if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.');
     const request = JSON.stringify({ name, ...args });
     // A dry run saves nothing and has no receipt, so it consults neither this session's receipts nor the book history.
@@ -1104,7 +1105,7 @@ export function createAuthoringService(hooks: Hooks) {
         return await ledgerReplay(session, name, args, retained, signal);
       }
     }
-    if (session.receipts.size >= 1000) throw new AuthoringError('SESSION_LIMIT', 'This book has taken 1000 write requests since it was opened. Close and reopen it for a new handle.');
+    if (!args.dryRun && session.receipts.size >= 1000) throw new AuthoringError('SESSION_LIMIT', 'This book has taken 1000 write requests since it was opened. Close and reopen it for a new handle.');
     const checkpoint: SaveCheckpoint = { origin: 'mcp', label: name === 'apply_book_changes' ? args.label : name === 'rename_source' ? 'Rename source' : 'Import sources',
       mcp: { tool: name as 'apply_book_changes' | 'import_sources' | 'rename_source', idempotencyKey: args.idempotencyKey, requestFingerprint: fingerprint, session: client.session, client: client.name } };
     const commit = async (save: () => Promise<unknown>) => {

@@ -457,6 +457,20 @@ test('a dry run against a revision that has since changed is planned at the curr
   assert.equal(session.receipts.size, 0);
 });
 
+test('a book at its limit of write requests still plans a dry run, and a name no tool has fails by that name', async (t) => {
+  const { call, session } = await fixture(t);
+  session.book.readOnly = false;
+  session.save = async () => assert.fail('Neither call may save.');
+  const expectedRevision = (await session.inputs.capture()).revision;
+  for (let index = 0; index < 1000; index++) session.receipts.set('earlier-' + index, { request: '', result: {} });
+  const change = { expectedRevision, label: 'Change title', operations: [{ op: 'set_title', title: 'Changed' }] };
+  assert.equal((await call('apply_book_changes', { ...change, idempotencyKey: 'planned', dryRun: true })).committed, false);
+  await assert.rejects(call('apply_book_changes', { ...change, idempotencyKey: 'refused' }),
+    (error) => error instanceof AuthoringError && error.code === 'SESSION_LIMIT');
+  await assert.rejects(call('rename_sources', { idempotencyKey: 'unhandled' }),
+    (error) => !(error instanceof AuthoringError) && /^Unhandled authoring tool rename_sources\.$/.test((error as Error).message));
+});
+
 test('metadata changes and watcher invalidation prevent stale check reuse', async (t) => {
   const { hooks, call, session, folder } = await fixture(t);
   const checks = countChecks(hooks);
@@ -508,7 +522,7 @@ test('a broken template is a finding of a check and the error of a write', async
   // A write cannot be planned against it: that call fails, with what the check found.
   session.book.readOnly = false;
   await assert.rejects(call('apply_book_changes', { expectedRevision: checked.revision, idempotencyKey: 'broken', label: 'Title', operations: [{ op: 'set_title', title: 'New' }] }),
-    (error) => error instanceof AuthoringError && error.code === 'TEMPLATE_COMPILE_ERROR' && /nothing was planned or saved/.test(error.message) &&
+    (error) => error instanceof AuthoringError && error.code === 'TEMPLATE_COMPILE_ERROR' && /nothing was planned or saved: [^\n]*[^.]\. Fix what check_book reports, then retry\.$/.test(error.message) &&
       (error.details?.diagnostics as AuthoringDiagnostic[]).some(({ code }) => code === 'template-compile-error'));
 });
 
