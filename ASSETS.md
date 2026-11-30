@@ -35,8 +35,9 @@ permission.
 - `sample/starter/files/kvaenan.gpx` is a route recorded by an ImageFlow author. Copyright © 2026 the ImageFlow
   authors; the terms of the sample photographs apply to it.
 - The sample texts and captions (`sample/*/texts/`, `sample/*/photos.json`, `sample/*/project.json`) were written for
-  ImageFlow with a language model and are covered by the MIT License like the rest of the repository. So is
-  `tests/compat/books/starter/files/senja-road.gpx`, a generated route kept in the compatibility snapshot.
+  ImageFlow with a language model and are covered by the MIT License like the rest of the repository. So is the
+  generated route `senja-road.gpx` kept in the compatibility snapshot (`tests/compat/books/starter/files/`) and in the
+  test fixture `tests/fixtures/spread-starter/files/`.
 
 ## Third-party files
 
