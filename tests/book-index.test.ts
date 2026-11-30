@@ -48,13 +48,13 @@ test('the book index lists spreads in order with pages and active photo assignme
     { id: 'end', definition: 'closing', boxes: { hero: { photo: 'b' } } },
   ]);
   assert.deepEqual(index.spreads, [
-    { id: 'start', layout: 'opening', page: { right: 1 }, photos: [{ box: 'hero', photoId: 'a', photo: { width: 3000, height: 2000, credit: 'Ann', caption: 'Lake' } }] },
-    { id: 'one', layout: 'pair', page: { left: 2, right: 3 }, photos: [
+    { id: 'start', layout: 'opening', pageNumbers: { right: 1 }, photos: [{ box: 'hero', photoId: 'a', photo: { width: 3000, height: 2000, credit: 'Ann', caption: 'Lake' } }] },
+    { id: 'one', layout: 'pair', pageNumbers: { left: 2, right: 3 }, photos: [
       { box: 'hero', photoId: 'a', photo: { width: 3000, height: 2000, credit: 'Ann', caption: 'Lake' } },
       { box: 'second', photoId: 'gone', photo: null },
     ] },
-    { id: 'two', layout: 'single', page: { left: 4, right: 5 }, photos: [{ box: 'hero', photoId: null, photo: null }] },
-    { id: 'end', layout: 'closing', page: { left: 6 }, photos: [] },
+    { id: 'two', layout: 'single', pageNumbers: { left: 4, right: 5 }, photos: [{ box: 'hero', photoId: null, photo: null }] },
+    { id: 'end', layout: 'closing', pageNumbers: { left: 6 }, photos: [] },
   ]);
 });
 

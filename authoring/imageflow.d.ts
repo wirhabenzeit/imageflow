@@ -107,7 +107,7 @@ type FacingFormatOptions = FormatOptions & {
   pageCount: { min: number; max: number; step: 2 | 4 };
   /** Default `'pages'`. */
   delivery?: 'pages' | 'spreads';
-  /** Default `'single-pages'`. */
+  /** Default `'single-pages'`, or `'inside-covers'` when `delivery` is `'spreads'`. */
   ends?: 'single-pages' | 'inside-covers';
 };
 type SinglePageFormatOptions = FormatOptions & {
