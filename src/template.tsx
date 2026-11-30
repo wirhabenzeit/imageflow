@@ -81,7 +81,7 @@ export type RenderContext = {
 // keeps only the helpers that need no format.
 export type CoverRenderContext = Omit<RenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
   cover: ResolvedCover;
-  interiorPages: number;
+  interiorPageCount: number;
   geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
 };
 export type EditMarker = { 'data-edit'?: string };
@@ -146,7 +146,7 @@ export type BookTextPlacement = { spread: string; side?: PageSide; box: string; 
 // A Markdown source as the book places it: its file name, its YAML header's fields and the boxes it flows through.
 export type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPlacement[] };
 export type BookContext = {
-  pages: number;
+  pageCount: number;
   // Every spread in book order, with its pages and photo assignments. Read-only and the same for every spread.
   spreads: readonly BookSpread[];
   // Every text the book places, in the order the book first shows them. Read-only and the same for every spread, so
@@ -315,7 +315,7 @@ export function bookContext(index: BookIndex, spread: string, page?: PageSide): 
   const copy = (anchor: Anchor) => ({ ...anchor });
   const matching = (id: string) => index.anchors.filter((anchor) => anchor.id === id);
   return {
-    pages: index.pages,
+    pageCount: index.pages,
     spreads: index.spreads ?? [],
     texts: index.texts ?? [],
     anchor(id) {
@@ -1500,7 +1500,7 @@ function CoverLayoutView({ book, template, format, spread, index, definition, co
       ...values, format, formatId: template.formatId, mode: book.mode, view: renderView(book), layout: spread.definition,
       edit: (...paths) => paths.length ? { 'data-edit': paths.join(' ') } : {},
       book: bookContext(index, spread.id), geometry: { inset: geometry.inset, grid: geometry.grid, css: geometry.css },
-      cover: cover.geometry, interiorPages: cover.interiorPages, PhotoBox, Element, Text, Caption,
+      cover: cover.geometry, interiorPageCount: cover.interiorPages, PhotoBox, Element, Text, Caption,
     };
     content = (definition.render as unknown as (context: CoverRenderContext) => ReactNode)(context);
   } catch (error) {

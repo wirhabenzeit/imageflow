@@ -570,7 +570,7 @@ export type BookText = {
 /** The whole book as seen from one spread. */
 export type BookContext = {
   /** Number of pages in the book. */
-  pages: number;
+  pageCount: number;
   /**
    * Every spread in book order, with its pages and photo assignments, for photo credits, indexes and contents.
    * Derived from the saved book before any spread renders, so it is the same on every spread, and frozen.
@@ -877,7 +877,7 @@ export const capabilities: readonly Capability[];
 export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
   cover: ResolvedCover;
   /** The interior's page count, blank pages included, that the cover's spine is sized for. */
-  interiorPages: number;
+  interiorPageCount: number;
   geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
 };
 export type CoverLayout = {

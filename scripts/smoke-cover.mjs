@@ -43,7 +43,7 @@ try {
         editor: { label: 'Edit badge', parameters: ['badge'], component: ({ values, set, commit, context }) =>
           <form onSubmit={(event) => { event.preventDefault(); commit(); }}>
             <input aria-label="Badge text" value={String(values.badge)} onChange={(event) => set({ badge: event.target.value })} />
-            <output aria-label="Book pages">{context.book.pages}</output><button type="submit">Save badge</button>
+            <output aria-label="Book pages">{context.book.pageCount}</output><button type="submit">Save badge</button>
           </form> } } },`).replace('render: ({ cover, PhotoBox, Text }) => {', 'render: ({ cover, PhotoBox, Text, Element, elements }) => {')
     .replace('<PhotoBox id="hero" rect={picture} />', `<PhotoBox id="hero" rect={picture} />
             <Element id="badge" rect={{ x: picture.x + 4, y: picture.y + picture.height - 16, width: 40, height: 12 }}
