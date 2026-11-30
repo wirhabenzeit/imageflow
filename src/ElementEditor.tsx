@@ -1,6 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon } from './Icon';
 import type { ImportMode } from './source-locations';
 import { renderOrigin } from './desktop';
 import type { BookGeometry, Rect, TemplateInfo } from './desktop';
@@ -10,7 +9,7 @@ import { scopeSpread } from './project';
 import type { SpreadState, Values } from './project';
 import { controlLayout } from './controls';
 import { CompactListsContext, ControlList, Field, ProjectFilesContext } from './Fields';
-import { DoneButton } from './EditingBar';
+import { CloseButton, DoneButton } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
@@ -350,8 +349,7 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
   return createPortal(<div ref={panel} className="item-controls element-editor" role="dialog" aria-label={title} {...contain}>
     <header className="ee-header">
       <h2>{title}</h2>
-      <button type="button" className="ep-close" aria-label="Close" title="Close (Esc cancels typing)"
-        disabled={flushing !== undefined} onClick={() => requestClose()}><Icon name="close" /></button>
+      <CloseButton title="Close (Esc cancels typing)" disabled={flushing !== undefined} close={() => requestClose()} />
     </header>
     <div className="ee-status-row" aria-live="polite">
       {(saveRejected || stale || error) ? <p className="ee-status error-text" role="alert">

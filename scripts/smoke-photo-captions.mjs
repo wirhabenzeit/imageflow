@@ -18,7 +18,7 @@ for (const dir of ['template', 'photos']) await mkdir(join(folder, dir), { recur
 const variants = { bleed: 'Full bleed', margins: 'In the margins', landscape: 'Landscape', framed: 'Framed', small: 'Small' };
 await writeFile(join(folder, 'template/index.tsx'), `import {defineTemplate,mm,p,printFormat,box,Spread} from 'imageflow';
 const caption = p.boolean({label:'Show caption',default:false,shows:'caption'});
-const single = (style: string, label: string) => ({label, family:'single', variant:{style}, boxes:{hero:box.photo('Photo',{caption})},
+const single = (style: string, label: string) => ({label, family:'single', variant:{style}, boxes:{hero:box.photo('Photo',{caption,credit:p.string({label:'Credit',default:''})})},
   render:(ctx: any)=><Spread><ctx.PhotoBox id="hero" rect={ctx.geometry.page('left','safe')}/><ctx.Caption box="hero" className="caption" rect={{x:120,y:20,width:60,height:20}}/></Spread>});
 export default defineTemplate({id:'captions',version:'1',contract:1,
 format:printFormat({label:'Book',trim:{width:mm(100),height:mm(120)},bleed:{all:mm(3),binding:mm(0)},safe:mm(8),ends:'inside-covers',pageCount:{min:2,max:100,step:2}}),
@@ -80,6 +80,18 @@ try {
   assert.match(await toolbar.getByRole('button', { name: 'Reset Crop', exact: true }).getAttribute('title'), /^Fit the photo to its frame/);
   await toolbar.getByRole('button', { name: 'Reset Crop', exact: true }).click();
   await until(async () => (await status()).startsWith('Crop reset'), 'Reset Crop says “Crop reset”');
+  // The box's settings that do not fit the row are under More settings, a cog; More photo actions is three dots.
+  const more = toolbar.getByRole('button', { name: 'More settings', exact: true });
+  const glyphs = await Promise.all([more, toolbar.locator('.crop-more .action-menu-trigger')].map((button) => button.locator('svg path').getAttribute('d')));
+  assert.notEqual(glyphs[0], glyphs[1], 'the two menus of the photo toolbar have different icons');
+  await more.click();
+  const settings = toolbar.getByRole('dialog', { name: 'More settings', exact: true });
+  await settings.getByRole('textbox', { name: 'Credit' }).fill('Anna');
+  // Escape closes the flyout, not the photo's toolbar, and applies what was typed in it, as Done would.
+  await page.keyboard.press('Escape');
+  await settings.waitFor({ state: 'detached' });
+  assert.equal(await toolbar.count(), 1, 'Escape closed More settings, not the photo toolbar');
+  await until(async () => (await current(page)).project.spreads[0].boxes.hero.params.credit === 'Anna', 'the typed setting is applied');
   await toolbar.getByRole('button', { name: 'Caption…' }).click();
   await toolbar.getByRole('textbox', { name: 'Caption of shown' }).fill('At the pass');
   await page.locator('.spread-thumb[data-spread="one"]').click();

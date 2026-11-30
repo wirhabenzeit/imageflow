@@ -508,6 +508,12 @@ try {
   await panel.waitFor();
   assert.equal(await panelField.inputValue(), untyped, 'Discard Changes saved nothing');
   assert.equal(await saved(), untyped);
+  // Leaving the field applies what was typed, as in the Inspector and the bars, and the panel stays.
+  await panelField.fill('Applied on leaving');
+  await panel.getByRole('button', { name: 'Close', exact: true }).focus();
+  for (let n = 0; n < 100 && await saved() !== 'Applied on leaving'; n++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(await saved(), 'Applied on leaving');
+  assert.equal(await panel.count(), 1);
   await w.keyboard.press('Escape');
   await panel.waitFor({ state: 'detached' });
   console.log('small text opens the plain panel, where Escape asks before discarding');

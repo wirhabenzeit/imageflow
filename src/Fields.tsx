@@ -7,6 +7,7 @@ import type { ControlItem, ControlNode } from './controls';
 import type { Values } from './project';
 import type { ListItem, ListParameter, Parameter, Parameters, ScalarParameter } from './parameters';
 import { isParameterValue, newItemId, resolveParams, resolveValue, sameValue } from './parameters';
+import { OverflowFlyout } from './EditingBar';
 import { Icon } from './Icon';
 import { sourcePath } from './source-locations';
 import type { SourceReference, ImportMode } from './source-locations';
@@ -124,7 +125,7 @@ function CompactList(props: { param: ListParameter; value: ListItem[]; apply: (v
   return <div ref={holder} className="pc-list-compact">
     <button type="button" className="pc-list-toggle" aria-haspopup="dialog" aria-expanded={open} data-autofocus={props.autoFocus || undefined}
       onClick={() => setOpen(!open)}>{props.param.label} ({props.value.length})<Icon name="chevron" size={12} /></button>
-    {open && <div className="pc-list-popover" role="dialog" aria-label={props.param.label}><ListControl {...props} autoFocus={false} /></div>}
+    {open && <div className="bar-flyout pc-list-popover" role="dialog" aria-label={props.param.label}><ListControl {...props} autoFocus={false} /></div>}
   </div>;
 }
 
@@ -167,8 +168,8 @@ function FileControl({ param, value, apply, autoFocus }: {
 }
 
 // One control per parameter type, shared by the Inspector and the click-to-edit popover so a parameter looks and
-// behaves the same in both. Discrete choices call `apply` at once. Typed values stay in `draft` until the caller
-// applies them: on blur and Enter when `commitOnBlur` is set (Inspector), or when the popover closes.
+// behaves the same in both. Discrete choices call `apply` at once. Typed values stay in `draft` until they are
+// applied: on blur and Enter with `commitOnBlur`, which the Inspector, the popover and the bars all set.
 export function ParamControl({ param, value, draft, setDraft, apply, autoFocus = false, commitOnBlur = false, compact = false }: {
   param: Parameter; value: Value; draft: Value | undefined; setDraft: (value: Value) => void; apply: (value: Value) => void;
   autoFocus?: boolean; commitOnBlur?: boolean; compact?: boolean;
@@ -314,11 +315,22 @@ export function Fields({ schema, values, update, controls, exclude, compact = fa
   const field = (inline: boolean) => (node: FieldNode, param: Parameter) =>
     <Field key={node.key} compact={inline} param={param} value={current[node.key]} description={node.description} change={(next) => update(node.key, next)} />;
   if (!compact) return <ControlList nodes={nodes} field={field(false)} />;
-  const inline = nodes.filter((node) => node.kind === 'field' && compactParameter(node.param)).slice(0, 4);
-  const overflow = nodes.filter((node) => !inline.includes(node));
   return <div className="compact-fields">
-    <ControlList nodes={inline} field={field(true)} />
-    {overflow.length > 0 && <details className="compact-overflow"><summary title="More settings" aria-label="More settings">⚙</summary>
-      <div><ControlList nodes={overflow} field={field(false)} /></div></details>}
+    <CompactRow items={nodes} fits={(node) => node.kind === 'field' && compactParameter(node.param)}
+      draw={(items, inline) => <ControlList nodes={items} field={field(inline)} />} />
   </div>;
+}
+
+// Controls in a bar's one row (the photo toolbar, a Markdown box's bar): the first four that fit a row (a switch, a
+// number, a choice of up to four), each named by its tooltip, and every other control in full, with its label, under
+// More settings. `draw` draws a run of items for the row (`inline`) or for the flyout; `typing` is OverflowFlyout's.
+export function CompactRow<T>({ items, fits, draw, typing }: {
+  items: T[]; fits: (item: T) => boolean; draw: (items: T[], inline: boolean) => ReactNode; typing?: () => boolean;
+}) {
+  const inline = items.filter(fits).slice(0, 4);
+  const overflow = items.filter((item) => !inline.includes(item));
+  return <>
+    {draw(inline, true)}
+    {overflow.length > 0 && <OverflowFlyout label="More settings" typing={typing}>{draw(overflow, false)}</OverflowFlyout>}
+  </>;
 }

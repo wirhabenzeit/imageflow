@@ -1,6 +1,5 @@
 import { compactParameter } from './compact-controls';
-import { DiscardPrompt, DoneButton } from './EditingBar';
-import { Icon } from './Icon';
+import { CloseButton, DiscardPrompt, DoneButton } from './EditingBar';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
@@ -8,7 +7,7 @@ import type { TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath, writeEdit } from './editing';
 import type { EditTarget } from './editing';
 import type { Edit } from './Inspector';
-import { Field, ParamControl } from './Fields';
+import { CompactRow, Field, ParamControl } from './Fields';
 import { isParameterValue, resolveParams, sameValue } from './parameters';
 import { scopeSpread } from './project';
 import type { PageSide, Project, SpreadState, Values } from './project';
@@ -63,9 +62,12 @@ function arrange(targets: EditTarget[], template: TemplateInfo, spread: SpreadSt
 export function MarkedFields({ project, spread, template, edits, edit, compact = false, page }: {
   page?: PageSide; compact?: boolean; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; edit: (change: Edit, notice?: string) => void;
 }) {
-  return edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page)).filter((target): target is EditTarget => !!target)
-    .map((target) => <Field compact={compact && compactParameter(target.param)} key={target.path} param={target.param} value={readEdit(project, spread, target)}
-      change={(value) => edit(({ project: files }) => writeEdit(files, spread.id, target, value), target.param.label + ' updated')} />);
+  const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page)).filter((target): target is EditTarget => !!target);
+  const fields = (items: EditTarget[], inline: boolean) => items.map((target) => <Field compact={inline} key={target.path} param={target.param} value={readEdit(project, spread, target)}
+    change={(value) => edit(({ project: files }) => writeEdit(files, spread.id, target, value), target.param.label + ' updated')} />);
+  if (!compact) return fields(targets, false);
+  // In a bar they follow the same rule as the box's own settings: what fits the row, and the rest under More settings.
+  return <div className="compact-fields"><CompactRow items={targets} fits={({ param }) => compactParameter(param)} draw={fields} /></div>;
 }
 
 // Edits the selected item from a stable panel at the bottom of the visible canvas: a node the template marked with `ctx.edit(...)` or
@@ -112,6 +114,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   const typed = useRef(new Set<string>());
   const held = useRef<string[]>([]);
   const [asking, setAsking] = useState<{ subject: string; focus: HTMLElement | null }>();
+  const pendingTyping = () => targets.filter((target) => typed.current.has(target.path) && target.path in drafts && !sameValue(drafts[target.path], readEdit(project, spread, target)));
   function keepEditing() {
     const focus = asking?.focus;
     held.current = [];
@@ -147,7 +150,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     if (event.key === 'Escape') {
       event.preventDefault();
       if (asking) { keepEditing(); return; }
-      const pending = targets.filter((target) => typed.current.has(target.path) && target.path in drafts && !sameValue(drafts[target.path], readEdit(project, spread, target)));
+      const pending = pendingTyping();
       if (!pending.length) { close(); return; }
       held.current = pending.map(({ path }) => path);
       setAsking({ subject: pending.map(({ path, param }) => visible.find(({ target }) => target.path === path)?.label ?? param.label).join(', '),
@@ -191,7 +194,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       {!inline && visible.length > 1 && target.param.type !== 'boolean' && <span className="ep-label">{label}
         {scopeLabel[target.scope] && <span className="muted"> · {scopeLabel[target.scope]}</span>}</span>}
       <ParamControl param={label === target.param.label ? target.param : { ...target.param, label }} value={readEdit(project, spread, target)}
-        draft={drafts[target.path]} autoFocus={first} compact={inline} commitOnBlur={compact}
+        draft={drafts[target.path]} autoFocus={first} compact={inline} commitOnBlur
         setDraft={(value) => {
           if (target.param.type === 'string' || target.param.type === 'number' || target.param.type === 'integer') typed.current.add(target.path);
           // Typing on answers the question: keep editing.
@@ -206,8 +209,6 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       </small>}
     </div>;
   });
-  const inline = compact ? shown.filter((item) => item.kind === 'field' && compactParameter(item.target.param)).slice(0, 4) : [];
-  const overflow = shown.filter((item) => !inline.includes(item));
   return createPortal(<div ref={panel} className={'item-controls edit-popover' + (compact ? ' editing-bar edit-popover-compact' : '')} role={compact ? 'toolbar' : 'dialog'} aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
     onKeyDown={keys} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
@@ -217,11 +218,12 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
     {!compact && <div className="ep-head">
       <span>{heading}</span>
-      <button type="button" className="ep-close" aria-label="Close" title="Close" onClick={() => { commit(); close(); }}><Icon name="close" /></button>
+      <CloseButton close={() => { commit(); close(); }} />
     </div>}
     <fieldset className={compact ? 'ep-compact-row' : undefined} disabled={!!blocked}>
       {children}
-      {compact ? <>{render(inline, true)}{overflow.length > 0 && <details className="compact-overflow"><summary title="More settings" aria-label="More settings">⚙</summary><div>{render(overflow)}</div></details>}</> : render(shown)}
+      {compact ? <CompactRow items={shown} fits={(item) => item.kind === 'field' && compactParameter(item.target.param)} draw={render}
+        typing={() => pendingTyping().length > 0} /> : render(shown)}
     </fieldset>
     {asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />}
     {compact && <DoneButton shortcut="↩" done={() => { commit(); close(); }} />}

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { DiscardPrompt } from './EditingBar';
+import { CloseButton, DiscardPrompt } from './EditingBar';
 import type { ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import type { Edit } from './Inspector';
@@ -150,8 +150,8 @@ export function CaptionButton({ summary, photo, usage, save, request, printed }:
   if (printed === false && !open) return null;
   return <div ref={root} className="crop-actions">
     {printed !== false && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Caption…</button>}
-    {open && <div className="crop-action-panel" role="dialog" aria-label="Photo caption">
-      <header><strong>Caption</strong><button type="button" aria-label="Close caption" onClick={close}>×</button></header>
+    {open && <div className="bar-flyout crop-action-panel" role="dialog" aria-label="Photo caption">
+      <header><strong>Caption</strong><CloseButton label="Close caption" close={close} /></header>
       <CaptionField key={photo} summary={summary} photo={photo} usage={usage} save={save} autoFocus done={close} label="Text" printed={printed} />
     </div>}
   </div>;

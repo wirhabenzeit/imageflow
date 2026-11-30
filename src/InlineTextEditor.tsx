@@ -222,9 +222,9 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
           onClick={() => frame.current?.contentWindow?.postMessage({ type: 'text-format', mark }, renderOrigin)}>{letter}</button>)}
     </span>}
     {confirming && !finishing ? <DiscardPrompt subject={opened.param.label} keep={keepEditing} discard={close} />
-    : message ? <div className="inline-text-recovery" role="alert"><p>{message}</p>
+    : message ? <div className="bar-flyout inline-text-recovery" role="alert"><p>{message}</p>
       <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>
-    : recovered && !finishing && <div className="inline-text-note inline-text-restore" role="status">
+    : recovered && !finishing && <div className="bar-flyout inline-text-note inline-text-restore" role="status">
       <p>Unsaved text from {draftTime(recovered.at)}{recovered.before !== opened.before ? ', typed before this field last changed' : ''}:</p>
       <blockquote>{recovered.text.length > 160 ? recovered.text.slice(0, 160) + '…' : recovered.text || '(empty)'}</blockquote>
       <div className="inline-text-actions">

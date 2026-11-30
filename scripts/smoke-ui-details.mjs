@@ -244,11 +244,36 @@ try {
   await toolbar.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
   assert.equal(await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).inputValue(), '12.5', 'Discard Changes keeps the saved size');
-  await toolbar.getByLabel('More settings', { exact: true }).click();
+  // More settings is a flyout from a cog icon. Escape or a click outside closes it, not the bar, and Escape returns focus.
+  const more = toolbar.getByRole('button', { name: 'More settings', exact: true });
+  const flyout = toolbar.getByRole('dialog', { name: 'More settings', exact: true });
+  assert.equal(await more.locator('svg').count(), 1, 'More settings shows the cog icon');
+  await more.click();
+  await flyout.waitFor();
+  await page.keyboard.press('Escape');
+  await flyout.waitFor({ state: 'detached' });
+  assert.equal(await toolbar.count(), 1, 'Escape closed the flyout, not the bar');
+  assert.ok(await more.evaluate((node) => node === document.activeElement), 'focus returns to More settings');
+  await more.click();
+  await flyout.waitFor();
+  await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).click();
+  await flyout.waitFor({ state: 'detached' });
+  // Text typed in the flyout is asked about like any other, and the flyout stays for the answer.
+  await more.click();
+  await flyout.getByRole('textbox', { name: 'Footnote' }).fill('Dropped');
+  await page.keyboard.press('Escape');
+  await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Keep Editing', exact: true }).click();
+  assert.equal(await flyout.getByRole('textbox', { name: 'Footnote' }).inputValue(), 'Dropped', 'Keep Editing keeps the flyout and its typing');
+  await page.keyboard.press('Escape');
+  await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard Changes', exact: true }).click();
+  await toolbar.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
+  await more.click();
   await toolbar.getByRole('textbox', { name: 'Footnote' }).fill('Remember this');
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
   await until(async () => (await current(page)).project.spreads[0].boxes.body.params.notes === 'Remember this');
   assert.equal((await current(page)).project.spreads[0].boxes.body.params.size, 12.5, 'the discarded size was never saved');
+  assert.equal((await current(page)).project.spreads[0].boxes.body.params.notes, 'Remember this', 'the discarded footnote was never saved');
   await ready(page);
   // A group drop replaces its explicit target, reports a partial placement, and clears the drag outline.
   const dropPhoto = await page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();

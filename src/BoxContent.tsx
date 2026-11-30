@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CaptionField } from './CaptionField';
 import type { ReactNode } from 'react';
+import { CloseButton } from './EditingBar';
 import { Icon } from './Icon';
 import { ActionMenu, Submenu } from './ActionMenu';
 import { commandLabel } from './commands';
@@ -110,8 +111,9 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
   </div>;
 }
 
-// Rare photo actions stay out of the crop toolbar. The small panels are its children, so clicking them keeps the
-// crop session active; Escape closes the innermost panel before the canvas handles it.
+// Rare photo actions stay out of the crop toolbar, in a native menu opened from the three dots (the cog beside it is
+// More settings, the box's own). The small panels are its children, so clicking them keeps the crop session active;
+// Escape closes the innermost panel before the canvas handles it.
 function CropPhotoActions({ summary, assigned, label, choose, remove, fields, turn }: {
   summary: ProjectSummary; assigned?: string; label: string; choose: (photo: string) => void; remove: () => void; fields?: ReactNode;
   turn?: (by: Turn) => void;
@@ -136,7 +138,7 @@ function CropPhotoActions({ summary, assigned, label, choose, remove, fields, tu
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keys, true); };
   }, [open]);
   return <div ref={root} className="crop-actions">
-    <ActionMenu className="crop-more" label={<><Icon name="cog" size={16} /><span className="visually-hidden">More photo actions</span></>}>
+    <ActionMenu className="crop-more" label={<><Icon name="more" size={16} /><span className="visually-hidden">More photo actions</span></>}>
       <button type="button" onClick={() => setOpen('photos')}>{commandLabel('box-replace-photo')}</button>
       {/* Backspace and Delete do the same while the photo is selected (UI-020). */}
       <button type="button" disabled={!assigned} onClick={remove} aria-keyshortcuts="Backspace">{commandLabel('box-remove-photo')}</button>
@@ -149,8 +151,8 @@ function CropPhotoActions({ summary, assigned, label, choose, remove, fields, tu
         <button type="button" onClick={() => turn('flip-vertical')}>{commandLabel('box-flip-vertical')}</button>
       </>}
     </ActionMenu>
-    {open && <div ref={panel} className="crop-action-panel" role="dialog" aria-label={open === 'photos' ? 'Replace photo in ' + label : 'Crop values'}>
-      <header><strong>{open === 'photos' ? 'Replace photo' : 'Crop values'}</strong><button type="button" aria-label="Close photo actions" onClick={close}>×</button></header>
+    {open && <div ref={panel} className="bar-flyout crop-action-panel" role="dialog" aria-label={open === 'photos' ? 'Replace photo in ' + label : 'Crop values'}>
+      <header><strong>{open === 'photos' ? 'Replace photo' : 'Crop values'}</strong><CloseButton label="Close photo actions" close={close} /></header>
       {open === 'values' ? fields : <div className="crop-photo-choices" onKeyDown={(event) => {
         if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();

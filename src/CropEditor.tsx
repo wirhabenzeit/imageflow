@@ -141,8 +141,9 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   // its own Undo step, so there is nothing for Escape to discard. Escape does so from the toolbar too.
   const keys = useEffectEvent((event: KeyboardEvent) => {
     if (settling || event.defaultPrevented) return;
-    // The nested menu or action panel handles Escape first, before it can end crop editing.
-    if (event.key === 'Escape' && toolbar.current?.querySelector('.crop-actions [role="dialog"], .crop-actions details[open]')) return;
+    // A flyout open above the toolbar (photo actions, the caption, More settings, a list) handles Escape first, before
+    // it can end crop editing.
+    if (event.key === 'Escape' && toolbar.current?.querySelector('[role="dialog"]')) return;
     const control = (event.target as HTMLElement).closest?.('button, summary, input, select, textarea, a[href], [role="radio"], [role="option"], [contenteditable]');
     // A button has no use for Backspace or Delete: they remove the photo from a button that selected it too, such as
     // the Inspector's Edit button (UI-020). Text fields, lists and menus keep them.
