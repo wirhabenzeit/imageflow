@@ -16,11 +16,11 @@ Move, duplicate or back up the package as one item. **File → Show in Finder** 
 | `files/` | Copied template inputs, such as GPX tracks |
 | `.imageflow/` | Only in books saved by older versions: their recovery data |
 
-Changes save automatically. **Undo** and **Redo** cover edits made in ImageFlow during the current session. **File → Revert To → Last Opened** restores the book's saved state from when you opened it; the revert can be undone.
+Changes save automatically. **Undo** and **Redo** cover edits made in ImageFlow during the current session. **File → Revert To → Last Opened** restores the book's saved state from when you opened it; the revert can be undone. **Revert To → Version on Disk** reads the book again as its files are now, for a change made outside ImageFlow that it did not pick up by itself.
 
 ## Copy or link files
 
-**Assets → Copy Assets into Book** controls new imports for this book. Checked (the default), it copies photos, Markdown and parameter files into the package. Uncheck it to link to original files instead. Existing assets keep their storage. A chain symbol marks linked files.
+**Assets → Copy Imported Files into Book** controls new imports for this book. Checked (the default), it copies photos, Markdown and parameter files into the package. Uncheck it to link to original files instead. Existing assets keep their storage. A chain symbol marks linked files.
 
 Linked files refresh after external saves, so a photo you re-export from Lightroom to the same file shows its new version. If an original goes missing, its last preview (for a photo) or a cached copy (for a text or file) may remain visible with a warning. PDF export asks for confirmation when used originals are unavailable and marks affected pages. Copying linked files into the book requires the originals.
 
@@ -32,15 +32,15 @@ Linked files refresh after external saves, so a photo you re-export from Lightro
 - Right-click or press Shift-F10 for actions. Space opens Quick Look, Return reveals files, and Delete removes assets with Undo.
 - **Copy N Selected into Book…** copies the selected linked files into the book. With nothing selected, the button reads **Copy All N into Book…**.
 - Missing files are checked again when the window opens or regains focus. **Locate…** finds one missing file; **Locate Folder…** finds every missing file in the folder you choose, whatever is selected, and approves access to them.
-- **Import…** adds photos, Markdown and parameter files, and you can drop files from Finder onto the list. In the Assets strip's **Files** tab, which lists only parameter files, it adds only those. Files other than photos and Markdown import only when a file parameter of the template accepts their type, such as `.gpx`; other files are skipped. New files follow **Copy Assets into Book**. A file the book already holds, linked or copied, found by its path or by its contents, is not added again; the status bar says how many were already in the book. **Edit → Undo** removes what an import added.
+- **Import…** adds photos, Markdown and parameter files, and you can drop files from Finder onto the list. In the Assets strip's **Files** tab, which lists only parameter files, it adds only those. Files other than photos and Markdown import only when a file parameter of the template accepts their type, such as `.gpx`; other files are skipped. New files follow **Copy Imported Files into Book**. A file the book already holds, linked or copied, found by its path or by its contents, is not added again; the status bar says how many were already in the book. **Edit → Undo** removes what an import added.
 - Removing a parameter file that is still assigned asks first and names where it is used. **Remove** clears those assignments and takes the file out of the book in one step; **Undo** restores the file and every assignment. Copied files stay in the package for Undo, and removing a link never touches the original.
 - Once neither the book nor anything you can undo needs a copied file, usually after the book was opened again, the Assets window says so below its list: **files the book no longer uses**. Open it to see them, show them in Finder, or move them to the Trash. Nothing is moved by itself.
 
 ## Marks and filters
 
-Photos from Lightroom Classic and Apple Photos bring the marks you gave them there: Lightroom's star rating, Pick or Reject flag and colour label, and Apple Photos' favourite heart. They show on the photo's thumbnail, in its Manage Assets row and Quick Look, and as **Rating**, **Flag**, **Color label** and **Favorite** in the Inspector. A rejected photo's thumbnail is dimmed, so it stands out before you place it. Marks follow the library within a few seconds, and ImageFlow never changes them. A photo copied into the book leaves its marks behind. Lightroom Classic needs plugin 1.3.0 for marks; with an older one, the **View → Lightroom Classic** menu offers to update it.
+Photos from Lightroom Classic and Apple Photos bring the marks you gave them there: Lightroom's star rating, Pick or Reject flag and colour label, and Apple Photos' favourite heart. They show on the photo's thumbnail, in its Manage Assets row and Quick Look, and as **Rating**, **Flag**, **Color label** and **Favorite** in the Inspector. A rejected photo's thumbnail is dimmed, so it stands out before you place it. Marks follow the library within a few seconds, and ImageFlow never changes them. A photo copied into the book leaves its marks behind. Lightroom Classic needs plugin 1.3.0 for marks; with an older one, the **View → Photos → Lightroom Classic** menu offers to update it.
 
-**Choose which marks show** in **View → Lightroom Classic** (**Show Stars**, **Show Flags**, **Show Color Labels**) and **View → Apple Photos** (**Show Favorites**), in the menu bar or the strip's **View** menu. Each menu is there while the book holds photos from that source. Colour labels are off at first; each book remembers your choice on this Mac.
+**Choose which marks show** in **View → Photos → Lightroom Classic** (**Show Stars**, **Show Flags**, **Show Color Labels**) and **View → Photos → Apple Photos** (**Show Favorites**) in the menu bar, or in the same submenus of the strip's **View** menu. Each menu is there while the book holds photos from that source. Colour labels are off at first; each book remembers your choice on this Mac.
 
 **Filter the strip** with **Filter** beside **View**. It stays open while you combine filters, and the strip follows as you go; click elsewhere or press Escape to close it.
 
