@@ -57,25 +57,25 @@ An anchor marks a whole page, not a point found by measuring the render. Text fl
 `ctx.book.spreads` lists every spread of the book in order, with its pages and the photos placed on it, for photo credits, picture indexes and contents pages. No anchors are needed for it:
 
 ```ts
-type BookPhotoPlacement = { page?: 'left' | 'right'; box: string; photoId: string | null; photo: Photo | null };
+type BookPhotoPlacement = { side?: 'left' | 'right'; box: string; photoId: string | null; photo: Photo | null };
 type BookSpread = {
   id: string;                                  // the spread's stable instance ID
   layout?: string;                             // the shown spread layout; absent when split
   pages?: Partial<Record<'left' | 'right', { layout?: string; photos: BookPhotoPlacement[] }>>;
-  page: { left?: number; right?: number; number?: number };  // as ctx.page
-  photos: { page?: 'left' | 'right'; box: string; photoId: string | null; photo: Photo | null }[];
+  pageNumbers: { left?: number; right?: number; number?: number };  // as ctx.pageNumbers
+  photos: { side?: 'left' | 'right'; box: string; photoId: string | null; photo: Photo | null }[];
 };
 ```
 
 ```tsx
 for (const spread of ctx.book.spreads)
-  for (const { photo } of spread.photos) if (photo?.credit) credits.push([photo.credit, spread.page.left ?? spread.page.number]);
+  for (const { photo } of spread.photos) if (photo?.credit) credits.push([photo.credit, spread.pageNumbers.left ?? spread.pageNumbers.number]);
 ```
 
 [`photo-story.tsx`](../examples/photo-story.tsx) has a complete credits layout; the photobook starter's *Picture list* page lists every photo once with its pages and credit. It works out each entry's height from its text before rendering, so it knows where every entry goes: the list continues across every *Picture list spread* in book order, the last one reports `template:picture-list-full` in the Book check when photos are left over, and `template:picture-credit-cut` names a photo whose credit or page list is too long to show in full. To find or leave out the current spread, compare with `ctx.spread`: `ctx.book.spreads.filter(({ id }) => id !== ctx.spread)`.
 
 - **From saved data, before render.** Like anchors, the index is built from the saved book and the template's declarations before any spread renders. It never looks at another spread's rendered output, so every spread, the editor's context, MCP artwork and export read the same index, and the same book always gives the same index. It is frozen; changing it throws. The Inspector's layout previews redraw when it changes, such as when a photo is placed or its credit edited on another spread.
-- **Pages.** `page` is the spread's own `ctx.page`: `left` and `right`, one of them for a single page at a book end, or `number` in a format without facing pages. For a spread layout, which page a box is on is the layout's business. On a split sheet each placement carries `page`, and `pages.left`/`pages.right` expose the shown page layout and photos independently.
+- **Pages.** `pageNumbers` is the spread's own `ctx.pageNumbers`: `left` and `right`, one of them for a single page at a book end, or `number` in a format without facing pages. For a spread layout, which page a box is on is the layout's business. On a split sheet each placement carries `side`, and `pages.left`/`pages.right` expose the shown page layout and photos independently.
 - **Photos.** `photos` lists the photo boxes of the spread's current layout, in declaration order, including empty ones. `photoId` is `null` for an empty box. `photo` is the photo's metadata, the same object shape as `ctx.boxes[id].photo`, or `null` when the box is empty or its photo is missing from the book. A photo placed in several boxes appears once per placement. Content a spread keeps from a layout it no longer uses is not listed, and a spread whose layout the template no longer declares lists no photos. Markdown boxes are not listed.
 - **No images.** The index has metadata and assignments only, no photo URLs or rendered thumbnails.
 
@@ -84,23 +84,23 @@ for (const spread of ctx.book.spreads)
 `ctx.book.texts` lists every Markdown source the book places, in the order the book first shows them, with its [header fields](boxes-and-elements.md#text-metadata) and the boxes it flows through. A page without a Markdown box of its own reads a text's header here: a map marks the places of the story on its facing page, a photo page between two story pages carries their running header.
 
 ```ts
-type BookTextPlacement = { spread: string; page?: 'left' | 'right'; box: string; part: number;
+type BookTextPlacement = { spread: string; side?: 'left' | 'right'; box: string; part: number;
   pageNumbers: { left?: number; right?: number; number?: number } };
 type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPlacement[] };
 ```
 
 ```tsx
 // The text on this sheet's other page, or around this page: the last text that starts before it.
-const page = ctx.page.left ?? ctx.page.right ?? ctx.page.number ?? 0;
+const page = ctx.pageNumbers.left ?? ctx.pageNumbers.right ?? ctx.pageNumbers.number ?? 0;
 const pagesOf = (text: BookText) => text.boxes.flatMap(({ pageNumbers: n }) => [n.left, n.right, n.number]).filter((p) => p !== undefined);
-const beside = ctx.book.texts.find((text) => text.boxes.some((placed) => placed.spread === ctx.spread && placed.page !== ctx.side));
+const beside = ctx.book.texts.find((text) => text.boxes.some((placed) => placed.spread === ctx.spread && placed.side !== ctx.side));
 const around = ctx.book.texts.findLast((text) => Math.min(...pagesOf(text)) <= page);
 const places = (beside ?? around)?.meta.places;
 ```
 
 - **Example.** The photobook starter's *Inset map* marks the `places` of the story on its facing page, in print and in its map editor, and reports `template:places-invalid` for entries it cannot mark. Its *Story* page names its `section` anchor after its text's `title` where the text starts.
 - **The template chooses.** Which text a page belongs to is the layout's decision: the one beside it, the one whose pages surround it, or one a parameter names by its `id`. ImageFlow lists facts and decides nothing.
-- **Pages.** `pageNumbers` are the book pages of the box's spread, or of its page on a split sheet, as `ctx.page`. Which page of a spread layout a box is on is the layout's business. `part` is the box's place in the chain, as its `text.part`: assigned boxes count whether or not the text reaches them.
+- **Pages.** `pageNumbers` are the book pages of the box's spread, or of its page on a split sheet, as `ctx.pageNumbers`; on a split sheet `side` names that page. Which page of a spread layout a box is on is the layout's business. `part` is the box's place in the chain, as its `text.part`: assigned boxes count whether or not the text reaches them.
 - **Same rules.** Like `spreads`, the list is built from the saved book before any spread renders and is frozen. Only shown layouts' boxes are listed, and a source whose file is missing is listed with `meta: {}`.
 
 Page layouts declare anchors for their own page, whatever `side` their declaration names. Two page layouts on one sheet may therefore declare two anchors with the same ID. Use `anchors(id)` when that is intentional; `anchor(id)` warns about ambiguity per asking page. Only shown page layouts contribute anchors and credits; remembered hidden layouts do not.

@@ -5,7 +5,7 @@ import type { Photo } from 'imageflow';
 const format = printFormat({
   label: 'Example · 20 × 20 cm', trim: { width: mm(200), height: mm(200) },
   bleed: { all: mm(3), binding: mm(0) }, safe: { all: mm(12), binding: mm(15) },
-  ends: 'inside-covers', pageCount: { min: 2, max: 200, step: 2 }, output: { minimumTextSize: pt(7) },
+  ends: 'inside-covers', pageCount: { min: 2, max: 200, step: 2 }, output: { minTextSize: pt(7) },
 });
 const heading = p.string({ label: 'Heading', default: 'Chapter' });
 const reading = { font: '10pt/1.45 serif' };
@@ -83,7 +83,7 @@ export default defineTemplate({
         const credits = new Map<string, number[]>();
         for (const spread of ctx.book.spreads) {
           for (const { photo } of spread.photos) {
-            const page = spread.page.left ?? spread.page.number ?? spread.page.right;
+            const page = spread.pageNumbers.left ?? spread.pageNumbers.number ?? spread.pageNumbers.right;
             if (!photo?.credit || page === undefined) continue;
             credits.set(photo.credit, [...credits.get(photo.credit) ?? [], page]);
           }

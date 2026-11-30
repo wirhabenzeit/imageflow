@@ -16,10 +16,10 @@ type RenderContext = {
       location?: { latitude: number; longitude: number };
       camera?: { make?: string; model?: string };
     } | null;
-    text?: { title?: string; part: number; parts: number; meta: TextMeta } | null;  // flow position and YAML header fields for Markdown boxes
+    text?: { title?: string; part: number; partCount: number; meta: TextMeta } | null;  // flow position and YAML header fields for Markdown boxes
   }>;
   elements: Record<ElementId, { params: ElementParams }>;
-  page: { left?: number; right?: number; number?: number };  // page numbers: left/right, or number without facing pages
+  pageNumbers: { left?: number; right?: number; number?: number };  // page numbers: left/right, or number without facing pages
   side?: 'left' | 'right' | 'page';          // definite for a page() layout; see Page layouts
   format: ResolvedFormat;                   // trim, bleed, safe area in mm, for the chosen format
   formatId: string;                         // the chosen key of `formats`, or 'default'
@@ -32,7 +32,7 @@ type RenderContext = {
   PhotoBox; MarkdownBox; Element;          // the platform components, typed to this layout's IDs
   Text;                                     // shows a string parameter and makes it editable
   book: {                                   // the whole book, as seen from this spread
-    pages: number;
+    pageCount: number;
     anchor(id: string): Anchor | undefined; // the anchor with this ID (see Anchors)
     anchors(id?: string): Anchor[];         // all anchors with this ID, or all anchors, in page order
     spreads: BookSpread[];                  // every spread's pages and placed photos (see Book index)

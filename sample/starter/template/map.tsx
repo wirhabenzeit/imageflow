@@ -76,7 +76,7 @@ export type Place = { name: string; longitude: number; latitude: number };
  * `places: [{ name, latitude, longitude }, …]`. `skipped` counts entries that are not such a place.
  */
 export function placesBeside(context: { book: { texts: readonly BookText[] }; spread: string; side?: string }) {
-  const text = context.book.texts.find(({ boxes }) => boxes.some(({ spread, page }) => spread === context.spread && page && page !== context.side));
+  const text = context.book.texts.find(({ boxes }) => boxes.some(({ spread, side }) => spread === context.spread && side && side !== context.side));
   const value = text?.meta.places;
   const places: Place[] = [];
   let skipped = value === undefined || Array.isArray(value) ? 0 : 1;

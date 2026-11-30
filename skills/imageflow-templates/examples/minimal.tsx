@@ -10,7 +10,7 @@ const format = printFormat({
   safe: { all: mm(12), binding: mm(15) },
   ends: 'inside-covers',
   pageCount: { min: 2, max: 200, step: 2 },
-  output: { minimumTextSize: pt(7) },
+  output: { minTextSize: pt(7) },
 });
 
 // Preview only: the generic `serif` and `sans-serif` families render anywhere, but PDF export reports an error unless fonts are
@@ -33,7 +33,7 @@ export default defineTemplate({
           <ctx.Text parameter="heading" as="h1" rect={{ ...text, height: 30 }}
             style={{ margin: 0, font: '600 24pt/1.2 serif', color: ctx.document.accent }} />
           <span style={{ ...ctx.geometry.css({ ...text, y: text.y + text.height - 6, height: 6 }), font: '8pt sans-serif', textAlign: 'right' }}>
-            {ctx.page.right}
+            {ctx.pageNumbers.right}
           </span>
         </Spread>;
       },

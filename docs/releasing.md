@@ -173,7 +173,7 @@ node scripts/upgrade-fixtures.mjs untrust
    node scripts/compat-books.mjs --write
    ```
 
-   Then update `tests/compat/expected.json` (format, page count and trim size of each book; a failed assertion of `scripts/smoke-compat-books.mjs` names the value it found) and check the books with `node scripts/test-unit.mjs` and `npm run build && node scripts/stage-desktop.mjs && node scripts/run-smokes.mjs smoke-compat-books`.
+   Then update `tests/compat/expected.json` (format, page count and trim size of each book, and the warnings a sample shows on purpose; a failed assertion of `scripts/smoke-compat-books.mjs` names the value it found) and check the books with `node scripts/test-unit.mjs` and `npm run build && node scripts/stage-desktop.mjs && node scripts/run-smokes.mjs smoke-compat-books`.
 3. Record the compatibility surface, and check that the report is clean in strict mode:
 
    ```sh

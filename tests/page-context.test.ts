@@ -69,8 +69,8 @@ test('page editor context follows its own values and page number and refreshes f
   const left = editorContext(input, template, 'first', 'left')!, right = editorContext(input, template, 'first', 'right')!;
   assert.equal(left.context.params.title, 'First');
   assert.equal(right.context.params.title, 'Second');
-  assert.deepEqual(left.context.page, { left: 1 });
-  assert.deepEqual(right.context.page, { right: 2 });
+  assert.deepEqual(left.context.pageNumbers, { left: 1 });
+  assert.deepEqual(right.context.pageNumbers, { right: 2 });
   assert.equal(right.context.side, 'right');
   input.project.spreads[1].pages!.left!.params.title = 'Changed';
   const changed = editorContext(input, template, 'first', 'right')!;

@@ -11,16 +11,17 @@ complete sample book: the sample's content (which File › New no longer copies 
 template, and that template's hash in `project.json`. They are kept apart from `sample/`, which keeps evolving.
 
 When the script writes them, the photos (copied from `sample/shared/photos/` by `copySample`) and the template files
-are byte-identical to the samples', so git stores them only once. The samples have moved on since the books were last
-written: the photos are still the same files, but the starter book holds starter 0.9.0 (layouts with
-`span: 'right'` and `'left'`, no cover, book format 1) with the texts of that time, and the calendar's `preview.jpg`
-differs. That is what a compatibility book is for until the release. It also means the current starter, with its
-cover and page layouts, is not covered until the books are recreated.
+are byte-identical to the samples', so git stores them only once. They were last written when the template API's names
+were fixed for 1.0.0 (`ctx.pageNumbers`, `pageCount`, `min`/`max` in the print output; see
+[compatibility](../../docs/template-api/compatibility.md#persistence-and-evolution)): a template with the old names no
+longer loads, on purpose, so the books of before could not stay. They hold Photobook starter 0.14.0, with its cover
+and page layouts, Wall calendar 1.3.0 and Typography 0.2.0.
 
 - `tests/compat-books.test.ts` (unit tests, every CI run): each book opens with the current schema, resolves every
   source, bundles its own template copy with the recorded hash, and is not changed by opening. A book with a newer
   `schemaVersion` is refused with a request to update ImageFlow and left unchanged.
-- `scripts/smoke-compat-books.mjs` (desktop smoke suite): each book renders without errors or warnings, keeps the
+- `scripts/smoke-compat-books.mjs` (desktop smoke suite): each book renders without errors, and without warnings other than those
+  `expected.json` records for it (the starter's sample shows two empty example boxes on purpose), keeps the
   format, page count and trim size in `expected.json`, exports a print PDF with one trimmed page per book page, and no
   file changes. It also opens a newer-format book in the app and checks the update message.
 

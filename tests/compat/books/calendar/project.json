@@ -4,7 +4,7 @@
   "template": {
     "id": "imageflow-calendar",
     "version": "1.0.0",
-    "hash": "bba2bf834d1e64c0ae5d55abc2b05948c29e652230c78eea29fc88f43b4d7375"
+    "hash": "b40cb674fae50916e39b2ea21c8c5d2f037e8df7c1602313c3f24f59a42a1ae6"
   },
   "params": {
     "markedDates": "17.05, 24.12, 25.12, 26.12, 31.12"
@@ -19,7 +19,7 @@
       },
       "boxes": {
         "hero": {
-          "photo": "sunset"
+          "photo": "island"
         }
       }
     },
