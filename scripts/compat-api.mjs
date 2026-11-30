@@ -9,16 +9,22 @@ import { build } from 'esbuild';
 //
 //   node scripts/compat-api.mjs           Report differences as CI warnings. Never fails on a difference: the API is
 //                                         not frozen yet (#77), so a design change only has to be visible.
+//   node scripts/compat-api.mjs --strict  Fail when an entry of the snapshot was removed or changed; additions are
+//                                         still only reported. For CI from the 1.0.0 release commit on, when the
+//                                         surface is frozen (docs/releasing.md, "1.0 freeze"); not used before.
 //   node scripts/compat-api.mjs --write   Accept the current surface as the new snapshot.
+//
+// `--snapshot=<file>` compares with (or writes) another snapshot file, for this script's own test.
 const root = fileURLToPath(new URL('../', import.meta.url));
-const snapshotPath = join(root, 'tests', 'compat', 'api-snapshot.json');
+const snapshotPath = process.argv.find((arg) => arg.startsWith('--snapshot='))?.slice('--snapshot='.length) ?? join(root, 'tests', 'compat', 'api-snapshot.json');
+const strict = process.argv.includes('--strict');
 const out = join(root, '.build', 'compat');
 await mkdir(out, { recursive: true });
 await build({
   entryPoints: [join(root, 'tests', 'compat', 'api-surface.ts')], outfile: join(out, 'api-surface.mjs'),
   bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'warning',
 });
-const { apiSurface, compareSurfaces } = await import(pathToFileURL(join(out, 'api-surface.mjs')).href);
+const { apiSurface, breakingChanges, compareSurfaces } = await import(pathToFileURL(join(out, 'api-surface.mjs')).href);
 const surface = apiSurface(root);
 
 if (process.argv.includes('--write')) {
@@ -43,15 +49,21 @@ for (const { section, added, removed, changed } of changes) {
   if (changed.length) lines.push(' Changed (can break existing books, templates or agents):', ...shown(changed));
   if (added.length) lines.push(' Added:', ...shown(added));
 }
-const advice = 'If the change is intended, run `node scripts/compat-api.mjs --write` and commit tests/compat/api-snapshot.json. ' +
-  'Not frozen yet (#77), so this is a notice, not a failure.';
+// Strict, a removed or changed entry fails; added entries alone never do.
+const failed = strict && breakingChanges(changes).length > 0;
+const advice = failed
+  ? 'The surface is checked strictly: an entry that existing books, templates or agents rely on was removed or changed. Restore it, or extend the surface ' +
+    'without changing what is there. Only a deliberate, documented break updates the snapshot (`node scripts/compat-api.mjs --write`).'
+  : 'If the change is intended, run `node scripts/compat-api.mjs --write` and commit tests/compat/api-snapshot.json. ' +
+    (strict ? 'Additions extend the surface and do not fail the check.' : 'Not frozen yet (#77), so this is a notice, not a failure.');
 console.log('The compatibility surface differs from tests/compat/api-snapshot.json.\n\n' + lines.join('\n') + '\n\n' + advice);
 if (process.env.GITHUB_ACTIONS) {
   for (const { section, added, removed, changed } of changes) {
     const counts = [removed.length && removed.length + ' removed', changed.length && changed.length + ' changed', added.length && added.length + ' added'].filter(Boolean);
-    console.log('::warning title=' + (titles[section] ?? section) + ' changed::' + counts.join(', ') + ' (see the job summary). ' + advice);
+    console.log('::' + (strict && removed.length + changed.length ? 'error' : 'warning') + ' title=' + (titles[section] ?? section) + ' changed::' + counts.join(', ') + ' (see the job summary). ' + advice);
   }
   if (process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, '## Compatibility surface changed\n\n```\n' + lines.join('\n') + '\n```\n\n' + advice + '\n');
   }
 }
+if (failed) process.exitCode = 1;

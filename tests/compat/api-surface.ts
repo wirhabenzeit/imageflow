@@ -91,3 +91,6 @@ export function compareSurfaces(before: unknown, after: unknown): SurfaceChanges
     };
   }).filter(({ added, removed, changed }) => added.length + removed.length + changed.length);
 }
+
+/** The changes a frozen surface does not allow: an entry that was removed or changed. Additions extend it. */
+export const breakingChanges = (changes: SurfaceChanges[]) => changes.filter(({ removed, changed }) => removed.length + changed.length);
