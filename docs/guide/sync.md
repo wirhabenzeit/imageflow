@@ -36,7 +36,7 @@ You turn on each book you want to sync. When you set up sync, the **Sync window*
 - Turn a book on to sync it. It does not have to be open. Turn it off to stop syncing it on this Mac. **File → Sync → Start Syncing** and **Stop Syncing on This Mac…** do the same for the open book.
 - A book you make while sync is set up syncs from the start, as does a duplicate of a book that syncs. A book that was on this Mac before never starts by itself.
 - The sample book, template previews and books opened read-only do not sync.
-- A book you did not make on this Mac syncs only once you trust it: turning it on asks once. **Templates → Stop Trusting This Book's Template…** also stops syncing it on this Mac.
+- A book you did not make on this Mac syncs only once you trust it: turning it on asks once. **Templates → Stop Trusting This Book’s Template…** also stops syncing it on this Mac.
 
 If you set up sync with an earlier version of ImageFlow, the books that synced go on syncing. If you never answered its question which books to sync, no book syncs until you turn it on.
 
@@ -77,16 +77,16 @@ The Start window lists the books on this Mac and, once sync is set up, the books
 | --- | --- | --- |
 | On this Mac, syncing | **Synced** | Open |
 | On this Mac, not syncing | **Not syncing** | Open |
-| Only in your sync | Its cover, title and last change | Download |
+| Only in your sync | Its cover, title and last change | Download… |
 | Deleted from sync on another Mac | **Removed from sync** | Keep Here Only, Sync Again |
-| Synced by a newer ImageFlow | **Needs an update** | Update |
+| Synced by a newer ImageFlow | **Needs an update** | Update ImageFlow… |
 
 Right-click a book (or press Shift-F10) for its actions; **Manage Synced Books…** opens the Sync window, which lists the same books to turn them on and off. Right-click a book there for **Delete from Sync…** and the rest.
 
-- **Download** asks where to save the book, with its title as the name, and opens it. It never replaces a book: if the name is taken there, choose another. A book Macs changed at once asks first which version to download. The book's row shows how much has arrived, with a button to cancel; a cancelled download leaves nothing on your Mac. The book arrives trusted; the first time its template loads maps or data, ImageFlow names the sites once.
-- **Stop Syncing on This Mac** leaves the book and its copy in your sync as they are; your other Macs keep syncing it.
-- **Delete from Sync** removes the book from your sync for every Mac, after asking. The copies on your Macs stay where they are, but only with what each Mac has: an original that no Mac downloaded (with **Keep originals** off, or still to download) is lost with the book, and a book that is on no Mac is gone for good. The question says how many originals of this Mac's copy are not on this Mac. Your other Macs show the book as **Removed from sync** and push nothing for it; there, **Keep Here Only** keeps it on that Mac without syncing, and **Sync Again** syncs it as a new book. A book synced by a newer ImageFlow can be deleted only from that version.
-- **Update** checks for a newer ImageFlow in **Settings → General**, or restarts into one that is ready.
+- **Download…** asks where to save the book, with its title as the name, and opens it. It never replaces a book: if the name is taken there, choose another. A book Macs changed at once asks first which version to download. The book's row shows how much has arrived, with a button to cancel; a cancelled download leaves nothing on your Mac. The book arrives trusted; the first time its template loads maps or data, ImageFlow names the sites once.
+- **Stop Syncing on This Mac…** leaves the book and its copy in your sync as they are; your other Macs keep syncing it.
+- **Delete from Sync…** removes the book from your sync for every Mac, after asking. The copies on your Macs stay where they are, but only with what each Mac has: an original that no Mac downloaded (with **Keep originals** off, or still to download) is lost with the book, and a book that is on no Mac is gone for good. The question says how many originals of this Mac's copy are not on this Mac. Your other Macs show the book as **Removed from sync** and push nothing for it; there, **Keep Here Only** keeps it on that Mac without syncing, and **Sync Again** syncs it as a new book. A book synced by a newer ImageFlow can be deleted only from that version.
+- **Update ImageFlow…** checks for a newer ImageFlow in **Settings → General**, or restarts into one that is ready.
 
 A book that syncs on this Mac stays in the list, however many books you open; to take it off, stop syncing it first. To remove a book from your Mac, move it to the Trash in Finder.
 

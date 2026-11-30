@@ -14,11 +14,11 @@ Review errors and warnings before ordering a printed book.
 
 ## Export PDF
 
-When the selected format offers an exterior cover, the cover is the book's first sheet, above the first spread in the canvas and the spread list. Click it to select it, and choose its layout in the Inspector. It is edited like a spread: click its text and boxes, crop its photo, or drag a photo from the strip onto its box. Use **Guides** to see the trim, safe areas, and folds. Until the content has a supported page count, the cover's label says which page count its draft size uses.
+When the selected format offers an exterior cover, the cover is the book's first sheet, above the first spread in the canvas and the spread list. Click it to select it, and choose its layout in the Inspector. It is edited like a spread: click its text and boxes, crop its photo, or drag a photo from the strip onto its box. Use **View → Show Guides** to see the trim, safe areas, and folds. Until the content has a supported page count, the cover's label says which page count its draft size uses.
 
 With the cover selected, the export button saves **Export Cover PDF…**; with a spread selected, **Export Content PDF…**. The menu beside it saves either one. Cover export requires a supported interior page count and a selected cover layout.
 
-Choose **File → Export PDF…** (⌘E), or click **Export PDF…** in the toolbar. Export uses the book's print format, including trim size and bleed, and reduces photos to its maximum resolution. It checks page count, photo resolution, missing content, unplaced text, PDF fonts, transparency restrictions and file-size limits.
+Choose **File → Export PDF…** (⌘E), or click **Export PDF…** in the toolbar. In a book with a cover, both read **Export Content PDF…** or **Export Cover PDF…**, as above. Export uses the book's print format, including trim size and bleed, and reduces photos to its maximum resolution. It checks page count, photo resolution, missing content, unplaced text, PDF fonts, transparency restrictions and file-size limits.
 
 If there are errors, export lists them and offers **Cancel** or **Export Anyway**. Exporting anyway saves the PDF with those problems; pages with unavailable originals, also those on another Mac, are marked and may use cached previews or placeholders. Warnings remain in Book check and do not require confirmation.
 
@@ -34,7 +34,7 @@ A proof is much quicker than the print PDF. It shows the book as it is on screen
 
 ## Print formats
 
-Choose the format in the book settings in the left sidebar. The template defines trim size, bleed, safe area and output requirements.
+Choose the format in the book settings in the sidebar. The template defines trim size, bleed, safe area and output requirements.
 
 Photobook offers WhiteWall Gallery Square, Blurb Large Square with a Premium Matte dust jacket, and a 320 × 240 mm landscape format. Wall calendar offers A3 and A2 landscape formats.
 

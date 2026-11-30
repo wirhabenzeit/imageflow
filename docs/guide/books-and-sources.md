@@ -1,4 +1,4 @@
-# Books and sources
+# Books and assets
 
 ## Book documents
 
@@ -11,10 +11,10 @@ Move, duplicate or back up the package as one item. **File → Show in Finder** 
 | `project.json` | Title, spread order, assignments, crops, settings and Markdown paths |
 | `photos.json` | Photo IDs, file locations, titles, captions, credits and alt text |
 | `photos/` | Copied photos |
-| `texts/` | Copied and newly created Markdown sources |
+| `texts/` | Copied and newly created Markdown files |
 | `template/` | Layout code, CSS, fonts and assets |
 | `files/` | Copied template inputs, such as GPX tracks |
-| `.imageflow/` | Recovery data; do not delete it |
+| `.imageflow/` | Only in books saved by older versions: their recovery data |
 
 Changes save automatically. **Undo** and **Redo** cover edits made in ImageFlow during the current session. **File → Revert To → Last Opened** restores the book's saved state from when you opened it; the revert can be undone.
 
@@ -30,9 +30,9 @@ Linked files refresh after external saves, so a photo you re-export from Lightro
 
 - Click, Shift-click or Command-click to select. Command-A selects the current filter.
 - Right-click or press Shift-F10 for actions. Space opens Quick Look, Return reveals files, and Delete removes assets with Undo.
-- **Copy N Selected into Book** copies the selected linked files into the book. With nothing selected, the button reads **Copy All N into Book**.
+- **Copy N Selected into Book…** copies the selected linked files into the book. With nothing selected, the button reads **Copy All N into Book…**.
 - Missing files are checked again when the window opens or regains focus. **Locate…** finds one missing file; **Locate Folder…** finds every missing file in the folder you choose, whatever is selected, and approves access to them.
-- **Import…** adds photos, Markdown and parameter files, and you can drop files from Finder onto the list. In the bottom panel's **Assets** tab, which lists only parameter files, it adds only those. Files other than photos and Markdown import only when a file parameter of the template accepts their type, such as `.gpx`; other files are skipped. New files follow **Copy Assets into Book**. A file the book already holds, linked or copied, found by its path or by its contents, is not added again; the status bar says how many were already in the book. **Edit → Undo** removes what an import added.
+- **Import…** adds photos, Markdown and parameter files, and you can drop files from Finder onto the list. In the Assets strip's **Files** tab, which lists only parameter files, it adds only those. Files other than photos and Markdown import only when a file parameter of the template accepts their type, such as `.gpx`; other files are skipped. New files follow **Copy Assets into Book**. A file the book already holds, linked or copied, found by its path or by its contents, is not added again; the status bar says how many were already in the book. **Edit → Undo** removes what an import added.
 - Removing a parameter file that is still assigned asks first and names where it is used. **Remove** clears those assignments and takes the file out of the book in one step; **Undo** restores the file and every assignment. Copied files stay in the package for Undo, and removing a link never touches the original.
 - Once neither the book nor anything you can undo needs a copied file, usually after the book was opened again, the Assets window says so below its list: **files the book no longer uses**. Open it to see them, show them in Finder, or move them to the Trash. Nothing is moved by itself.
 
@@ -66,13 +66,13 @@ ImageFlow can lay out photos straight from a Lightroom Classic catalog without e
 - In Lightroom, select photos and choose **File → Plug-in Extras → Send to ImageFlow** (also in **Library → Plug-in Extras**). They go into the book in front in ImageFlow; if no book is open, ImageFlow asks for one.
 - In ImageFlow, choose **Assets → Import Selected from Lightroom Classic…**. It says how many photos are selected in Lightroom and adds them once you confirm. The photos appear at once, and their previews follow while you work; the status bar counts them.
 
-Videos are left out. A photo the book holds already is not added again, and **Edit → Undo** removes what an import added. A Lightroom photo takes its title, caption and credit (Lightroom's copyright, else its creator) from Lightroom; whatever you type in the Inspector wins, and **Revert** goes back to Lightroom's. ImageFlow never writes into the catalog.
+Videos are left out. A photo the book holds already is not added again, and **Edit → Undo** removes what an import added. A Lightroom photo takes its title, caption and credit (Lightroom's copyright, else its creator) from Lightroom; whatever you type in the Inspector wins, and **Revert to the source’s title** (or caption, or credit) goes back to Lightroom's. ImageFlow never writes into the catalog.
 
 **To find a photo in Lightroom,** choose **Show in Lightroom Classic** in the asset's menu, or in the menu of a placed photo. Lightroom comes to the front with the photo, or all the photos you selected, selected. If it is in Develop, it stays there and opens the photo, with the others selected in the filmstrip; otherwise it shows Library's grid. It keeps the folder or collection it shows when that has them all, and switches to All Photographs otherwise. A photo that a filter or a collapsed stack hides cannot be selected; ImageFlow says so. This needs plugin 1.2.0.
 
 **When Lightroom is not running**, or another catalog is open, the photos show as **Offline** and are drawn from their last preview. Choose **Open Lightroom Classic** in the asset's menu or at the bottom of **Assets → Manage Assets…**; the photos come back once the plugin connects. A photo removed from the catalog shows as missing.
 
-**Export.** A PDF export has Lightroom render the photos you placed at full size first, and reuses those renders until a photo changes. While Lightroom is not running it uses their previews, marks those pages ORIGINAL UNAVAILABLE and asks you to confirm a proof. **Copy into Book** renders the photos you choose and makes them the book's own files.
+**Export.** A PDF export has Lightroom render the photos you placed at full size first, and reuses those renders until a photo changes. While Lightroom is not running it uses their previews, marks those pages ORIGINAL UNAVAILABLE and asks you to confirm a proof. **Copy into Book…** renders the photos you choose and makes them the book's own files.
 
 The plugin and ImageFlow talk only on this Mac: ImageFlow listens on the loopback address with a key that only your user account can read, and nothing else on the network reaches it.
 
@@ -86,7 +86,7 @@ Drag photos from the Photos app onto the photo strip, onto Manage Assets, or ont
 
 **Show in Photos** in an asset's menu opens Photos at the photo.
 
-**Export** prints each placed photo as Photos renders it now, at full size, and reuses it until the photo changes. HEIC and RAW photos work, because Photos does the rendering. **Copy into Book** makes the photos you choose the book's own files; they no longer follow Photos.
+**Export** prints each placed photo as Photos renders it now, at full size, and reuses it until the photo changes. HEIC and RAW photos work, because Photos does the rendering. **Copy into Book…** makes the photos you choose the book's own files; they no longer follow Photos.
 
 Apple Photos needs macOS 15.2 or later. Only still photos can be linked. A synced book shows its Photos photos from their previews on another Mac, and prints them there when that Mac has the same iCloud Photos library.
 
@@ -96,7 +96,7 @@ Apple Photos needs macOS 15.2 or later. Only still photos can be linked. A synce
 
 ## Edit files externally
 
-ImageFlow reloads photos, Markdown and template files after changes on disk. **Open in Editor** in the text Inspector opens a Markdown source in your default editor. External file edits are separate from the book's Undo history.
+ImageFlow reloads photos, Markdown and template files after changes on disk. **Edit in Default App** in the text Inspector opens a text's Markdown file in your default editor. External file edits are separate from the book's Undo history.
 
 ## Sync between Macs
 

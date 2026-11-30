@@ -13,11 +13,11 @@ ImageFlow is a macOS app for designing photobooks and wall calendars from photos
 
 Sample artwork: [Photobook light](docs/images/photobook-starter-light.jpg) · [Photobook dark](docs/images/photobook-starter-dark.jpg) · [Calendar overview](docs/images/calendar-starter.jpg) · [January page](docs/images/calendar-month.png)
 
-ImageFlow includes Photobook, Wall calendar and Typography templates. Each `.imageflow` book keeps its own layouts, settings and content, with support for linked source files. Templates are TypeScript and React code; local AI agents can inspect, preview, check and edit books through MCP.
+ImageFlow includes Photobook, Wall calendar and Typography templates. Each `.imageflow` book keeps its own layouts, settings and content, with support for linked files. Templates are TypeScript and React code; local AI agents can inspect, preview, check and edit books through MCP.
 
 ## Install
 
-ImageFlow is in public beta. Download the Apple silicon `.dmg` from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases) (beta builds are marked *Pre-release*), open it and drag **ImageFlow** to **Applications**. Beta builds update themselves through the Beta channel.
+ImageFlow runs on Macs with Apple silicon. Download the `.dmg` of the latest release from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**.
 
 See [Getting started](https://wirhabenzeit.github.io/imageflow/guide/getting-started) for your first book and [updates](https://wirhabenzeit.github.io/imageflow/guide/getting-started#updates) for automatic updates and Stable/Beta channels. Open only books and templates you trust: templates run code.
 
@@ -45,7 +45,7 @@ Desktop tests require Poppler (`brew install poppler`). See [Setup](docs/develop
 
 The [documentation site](https://wirhabenzeit.github.io/imageflow/) is built from [`docs/`](docs):
 
-- [User guide](docs/guide/getting-started.md): books, sources, editing, the workspace and PDF export.
+- [User guide](docs/guide/getting-started.md): books, assets, editing, the workspace and PDF export.
 - [Template authoring](docs/templates/index.md): layouts, parameters, editors and the template API.
 - [Agent connection and tools](docs/mcp.md): local MCP setup, book commands, checks and previews.
 - [Development](docs/development/setup.md): setup, tests, branding and releases.
