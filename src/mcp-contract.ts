@@ -285,7 +285,9 @@ export const mcpLimits = {
   clients: 8,
   callsPerClient: 4,
   handshakeMs: 5000,
-  callMs: 120_000,
+  // Longer than a stalled render (120 s without progress) and the check that gives it up (150 s), so a stalled check
+  // answers with its own finding before the call times out.
+  callMs: 180_000,
 } as const;
 
 // The stdio adapter and desktop service exchange one JSON object per line over their private socket.
