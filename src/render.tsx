@@ -2449,7 +2449,7 @@ export async function startRender(root: HTMLElement) {
   });
   try {
     const response = await fetch(location.pathname + '/data');
-    if (!response.ok) throw new Error('Could not load the project. Reload and try again.');
+    if (!response.ok) throw new Error('Could not load the book. Reload and try again.');
     const book: RenderProject = await response.json();
     step('data');
     document.title = book.project.title;
@@ -2797,7 +2797,7 @@ export async function startRender(root: HTMLElement) {
     for (const [source, chain] of activeChains) {
       const first = chain[0];
       if (book.texts[source] === undefined) {
-        errors.push({ ...located(first.spread, 'Missing Markdown source ' + source + '.'), code: 'text-source-missing', ...onPage(first.page), box: first.box, source, sourceKind: 'markdown',
+        errors.push({ ...located(first.spread, 'Missing text ' + source + '.'), code: 'text-source-missing', ...onPage(first.page), box: first.box, source, sourceKind: 'markdown',
           suggestion: 'Restore ' + (book.project.texts[source] ? sourcePath(book.project.texts[source]) : 'the Markdown file') + ', or assign another text to box ' + first.box + '.' });
         continue;
       }

@@ -145,7 +145,7 @@ try {
     if (raced.code !== 'BOOK_BUSY' && !raced.error?.includes('while preparing export')) break;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  assert.match(raced.error, /Sources changed during export/);
+  assert.match(raced.error, /Assets changed during export/);
   await reload(page);
   await assert.rejects(stat(race), { code: 'ENOENT' });
   await waitForPage(page, async () => (await window.imageflow.currentProject()).value.sources && !document.querySelector('.preview-state'));

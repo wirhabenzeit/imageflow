@@ -59,14 +59,14 @@ export class MarkdownWindows {
       const existing = [...this.entries].find((entry) => entry.document === document && entry.id === id);
       if (existing) { this.options.focus(existing.window); return; }
       const source = document.book.project.texts[id];
-      if (!source) throw new Error('This text source is no longer registered.');
+      if (!source) throw new Error('This text is no longer in the book.');
       if (typeof source !== 'string' && source.linked) {
-        const choice = await dialog.showMessageBox(document.window, { type: 'question', message: 'Edit this external Markdown source?',
+        const choice = await dialog.showMessageBox(document.window, { type: 'question', message: 'Edit this external Markdown file?',
           detail: source.path + '\n\nEdit external writes directly to the original to preserve its tags, permissions and file links. An interrupted write may leave incomplete text. Copy first edits a copy inside this book and keeps all existing placements.',
           buttons: ['Edit external', 'Copy first', 'Abort'], defaultId: 1, cancelId: 2 });
         if (choice.response === 2) return;
         const checkSource = () => {
-          if (JSON.stringify(document.book.project.texts[id]) !== JSON.stringify(source)) throw new Error('This source changed while the dialog was open. Choose Edit again.');
+          if (JSON.stringify(document.book.project.texts[id]) !== JSON.stringify(source)) throw new Error('This text changed while the dialog was open. Choose Edit again.');
         };
         checkSource();
         if (choice.response === 1) await this.editBook(document, async () => {
@@ -79,7 +79,7 @@ export class MarkdownWindows {
     } else {
       id = await this.editBook(document, async () => {
         const created = await createMarkdownSource(document.book, request.name);
-        document.projectSession.record(created.book, 'Create text source');
+        document.projectSession.record(created.book, 'Create text');
         document.notify({ value: document.activate(created.book) });
         return created.id;
       });
@@ -89,7 +89,7 @@ export class MarkdownWindows {
     const validate = async () => {
       if (document.closing || document.book.readOnly) throw new Error('This book is no longer editable.');
       const source = document.book.project.texts[id];
-      if (!source || document.book.folder !== folder || JSON.stringify(source) !== reference) throw new Error('This source was removed or moved. Keep your text here and reopen the source before editing it further.');
+      if (!source || document.book.folder !== folder || JSON.stringify(source) !== reference) throw new Error('This text was removed or moved. Keep what you typed here and reopen the text before editing it further.');
       return textSourcePath(folder, source, id);
     };
     const path = await validate();

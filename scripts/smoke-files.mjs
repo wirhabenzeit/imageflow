@@ -179,7 +179,7 @@ try {
   const sample = join(project, 'files', 'senja-road.gpx');
   const aside = join(work, 'senja-road.gpx');
   await rerendered(() => rename(sample, aside));
-  assert.match(await messages('errors'), /Route map · GPX track: Missing project file: files\/senja-road\.gpx/);
+  assert.match(await messages('errors'), /Route map · GPX track: Missing book file: files\/senja-road\.gpx/);
   assert.equal(await trackLine(), 1, 'Keep a visibly stale last-good parameter-file preview while its original is missing.');
   await rerendered(() => rename(aside, sample));
   assert.equal(await trackLine(), 1);
@@ -222,7 +222,7 @@ try {
   delete data.files.notes;
   await writeFile(join(project, 'project.json'), JSON.stringify(data, null, 2));
   await rerendered(() => menuAction(app, 'Reload'));
-  assert.match(await messages('errors'), /GPX track: the assigned file is no longer in the project/);
+  assert.match(await messages('errors'), /GPX track: the assigned file is no longer in the book/);
   assert.equal((await read()).spreads.find(({ id }) => id === 'road').elements.route.params.track, 'notes');
   data.spreads.find(({ id }) => id === 'road').elements.route.params.track = 'senja-road';
   await writeFile(join(project, 'project.json'), JSON.stringify(data, null, 2));
@@ -236,7 +236,7 @@ try {
     globalThis.prompts = []; globalThis.answer = 1;
     dialog.showMessageBox = async (_owner, options) => { globalThis.prompts.push(options); return { response: globalThis.answer }; };
   });
-  await w.locator('.sources-bar [role="tab"]').filter({ hasText: 'Assets' }).click();
+  await w.locator('.sources-bar [role="tab"]').filter({ hasText: 'Files' }).click();
   const row = w.locator('.source-manager-embedded .asset-row[data-source="file:senja-road"]');
   await row.waitFor();
   await row.click();
@@ -291,7 +291,7 @@ try {
   await manager.getByRole('button', { name: 'Import…' }).click();
   await manager.locator('.asset-row', { hasText: 'Second ride.gpx' }).waitFor();
   assert.equal(Object.values((await read()).files).filter((path) => /Second ride/.test(path)).length, 1);
-  await w.locator('.sources-bar [role="tab"]').filter({ hasText: 'Assets' }).click();
+  await w.locator('.sources-bar [role="tab"]').filter({ hasText: 'Files' }).click();
   await w.locator('.source-manager-embedded .asset-row', { hasText: 'Second ride.gpx' }).waitFor();
   await w.locator('.sources-bar [role="tab"]').filter({ hasText: 'Photos' }).click();
 

@@ -7,7 +7,7 @@ import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { closeApp, nextWindow, testBook } from './ui-actions.mjs';
 
-// The bottom panel's Assets tab: every asset of the book as a plain list with its system document icon.
+// The Assets strip's Files tab: every asset of the book as a plain list with its system document icon.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build/asset-panel-'));
 const folder = join(work, 'Panel.imageflow');
@@ -33,11 +33,11 @@ try {
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
   const tabs = page.locator('.sources-bar [role="tab"]');
-  // Photos and texts have their own tabs; Assets holds the other assets, the book's files.
-  assert.deepEqual(await tabs.allTextContents(), ['Photos 2', 'Texts 1', 'Assets 1']);
+  // Photos and texts have their own tabs; Files holds the other assets, the book's files.
+  assert.deepEqual(await tabs.allTextContents(), ['Photos 2', 'Texts 1', 'Files 1']);
   await tabs.nth(2).click();
   await page.locator('.source-manager-embedded .asset-row').first().waitFor();
-  assert.equal(await page.locator('.sources-bar [role="tab"][aria-selected="true"]').textContent(), 'Assets 1');
+  assert.equal(await page.locator('.sources-bar [role="tab"][aria-selected="true"]').textContent(), 'Files 1');
   const rows = page.locator('.source-manager-embedded .asset-row');
   assert.equal(await rows.count(), 1);
   assert.equal(await page.locator('.source-manager-embedded .asset-row[data-source="file:data"]').count(), 1);
@@ -87,7 +87,7 @@ try {
   const manifest = JSON.parse(await (await import('node:fs/promises')).readFile(join(folder, 'project.json'), 'utf8'));
   assert.equal(manifest.files.data, 'files/Söng Kul.csv');
   await until(async () => await rows.count() === 1);
-  // An unassigned file is removed at once. A book without files and file parameters has no Assets tab, so the strip
+  // An unassigned file is removed at once. A book without files and file parameters has no Files tab, so the strip
   // returns to photos.
   await rows.first().click();
   await page.keyboard.press('Delete');
@@ -124,5 +124,5 @@ try {
   assert.match(refused.error, /uses these files again, or they are gone/);
   assert.equal(await page.locator('.status-error').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('Assets tab passed:', work);
+  console.log('Files tab passed:', work);
 } finally { await closeApp(app); }

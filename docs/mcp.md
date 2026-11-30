@@ -4,7 +4,7 @@ ImageFlow exposes its open authorized books to local MCP clients through a stdio
 
 ## Connect
 
-Open **ImageFlow → Settings…** and choose **Agents**. **Help → Connect an Agent…** opens the same pane, as does the **Agent ·** status indicator while access is on.
+Open **ImageFlow → Settings…** and choose **Agents**. **Help → Connect an Agent…** opens the same pane, as does the agent icon in the status bar while access is on.
 
 **Agent apps:** add ImageFlow to each agent app once.
 

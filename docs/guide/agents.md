@@ -1,6 +1,6 @@
 # Connecting agents
 
-AI agents on your Mac can preview, check and edit open books through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Project changes made through ImageFlow use its saving and Undo.
+AI agents on your Mac can preview, check and edit open books through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Changes to a book made through ImageFlow use its saving and Undo.
 
 ## Add ImageFlow to an agent app
 
@@ -17,6 +17,6 @@ No separate Node.js installation is needed. If you move ImageFlow.app, add it to
 
 Open the books you want to use, then select **Allow agents to use open books** in **Settings → Agents**. Keep ImageFlow open.
 
-The **Agent · N** status indicator shows connected agents. Click it to view connections or turn access off. Access stays on until you turn it off: after ImageFlow restarts, it starts again with new credentials, and existing agent configurations reconnect to the books you open.
+While access is on, the status bar shows an agent icon, with a dot while an agent is connected; its tooltip names the connected agents. Click it to open **Settings → Agents**, where you view connections or turn access off. Access stays on until you turn it off: after ImageFlow restarts, it starts again with new credentials, and existing agent configurations reconnect to the books you open.
 
 For tool details and recovery, see [Agent connection and tools](../mcp.md).

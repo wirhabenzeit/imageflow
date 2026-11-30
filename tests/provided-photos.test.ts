@@ -844,7 +844,7 @@ test('the export guard follows the revision token of a materialized photo', asyn
   const { book } = await exportLoad(f);
   assert.deepEqual(book.materialized, { mem1: 'r2' });
   assert.equal((await AssetFacts.forBook(f.folder)).get('mem1')!.revisions!.revision, 'r1', 'which the export tells from what the book has seen');
-  // Once the watch reports it, the render inputs move: "Sources changed during export".
+  // Once the watch reports it, the render inputs move: "Assets changed during export".
   await changesOf(f, ['mem1']);
   assert.notEqual((await captureProjectInputs(f.folder)).revision, before.revision);
 });

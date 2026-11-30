@@ -416,7 +416,7 @@ Choosing a spread layout merges the two pages into one layout. **Blank page** cl
 
 Opening and closing units in a `single-pages` format use ordinary page layouts that allow the required side, without creating a split sheet. A template with only page designs can start a facing book and add sheets: a full sheet begins with a design on an allowed side and a blank facing page. The platform blank-page choice is currently offered for full-sheet positions.
 
-### Beta testing and automation
+### Testing and automation
 
 The editor supports page selection, page settings and source assignment, cropping, inline text and element editors, layout changes, content recovery, Undo, saving/reopening and PDF export. To test a reusable design, place it on both sides, edit just one page, switch or merge layouts, Undo, save/reopen, and export. Test each allowed side in every offered format; synthetic layout fixtures also render page designs on their allowed sides.
 
@@ -1269,7 +1269,7 @@ Photo capture time, location and camera are described under [Photo metadata](#ph
 
 Click a box, element, or marked node to edit it. Generated item controls and photo controls share a fixed position at the bottom center of the visible canvas; the selected item remains outlined on the page. The sidebar lists items without repeating their controls.
 
-- **Photo boxes:** clicking a placed photo selects it to drag and pinch. Its toolbar has a **More photo actions** menu for **Replace photo…**, **Remove photo** (also Backspace or Delete while the photo is selected), and **Crop values…**, alongside the box's own parameters and any other parameters the template marks the box with (such as a spread setting shown in its caption). An empty photo box (or one whose frame the template rotates) opens a popover with **Choose photo** and the same settings.
+- **Photo boxes:** clicking a placed photo selects it to drag and pinch. Its toolbar has a **More photo actions** menu for **Replace Photo…**, **Remove Photo** (also Backspace or Delete while the photo is selected), and **Crop Values…**, alongside the box's own parameters and any other parameters the template marks the box with (such as a spread setting shown in its caption). An empty photo box (or one whose frame the template rotates) opens a popover with **Choose Photo…** and the same settings.
 - **Markdown boxes:** clicking one opens a popover with its text (assign, import, show), its place in the text flow, its parameters and any parameters the template marks it with.
 - **Elements:** an element with a custom editor opens it at the same bottom-center canvas position, with a scrolling body and a fixed header with × to close. The canvas stays scrollable, and the element's other parameters appear below the custom controls. Spread parameters the editor declares in `spread` are edited there too; other spread parameters marked on such an element stay in the sidebar. Any other element opens a popover with its generated controls.
 - **Marked nodes:** a node marked with `ctx.Text` or `ctx.edit` opens a popover for those parameters. A node smaller than the box under it wins, so a heading over a photo edits the heading. A parameter may be shown by several nodes, such as `ctx.Text parameter="heading"` on both pages: each is its own place to edit, the selection outline follows the occurrence clicked and Tab reaches each, while all of them edit the same saved value. The sidebar lists the parameter once.

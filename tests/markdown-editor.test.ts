@@ -142,7 +142,7 @@ test('a source removed just before writing reports a friendly error without recr
   const root = await directory(t); const path = join(root, 'story.md');
   await writeFile(path, 'Original'); const expected = await readMarkdownFile(path); await rm(path);
   await assert.rejects(writeMarkdownFile(path, expected, 'Pending draft', async () => path), (error: Error) => {
-    assert.match(error.message, /source was moved or deleted/);
+    assert.match(error.message, /file was moved or deleted/);
     assert.doesNotMatch(error.message, /ENOENT|ENOTDIR/);
     return true;
   });
@@ -159,10 +159,10 @@ test('a missing source keeps its draft, gives clear feedback, and saves after re
   t.after(() => value.dispose());
   value.change('Pending draft', 1); await rm(path); await value.flush();
   assert.equal(value.state.text, 'Pending draft'); assert.equal(value.state.dirty, true);
-  assert.match(value.state.error!, /source was moved or deleted/);
+  assert.match(value.state.error!, /file was moved or deleted/);
   assert.doesNotMatch(value.state.error!, /ENOENT/);
   await value.refresh();
-  assert.equal(value.state.text, 'Pending draft'); assert.match(value.state.error!, /source was moved or deleted/);
+  assert.equal(value.state.text, 'Pending draft'); assert.match(value.state.error!, /file was moved or deleted/);
   await writeFile(path, 'Original'); await value.flush();
   assert.equal(await readFile(path, 'utf8'), 'Pending draft'); assert.equal(value.state.dirty, false);
   assert.equal(value.state.error, undefined);

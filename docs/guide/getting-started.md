@@ -6,11 +6,9 @@ ImageFlow is a Mac app for designing photobooks and wall calendars with photos, 
 
 ImageFlow runs on Macs with Apple silicon. Download the `.dmg` from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**.
 
-Until the first release is published, build ImageFlow from source instead; see [Setup](../development/setup.md).
-
 ## Updates
 
-The signed macOS release checks for updates automatically. Open **ImageFlow → Settings… → General** to turn **Automatically check for updates** on or off. **ImageFlow → Check for Updates…** checks manually, even when automatic checks are off.
+The signed macOS release checks for updates automatically. Open **ImageFlow → Settings… → General** to turn **Updates: Check automatically** on or off. **Check Now** there, or **ImageFlow → Check for Updates…**, checks manually, even when automatic checks are off.
 
 Choose **Stable** for regular releases or **Beta** to include early versions. Switching back to Stable does not downgrade an installed beta; the next update must be newer than your installed version.
 
@@ -22,8 +20,8 @@ Updates require a Developer ID signed release in a writable location. Move Image
 
 1. Open ImageFlow and choose **New Book…**.
 2. Pick a template, then name and save the book. Under **Start with**, choose the template's starting spreads (the **Photobook** starts with a spread in each of its layouts) or an empty book. New books contain no photos or texts until you add them.
-3. Import JPEG, PNG, WebP, AVIF or HEIC photos with **Assets → Import…**, or drop them onto the Photos strip. Drag photos onto the spread's photo boxes.
-4. Drop a Markdown file onto a text box, or choose **New Text** in the Texts strip.
+3. Import JPEG, PNG, WebP, AVIF or HEIC photos with **Assets → Import…**, or drop them onto the strip's **Photos** tab. Drag photos onto the spread's photo boxes.
+4. Drop a Markdown file onto a text box, or choose **New Text** in the strip's **Texts** tab.
 5. Click the [Book check](checking-and-export.md#book-check) icon in the status bar to review issues.
 6. Choose **File → Export PDF…**. If the checks find errors, review them and choose whether to export anyway.
 
@@ -43,7 +41,7 @@ Templates run code. Only open books and templates you trust.
 ## Next steps
 
 - [Editing a book](editing.md): spreads, photos, text and settings.
-- [Books and sources](books-and-sources.md): document contents and linked files.
+- [Books and assets](books-and-sources.md): document contents and linked files.
 - [Syncing books between Macs](sync.md): a bucket or iCloud, and the library.
 - [The workspace](workspace.md): panels, menus and shortcuts.
 - [Writing templates](../templates/index.md): create your own layouts.

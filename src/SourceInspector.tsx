@@ -2,6 +2,7 @@ import { outOfDateNote, photoName, photoSourceName, sourceFile, sourcePath } fro
 import { SourceBadge, sourceOrigin } from './SourceBadge';
 import { asidePlace, usageLabel } from './asset-usage';
 import { Fragment, useMemo, useState } from 'react';
+import { commandLabel } from './commands';
 import { renderOrigin } from './desktop';
 import type { ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
 import type { SourceUsage } from './editing';
@@ -58,7 +59,7 @@ export function SourceInspector({ summary, source, template, render, usage, writ
 
   if (source.kind === 'photo') {
     const photo = summary.photoIndex[source.id];
-    if (!photo) return <p className="muted">This photo is no longer in the project.</p>;
+    if (!photo) return <p className="muted">This photo is no longer in the book.</p>;
     const size = summary.photoSizes[source.id];
     const profileStart = import.meta.env.IMAGEFLOW_PROFILE ? performance.now() : 0;
     const date = captureFact(photoDate(summary, source.id));
@@ -116,7 +117,7 @@ export function SourceInspector({ summary, source, template, render, usage, writ
   }
 
   const path = summary.project.texts[source.id];
-  if (!path) return <p className="muted">This text is no longer in the project.</p>;
+  if (!path) return <p className="muted">This text is no longer in the book.</p>;
   const headings = header?.body.split('\n').filter((line) => /^#{1,6}\s/.test(line)).length ?? 0;
   // A header's fields, as the template reads them (text.meta); the text itself leaves them out.
   const fields = Object.entries(header?.meta ?? {});
@@ -143,7 +144,7 @@ export function SourceInspector({ summary, source, template, render, usage, writ
     {writable && <button type="button" onClick={() => {
       setOpenError('');
       void window.imageflow?.documentAction('text', source.id).then((result) => { if ('error' in result) setOpenError(result.error); });
-    }}>Open in Editor</button>}
+    }}>{commandLabel('asset-open')}</button>}
     {openError && <p role="alert" className="error-text">{openError}</p>}
     {html !== undefined && <details open><summary>Preview</summary>
       <button type="button" className="si-text-preview" title="Quick Look (Space)" onClick={quickLook}>

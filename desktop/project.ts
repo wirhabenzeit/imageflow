@@ -60,15 +60,15 @@ export async function containedPath(root: string, path: string, folder?: string)
   const base = folder ? resolve(root, folder) : root;
   const candidate = resolve(root, path);
   if (isAbsolute(path) || !isInside(base, candidate)) {
-    throw new Error(path + ' must be inside ' + (folder ?? 'the project folder') + '.');
+    throw new Error(path + ' must be inside ' + (folder ?? 'the book folder') + '.');
   }
   let actual: string;
   try {
     actual = await realpath(candidate);
   } catch {
-    throw new Error('Missing project file: ' + path);
+    throw new Error('Missing book file: ' + path);
   }
-  if (!isInside(base, actual)) throw new Error(path + ' points outside ' + (folder ?? 'the project folder') + '.');
+  if (!isInside(base, actual)) throw new Error(path + ' points outside ' + (folder ?? 'the book folder') + '.');
   return actual;
 }
 
@@ -548,8 +548,8 @@ function projectJson(value: unknown) {
 }
 
 export async function updateProject(book: OpenProject, files: ProjectFiles, reloadContent = false,
-  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Project edit' }) {
-  if (book.readOnly) throw new Error('Use New Project to make an editable copy of the sample.');
+  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Book edit' }) {
+  if (book.readOnly) throw new Error('Use File → New Book… to make an editable copy of the sample.');
   // `bookId` is the book's lineage (ADR 0010): an ordinary save, an undo or a redo never changes it, even when the files
   // handed in come from an older snapshot or a caller that does not know the field.
   const photoIndex = parseDocument(photoIndexSchema, files.photoIndex, 'photos.json');
@@ -569,7 +569,7 @@ export async function updateProject(book: OpenProject, files: ProjectFiles, relo
   const currentIndex = parseDocument(photoIndexSchema, parseJson(photoFile, 'photos.json'), 'photos.json');
   const currentProject = withBookFormat(parseDocument(projectSchema, parseJson(projectFile, 'project.json'), 'project.json'), currentIndex);
   if (projectJson(currentProject) !== projectJson(book.project) || projectJson(currentIndex) !== projectJson(book.photoIndex)) {
-    throw new Error('The project changed on disk. Reload before making more edits.');
+    throw new Error('The book changed on disk. Reload before making more edits.');
   }
   const manifests = {
     'project.json': projectChanged ? Buffer.from(projectSource) : projectFile,
@@ -579,7 +579,7 @@ export async function updateProject(book: OpenProject, files: ProjectFiles, relo
   if (reloadContent) {
     try { return await readContent({ ...book, project, photoIndex, manifests }); }
     catch (error) {
-      throw new CommittedProjectSaveError('The project was saved, but its content could not be reloaded. Reload the project before making more edits.', { cause: error });
+      throw new CommittedProjectSaveError('The book was saved, but its content could not be reloaded. Reload the book before making more edits.', { cause: error });
     }
   }
   return { ...withProjectFiles(book, { project, photoIndex }), manifests };
@@ -614,7 +614,7 @@ const importConcurrency = 8;
  * files, ADR 0013), in one save and one undo step. The provided photos come first.
  */
 export async function importIntoProject(book: OpenProject, request: ImportRequest, paths: string[], progress?: (value: ImportProgress) => void,
-  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Import sources' }, provided: readonly PhotoLocator[] = []) {
+  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Import assets' }, provided: readonly PhotoLocator[] = []) {
   const project = structuredClone(book.project);
   const photoIndex: PhotoIndex = structuredClone(book.photoIndex);
   const mode = request.mode ?? book.project.importMode ?? 'copy';
@@ -627,7 +627,7 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
     const destination = join(book.folder, folder);
     try { await mkdir(destination); createdDirectories.push(destination); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-    if (await realpath(destination) !== destination) throw new Error(folder + '/ must be a folder inside the project.');
+    if (await realpath(destination) !== destination) throw new Error(folder + '/ must be a folder inside the book.');
   };
   // First check every file, several at a time, without changing anything; then add them in the chosen order.
   type Checked = { file: string; kind: 'photo' | 'markdown' | 'file'; info: import('node:fs').Stats } | 'skipped' | 'failed';
@@ -791,7 +791,7 @@ async function finishImport(book: OpenProject, { project, photoIndex }: ProjectF
  * is reported as existing and not added again, as a file is by path. A new photo gets no title of its own, so it
  * inherits its provider's (ADR 0011, §1). The rest is the same host step as a file import.
  */
-export async function importProvidedPhotos(book: OpenProject, locators: readonly PhotoLocator[], { target, progress, checkpoint = { origin: 'app', label: 'Import sources' } }:
+export async function importProvidedPhotos(book: OpenProject, locators: readonly PhotoLocator[], { target, progress, checkpoint = { origin: 'app', label: 'Import assets' } }:
   { target?: ImportRequest['target']; progress?: (value: ImportProgress) => void; checkpoint?: SaveCheckpoint } = {}) {
   const project = structuredClone(book.project);
   const photoIndex: PhotoIndex = structuredClone(book.photoIndex);

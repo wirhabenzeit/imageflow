@@ -17,7 +17,7 @@ try {
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function(key, value) { if (key === 'imageflow.workspace.v1') window.panelWrites.push(JSON.parse(value)); return write.call(this, key, value); };
   });
-  const divider = page.getByRole('separator', { name: 'Resize project panel' });
+  const divider = page.getByRole('separator', { name: 'Resize Sidebar' });
   const box = await divider.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();

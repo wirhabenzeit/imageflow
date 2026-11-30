@@ -67,7 +67,7 @@ export async function isLockOwnerAlive(endpoint: string, token: string): Promise
   const directory = dirname(endpoint);
   if (!isAbsolute(endpoint) || basename(endpoint) !== 's' || !/^if-owner-[A-Za-z0-9]+$/.test(basename(directory)) ||
       dirname(directory) !== await socketRoot()) {
-    throw new Error('The project writer endpoint is invalid. Its ownership record was preserved.');
+    throw new Error('The book writer endpoint is invalid. Its ownership record was preserved.');
   }
   for (const [path, socket] of [[directory, false], [endpoint, true]] as const) {
     const info = await lstat(path).catch((error: unknown) => {
@@ -77,7 +77,7 @@ export async function isLockOwnerAlive(endpoint: string, token: string): Promise
     if (!info) return false;
     if (info.isSymbolicLink() || (socket ? !info.isSocket() : !info.isDirectory()) || (info.mode & 0o077) !== 0 ||
         (process.getuid && info.uid !== process.getuid())) {
-      throw new Error('The project writer endpoint is not private. Its ownership record was preserved.');
+      throw new Error('The book writer endpoint is not private. Its ownership record was preserved.');
     }
   }
   return new Promise<boolean>((resolve, reject) => {
@@ -92,7 +92,7 @@ export async function isLockOwnerAlive(endpoint: string, token: string): Promise
       if (error) reject(error);
       else resolve(alive!);
     };
-    const unknown = () => finish(undefined, new Error('ImageFlow could not verify the project writer. Its ownership record was preserved.'));
+    const unknown = () => finish(undefined, new Error('ImageFlow could not verify the book writer. Its ownership record was preserved.'));
     socket.setTimeout(750, unknown);
     socket.once('connect', () => socket.write(challenge + '\n'));
     let buffered = Buffer.alloc(0);
@@ -106,7 +106,7 @@ export async function isLockOwnerAlive(endpoint: string, token: string): Promise
     });
     socket.once('error', (error) => {
       if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ECONNREFUSED') finish(false);
-      else finish(undefined, new Error('ImageFlow could not contact the project writer (' + (errorCode(error) ?? 'unknown error') + '). Its ownership record was preserved.'));
+      else finish(undefined, new Error('ImageFlow could not contact the book writer (' + (errorCode(error) ?? 'unknown error') + '). Its ownership record was preserved.'));
     });
     socket.once('end', unknown);
   });

@@ -109,7 +109,7 @@ test('the file providers report a file to read in place, or why there is none', 
   assert.deepEqual(await packageProvider.observe(f.folder, [owned(path)]),
     [{ state: 'available', revisions: { revision: await stamp(join(f.folder, path)) }, modified: await modified(join(f.folder, path)), file: join(f.folder, path) }]);
   assert.deepEqual(await packageProvider.observe(f.folder, [owned('photos/none.png'), owned('project.json')]), [
-    { state: 'missing', problem: 'Missing project file: photos/none.png' },
+    { state: 'missing', problem: 'Missing book file: photos/none.png' },
     { state: 'unreadable', problem: 'Original unavailable: Source must be inside photos/.' }]);
   await chmod(join(f.folder, path), 0o000);
   // Reading its metadata needs no permission; copying it does.

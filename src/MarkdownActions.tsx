@@ -9,7 +9,7 @@ export function EditMarkdown({ id, name, api = window.imageflow, disabled = fals
   id: string; name: string; api?: DesktopApi; disabled?: boolean; failure: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  return <button type="button" className="markdown-edit" aria-label={'Edit ' + name} title="Edit Markdown" disabled={disabled || busy || !api}
+  return <button type="button" className="markdown-edit" aria-label={'Edit ' + name} title="Edit Text…" disabled={disabled || busy || !api}
     onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}
     onDoubleClick={(event) => event.stopPropagation()} onClick={async (event) => {
       event.stopPropagation(); if (!api || busy) return;
@@ -30,7 +30,7 @@ export function NewMarkdown({ api = window.imageflow, disabled = false }: {
   const [error, setError] = useState('');
   useEffect(() => { if (open) dialog.current?.showModal(); }, [open]);
   return <>
-    <button type="button" className="new-markdown" aria-label="New Text" title="New Markdown text" disabled={disabled || !api}
+    <button type="button" className="new-markdown" aria-label="New Text" title="New Text" disabled={disabled || !api}
       onClick={() => { setName(''); setError(''); setOpen(true); }}><Icon name="plus" /> New Text</button>
     {open && <dialog ref={dialog} className="new-markdown-dialog" aria-label="New Text" onCancel={(event) => { if (busy) event.preventDefault(); }} onClose={() => setOpen(false)}>
       <form onSubmit={async (event) => {
@@ -39,7 +39,7 @@ export function NewMarkdown({ api = window.imageflow, disabled = false }: {
         try {
           const result = await openMarkdown(api, { name: name.trim() });
           if ('error' in result) setError(result.error); else dialog.current?.close();
-        } catch { setError('Could not create the Markdown source.'); }
+        } catch { setError('Could not create the text.'); }
         finally { setBusy(false); }
       }}>
         <h2>New Text</h2>

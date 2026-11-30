@@ -50,7 +50,7 @@ export function fileFailure(error: unknown, source: Pick<FileSource, 'path' | 'l
   if (error instanceof SourceAccessError) return { state: 'unapproved', problem: error.message };
   const code = (error as NodeJS.ErrnoException).code;
   const state = code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : code === 'EACCES' || code === 'EPERM' ? 'denied' : 'unreadable';
-  return { state, problem: state === 'missing' ? (source.linked ? 'Original missing: ' : 'Missing project file: ') + source.path
+  return { state, problem: state === 'missing' ? (source.linked ? 'Original missing: ' : 'Missing book file: ') + source.path
     : state === 'denied' ? 'Access denied' : 'Original unavailable: ' + (error instanceof Error ? error.message : String(error)) };
 }
 

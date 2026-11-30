@@ -170,7 +170,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
     if (item?.kind === 'file') void act({ action: 'preview', key: item.key });
     else if (item) look(item);
   };
-  return <section className={embedded ? 'sources source-manager source-manager-embedded' : 'source-manager'} aria-label={embedded ? 'Sources' : 'Assets'} aria-busy={busy || disabled}
+  return <section className={embedded ? 'sources source-manager source-manager-embedded' : 'source-manager'} aria-label="Assets" aria-busy={busy || disabled}
     onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
     onDrop={(event) => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); if (!locked) bring([...event.dataTransfer.files]); }}>
     <header className={embedded ? 'sources-bar asset-toolbar' : 'asset-toolbar'}>

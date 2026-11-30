@@ -24,7 +24,7 @@ function fileFinding(book: RenderProject, param: Parameter, value: unknown, wher
   const finding = (code: string, message: string, suggestion: string): Issue[] =>
     [{ message: where + message, code, parameter: id, source: value, suggestion }];
   if (!path || !found) {
-    return finding('file-missing', 'the assigned file is no longer in the project. Choose it again.',
+    return finding('file-missing', 'the assigned file is no longer in the book. Choose it again.',
       'Import the file again with import_sources, then assign its new ID to parameter ' + id + item + '.');
   }
   if (found.problem) return finding('file-unreadable', found.problem, 'Replace the file or assign another file to parameter ' + id + item + '.');
