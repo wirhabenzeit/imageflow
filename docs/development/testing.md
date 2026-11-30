@@ -15,7 +15,7 @@ The smoke runner defaults to invisible windows: no native focus, fullscreen, Doc
 `test:desktop:suite` names its smoke scripts one by one, so a new `scripts/smoke-*.mjs` runs nowhere until it is added there (`tests/ci-workflow.test.ts` checks that the nightly jobs together run exactly that list). Of the scripts in `scripts/`, two are not in it:
 
 - `smoke-document-registration` is packaged-only: it checks the built app bundle's document types and Finder open events, and runs in `npm run test:packaged:existing`.
-- `smoke-ui-polish` (native Undo in text fields, Delete and zoom shortcuts, the custom editor's keys, selection and Quick Look in the Assets window) is in no npm script and no workflow. It passes on an idle Mac in about 25 s. Under load it fails at the custom editor's Escape key, and at background priority (`scripts/stress-smokes.mjs`) it runs into the six-minute limit, so it is run by hand until that is fixed: `node scripts/run-smokes.mjs smoke-ui-polish`.
+- `smoke-ui-polish` (native Undo in text fields, Delete and zoom shortcuts, the custom editor's keys, selection and Quick Look in the Assets window) is in no npm script and no workflow. It passes on an idle Mac in under 25 s, and failed one run of five on a busy one, with a 30 s timeout at the custom editor's Escape key. Until that step waits for the right thing it is run by hand: `node scripts/run-smokes.mjs smoke-ui-polish`.
 
 `npm run test:desktop:smoke` is the part of the suite that pull requests run ([below](#continuous-integration)), and `npm run test:updates` the updater and quit scripts alone.
 
