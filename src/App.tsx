@@ -84,6 +84,7 @@ import { insertionProblem, spreadOrder, spreadSelectionOrder } from './spread-or
 import { spreadMime, useSpreadReorder } from './useSpreadReorder';
 import { animateReorder, provisionalOrder, reorderOffsets, reorderTiming } from './reorder-motion';
 import { useToolbarDrag } from './useToolbarDrag';
+import { openMarkdown } from './markdown-open';
 
 type Owner = { page?: PageSide; type: 'photo' | 'markdown' | 'element'; id: string };
 // `hidden`: the box or element is declared but not on the page, so the editor opens at the spread's corner.
@@ -1465,7 +1466,7 @@ export function App() {
     const items: import('./desktop').ContextMenuItem[] = photo ? ['box-replace-photo',
       { command: 'box-adjust-crop', enabled: !!source && !cropBlocked(sheet, top.id, top.page) }, { command: 'box-reset-crop', enabled: !!source },
       ...(source ? ['box-edit-caption' as const] : []), { type: 'separator' }, ...(['box-rotate-left', 'box-rotate-right', 'box-flip-horizontal', 'box-flip-vertical'] as const).map((command) => ({ command, enabled: !!source }))]
-      : ['box-edit-text', 'box-replace-text'];
+      : [...(source ? ['box-edit-text' as const] : []), 'box-replace-text'];
     const entry = source?.kind === 'photo' ? sourceEntries(summary).find(({ key }) => key === 'photo:' + source.id) : undefined;
     if (source) items.push({ type: 'separator' }, 'asset-preview', 'box-show-assets',
       ...(entry && sourceProvider(entry) === 'lightroom' ? [{ command: 'asset-show-lightroom' as const, enabled: showsInLightroom(summary, entry) }] : []),
@@ -1484,7 +1485,8 @@ export function App() {
         changeSpreadAt(sheet, (spread) => { const box = spread.boxes[top.id]; if (box?.photo) turn(box, by); }, turnNotice[by], top.page);
         break;
       }
-      case 'box-edit-text': openOwner(sheet, { type: 'markdown', id: top.id, page: top.page }); break;
+      // The text's own editor, as Edit Text… does in the box's bar and in Assets.
+      case 'box-edit-text': if (source?.kind === 'text') void openMarkdown(api, { id: source.id }).then((opened) => { if ('error' in opened) setNotice(opened.error); }, () => setNotice('Could not open the Markdown editor.')); break;
       case 'asset-preview': if (source) setQuick(source); break;
       case 'asset-show-lightroom': if (entry) void runSourceAction({ action: 'show-lightroom', keys: [entry.key] }); break;
       case 'asset-show-photos': if (entry) void runSourceAction({ action: 'show-photos', keys: [entry.key] }); break;

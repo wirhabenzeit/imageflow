@@ -58,6 +58,25 @@ try {
       return { response: options.message.includes('external Markdown') ? globalThis.markdownChoice : globalThis.closeChoice };
     };
   });
+  // Edit Text… in a placed text's context menu opens the Markdown editor with that text.
+  await page.locator('.spread-thumb[data-spread="arriving"]').click();
+  const placed = page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="arriving"] [data-box="body"]').first();
+  await placed.scrollIntoViewIfNeeded();
+  const body = await placed.boundingBox();
+  await app.evaluate(({ Menu }) => {
+    const popup = Menu.prototype.popup;
+    Menu.prototype.popup = function ({ callback }) {
+      Menu.prototype.popup = popup;
+      const item = this.items.find(({ label }) => label === 'Edit Text…');
+      if (!item?.enabled) throw new Error('Edit Text… is not offered: ' + this.items.map(({ label }) => label).join(', '));
+      item.click(item); callback?.();
+    };
+  });
+  await page.mouse.click(body.x + body.width / 2, body.y + body.height / 2, { button: 'right' });
+  const fromMenu = await editorWindow();
+  assert.equal(await textBox(fromMenu).inputValue(), (await current(page)).texts.arrival);
+  await nativeClose(fromMenu);
+  await until(() => !app.windows().some((page) => page.url() === 'imageflow://editor/markdown'), 'Markdown window closes');
   await page.getByRole('tab', { name: /^Texts/ }).click();
   await page.getByRole('button', { name: 'New Text', exact: true }).click();
   await page.getByRole('dialog', { name: 'New Text' }).getByRole('textbox', { name: 'Name' }).fill('Introduction');
