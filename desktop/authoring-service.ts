@@ -47,8 +47,9 @@ import type { PhotoChoice } from '../src/photo-sheet';
 import { closestIds } from '../src/closest-ids';
 import { templateFiles, templateHash } from './template-library';
 import { docTopics } from '../src/doc-topics';
+import { mcpFormerToolNames } from '../src/mcp-contract';
 
-// Fixture checks share the bridge's two-minute call deadline with queueing, so they stop starting renders after this.
+// Fixture checks share the bridge's three-minute call deadline with queueing, so they stop starting renders after this.
 const fixtureBudgetMs = 60_000;
 
 // Retries of calls whose inputs changed while they ran (API-007): each waits a little longer, and for the book to be
@@ -171,6 +172,14 @@ export function compactFixtures(report: FixtureReport) {
 export class AuthoringError extends Error {
   constructor(readonly code: string, message: string, readonly details?: Record<string, unknown>) { super(message); }
 }
+// What a check reports when it could not be made as asked, as distinct from what it found in the book or its template:
+// these are the call's own failure, so the tool returns them as its error, with the code every other tool gives the
+// same condition. Everything else a check finds stays in its diagnostics, and the call succeeds.
+const checkFailures: Record<string, string> = {
+  'revision-conflict': 'REVISION_CONFLICT', 'source-changed': 'SOURCE_CHANGED', 'invalid-check-request': 'INVALID_TOOL_ARGUMENTS',
+  'invalid-preview-request': 'INVALID_PREVIEW_REQUEST', 'spread-not-found': 'SPREAD_NOT_FOUND', 'preview-target-not-found': 'PREVIEW_TARGET_NOT_FOUND',
+  'preview-capture-failed': 'PREVIEW_CAPTURE_FAILED', 'cover-unavailable': 'COVER_UNAVAILABLE',
+};
 type Hooks = {
   session: () => ProjectSession | undefined;
   activeEditor?: () => ActiveBookEditor | undefined;
@@ -231,7 +240,7 @@ async function contained(root: string, path: string, allowed: string[]) {
   const within = relative(root, actual);
   if (within.startsWith('..' + sep) || isAbsolute(within) ||
       !allowed.some((prefix) => within.startsWith(prefix + sep))) {
-    throw new AuthoringError('PATH_NOT_ALLOWED', 'The source points outside the allowed project folder.');
+    throw new AuthoringError('PATH_NOT_ALLOWED', 'The path points outside the book folder it must be in.');
   }
   return actual;
 }
@@ -370,7 +379,7 @@ export const pixelsOf = (photo: { width?: number; height?: number } | undefined)
 
 const contextGuide = 'Start with docs: ["authoring-workflow"]. Use docs for topics, includeExamples for examples and includeSource for files; ' +
   'such calls return just those, without declarations, unless includeTemplate is true. ' +
-  'Edit template/ in the workspace. Save book edits with apply_project_changes and verify with check_book.';
+  'Edit template/ in the workspace. Save book edits with apply_book_changes and verify with check_book.';
 
 export function createAuthoringService(hooks: Hooks) {
   // Calls without a connection, such as tests, share one session for this service.
@@ -381,7 +390,7 @@ export function createAuthoringService(hooks: Hooks) {
   let cachedTemplateHash: { session: ProjectSession; observation: string; files: string; hash: string } | undefined;
   const get = (handle: unknown) => {
     const session = hooks.session();
-    if (!session || session.handle !== handle) throw new AuthoringError('PROJECT_CLOSED', 'This project is no longer open. Call list_projects for current handles.');
+    if (!session || session.handle !== handle) throw new AuthoringError('PROJECT_CLOSED', 'This book is no longer open. Call list_books for current handles.');
     return session;
   };
   // The files each report was checked against (`ProjectInputCapture.files`), for calls that combine it with what they read.
@@ -441,23 +450,38 @@ export function createAuthoringService(hooks: Hooks) {
     if (retried.watcherInvalidated) throw new AuthoringError('SOURCE_CHANGED', 'Inputs changed while checking. Check again.');
     return retried.result;
   };
+  const revisionConflict = (session: ProjectSession, expected: unknown, current: string | null) => {
+    // What changed since the revision the agent read, where this window still knows it (27 Nov: "Inputs changed" alone).
+    const changed = typeof expected === 'string' && current ? session.inputs.changedBetween(expected, current) : undefined;
+    return new AuthoringError('REVISION_CONFLICT', (changed?.length ? 'Changed since that revision: ' + changedList(changed) + '.' : 'Inputs changed.') +
+      ' Inspect or check the book again before editing.', { currentRevision: current, ...(changed?.length ? { changed: changed.slice(0, 50) } : {}) });
+  };
   const revision = async (session: ProjectSession, expected: unknown, signal: AbortSignal) => {
     const current = await session.inputs.capture({ signal });
-    if (current.revision !== expected) {
-      // What changed since the revision the agent read, where this window still knows it (27 Nov: "Inputs changed" alone).
-      const changed = typeof expected === 'string' ? session.inputs.changedBetween(expected, current.revision) : undefined;
-      throw new AuthoringError('REVISION_CONFLICT', (changed?.length ? 'Changed since that revision: ' + changedList(changed) + '.' : 'Inputs changed.') +
-        ' Inspect or check the book again before editing.', { currentRevision: current.revision, ...(changed?.length ? { changed: changed.slice(0, 50) } : {}) });
-    }
+    if (current.revision !== expected) throw revisionConflict(session, expected, current.revision);
     return current;
+  };
+  // A check's report as a tool result: one that could not be made as asked is thrown as the call's error (checkFailures).
+  const completed = <Report extends Pick<AuthoringCheckResult, 'state' | 'diagnostics' | 'revision'>>(session: ProjectSession, report: Report, expected?: unknown): Report => {
+    const failure = report.state === 'error' ? report.diagnostics.find(({ code }) => Object.hasOwn(checkFailures, code)) : undefined;
+    if (!failure) return report;
+    const code = checkFailures[failure.code];
+    throw code === 'REVISION_CONFLICT' ? revisionConflict(session, expected, report.revision) : new AuthoringError(code, failure.message);
+  };
+  // A book whose template has no declarations cannot be planned against: the write fails with what the check found.
+  const unplannable = (report: AuthoringCheckResult) => {
+    const first = report.diagnostics.find(({ severity }) => severity === 'error');
+    return new AuthoringError(report.checks.bundle === 'failed' ? 'TEMPLATE_COMPILE_ERROR' : 'BOOK_CHECK_FAILED',
+      'The book\'s template does not load, so nothing was planned or saved' + (first ? ': ' + first.message.split('\n', 1)[0].slice(0, 300).replace(/\.?$/, '.') : '.') +
+      ' Fix what check_book reports, then retry.', { diagnostics: compactDiagnostics(report.diagnostics).slice(0, 20) });
   };
   const prepareMutation = async (session: ProjectSession, expected: unknown, signal: AbortSignal) => {
     for (let attempt = 0; ; attempt++) {
       const inputs = await revision(session, expected, signal);
-      const report = await checked(session, signal, { expectedRevision: inputs.revision }, attempt > 0);
+      const report = completed(session, await checked(session, signal, { expectedRevision: inputs.revision }, attempt > 0), expected);
       // A saved book that fails to render can still be repaired with the declarations of the template that loaded.
       const template = report.render?.template ?? report.template;
-      if (!template) return { report };
+      if (!template) throw unplannable(report);
       const fresh = await loadProject(session.book.folder, hooks.cache, session.book.readOnly);
       const loaded = await revision(session, expected, signal);
       if (loaded.observation === inputs.observation) return { inputs, report, fresh, template };
@@ -486,7 +510,7 @@ export function createAuthoringService(hooks: Hooks) {
       }
       let drafted;
       try { drafted = withProjectFiles(book, planned.files); }
-      catch (error) { throw new AuthoringError('INVALID_OPERATION', error instanceof Error ? error.message : 'The draft is not a valid project.'); }
+      catch (error) { throw new AuthoringError('INVALID_OPERATION', error instanceof Error ? error.message : 'The draft is not a valid book.'); }
       let target = preview?.target;
       const resolve = (reference: string) => {
         if (!reference.startsWith('$')) return reference;
@@ -695,7 +719,7 @@ export function createAuthoringService(hooks: Hooks) {
     const mcp = record.mcp!;
     return { state: 'ready', project: session.handle, committed: true, replayed: true, revision,
       checkpointId: record.checkpoint, requestFingerprint: mcp.requestFingerprint,
-      ...(name === 'apply_project_changes'
+      ...(name === 'apply_book_changes'
         ? { dryRun: false, changes: mcp.changes ?? [], affectedSpreads: mcp.affectedSpreads ?? [],
           ...(mcp.affectedCover ? { affectedCover: true } : {}), references: mcp.references ?? {} }
         : name === 'rename_source' ? renamed(session.book, args.source)
@@ -705,25 +729,27 @@ export function createAuthoringService(hooks: Hooks) {
       history: session.history };
   };
   // Inputs that change while a call reads them, typically because the user is editing the book in the app, fail the
-  // attempt with SOURCE_CHANGED (thrown, or as a check's source-changed diagnostic). Nothing has been saved at that
-  // point, so the call is repeated once the book has been quiet for a moment (API-007). Only when the inputs keep
-  // changing does the caller see the error, with the inputs that changed.
+  // attempt with SOURCE_CHANGED (thrown, or as the source-changed diagnostic of the check a context or inspection is
+  // built on). Nothing has been saved at that point, so the call is repeated once the book has been quiet for a moment
+  // (API-007). Only when the inputs keep changing does the caller see the error, with the inputs that changed.
   const call = async (name: string, args: Record<string, any>, signal: AbortSignal, client: McpClientSession = unattached): Promise<Record<string, unknown>> => {
     const started = Date.now();
     for (let attempt = 1; ; attempt++) {
+      let stale: string;
       try {
         const result = await dispatch(name, args, signal, client);
-        const diagnostics = (result as { diagnostics?: AuthoringDiagnostic[] }).diagnostics;
-        if (!diagnostics?.some(({ code }) => code === 'source-changed')) return result;
-        if (attempt >= changedAttempts || Date.now() - started > changedBudgetMs) return annotateChanged(result, args.project, started);
+        const changed = (result as { diagnostics?: AuthoringDiagnostic[] }).diagnostics?.find(({ code }) => code === 'source-changed');
+        if (!changed) return result;
+        stale = changed.message;
       } catch (error) {
         if (!(error instanceof AuthoringError) || error.code !== 'SOURCE_CHANGED') throw error;
-        if (attempt >= changedAttempts || Date.now() - started > changedBudgetMs) {
-          const changed = changedInputs(args.project, started);
-          throw new AuthoringError('SOURCE_CHANGED', error.message.replace(/ ?(Check again|Retry for current context)\.$/, '') +
-            ' The book kept changing during ' + attempt + ' attempts' + (changed.length ? ' (' + changed.join(', ') + ')' : '') +
-            '. Retry when the edits in ImageFlow pause.', { attempts: attempt, ...(changed.length ? { changedInputs: changed } : {}) });
-        }
+        stale = error.message;
+      }
+      if (attempt >= changedAttempts || Date.now() - started > changedBudgetMs) {
+        const changed = changedInputs(args.project, started);
+        throw new AuthoringError('SOURCE_CHANGED', stale.replace(/ ?(Check again|Retry for current context|Run it again for current diagnostics)\.$/, '') +
+          ' The book kept changing during ' + attempt + ' attempts' + (changed.length ? ' (' + changed.join(', ') + ')' : '') +
+          '. Retry when the edits in ImageFlow pause.', { attempts: attempt, ...(changed.length ? { changedInputs: changed } : {}) });
       }
       signal.throwIfAborted();
       cachedCheck = undefined;
@@ -735,13 +761,6 @@ export function createAuthoringService(hooks: Hooks) {
   const changedInputs = (handle: unknown, since: number) => {
     const session = hooks.session();
     return session && session.handle === handle ? session.inputs.changedSince(since) : [];
-  };
-  const annotateChanged = (result: Record<string, unknown>, handle: unknown, since: number) => {
-    const changed = changedInputs(handle, since);
-    if (!changed.length) return result;
-    const diagnostics = (result.diagnostics as AuthoringDiagnostic[]).map((diagnostic) => diagnostic.code === 'source-changed'
-      ? { ...diagnostic, details: { ...diagnostic.details, changedInputs: changed.join(', ') } } : diagnostic);
-    return { ...result, diagnostics };
   };
   // The current revision when it differs from the one a dry run or draft names, with the reply fields that say so.
   const movedRevision = async (session: ProjectSession, expected: string, signal: AbortSignal) => {
@@ -758,7 +777,7 @@ export function createAuthoringService(hooks: Hooks) {
         'Review the result; to save, pass revision as expectedRevision.' } };
   };
   const dispatch = async (name: string, args: Record<string, any>, signal: AbortSignal, client: McpClientSession): Promise<Record<string, unknown>> => {
-    if (name === 'list_projects') {
+    if (name === 'list_books') {
       const session = hooks.session();
       if (!session) return { projects: [] };
       let current: string | null = null;
@@ -784,7 +803,7 @@ export function createAuthoringService(hooks: Hooks) {
         .filter(({ record }) => !args.idempotencyKey || record.mcp?.idempotencyKey === args.idempotencyKey).reverse();
       const start = args.cursor ? matching.findIndex(({ record }) => record.checkpoint === args.cursor) + 1 : 0;
       if (args.cursor && !start) throw new AuthoringError('CURSOR_EXPIRED', 'That checkpoint is no longer retained. List again without cursor.');
-      const limit = args.limit ?? 20;
+      const limit: number = args.limit;
       const page = matching.slice(start, start + limit);
       return { project: session.handle, checkpoints: page.map(({ record, outside }) => checkpointView(record, outside, !!args.idempotencyKey || !!args.include?.includes('changes'))),
         nextCursor: start + limit < matching.length ? page.at(-1)!.record.checkpoint : null,
@@ -806,12 +825,12 @@ export function createAuthoringService(hooks: Hooks) {
           return moved && result.revision === moved.current ? { ...result, ...moved.reply } : result;
         }
       };
-      const report = args.fixtures
+      const report = completed(session, args.fixtures
         ? await fixtureCheck(session, signal, args.fixtures, args.expectedRevision, args.typescript)
         : !args.draft
           ? await checked(session, signal, { expectedRevision: args.expectedRevision, preview: args.preview, ...(args.cover ? { cover: args.cover } : {}),
             ...(args.inspect ? { inspect: args.inspect } : {}), ...(args.typescript !== undefined ? { typescript: args.typescript } : {}) }, true)
-          : await movedDraftCheck();
+          : await movedDraftCheck(), args.expectedRevision);
       // What changed since this connection's last look at the saved book. A draft or fixtures describe another book:
       // their findings are listed in full, and not remembered.
       const every = !!args.include?.includes('occurrences'), other = !!args.draft || !!args.fixtures;
@@ -830,8 +849,8 @@ export function createAuthoringService(hooks: Hooks) {
       return { ...compact, render: compactRender(render, report, args) };
     }
     if (name === 'inspect_book' && args.view === 'elements') {
-      const report = await checked(session, signal, { inspect: { spread: args.spread, cover: args.cover, page: args.page, box: args.box, element: args.element,
-        offset: args.offset, limit: args.limit } });
+      const report = completed(session, await checked(session, signal, { inspect: { spread: args.spread, cover: args.cover, page: args.page, box: args.box, element: args.element,
+        offset: args.offset, limit: args.limit } }));
       // Findings this connection was given already are counted, not listed again (API-005).
       return { project: session.handle, revision: report.revision, ...(report.superseded ? { superseded: report.superseded } : {}), state: report.state,
         ...diagnosticsSince(shownDiagnostics, client.session, compactDiagnostics(report.diagnostics)),
@@ -951,8 +970,9 @@ export function createAuthoringService(hooks: Hooks) {
             templateApi: { contract: 1, baseline: [...contract1Capabilities],
               extensions: [...templateCapabilities].filter((name) => !(contract1Capabilities as readonly string[]).includes(name)), exports: [...runtimeExports] },
             diagnostics: 'Codes, locations, measurements and suggested fixes.',
-            draftProtection: 'Active editors block saves and imports (EDIT_IN_PROGRESS). Dry runs and checks can read saved inputs.',
-            imports: 'Use project/inbox. Files are validated together and kept for Undo.',
+            // Short: the starter book's context has a size budget (smoke-mcp-context).
+            draftProtection: 'An open editor blocks saves that touch its spread or page, book-wide changes and imports (EDIT_IN_PROGRESS). Dry runs and checks read saved inputs.',
+            imports: 'Copy files to inbox/, then call import_sources. One Undo step.',
             idempotency: 'Replay up to 1000 successful requests per open handle. After reopening, the same request returns its retained checkpoint. Find keys with list_book_checkpoints.' },
         };
       } else {
@@ -962,7 +982,7 @@ export function createAuthoringService(hooks: Hooks) {
         const labels = project?.spreads.map((_, i) => pageLabel(sequence?.spreads[i].page ?? {})) ?? [];
         const sourcePlaces = (places: import('../src/editing').SourcePlace[] = []) => places.map(({ cover, spread, pages }) =>
           cover ? { cover, pages } : { spread, pages });
-        const view = args.view ?? 'summary';
+        const view: string = args.view;
         const coverFormat = template?.coverFormats && Object.hasOwn(template.coverFormats, template.formatId) &&
           (!project?.format || !Object.keys(template.formats).length || project.format === template.formatId)
           ? template.coverFormats[template.formatId] : undefined;
@@ -1050,18 +1070,20 @@ export function createAuthoringService(hooks: Hooks) {
       return result;
     }
     if (name === 'rebuild_dependencies') {
-      if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'Create an editable project in ImageFlow first.');
-      if (!hooks.dependencies) throw new AuthoringError('UNKNOWN_TOOL', 'Rebuilding dependencies is not available here.');
+      if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.');
+      if (!hooks.dependencies) throw new Error('Rebuilding dependencies is not set up.');
       try { return { project: session.handle, ...await hooks.dependencies(signal) }; }
       catch (error) {
         if (error instanceof DependencyInstallError) throw new AuthoringError(error.code.toUpperCase().replaceAll('-', '_'), error.message);
         throw error;
       }
     }
-    if (name !== 'apply_project_changes' && name !== 'import_sources' && name !== 'rename_source') throw new AuthoringError('UNKNOWN_TOOL', 'Unknown authoring tool.');
-    if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'Create an editable project in ImageFlow first.');
+    // What is left are the writes: apply_book_changes, import_sources and rename_source.
+    if (name !== 'apply_book_changes' && name !== 'import_sources' && name !== 'rename_source') throw new Error('Unhandled authoring tool ' + name + '.');
+    if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.');
     const request = JSON.stringify({ name, ...args });
-    const receipt = session.receipts.get(args.idempotencyKey);
+    // A dry run saves nothing and has no receipt, so it consults neither this session's receipts nor the book history.
+    const receipt = args.dryRun ? undefined : session.receipts.get(args.idempotencyKey);
     if (receipt) {
       if (receipt.request !== request) throw new AuthoringError('IDEMPOTENCY_CONFLICT', 'This key was already used for a different request.');
       return { ...receipt.result, replayed: true };
@@ -1073,15 +1095,19 @@ export function createAuthoringService(hooks: Hooks) {
       const retained = await retainedReceipt(session, args.idempotencyKey);
       signal.throwIfAborted();
       if (retained) {
-        if (retained.mcp!.tool !== name || retained.mcp!.requestFingerprint !== fingerprint) {
+        // A request an earlier beta committed is recorded under the tool's former name, with the fingerprint of that name.
+        const recorded = retained.mcp!.tool;
+        const same = recorded === name ? retained.mcp!.requestFingerprint === fingerprint
+          : mcpFormerToolNames[recorded] === name && retained.mcp!.requestFingerprint === requestFingerprint(recorded, args);
+        if (!same) {
           throw new AuthoringError('IDEMPOTENCY_CONFLICT', 'This key was already used for a different request in this book.', { checkpointId: retained.checkpoint });
         }
         return await ledgerReplay(session, name, args, retained, signal);
       }
     }
-    if (session.receipts.size >= 1000) throw new AuthoringError('SESSION_LIMIT', 'This project session has reached 1000 requests. Reopen the book for a new handle.');
-    const checkpoint: SaveCheckpoint = { origin: 'mcp', label: name === 'apply_project_changes' ? args.label : name === 'rename_source' ? 'Rename source' : 'Import sources',
-      mcp: { tool: name, idempotencyKey: args.idempotencyKey, requestFingerprint: fingerprint, session: client.session, client: client.name } };
+    if (!args.dryRun && session.receipts.size >= 1000) throw new AuthoringError('SESSION_LIMIT', 'This book has taken 1000 write requests since it was opened. Close and reopen it for a new handle.');
+    const checkpoint: SaveCheckpoint = { origin: 'mcp', label: name === 'apply_book_changes' ? args.label : name === 'rename_source' ? 'Rename source' : 'Import sources',
+      mcp: { tool: name as 'apply_book_changes' | 'import_sources' | 'rename_source', idempotencyKey: args.idempotencyKey, requestFingerprint: fingerprint, session: client.session, client: client.name } };
     const commit = async (save: () => Promise<unknown>) => {
       try { return { value: await save() }; }
       catch (error) {
@@ -1096,12 +1122,11 @@ export function createAuthoringService(hooks: Hooks) {
     };
     // A dry run saves nothing, so a book changed since expectedRevision is planned at its current revision and the
     // reply says so, instead of failing with REVISION_CONFLICT (API-007). A commit still requires the exact revision.
-    const moved = name === 'apply_project_changes' && args.dryRun ? await movedRevision(session, args.expectedRevision, signal) : undefined;
-    const { inputs, report, fresh, template } = await prepareMutation(session, moved?.current ?? args.expectedRevision, signal);
-    if (!fresh || !inputs || !template) return { ...report, committed: false };
+    const moved = name === 'apply_book_changes' && args.dryRun ? await movedRevision(session, args.expectedRevision, signal) : undefined;
+    const { inputs, fresh, template } = await prepareMutation(session, moved?.current ?? args.expectedRevision, signal);
     signal.throwIfAborted();
     let result: Record<string, unknown>;
-    if (name === 'apply_project_changes') {
+    if (name === 'apply_book_changes') {
       let planned;
       try { planned = applyProjectCommands(fresh, template, args.operations, { photo: loadedPhoto(fresh) }); }
       catch (error) {
@@ -1122,8 +1147,9 @@ export function createAuthoringService(hooks: Hooks) {
       const entry = sourceEntries(fresh).find((source) => source.id === args.source);
       if (!entry) throw new AuthoringError('SOURCE_NOT_FOUND', 'The book has no source ' + args.source + '. List them with inspect_book view sources.');
       if (entry.kind === 'photo') throw new AuthoringError('INVALID_RENAME', 'A photo is named by its title. Change it with set_photo_metadata.');
+      // The app always supplies these hooks; a service set up without one, as in a test, has nothing to call.
       const rename = hooks.rename;
-      if (!rename) throw new AuthoringError('UNKNOWN_TOOL', 'Renaming sources is not available here.');
+      if (!rename) throw new Error('Renaming sources is not set up.');
       checkpoint.mcp!.sources = [entry.id];
       let next: OpenProject | undefined;
       const saved = await commit(async () => {

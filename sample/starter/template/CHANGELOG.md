@@ -5,6 +5,17 @@ an earlier version can bring over what it wants. A book's template is its own co
 it. Compare the two with the `read_library_template` agent tool, port the parts you want by hand, and then raise
 `basedOn.version` in your template.
 
+## 0.14.0
+
+- Uses the template API's names as they are fixed for ImageFlow 1.0.0; a template with the old names no longer loads
+  or type-checks. In a template copied from an earlier starter, rename:
+  - in the formats' `output`: `resolution: { minimum, target, maximum }` to `{ min, target, max }`, `minimumTextSize`
+    to `minTextSize` and `maximumFileSize` to `maxFileSize` (`index.tsx` and `print-presets.ts`);
+  - `ctx.page` to `ctx.pageNumbers`, as `Paper` and `PagePaper` read it for the page numbers;
+  - `page` of a spread in `ctx.book.spreads` to `pageNumbers`, and `page` of one of its `photos` to `side` (the
+    picture list);
+  - `page` of a box in `ctx.book.texts` to `side` (`map.tsx`, the places of the story beside an inset map).
+
 ## 0.13.6
 
 - `requires: ['physical-covers']` is gone: covers are part of what `contract: 1` provides. A template that keeps the

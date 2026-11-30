@@ -1,6 +1,6 @@
 // A synced book open in the background takes another Mac's changes by itself (API-025), end to end in the app with the
 // folder backend and a short look interval (`IMAGEFLOW_SYNC_POLL_MS`, honoured only by a development build): the laptop's
-// window never comes to the front, yet it takes what the desktop sent. An agent sees the sync state in list_projects and
+// window never comes to the front, yet it takes what the desktop sent. An agent sees the sync state in list_books and
 // the inspect_book summary; the pull ends the agent's Undo step and says so (`history.reset`, LOG-089); and a write to a
 // book whose changes cannot be taken now (a Markdown editor is open) carries a warning. Two "Macs" are two windows of
 // one app with one backend: the book and its download from the Start window.
@@ -66,7 +66,7 @@ const tips = async (bookId) => {
   return headers.filter((header) => !parents.has(header.commitId));
 };
 const pushed = async (bookId, before) => until(async () => (await tips(bookId))[0]?.commitId !== before, 'a push by itself');
-const laptopEntry = async () => (await call('list_projects')).projects.find((entry) => entry.folder === laptopBook);
+const laptopEntry = async () => (await call('list_books')).projects.find((entry) => entry.folder === laptopBook);
 
 try {
   // The desktop's book has its own template, so it asks once (answered here) and is trusted.
@@ -104,7 +104,7 @@ try {
   const first = (await tips(bookId))[0].commitId;
   const summary = await call('inspect_book', { project: entry.project, view: 'summary' });
   assert.equal(summary.sync.state, 'in-sync');
-  const saved = await call('apply_project_changes', { project: entry.project, expectedRevision: summary.revision, idempotencyKey: 'agent-title', label: 'Agent title',
+  const saved = await call('apply_book_changes', { project: entry.project, expectedRevision: summary.revision, idempotencyKey: 'agent-title', label: 'Agent title',
     operations: [{ op: 'set_title', title: 'Titled by an agent' }] });
   assert.equal(saved.committed, true);
   assert.equal(saved.sync, undefined, 'nothing to say about sync');
@@ -143,7 +143,7 @@ try {
   const behind = await laptopEntry();
   assert.equal(behind.sync.state, 'to-fetch');
   // A batch that changes nothing, so the laptop's copy is not changed on two Macs.
-  const warned = await call('apply_project_changes', { project: behind.project, expectedRevision: behind.revision, idempotencyKey: 'same-title', label: 'Same title',
+  const warned = await call('apply_book_changes', { project: behind.project, expectedRevision: behind.revision, idempotencyKey: 'same-title', label: 'Same title',
     operations: [{ op: 'set_title', title: 'Titled by an agent' }] });
   assert.match(warned.sync?.warning ?? '', /changes to fetch from another Mac\. ImageFlow could not take them now/, JSON.stringify(warned.sync));
   assert.equal(await caption(laptop, 'shore'), 'Edited on the desktop', 'nothing was pulled under the editor');

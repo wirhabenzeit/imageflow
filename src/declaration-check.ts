@@ -12,6 +12,44 @@ export type DeclarationWarning = {
   message: string; path: string; details: Record<string, string>; suggestion: string;
 };
 
+// Print output fields renamed before 1.0.0. A template that still uses an old name must not load: the schema would
+// ignore `minimumTextSize` and `maximumFileSize` as unknown properties, and the book would lose a check or a limit
+// without anyone noticing.
+const renamedOutput = { minimumTextSize: 'minTextSize', maximumFileSize: 'maxFileSize' };
+const renamedResolution = { minimum: 'min', maximum: 'max' };
+export function renamedFields(declared: unknown): { path: string; message: string }[] {
+  const record = (value: unknown): Record<string, unknown> => plain(value) ? value : {};
+  const template = record(declared);
+  const found: { path: string; message: string }[] = [];
+  const check = (value: unknown, path: string, renamed: Record<string, string>) => {
+    for (const [old, name] of Object.entries(renamed)) {
+      if (Object.hasOwn(record(value), old)) found.push({ path: path + '.' + old, message: old + ' was renamed ' + name + '. Use ' + path + '.' + name + '.' });
+    }
+  };
+  const formats: [string, unknown][] = [['format', template.format],
+    ...Object.entries(record(template.formats)).map(([id, format]): [string, unknown] => ['formats.' + id, format]),
+    ...Object.entries(record(template.coverFormats)).map(([id, format]): [string, unknown] => ['coverFormats.' + id, format])];
+  for (const [path, format] of formats) {
+    const output = record(format).output;
+    check(output, path + '.output', renamedOutput);
+    check(record(output).resolution, path + '.output.resolution', renamedResolution);
+  }
+  return found;
+}
+
+// What a declaration that does not load reports: the renamed fields, the schema's errors and the unknown properties.
+// A renamed field is also an unknown property to the schema; it is reported once, as renamed.
+export function loadIssues(renamed: { path: string; message: string }[], schemaIssues: { path: string; message: string }[],
+  warnings: DeclarationWarning[]): { path: string; message: string }[] {
+  const named = new Set(renamed.map(({ path }) => path));
+  return [
+    ...renamed,
+    ...schemaIssues,
+    ...warnings.filter(({ code, path }) => code === 'declaration-unknown-property' && !named.has(path))
+      .map(({ path, message, suggestion }) => ({ path, message: message + ' ' + suggestion })),
+  ].slice(0, 20);
+}
+
 // Known keys come from the schema that validates the declaration, so they cannot drift from it. The walk follows
 // objects, records, discriminated unions (parameters by `type`) and optional or default wrappers.
 type Def = {

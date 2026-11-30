@@ -60,7 +60,7 @@ async function lockfileHash(root: string) {
 }
 
 // How a template's packages are rebuilt, for messages: by the agent tool or the menu command.
-const rebuildHint = 'Rebuild the dependencies with the rebuild_dependencies agent tool or Templates → Rebuild Template Dependencies.';
+const rebuildHint = 'Rebuild the dependencies with the rebuild_dependencies agent tool or Book → Rebuild Template Dependencies.';
 
 /** A warning when the saved bundle no longer matches package.json and its lockfile; books keep using the saved bundle. */
 export async function dependencyWarning(root: string, manifest: DependencyManifest | undefined) {

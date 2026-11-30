@@ -1,6 +1,6 @@
 # Project commands and preview targets
 
-Pass these operations to `apply_project_changes` with `project`, `expectedRevision`, a unique `idempotencyKey`, and an Undo `label`. The same operations work in `check_book.draft.operations` with `project` and `expectedRevision`. A batch holds 1–100 operations in execution order. Use `dryRun: true` to validate without saving.
+Pass these operations to `apply_book_changes` with `project`, `expectedRevision`, a unique `idempotencyKey`, and an Undo `label`. The same operations work in `check_book.draft.operations` with `project` and `expectedRevision`. A batch holds 1–100 operations in execution order. Use `dryRun: true` to validate without saving.
 
 Use layout, format and parameter IDs from `get_authoring_context`; use spread and source IDs from `inspect_book`. A command that creates a spread can name it with `"ref":"chapter"`. Later commands and draft preview targets refer to it with the string `"$chapter"`. Use an earlier spread ID or reference in `after`, or use `null` to insert at the start. With no `after`, inserts append, before the closing page of a book that has to close on one, and duplicates follow the original.
 
@@ -37,7 +37,7 @@ The result's `affectedSpreads` lists the inserted, removed, moved or changed spr
 
 ## Parameter and list operations
 
-Use `scope:"document"` with just a `key`, or `scope:"spread"` with a `spread` and `key`. Use `scope:"box"` or `scope:"element"` with the owning box or element ID in `owner`. Add `page:"left"` or `"right"` when addressing a split page. Omit `page` for unsplit units.
+Use `scope:"document"` with just a `key`, or `scope:"spread"` with a `spread` and `key`. Use `scope:"cover"` with just a `key` for a parameter of the cover layout. Use `scope:"box"` or `scope:"element"` with the owning box or element ID in `owner`. Add `page:"left"` or `"right"` when addressing a split page. Omit `page` for unsplit units.
 
 | Operation | Example |
 | --- | --- |
@@ -80,5 +80,7 @@ Put one of these objects in `check_book.preview.target`. Page-number targets and
 | A layout family's picker, as the settings show it; `"page"` on a split sheet, and `"choose"` clicks the control with that label | `{"spread":"arrival","picker":true}` |
 | The exterior cover, or one of its boxes or elements | `{"cover":true}`, `{"cover":true,"box":"hero"}` |
 | Contact sheet of up to 12 spreads | `{"spreads":["arrival","$pair"],"columns":2}` |
+
+A preview target, `inspect.spread` and `inspect_book`'s `spread` may name a spread by the start of its ID, at least six characters that only one spread starts with; commands need the whole ID or a `$ref`. A spread that does not exist fails with `SPREAD_NOT_FOUND`, and another target the book does not have, such as a page number or a box that is not drawn, with `PREVIEW_TARGET_NOT_FOUND`.
 
 Use `side:"page"` for a format without facing pages. Close-ups and `inspect_book` element requests use `page:"left"` or `"right"` to locate a box or element on a split sheet. Contact sheets need a `preview.maxEdge` of at least 128 pixels.

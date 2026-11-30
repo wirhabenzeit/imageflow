@@ -81,7 +81,7 @@ async function fixture(t: TestContext, project: object = saved, fails?: (book: O
   const service = createAuthoringService(hooks);
   const call = (name: string, args: Record<string, unknown> = {}) =>
     service(name, { project: session.handle, ...args }, new AbortController().signal).then((result) => checkedOutput(name, result));
-  const revision = async () => ((await call('list_projects')).projects as { revision: string }[])[0].revision;
+  const revision = async () => ((await call('list_books')).projects as { revision: string }[])[0].revision;
   return { folder, session, renders, changed, call, revision, hooks, typechecks };
 }
 
@@ -178,12 +178,9 @@ test('invalid drafts fail as request errors and stale drafts follow the current 
   assert.match(stale.notice ?? '', /pass revision as expectedRevision/);
   // A page-number preview may show another spread at the current revision, so it still requires the exact one.
   const rendered = renders.length;
-  const paged = await call('check_book', {
+  await assert.rejects(call('check_book', {
     expectedRevision: 'f'.repeat(64), draft: { operations: [{ op: 'set_title', title: 'Draft title' }] }, preview: { target: { page: 1 } },
-  }) as AuthoringCheckResult;
-  assert.equal(paged.state, 'error');
-  assert.deepEqual(paged.draft, { applied: false, committed: false });
-  assert.equal(paged.diagnostics[0].code, 'revision-conflict');
+  }), { code: 'REVISION_CONFLICT', details: { currentRevision: expectedRevision } });
   assert.equal(renders.length, rendered);
 });
 
@@ -240,7 +237,7 @@ test('a draft can repair a saved book whose layout fails to render, and the repa
   const heading = async () => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).spreads[0].params.heading;
   assert.equal(await heading(), 'Hello');
   // The same operations commit against the failing saved book, using the declarations of the template that loaded.
-  const committed = await call('apply_project_changes', {
+  const committed = await call('apply_book_changes', {
     expectedRevision, idempotencyKey: 'repair', label: 'Repair heading',
     operations: [{ op: 'set_parameter', scope: 'spread', spread: 'one', key: 'heading', value: 'Recovered' }],
   });
@@ -274,7 +271,7 @@ test('a page count the format does not take yet is a warning in a draft and the 
   const drafted = await call('check_book', { expectedRevision, draft: { operations } }) as AuthoringCheckResult;
   assert.equal(drafted.state, 'ready', JSON.stringify(drafted.diagnostics));
   assert.deepEqual(findings(drafted), expected);
-  const committed = await call('apply_project_changes', { expectedRevision, idempotencyKey: 'grow', label: 'Grow', operations });
+  const committed = await call('apply_book_changes', { expectedRevision, idempotencyKey: 'grow', label: 'Grow', operations });
   assert.equal(committed.committed, true, JSON.stringify(committed));
   const after = await call('check_book', { expectedRevision: committed.revision }) as AuthoringCheckResult;
   assert.equal(after.state, 'ready', JSON.stringify(after.diagnostics));
@@ -304,10 +301,10 @@ test('an agent removes a photo as one Undo step, and Redo takes it out again (AP
   await writeFile(join(folder, 'photos.json'), JSON.stringify({ p1: { path: 'photos/one.jpg' }, p2: { path: 'photos/two.jpg' } }));
   session.adoptExternal(await loadProject(folder, join(folder, '..', 'cache')));
   const request = { label: 'Remove a photo', operations: [{ op: 'remove_sources', kind: 'photo', sources: ['p1'] }] };
-  const dry = await call('apply_project_changes', { ...request, dryRun: true, expectedRevision: await revision(), idempotencyKey: 'dry' });
+  const dry = await call('apply_book_changes', { ...request, dryRun: true, expectedRevision: await revision(), idempotencyKey: 'dry' });
   assert.deepEqual(dry.changes, ['Removed photo p1 from the book; cleared no boxes']);
   assert.deepEqual(Object.keys(session.book.photoIndex), ['p1', 'p2']);
-  const result = await call('apply_project_changes', { ...request, expectedRevision: await revision(), idempotencyKey: 'remove' });
+  const result = await call('apply_book_changes', { ...request, expectedRevision: await revision(), idempotencyKey: 'remove' });
   assert.equal(result.committed, true);
   const photos = async () => Object.keys(JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8')));
   assert.deepEqual(await photos(), ['p2']);

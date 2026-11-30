@@ -109,7 +109,7 @@ try {
   await closeRoute();
   await saved('Route map updated');
   const framed = (await read()).spreads.find(({ id }) => id === 'road').elements.route.params;
-  assert.deepEqual(framed, { track: 'senja-road', centerX: 0.5444, zoom: 2.25 });
+  assert.deepEqual(framed, { track: 'kvaenan', centerX: 0.5444, zoom: 2.25 });
   // Saved is not yet shown: the book view renders the saved view next.
   for (let i = 0; i < 100 && await viewBox() !== '32.218 27.778 44.444 44.444'; i++) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(await viewBox(), '32.218 27.778 44.444 44.444');
@@ -133,7 +133,7 @@ try {
   // Clearing is a valid state: no route, no issue. The editor saves the change at once, and Undo
   // restores the assignment.
   let track = await openRoute();
-  assert.equal(await track.inputValue(), 'senja-road');
+  assert.equal(await track.inputValue(), 'kvaenan');
   await routeEditor.getByRole('button', { name: 'Remove GPX track', exact: true }).click();
   await routeEditor.getByText('Choose a GPX track to draw the route.').waitFor();
   await waitRoute((p) => p.track === '');
@@ -154,7 +154,7 @@ try {
   await routeEditor.getByRole('combobox', { name: 'GPX track' }).selectOption(':choose');
   await routeEditor.getByText('Broken ride.gpx is not valid GPX.').waitFor();
   assert.match(await track.inputValue(), /^fl-/);
-  assert.deepEqual((await track.locator('option').allTextContents()).sort(), ['Choose file…', 'Replace file…', 'senja-road.gpx']);
+  assert.deepEqual((await track.locator('option').allTextContents()).sort(), ['Choose file…', 'Replace file…', 'kvaenan.gpx']);
   await waitRoute((p) => /^fl-/.test(p.track));
   await closeRoute();
   await saved('Route map updated');
@@ -176,10 +176,10 @@ try {
   assert.equal((await read()).files[imported], afterImport.files[imported]);
 
   // An assigned file that disappears is an error that names the parameter; restoring it clears the error.
-  const sample = join(project, 'files', 'senja-road.gpx');
-  const aside = join(work, 'senja-road.gpx');
+  const sample = join(project, 'files', 'kvaenan.gpx');
+  const aside = join(work, 'kvaenan.gpx');
   await rerendered(() => rename(sample, aside));
-  assert.match(await messages('errors'), /Route map · GPX track: Missing book file: files\/senja-road\.gpx/);
+  assert.match(await messages('errors'), /Route map · GPX track: Missing book file: files\/kvaenan\.gpx/);
   assert.equal(await trackLine(), 1, 'Keep a visibly stale last-good parameter-file preview while its original is missing.');
   await rerendered(() => rename(aside, sample));
   assert.equal(await trackLine(), 1);
@@ -191,7 +191,7 @@ try {
     // A file of its own: the same bytes as the book's track would be recognised as already in the book (F-044).
     await writeFile(original, (await readFile(sample, 'utf8')) + '\n<!-- ' + mode + ' -->\n');
     await openDialog([original]);
-    if (((await read()).importMode ?? 'copy') !== mode) await rerendered(() => menuAction(app, 'Copy Assets into Book'));
+    if (((await read()).importMode ?? 'copy') !== mode) await rerendered(() => menuAction(app, 'Copy Imported Files into Book'));
     await openRoute();
     assert.equal(await routeEditor.getByRole('combobox', { name: 'File import mode' }).count(), 0);
     await routeEditor.getByRole('combobox', { name: 'GPX track' }).selectOption(':choose');
@@ -224,7 +224,7 @@ try {
   await rerendered(() => menuAction(app, 'Reload'));
   assert.match(await messages('errors'), /GPX track: the assigned file is no longer in the book/);
   assert.equal((await read()).spreads.find(({ id }) => id === 'road').elements.route.params.track, 'notes');
-  data.spreads.find(({ id }) => id === 'road').elements.route.params.track = 'senja-road';
+  data.spreads.find(({ id }) => id === 'road').elements.route.params.track = 'kvaenan';
   await writeFile(join(project, 'project.json'), JSON.stringify(data, null, 2));
 
   await rerendered(() => menuAction(app, 'Reload'));
@@ -237,26 +237,26 @@ try {
     dialog.showMessageBox = async (_owner, options) => { globalThis.prompts.push(options); return { response: globalThis.answer }; };
   });
   await w.locator('.sources-bar [role="tab"]').filter({ hasText: 'Files' }).click();
-  const row = w.locator('.source-manager-embedded .asset-row[data-source="file:senja-road"]');
+  const row = w.locator('.source-manager-embedded .asset-row[data-source="file:kvaenan"]');
   await row.waitFor();
   await row.click();
   await w.keyboard.press('Delete');
   await w.waitForFunction(() => document.querySelector('.source-manager-embedded[aria-busy="false"]'));
   const [prompt] = await app.evaluate(() => globalThis.prompts);
-  assert.match(prompt.message, /senja-road\.gpx/);
+  assert.match(prompt.message, /kvaenan\.gpx/);
   assert.match(prompt.detail, /used in: .*Page/);
   assert.deepEqual(prompt.buttons, ['Remove', 'Cancel']);
-  assert.equal((await read()).files['senja-road'], 'files/senja-road.gpx', 'Cancel keeps the file');
-  assert.equal((await read()).spreads.find(({ id }) => id === 'road').elements.route.params.track, 'senja-road');
+  assert.equal((await read()).files['kvaenan'], 'files/kvaenan.gpx', 'Cancel keeps the file');
+  assert.equal((await read()).spreads.find(({ id }) => id === 'road').elements.route.params.track, 'kvaenan');
   await app.evaluate(() => { globalThis.answer = 0; });
   await rerendered(() => w.keyboard.press('Delete'));
-  assert.equal((await read()).files['senja-road'], undefined);
+  assert.equal((await read()).files['kvaenan'], undefined);
   assert.equal((await read()).spreads.find(({ id }) => id === 'road').elements.route.params.track, undefined);
   assert.equal(await trackLine(), 0);
-  assert.ok((await readdir(join(project, 'files'))).includes('senja-road.gpx'), 'The copied file stays for Undo');
+  assert.ok((await readdir(join(project, 'files'))).includes('kvaenan.gpx'), 'The copied file stays for Undo');
   await rerendered(() => w.getByRole('button', { name: 'Undo', exact: true }).click());
-  assert.equal((await read()).files['senja-road'], 'files/senja-road.gpx');
-  assert.equal((await read()).spreads.find(({ id }) => id === 'road').elements.route.params.track, 'senja-road');
+  assert.equal((await read()).files['kvaenan'], 'files/kvaenan.gpx');
+  assert.equal((await read()).spreads.find(({ id }) => id === 'road').elements.route.params.track, 'kvaenan');
   assert.equal(await trackLine(), 1);
   assert.equal((await app.evaluate(() => globalThis.prompts)).length, 2);
 
@@ -264,7 +264,7 @@ try {
   const extra = join(work, 'Extra ride.gpx');
   const sheet = join(work, 'Sheet.csv');
   // Not byte for byte the book's track, which an import would recognise as already in the book (F-044).
-  await writeFile(extra, (await readFile(join(project, 'files', 'senja-road.gpx'), 'utf8')) + '\n<!-- extra -->\n');
+  await writeFile(extra, (await readFile(join(project, 'files', 'kvaenan.gpx'), 'utf8')) + '\n<!-- extra -->\n');
   await writeFile(sheet, 'a,b\n1,2\n');
   await openDialog([extra, sheet]);
   await w.getByRole('button', { name: 'Import…' }).click();
@@ -302,7 +302,7 @@ try {
   await rerendered(() => menuAction(app, 'Open project…'));
   assert.equal(await trackLine(), 1);
   assert.equal((await status()).errors.length, 0);
-  assert.ok((await readdir(join(moved, 'files'))).includes('senja-road.gpx'));
+  assert.ok((await readdir(join(moved, 'files'))).includes('kvaenan.gpx'));
   console.log('ImageFlow file parameters passed.');
 } finally {
   await closeApp(app);

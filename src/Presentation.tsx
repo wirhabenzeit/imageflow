@@ -58,7 +58,7 @@ export function Presentation({ summary, start, close }: {
     else if (!overview && !help) zoom.zoomBy(key === '-' ? 1 / 1.25 : 1.25);
   });
   // On macOS the View menu's shortcuts reach the app before the page: the main process sends them here while this
-  // window is focused, so ⌘0, ⌘+ and ⌘− zoom the presentation, not the editor behind it.
+  // window is focused, so ⌘0, ⌘9, ⌘+ and ⌘− zoom the presentation, not the editor behind it.
   // Should one key press arrive both ways, the second is ignored; repeats of one way all count.
   const lastZoomKey = useRef({ key: '', via: '', at: -Infinity });
   const zoomOnce = (key: string, via: 'menu' | 'page') => {
@@ -106,9 +106,9 @@ export function Presentation({ summary, start, close }: {
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      // ⌘0 / ⌘+ / ⌘− zoom the presentation, as on the canvas; consumed so the editor's menu commands stay with the editor.
-      if (event.metaKey && !event.ctrlKey && !event.altKey && ['0', '=', '+', '-'].includes(event.key)) {
-        event.preventDefault(); event.stopImmediatePropagation(); zoomOnce(event.key === '=' ? '+' : event.key, 'page'); return;
+      // ⌘0, ⌘9 (Zoom to Fit, as on the canvas) / ⌘+ / ⌘− zoom the presentation; consumed so the editor's menu commands stay with the editor.
+      if (event.metaKey && !event.ctrlKey && !event.altKey && ['0', '9', '=', '+', '-'].includes(event.key)) {
+        event.preventDefault(); event.stopImmediatePropagation(); zoomOnce(event.key === '=' ? '+' : event.key === '9' ? '0' : event.key, 'page'); return;
       }
       // Preserve the system Close Window shortcut and other native commands.
       if (event.metaKey || event.ctrlKey) return;
@@ -163,7 +163,7 @@ export function Presentation({ summary, start, close }: {
       <p>← / → · Space / Shift Space · Page Up / Down · Return: navigate</p>
       <p>Home / End: first / last · Page number + Return: go to page</p>
       {template && hasFacingPages(template.format) && <p>F: spreads / single pages</p>}
-      <p>Pinch or ⌘+ / ⌘−: zoom · Scroll or drag: pan · ⌘0, double-click or Esc: whole spread</p>
+      <p>Pinch or ⌘+ / ⌘−: zoom · Scroll or drag: pan · ⌘0 or ⌘9, double-click or Esc: whole spread</p>
       <p>B: trim / bleed · G: overview · ?: shortcuts · Esc / Shift W: exit</p>
       <button onClick={() => close(unit?.spread ?? start)}>End Presentation</button>
     </div>}

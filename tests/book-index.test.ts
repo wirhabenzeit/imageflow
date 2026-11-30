@@ -48,24 +48,24 @@ test('the book index lists spreads in order with pages and active photo assignme
     { id: 'end', definition: 'closing', boxes: { hero: { photo: 'b' } } },
   ]);
   assert.deepEqual(index.spreads, [
-    { id: 'start', layout: 'opening', page: { right: 1 }, photos: [{ box: 'hero', photoId: 'a', photo: { width: 3000, height: 2000, credit: 'Ann', caption: 'Lake' } }] },
-    { id: 'one', layout: 'pair', page: { left: 2, right: 3 }, photos: [
+    { id: 'start', layout: 'opening', pageNumbers: { right: 1 }, photos: [{ box: 'hero', photoId: 'a', photo: { width: 3000, height: 2000, credit: 'Ann', caption: 'Lake' } }] },
+    { id: 'one', layout: 'pair', pageNumbers: { left: 2, right: 3 }, photos: [
       { box: 'hero', photoId: 'a', photo: { width: 3000, height: 2000, credit: 'Ann', caption: 'Lake' } },
       { box: 'second', photoId: 'gone', photo: null },
     ] },
-    { id: 'two', layout: 'single', page: { left: 4, right: 5 }, photos: [{ box: 'hero', photoId: null, photo: null }] },
-    { id: 'end', layout: 'closing', page: { left: 6 }, photos: [] },
+    { id: 'two', layout: 'single', pageNumbers: { left: 4, right: 5 }, photos: [{ box: 'hero', photoId: null, photo: null }] },
+    { id: 'end', layout: 'closing', pageNumbers: { left: 6 }, photos: [] },
   ]);
 });
 
 test('single-page formats, unknown layouts and reordering give defined results', () => {
   assert.deepEqual(setup([{ id: 'jan', definition: 'month', boxes: { hero: { photo: 'b' } } }, { id: 'feb', definition: 'month' }], false).index.spreads
-    ?.map(({ id, page, photos: placed }) => [id, page, placed.map(({ photoId }) => photoId)]), [['jan', { number: 1 }, ['b']], ['feb', { number: 2 }, [null]]]);
+    ?.map(({ id, pageNumbers, photos: placed }) => [id, pageNumbers, placed.map(({ photoId }) => photoId)]), [['jan', { number: 1 }, ['b']], ['feb', { number: 2 }, [null]]]);
   const spreads = [{ id: 'x', definition: 'single', boxes: { hero: { photo: 'a' } } }, { id: 'y', definition: 'pair', boxes: { hero: { photo: 'b' } } }];
   const before = setup(spreads).index.spreads!;
   const after = setup([...spreads].reverse()).index.spreads!;
-  assert.deepEqual(before.map(({ id, page }) => [id, page]), [['x', { left: 1, right: 2 }], ['y', { left: 3, right: 4 }]]);
-  assert.deepEqual(after.map(({ id, page }) => [id, page]), [['y', { left: 1, right: 2 }], ['x', { left: 3, right: 4 }]]);
+  assert.deepEqual(before.map(({ id, pageNumbers }) => [id, pageNumbers]), [['x', { left: 1, right: 2 }], ['y', { left: 3, right: 4 }]]);
+  assert.deepEqual(after.map(({ id, pageNumbers }) => [id, pageNumbers]), [['y', { left: 1, right: 2 }], ['x', { left: 3, right: 4 }]]);
   // Switching layout changes which boxes are listed, from the same saved content.
   assert.deepEqual(setup([{ id: 'x', definition: 'pair', boxes: { hero: { photo: 'a' }, second: { photo: 'b' } } }]).index.spreads![0].photos.map(({ photoId }) => photoId), ['a', 'b']);
   assert.deepEqual(setup([{ id: 'x', definition: 'single', boxes: { hero: { photo: 'a' }, second: { photo: 'b' } } }]).index.spreads![0].photos.map(({ photoId }) => photoId), ['a']);
@@ -208,9 +208,9 @@ test('the flat photo index includes both shown pages, with page identity and wit
   ]);
   const spread = index.spreads![1];
   assert.equal(spread.layout, undefined);
-  assert.deepEqual(spread.photos.map(({ box, page, photoId, photo }) => [box, page, photoId, photo?.credit]),
+  assert.deepEqual(spread.photos.map(({ box, side, photoId, photo }) => [box, side, photoId, photo?.credit]),
     [['hero', 'left', 'a', 'Ann'], ['hero', 'right', 'b', 'Ben']]);
-  assert.deepEqual(spread.photos.map(({ page }) => spread.page[page!]), [2, 3]);
+  assert.deepEqual(spread.photos.map(({ side }) => spread.pageNumbers[side!]), [2, 3]);
   assert.equal(spread.pages?.left?.photos[0].photoId, 'a');
   assert.equal(spread.pages?.right?.photos[0].photoId, 'b');
   assert.ok(Object.isFrozen(spread.photos));

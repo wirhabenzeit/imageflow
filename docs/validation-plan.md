@@ -1,6 +1,8 @@
 # Plan for resolving open points
 
-Status: proposed. This plan orders the open questions in [content-template-contract.md](content-template-contract.md) by dependency and defines the experiments needed to answer them. It does not select an architecture.
+> **Historical document, not maintained.** This plan ordered the open questions before the first version; they were settled in [ADR 0001](decisions/0001-rendering.md) and the decision records after it.
+
+Status: historical (proposed 2026-11-09 and carried out). This plan orders the open questions in [content-template-contract.md](content-template-contract.md) by dependency and defines the experiments needed to answer them. It does not select an architecture.
 
 ## Summary
 

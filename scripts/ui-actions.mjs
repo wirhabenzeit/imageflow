@@ -93,10 +93,11 @@ export async function canvasArtworkBounds(page, selector) {
     width: rect.width * parent.scaleX, height: rect.height * parent.scaleY };
 }
 
-// Generic spread-editor regressions use this fixed book rather than depending on the evolving page starter.
-// Its authored template stays byte-identical to the compatibility fixture; only the temporary book title changes.
+// Generic spread-editor regressions use this fixed book rather than depending on the evolving page starter: the
+// sample book of Photobook starter 0.9.0, whose layouts are all spreads, with its template kept on the current
+// template API. Only the temporary book title changes.
 export async function copySpreadStarter(path) {
-  await copySample(fileURLToPath(new URL('../tests/compat/books/starter', import.meta.url)), path, {
+  await copySample(fileURLToPath(new URL('../tests/fixtures/spread-starter', import.meta.url)), path, {
     shared: fileURLToPath(new URL('../sample/shared', import.meta.url)),
   });
   const file = path + '/project.json';
@@ -129,7 +130,7 @@ export async function testBook(app, path, create = false) {
   return page;
 }
 export async function menuAction(app, name) {
-  const labels = { 'New project…': 'New Book…', 'Open project…': 'Open…', Reload: 'Reload from Disk', 'Reload Book': 'Reload from Disk',
+  const labels = { 'New project…': 'New Book…', 'Open project…': 'Open…', Reload: 'Version on Disk', 'Reload Book': 'Version on Disk',
     'Agent Connections…': 'Connect an Agent…', 'Move Spread Down': 'Move Down', 'Move Spread Up': 'Move Up', 'Add Spread': 'New Spread',
     'Show Book Check': 'Check Book', 'Save a Copy…': 'Duplicate…', 'Assets…': 'Manage Assets…' };
   const ids = { 'Delete Spread': 'delete-spread', 'Undo Book Edit': 'undo', 'Redo Book Edit': 'redo', 'Undo Project Edit': 'undo', 'Redo Project Edit': 'redo' };

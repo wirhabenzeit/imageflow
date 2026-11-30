@@ -59,3 +59,41 @@ test('View shows each provider\'s marks as checkboxes that follow the book\'s vi
   assert.equal(commandState('photos-show-photos-favorite', { ...book, photoView: view }).checked, true);
   assert.equal(commandState('photos-show-photos-favorite', { ...book, busy: true }).enabled, false);
 });
+
+test('Presentation follows the toolbar: unavailable while an editor or Quick Look is open', () => {
+  for (const id of ['presentation', 'presentation-start'] as const) {
+    assert.equal(commandState(id, book).enabled, true);
+    assert.equal(commandState(id, { ...book, canPresent: false }).enabled, false);
+  }
+});
+test('Zoom to Fit has ⌘9 beside Actual Size on ⌘0, and is unavailable while the canvas fits', () => {
+  assert.equal(commandState('zoom-fit', book).accelerator, 'CmdOrCtrl+9');
+  assert.equal(commandState('zoom-actual', book).accelerator, 'CmdOrCtrl+0');
+  assert.equal(commandState('zoom-fit', book).enabled, false);
+  assert.equal(commandState('zoom-fit', { ...book, zoom: 1 }).enabled, false);
+  assert.equal(commandState('zoom-fit', { ...book, zoom: 1.2 }).enabled, true);
+  assert.equal(commandState('zoom-actual', { ...book, zoom: 1 }).enabled, true);
+});
+test('Move to Start and Move to End follow Move Up and Move Down', () => {
+  assert.equal(commandState('move-spread-start', book).enabled, false);
+  assert.equal(commandState('move-spread-end', book).enabled, true);
+  assert.equal(commandState('move-spread-end', { ...book, editing: true }).enabled, false);
+});
+test('from a book’s other windows only the commands that make sense there are available', () => {
+  const open = { ...book, zoom: 1.2, sidebar: true, canProof: true };
+  const bookOnly = ['sidebar', 'inspector', 'sources', 'layout-vertical', 'layout-grid', 'guides', 'zoom-in', 'zoom-out', 'zoom-actual', 'zoom-fit',
+    'import', 'import-lightroom', 'import-photos', 'copy-assets', 'save-copy', 'rename-book', 'move-book', 'revert-opened', 'reload', 'book-check',
+    'presentation', 'presentation-start', 'export', 'export-proof'] as const;
+  for (const id of bookOnly) {
+    assert.equal(commandState(id, open).enabled, true, id);
+    for (const window of ['assets', 'other'] as const) assert.equal(commandState(id, { ...open, window }).enabled, false, id + ' from ' + window);
+  }
+  for (const id of ['reveal-book', 'manage-sources'] as const) {
+    for (const window of ['assets', 'other'] as const) assert.equal(commandState(id, { ...open, window }).enabled, true, id + ' from ' + window);
+  }
+  // The Assets window has the book's history and its own view of the photos; a Markdown editor and a presentation have neither.
+  for (const id of ['undo', 'photos-sort-name', 'photos-show-time', 'photos-show-lightroom-rating'] as const) {
+    assert.equal(commandState(id, { ...open, window: 'assets' }).enabled, true, id);
+    assert.equal(commandState(id, { ...open, window: 'other' }).enabled, false, id);
+  }
+});

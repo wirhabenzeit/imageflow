@@ -34,7 +34,7 @@ try {
   const templateFile = join(folder, 'template/index.tsx');
   const template = await readFile(templateFile, 'utf8');
   const withLegacyLimit = template.replace('blurbJacket: blurb.format,',
-    'blurbJacket: { ...blurb.format, output: { ...blurb.format.output, maximumFileSize: { pages: 500_000_000, cover: 1024 } } },');
+    'blurbJacket: { ...blurb.format, output: { ...blurb.format.output, maxFileSize: { pages: 500_000_000, cover: 1024 } } },');
   assert.notEqual(withLegacyLimit, template);
   // A cover element with an editor of its own, which reads the book (context.book) as a spread's editors do.
   const withBadge = withLegacyLimit.replace("boxes: { hero: { type: 'photo', label: 'Cover photo' } },",
@@ -43,7 +43,7 @@ try {
         editor: { label: 'Edit badge', parameters: ['badge'], component: ({ values, set, commit, context }) =>
           <form onSubmit={(event) => { event.preventDefault(); commit(); }}>
             <input aria-label="Badge text" value={String(values.badge)} onChange={(event) => set({ badge: event.target.value })} />
-            <output aria-label="Book pages">{context.book.pages}</output><button type="submit">Save badge</button>
+            <output aria-label="Book pages">{context.book.pageCount}</output><button type="submit">Save badge</button>
           </form> } } },`).replace('render: ({ cover, PhotoBox, Text }) => {', 'render: ({ cover, PhotoBox, Text, Element, elements }) => {')
     .replace('<PhotoBox id="hero" rect={picture} />', `<PhotoBox id="hero" rect={picture} />
             <Element id="badge" rect={{ x: picture.x + 4, y: picture.y + picture.height - 16, width: 40, height: 12 }}
@@ -64,7 +64,7 @@ try {
     assert.equal(!!result.isError, error, JSON.stringify(data));
     return { data, result };
   }
-  const handle = (await call('list_projects')).data.projects.find((item) => item.folder === folder).project;
+  const handle = (await call('list_books')).data.projects.find((item) => item.folder === folder).project;
   const plain = (await call('check_book', { project: handle })).data;
   assert.equal(plain.render.cover, undefined);
   assert.ok(plain.diagnostics.every(({ location }) => !location?.cover));
@@ -343,7 +343,7 @@ try {
 
   const commit = async (operations, key) => {
     const current = (await call('inspect_book', { project: handle, view: 'summary' })).data;
-    const result = (await call('apply_project_changes', { project: handle, expectedRevision: current.revision,
+    const result = (await call('apply_book_changes', { project: handle, expectedRevision: current.revision,
       idempotencyKey: key, label: 'Cover smoke ' + key, operations })).data;
     assert.equal(result.committed, true, JSON.stringify(result));
     return result;
@@ -393,9 +393,9 @@ try {
   const calendarWindow = await testBook(app, calendar);
   await calendarWindow.locator(ready).waitFor();
   assert.equal(await calendarWindow.locator('.cover-thumb').count(), 0);
-  const calendarProject = (await call('list_projects')).data.projects.find((item) => item.folder === calendar).project;
+  const calendarProject = (await call('list_books')).data.projects.find((item) => item.folder === calendar).project;
   const unavailable = await call('check_book', { project: calendarProject, preview: { target: { cover: true } } }, true);
-  assert.ok(unavailable.data.diagnostics.some(({ code }) => code === 'cover-unavailable'));
+  assert.equal(unavailable.data.error.code, 'COVER_UNAVAILABLE', JSON.stringify(unavailable.data));
   console.log('Cover editing, PDF geometry, MCP draft and saved edits, format switching, Undo, and calendar opt-out passed.');
 } finally {
   await client?.close();

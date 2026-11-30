@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -11,6 +11,7 @@ import { macBuildOptions } from './mac-build-options.mjs';
 import { verifyMacSigning } from './verify-mac-signing.mjs';
 import { notarizeMacRelease } from './mac-release-artifacts.mjs';
 import { macSigningOptions } from './mac-signing-options.mjs';
+import { electronNotices, noticesName } from './generate-notices.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Run the macOS build on a Mac.');
 
@@ -57,6 +58,15 @@ async function packageApp() {
       download: { cacheRoot: join(root, '.build', 'electron-cache'), checksums: electronChecksums },
       appBundleId: fixture ? 'ch.wirhabenzeit.imageflow.upgrade-test' : 'ch.wirhabenzeit.imageflow',
       appCategoryType: 'public.app-category.photography',
+      // The copyright holder as LICENSE names it; the About panel (desktop/main.ts) shows the same line.
+      appCopyright: '© 2026 the ImageFlow authors',
+      // Electron's download keeps its own and Chromium's notices beside Electron.app, where no ZIP or disk image of
+      // ImageFlow.app would carry them: they move into the bundle, beside the app's third-party notices.
+      afterExtract: [async ({ buildPath }) => {
+        const resources = join(buildPath, 'Electron.app', 'Contents', 'Resources');
+        await copyFile(join(buildPath, 'LICENSE'), join(resources, electronNotices.electron));
+        await copyFile(join(buildPath, 'LICENSES.chromium.html'), join(resources, electronNotices.chromium));
+      }],
       // Every build that is signed has the Photos entitlement and so needs the usage description, fixtures too
       // (scripts/verify-mac-signing.mjs); unlike the document types, it claims nothing of the real app's.
       extendInfo: fixture ? { NSPhotoLibraryUsageDescription: photosUsage } : {
@@ -86,7 +96,8 @@ async function packageApp() {
       },
       // Agents run the MCP bridge with ImageFlow's executable in Node mode; keep it a plain file outside app.asar. The
       // skills it serves stay outside too: a bridge that outlives an update would read the new archive with its old index.
-      asar: { unpackDir: '{node_modules/@img,skills}', unpack: '**/{mcp-bridge.cjs,mac-header.node,cloudkit.node,photos.node}' },
+      // The third-party notices stay outside so Help → Acknowledgements can open them in another app.
+      asar: { unpackDir: '{node_modules/@img,skills}', unpack: '**/{mcp-bridge.cjs,mac-header.node,cloudkit.node,photos.node,' + noticesName + '}' },
       // Document icons and the compiled Icon Composer app icon; the classic app icon comes from `icon` below.
       // Sources and generator: resources/brand/, npm run build:icons.
       // The Lightroom Classic plugin goes to Contents/Resources/ImageFlow.lrplugin, which Settings installs from (ADR 0011).

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright-core';
 import metadata from '../package.json' with { type: 'json' };
 import { copySample } from '../desktop/sample-book.mjs';
+import { electronNotices, noticesName } from './generate-notices.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = packagedMacApp(root);
@@ -22,6 +23,11 @@ const templateDeclaration = info.CFBundleDocumentTypes.find((entry) => entry.LSI
 assert.equal(templateDeclaration.CFBundleTypeIconFile, 'ImageFlowTemplate.icns');
 for (const icon of [info.CFBundleIconFile, declaration.CFBundleTypeIconFile, templateDeclaration.CFBundleTypeIconFile]) await stat(join(bundle, 'Contents/Resources', icon));
 await stat(join(bundle, 'Contents/Resources/app.asar.unpacked/native/mac-header.node'));
+// The bundle carries its third-party notices, Electron's and Chromium's, and names its copyright holder as LICENSE does.
+for (const notices of [join('app.asar.unpacked', noticesName), electronNotices.electron, electronNotices.chromium]) {
+  assert.ok((await stat(join(bundle, 'Contents/Resources', notices))).size > 1000, notices + ' must ship in the app.');
+}
+assert.equal(info.NSHumanReadableCopyright, '© 2026 the ImageFlow authors');
 const work = await realpath(await mkdtemp(join(root, '.build/document-registration-')));
 const first = join(work, 'Cold Launch.imageflow');
 const second = join(work, 'Finder Open.imageflow');

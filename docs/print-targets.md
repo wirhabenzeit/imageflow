@@ -1,6 +1,8 @@
 # Print targets
 
-Status: Phase 0 output of [validation-plan.md](validation-plan.md). Requirements for three online print services offering a square book of about 30 × 30 cm, read from their specification tools and help pages on 2026-11-09. Each service states that its own tool or template is authoritative; re-check before a real order.
+> **Historical document, not maintained.** This is research into printers' requirements from 2026-11-09, before the template API had print formats. The prototype it cites is gone (`trimWidth: 846` in `src/spread.ts`, Georgia and Helvetica Neue), and so is the rule of exactly one print format per template: a template now declares its formats itself ([Print format](template-api/print-formats.md)), the Photobook starter's are in [`sample/starter/template/print-presets.ts`](../sample/starter/template/print-presets.ts), and cover sizes are resolved in [`src/cover.ts`](../src/cover.ts). The app offers no Saal Digital format. Check a printer's own specification before an order.
+
+Status: historical. Phase 0 output of [validation-plan.md](validation-plan.md). Requirements for three online print services offering a square book of about 30 × 30 cm, read from their specification tools and help pages on 2026-11-09. Each service states that its own tool or template is authoritative; re-check before a real order.
 
 The services differ in units, bleed, safe area, delivery unit (single pages or spreads), colour handling, and cover construction, but all fit one parameterized book profile. That supports keeping physical geometry out of templates.
 

@@ -25,7 +25,7 @@ export type PrintPreset = {
 const allEdges = (length: Length) => ({ top: length, right: length, bottom: length, left: length });
 const pdf = { container: 'pdf', colorSpace: 'sRGB', transparency: 'allow' } as const;
 // WhiteWall accepts 180–300 ppi; Blurb up to 300 ppi. 250 ppi is the target ImageFlow's checks aim for.
-const resolution = { minimum: 180, target: 250, maximum: 300 };
+const resolution = { min: 180, target: 250, max: 300 };
 
 // WhiteWall Coffee Table Book, Gallery Square (29 × 29 cm), hardcover. The cover finish (glossy, silk-matt, linen)
 // and endpaper colour do not change the geometry.
@@ -63,7 +63,7 @@ export function whiteWallGallerySquare({ paper }: { paper: WhiteWallPaper }): Pr
       safe: { back: allEdges(mm(5)), front: allEdges(mm(5)), spine: allEdges(mm(2)) },
       // The fold reaches 10–12 mm onto the panels; the upper end, as a content warning.
       foldAvoidance: { back: mm(12), front: mm(12) },
-      output: { ...pdf, maximumFileSize: 250_000_000, resolution },
+      output: { ...pdf, maxFileSize: 250_000_000, resolution },
     },
     researched: '2026-11-16',
     sources: [

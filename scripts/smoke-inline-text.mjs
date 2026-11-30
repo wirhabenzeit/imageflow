@@ -146,7 +146,7 @@ try {
         const result = await client.callTool({ name, arguments: args }, { timeout: 60000 });
         return { error: !!result.isError, data: result.structuredContent ?? JSON.parse(result.content.find((item) => item.type === 'text').text) };
       };
-      const { projects } = (await call('list_projects', {})).data;
+      const { projects } = (await call('list_books', {})).data;
       const { project, revision } = projects.find((item) => item.folder === book);
       await open(0);
       await input().fill('Typed beside');
@@ -162,10 +162,10 @@ try {
         }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
       });
       const other = initial.spreads[1].id;
-      const same = await call('apply_project_changes', { project, expectedRevision: revision, idempotencyKey: 'inline-same', label: 'Agent heading',
+      const same = await call('apply_book_changes', { project, expectedRevision: revision, idempotencyKey: 'inline-same', label: 'Agent heading',
         operations: [{ op: 'set_parameter', scope: 'spread', spread: firstId, key: 'heading', value: 'Agent heading' }] });
       assert.equal(same.data.error?.code, 'EDIT_IN_PROGRESS', JSON.stringify(same.data));
-      const beside = await call('apply_project_changes', { project, expectedRevision: revision, idempotencyKey: 'inline-beside', label: 'Agent clears a box',
+      const beside = await call('apply_book_changes', { project, expectedRevision: revision, idempotencyKey: 'inline-beside', label: 'Agent clears a box',
         operations: [{ op: 'clear_box', spread: other, box: 'hero' }] });
       assert.equal(beside.error, false, JSON.stringify(beside.data));
       assert.equal(beside.data.committed, true);

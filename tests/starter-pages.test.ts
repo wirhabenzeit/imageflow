@@ -35,7 +35,8 @@ test('starter exercises independently editable page pairs with no duplicate hidd
 
 test('starter migration keeps every photo and flowing text assignment from the earlier sample', async () => {
   const current = await sample();
-  const earlier = projectSchema.parse(JSON.parse(await readFile('tests/compat/books/starter/project.json', 'utf8')));
+  // The sample book of starter 0.9.0, before its spreads became page pairs.
+  const earlier = projectSchema.parse(JSON.parse(await readFile('tests/fixtures/spread-starter/project.json', 'utf8')));
   assert.deepEqual(assignments(current), assignments(earlier));
   const previousContentsPhoto = earlier.spreads.find(spread => spread.id === 'contents')!.boxes.hero;
   const contentsPhoto = current.spreads.find(spread => spread.id === 'contents')!.pages!.left!.boxes.hero;

@@ -25,7 +25,7 @@ export function claudeCodeCommand(launch: McpLaunch) {
  * keeps the extension valid when Claude Desktop does not preserve file modes and explains a moved app. */
 const launcherScript = `#!/bin/sh
 if [ ! -x "$1" ]; then
-  echo "ImageFlow is no longer at $1. Open ImageFlow, choose Connect an agent… and add it to Claude Desktop again." >&2
+  echo "ImageFlow is no longer at $1. Open ImageFlow, choose Help → Connect an Agent… and add it to Claude Desktop again." >&2
   exit 1
 fi
 ELECTRON_RUN_AS_NODE=1 exec "$@"
@@ -42,7 +42,7 @@ export function claudeExtension(options: { launch: McpLaunch; version: string; t
     long_description: 'Connects Claude to the ImageFlow app on this Mac. Keep ImageFlow open with agent access turned on. Edits go through ImageFlow with Undo.',
     author: { name: 'ImageFlow', url: 'https://github.com/wirhabenzeit/imageflow' },
     homepage: 'https://github.com/wirhabenzeit/imageflow',
-    documentation: 'https://github.com/wirhabenzeit/imageflow/blob/main/docs/mcp.md',
+    documentation: 'https://wirhabenzeit.github.io/imageflow/mcp',
     support: 'https://github.com/wirhabenzeit/imageflow/issues',
     repository: { type: 'git', url: 'https://github.com/wirhabenzeit/imageflow.git' },
     license: 'MIT',

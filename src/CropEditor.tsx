@@ -23,7 +23,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   frame: Rect; photo: Dimensions; src: string; placement?: Placement; toolbarHost?: HTMLElement | null;
   // Backspace or Delete: takes the photo out of its box (UI-020), as Remove photo does.
   remove?: () => void;
-  inchesPerPixel?: number; resolution?: { minimum: number; target: number };
+  inchesPerPixel?: number; resolution?: { min: number; target: number };
   settling: boolean;
   // `notice` replaces the status line's "Crop updated", for Reset Crop.
   save: (placement: Placement, notice?: string) => void; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
@@ -75,7 +75,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   const left = frame.x - crop.x * width;
   const top = frame.y - crop.y * height;
   const ppi = inchesPerPixel ? photo.width * crop.width / (frame.width * inchesPerPixel) : undefined;
-  const quality = ppi === undefined || !resolution ? '' : ppi < resolution.minimum ? ' low' : ppi < resolution.target ? ' fair' : '';
+  const quality = ppi === undefined || !resolution ? '' : ppi < resolution.min ? ' low' : ppi < resolution.target ? ' fair' : '';
 
   // Moves the view so the photo point (u, v) sits at stage point (x, y) at the given zoom, then clamps it.
   function place(zoom: number, u: number, v: number, x: number, y: number) {
@@ -249,7 +249,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
       <button type="button" aria-label="Zoom in" title="Zoom In (+)" onClick={zoomButton(1.25)}><Icon name="plus" /></button>
       <span className="crop-zoom">{placement.zoom.toFixed(1)}×</span>
       {ppi !== undefined && <span className={'crop-ppi' + quality}
-        title={resolution ? 'Print resolution · minimum ' + resolution.minimum + ' ppi, target ' + resolution.target + ' ppi' : 'Print resolution'}>
+        title={resolution ? 'Print resolution · minimum ' + resolution.min + ' ppi, target ' + resolution.target + ' ppi' : 'Print resolution'}>
         {Math.round(ppi)} ppi</span>}
       <button type="button" title="Fit the photo to its frame. Arrow keys move the photo, ⇧ with them in larger steps." onClick={() => {
         latest.current = normal(centered);

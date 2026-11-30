@@ -4,7 +4,7 @@ import { box, defineTemplate, mm, p, printFormat, pt, Spread } from 'imageflow';
 const format = (label: string, width: number, height: number) => printFormat({
   label, trim: { width: mm(width), height: mm(height) },
   bleed: { all: mm(3), binding: mm(0) }, safe: { all: mm(12), binding: mm(15) },
-  ends: 'inside-covers', pageCount: { min: 2, max: 200, step: 2 }, output: { minimumTextSize: pt(7) },
+  ends: 'inside-covers', pageCount: { min: 2, max: 200, step: 2 }, output: { minTextSize: pt(7) },
 });
 
 export default defineTemplate({

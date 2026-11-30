@@ -114,6 +114,10 @@ try {
   assert.ok((await state()).stage < original.stage);
   await canvas.focus(); await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent === 'Fit');
+  // Zoom to Fit (⌘9) has nothing to do while the canvas fits, and is available once it is zoomed.
+  const zoomFit = () => app.evaluate(({ Menu }) => { const { enabled, accelerator } = Menu.getApplicationMenu().getMenuItemById('zoom-fit'); return { enabled, accelerator }; });
+  for (let attempt = 0; (await zoomFit()).enabled; attempt++) { assert.ok(attempt < 100, 'Zoom to Fit is disabled while the canvas fits'); await new Promise((resolve) => setTimeout(resolve, 40)); }
+  assert.equal((await zoomFit()).accelerator, 'CmdOrCtrl+9');
   await menuAction(app, 'Zoom In');
   await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent === '120%');
   await menuAction(app, 'Zoom to Fit');

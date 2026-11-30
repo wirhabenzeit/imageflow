@@ -32,7 +32,7 @@ The example declares a 12 mm `foldAvoidance` band on each panel next to the spin
 
 The configuration offers glossy, silk-matt and printed-linen hardcover finishes. All three finishes, and both black and white endpapers, link to the same cover template for a given size, paper and page count. These options therefore do not alter the template geometry in the current configuration. There are no dust-jacket flap options in this configuration.
 
-`whitewall-options.json` preserves the available combinations and page ranges. `whitewall-samples.json` preserves each template URL, extracted trim dimensions, bleed and guides. `analysis.json` is generated output: `analyze.py` regenerates its derived export dimensions, validation result and Blurb boundary coverage. The 519 unique templates cover every linked valid page count for all three sizes and all available papers; all match the formulas and guides within 0.00001 mm. This validates consistency with official templates, not successful acceptance by the live PDF uploader.
+`whitewall-options.json` preserves the available combinations and page ranges. `whitewall-samples.json` (in [`tests/fixtures/cover-sizing`](../../tests/fixtures/cover-sizing), with the Blurb measurements, since the app's tests check the shipped print presets against them) preserves each template URL, extracted trim dimensions, bleed and guides. `analysis.json` is generated output: `analyze.py` regenerates its derived export dimensions, validation result and Blurb boundary coverage. The 519 unique templates cover every linked valid page count for all three sizes and all available papers; all match the formulas and guides within 0.00001 mm. This validates consistency with official templates, not successful acceptance by the live PDF uploader.
 
 ## Blurb
 
@@ -81,6 +81,8 @@ The current Kyrgyzstan template copies WhiteWall's 28–112 step-four restrictio
 Use versioned, offline geometry profiles and retain the source measurements as regression fixtures. Recheck representative configurations against the official tools before releasing a profile or placing a real order. A manual spine or custom-specification override is useful for unsupported products, but ordinary supported configurations need no manual spread dimensions.
 
 ## Reproducing the research
+
+The measurement files (`whitewall-samples.json`, `blurb-samples.json` and `blurb-bands-*.json`) are in [`tests/fixtures/cover-sizing`](../../tests/fixtures/cover-sizing); the scripts here read and write them there. `whitewall-options.json` and `analysis.json` stay in this folder.
 
 Run `python3 spikes/cover-sizing/probe_whitewall.py`, `python3 spikes/cover-sizing/probe_blurb.py`, `python3 spikes/cover-sizing/blurb_bands.py`, then `python3 spikes/cover-sizing/analyze.py`. The probes use Python's standard library. Cached measurements are reused in `blurb-samples.json`; `blurb_probe.py` supplies the shared calculator client and writes each successful observation atomically. Request or parse failures stop the probe with an error instead of silently producing partial success. The band files retain the baseline observations plus a verification manifest for each size/binding pair. These are research utilities, not application integration or a live printer API dependency.
 

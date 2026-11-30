@@ -1,6 +1,6 @@
 # Follow-up to the 22 November 2026 beta session
 
-The session tested ImageFlow 1.0.0-beta.20 on the Kyrgyzstan book with an agent and the user editing at once. It
+The session tested ImageFlow 1.0.0-beta.20 on a tester's book with an agent and the user editing at once. It
 recorded eight MCP and API findings and three app findings. This change addresses all eleven.
 
 ## MCP and API

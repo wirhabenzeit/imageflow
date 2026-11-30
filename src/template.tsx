@@ -51,7 +51,7 @@ export type RenderContext = {
   boxes: Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null }>;
   elements: Record<string, { params: Values }>;
   // Page numbers: `left` and `right` on a spread, `number` on a page of a format without facing pages.
-  page: UnitPages;
+  pageNumbers: UnitPages;
   side?: 'left' | 'right' | 'page';
   format: ResolvedFormat;
   // The chosen named format, or 'default' for a template with a single format.
@@ -79,9 +79,9 @@ export type RenderContext = {
 // A cover layout reads what a spread layout reads, the whole book included (`book`), except what places a spread among
 // the pages: its page numbers, side and ID. `format` is the interior's; the cover's own sheet is `cover`, so `geometry`
 // keeps only the helpers that need no format.
-export type CoverRenderContext = Omit<RenderContext, 'page' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
+export type CoverRenderContext = Omit<RenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
   cover: ResolvedCover;
-  interiorPages: number;
+  interiorPageCount: number;
   geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
 };
 export type EditMarker = { 'data-edit'?: string };
@@ -124,7 +124,8 @@ export type CreditConflict = { id: string; spread: string; page?: PageSide; text
 // One spread of the book as the index lists it: derived from the saved book and the template's declarations before
 // any spread renders, so every spread reads the same index whatever the render order.
 export type BookPhotoPlacement = {
-  page?: PageSide;
+  // The shown page the box is on, when the spread is shown as pages.
+  side?: PageSide;
   box: string;
   // The assigned photo's ID, or null for an empty box.
   photoId: string | null;
@@ -135,17 +136,17 @@ export type BookSpread = {
   id: string;
   layout?: string;
   pages?: Partial<Record<PageSide, { layout?: string; photos: BookPhotoPlacement[] }>>;
-  page: UnitPages;
+  pageNumbers: UnitPages;
   // The active layout's photo boxes, in declaration order. Content kept from other layouts is not listed.
   photos: BookPhotoPlacement[];
 };
 // A box a text flows through, in `BookText.boxes`. `pageNumbers` are the book pages of its spread, or of its page
 // when the spread is shown as pages.
-export type BookTextPlacement = { spread: string; page?: PageSide; box: string; part: number; pageNumbers: UnitPages };
+export type BookTextPlacement = { spread: string; side?: PageSide; box: string; part: number; pageNumbers: UnitPages };
 // A Markdown source as the book places it: its file name, its YAML header's fields and the boxes it flows through.
 export type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPlacement[] };
 export type BookContext = {
-  pages: number;
+  pageCount: number;
   // Every spread in book order, with its pages and photo assignments. Read-only and the same for every spread.
   spreads: readonly BookSpread[];
   // Every text the book places, in the order the book first shows them. Read-only and the same for every spread, so
@@ -227,7 +228,7 @@ function textIndex(book: RenderProject, sequence: { spreads: { page: UnitPages }
       boxes: chain.map(({ spread, page, box }, i): BookTextPlacement => {
         const unit = sequence.spreads[order.get(spread)!].page;
         const numbers = page ? { [page]: unit[page] } : unit;
-        return { spread, ...(page ? { page } : {}), box, part: i + 1,
+        return { spread, ...(page ? { side: page } : {}), box, part: i + 1,
           pageNumbers: Object.fromEntries(Object.entries(numbers).filter(([, value]) => value !== undefined)) };
       }) };
   }));
@@ -304,9 +305,9 @@ export function spreadIndex(book: RenderProject, template: Template, sequence: {
       const state = scopeSpread(spread, side);
       return [side, { ...(state?.definition ? { layout: state.definition } : {}), photos: state ? placements(state) : [] }];
     })) : undefined;
-    const photos = pages ? pageSides.flatMap((side) => pages[side].photos.map((photo: BookPhotoPlacement) => ({ ...photo, page: side }))) : placements(spread);
+    const photos = pages ? pageSides.flatMap((side) => pages[side].photos.map((photo: BookPhotoPlacement) => ({ ...photo, side }))) : placements(spread);
     return { id: spread.id, ...(pages ? { pages } : { layout: spread.definition }),
-      page: Object.fromEntries(Object.entries(sequence.spreads[i].page).filter(([, value]) => value !== undefined)), photos };
+      pageNumbers: Object.fromEntries(Object.entries(sequence.spreads[i].page).filter(([, value]) => value !== undefined)), photos };
   }));
 }
 
@@ -314,7 +315,7 @@ export function bookContext(index: BookIndex, spread: string, page?: PageSide): 
   const copy = (anchor: Anchor) => ({ ...anchor });
   const matching = (id: string) => index.anchors.filter((anchor) => anchor.id === id);
   return {
-    pages: index.pages,
+    pageCount: index.pages,
     spreads: index.spreads ?? [],
     texts: index.texts ?? [],
     anchor(id) {
@@ -335,7 +336,7 @@ function editTarget(book: RenderProject, prefix: string, parameters: Parameters 
 }
 
 // `meta` is the source's YAML header ({} without one), the same object for every box the text flows through.
-export type FlowPosition = { part: number; parts: number; title?: string; meta: TextMeta };
+export type FlowPosition = { part: number; partCount: number; title?: string; meta: TextMeta };
 // An element may supply its own editor for some of its parameters. The component runs in a sandboxed frame
 // and reports changes; ImageFlow owns the non-modal panel, validation, live saving and Undo.
 // An editor asks for 'inline': it then edits on the page, in the frame of the element or
@@ -364,7 +365,7 @@ export type ElementEditorProps = {
 // components. It follows the book while the editor is open (a reorder, another photo, a document setting), so a
 // helper such as the calendar's month can serve `render` and the editor alike. Markdown flow positions are not known
 // outside the book render, so `boxes[id].text` is null.
-export type EditorContext = Pick<RenderContext, 'params' | 'document' | 'boxes' | 'page' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'> & {
+export type EditorContext = Pick<RenderContext, 'params' | 'document' | 'boxes' | 'pageNumbers' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'> & {
   // Measured bounds in trim coordinates (mm), null before the current page is ready or when not rendered.
   elements: Record<string, { params: Values; rect: Rect | null }>;
 };
@@ -814,7 +815,7 @@ const exportCap = 300;
 function exportSource(photo: Photo & { src: string }, cssWidth: number, format: ResolvedFormat, proofScale?: number) {
   // The design proof asks for the size the photo shows on its sheet, in the presentation's rendition steps.
   if (proofScale) return presentationPhotoSource(photo.src, proofPhotoPixels(cssWidth * 25.4 / 96, proofScale), false);
-  const ppi = format.resolution?.maximum ?? exportCap;
+  const ppi = format.resolution?.max ?? exportCap;
   const width = Math.ceil(cssWidth / 96 * ppi / 16) * 16;
   return width < photo.width ? photo.src + '/' + width : photo.src;
 }
@@ -1354,7 +1355,7 @@ export function editorContext(book: RenderProject, template: Template, spreadId:
     const index = bookIndex(book, template, sequence);
     const values = spreadValues(book, covers, cover, {});
     const context: EditorContext = {
-      ...values, page: {}, side: undefined, format: resolveFormat(template.format), formatId: template.formatId,
+      ...values, pageNumbers: {}, side: undefined, format: resolveFormat(template.format), formatId: template.formatId,
       elements: Object.fromEntries(Object.entries(values.elements).map(([id, element]) => [id, { ...element, rect: null }])),
       book: bookContext(index, coverInstance), spread: coverInstance, layout: cover.definition,
     };
@@ -1371,7 +1372,7 @@ export function editorContext(book: RenderProject, template: Template, spreadId:
   const allPages = sequence.spreads[index].page;
   const page = side ? { [side]: allPages[side] } : allPages;
   const context: EditorContext = {
-    ...values, page, side: definition.span === 'page' ? side ?? (format.facingPages ? (page.left !== undefined ? 'left' : 'right') : 'page') : undefined, format: spanFits(definition.span, template.format) ? format : lenientFormat(format), formatId: template.formatId,
+    ...values, pageNumbers: page, side: definition.span === 'page' ? side ?? (format.facingPages ? (page.left !== undefined ? 'left' : 'right') : 'page') : undefined, format: spanFits(definition.span, template.format) ? format : lenientFormat(format), formatId: template.formatId,
     elements: Object.fromEntries(Object.entries(values.elements).map(([id, element]) => [id, { ...element, rect: null }])),
     book: bookContext(index_, spread.id, side), spread: spread.id, layout: spread.definition,
   };
@@ -1430,7 +1431,7 @@ export function CoverSheet({ book, template, cover, geometry: resolved, interior
 // `lazyPhotos` leaves photo sources in data-src until spreads come near the viewport.
 export function SpreadView(props: {
   book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; bookSpread?: string;
-  page: RenderContext['page']; index: BookIndex; positions: Record<string, FlowPosition>; renderPhotos: boolean; lazyPhotos?: boolean;
+  page: RenderContext['pageNumbers']; index: BookIndex; positions: Record<string, FlowPosition>; renderPhotos: boolean; lazyPhotos?: boolean;
 }) {
   const { spread, format, template } = props;
   // Keyed by layout: a render into the same root must not keep one layout's components, such as a
@@ -1456,7 +1457,7 @@ export function SpreadView(props: {
 function LayoutView({ book, template, format, spread, page, index, positions, renderPhotos, lazyPhotos = false, bookSpread = spread.id,
   side: selected, scopePage, cover }: {
   book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; bookSpread?: string;
-  page: RenderContext['page']; index: BookIndex; positions: Record<string, FlowPosition>; renderPhotos: boolean; lazyPhotos?: boolean;
+  page: RenderContext['pageNumbers']; index: BookIndex; positions: Record<string, FlowPosition>; renderPhotos: boolean; lazyPhotos?: boolean;
   side?: PageSide; scopePage?: PageSide; cover?: { geometry: ResolvedCover; interiorPages: number };
 }) {
   const definition = template.spreads[spread.definition];
@@ -1471,7 +1472,7 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
   let content: ReturnType<typeof definition.render>;
   try {
     content = definition.render({
-      ...values, page: side && side !== 'page' ? { [side]: page[side] } : page, side, format: fits ? format : lenientFormat(format), formatId: template.formatId, mode: book.mode, view: renderView(book),
+      ...values, pageNumbers: side && side !== 'page' ? { [side]: page[side] } : page, side, format: fits ? format : lenientFormat(format), formatId: template.formatId, mode: book.mode, view: renderView(book),
       spread: bookSpread, layout: spread.definition,
       edit: (...paths) => paths.length ? { 'data-edit': paths.join(' ') } : {},
       book: bookContext(index, spread.id, scopePage), geometry: boundGeometry(format, { lenient: !fits, side }),
@@ -1499,7 +1500,7 @@ function CoverLayoutView({ book, template, format, spread, index, definition, co
       ...values, format, formatId: template.formatId, mode: book.mode, view: renderView(book), layout: spread.definition,
       edit: (...paths) => paths.length ? { 'data-edit': paths.join(' ') } : {},
       book: bookContext(index, spread.id), geometry: { inset: geometry.inset, grid: geometry.grid, css: geometry.css },
-      cover: cover.geometry, interiorPages: cover.interiorPages, PhotoBox, Element, Text, Caption,
+      cover: cover.geometry, interiorPageCount: cover.interiorPages, PhotoBox, Element, Text, Caption,
     };
     content = (definition.render as unknown as (context: CoverRenderContext) => ReactNode)(context);
   } catch (error) {

@@ -92,7 +92,7 @@ const alpsBook = (): RenderProject => ({
 test('every box of a chain sees its source’s header; other sources on the spread keep their own', () => {
   const book = alpsBook();
   const { positions } = textAssignments(book, template);
-  assert.deepEqual([positions['one:body'].part, positions['two:body'].part, positions['two:body'].parts], [1, 2, 2]);
+  assert.deepEqual([positions['one:body'].part, positions['two:body'].part, positions['two:body'].partCount], [1, 2, 2]);
   assert.equal(positions['one:body'].meta.title, 'Crossing the Alps');
   assert.equal(positions['two:body'].meta, positions['one:body'].meta);
   assert.deepEqual(positions['one:aside'].meta, { title: 'A note' });

@@ -5,6 +5,7 @@ import { build } from 'esbuild';
 import metadata from '../package.json' with { type: 'json' };
 import { buildMcp } from './build-mcp.mjs';
 import { buildCloudKit, buildMacHeader, buildPhotos } from './build-mac-header.mjs';
+import { writeNotices } from './generate-notices.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const desktop = join(root, '.build', 'desktop');
@@ -46,7 +47,9 @@ export async function stageDesktop({ packaged = false, dev = false, destination 
     writeFile(join(destination, 'package.json'), JSON.stringify({
       name: 'imageflow', productName: 'ImageFlow', version, main: 'main.cjs',
     })),
-    cp(join(root, 'docs'), join(destination, 'docs'), { recursive: true }),
+    // Only what the app reads (the `docs` hook in desktop/authoring-service.ts): template API topics and examples.
+    // The guide, decision records and images are on the site, not in the app.
+    ...['template-api', 'examples'].map((name) => cp(join(root, 'docs', name), join(destination, 'docs', name), { recursive: true })),
     cp(join(root, 'skills'), join(destination, 'skills'), { recursive: true }),
     cp(join(root, 'resources', 'extension-icon.png'), join(destination, 'extension-icon.png')),
     // The Lightroom Classic plugin (ADR 0011): beside the app in development, Contents/Resources in a package.
@@ -57,6 +60,8 @@ export async function stageDesktop({ packaged = false, dev = false, destination 
     buildPhotos(destination),
     build(mainBuild(destination, updateTest)),
   ]);
+  // The third-party notices list what was just staged (Help → Acknowledgements). Dev mode has no renderer bundle to read.
+  if (!dev) await writeNotices(destination, mainBuild(destination, updateTest));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await stageDesktop();

@@ -72,7 +72,7 @@ test('after a pull a write planned at the old revision fails with REVISION_CONFL
   assert.deepEqual(await afterSyncStep({ warning: 'Behind.' }, () => ({ ...state, state: 'to-fetch' }), async () => committed),
     { ...committed, sync: { state: 'to-fetch', automatic: true, warning: 'Behind.' } });
   assert.equal(await afterSyncStep(undefined, () => state, async () => committed), committed, 'nothing to say: the reply is unchanged');
-  checkedOutput('apply_project_changes', await afterSyncStep({ pulled: true }, () => state, async () => committed));
+  checkedOutput('apply_book_changes', await afterSyncStep({ pulled: true }, () => state, async () => committed));
 });
 
 const status: Extract<RenderStatus, { state: 'ready' }> = {
@@ -110,14 +110,14 @@ async function open(t: TestContext, sync: () => AgentSyncState | undefined) {
     service(name, { project: session.handle, ...args }, new AbortController().signal).then((result) => checkedOutput(name, result));
 }
 
-test('list_projects and the inspect_book summary report the sync state of a book that syncs, and nothing for one that does not', async (t) => {
+test('list_books and the inspect_book summary report the sync state of a book that syncs, and nothing for one that does not', async (t) => {
   let sync: AgentSyncState | undefined = { state: 'to-fetch', automatic: false, checked: '2026-11-27T09:30:00.000Z' };
   const call = await open(t, () => sync);
-  const [listed] = (await call('list_projects')).projects as { sync?: AgentSyncState }[];
+  const [listed] = (await call('list_books')).projects as { sync?: AgentSyncState }[];
   assert.deepEqual(listed.sync, sync);
   assert.deepEqual((await call('inspect_book', { view: 'summary' })).sync, sync);
   assert.equal((await call('inspect_book', { view: 'spreads' })).sync, undefined, 'only the summary');
   sync = undefined;
-  assert.equal(((await call('list_projects')).projects as { sync?: unknown }[])[0].sync, undefined);
+  assert.equal(((await call('list_books')).projects as { sync?: unknown }[])[0].sync, undefined);
   assert.equal((await call('inspect_book', { view: 'summary' })).sync, undefined);
 });

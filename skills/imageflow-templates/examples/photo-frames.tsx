@@ -5,7 +5,7 @@ import type { PhotoBoxState, PhotoRender } from 'imageflow';
 const format = printFormat({
   label: 'Example · 20 × 20 cm', trim: { width: mm(200), height: mm(200) },
   bleed: { all: mm(3), binding: mm(0) }, safe: { all: mm(12), binding: mm(15) },
-  ends: 'inside-covers', pageCount: { min: 2, max: 200, step: 2 }, output: { minimumTextSize: pt(7) },
+  ends: 'inside-covers', pageCount: { min: 2, max: 200, step: 2 }, output: { minTextSize: pt(7) },
 });
 
 // A treatment is ordinary template code: the parameters it reads and a callback that draws the photo. The parameters

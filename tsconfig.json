@@ -15,5 +15,5 @@
   // Template-side type checks with the starter's own settings: `tsc -p tests/types`. Compatibility books carry their own
   // template copies, checked as books (tests/compat-books.test.ts), not as app source; the field-notes fixture book is a
   // template too, loaded by the tests that copy it.
-  "exclude": ["tests/types", "tests/compat/books", "tests/fixtures/field-notes"]
+  "exclude": ["tests/types", "tests/compat/books", "tests/fixtures/field-notes", "tests/fixtures/spread-starter"]
 }

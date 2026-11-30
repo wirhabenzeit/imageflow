@@ -41,13 +41,16 @@ function siteLink(page: string, href: string): string | undefined {
     return id ? '/template-api/' + id + hash : '/templates/';
   }
   if (rel === 'docs/template-api') return '/templates/';
-  if (rel.startsWith('docs/') && /\.(md|png|jpe?g|svg|webp|gif)$/i.test(rel) && !rel.startsWith('docs/benchmarks/')) return undefined;
+  if (rel.startsWith('docs/') && /\.(md|png|jpe?g|svg|webp|gif)$/i.test(rel) && !/^docs\/(benchmarks|performance)\//.test(rel)) return undefined;
   if (rel.startsWith('..')) return undefined;
   const kind = existsSync(target) && statSync(target).isDirectory() ? 'tree' : 'blob';
   return repo + '/' + kind + '/main/' + rel + hash;
 }
 
-const history = ['content-template-contract', 'v1-decisions', 'v1-implementation-plan', 'validation-plan', 'print-targets', 'authoring-foundations'];
+// Pages that describe a past state of the app: they get the "Historical document" banner and belong in the History
+// sidebar group below. Each also says so in its own first line, for readers on GitHub.
+const history = ['content-template-contract', 'v1-decisions', 'v1-implementation-plan', 'validation-plan', 'print-targets', 'authoring-foundations',
+  'authoring-performance', 'development/cover-implementation-plan', 'development/source-provider-plan'];
 
 const sidebar: DefaultTheme.Sidebar = {
   '/guide/': [
@@ -88,7 +91,6 @@ const sidebar: DefaultTheme.Sidebar = {
         { text: 'Documentation site', link: '/development/docs-site' },
         { text: 'Releasing', link: '/releasing' },
         { text: 'Signing and notarization', link: '/signing' },
-        { text: 'Authoring performance', link: '/authoring-performance' },
       ],
     },
     {
@@ -120,12 +122,15 @@ const sidebar: DefaultTheme.Sidebar = {
         { text: 'v1 implementation plan', link: '/v1-implementation-plan' },
         { text: 'Validation plan', link: '/validation-plan' },
         { text: 'Content and template contract', link: '/content-template-contract' },
+        { text: 'Large-book authoring benchmark', link: '/authoring-performance' },
+        { text: 'Physical cover implementation plan', link: '/development/cover-implementation-plan' },
+        { text: 'Source provider plan', link: '/development/source-provider-plan' },
       ],
     },
   ],
 };
 // Development pages that live at the docs root use the development sidebar too.
-const devPages = ['releasing', 'signing', 'authoring-performance', ...history];
+const devPages = ['releasing', 'signing', ...history];
 for (const page of devPages) sidebar['/' + page] = sidebar['/development/'];
 sidebar['/decisions/'] = sidebar['/development/'];
 sidebar['/template-api/'] = sidebar['/templates/'];
@@ -135,7 +140,8 @@ export default defineConfig({
   title: 'ImageFlow',
   description: 'Designed in code. Composed by eye. Design photobooks and calendars on macOS from photos, Markdown and editable templates.',
   srcDir: '../docs',
-  srcExclude: ['template-api.md', 'benchmarks/**', 'README.md'],
+  // Raw measurements (benchmarks/, performance/) stay on GitHub; links to them from site pages go there.
+  srcExclude: ['template-api.md', 'benchmarks/**', 'performance/**', 'README.md'],
   base,
   cleanUrls: true,
   lastUpdated: true,

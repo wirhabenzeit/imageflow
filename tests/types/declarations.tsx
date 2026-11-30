@@ -322,7 +322,7 @@ function Days({ values, set, context, Control }: DocumentEditorProps<typeof cale
   // @ts-expect-error
   values.first;
   const first: string = context.document.first + values.marked;
-  const page: number | undefined = context.page.number;
+  const page: number | undefined = context.pageNumbers.number;
   const month: string = context.document.first;
   const anchors = context.book.anchors('month');
   set({ marked: first + month + anchors.length + page });
@@ -338,7 +338,7 @@ defineTemplate({ id: 't', version: '1', contract: 1, format, parameters: calenda
   editors: { days: { label: 'Days', parameters: ['marked'], component: Days } },
   spreads: ({ spread }) => ({ a: spread({ label: 'A', render: (ctx) => <Spread><ol {...ctx.edit('document.marked')} /></Spread> }) }) });
 // Element editors read the same context.
-function WithContext({ context }: ElementEditorProps<typeof route, 'zoom'>) { return <div>{context.page.left}{context.formatId}</div>; }
+function WithContext({ context }: ElementEditorProps<typeof route, 'zoom'>) { return <div>{context.pageNumbers.left}{context.formatId}</div>; }
 
 // Enum maps infer saved values from their keys, with the same checks as array options.
 const languageMap = p.enum({ label: 'Language', options: { en: 'English', de: 'Deutsch' }, default: 'en' });
