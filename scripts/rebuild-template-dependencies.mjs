@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 // Rebuilds a template's saved npm bundle (template/vendor/) from a source checkout, as the app's rebuild_dependencies
-// tool and Templates → Rebuild Template Dependencies do: `node scripts/rebuild-template-dependencies.mjs sample/starter/template`.
+// tool and Book → Rebuild Template Dependencies do: `node scripts/rebuild-template-dependencies.mjs sample/starter/template`.
 // Packages are installed with this machine's npm into .build/template-dependencies/, never into the template.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const template = resolve(process.argv[2] ?? 'sample/starter/template');

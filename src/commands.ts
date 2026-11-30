@@ -9,6 +9,7 @@ const writable = (s: BookMenuState) => book(s) && s.writable;
 const spread = (id: keyof BookMenuState['enabled']) => (s: BookMenuState) => writable(s) && !s.editing && !!s.enabled[id];
 // The canvas shows the cover with the spreads, so its layout and zoom apply whichever sheet is selected.
 const interior = (s: BookMenuState) => s.document;
+const presentable = (s: BookMenuState) => !!s.document && s.canPresent !== false;
 // A mark of a provider's library on the thumbnails (ADR 0014): its spec names it and says whether it shows by default.
 const property = (id: string): Spec => {
   const spec = propertySpec(id)!;
@@ -24,23 +25,25 @@ export const commandRegistry = {
   'save-copy': { label: 'Duplicate…', accelerator: 'CmdOrCtrl+Shift+S', enabled: writable },
   'rename-book': { label: 'Rename…', enabled: writable },
   'move-book': { label: 'Move To…', enabled: writable },
-  'revert-opened': { label: 'Last Opened', enabled: writable },
   'reveal-book': { label: 'Show in Finder', enabled: s => s.document },
+  'revert-opened': { label: 'Last Opened', enabled: writable },
+  // Reads the book again as its files are now, for a change made outside ImageFlow that it did not take by itself.
+  reload: { label: 'Version on Disk', enabled: book },
   import: { label: 'Import…', accelerator: 'CmdOrCtrl+Shift+I', enabled: writable },
   'import-lightroom': { label: 'Import Selected from Lightroom Classic…', enabled: writable },
   'import-photos': { label: 'Import from Photos…', enabled: writable },
-  'copy-assets': { label: 'Copy Assets into Book', enabled: writable, checked: s => s.importMode !== 'link' },
+  // A setting of the book for what it imports from now on, not a command on the assets it holds.
+  'copy-assets': { label: 'Copy Imported Files into Book', enabled: writable, checked: s => s.importMode !== 'link' },
   'manage-sources': { label: 'Manage Assets…', enabled: book },
   'add-spread': { label: 'New Spread', accelerator: 'CmdOrCtrl+Shift+N', enabled: spread('add-spread') },
   'duplicate-spread': { label: s => (s.selectionCount ?? 1) > 1 ? 'Duplicate ' + s.selectionCount + ' Spreads' : 'Duplicate Spread', accelerator: 'CmdOrCtrl+D', enabled: spread('duplicate-spread') },
   'delete-spread': { label: s => (s.selectionCount ?? 1) > 1 ? 'Delete ' + s.selectionCount + ' Spreads' : 'Delete Spread', accelerator: 'Backspace', registerAccelerator: false, enabled: spread('delete-spread') },
-  'move-spread-start': { label: 'Move to Start', enabled: spread('move-spread-up') },
-  'move-spread-end': { label: 'Move to End', enabled: spread('move-spread-down') },
   'move-spread-up': { label: 'Move Up', accelerator: 'Alt+CmdOrCtrl+Up', enabled: spread('move-spread-up') },
   'move-spread-down': { label: 'Move Down', accelerator: 'Alt+CmdOrCtrl+Down', enabled: spread('move-spread-down') },
+  'move-spread-start': { label: 'Move to Start', enabled: spread('move-spread-up') },
+  'move-spread-end': { label: 'Move to End', enabled: spread('move-spread-down') },
   'swap-pages': { label: 'Swap Pages', enabled: s => writable(s) && !s.editing && !!s.canSwapPages && (s.selectionCount ?? 1) <= 1 },
   'book-check': { label: 'Check Book', accelerator: 'CmdOrCtrl+Shift+K', enabled: s => s.document },
-  reload: { label: 'Reload from Disk', enabled: book },
   sidebar: { label: s => s.sidebar ? 'Hide Sidebar' : 'Show Sidebar', accelerator: 'Ctrl+Command+S', enabled: s => s.document },
   inspector: { label: s => s.inspector ? 'Hide Inspector' : 'Show Inspector', accelerator: 'Alt+CmdOrCtrl+I', enabled: s => s.document },
   sources: { label: s => s.sources ? 'Hide Assets' : 'Show Assets', accelerator: 'Alt+CmdOrCtrl+3', enabled: s => s.document },
@@ -50,12 +53,14 @@ export const commandRegistry = {
   guides: { label: 'Show Guides', enabled: s => s.document, checked: s => !!s.guides },
   // The cover's place on the canvas and in the spread list. A hidden cover is still checked and exported.
   cover: { label: 'Show Cover', enabled: s => s.document && s.coverShown !== undefined, checked: s => s.coverShown === true },
+  'zoom-actual': { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', enabled: interior },
+  // Fit is zoom 1: there is nothing to return to while the canvas already fits.
+  'zoom-fit': { label: 'Zoom to Fit', accelerator: 'CmdOrCtrl+9', enabled: s => interior(s) && (s.zoom ?? 1) !== 1 },
   'zoom-in': { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', enabled: s => interior(s) && (s.zoom ?? 1) < 3 },
   'zoom-out': { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', enabled: s => interior(s) && (s.zoom ?? 1) > .3 },
-  'zoom-actual': { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', enabled: interior },
-  // With the cover selected, presentation starts at the cover.
-  presentation: { label: 'Presentation', accelerator: 'Shift+W', registerAccelerator: false, enabled: s => !!s.document },
-  'presentation-start': { label: 'Present from Beginning', accelerator: 'Alt+Shift+W', registerAccelerator: false, enabled: s => !!s.document },
+  // With the cover selected, presentation starts at the cover. Not while an editor is open on the page, as the toolbar's button.
+  presentation: { label: 'Presentation', accelerator: 'Shift+W', registerAccelerator: false, enabled: presentable },
+  'presentation-start': { label: 'Present from Beginning', accelerator: 'Alt+Shift+W', registerAccelerator: false, enabled: presentable },
   'photos-sort-capture': { label: 'Capture Time', enabled: book, checked: s => !s.photoView || s.photoView.sort === 'capture' },
   'photos-sort-name': { label: 'Name', enabled: book, checked: s => s.photoView?.sort === 'name' },
   'photos-sort-import': { label: 'Import Order', enabled: book, checked: s => s.photoView?.sort === 'import' },
@@ -110,13 +115,21 @@ export const commandRegistry = {
   'reset-defaults': { label: 'Reset to Template Defaults', enabled: writable },
   'issue-jump': { label: 'Go to Spread', enabled: book },
   'issue-copy': { label: 'Copy Message', enabled: s => !s.busy },
-  'zoom-fit': { label: 'Zoom to Fit', enabled: s => s.document },
 } satisfies Record<string, Spec>;
 export type RegisteredCommand = keyof typeof commandRegistry;
+/**
+ * A book's other windows share its menu bar. Most commands change what the book window shows, or ask in it, so they
+ * are the book window's alone. The Assets window has its own history and its own view of the photos; from any of them
+ * the book can be shown in Finder and its assets managed.
+ */
+function reaches(id: RegisteredCommand, from: BookMenuState['window']) {
+  if (!from || id === 'reveal-book' || id === 'manage-sources') return true;
+  return from === 'assets' && (id === 'undo' || id === 'redo' || id.startsWith('photos-'));
+}
 export function commandState(id: RegisteredCommand, state: BookMenuState) {
   const spec: Spec = commandRegistry[id];
   return { id, label: typeof spec.label === 'function' ? spec.label(state) : spec.label,
-    accelerator: spec.accelerator, registerAccelerator: spec.registerAccelerator, enabled: spec.enabled(state), checked: spec.checked?.(state) };
+    accelerator: spec.accelerator, registerAccelerator: spec.registerAccelerator, enabled: spec.enabled(state) && reaches(id, state.window), checked: spec.checked?.(state) };
 }
 export const emptyMenuState: BookMenuState = { document: false, writable: false, busy: false, editing: false, textEditing: false,
   canExport: false, enabled: { 'add-spread': false, 'duplicate-spread': false, 'delete-spread': false, 'move-spread-up': false, 'move-spread-down': false } };

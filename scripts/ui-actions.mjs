@@ -130,7 +130,7 @@ export async function testBook(app, path, create = false) {
   return page;
 }
 export async function menuAction(app, name) {
-  const labels = { 'New project…': 'New Book…', 'Open project…': 'Open…', Reload: 'Reload from Disk', 'Reload Book': 'Reload from Disk',
+  const labels = { 'New project…': 'New Book…', 'Open project…': 'Open…', Reload: 'Version on Disk', 'Reload Book': 'Version on Disk',
     'Agent Connections…': 'Connect an Agent…', 'Move Spread Down': 'Move Down', 'Move Spread Up': 'Move Up', 'Add Spread': 'New Spread',
     'Show Book Check': 'Check Book', 'Save a Copy…': 'Duplicate…', 'Assets…': 'Manage Assets…' };
   const ids = { 'Delete Spread': 'delete-spread', 'Undo Book Edit': 'undo', 'Redo Book Edit': 'redo', 'Undo Project Edit': 'undo', 'Redo Project Edit': 'redo' };

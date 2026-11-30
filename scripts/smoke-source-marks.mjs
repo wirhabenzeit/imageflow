@@ -143,6 +143,18 @@ try {
   const look = page.locator('dialog.quicklook');
   await look.waitFor();
   assert.match(await look.locator('.ql-header .muted').textContent(), / of 3$/);
+  // While Quick Look is open, Presentation is unavailable in the View menu and on the toolbar, as its key is.
+  const presents = async (expected) => {
+    for (let attempt = 0; ; attempt++) {
+      const enabled = await app.evaluate(({ Menu }) => ['presentation', 'presentation-start'].map((id) => Menu.getApplicationMenu().getMenuItemById(id).enabled));
+      if (enabled.every((value) => value === expected)) return;
+      assert.ok(attempt < 100, 'Presentation is ' + (expected ? 'available' : 'unavailable') + ': ' + enabled);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  };
+  const presentButton = page.getByRole('button', { name: 'Presentation', exact: true, includeHidden: true });
+  await presents(false);
+  assert.equal(await presentButton.isDisabled(), true);
   const seen = new Set();
   for (let step = 0; step < 4; step++) {
     seen.add((await look.locator('.ql-header h2').textContent()).trim());
@@ -151,6 +163,8 @@ try {
   assert.deepEqual([...seen].sort(), ['Five', 'Four', 'In the book'].sort(), [...seen].join(', '));
   await page.keyboard.press('Escape');
   await look.waitFor({ state: 'detached' });
+  await presents(true);
+  assert.equal(await presentButton.isDisabled(), false);
 
   // Removing the chip removes the filter; Clear Filters clears everything.
   await chip.click();
