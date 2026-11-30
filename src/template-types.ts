@@ -7,7 +7,7 @@ import type { PrintFormat, printFormat, ResolvedFormat } from './format';
 import type { BoundGeometry } from './geometry';
 import type { Parameter } from './parameters';
 import type { Photo } from './project';
-import type { Anchor, AnchorContext, AnchorDeclaration, BookContext, BookPhotoPlacement, BookSpread, Caption, BookText, BookTextPlacement, CoverRenderContext, DocumentEditorProps, EditorContext, Element, ElementEditorProps, IssueMarker, LayoutPickerProps, LayoutVariant, MarkdownBox, Page, PhotoBox, RenderContext, runtime, Spread, TemplateIssue,
+import type { Anchor, AnchorContext, AnchorDeclaration, BookContext, BookPhotoPlacement, BookSpread, Caption, BookText, BookTextPlacement, CoverRenderContext, DocumentEditorProps, EditorContext, Element, FlowPosition, ElementEditorProps, IssueMarker, LayoutPickerProps, LayoutVariant, MarkdownBox, Page, PhotoBox, RenderContext, runtime, Spread, TemplateIssue,
   TemplateDeclaration, Text, TextBlock, TextComposition, TextTag } from './template';
 import type { Capability, runtimeExports } from './runtime-exports';
 
@@ -27,6 +27,7 @@ export const declaredTypesMatchRuntime: [
   Same<keyof Declared.BookText, keyof BookText>,
   Same<keyof Declared.BookTextPlacement, keyof BookTextPlacement>,
   Same<keyof Declared.BookSpread, keyof BookSpread>,
+  Same<keyof Declared.FlowPosition, keyof FlowPosition>,
   Same<keyof Declared.BookPhotoPlacement, keyof BookPhotoPlacement>,
   Same<keyof Declared.CoverRenderContext, keyof CoverRenderContext>,
   Same<keyof Declared.AnchorContext, keyof AnchorContext>,
@@ -63,4 +64,4 @@ export const declaredTypesMatchRuntime: [
   Assignable<Declared.OpeningSpread, NonNullable<TemplateDeclaration['openingSpreads']>[number]>,
   Same<keyof Declared.TextBlock, keyof TextBlock>,
   Same<keyof Declared.TextComposition, keyof TextComposition>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

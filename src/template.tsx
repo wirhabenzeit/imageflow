@@ -336,7 +336,7 @@ function editTarget(book: RenderProject, prefix: string, parameters: Parameters 
 }
 
 // `meta` is the source's YAML header ({} without one), the same object for every box the text flows through.
-export type FlowPosition = { part: number; parts: number; title?: string; meta: TextMeta };
+export type FlowPosition = { part: number; partCount: number; title?: string; meta: TextMeta };
 // An element may supply its own editor for some of its parameters. The component runs in a sandboxed frame
 // and reports changes; ImageFlow owns the non-modal panel, validation, live saving and Undo.
 // An editor asks for 'inline': it then edits on the page, in the frame of the element or

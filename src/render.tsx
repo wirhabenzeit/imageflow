@@ -2946,7 +2946,8 @@ export async function startRender(root: HTMLElement) {
     step('output');
     publish({
       state: 'ready', template: info, pages: sequence.count, units, errors, warnings: withoutReported(warnings, errors),
-      flow: Object.fromEntries(Object.entries(positions).map(([key, { meta: _meta, ...position }]) => [key, position])), anchors: index.anchors, photoResolution: photos.resolution,
+      // The app and agents keep reading `parts`; `partCount` is the template API's name.
+      flow: Object.fromEntries(Object.entries(positions).map(([key, { meta: _meta, partCount, ...position }]) => [key, { ...position, parts: partCount }])), anchors: index.anchors, photoResolution: photos.resolution,
       ...(inspection ? { inspection } : {}),
     });
     // Then the pictures of the other spreads, out of sight (activeSpreads above).

@@ -641,7 +641,7 @@ export type TextMeta = { [key: string]: TextMetaValue };
  * Where a Markdown box sits in the chain of boxes that share its text, and the text's header fields (`meta`), the
  * same for every box of the chain.
  */
-export type FlowPosition = { part: number; parts: number; title?: string; meta: TextMeta };
+export type FlowPosition = { part: number; partCount: number; title?: string; meta: TextMeta };
 /** A list item as saved and read without declaration types: its `id` and its field values. */
 export type ListItemValues = { id: string; [field: string]: string | number | boolean };
 export type Values = Record<string, string | number | boolean | ListItemValues[]>;

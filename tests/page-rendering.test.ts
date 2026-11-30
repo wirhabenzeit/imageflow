@@ -85,7 +85,7 @@ test('text flow keys identical box IDs by page and orders the left page first', 
   assert.deepEqual(chains.get('story')?.map(({ spread, page, box }) => [spread, page, box]), [['s', 'left', 'story'], ['s', 'right', 'story']]);
   assert.equal(positions['s:left:story'].part, 1);
   assert.equal(positions['s:right:story'].part, 2);
-  assert.equal(positions['s:right:story'].parts, 2);
+  assert.equal(positions['s:right:story'].partCount, 2);
 });
 
 test('page layouts occupy ordinary opening and closing units with side restrictions', () => {
