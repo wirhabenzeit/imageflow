@@ -127,7 +127,17 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     setAsking(undefined);
     if (focus?.isConnected) focus.focus({ preventScroll: true });
   }
+  // Asks before typed values are discarded; with none, closes.
+  function leave() {
+    const pending = pendingTyping();
+    if (!pending.length) { close(); return; }
+    held.current = pending.map(({ path }) => path);
+    setAsking({ subject: pending.map(({ path, param }) => visible.find(({ target }) => target.path === path)?.label ?? param.label).join(', '),
+      focus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+  }
   const commit = () => apply(drafts);
+  // Done and Close apply what was typed. While editing is paused nothing can be applied, so they ask as Escape does.
+  const finish = () => { if (blocked) leave(); else { commit(); close(); } };
   const latest = useRef(commit);
   latest.current = commit;
   const paused = useRef(blocked);
@@ -164,11 +174,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     if (event.key === 'Escape') {
       event.preventDefault();
       if (asking) { keepEditing(); return; }
-      const pending = pendingTyping();
-      if (!pending.length) { close(); return; }
-      held.current = pending.map(({ path }) => path);
-      setAsking({ subject: pending.map(({ path, param }) => visible.find(({ target }) => target.path === path)?.label ?? param.label).join(', '),
-        focus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+      leave();
     } else if (blocked) return;
     else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
       // Plain Return on a button, a menu or a link presses it, as anywhere else.
@@ -235,7 +241,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
     {!compact && <div className="ep-head">
       <span>{heading}</span>
-      <CloseButton close={() => { commit(); close(); }} />
+      <CloseButton close={finish} />
     </div>}
     <fieldset className={compact ? 'ep-compact-row' : undefined} disabled={!!blocked}>
       {children}
@@ -243,7 +249,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
         typing={(items) => { const paths = shownFields(items).map(({ target }) => target.path); return pendingTyping().some(({ path }) => paths.includes(path)); }} /> : render(shown)}
     </fieldset>
     {asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />}
-    {compact && <DoneButton shortcut="↩" done={() => { commit(); close(); }} />}
+    {compact && <DoneButton shortcut="↩" done={finish} />}
     {actions && !blocked && <div className="ep-actions">{actions}</div>}
   </div>, host);
 }

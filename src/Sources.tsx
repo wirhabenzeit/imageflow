@@ -15,7 +15,7 @@ import type { PhotoView } from './photo-view';
 import { useListSelection } from './list-selection';
 import { useFilmstripAnchor, useFilmstripListAnchor } from './filmstrip-anchor';
 import { Icon } from './Icon';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, KeyboardEvent } from 'react';
 import { renderOrigin } from './desktop';
 import type { ProjectSummary, SourceAction } from './desktop';
@@ -23,7 +23,7 @@ import type { SourcePlace, SourceUsage } from './editing';
 import { markdownToHtml } from './markdown';
 import { excerpt, fileName, photosMime, photoMime, sourceList, textMime, words } from './source-items';
 import type { SourceKind, SourceRef, SourcesTab } from './source-items';
-import { SourceManager } from './SourceManager';
+import { RenameField, SourceManager } from './SourceManager';
 import { outOfDateNote, photoSourceName, sourceEntries, sourceFile } from './source-locations';
 import { asideText } from './asset-usage';
 
@@ -86,11 +86,13 @@ export function Sources(props: SourcesProps) {
   const tabs = <SourceTabs summary={summary} tab={tab} setTab={setTab} assets filtered={filteredCounts(summary, filters, usage)} />;
   if (!api) return <section className="sources" aria-label="Assets"><div className="sources-bar">{tabs}</div></section>;
   return <SourceManager embedded view={view} api={api} summary={summary} adopt={changed} disabled={busy} quickLook={quickLook} tabs={tabs}
-    fileTypes={fileTypes} importFiles={(files) => { if (writable && !busy) importFileRequest(files); }} />;
+    fileTypes={fileTypes} importFiles={(files) => { if (writable && !busy) importFileRequest(files); }} readOnly={!writable} />;
 }
 
 function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writable, busy, importSources, importPaths, quickLook, failure, sourceAction, assets, filters, setFilter }: SourcesProps & { tab: SourceKind; assets: boolean }) {
   const list = useRef<HTMLDivElement>(null);
+  // The text whose name is being edited in its tile (Rename…), as in a row of the Assets window.
+  const [renaming, setRenaming] = useState<string>();
   const filter = filters[tab];
   const items = useMemo(() => filteredSourceList(summary, tab, view.value, filter, usage), [summary, tab, filter, usage, view.value]);
   const counts = useMemo(() => filteredCounts(summary, filters, usage), [summary, filters, usage]);
@@ -115,7 +117,8 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
     // ring left on the photo before looked like a second selection (UI-022). Only while the strip has focus.
     const active = document.activeElement;
     if (node && active !== node && active instanceof HTMLElement && active.closest('.source-item') && list.current?.contains(active)) node.focus({ preventScroll: true });
-  }, [current, tab]);
+    // Again when a filter that hid the selected one is cleared, as Show in Assets does.
+  }, [current, tab, visibleCurrent]);
   useEffect(() => {
     const node = list.current;
     if (!node || tab !== 'photo') return;
@@ -139,6 +142,7 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
     const result = await api.showContextMenu(assetMenu(summary, keys, true, usage), assetMenuState(busy));
     if (!result) return;
     if (result.command === 'asset-preview') { quickLook({ kind: tab, id: ids[0] }); return; }
+    if (result.command === 'asset-rename') { setRenaming(ids[0]); return; }
     const request = result.command === 'asset-jump' ? { action: 'jump' as const, spread: result.value } :
       result.command in assetActions ? { action: assetActions[result.command as keyof typeof assetActions], keys } : undefined;
     if (!request) return;
@@ -178,7 +182,7 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
       onClick: (event: React.MouseEvent) => { selection.choose(id, event); choose({ kind: tab, id }); },
       onContextMenu: (event: React.MouseEvent<HTMLElement>) => { const ids = selection.context(id, event); choose({ kind: tab, id }); void context(ids); },
       onDoubleClick: () => quickLook({ kind: tab, id }),
-      draggable: writable && (tab === 'text' || !!summary.photos[id]),
+      draggable: writable && renaming !== id && (tab === 'text' || !!summary.photos[id]),
       onDragStart: (event: DragEvent) => {
         const selected = selection.selected.includes(id) ? selection.selected : [id];
         event.dataTransfer.setData(tab === 'photo' ? photoMime : textMime, id);
@@ -212,7 +216,12 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
     const source = summary.texts[id];
     const { heading, body } = source === undefined ? { heading: undefined, body: '' } : excerpt(source);
     return <div key={id} className="source-item source-text" {...common}>
-      <span className="source-title">{origin && <SourceBadge origin={origin} />}{title}</span>
+      <span className="source-title">{origin && <SourceBadge origin={origin} />}{renaming === id
+        ? <RenameField name={title} done={(name) => {
+            setRenaming(undefined);
+            if (name !== undefined && name !== title) void sourceAction({ action: 'rename', key: 'markdown:' + id, name });
+          }} />
+        : title}</span>
       <EditMarkdown id={id} name={title} disabled={!writable || busy || source === undefined} failure={failure} />
       {source === undefined ? <span className="missing">Missing file</span> : <span className="source-excerpt">
         {heading && <strong>{heading} </strong>}{body}

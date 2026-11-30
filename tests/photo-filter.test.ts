@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanFilter, clickStar, filterActive, filterChips, filteredSourceList, fitFilter, fitStripFilters, noStripFilters, orderedSources, quickLookList,
+import { cleanFilter, clickStar, filterActive, filterChips, filteredSourceList, filterShowing, fitFilter, fitStripFilters, noStripFilters, orderedSources, quickLookList,
   setPlacement, setProperty, shownProviders, stripSources, toggleColor, toggleSource } from '../src/photo-filter';
 import type { PhotoFilter } from '../src/source-properties';
 import type { ProjectSummary } from '../src/desktop';
@@ -110,4 +110,17 @@ test('the strip keeps the photo in its middle when the list changes, or the near
   assert.equal(survivingAnchor(before, ['a', 'e'], 'd'), 'e');
   assert.equal(survivingAnchor(before, ['x'], 'c'), undefined);
   assert.equal(survivingAnchor(before, ['a'], 'gone'), undefined);
+});
+
+test('Show in Assets clears the parts of the filter that hide the asset, and keeps the rest', () => {
+  // A placed photo under Unused: only the placement goes.
+  const unused: PhotoFilter = { placement: 'unused', properties: { 'lightroom:rating': 3 } };
+  assert.deepEqual(filterShowing(summary, 'photo', 'book', unused, usage), { properties: { 'lightroom:rating': 3 } });
+  assert.deepEqual(ids(filterShowing(summary, 'photo', 'book', unused, usage)), ['book', 'fav', 'link', 'lr4']);
+  // A Lightroom photo below the minimum rating, of a source the pills leave out: both go, the favourites filter stays.
+  const narrow: PhotoFilter = { sources: ['photos'], properties: { 'lightroom:rating': 3, 'photos:favorite': true } };
+  assert.deepEqual(filterShowing(summary, 'photo', 'lr2', narrow, usage), { properties: { 'photos:favorite': true } });
+  // What shows already keeps its filter, as the same object.
+  assert.equal(filterShowing(summary, 'photo', 'lr4', unused, usage), unused);
+  assert.deepEqual(filterShowing(summary, 'text', 'a', { placement: 'used', sources: ['linked'] }, usage), {});
 });

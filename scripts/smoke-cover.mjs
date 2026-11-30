@@ -8,7 +8,7 @@ import electron from 'electron';
 import { PDFDocument } from 'pdf-lib';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, menuAction, popupAction, testBook, undoBook } from './ui-actions.mjs';
+import { closeApp, menuAction, popupAction, reloadBook, testBook, undoBook } from './ui-actions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'cover-'));
@@ -92,6 +92,10 @@ try {
   await window.locator('.spread-thumb[data-spread="spread-3"]').click();
   await window.locator('.cover-thumb').click();
   await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
+  // With the cover selected no spread is: the Spreads bar's buttons for the selected spread rest, as the Book menu's do.
+  for (const name of ['Duplicate', 'Move spread up', 'Move spread down', 'Delete']) {
+    assert.equal(await window.locator('.spread-bar').getByRole('button', { name, exact: true }).isDisabled(), true, name + ' while the cover is selected');
+  }
   await window.keyboard.press('ArrowDown');
   await window.locator('.spread-thumb[data-spread="start"][aria-current="page"]').waitFor();
   assert.equal(await window.evaluate(() => document.activeElement?.dataset.spread), 'start');
@@ -240,20 +244,29 @@ try {
   await window.locator('.box-highlight[data-canvas-spread=".cover"]').waitFor();
   await window.mouse.move(1, 1);
   await window.waitForFunction(() => !document.querySelector('.box-highlight[data-canvas-spread=".cover"]'));
-  // Replace Photo… in the box's menu imports a file into the cover's box: here a copy of a photo the book holds, which
-  // the import recognises and places.
+  // Choose Photo File… in the box's menu imports a file into the cover's box: here a copy of a photo the book holds,
+  // which the import recognises and places. Replace Photo… is the photo bar's, and picks among the book's photos.
   const replacement = join(work, 'replacement.jpg');
   await copyFile(join(folder, photos[other].path), replacement);
   await app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }); }, [replacement]);
   const canvasBox = await window.locator('.canvas').boundingBox();
   const heroAt = async () => { const box = await inWindow('[data-box="hero"]'); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
   let at = await heroAt();
-  await popupAction(app, window, window.locator('.canvas'), 'Replace Photo…', { button: 'right', position: { x: at.x - canvasBox.x, y: at.y - canvasBox.y } });
-  await waitCover((cover) => cover.boxes.hero.photo === other, 'The file chosen with Replace Photo… was not placed on the cover.');
+  const boxMenu = await popupAction(app, window, window.locator('.canvas'), 'Choose Photo File…', { button: 'right', position: { x: at.x - canvasBox.x, y: at.y - canvasBox.y } });
+  assert.ok(!boxMenu.some(({ label }) => label === 'Replace Photo…'), JSON.stringify(boxMenu));
+  await waitCover((cover) => cover.boxes.hero.photo === other, 'The file chosen with Choose Photo File… was not placed on the cover.');
   await window.locator(coverReady).waitFor();
   // A source selected in Assets takes the Inspector; a click on the cover selects the cover again, and opens nothing.
+  // Show in Assets shows the photo in the strip whatever its filter: Unused, which hides a placed photo, is cleared.
+  await window.locator('.sources-bar .photo-filter-trigger').click();
+  await window.getByRole('dialog', { name: 'Filter photos' }).getByRole('radio', { name: 'Unused' }).click();
+  await window.locator('.source-photo[data-id="' + other + '"]').waitFor({ state: 'detached' });
+  await window.keyboard.press('Escape');
+  await window.getByRole('dialog', { name: 'Filter photos' }).waitFor({ state: 'detached' });
   await popupAction(app, window, contents.getByRole('button', { name: 'Edit Cover photo', exact: true }), 'Show in Assets', { button: 'right' });
   await contents.waitFor({ state: 'detached' });
+  await window.locator('.source-photo[data-id="' + other + '"][aria-selected="true"]').waitFor();
+  assert.equal(await window.locator('.sources-bar').getByRole('button', { name: /^Remove filter/ }).count(), 0);
   at = await heroAt();
   await window.mouse.click(at.x, at.y);
   await contents.getByRole('button', { name: 'Edit Cover photo', exact: true }).waitFor();
@@ -387,6 +400,20 @@ try {
   await undoBook(window);
   await window.locator('.cover-thumb').click();
   await onCover(window, '[data-edit="title"]').filter({ hasText: 'A physical cover' }).waitFor();
+
+  // Without a rendered book neither PDF can be exported: the export menu's two items rest with the Export button.
+  const exportItems = async () => (await popupAction(app, window, window.locator('.export-menu .action-menu-trigger'), ''))
+    .filter(({ label }) => label.startsWith('Export')).map(({ label, enabled }) => [label, enabled]);
+  assert.deepEqual(await exportItems(), [['Export Content PDF…', true], ['Export Cover PDF…', true]]);
+  await writeFile(templateFile, withBadge + '\nthis is not a template');
+  await window.evaluate(() => window.imageflow.openProject('reload')).catch(() => undefined);
+  await window.locator('.preview-state, .preview-message').waitFor();
+  assert.equal(await window.locator('.export-button').isDisabled(), true);
+  assert.deepEqual(await exportItems(), [['Export Content PDF…', false], ['Export Cover PDF…', false]]);
+  await writeFile(templateFile, withBadge);
+  await reloadBook(window);
+  await window.locator(coverReady).waitFor();
+  await window.waitForFunction(() => !document.querySelector('.preview-state, .preview-message'));
 
   const calendar = join(work, 'Calendar.imageflow');
   await copySample(join(root, 'sample/calendar'), calendar);

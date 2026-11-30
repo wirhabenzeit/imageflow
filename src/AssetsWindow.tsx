@@ -8,12 +8,22 @@ import { QuickLook } from './Sources';
 import { shownAssetUsage } from './asset-usage';
 import type { SourceRef } from './source-items';
 import { SourceManager } from './SourceManager';
+import { isTextField } from './text-focus';
 
 export function AssetsWindow({ api }: { api?: DesktopApi }) {
   const [summary, setSummary] = useState<ProjectSummary>();
   const photoView = usePhotoView(summary?.viewKey ?? summary?.folder);
   const onCommand = useEffectEvent((id: string) => { if (isPhotoViewCommand(id)) photoView.command(id); });
   useEffect(() => api?.onCommand(onCommand), [api]);
+  // Typing in the search or a rename field: ⌘Z and ⇧⌘Z are then the field's own, as in the book window.
+  useEffect(() => {
+    if (!api) return;
+    let text = false;
+    const focus = () => { const next = isTextField(document.activeElement); if (next !== text) { text = next; void api.setAssetsTextEditing(next); } };
+    document.addEventListener('focusin', focus); document.addEventListener('focusout', focus);
+    focus();
+    return () => { document.removeEventListener('focusin', focus); document.removeEventListener('focusout', focus); };
+  }, [api]);
   const [quick, setQuick] = useState<SourceRef>();
   // The assets Manage Assets showed under its filter when Quick Look opened: what it steps through.
   const [quickIds, setQuickIds] = useState<readonly string[]>();

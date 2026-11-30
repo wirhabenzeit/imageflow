@@ -34,7 +34,7 @@ import { fileExtension, useFileIcons } from './file-icons';
 const Glyph = ({ kind }: { kind: SourceKind }) => <span aria-hidden="true">{kind === 'photo' ? '▧' : kind === 'markdown' ? 'Aa' : '▤'}</span>;
 const DocumentIcon = ({ src, kind }: { src?: string; kind: SourceKind }) => src ? <img src={src} alt="" draggable={false} /> : <Glyph kind={kind} />;
 
-export function SourceManager({ view, api, summary, adopt, disabled = false, quickLook, embedded = false, tabs, importFiles, fileTypes = [] }: {
+export function SourceManager({ view, api, summary, adopt, disabled = false, quickLook, embedded = false, tabs, importFiles, fileTypes = [], readOnly = false }: {
   view: PhotoViewControl; api: DesktopApi; summary: ProjectSummary; adopt: (summary: ProjectSummary) => void; disabled?: boolean; quickLook?: (source: SourceRef, shown?: readonly string[]) => void;
   embedded?: boolean; tabs?: ReactNode;
   // Imports dropped files, or asks for files to import when none are given. The book window routes this through its own
@@ -42,6 +42,8 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
   importFiles?: (files?: File[]) => void;
   // Embedded in a book window the list holds only files, and importing takes these extensions.
   fileTypes?: string[];
+  // A book window that cannot change its book: nothing can be imported, as in its Photos and Texts tabs.
+  readOnly?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   // What a long action of this window reports while it runs, such as Copy into Book rendering Lightroom originals.
@@ -177,7 +179,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
       {tabs}
       <input type="search" aria-label="Search assets" placeholder="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} />
       {!embedded && <NewMarkdown api={api} disabled={locked} />}
-      <button type="button" className="new-markdown" disabled={locked || (embedded && !fileTypes.length)} onClick={() => bring()}
+      <button type="button" className="new-markdown" disabled={locked || readOnly || (embedded && !fileTypes.length)} onClick={() => bring()}
         title={embedded ? fileTypes.length ? 'Import ' + fileTypes.join(', ') + ' files' : 'This template has no file parameters' : 'Import photos, texts and files for the template\'s file parameters'}><Icon name="down" /> Import…</button>
       {!embedded && <PhotoViewMenu view={view.value} update={view.update} custom={view.custom} providers={bookPhotoProviders(summary)} />}
       {/* At the top of the Assets window the popover opens downwards; in the bottom panel upwards, as the strip's. The
@@ -284,7 +286,7 @@ const leftoverName = (path: string) => path.slice(path.indexOf('/') + 1).replace
 
 // Edits an asset's name in its row, as in Finder: the name without its extension is selected; Return or leaving the
 // field renames, Escape keeps the name. Keys stay in the field, so Space or arrows do not act on the list.
-function RenameField({ name, done }: { name: string; done: (name?: string) => void }) {
+export function RenameField({ name, done }: { name: string; done: (name?: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   const finish = (value?: string) => { if (finished.current) return; finished.current = true; done(value); };

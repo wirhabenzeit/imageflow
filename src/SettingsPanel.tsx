@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useUpdateState } from './useUpdateState';
 import { AgentSettings } from './AgentSettings';
 import { LightroomSettings } from './LightroomSettings';
 import { PhotosSettings } from './PhotosSettings';
@@ -19,14 +20,7 @@ const appearances: { value: Appearance; label: string }[] = [
 ];
 
 export function SettingsPanel({ api }: { api?: DesktopApi }) {
-  const [update, setUpdate] = useState<UpdateState>();
-  useEffect(() => {
-    if (!api) return;
-    let active = true, changed = false;
-    const stop = api.onUpdateChanged((state) => { changed = true; setUpdate(state); });
-    void api.updateState().then((state) => { if (active && !changed) setUpdate(state); });
-    return () => { active = false; stop(); };
-  }, [api]);
+  const update = useUpdateState(api);
   const revision = useRef(0);
   const pending = useRef(0);
   const [settings, setSettings] = useState<AppSettings>();
@@ -122,7 +116,8 @@ export function SettingsPanel({ api }: { api?: DesktopApi }) {
                 onChange={(event) => void choose({ updateChannel: event.target.value as UpdateChannel })}>
                 <option value="stable">Stable</option><option value="beta">Beta</option>
               </select>
-              <button disabled={!api || update?.status === 'initializing' || update?.status === 'checking' || update?.status === 'downloading'} onClick={() => void api?.checkUpdates()}>Check Now</button>
+              {/* Not where a check would do nothing: one is running, an update is ready, or this copy cannot update. */}
+              <button disabled={!api || (!!update && ['initializing', 'checking', 'downloading', 'ready', 'unavailable'].includes(update.status))} onClick={() => void api?.checkUpdates()}>Check Now</button>
               {update?.status === 'ready' && <button className="primary" onClick={() => void api?.restartUpdate()}>Restart to Update</button>}
             </div>
             <p className="settings-note update-status" role="status">{update?.status === 'current' ? "You’re up to date." :

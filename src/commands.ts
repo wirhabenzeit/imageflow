@@ -95,7 +95,8 @@ export const commandRegistry = {
   'asset-show-photos': { label: 'Show in Photos', enabled: book },
   'asset-launch': { label: 'Open Lightroom Classic', enabled: book },
   'asset-allow': { label: 'Allow Access to Photos…', enabled: book },
-  'box-replace-photo': { label: 'Replace Photo…', enabled: writable },
+  // From disk, as Choose Markdown File… for a text. Replace Photo… in the photo's bar picks among the book's photos.
+  'box-replace-photo': { label: 'Choose Photo File…', enabled: writable },
   'box-adjust-crop': { label: 'Adjust Crop', enabled: writable },
   'box-reset-crop': { label: 'Reset Crop', enabled: writable },
   'box-edit-caption': { label: 'Edit Caption…', enabled: writable },
@@ -117,6 +118,17 @@ export const commandRegistry = {
   'issue-copy': { label: 'Copy Message', enabled: s => !s.busy },
 } satisfies Record<string, Spec>;
 export type RegisteredCommand = keyof typeof commandRegistry;
+/**
+ * Group Photos in the menu bar is two radio groups, None and By Day, and the time gaps below them, and a radio group
+ * always has one item checked. Each group therefore ends in a hidden item, named here with the group's commands, which
+ * is checked while none of them is: a time gap for the first group, another grouping or a custom gap for the second.
+ */
+export const photoGroupRadios = {
+  'photos-group-rest': ['photos-group-none', 'photos-group-day'],
+  'photos-gap-rest': ['photos-gap-30', 'photos-gap-120', 'photos-gap-360'],
+} as const satisfies Record<string, readonly RegisteredCommand[]>;
+/** Whether the hidden item of a Group Photos radio group is the one checked. */
+export const photoGroupRests = (id: keyof typeof photoGroupRadios, state: BookMenuState) => !photoGroupRadios[id].some((command) => commandRegistry[command].checked(state));
 /**
  * A book's other windows share its menu bar. Most commands change what the book window shows, or ask in it, so they
  * are the book window's alone. The Assets window has its own history and its own view of the photos; from any of them

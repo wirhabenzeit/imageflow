@@ -139,7 +139,7 @@ function CropPhotoActions({ summary, assigned, label, choose, remove, fields, tu
   }, [open]);
   return <div ref={root} className="crop-actions">
     <ActionMenu className="crop-more" label={<><Icon name="more" size={16} /><span className="visually-hidden">More photo actions</span></>}>
-      <button type="button" onClick={() => setOpen('photos')}>{commandLabel('box-replace-photo')}</button>
+      <button type="button" onClick={() => setOpen('photos')}>Replace Photo…</button>
       {/* Backspace and Delete do the same while the photo is selected (UI-020). */}
       <button type="button" disabled={!assigned} onClick={remove} aria-keyshortcuts="Backspace">{commandLabel('box-remove-photo')}</button>
       {fields && <button type="button" onClick={() => setOpen('values')}>Crop Values…</button>}
@@ -188,6 +188,12 @@ export function TextContent({ summary, spread, box, label, change, importText, i
     try { const result = await openMarkdown(api, { id }); if ('error' in result) failure?.(result.error); }
     catch { failure?.('Could not open the Markdown editor.'); }
   }
+  // Show in Finder and Edit in Default App say what went wrong, as Edit Text… does.
+  async function fileAction(action: 'reveal' | 'open', id: string) {
+    const fallback = action === 'reveal' ? 'Could not show the file in Finder.' : 'Could not open the file.';
+    try { const result = await window.imageflow?.sourceAction({ action, key: 'markdown:' + id }); if (result && 'error' in result) failure?.(result.error); }
+    catch (error) { failure?.(error instanceof Error ? error.message : fallback); }
+  }
   function assign(value?: string) {
     change((item) => {
       item.boxes[box] = { ...boxBase(item.boxes[box]), ...(value ? { text: value } : {}) };
@@ -197,6 +203,7 @@ export function TextContent({ summary, spread, box, label, change, importText, i
   // to place one (F-043). Quick Look and the default app are offered only for a text linked from outside the book.
   if (compact) {
     const readable = !!assigned && summary.texts[assigned] !== undefined;
+    const present = !!assigned && summary.sources?.['markdown:' + assigned]?.state === 'available';
     const linked = !!assigned && sourceEntries(summary).some((entry) => entry.key === 'markdown:' + assigned && entry.kind === 'markdown' && entry.linked);
     const others = textMenuChoices(summary).filter(({ id }) => id !== assigned);
     return <ActionMenu className="text-source-menu" label={<>Aa <span>{name}</span>{flow && flow.parts > 1 && <small>{flow.part}/{flow.parts}</small>}<Icon name="chevron" /></>}>
@@ -209,9 +216,10 @@ export function TextContent({ summary, spread, box, label, change, importText, i
       {linked && <>
         <hr />
         <button disabled={!readable || !quickLook} onClick={() => assigned && quickLook?.({ kind: 'text', id: assigned })}>{commandLabel('asset-preview')}</button>
-        <button disabled={!readable} onClick={() => assigned && void window.imageflow?.sourceAction({ action: 'open', key: 'markdown:' + assigned })}>{commandLabel('asset-open')}</button>
+        <button disabled={!readable} onClick={() => assigned && void fileAction('open', assigned)}>{commandLabel('asset-open')}</button>
       </>}
-      <button disabled={!assigned} onClick={() => assigned && void window.imageflow?.sourceAction({ action: 'reveal', key: 'markdown:' + assigned })}>{commandLabel('asset-reveal')}</button>
+      {/* Not for a text whose file is missing, as in an asset's menu. */}
+      <button disabled={!present} onClick={() => assigned && void fileAction('reveal', assigned)}>{commandLabel('asset-reveal')}</button>
       <hr /><button disabled={!assigned} onClick={() => assign()}>{commandLabel('box-remove-text')}</button>
     </ActionMenu>;
   }

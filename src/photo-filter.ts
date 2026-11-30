@@ -168,6 +168,18 @@ export function filteredSourceList(summary: ProjectSummary, kind: SourceKind, vi
   return items.filter(({ id }) => shown({ provider: stripSource(summary, kind, id), extra: kind === 'photo' ? summary.photoExtra?.[id] : undefined, used: !!usage[kind][id]?.length }));
 }
 
+/**
+ * The filter that shows this photo or text, for Show in Assets: each part of `filter` that hides it is cleared (the
+ * placement, the Source pills, a property of its provider) and the rest stays. The same object when it shows already.
+ */
+export function filterShowing(summary: ProjectSummary, kind: SourceKind, id: string, filter: PhotoFilter, usage: SourceUsage): PhotoFilter {
+  const item = { provider: stripSource(summary, kind, id), extra: kind === 'photo' ? summary.photoExtra?.[id] : undefined, used: !!usage[kind][id]?.length };
+  const hides = (part: PhotoFilter) => !photoFilterPredicate(part)(item);
+  if (!hides(filter)) return filter;
+  return cleanFilter({ placement: hides({ placement: filter.placement }) ? 'all' : filter.placement, sources: hides({ sources: filter.sources }) ? [] : filter.sources,
+    properties: Object.fromEntries(Object.entries(filter.properties ?? {}).filter(([key, value]) => !hides({ properties: { [key]: value } }))) });
+}
+
 /** The strip's filter of each tab: Photos and Texts filter apart, since their sources and properties differ. */
 export type StripFilters = Record<SourceKind, PhotoFilter>;
 export const noStripFilters: StripFilters = { photo: {}, text: {} };

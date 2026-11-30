@@ -115,6 +115,10 @@ try {
   assert.deepEqual((await ids()).slice(0, 3), ['early', 'night', 'late']);
   await menuAction(app, 'By Day');
   await page.locator('.photo-group-heading').first().waitFor();
+  // View → Photos → Group Photos checks the one item that says how the photos are grouped, across its two radio groups.
+  const groupChecks = () => app.evaluate(({ Menu }) => ['photos-group-none', 'photos-group-day', 'photos-gap-30', 'photos-gap-120', 'photos-gap-360']
+    .filter((id) => Menu.getApplicationMenu().getMenuItemById(id).checked).join());
+  await until(async () => await groupChecks() === 'photos-group-day', 'By Day alone is checked');
   assert.equal(await page.locator('.photo-group-heading').count(), 4);
   await menuAction(app, 'Show Capture Time');
   await until(async () => await page.locator('.photo-capture-time').count() === 4, 'Capture labels shown');
@@ -160,10 +164,14 @@ try {
   assert.ok(Math.abs(groupedAfter.fraction - groupedBefore.fraction) < .015, JSON.stringify({ groupedBefore, groupedAfter }));
   await strip.screenshot({ path: join(work, 'group-headings-middle.png') });
   for (let i = 0; i < 17; i++) await page.keyboard.press('ArrowDown');
+  await menuAction(app, '30 Minutes');
+  await until(async () => await groupChecks() === 'photos-gap-30', '30 Minutes alone is checked: ' + await groupChecks());
   await menuAction(app, 'Custom…');
   const gap = page.getByRole('dialog', { name: 'Group photos by time gap' });
   await gap.getByRole('spinbutton').fill('15'); await gap.getByRole('button', { name: 'Group Photos' }).click();
   await until(async () => await page.locator('.photo-group-heading').count() === 5);
+  // A custom gap is none of the presets, as in the strip's View menu.
+  await until(async () => await groupChecks() === '', 'no preset is checked with a custom gap: ' + await groupChecks());
   await menuAction(app, 'Assets…');
   await until(() => app.windows().some((window) => window.url() === 'imageflow://editor/assets'));
   const assets = app.windows().find((window) => window.url() === 'imageflow://editor/assets');

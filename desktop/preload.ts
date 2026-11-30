@@ -85,6 +85,7 @@ const api: DesktopApi = {
   syncCleanUpPlan: () => ipcRenderer.invoke(channels.syncCleanUpPlan),
   syncCleanUp: () => ipcRenderer.invoke(channels.syncCleanUp),
   setBookMenuState: (state) => ipcRenderer.invoke(channels.bookMenu, state),
+  setAssetsTextEditing: (editing) => ipcRenderer.invoke(channels.assetsTextEditing, editing),
   openProject: (action) => ipcRenderer.invoke(channels.open, action),
   saveProject: (id, files, label) => ipcRenderer.invoke(channels.save, id, files, label),
   history: (id, direction) => ipcRenderer.invoke(channels.history, id, direction),

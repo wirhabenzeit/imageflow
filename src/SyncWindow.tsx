@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { libraryUpdateLabel, useUpdateState } from './useUpdateState';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { bookName } from './book-name';
 import { libraryRows } from './book-library';
@@ -25,6 +26,8 @@ const offered = (row: LibraryRow) => row.kind === 'remote' || (row.state === 'mi
  * names books and actions; the main process decides, and asks what has to be asked.
  */
 export function SyncWindow({ api }: { api?: DesktopApi }) {
+  // Names the Update action by what it does now (libraryUpdateLabel).
+  const updateLabel = libraryUpdateLabel(useUpdateState(api));
   const [settings, setSettings] = useState<AppSettings>();
   const [recents, setRecents] = useState<RecentDocument[]>();
   const [remote, setRemote] = useState<Remote>();
@@ -156,7 +159,7 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
     else if (row.kind === 'remote' || row.state === 'missing') {
       const newer = (row.kind === 'remote' && row.state === 'newer') || (!!bookId && !!(details[bookId] as LibraryBook | undefined)?.newer);
       // A book a newer ImageFlow synced is not this version's to delete: only Update.
-      if (newer) items.push({ id: 'update', label: 'Update ImageFlow…' });
+      if (newer) items.push({ id: 'update', label: updateLabel });
       else items.push({ id: 'download', label: 'Download…' }, { type: 'separator' }, { id: 'delete', label: 'Delete from Sync…' });
     } else {
       const on = syncSwitch(row);
@@ -189,7 +192,7 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
         <span role="columnheader">State</span><span role="columnheader" className="sync-size">Sync</span>
       </div>
       <div className="sync-rows" role="rowgroup">
-        {rows.map((row) => <Row key={keyOf(row)} row={row} place={syncPlace(row, name, !!downloading(row))} details={row.kind === 'remote' ? details[row.bookId] : undefined}
+        {rows.map((row) => <Row key={keyOf(row)} row={row} updateLabel={updateLabel} place={syncPlace(row, name, !!downloading(row))} details={row.kind === 'remote' ? details[row.bookId] : undefined}
           size={onRemote.includes(bookIdOf(row) ?? '') ? sizes[bookIdOf(row)!] ?? 'counting' : undefined}
           unused={unused[bookIdOf(row) ?? '']} look={(again) => lookOnce(bookIdOf(row)!, again)} download={downloading(row)}
           state={syncRowState(row, { download: downloading(row), view: busyWith(row)?.view, status: row.kind === 'local' ? statuses[row.book.id] : undefined,
@@ -206,9 +209,9 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   </main>;
 }
 
-function Row({ row, place, details, size, unused, look, download, state, disabled, turn, act, cancel, menu }: { row: LibraryRow; place: string; details?: LibraryBook | { error: string };
+function Row({ row, place, details, size, unused, look, download, state, disabled, turn, act, cancel, menu, updateLabel }: { row: LibraryRow; place: string; details?: LibraryBook | { error: string };
   size?: BookStorage | 'unknown' | 'counting'; unused?: UnusedStorage | null | { error: string }; look: (again: boolean) => void; download?: BookDownload; state: SyncRowState; disabled: boolean; turn: () => void; act: (action: NonNullable<SyncRowState['action']>) => void; cancel: () => void;
-  menu: (point?: { x: number; y: number }) => void }) {
+  menu: (point?: { x: number; y: number }) => void; updateLabel: string }) {
   const loaded = details && 'title' in details ? details : undefined;
   const title = row.kind === 'local' ? bookName(row.book.path) : loaded ? (loaded.newer ? 'A book from a newer ImageFlow' : loaded.title || 'Untitled') : details ? 'Cannot be read now' : 'Loading…';
   const cover = row.kind === 'local' ? row.book.cover : loaded?.cover;
@@ -216,7 +219,7 @@ function Row({ row, place, details, size, unused, look, download, state, disable
   const on = syncSwitch(row) ?? (download ? true : undefined);
   const onContextMenu = (event: MouseEvent) => { event.preventDefault(); menu({ x: Math.round(event.clientX), y: Math.round(event.clientY) }); };
   const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); menu(); } };
-  const labels = { download: 'Download…', update: 'Update…', 'manage-storage': 'Manage Storage…', settings: 'Settings…' };
+  const labels = { download: 'Download…', update: updateLabel, 'manage-storage': 'Manage Storage…', settings: 'Settings…' };
   const storage = typeof size === 'object' ? size : undefined;
   const about = storage && storageText(storage, unused);
   // Moves too: the size may come, or be counted again, while the pointer rests on the row.
