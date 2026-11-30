@@ -1841,6 +1841,7 @@ function installMenu() {
       { label: 'ImageFlow Help', click: () => void shell.openExternal('https://github.com/wirhabenzeit/imageflow#readme') },
       { label: 'Connect an Agent…', click: () => showSettings('agents') },
       { label: 'Template Authoring Guide', click: () => void shell.openExternal('https://github.com/wirhabenzeit/imageflow/blob/main/docs/template-api.md') },
+      { id: 'acknowledgements', label: 'Acknowledgements', click: () => void showAcknowledgements() },
     ] },
   ]));
 }
@@ -1896,6 +1897,17 @@ function updateMenus() {
   }
 }
 const mcpDescriptorPath = () => join(app.getPath('userData'), 'mcp-connection.json');
+
+// Help → Acknowledgements opens the third-party notices in the default text viewer. Staging writes them
+// (scripts/generate-notices.mjs) and packaging keeps them outside app.asar, where another app can read them.
+const acknowledgementsPath = () => {
+  const appPath = app.getAppPath();
+  return join(appPath.endsWith('.asar') ? appPath + '.unpacked' : appPath, 'THIRD-PARTY-NOTICES.txt');
+};
+async function showAcknowledgements() {
+  const failure = await shell.openPath(acknowledgementsPath());
+  if (failure) dialog.showErrorBox('The acknowledgements could not be opened.', app.isPackaged ? failure : 'They are written when the app is staged; npm run dev does not write them. Use npm start.');
+}
 
 function mcpLaunch() {
   // Packaging unpacks the bridge next to app.asar so ImageFlow's executable can run it as a plain Node script.
@@ -3224,7 +3236,7 @@ void app.whenReady().then(async () => {
   // The panel shows the bundle's app icon; the credits line carries the same tagline as the start window.
   app.setAboutPanelOptions({
     applicationName: 'ImageFlow', applicationVersion: app.getVersion(),
-    credits: 'Designed in code. Composed by eye.', copyright: '© 2026 The ImageFlow authors',
+    credits: 'Designed in code. Composed by eye.', copyright: '© 2026 the ImageFlow authors',
     website: 'https://github.com/wirhabenzeit/imageflow',
   });
   installMenu();
