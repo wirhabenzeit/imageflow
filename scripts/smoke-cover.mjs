@@ -88,6 +88,16 @@ try {
   await window.locator('.spread-thumb[data-spread="start"][aria-current="page"]').waitFor();
   await window.keyboard.press('ArrowUp');
   await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
+  // The same in the spread list, and from the cover the first spread follows, not the one after the spread selected before.
+  await window.locator('.spread-thumb[data-spread="spread-3"]').click();
+  await window.locator('.cover-thumb').click();
+  await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
+  await window.keyboard.press('ArrowDown');
+  await window.locator('.spread-thumb[data-spread="start"][aria-current="page"]').waitFor();
+  assert.equal(await window.evaluate(() => document.activeElement?.dataset.spread), 'start');
+  await window.keyboard.press('ArrowUp');
+  await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
+  assert.equal(await window.evaluate(() => document.activeElement?.dataset.spread), '.cover');
   // The cover's frame fills the canvas width; boxes are measured in the window from the frame's rectangle.
   const inWindow = async (selector) => {
     const iframe = window.locator(coverReady);

@@ -2129,6 +2129,14 @@ export function App() {
   function thumbKeys(event: KeyboardEvent<HTMLElement>) {
     spreadDeleteKey(event);
     if (event.defaultPrevented) return;
+    const focusThumb = (id: string) => thumbList.current?.querySelector<HTMLElement>('[data-spread="' + CSS.escape(id) + '"]')?.focus();
+    // The cover is the sheet before the first spread, in this list as on the canvas: the arrows step off it onto the
+    // first spread, whichever spread was selected before it. It is not one of the spreads a range or a move takes.
+    if (coverActive) {
+      const forward = !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && (event.key === 'ArrowDown' || event.key === 'ArrowRight');
+      if (forward && spreads[0]) { event.preventDefault(); select(spreads[0].id); focusThumb(spreads[0].id); }
+      return;
+    }
     if ((event.shiftKey && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a')) {
       spreadSelection.key(event);
       const focused = (document.activeElement as HTMLElement)?.dataset.spread;
@@ -2146,10 +2154,14 @@ export function App() {
     if (event.metaKey || event.altKey || event.ctrlKey) return;
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
     const next = step && spreads[index + step];
-    if (!next) return;
+    if (!next) {
+      // Before the first spread is the cover, where the list shows it.
+      if (step === -1 && index === 0 && spread && coverGeometry && coverShown) { event.preventDefault(); select(coverInstance); focusThumb(coverInstance); }
+      return;
+    }
     event.preventDefault();
     select(next.id);
-    thumbList.current?.querySelector<HTMLElement>('[data-spread="' + CSS.escape(next.id) + '"]')?.focus();
+    focusThumb(next.id);
   }
 
   const coverBoxIds = useMemo(() => coverGeometry && coverDefinition ? Object.keys(coverDefinition.boxes) : undefined, [coverGeometry, coverDefinition]);
