@@ -93,7 +93,7 @@ type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPla
 // The text on this sheet's other page, or around this page: the last text that starts before it.
 const page = ctx.pageNumbers.left ?? ctx.pageNumbers.right ?? ctx.pageNumbers.number ?? 0;
 const pagesOf = (text: BookText) => text.boxes.flatMap(({ pageNumbers: n }) => [n.left, n.right, n.number]).filter((p) => p !== undefined);
-const beside = ctx.book.texts.find((text) => text.boxes.some((placed) => placed.spread === ctx.spread && placed.page !== ctx.side));
+const beside = ctx.book.texts.find((text) => text.boxes.some((placed) => placed.spread === ctx.spread && placed.side !== ctx.side));
 const around = ctx.book.texts.findLast((text) => Math.min(...pagesOf(text)) <= page);
 const places = (beside ?? around)?.meta.places;
 ```

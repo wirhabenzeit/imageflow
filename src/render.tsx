@@ -37,7 +37,7 @@ import type { ListItem } from './parameters';
 import { fileErrors } from './file-findings';
 import type { Parameters } from './parameters';
 import { flow } from './text-flow';
-import { declarationWarnings, placeControlWarnings, renamedFields } from './declaration-check';
+import { declarationWarnings, loadIssues, placeControlWarnings, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
 import { bookIndex, chooseFormat, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, textComposition } from './template';
 import type { AnchorLookup, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
@@ -2473,12 +2473,8 @@ export async function startRender(root: HTMLElement) {
     const renamed = renamedFields(exported);
     if (!declared.success || renamed.length) {
       // A misspelt property often causes the schema error, such as `lable` leaving `label` missing: name it too.
-      const issues = [
-        ...renamed,
-        ...(declared.error?.issues ?? []).map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
-        ...declaration.filter(({ code }) => code === 'declaration-unknown-property')
-          .map(({ path, message, suggestion }) => ({ path, message: message + ' ' + suggestion })),
-      ].slice(0, 20);
+      const issues = loadIssues(renamed,
+        (declared.error?.issues ?? []).map((issue) => ({ path: issue.path.join('.'), message: issue.message })), declaration);
       const [first] = issues;
       throw new DeclarationError('Template' + (first.path ? ' → ' + first.path.split('.').join(' → ') : '') + ': ' + first.message, issues);
     }

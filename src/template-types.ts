@@ -3,6 +3,7 @@
 import type * as Declared from '../authoring/imageflow';
 import type { RenderedImageProps, RenderTarget } from './rendered-image';
 import type { ChoiceOption, ChoiceProps } from './choice';
+import type { CoverFormat } from './cover';
 import type { PrintFormat, printFormat, ResolvedFormat } from './format';
 import type { BoundGeometry } from './geometry';
 import type { Parameter } from './parameters';
@@ -52,6 +53,9 @@ export const declaredTypesMatchRuntime: [
   Same<keyof Declared.BoundGeometry, keyof BoundGeometry>,
   Same<keyof Parameters<typeof Declared.printFormat>[0], keyof Parameters<typeof printFormat>[0]>,
   Assignable<ReturnType<typeof Declared.printFormat>, PrintFormat>,
+  // The print output fields, renamed before 1.0.0, are the ones the schemas read.
+  Same<keyof Declared.Resolution, keyof NonNullable<PrintFormat['output']['resolution']>>,
+  Same<keyof Declared.CoverOutput, keyof CoverFormat['output']>,
   // A picker receives exactly the props the runtime passes.
   Same<keyof Declared.LayoutPickerProps, keyof LayoutPickerProps>,
   Same<Declared.LayoutVariant, LayoutVariant>,
@@ -64,4 +68,4 @@ export const declaredTypesMatchRuntime: [
   Assignable<Declared.OpeningSpread, NonNullable<TemplateDeclaration['openingSpreads']>[number]>,
   Same<keyof Declared.TextBlock, keyof TextBlock>,
   Same<keyof Declared.TextComposition, keyof TextComposition>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

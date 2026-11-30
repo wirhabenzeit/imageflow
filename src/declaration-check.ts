@@ -37,6 +37,19 @@ export function renamedFields(declared: unknown): { path: string; message: strin
   return found;
 }
 
+// What a declaration that does not load reports: the renamed fields, the schema's errors and the unknown properties.
+// A renamed field is also an unknown property to the schema; it is reported once, as renamed.
+export function loadIssues(renamed: { path: string; message: string }[], schemaIssues: { path: string; message: string }[],
+  warnings: DeclarationWarning[]): { path: string; message: string }[] {
+  const named = new Set(renamed.map(({ path }) => path));
+  return [
+    ...renamed,
+    ...schemaIssues,
+    ...warnings.filter(({ code, path }) => code === 'declaration-unknown-property' && !named.has(path))
+      .map(({ path, message, suggestion }) => ({ path, message: message + ' ' + suggestion })),
+  ].slice(0, 20);
+}
+
 // Known keys come from the schema that validates the declaration, so they cannot drift from it. The walk follows
 // objects, records, discriminated unions (parameters by `type`) and optional or default wrappers.
 type Def = {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { closest, declarationWarnings as check, renamedFields } from '../src/declaration-check';
+import { closest, declarationWarnings as check, loadIssues, renamedFields } from '../src/declaration-check';
 import type { Schema } from '../src/declaration-check';
 import { formatSchema, mm, printFormat, pt, resolveFormat } from '../src/format';
 import { geometry } from '../src/geometry';
@@ -64,6 +64,19 @@ test('output fields under their names from before 1.0.0 are named with their rep
   assert.deepEqual(renamedFields({ format: current, formats: undefined, coverFormats: null }), []);
   assert.ok(formatSchema.safeParse(current).success);
   assert.deepEqual(renamedFields(null), []);
+});
+
+test('a renamed output field is reported once, not also as an unknown property', () => {
+  const old = { ...format, output: { ...format.output, minimumTextSize: pt(6), resolution: { minimum: 150, target: 300, maximum: 300 } } };
+  const declared = { id: 'renamed', version: '1', contract: 1, format: old, lable: 'Old', spreads: { main: { label: 'Main', render: () => null } } };
+  const renamed = renamedFields(declared);
+  const warnings = declarationWarnings(declared);
+  const unknown = warnings.filter(({ code }) => code === 'declaration-unknown-property').map(({ path }) => path);
+  for (const { path } of renamed) assert.ok(unknown.includes(path), path + ' is unknown to the schema');
+  const issues = loadIssues(renamed, [{ path: 'format.output.resolution.min', message: 'Invalid input' }], warnings);
+  assert.deepEqual(issues.map(({ path }) => path), ['format.output.minimumTextSize', 'format.output.resolution.minimum',
+    'format.output.resolution.maximum', 'format.output.resolution.min', 'lable']);
+  assert.match(issues[0].message, /renamed minTextSize/);
 });
 
 test('box.photos declares explicitly named photo boxes', () => {
