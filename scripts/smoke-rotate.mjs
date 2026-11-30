@@ -81,8 +81,11 @@ try {
   await shown(/\/turned\/270m\/photo\/[\w-]+$/);
   await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Flip Horizontally');
   await saved((box) => box.rotation === 90 && box.mirror === undefined);
-  await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Rotate Left');
+  const menu = await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Rotate Left');
   await saved((box) => box.rotation === undefined && box.mirror === undefined);
+  // The menu shows the brackets beside the two turns, and leaves the keys to the page.
+  assert.deepEqual(['Rotate Left', 'Rotate Right', 'Flip Horizontally'].map((label) => { const item = menu.find((item) => item.label === label); return [item.accelerator ?? null, !!item.accelerator && item.registerAccelerator]; }),
+    [['[', false], [']', false], [null, false]]);
   assert.equal((await read()).schemaVersion, before.schemaVersion, 'turned back, the book is its earlier format again');
   const back = await shown(/\/render\/[\w-]+\/photo\/[\w-]+$/);
   assert.equal(back.landscape, upright.landscape);
@@ -95,6 +98,29 @@ try {
   const status = await w.frameLocator(ready).locator('body').evaluate(() => window.imageflowRenderStatus);
   assert.deepEqual(status.errors.filter(({ code }) => /^photo-(decode|render)/.test(code ?? '')), [], 'the turned photo loads');
   await shown(/\/turned\/270\/photo\/[\w-]+$/);
+  // With Command, Control or Option the zoom and arrow keys are not the photo's: the crop stays, and the key is left
+  // for the View menu's Zoom In (⌘+, ⌘=) and Zoom Out (⌘−), which see only keys the page does not handle.
+  await w.evaluate(() => {
+    document.activeElement?.blur();
+    window.__passed = [];
+    document.addEventListener('keydown', (event) => { if (!['Meta', 'Control', 'Alt', 'Shift'].includes(event.key) && !event.defaultPrevented) window.__passed.push(event.key); });
+  });
+  const crop = () => w.evaluate(() => [document.querySelector('.crop-zoom').textContent, document.querySelector('.crop-window img').style.left, document.querySelector('.crop-window img').style.top].join(' '));
+  const unzoomed = await crop();
+  for (const key of ['Meta+=', 'Meta+Shift+=', 'Meta+-', 'Control+=', 'Alt+=', 'Meta+ArrowRight', 'Alt+ArrowDown', 'Control+ArrowLeft']) await w.keyboard.press(key);
+  assert.equal(await crop(), unzoomed, 'keys with Command, Control or Option leave the crop alone');
+  assert.equal(await w.evaluate(() => window.__passed.length), 8, 'and are left for the menu: ' + await w.evaluate(() => window.__passed.join(' ')));
+  // Plain keys still zoom and move the photo, Shift in larger steps, and are the photo's alone.
+  await w.keyboard.press('=');
+  await w.waitForFunction(() => document.querySelector('.crop-zoom').textContent === '1.1×');
+  const zoomed = await crop();
+  await w.keyboard.press('Shift+ArrowRight');
+  assert.notEqual(await crop(), zoomed, 'Shift with an arrow key moves the photo');
+  assert.equal(await w.evaluate(() => window.__passed.length), 8);
+  assert.equal(await w.locator('.crop-toolbar').getByRole('button', { name: 'Zoom in', exact: true }).getAttribute('title'), 'Zoom In (+)');
+  assert.equal(await w.locator('.crop-toolbar').getByRole('button', { name: 'Zoom out', exact: true }).getAttribute('title'), 'Zoom Out (−)');
+  await w.locator('.crop-toolbar').getByRole('button', { name: 'Reset Crop', exact: true }).click();
+  await w.waitForFunction((unzoomed) => [document.querySelector('.crop-zoom').textContent, document.querySelector('.crop-window img').style.left, document.querySelector('.crop-window img').style.top].join(' ') === unzoomed, unzoomed);
   // Quit is refused while a photo is selected (finishQuit), so the selection ends first. The app then quits at once:
   // no turned rendition is left running.
   await w.keyboard.press('Escape');

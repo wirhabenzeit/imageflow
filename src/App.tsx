@@ -1490,7 +1490,7 @@ export function App() {
       case 'asset-show-lightroom': if (entry) void runSourceAction({ action: 'show-lightroom', keys: [entry.key] }); break;
       case 'asset-show-photos': if (entry) void runSourceAction({ action: 'show-photos', keys: [entry.key] }); break;
       case 'box-show-assets': if (source) { choose(source); showPanel('bottom'); } break;
-      case 'box-remove-photo': case 'box-remove-text': changeSpreadAt(sheet, (spread) => { spread.boxes[top.id] = boxBase(spread.boxes[top.id]); }, photo ? 'Photo removed' : 'Text removed', top.page); setCropping(undefined); break;
+      case 'box-remove-photo': case 'box-remove-text': changeSpreadAt(sheet, (spread) => { spread.boxes[top.id] = boxBase(spread.boxes[top.id]); }, (photo ? 'Photo removed from ' : 'Text removed from ') + ownerLabel(sheetById(sheet)!, { type: photo ? 'photo' : 'markdown', id: top.id, page: top.page }), top.page); setCropping(undefined); break;
     }
   }
   function changeFormat(format: string) {
@@ -1877,7 +1877,7 @@ export function App() {
   }
   // Saves the selected photo's crop; the photo stays selected. The edit compares with the project when it applies,
   // so an unchanged crop saves nothing.
-  function saveCrop(placement: Placement) {
+  function saveCrop(placement: Placement, notice = 'Crop updated') {
     if (!cropping || cropping.settling || !cropFrame || !cropPhoto || !summary || reloading.current ||
         generation !== inputGeneration.current) return;
     const size = cropSize;
@@ -1892,7 +1892,7 @@ export function App() {
       // Repeated crop edits can queue while an earlier crop renders. Check that this is still the same photo and layout.
       if (target?.photo !== cropPhoto || state?.definition !== layout) return;
       setPlacement(target, layout, fits ? centered : placement);
-    }, 'Crop updated');
+    }, notice);
     setCropping({ ...cropping, saved: summary.id });
   }
   // Backspace or Delete on a selected photo (UI-020): the box is emptied as by Remove photo, and the selection ends. The
@@ -2626,7 +2626,7 @@ export function App() {
               {moving?.kind === 'text' && summary && <span className="text-move-ghost" style={{ left: moving.x, top: moving.y }}>
                 <span className="content-kind" aria-hidden="true">Aa</span>{sourceTitle(summary, 'text', moving.source)}</span>}
               {cropping && cropFrame && cropPhoto && cropSize && summary && <CropEditor key={cropping.spread + ':' + cropping.box + ':' + orientationKey(orientationOf(cropState))}
-                frame={cropFrame} photo={cropSize} src={orientedSource(renderOrigin + '/render/' + summary.id + '/photo/' + cropPhoto, cropState)}
+                label={cropBox?.label ?? cropping.box} frame={cropFrame} photo={cropSize} src={orientedSource(renderOrigin + '/render/' + summary.id + '/photo/' + cropPhoto, cropState)}
                 turn={turnCropped}
                 placement={cropPlacement} settling={!!cropping.settling}
                 inchesPerPixel={cropPrint && cropSheet ? cropPrint.width / cropSheet.width / 25.4 : undefined}
@@ -2635,7 +2635,7 @@ export function App() {
                 toolbarHost={canvasWrap.current}>
                 {/* The box's photo and its own parameters (such as Show caption) sit with the selected photo. Replacing or
                     removing the photo ends the selection. */}
-                {cropState && summary && <div className="crop-params crop-content">
+                {cropState && summary && <div className="crop-params">
                   <PhotoContent summary={summary} spread={scopeSpread(sheetById(cropping.spread), cropping.page)!} box={cropping.box} compact values
                     label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} turn={turnCropped}
                     change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />
@@ -2662,10 +2662,7 @@ export function App() {
                 zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={canvasReady} blocked={blockedInline || undefined}
                 edit={edit} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} />}
               {editing && inline && summary && !textInline && <EditPopover key={editing.session}
-                compact={editing.owner?.type === 'markdown'} anchor={() => {
-                  const stageRect = stage.current?.getBoundingClientRect(), host = canvasWrap.current?.getBoundingClientRect();
-                  return stageRect && host ? { x: stageRect.left - host.left + inline.target.x, y: stageRect.top - host.top + inline.target.y, width: inline.target.width, height: inline.target.height } : undefined;
-                }} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={canvasWrap.current}
+                compact={editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={canvasWrap.current}
                 textFallback={inline.target.textFallback}
                 blocked={blockedInline || undefined}
                 edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}

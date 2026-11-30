@@ -1,6 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon } from './Icon';
 import type { ImportMode } from './source-locations';
 import { renderOrigin } from './desktop';
 import type { BookGeometry, Rect, TemplateInfo } from './desktop';
@@ -10,6 +9,7 @@ import { scopeSpread } from './project';
 import type { SpreadState, Values } from './project';
 import { controlLayout } from './controls';
 import { CompactListsContext, ControlList, Field, ProjectFilesContext } from './Fields';
+import { CloseButton, DoneButton } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
@@ -131,7 +131,7 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
       if (failed || stale || blocked || rejected.current || !importFile || !accept.length) reply();
       else void importFile(accept, data.mode === 'copy' || data.mode === 'link' ? data.mode : undefined).then(reply, () => reply());
     },
-  }, 'The editor has not finished the current field. Click × again to close without the unfinished typing.');
+  }, 'The editor has not finished the current field. Click ' + (presentation === 'inline' ? 'Done' : '×') + ' again to close without the unfinished typing.');
 
   const latestClose = useRef(requestClose);
   latestClose.current = requestClose;
@@ -334,13 +334,13 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
         style={{ left: at.x, top: at.y, width: at.width, height: at.height }}>
         <span className="inline-editor-loading-label" role="status"><span className="status-spinner" aria-hidden="true" />Loading {subject}…</span>
       </div>, stage)}
-      {host && createPortal(<div ref={panel} className="item-controls crop-toolbar inline-editor-bar" role="toolbar" aria-label={title} {...contain}>
+      {host && createPortal(<div ref={panel} className="item-controls editing-bar inline-editor-bar" role="toolbar" aria-label={title} {...contain}>
         {problem && <p className={'inline-editor-status' + (error || stale || saveRejected ? ' error-text' : '')} role={error || stale || saveRejected ? 'alert' : 'status'}
           title={problem}>{problem}</p>}
         <strong className="inline-editor-title">{subject}</strong>
         {fields && <fieldset className="crop-params inline-editor-fields" disabled={disabled}>
           <CompactListsContext.Provider value={true}>{fields}</CompactListsContext.Provider></fieldset>}
-        <button type="button" className="primary" disabled={flushing !== undefined} onClick={() => requestClose()}>Done</button>
+        <DoneButton shortcut="⌘↩" disabled={flushing !== undefined} done={() => requestClose()} />
       </div>, host)}
     </>;
   }
@@ -349,8 +349,7 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
   return createPortal(<div ref={panel} className="item-controls element-editor" role="dialog" aria-label={title} {...contain}>
     <header className="ee-header">
       <h2>{title}</h2>
-      <button type="button" className="ep-close" aria-label="Close" title="Close (Esc cancels typing)"
-        disabled={flushing !== undefined} onClick={() => requestClose()}><Icon name="close" /></button>
+      <CloseButton title="Close (Esc cancels typing)" disabled={flushing !== undefined} close={() => requestClose()} />
     </header>
     <div className="ee-status-row" aria-live="polite">
       {(saveRejected || stale || error) ? <p className="ee-status error-text" role="alert">

@@ -28,13 +28,13 @@ Single opening and closing pages accept layouts allowed on their side and remain
 
 - **Import:** use **Assets → Import…**, the **Import…** button of the Assets strip, or drop JPEG, PNG, WebP, AVIF or HEIC files onto the strip or a photo box. HEIC photos, as iPhones take them, are linked or stored as they are, like any photo; macOS draws them, and an export prints them at full resolution. Photos in Apple Photos are better added from there (drag them in), which also brings along the edits made in Photos.
 - **Place:** drag a photo from the strip onto a photo box. Drag an unselected placed photo onto another box to swap them.
-- **Crop:** click a placed photo, then drag to reposition it. Pinch, Control-scroll or use the toolbar slider to zoom. Each gesture is one undoable edit.
+- **Crop:** click a placed photo, then drag to reposition it. Pinch, Control-scroll or use the toolbar slider to zoom. With the photo selected, `+` and `-` zoom it and the arrow keys move it, in larger steps with Shift; ⌘+ and ⌘- still zoom the canvas. **Reset Crop** fits the photo to its frame again. Each gesture is one undoable edit.
 - **Caption:** click a caption printed on the page to type it there (an empty one shows "Add caption" while **Show caption** is on), select a placed photo and choose **Caption…**, or right-click it and choose **Edit Caption…**. Typing on the page works in templates whose pages mark their captions, such as the starter. The caption belongs to the photo, wherever it is placed; whether a page prints it is a setting of the template.
-- **Rotate or flip:** use **More photo actions** in the crop toolbar, or the box's context menu, for **Rotate Left**, **Rotate Right**, **Flip Horizontally** and **Flip Vertically**. With the photo selected, `[` and `]` rotate it. The photo turns inside its box, in every layout of the spread; the crop keeps its centre and zoom.
+- **Rotate or flip:** use **More photo actions** (the three dots) in the crop toolbar, or the box's context menu, for **Rotate Left**, **Rotate Right**, **Flip Horizontally** and **Flip Vertically**. With the photo selected, `[` and `]` rotate it; the menu shows both keys. The photo turns inside its box, in every layout of the spread; the crop keeps its centre and zoom.
 - **Check resolution:** the crop toolbar compares print resolution with the template's minimum and target.
 - **Replace or remove:** use **More photo actions** for **Replace Photo…**, **Remove Photo** and **Crop Values…**. With a photo selected, Backspace or Delete removes it from the box too; the photo stays in the book, and Undo brings it back with its crop. Empty boxes offer **Choose Photo…**.
 
-Escape, **Done** or a click elsewhere deselects the photo. Select a photo in the Assets strip to edit its title, caption, credit and alt text in the Inspector. To get there from a placed photo, right-click it on the page, or its row under **On this page** (or **On this spread**) in the Inspector, and choose **Show in Assets**; **Quick Look** is in the same menu. Texts offer both too.
+Escape, Return, **Done** or a click elsewhere deselects the photo. All four keep the crop: each gesture is already saved, so Escape has nothing to discard here. Only a caption being typed in **Caption…** is asked about, as below. Select a photo in the Assets strip to edit its title, caption, credit and alt text in the Inspector. To get there from a placed photo, right-click it on the page, or its row under **On this page** (or **On this spread**) in the Inspector, and choose **Show in Assets**; **Quick Look** is in the same menu. Texts offer both too.
 
 ## Text
 
@@ -50,4 +50,4 @@ External changes reload automatically unless you have pending edits; then the ed
 
 Book settings are in the sidebar. Spread or page, box and element settings are in the Inspector. Click an item on the page, or select it under **On this spread** / **On this page**, to open its controls. Templates can provide a popover, an on-page editor (such as the Photobook map) or direct text editing.
 
-Typed settings apply on Enter or when you leave the field; Escape discards pending text. Choices apply immediately. Changes can be undone.
+Typed settings apply on Enter or when you leave the field. Escape closes the controls; when you typed something that is not applied yet, it first asks whether to **Keep Editing** or **Discard Changes**, in a popover, in a photo’s caption and in text typed on the page alike. Choices apply immediately. Changes can be undone.

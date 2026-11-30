@@ -75,6 +75,7 @@ try {
       window.__doneWatch = new MutationObserver(() => { if (document.querySelector('.inline-text-recovery')) window.__doneRecovery = true; });
       window.__doneWatch.observe(document.body, { childList: true, subtree: true });
     });
+    assert.match(await w.getByRole('button', { name: 'Done', exact: true }).getAttribute('title'), /^Done \((↩|⌘↩)\)$/, 'Done names itself and its key');
     await w.getByRole('button', { name: 'Done', exact: true }).click();
     await w.locator('.inline-text-editor').waitFor({ state: 'detached' });
     await w.locator(ready).waitFor();
@@ -491,9 +492,31 @@ try {
   assert.doesNotMatch(await panel.innerText(), /too small/);
   assert.equal(await panel.getByRole('button', { name: 'Zoom In to Edit on Page' }).count(), 0);
   assert.equal(await w.locator('.inline-text-editor').count(), 0);
+  // Escape asks before it discards text typed in the panel, with the same question as on the page; with nothing typed
+  // it closes at once.
+  const untyped = await saved();
+  const panelField = panel.getByRole('textbox', { name: 'Heading', exact: true });
+  await panelField.fill('Typed in the panel');
+  await w.keyboard.press('Escape');
+  await discardPrompt().getByRole('button', { name: 'Keep Editing', exact: true }).click();
+  assert.equal(await panelField.inputValue(), 'Typed in the panel', 'Keep Editing keeps the typing');
+  assert.ok(await panelField.evaluate((node) => node === document.activeElement), 'Keep Editing returns to the field');
+  await w.keyboard.press('Escape');
+  await discardPrompt().getByRole('button', { name: 'Discard Changes', exact: true }).click();
+  await panel.waitFor({ state: 'detached' });
+  await clickPage(w, small.x + small.width * .5, small.y + small.height * .5);
+  await panel.waitFor();
+  assert.equal(await panelField.inputValue(), untyped, 'Discard Changes saved nothing');
+  assert.equal(await saved(), untyped);
+  // Leaving the field applies what was typed, as in the Inspector and the bars, and the panel stays.
+  await panelField.fill('Applied on leaving');
+  await panel.getByRole('button', { name: 'Close', exact: true }).focus();
+  for (let n = 0; n < 100 && await saved() !== 'Applied on leaving'; n++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(await saved(), 'Applied on leaving');
+  assert.equal(await panel.count(), 1);
   await w.keyboard.press('Escape');
   await panel.waitFor({ state: 'detached' });
-  console.log('small text opens the plain panel');
+  console.log('small text opens the plain panel, where Escape asks before discarding');
 
   // Ownership is tested through both the page and the Inspector, and includes an editor's layout fields.
   const ownedBook = join(work, 'Owned.imageflow');

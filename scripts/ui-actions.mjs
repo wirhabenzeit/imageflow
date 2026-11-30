@@ -155,7 +155,7 @@ export async function popupAction(app, page, trigger, label, click = {}) {
   await app.evaluate(({ Menu }, label) => {
     globalThis.popupItems = [];
     Menu.prototype.popup = function ({ callback }) {
-      globalThis.popupItems = this.items.map(({ label, enabled, type }) => ({ label, enabled, type }));
+      globalThis.popupItems = this.items.map(({ label, enabled, type, accelerator, registerAccelerator }) => ({ label, enabled, type, accelerator, registerAccelerator }));
       const item = this.items.find((item) => item.label === label);
       if (label && (!item || !item.enabled)) throw new Error('Unavailable popup action: ' + label);
       if (item) item.click(item);
@@ -244,7 +244,7 @@ export async function waitForPage(page, predicate, argument, { timeout = 30000 }
 export async function clickPage(page, x, y) {
   const other = await page.evaluate(([x, y]) => {
     const hit = document.elementFromPoint(x, y);
-    if (!hit?.closest('.canvas .stage') || hit.closest('.inline-editor, .inline-text-editor, .edit-popover, .crop-toolbar, .element-editor')) return false;
+    if (!hit?.closest('.canvas .stage') || hit.closest('.inline-editor, .inline-text-editor, .edit-popover, .editing-bar, .element-editor')) return false;
     const sheet = document.querySelector('.canvas .sheet-selection');
     const active = sheet?.dataset.layoutMode === 'spread' ? document.querySelector('.canvas .active-spread-page') : sheet;
     const selected = active?.getBoundingClientRect();

@@ -1,13 +1,13 @@
 import { compactParameter } from './compact-controls';
-import { Icon } from './Icon';
+import { CloseButton, DiscardPrompt, DoneButton } from './EditingBar';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import type { TemplateInfo, Rect } from './desktop';
+import type { TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath, writeEdit } from './editing';
 import type { EditTarget } from './editing';
 import type { Edit } from './Inspector';
-import { Field, ParamControl } from './Fields';
+import { CompactRow, Field, ParamControl } from './Fields';
 import { isParameterValue, resolveParams, sameValue } from './parameters';
 import { scopeSpread } from './project';
 import type { PageSide, Project, SpreadState, Values } from './project';
@@ -62,18 +62,22 @@ function arrange(targets: EditTarget[], template: TemplateInfo, spread: SpreadSt
 export function MarkedFields({ project, spread, template, edits, edit, compact = false, page }: {
   page?: PageSide; compact?: boolean; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; edit: (change: Edit, notice?: string) => void;
 }) {
-  return edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page)).filter((target): target is EditTarget => !!target)
-    .map((target) => <Field compact={compact && compactParameter(target.param)} key={target.path} param={target.param} value={readEdit(project, spread, target)}
-      change={(value) => edit(({ project: files }) => writeEdit(files, spread.id, target, value), target.param.label + ' updated')} />);
+  const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page)).filter((target): target is EditTarget => !!target);
+  const fields = (items: EditTarget[], inline: boolean) => items.map((target) => <Field compact={inline} key={target.path} param={target.param} value={readEdit(project, spread, target)}
+    change={(value) => edit(({ project: files }) => writeEdit(files, spread.id, target, value), target.param.label + ' updated')} />);
+  if (!compact) return fields(targets, false);
+  // In a bar they follow the same rule as the box's own settings: what fits the row, and the rest under More settings.
+  return <div className="compact-fields"><CompactRow items={targets} fits={({ param }) => compactParameter(param)} draw={fields} /></div>;
 }
 
 // Edits the selected item from a stable panel at the bottom of the visible canvas: a node the template marked with `ctx.edit(...)` or
 // `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its photo or text) and `title`
-// names the box.
-export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, children, textFallback, compact = false, anchor, page }: {
+// names the box. `compact` draws it as a bar in the same place.
+export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, children, textFallback, compact = false, page }: {
   page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; host?: HTMLElement | null;
   blocked?: string; edit: (change: Edit, notice?: string) => void; close: () => void; step: (direction: 1 | -1) => void;
-  compact?: boolean; anchor?: () => Rect | undefined; actions?: ReactNode; title?: string; children?: ReactNode;
+  // One row, as a toolbar like the photo's: a Markdown box's text and settings (EditingBar).
+  compact?: boolean; actions?: ReactNode; title?: string; children?: ReactNode;
   textFallback?: { parameter: string; text: string; label: string };
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -85,16 +89,23 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   const shown = arrange(targets, template, scopeSpread(spread, page) ?? spread, drafts);
   const visible = shownFields(shown);
 
+  // Values handed to `edit` that the saved project does not show yet. They are not applied again: Return applies a
+  // field as it leaves it and then applies the bar, and so does Done after the press that took the focus. The second
+  // edit would change nothing and clear the notice of the first.
+  const sent = useRef<Record<string, Value>>({});
   function apply(changes: Record<string, Value>) {
     const valid = targets.filter(({ path, param }) => path in changes && isParameterValue(param, changes[path]) &&
-      !sameValue(changes[path], readEdit(project, spread, targets.find((target) => target.path === path)!)));
+      !sameValue(changes[path], readEdit(project, spread, targets.find((target) => target.path === path)!)) &&
+      !(path in sent.current && sameValue(sent.current[path], changes[path])));
     if (!valid.length || blocked) return;
+    for (const { path } of valid) { typed.current.delete(path); sent.current[path] = changes[path]; }
     edit(({ project: files }) => { for (const target of valid) writeEdit(files, spread.id, target, changes[target.path]); },
       valid.map(({ param }) => param.label).join(', ') + ' updated');
     setDrafts((previous) => ({ ...previous, ...Object.fromEntries(valid.map(({ path }) => [path, changes[path]])) }));
   }
   // Applied values stay shown until the saved project catches up, then the project is the source again.
   useEffect(() => {
+    sent.current = {};
     setDrafts((previous) => {
       const pending = Object.entries(previous).filter(([path, value]) => {
         const target = targets.find((item) => item.path === path);
@@ -103,6 +114,19 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       return pending.length === Object.keys(previous).length ? previous : Object.fromEntries(pending);
     });
   }, [project]);
+  // Text and numbers that were typed and not applied yet. Escape asks before it discards them, as in the text bar;
+  // choices apply at once and have nothing to lose. While the question is open, the field losing focus to it does not
+  // apply the typing (`held`); Done, Return and a click outside still do.
+  const typed = useRef(new Set<string>());
+  const held = useRef<string[]>([]);
+  const [asking, setAsking] = useState<{ subject: string; focus: HTMLElement | null }>();
+  const pendingTyping = () => targets.filter((target) => typed.current.has(target.path) && target.path in drafts && !sameValue(drafts[target.path], readEdit(project, spread, target)));
+  function keepEditing() {
+    const focus = asking?.focus;
+    held.current = [];
+    setAsking(undefined);
+    if (focus?.isConnected) focus.focus({ preventScroll: true });
+  }
   const commit = () => apply(drafts);
   const latest = useRef(commit);
   latest.current = commit;
@@ -120,22 +144,6 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     return () => document.removeEventListener('pointerdown', outside, true);
   }, [close]);
 
-  const positioning = useRef(anchor);
-  positioning.current = anchor;
-  useLayoutEffect(() => {
-    if (!compact || !host || !panel.current) return;
-    const position = () => {
-      const rect = positioning.current?.(), node = panel.current;
-      if (!rect || !node) return;
-      const left = Math.max(12, Math.min(host.clientWidth - node.offsetWidth - 12, rect.x));
-      const below = rect.y + rect.height + 8;
-      const top = below + node.offsetHeight <= host.clientHeight - 12 ? below : Math.max(12, rect.y - node.offsetHeight - 8);
-      Object.assign(node.style, { left: left + 'px', top: top + 'px' });
-    };
-    const observer = new ResizeObserver(position); observer.observe(panel.current); observer.observe(host);
-    window.addEventListener('scroll', position, true); position();
-    return () => { observer.disconnect(); window.removeEventListener('scroll', position, true); };
-  }, [compact, host]);
   // Focus the selected item's first control without scrolling the book to the floating panel.
   useLayoutEffect(() => {
     if (!host) return;
@@ -143,13 +151,28 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       panel.current?.querySelector<HTMLElement>('fieldset :is(select, input, textarea, button):not(:disabled)'))?.focus({ preventScroll: true });
   }, [host]);
 
+  // Going on to another control answers the question: keep editing.
+  function resume(target: EventTarget) {
+    if (!asking || (target as Element).closest?.('[role="alertdialog"]')) return;
+    held.current = [];
+    setAsking(undefined);
+  }
+
   function keys(event: KeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
     const multiline = (event.target as HTMLElement).tagName === 'TEXTAREA';
     if (event.key === 'Escape') {
       event.preventDefault();
-      close();
+      if (asking) { keepEditing(); return; }
+      const pending = pendingTyping();
+      if (!pending.length) { close(); return; }
+      held.current = pending.map(({ path }) => path);
+      setAsking({ subject: pending.map(({ path, param }) => visible.find(({ target }) => target.path === path)?.label ?? param.label).join(', '),
+        focus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
     } else if (blocked) return;
     else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
+      // Plain Return on a button, a menu or a link presses it, as anywhere else.
+      if (!event.metaKey && !event.ctrlKey && (event.target as HTMLElement).closest('button, select, summary, a[href]')) return;
       event.preventDefault();
       commit();
       close();
@@ -187,9 +210,15 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       {!inline && visible.length > 1 && target.param.type !== 'boolean' && <span className="ep-label">{label}
         {scopeLabel[target.scope] && <span className="muted"> · {scopeLabel[target.scope]}</span>}</span>}
       <ParamControl param={label === target.param.label ? target.param : { ...target.param, label }} value={readEdit(project, spread, target)}
-        draft={drafts[target.path]} autoFocus={first} compact={inline} commitOnBlur={compact}
-        setDraft={(value) => setDrafts((previous) => ({ ...previous, [target.path]: value }))}
-        apply={(value) => apply({ [target.path]: value })} />
+        draft={drafts[target.path]} autoFocus={first} compact={inline} commitOnBlur
+        setDraft={(value) => {
+          if (target.param.type === 'string' || target.param.type === 'number' || target.param.type === 'integer') typed.current.add(target.path);
+          // Typing on answers the question: keep editing.
+          if (asking) { held.current = []; setAsking(undefined); }
+          delete sent.current[target.path];
+          setDrafts((previous) => ({ ...previous, [target.path]: value }));
+        }}
+        apply={(value) => { if (!held.current.includes(target.path)) apply({ [target.path]: value }); }} />
       {description && <small className="field-description">{description}</small>}
       {textFallback?.parameter === target.path && <small className="field-description">
         {String(drafts[target.path] ?? readEdit(project, spread, target)).trim() ? 'Leave empty to use ' : 'Using '}
@@ -197,10 +226,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       </small>}
     </div>;
   });
-  const inline = compact ? shown.filter((item) => item.kind === 'field' && compactParameter(item.target.param)).slice(0, 4) : [];
-  const overflow = shown.filter((item) => !inline.includes(item));
-  return createPortal(<div ref={panel} className={'item-controls edit-popover' + (compact ? ' edit-popover-compact' : '')} role="dialog" aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
-    onKeyDown={keys} onPointerDown={(event) => event.stopPropagation()}
+  return createPortal(<div ref={panel} className={'item-controls edit-popover' + (compact ? ' editing-bar edit-popover-compact' : '')} role={compact ? 'toolbar' : 'dialog'} aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
+    onKeyDown={keys} onPointerDown={(event) => { event.stopPropagation(); resume(event.target); }} onFocus={(event) => resume(event.target)}
     onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
     onMouseMove={(event) => event.stopPropagation()} onMouseLeave={(event) => event.stopPropagation()}
     onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
@@ -208,13 +235,15 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
     {!compact && <div className="ep-head">
       <span>{heading}</span>
-      <button type="button" className="ep-close" aria-label="Close" title="Close (Esc cancels typing)" onClick={() => { commit(); close(); }}><Icon name="close" /></button>
+      <CloseButton close={() => { commit(); close(); }} />
     </div>}
     <fieldset className={compact ? 'ep-compact-row' : undefined} disabled={!!blocked}>
       {children}
-      {compact ? <>{render(inline, true)}{overflow.length > 0 && <details className="compact-overflow"><summary title="More settings" aria-label="More settings">⚙</summary><div>{render(overflow)}</div></details>}</> : render(shown)}
+      {compact ? <CompactRow items={shown} fits={(item) => item.kind === 'field' && compactParameter(item.target.param)} draw={render}
+        typing={(items) => { const paths = shownFields(items).map(({ target }) => target.path); return pendingTyping().some(({ path }) => paths.includes(path)); }} /> : render(shown)}
     </fieldset>
-    {compact && <button className="ep-done" onClick={() => { commit(); close(); }}>Done</button>}
+    {asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />}
+    {compact && <DoneButton shortcut="↩" done={() => { commit(); close(); }} />}
     {actions && !blocked && <div className="ep-actions">{actions}</div>}
   </div>, host);
 }
