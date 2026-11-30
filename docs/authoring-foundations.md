@@ -1,5 +1,7 @@
 # Authoring feedback foundations (#18)
 
+> **Historical document, not maintained.** This describes one increment of the authoring service (#18) as it was built. [Connecting agents and tools](mcp.md) and the [template API](template-api.md) describe the service as it is.
+
 This increment supports the first part of the authoring loop: edit project-owned template files, preserve useful artwork when an edit fails, and check/render current inputs through an app-owned service. The local MCP prototype now builds on this service; see [connection setup and workflow](mcp.md).
 
 ## Implemented boundaries

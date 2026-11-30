@@ -1,6 +1,8 @@
 # v1 implementation plan
 
-Status: draft, 2026-11-09. Implements [v1-decisions.md](v1-decisions.md), [template-api.md](template-api.md), and [decisions/0001-rendering.md](decisions/0001-rendering.md). Effort is given as relative size (S, M, L), not dates.
+> **Historical document, not maintained.** This is the plan the first version was built from, drafted on 2026-11-09 and never revised; the app has since gone beyond it (several print formats per template, covers, document packages, sync). The [decision records](decisions/0001-rendering.md), the [template API](template-api.md) and the [development pages](development/setup.md) describe the app as it is.
+
+Status: historical (a draft of 2026-11-09, carried out and since superseded as noted above). Implements [v1-decisions.md](v1-decisions.md), [template-api.md](template-api.md), and [decisions/0001-rendering.md](decisions/0001-rendering.md). Effort is given as relative size (S, M, L), not dates.
 
 ## Architecture
 
