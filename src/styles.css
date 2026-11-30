@@ -1235,8 +1235,8 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .time-gap-dialog { border: 1px solid var(--edge); border-radius: 10px; padding: 22px; background: var(--panel-surface); color: var(--text); }
 .time-gap-dialog input { width: 84px; }
 .time-gap-dialog form > div { margin-top: 20px; display: flex; justify-content: flex-end; gap: 8px; }
-.edit-popover-compact { display: flex; align-items: center; width: max-content; min-width: 0; max-width: calc(100% - 24px); padding: 7px 9px;
-  left: 12px; top: 12px; bottom: auto; transform: none; gap: 8px; overflow: visible; }
+/* A Markdown box's settings: a bar like the photo's (.editing-bar), at the same place, not the popover's column. */
+.edit-popover-compact { width: max-content; min-width: 0; max-height: none; overflow: visible; }
 .edit-popover-compact > fieldset.ep-compact-row { display: flex; flex-direction: row; align-items: center; gap: 10px; min-width: 0; margin: 0; padding: 0; }
 .edit-popover-compact .ep-field { margin: 0; min-width: 0; }
 .compact-field .pc-row { display: flex; align-items: center; gap: 3px; }

@@ -2653,10 +2653,7 @@ export function App() {
                 zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={canvasReady} blocked={blockedInline || undefined}
                 edit={edit} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} />}
               {editing && inline && summary && !textInline && <EditPopover key={editing.session}
-                compact={editing.owner?.type === 'markdown'} anchor={() => {
-                  const stageRect = stage.current?.getBoundingClientRect(), host = canvasWrap.current?.getBoundingClientRect();
-                  return stageRect && host ? { x: stageRect.left - host.left + inline.target.x, y: stageRect.top - host.top + inline.target.y, width: inline.target.width, height: inline.target.height } : undefined;
-                }} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={canvasWrap.current}
+                compact={editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={canvasWrap.current}
                 textFallback={inline.target.textFallback}
                 blocked={blockedInline || undefined}
                 edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}

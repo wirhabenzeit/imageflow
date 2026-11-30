@@ -4,7 +4,7 @@ import { Icon } from './Icon';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import type { TemplateInfo, Rect } from './desktop';
+import type { TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath, writeEdit } from './editing';
 import type { EditTarget } from './editing';
 import type { Edit } from './Inspector';
@@ -70,11 +70,12 @@ export function MarkedFields({ project, spread, template, edits, edit, compact =
 
 // Edits the selected item from a stable panel at the bottom of the visible canvas: a node the template marked with `ctx.edit(...)` or
 // `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its photo or text) and `title`
-// names the box.
-export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, children, textFallback, compact = false, anchor, page }: {
+// names the box. `compact` draws it as a bar in the same place.
+export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, children, textFallback, compact = false, page }: {
   page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; host?: HTMLElement | null;
   blocked?: string; edit: (change: Edit, notice?: string) => void; close: () => void; step: (direction: 1 | -1) => void;
-  compact?: boolean; anchor?: () => Rect | undefined; actions?: ReactNode; title?: string; children?: ReactNode;
+  // One row, as a toolbar like the photo's: a Markdown box's text and settings (EditingBar).
+  compact?: boolean; actions?: ReactNode; title?: string; children?: ReactNode;
   textFallback?: { parameter: string; text: string; label: string };
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -134,22 +135,6 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     return () => document.removeEventListener('pointerdown', outside, true);
   }, [close]);
 
-  const positioning = useRef(anchor);
-  positioning.current = anchor;
-  useLayoutEffect(() => {
-    if (!compact || !host || !panel.current) return;
-    const position = () => {
-      const rect = positioning.current?.(), node = panel.current;
-      if (!rect || !node) return;
-      const left = Math.max(12, Math.min(host.clientWidth - node.offsetWidth - 12, rect.x));
-      const below = rect.y + rect.height + 8;
-      const top = below + node.offsetHeight <= host.clientHeight - 12 ? below : Math.max(12, rect.y - node.offsetHeight - 8);
-      Object.assign(node.style, { left: left + 'px', top: top + 'px' });
-    };
-    const observer = new ResizeObserver(position); observer.observe(panel.current); observer.observe(host);
-    window.addEventListener('scroll', position, true); position();
-    return () => { observer.disconnect(); window.removeEventListener('scroll', position, true); };
-  }, [compact, host]);
   // Focus the selected item's first control without scrolling the book to the floating panel.
   useLayoutEffect(() => {
     if (!host) return;
@@ -223,7 +208,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   });
   const inline = compact ? shown.filter((item) => item.kind === 'field' && compactParameter(item.target.param)).slice(0, 4) : [];
   const overflow = shown.filter((item) => !inline.includes(item));
-  return createPortal(<div ref={panel} className={'item-controls edit-popover' + (compact ? ' edit-popover-compact' : '')} role="dialog" aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
+  return createPortal(<div ref={panel} className={'item-controls edit-popover' + (compact ? ' editing-bar edit-popover-compact' : '')} role={compact ? 'toolbar' : 'dialog'} aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
     onKeyDown={keys} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
     onMouseMove={(event) => event.stopPropagation()} onMouseLeave={(event) => event.stopPropagation()}

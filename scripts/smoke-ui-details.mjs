@@ -222,6 +222,11 @@ try {
   const toolbar = page.locator('.edit-popover-compact');
   await toolbar.waitFor();
   assert.ok((await toolbar.boundingBox()).height < 90, 'Markdown toolbar stays one row');
+  // It is a toolbar at the bottom centre of the canvas, where the photo, text and element bars sit, not beside its box.
+  assert.equal(await page.getByRole('toolbar', { name: 'Edit Story', exact: true }).count(), 1);
+  const [bar, wrap] = [await toolbar.boundingBox(), await page.locator('.canvas-wrap').boundingBox()];
+  assert.ok(Math.abs(bar.x + bar.width / 2 - (wrap.x + wrap.width / 2)) < 2, 'Markdown toolbar is centred in the canvas');
+  assert.ok(Math.abs(wrap.y + wrap.height - (bar.y + bar.height) - 16) < 2, 'Markdown toolbar sits at the bottom of the canvas');
   const doneButton = toolbar.getByRole('button', { name: 'Done', exact: true });
   assert.deepEqual(await doneButton.evaluate((node) => [node.type, node.classList.contains('primary'), node.title]), ['button', true, 'Done (↩)'], 'Done is the same primary button as in the other bars');
   await page.screenshot({ path: join(work, 'toolbar.png') });
