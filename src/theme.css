@@ -40,6 +40,9 @@
   --info-text: #316396;
   --info-surface: #e5edf8;
   --flash-surface: #e4eefb;
+  /* Find: every match, and the current one. The text shows through both. */
+  --find-match: #ffd60a59;
+  --find-current: #ffb800a6;
   --subtle-border: #0000000d;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='m2 4 2-2 2 2M2 8l2 2 2-2' fill='none' stroke='%23666' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --ui-font: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -98,6 +101,8 @@
     --info-text: #a3d1ff;
     --info-surface: #203f59;
     --flash-surface: #27425f;
+    --find-match: #ffd60a40;
+    --find-current: #c98a00b3;
     --subtle-border: #ffffff18;
     --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='m2 4 2-2 2 2M2 8l2 2 2-2' fill='none' stroke='%23ccc' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }

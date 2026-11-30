@@ -3,6 +3,8 @@ import type { DesktopApi, MarkdownAction, MarkdownState } from './desktop';
 import { markdownToHtml } from './markdown';
 import { metaText, words } from './source-items';
 import { splitFrontmatter } from './frontmatter';
+import { FindableTextarea, isFindCommand } from './MarkdownFind';
+import type { FindHandle } from './MarkdownFind';
 
 export function MarkdownWindow({ api }: { api?: DesktopApi }) {
   const [state, setState] = useState<MarkdownState>();
@@ -11,6 +13,7 @@ export function MarkdownWindow({ api }: { api?: DesktopApi }) {
   const version = useRef(0);
   const basis = useRef(0);
   const latestText = useRef('');
+  const find = useRef<FindHandle>(null);
   const deferred = useDeferredValue(text);
   const html = useMemo(() => markdownToHtml(deferred), [deferred]);
   // The YAML header is data for the template, not story text: the preview lists its fields above the text.
@@ -33,6 +36,8 @@ export function MarkdownWindow({ api }: { api?: DesktopApi }) {
     }).catch(() => { if (active) setError('Could not load this text.'); });
     return () => { active = false; stop(); stopClosing(); };
   }, [api]);
+  // Edit ▸ Find and its shortcuts come from the menu bar, which AppKit asks before the page sees the keys.
+  useEffect(() => api?.onCommand((command) => { if (isFindCommand(command)) find.current?.command(command); }), [api]);
   useEffect(() => { if (state) document.title = state.name + ' — Markdown'; }, [state?.name]);
   async function act(request: MarkdownAction) {
     if (!api) return;
@@ -63,7 +68,7 @@ export function MarkdownWindow({ api }: { api?: DesktopApi }) {
       <button onClick={() => void act({ action: 'keep', conflict: state.conflict! })}>Keep My Text</button>
     </section>}
     <div className="markdown-split">
-      <section className="markdown-source"><h2>Markdown</h2><textarea aria-label="Markdown source" autoFocus spellCheck value={text} disabled={!state || state.closing}
+      <section className="markdown-source"><h2>Markdown</h2><FindableTextarea handle={find} aria-label="Markdown source" autoFocus spellCheck value={text} disabled={!state || state.closing}
         onChange={(event) => { const next = event.target.value; latestText.current = next; setText(next); void act({ action: 'change', text: next, version: ++version.current, basis: basis.current }); }}
         onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void act({ action: 'save' }); } }} /></section>
       <section className="markdown-preview" aria-label="Formatted preview"><h2>Preview</h2><div className="markdown-preview-scroll">
