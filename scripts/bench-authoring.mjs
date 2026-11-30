@@ -113,7 +113,7 @@ export default defineTemplate({
     bleed:{top:mm(3),bottom:mm(3),outside:mm(3),binding:mm(0)},
     safe:{top:mm(5),bottom:mm(5),outside:mm(5),binding:mm(5)},
     structure:{delivery:'pages',ends:'inside-covers',pageCount:{min:2,max:500,step:2}},
-    output:{container:'pdf',colorSpace:'sRGB',transparency:'allow',resolution:{minimum:100,target:150,maximum:150}}},
+    output:{container:'pdf',colorSpace:'sRGB',transparency:'allow',resolution:{min:100,target:150,max:150}}},
   spreads:{essay:{label:'Photo essay',boxes:{left:{type:'photo',label:'Left photo'},right:{type:'photo',label:'Right photo'},story:{type:'markdown',label:'Story'}},
     render:ctx=><Spread><div className="bleed" />
       <PhotoBox id="left" style={{position:'absolute',left:'15mm',top:'20mm',width:'180mm',height:'120mm'}} />

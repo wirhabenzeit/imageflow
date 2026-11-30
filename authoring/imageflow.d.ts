@@ -17,17 +17,17 @@ type PageInsets = { top: Length; bottom: Length; left: Length; right: Length };
  * fit formats with facing pages. `'page'` uses local page coordinates on either side, or without facing pages.
  */
 export type Span = 'spread' | 'left' | 'right' | 'page';
-export type Resolution = { minimum: number; target: number; maximum: number };
+export type Resolution = { min: number; target: number; max: number };
 
 type FormatOutput = {
   container: 'pdf';
   colorSpace: 'sRGB';
   transparency: 'allow' | 'forbid';
-  /** Effective photo resolution in ppi. Below `minimum` blocks print export; export downsamples to `maximum`. */
+  /** Effective photo resolution in ppi. Below `min` blocks print export; export downsamples to `max`. */
   resolution?: Resolution;
-  minimumTextSize?: Length;
+  minTextSize?: Length;
   /** Maximum PDF size in bytes. */
-  maximumFileSize?: { pages: number; cover?: number };
+  maxFileSize?: { pages: number; cover?: number };
   /** @deprecated Omit this field. Print always rejects Type 3 and fonts outside the template bundle. */
   fonts?: { allowType3: false; allowSystemFonts: false };
 };
@@ -63,7 +63,7 @@ export type SinglePageFormat = {
 };
 export type PrintFormat = FacingFormat | SinglePageFormat;
 
-export type CoverOutput = Omit<FormatOutput, 'maximumFileSize' | 'fonts'> & { maximumFileSize?: number };
+export type CoverOutput = Omit<FormatOutput, 'maxFileSize' | 'fonts'> & { maxFileSize?: number };
 export type CoverWidths = { spine: Length; flaps?: { back: Length; front: Length } };
 export type CoverFormat = {
   kind: 'wrap';

@@ -8,8 +8,8 @@ const positiveLength = lengthSchema.refine(({ value }) => value > 0, 'Trim must 
 // name them by the page's own edges (left, right), like InDesign's Facing Pages setting.
 const facingInsets = z.object({ top: lengthSchema, bottom: lengthSchema, outside: lengthSchema, binding: lengthSchema });
 const pageInsets = z.object({ top: lengthSchema, bottom: lengthSchema, left: lengthSchema, right: lengthSchema });
-const resolution = z.object({ minimum: z.number().positive(), target: z.number().positive(), maximum: z.number().positive() })
-  .refine(({ minimum, target, maximum }) => minimum <= target && target <= maximum, 'Resolution must satisfy minimum ≤ target ≤ maximum.');
+const resolution = z.object({ min: z.number().positive(), target: z.number().positive(), max: z.number().positive() })
+  .refine(({ min, target, max }) => min <= target && target <= max, 'Resolution must satisfy min ≤ target ≤ max.');
 const pageCount = <S extends z.ZodType>(step: S) => z.object({ min: z.int().positive(), max: z.int().positive(), step })
   .refine(({ min, max }) => max >= min, 'Maximum page count must be at least the minimum.');
 
@@ -18,8 +18,8 @@ export const printOutputSchema = z.object({
   colorSpace: z.literal('sRGB'),
   transparency: z.enum(['allow', 'forbid'], 'This draft supports allowing or forbidding transparency.'),
   resolution: resolution.optional(),
-  minimumTextSize: positiveLength.optional(),
-  maximumFileSize: z.object({ pages: z.number().positive(), cover: z.number().positive().optional() }).optional(),
+  minTextSize: positiveLength.optional(),
+  maxFileSize: z.object({ pages: z.number().positive(), cover: z.number().positive().optional() }).optional(),
   // Deprecated compatibility field. Print always rejects Type 3 and unbundled fonts, with or without it.
   fonts: z.object({ allowType3: z.literal(false), allowSystemFonts: z.literal(false) }).optional(),
 });

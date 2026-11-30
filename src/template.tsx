@@ -815,7 +815,7 @@ const exportCap = 300;
 function exportSource(photo: Photo & { src: string }, cssWidth: number, format: ResolvedFormat, proofScale?: number) {
   // The design proof asks for the size the photo shows on its sheet, in the presentation's rendition steps.
   if (proofScale) return presentationPhotoSource(photo.src, proofPhotoPixels(cssWidth * 25.4 / 96, proofScale), false);
-  const ppi = format.resolution?.maximum ?? exportCap;
+  const ppi = format.resolution?.max ?? exportCap;
   const width = Math.ceil(cssWidth / 96 * ppi / 16) * 16;
   return width < photo.width ? photo.src + '/' + width : photo.src;
 }

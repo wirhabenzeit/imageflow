@@ -20,7 +20,7 @@ try {
     await writeFile(join(folder, 'template/index.tsx'), `import {defineTemplate,mm,printFormat,Spread} from 'imageflow';
 export default defineTemplate({id:'export-${kind}',version:'1',contract:1,
 format:printFormat({label:'Export',trim:{width:mm(100),height:mm(100)},bleed:{all:mm(3),binding:mm(0)},safe:mm(5),ends:'inside-covers',
-pageCount:{min:${kind === 'layout' ? 4 : 2},max:20,step:2},output:{transparency:'forbid',maximumFileSize:{pages:${kind === 'size' ? 1 : 1000000}}}}),
+pageCount:{min:${kind === 'layout' ? 4 : 2},max:20,step:2},output:{transparency:'forbid',maxFileSize:{pages:${kind === 'size' ? 1 : 1000000}}}}),
 spreads:{page:{label:'Page',render:()=>{${kind === 'fatal' ? "throw new Error('Export render failed');" : ''}return <Spread><div style={{position:'absolute',left:'20mm',top:'20mm',width:'20mm',height:'20mm',background:'#284d43',opacity:${kind === 'resources' ? '.5' : '1'}}}/></Spread>;}}}});`);
     await writeFile(join(folder, 'project.json'), JSON.stringify({ schemaVersion: 1, title: kind, template: { id: 'export-' + kind, version: '1' }, spreads: [{ id: 'one', definition: 'page' }] }));
     await writeFile(join(folder, 'photos.json'), '{}');

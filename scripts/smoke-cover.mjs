@@ -34,7 +34,7 @@ try {
   const templateFile = join(folder, 'template/index.tsx');
   const template = await readFile(templateFile, 'utf8');
   const withLegacyLimit = template.replace('blurbJacket: blurb.format,',
-    'blurbJacket: { ...blurb.format, output: { ...blurb.format.output, maximumFileSize: { pages: 500_000_000, cover: 1024 } } },');
+    'blurbJacket: { ...blurb.format, output: { ...blurb.format.output, maxFileSize: { pages: 500_000_000, cover: 1024 } } },');
   assert.notEqual(withLegacyLimit, template);
   // A cover element with an editor of its own, which reads the book (context.book) as a spread's editors do.
   const withBadge = withLegacyLimit.replace("boxes: { hero: { type: 'photo', label: 'Cover photo' } },",

@@ -37,7 +37,7 @@ import type { ListItem } from './parameters';
 import { fileErrors } from './file-findings';
 import type { Parameters } from './parameters';
 import { flow } from './text-flow';
-import { declarationWarnings, placeControlWarnings } from './declaration-check';
+import { declarationWarnings, placeControlWarnings, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
 import { bookIndex, chooseFormat, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, textComposition } from './template';
 import type { AnchorLookup, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
@@ -259,7 +259,7 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
           suggestion: 'Restore the original file, import it again with import_sources, or assign another photo to box ' + id + '.',
         }));
       }
-      const finding = photoResolutionIssue(box, resolution?.minimum, mmPerPixel, layout.boxes[id].label, assignment?.photo);
+      const finding = photoResolutionIssue(box, resolution?.min, mmPerPixel, layout.boxes[id].label, assignment?.photo);
       if (finding) errors.push(issue(finding.message, { ...finding, box: id, ...at }));
       if (assignment?.photo && photos) countResolution(photos.resolution, box.dataset.ppi === undefined ? undefined : Number(box.dataset.ppi),
         { ...(location.cover ? { cover: true } : { spread: spread.id }), ...at, box: id, source: assignment.photo });
@@ -2237,7 +2237,7 @@ function coverSheetFindings(book: RenderProject, covers: Template, { cover }: Re
       x: region.x + region.width / 2, y: region.y + region.height / 2, width: 0, height: 0,
     }) };
   });
-  warnings.push(...sheetTextFindings(sheet, geometry.sheet.width, geometry.output.minimumTextSize && toMillimeters(geometry.output.minimumTextSize),
+  warnings.push(...sheetTextFindings(sheet, geometry.sheet.width, geometry.output.minTextSize && toMillimeters(geometry.output.minTextSize),
     (x) => (regions.find(({ end }) => x < end) ?? regions.at(-1)!).safe, coverLocation, geometry.avoid.map(fromBleed)));
   return { errors, warnings };
 }
@@ -2340,7 +2340,7 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
     coverTextEditor(root, book, info, query);
     return;
   }
-  const photoResolution = newResolution(geometry.output.resolution?.minimum);
+  const photoResolution = newResolution(geometry.output.resolution?.min);
   // Wait for asynchronous artwork before printing or giving an agent a proof.
   if (!edit) {
     const images = await settleRenderedImages();
@@ -2469,10 +2469,13 @@ export async function startRender(root: HTMLElement) {
     const exported = normalizeTemplate(module.default);
     const declaration = declarationWarnings(exported, templateSchema as unknown as Schema);
     const declared = templateSchema.safeParse(exported);
-    if (!declared.success) {
+    // A field under its name from before 1.0.0 stops the load, with the new name, also where the schema would ignore it.
+    const renamed = renamedFields(exported);
+    if (!declared.success || renamed.length) {
       // A misspelt property often causes the schema error, such as `lable` leaving `label` missing: name it too.
       const issues = [
-        ...declared.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
+        ...renamed,
+        ...(declared.error?.issues ?? []).map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
         ...declaration.filter(({ code }) => code === 'declaration-unknown-property')
           .map(({ path, message, suggestion }) => ({ path, message: message + ' ' + suggestion })),
       ].slice(0, 20);
@@ -2679,7 +2682,7 @@ export async function startRender(root: HTMLElement) {
     // The template's own preview image is checked where the whole book is: the editor's book view, Book check and export.
     if (declared.data.preview && (!edit || view === 'book')) warnings.push(...await templatePreviewWarnings(declared.data.preview, chooseFormat(declared.data).format));
     // A book without spreads is valid while it is being started, but there is nothing to print yet.
-    const photos = { pending: (id: string) => !!book.sources?.['photo:' + id]?.pending, resolution: newResolution(template.format.output.resolution?.minimum) };
+    const photos = { pending: (id: string) => !!book.sources?.['photo:' + id]?.pending, resolution: newResolution(template.format.output.resolution?.min) };
     // A growing book's page count and book ends are warnings until the print export and the proof (API-023); a layout
     // that does not fit the format is an error everywhere (sequenceFindings).
     const exporting = book.mode === 'export' && !present && !check && !artwork && !inspect;
@@ -2887,7 +2890,7 @@ export async function startRender(root: HTMLElement) {
         details: { api }, suggestion: spread ? impureSuggestion : unlocatedImpureSuggestion });
     }
     step('flow');
-    const minimum = template.format.output.minimumTextSize;
+    const minimum = template.format.output.minTextSize;
     for (const [spread, { sheet }] of present ? [] : validated) {
       const { trim, bleed, safe } = format;
       const pages = sheetPages(format);
