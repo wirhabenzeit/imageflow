@@ -104,7 +104,7 @@ export const commandRegistry = {
   'box-flip-horizontal': { label: 'Flip Horizontally', enabled: writable },
   'box-flip-vertical': { label: 'Flip Vertically', enabled: writable },
   'box-remove-photo': { label: 'Remove Photo', enabled: writable },
-  'box-edit-text': { label: 'Edit Text', enabled: book },
+  'box-edit-text': { label: 'Edit Text…', enabled: book },
   'box-replace-text': { label: 'Choose Markdown File…', enabled: writable },
   'box-remove-text': { label: 'Remove Text', enabled: writable },
   'box-show-assets': { label: 'Show in Assets', enabled: book },
