@@ -64,6 +64,18 @@
     "04decd1c68c3c6fe1c364a1edd08c1ffc3644ec3df2ec8e2bc71557b16b760c9": {
       "template": "starter",
       "app": "1.0.0-beta.30"
+    },
+    "a5483fdde61f7ff39009ecb44e87751d92dca20086d360927360847b563337e9": {
+      "template": "starter",
+      "app": "1.0.0-beta.31"
+    },
+    "b40cb674fae50916e39b2ea21c8c5d2f037e8df7c1602313c3f24f59a42a1ae6": {
+      "template": "calendar",
+      "app": "1.0.0-beta.31"
+    },
+    "9319255d3efb570b78e1f9b014f8c59cceaf65a8b2a0919024f8d6690093f494": {
+      "template": "typography",
+      "app": "1.0.0-beta.31"
     }
   }
 }
