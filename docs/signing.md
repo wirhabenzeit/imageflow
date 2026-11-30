@@ -65,9 +65,9 @@ The [release workflow](../.github/workflows/release.yml) checks that the tagged 
 
 Credential access is limited to individual steps:
 
-1. `release-secrets.mjs` validates all six secrets before the build, decoding and parsing the API key in memory. An empty or invalid key fails here without writing it to disk.
+1. `release-secrets.mjs` validates the six signing and notarization secrets before the build, decoding and parsing the API key in memory. An empty or invalid key fails here without writing it to disk.
 2. The app is built with no Apple credential variables or signing keychain available.
-3. `mac-credentials.mjs sign` imports the certificate into a temporary keychain, signs the existing app without rebuilding it, restores the original search list, and deletes the keychain. The intermediate `.p12` is removed immediately after import. This step never writes an API key file.
+3. `mac-credentials.mjs sign` first requires the seventh secret, the provisioning profile, when the tag will be published (a final version or a `-beta.N`), and stops without it. It then imports the certificate into a temporary keychain, signs the existing app without rebuilding it, restores the original search list, and deletes the keychain. The intermediate `.p12` is removed immediately after import. This step never writes an API key file.
 4. Packaged tests run after the signing credentials have been removed.
 5. `mac-credentials.mjs notarize` creates a fresh temporary keychain for DMG signing and writes the API key only for this operation. Its cleanup restores and verifies the original search list and removes the keychain and key file, including when the operation fails.
 
@@ -80,7 +80,7 @@ The iCloud sync backend (#292) uses CloudKit, which needs entitlements that a De
 - With `APPLE_PROVISIONING_PROFILE` and a Developer ID identity, signing embeds the profile, and the main app alone gets `resources/entitlements.icloud.mac.plist`: JIT, `application-identifier`, `team-identifier`, `icloud-container-identifiers`, `icloud-services: CloudKit`, `icloud-container-environment: Production` and `aps-environment: production`. The Electron helpers keep the JIT entitlement only; the CloudKit addon runs in the main process.
 - Without a profile, nothing claims iCloud and no profile is embedded (`preEmbedProvisioningProfile` is off, so a stray `.provisionprofile` in the working directory is never picked up). Such builds, ad-hoc builds and `npm run dev` work as before and report iCloud as unavailable in Settings → Sync: the addon reads its own entitlements and never touches CloudKit without them, since CloudKit traps a process that lacks them.
 - Upgrade-test fixtures have another bundle ID and are always signed without the profile.
-- In the release workflow, `mac-credentials.mjs sign` writes `APPLE_PROVISIONING_PROFILE_BASE64` to a temporary file for the signing step only. A release without that secret is built without iCloud.
+- In the release workflow, `mac-credentials.mjs sign` writes `APPLE_PROVISIONING_PROFILE_BASE64` to a temporary file for the signing step only. A tag that will be published (a final version or a `-beta.N`) is not signed without that secret: the step fails. Only a rehearsal tag (`-test.N`), which stays a draft, is built without iCloud when the secret is missing.
 
 **A Developer ID app that claims iCloud without a matching embedded profile is killed at launch** ("Launchd job spawn failed"), and a Mac with the profile *installed* (double-clicked, System Settings → General → Device Management) hides that, because macOS then uses the installed copy. So whenever the main app claims iCloud, `verify-mac-signing.mjs` checks the profile inside the bundle before notarization: present, for this App ID and team, a Developer ID profile (every Mac), Production, covering the container and push, and not expired. Do not install the profile on the Macs that test releases.
 

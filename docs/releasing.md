@@ -2,7 +2,7 @@
 
 The **Release** workflow builds Apple silicon downloads when a `v*.*.*` tag is pushed. It checks the tag against `package.json` and verifies that the tagged commit belongs to `origin/main`, then builds and tests the Developer ID signed app, notarizes and staples the app and DMG, then stages the ZIP and DMG in a draft with generated notes and automatically publishes beta and stable releases. Approving the protected **release** environment is the only release approval. The workflow explicitly starts **Pages** on `main` to refresh and verify the update feeds. Rehearsal and other experimental prerelease tags remain drafts. Ordinary PR checks stay separate.
 
-The six signing secrets in [Mac signing and notarization](signing.md) must be configured in the protected **release** environment first, with no repository-level copies. It accepts only `v*` tags, requires approval by `wirhabenzeit`, and disables administrator bypass. Before the first public release, make this repository public so release downloads and channel feeds are accessible without credentials.
+The seven release secrets in [Mac signing and notarization](signing.md) (six for signing and notarization, and the provisioning profile for iCloud) must be configured in the protected **release** environment first, with no repository-level copies. It accepts only `v*` tags, requires approval by `wirhabenzeit`, and disables administrator bypass. Before the first public release, make this repository public so release downloads and channel feeds are accessible without credentials.
 
 ## Prepare and tag
 
@@ -44,7 +44,7 @@ The six signing secrets in [Mac signing and notarization](signing.md) must be co
 
    `v1.0.0` must match `package.json` version `1.0.0` exactly. A mismatch, a commit outside `origin/main`, or a commit without a passing **Packaged app** run fails before release approval or credential access. If that run failed or is still going, rerun it from **Actions → Packaged app** (no credentials involved), then rerun the failed Release jobs. Semver build metadata (`+...`) is rejected because the updater does not treat it as a distinct version; use a new version or a prerelease suffix instead.
 
-3. In **Actions → Release**, review the tagged commit and approve the pending **release** environment deployment. The Mac job validates the secrets before building, builds without Apple credentials, signs with a temporary keychain, removes it before packaged tests, then obtains temporary credentials again for notarization. Once both the signed-app checks and signed-upgrade tests succeed, it publishes the release and starts the Pages feed refresh. Wait for both workflows to succeed. The published release contains:
+3. In **Actions → Release**, review the tagged commit and approve the pending **release** environment deployment. The Mac job validates the signing and notarization secrets before building, builds without Apple credentials, requires the provisioning profile and signs with a temporary keychain, removes it before packaged tests, then obtains temporary credentials again for notarization. Once both the signed-app checks and signed-upgrade tests succeed, it publishes the release and starts the Pages feed refresh. Wait for both workflows to succeed. The published release contains:
 
    ```text
    ImageFlow-1.0.0-mac-arm64.zip
@@ -78,7 +78,7 @@ The app reads small JSON feeds hosted on GitHub Pages:
 - Stable: `https://wirhabenzeit.github.io/imageflow/updates/stable/darwin-arm64/RELEASES.json`
 - Beta: `https://wirhabenzeit.github.io/imageflow/updates/beta/darwin-arm64/RELEASES.json`
 
-The signed ZIPs remain GitHub Release assets. **Settings → General → Updates → Channel** selects Stable or Beta. Stable is the default for a fresh stable installation; a fresh beta installation defaults to Beta. An explicit preference survives upgrades. Beta receives both beta and final releases, choosing the greatest semantic version. Stable receives final releases only. Switching to Stable never downgrades a newer beta: stable updates resume once a newer final release exists. Channel changes are disabled while a check/download or staged update is in progress.
+The signed ZIPs remain GitHub Release assets. **Settings → General → Updates → Channel** selects Stable or Beta. Until a channel is chosen there, the app follows the version it is running and stores nothing: a `-beta.N` build checks Beta, a final release checks Stable, so a tester who installs a beta and never opens Settings moves to Stable with the final release that beta leads to. A chosen channel is stored in `settings.json` and survives upgrades, with one exception: the betas up to beta.30 stored `"updateChannel": "beta"` with every settings write, chosen or not, so the first final release that runs on a profile drops a stored Beta, once, and records that as `updateChannelGraduated`. A channel chosen in beta.31 or later, or in any final release, is stored with that mark, so it stays through later betas and final releases; a stored Stable is never dropped. Beta receives both beta and final releases, choosing the greatest semantic version. Stable receives final releases only. Switching to Stable never downgrades a newer beta: stable updates resume once a newer final release exists. Channel changes are disabled while a check/download or staged update is in progress. Going back to beta.30 or earlier by hand resets all settings, sync included: those builds reject a `settings.json` holding a key they do not know, such as `updateChannelGraduated`.
 
 The app compares semantic versions before starting Electron's native updater. It validates the channel head against a versioned per-release payload, then asks Squirrel.Mac to download, verify and install the ZIP using server mode. This handles `1.0.0-beta.10 → 1.0.0` correctly; Squirrel's static-JSON numeric comparison would consider that a downgrade. No separate updater framework or dynamic update server is needed. The SHA-256 digest and size in the payload are informational: Squirrel downloads the ZIP from its URL and accepts it only if the contained app satisfies the running app's code-signing requirement (same Developer ID team and bundle ID). That signature check, not the digest, protects installation.
 
@@ -151,6 +151,53 @@ node scripts/upgrade-fixtures.mjs untrust
 ```
 
 `untrust` removes the certificate from the keychain and deletes it with its key. `prepare` and `trust` first remove anything a killed earlier run left behind, so an interrupted local run is cleaned up by the next one; run `node scripts/upgrade-fixtures.mjs untrust` yourself if you won't run the test again. Prefer the workflow, which performs trust cleanup even after failure. Lightweight tests cover feed generation, semantic ordering, channel preferences, failures, notices, field save/cancel/recovery and crashed/unresponsive windows.
+
+## 1.0 freeze
+
+1.0.0 is the release at which ImageFlow starts keeping its promises: the contract-1 baseline is fixed ([ADR 0008](decisions/0008-baseline-freeze-at-release.md)), and the book format, the template API and the MCP tools change only by addition (#77). Until then nothing is frozen; the public betas are not that release. The freeze is one PR, the release-preparation PR of 1.0.0 ([Prepare and tag](#prepare-and-tag)), so that the commit tagged `v1.0.0` is the commit the frozen files describe. Do the steps in this order; after step 1, merge nothing else into `main` before the tag.
+
+1. On the release-preparation branch, after `npm version 1.0.0 --no-git-tag-version` and `node scripts/released-templates.mjs`, with every change meant for 1.0.0 already on `main`.
+2. Recreate the compatibility books from the built-in starters as they ship, and record what they are:
+
+   ```sh
+   node scripts/compat-books.mjs --write
+   ```
+
+   Then update `tests/compat/expected.json` (format, page count and trim size of each book; a failed assertion of `scripts/smoke-compat-books.mjs` names the value it found) and check the books with `node scripts/test-unit.mjs` and `npm run build && node scripts/stage-desktop.mjs && node scripts/run-smokes.mjs smoke-compat-books`.
+3. Record the compatibility surface, and check that the report is clean in strict mode:
+
+   ```sh
+   npm run compat:snapshot
+   npm run compat:report -- --strict
+   ```
+
+4. Make CI strict. In `.github/workflows/ci.yml`, the step **Report compatibility surface changes** becomes `run: npm run compat:report -- --strict`, and its comment says that a removed or changed entry fails. Pushing a workflow file needs a credential with the `workflow` scope.
+5. In `.github/workflows/release.yml`, add the provisioning profile to the `env` of **Validate release credentials before building**, so a missing profile stops the release before the build and not only at signing (`scripts/release-secrets.mjs` checks it as soon as the step passes it):
+
+   ```yaml
+   APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+   ```
+6. Replace the "not frozen yet" wording with the rule that now holds (removed or changed entries fail; the books never change again) in:
+   - `scripts/compat-api.mjs` (the header comment and the `advice` text),
+   - `tests/compat/README.md` (the introduction, "Until the release, recreate the books…", "It never fails the build" and the last paragraph),
+   - `scripts/compat-books.mjs` (its header: from now on it is not run),
+   - `src/runtime-exports.ts` (the comments above `contract1Capabilities` and `capabilities`: the baseline is the list as of `v1.0.0`; later features are appended to `capabilities` only and declared in `requires`),
+   - `docs/template-api/compatibility.md` and `docs/template-api/package.md` ("Extensions after the first public release will use `requires`" becomes the present rule), followed by `npm run generate:docs`,
+   - `README.md` ("ImageFlow is in public beta", and where betas are found).
+7. In [ADR 0007](decisions/0007-template-v1-baseline.md) and [ADR 0008](decisions/0008-baseline-freeze-at-release.md), state that "the first public release" is 1.0.0, tagged `v1.0.0`, not the public betas before it, and that `contract1Capabilities` at that tag is the frozen baseline. In this section, replace the first paragraph with the date of the freeze.
+8. Commit, open the PR, merge after checks pass, and tag and publish `v1.0.0` as in [Prepare and tag](#prepare-and-tag).
+9. Once `v1.0.0` is published and is GitHub's Latest release, mark the betas before it as pre-releases. They were published as full releases while no final release existed:
+
+   ```sh
+   gh release list --limit 100 --json tagName,isPrerelease --jq '.[] | select(.tagName | test("-beta\\.")) | select(.isPrerelease | not) | .tagName' |
+     while read -r tag; do gh release edit "$tag" --prerelease; done
+   gh release view v1.0.0 --json isLatest,isPrerelease
+   ```
+
+   Each edit starts a **Pages** run; the feeds do not change, since the version decides the channel, not this flag. Check that the last run succeeded and that the stable feed announces 1.0.0.
+10. Close #77 with a link to the release commit.
+
+After the freeze, a pull request that removes or changes an entry of the surface fails `check`. Extending the surface (a new optional field, a new capability in `capabilities`, a new tool) is reported, and the pull request updates the snapshot with `npm run compat:snapshot`.
 
 ## Remaining release acceptance (#74)
 

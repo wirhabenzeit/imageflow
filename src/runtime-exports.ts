@@ -69,9 +69,12 @@ export const contract1Capabilities = [
   'book-language',
   // `paragraphs` on ctx.Text: one `<p>` per paragraph of a multiline string, typed on the page as paragraphs (F-056).
   'text-paragraphs',
+  // `coverFormats` and `coverLayouts`: the book's exterior cover as one sheet, sized by the printer's specification.
+  // Until beta.30 an extension that cover templates had to name in `requires`; the name stays accepted there.
+  'physical-covers',
 ] as const;
 // All supported features, including the baseline names accepted in older templates' `requires` lists. Until the
 // first public release the baseline stays open and new features join it (ADR 0008); after it, additive extensions
 // go here, and templates using them declare them in `requires`.
-export const capabilities = [...contract1Capabilities, 'physical-covers'] as const;
+export const capabilities = [...contract1Capabilities] as const;
 export type Capability = typeof capabilities[number];

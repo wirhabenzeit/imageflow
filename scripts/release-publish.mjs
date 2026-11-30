@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { run } from './verify-mac-signing.mjs';
 import { releaseMetadata } from './release-metadata.mjs';
+import { betaVersion } from './release-secrets.mjs';
 
 // Betas remain GitHub's latest download until the first stable release exists. The
 // version, rather than GitHub's prerelease flag, determines the updater channel.
@@ -23,7 +24,7 @@ export async function publishRelease({ tag, version, prerelease }, request, exec
     assert.ok(release.assets?.some(asset => asset.name === name && asset.size > 0), 'Missing release asset: ' + name);
   }
   // Rehearsals and experimental prereleases continue to produce drafts only.
-  if (prerelease && !/^\d+\.\d+\.\d+-beta\.\d+$/.test(version)) return { url: release.url, published: false };
+  if (prerelease && !betaVersion(version)) return { url: release.url, published: false };
   const betaAfterStable = prerelease && await hasStableRelease(request);
   await execute('gh', ['release', 'edit', tag, '--draft=false', '--prerelease=' + betaAfterStable, '--latest=' + !betaAfterStable, '--verify-tag']);
   const published = await read();

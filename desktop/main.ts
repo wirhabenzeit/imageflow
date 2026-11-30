@@ -2229,7 +2229,10 @@ function showSettings(pane?: SettingsPane) {
 
 
 void app.whenReady().then(async () => {
-  settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), { ...defaultSettings, updateChannel: releaseChannel(app.getVersion()) ?? 'stable' });
+  // The channel follows the running version until one is chosen in Settings; a final release drops the Beta that the
+  // betas stored unasked (SettingsStore.load).
+  const ownChannel = releaseChannel(app.getVersion());
+  settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), { ...defaultSettings, updateChannel: ownChannel ?? 'stable' }, ownChannel === 'stable');
   recents = new RecentDocuments(join(app.getPath('userData'), 'recent-documents.json'));
   await Promise.all([settings.load(), recents.load()]);
   // Whether this build may use iCloud (signed with its entitlements and provisioning profile), asked once: without

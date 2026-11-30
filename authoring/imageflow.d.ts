@@ -856,7 +856,7 @@ export type SpreadDefinition<D extends Parameters = Parameters, F extends string
   readonly [typedCompositions]?: C;
 };
 /**
- * Known feature names. Include `physical-covers` in `requires` for a template with exterior cover layouts.
+ * Known feature names. All of them are included in the contract-1 baseline, exterior covers (`physical-covers`) too.
  */
 export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' |
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
