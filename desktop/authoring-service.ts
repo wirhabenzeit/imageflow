@@ -970,8 +970,9 @@ export function createAuthoringService(hooks: Hooks) {
             templateApi: { contract: 1, baseline: [...contract1Capabilities],
               extensions: [...templateCapabilities].filter((name) => !(contract1Capabilities as readonly string[]).includes(name)), exports: [...runtimeExports] },
             diagnostics: 'Codes, locations, measurements and suggested fixes.',
-            draftProtection: 'An open editor keeps its own spread or page: a save that touches it, a book-wide change and any import wait for it (EDIT_IN_PROGRESS), and a save of other spreads goes through. Dry runs and checks read saved inputs.',
-            imports: 'Copy files into the book\'s inbox/ folder, then register them with import_sources. Files are validated together, and registering them is one Undo step.',
+            // Short: the starter book's context has a size budget (smoke-mcp-context).
+            draftProtection: 'An open editor blocks saves that touch its spread or page, book-wide changes and imports (EDIT_IN_PROGRESS). Dry runs and checks read saved inputs.',
+            imports: 'Copy files to inbox/, then call import_sources. One Undo step.',
             idempotency: 'Replay up to 1000 successful requests per open handle. After reopening, the same request returns its retained checkpoint. Find keys with list_book_checkpoints.' },
         };
       } else {

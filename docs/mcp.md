@@ -112,7 +112,7 @@ One condition has one code, whichever tool meets it:
 
 | Condition | Code |
 | --- | --- |
-| Arguments that do not fit the tool's schema, or a tool name ImageFlow does not have. For a malformed operation the message names the command and its zero-based position in the batch. | `INVALID_TOOL_ARGUMENTS` |
+| Arguments that do not fit the tool's schema. For a malformed operation the message names the command and its zero-based position in the batch. | `INVALID_TOOL_ARGUMENTS` |
 | A spread ID that names no spread, in a command, a preview target or an inspection | `SPREAD_NOT_FOUND` |
 | Another preview or inspection target the book does not have: a page number, a side, a box or element that is not drawn, a layout family, a picker control | `PREVIEW_TARGET_NOT_FOUND` |
 | A cover check, preview, inspection or command in a format without an exterior cover | `COVER_UNAVAILABLE` |
