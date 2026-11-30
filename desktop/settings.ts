@@ -105,7 +105,8 @@ export class SettingsStore {
     // Betas up to beta.30 stored the channel with every write, a window resize included, so nearly every beta
     // installation has "beta" in its file without anyone having chosen it, and a choice cannot be told from that. The
     // first final release that runs on a profile therefore drops a stored Beta, once: testers graduate to Stable with
-    // 1.0.0. The mark of that is saved with the next write, and from then on a stored Beta is a choice and stays.
+    // 1.0.0. The mark of that is saved with the next write, and from then on a stored Beta is a choice and stays. A
+    // channel chosen under this version or a later one, beta or final, carries the mark from the start (`update`).
     const graduating = this.finalRelease && saved[graduatedKey] !== true;
     this.graduated ||= saved[graduatedKey] === true;
     // One setting at a time: a value this version cannot read keeps its default here and costs the others nothing.
@@ -120,7 +121,11 @@ export class SettingsStore {
     catch (error) {
       for (const key of syncKeys) if (key in saved) kept[key] = saved[key];
       console.warn('ImageFlow could not read its sync setting; sync is off.', error);
+      this.kept = kept;
+      return;
     }
+    // The question has one answer this version knows; any other is kept like the rest that it cannot read.
+    if (syncBooksUnchosen !== undefined && syncBooksUnchosen !== null && syncBooksUnchosen !== true) kept.syncBooksUnchosen = syncBooksUnchosen;
     this.kept = kept;
   }
 
@@ -132,13 +137,16 @@ export class SettingsStore {
       // That set-up is not replaced by itself: without a backend this version reads, a set-up has nothing to belong to.
       for (const key of Object.keys(patch as object)) for (const named of key === 'sync' ? syncKeys : syncKeys.includes(key) ? [] : [key]) delete kept[named];
       const channelChosen = this.channelChosen || 'updateChannel' in (patch as object);
+      // A channel named here was chosen, so it is stored with the mark that keeps a final release from dropping it.
+      const graduated = this.graduated || 'updateChannel' in (patch as object);
       const { updateChannel, ...rest } = next;
       await mkdir(dirname(this.file), { recursive: true });
-      await writeFile(this.file + '.tmp', JSON.stringify({ ...rest, ...(channelChosen ? { updateChannel } : {}), ...(this.graduated ? { [graduatedKey]: true } : {}), ...kept }, null, 2) + '\n');
+      await writeFile(this.file + '.tmp', JSON.stringify({ ...rest, ...(channelChosen ? { updateChannel } : {}), ...(graduated ? { [graduatedKey]: true } : {}), ...kept }, null, 2) + '\n');
       await rename(this.file + '.tmp', this.file);
       this.value = next;
       this.kept = kept;
       this.channelChosen = channelChosen;
+      this.graduated = graduated;
       return next;
     });
     this.writes = write.then(() => {}, () => {});

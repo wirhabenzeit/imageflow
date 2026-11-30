@@ -23,7 +23,8 @@ export function validateReleaseSecrets(env = process.env) {
   }
 }
 /** The tags the release workflow publishes: final versions and betas. Rehearsals (`-test.N`) and other prereleases stay drafts (release-publish.mjs). */
-export const publishedTag = (tag) => /^v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(tag ?? '');
+export const betaVersion = (version) => /^\d+\.\d+\.\d+-beta\.\d+$/.test(version ?? '');
+export const publishedTag = (tag) => /^v\d+\.\d+\.\d+$/.test(tag ?? '') || (!!tag?.startsWith('v') && betaVersion(tag.slice(1)));
 /**
  * A release people install needs the Developer ID provisioning profile: without it the app is signed without iCloud
  * (docs/signing.md), which nothing else would notice. Required when the workflow runs for a tag it will publish;

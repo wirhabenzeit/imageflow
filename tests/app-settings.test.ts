@@ -269,6 +269,35 @@ test('the first final release drops the Beta that betas stored unasked, once, an
   await assert.rejects(again.update({ updateChannelGraduated: false }), /Invalid app settings/);
 });
 
+test('a Beta chosen on a beta build with this rule survives the final release it leads to', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-channel-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  const betaDefaults = { ...defaultSettings, updateChannel: 'beta' as const };
+  // A fresh beta installation, and one upgraded from a beta that stored Beta unasked: choosing in Settings marks both.
+  for (const before of [undefined, { appearance: 'system', automaticUpdates: true, updateChannel: 'beta' }]) {
+    await rm(file, { force: true });
+    if (before) await writeFile(file, JSON.stringify(before));
+    const beta = new SettingsStore(file, betaDefaults); await beta.load();
+    await beta.update({ updateChannel: 'stable' });
+    await beta.update({ updateChannel: 'beta' });
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { appearance: 'system', automaticUpdates: true, updateChannel: 'beta', updateChannelGraduated: true });
+    const final = new SettingsStore(file, defaultSettings, true); await final.load();
+    assert.equal(final.value.updateChannel, 'beta');
+  }
+});
+
+test('an answer to the sync question that this version does not know is kept', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'if-settings-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'settings.json');
+  await writeFile(file, JSON.stringify({ appearance: 'dark', automaticUpdates: true, syncBooksUnchosen: 'later' }));
+  const store = new SettingsStore(file); await store.load();
+  assert.equal(store.value.syncBooksUnchosen, undefined);
+  await store.update({ appearance: 'light' });
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).syncBooksUnchosen, 'later');
+});
+
 test('a stored Stable survives the first final release, and a fresh final installation keeps a later Beta', async (t) => {
   const folder = await mkdtemp(join(tmpdir(), 'if-channel-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
