@@ -2,7 +2,7 @@ import type { BookMenuState } from './desktop';
 import { showsProperty } from './photo-view';
 import { propertySpec } from './source-properties';
 
-type Spec = { label: string | ((state: BookMenuState) => string); accelerator?: string; registerAccelerator?: boolean; contextLabel?: string;
+type Spec = { label: string | ((state: BookMenuState) => string); accelerator?: string; registerAccelerator?: boolean;
   enabled: (state: BookMenuState) => boolean; checked?: (state: BookMenuState) => boolean };
 const book = (s: BookMenuState) => s.document && !s.busy;
 const writable = (s: BookMenuState) => book(s) && s.writable;
@@ -31,7 +31,7 @@ export const commandRegistry = {
   'import-photos': { label: 'Import from Photos…', enabled: writable },
   'copy-assets': { label: 'Copy Assets into Book', enabled: writable, checked: s => s.importMode !== 'link' },
   'manage-sources': { label: 'Manage Assets…', enabled: book },
-  'add-spread': { label: 'New Spread', contextLabel: 'New Spread After', accelerator: 'CmdOrCtrl+Shift+N', enabled: spread('add-spread') },
+  'add-spread': { label: 'New Spread', accelerator: 'CmdOrCtrl+Shift+N', enabled: spread('add-spread') },
   'duplicate-spread': { label: s => (s.selectionCount ?? 1) > 1 ? 'Duplicate ' + s.selectionCount + ' Spreads' : 'Duplicate Spread', accelerator: 'CmdOrCtrl+D', enabled: spread('duplicate-spread') },
   'delete-spread': { label: s => (s.selectionCount ?? 1) > 1 ? 'Delete ' + s.selectionCount + ' Spreads' : 'Delete Spread', accelerator: 'Backspace', registerAccelerator: false, enabled: spread('delete-spread') },
   'move-spread-start': { label: 'Move to Start', enabled: spread('move-spread-up') },
@@ -43,7 +43,7 @@ export const commandRegistry = {
   reload: { label: 'Reload from Disk', enabled: book },
   sidebar: { label: s => s.sidebar ? 'Hide Sidebar' : 'Show Sidebar', accelerator: 'Ctrl+Command+S', enabled: s => s.document },
   inspector: { label: s => s.inspector ? 'Hide Inspector' : 'Show Inspector', accelerator: 'Alt+CmdOrCtrl+I', enabled: s => s.document },
-  sources: { label: s => s.sources ? 'Hide Sources' : 'Show Sources', accelerator: 'Alt+CmdOrCtrl+3', enabled: s => s.document },
+  sources: { label: s => s.sources ? 'Hide Assets' : 'Show Assets', accelerator: 'Alt+CmdOrCtrl+3', enabled: s => s.document },
   'layout-vertical': { label: 'Vertical', enabled: interior, checked: s => s.layout?.mode !== 'grid' },
   'layout-grid': { label: 'Grid', enabled: interior, checked: s => s.layout?.mode === 'grid' },
   'grid-columns': { label: 'Columns', enabled: s => interior(s) && s.layout?.mode === 'grid' },
@@ -91,7 +91,7 @@ export const commandRegistry = {
   'asset-launch': { label: 'Open Lightroom Classic', enabled: book },
   'asset-allow': { label: 'Allow Access to Photos…', enabled: book },
   'box-replace-photo': { label: 'Replace Photo…', enabled: writable },
-  'box-adjust-crop': { label: 'Adjust Crop…', enabled: writable },
+  'box-adjust-crop': { label: 'Adjust Crop', enabled: writable },
   'box-reset-crop': { label: 'Reset Crop', enabled: writable },
   'box-edit-caption': { label: 'Edit Caption…', enabled: writable },
   'box-rotate-left': { label: 'Rotate Left', enabled: writable },
@@ -113,10 +113,12 @@ export const commandRegistry = {
   'zoom-fit': { label: 'Zoom to Fit', enabled: s => s.document },
 } satisfies Record<string, Spec>;
 export type RegisteredCommand = keyof typeof commandRegistry;
-export function commandState(id: RegisteredCommand, state: BookMenuState, context = false) {
+export function commandState(id: RegisteredCommand, state: BookMenuState) {
   const spec: Spec = commandRegistry[id];
-  return { id, label: context && spec.contextLabel ? spec.contextLabel : typeof spec.label === 'function' ? spec.label(state) : spec.label,
+  return { id, label: typeof spec.label === 'function' ? spec.label(state) : spec.label,
     accelerator: spec.accelerator, registerAccelerator: spec.registerAccelerator, enabled: spec.enabled(state), checked: spec.checked?.(state) };
 }
 export const emptyMenuState: BookMenuState = { document: false, writable: false, busy: false, editing: false, textEditing: false,
   canExport: false, enabled: { 'add-spread': false, 'duplicate-spread': false, 'delete-spread': false, 'move-spread-up': false, 'move-spread-down': false } };
+// The label of a command whose label does not depend on the book, for a popup that offers the same action.
+export const commandLabel = (id: RegisteredCommand) => commandState(id, emptyMenuState).label;

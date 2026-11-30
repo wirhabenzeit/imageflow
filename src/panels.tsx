@@ -10,7 +10,7 @@ const limits = { left: [220, 420], right: [260, 520], bottom: [170, 600], settin
 // Which way a drag or arrow key grows a panel: the side panels and Book settings grow away from their edge, Sources
 // grows upwards.
 const growth = { left: 1, right: -1, bottom: -1, settings: 1 };
-const labels = { left: 'Resize project panel', right: 'Resize Inspector', bottom: 'Resize Sources', settings: 'Resize Book settings' };
+const labels = { left: 'Resize Sidebar', right: 'Resize Inspector', bottom: 'Resize Assets', settings: 'Resize Book settings' };
 const key = 'imageflow.workspace.v1';
 const initial = { ...defaults, leftHidden: false, rightHidden: false, bottomHidden: false };
 function bounded(side: Side, value: number) {

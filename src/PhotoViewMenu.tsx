@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { ActionMenu, Submenu } from './ActionMenu';
+import { commandLabel } from './commands';
 import { Icon } from './Icon';
 import { defaultPhotoView, lightroomUpdateLabel, photoViewChange, showsProperty, toggleProperty, validPhotoView } from './photo-view';
 import { activeProvidersOf } from './source-properties';
@@ -74,22 +75,28 @@ export function PhotoViewMenu({ view, update, custom, photos = true, providers =
   return <ActionMenu className="photo-view-menu" label={<>View <Icon name="chevron" /></>}>
     {children}
     {photos && <>
-      <button onClick={() => update({ sort: 'capture' })}>Capture Time{view.sort === 'capture' ? ' ✓' : ''}</button>
-      <button onClick={() => update({ sort: 'name' })}>Name{view.sort === 'name' ? ' ✓' : ''}</button>
-      <button onClick={() => update({ sort: 'import' })}>Import Order{view.sort === 'import' ? ' ✓' : ''}</button>
+      {/* The two submenus of View in the menu bar, with its labels. A popup nests one level, so the time gaps follow
+          a disabled heading where the menu bar has a third. */}
+      <Submenu label="Sort Photos By">
+        {(['capture', 'name', 'import'] as const).map((sort) => <button key={sort} aria-checked={view.sort === sort}
+          onClick={() => update({ sort })}>{commandLabel(`photos-sort-${sort}`)}</button>)}
+      </Submenu>
+      <Submenu label="Group Photos">
+        <button aria-checked={view.group === 'none'} onClick={() => update({ group: 'none' })}>{commandLabel('photos-group-none')}</button>
+        <button aria-checked={view.group === 'day'} onClick={() => update({ group: 'day' })}>{commandLabel('photos-group-day')}</button>
+        <hr />
+        <button disabled>By Time Gap</button>
+        {([30, 120, 360] as const).map((gapMinutes) => <button key={gapMinutes} aria-checked={view.group === 'gap' && view.gapMinutes === gapMinutes}
+          onClick={() => update({ group: 'gap', gapMinutes })}>{commandLabel(`photos-gap-${gapMinutes}`)}</button>)}
+        <button onClick={custom}>{commandLabel('photos-gap-custom')}</button>
+      </Submenu>
       <hr />
-      <button onClick={() => update({ group: 'none' })}>No Groups{view.group === 'none' ? ' ✓' : ''}</button>
-      <button onClick={() => update({ group: 'day' })}>Group by Day{view.group === 'day' ? ' ✓' : ''}</button>
-      {[30, 120, 360].map((gapMinutes) => <button key={gapMinutes} onClick={() => update({ group: 'gap', gapMinutes })}>
-        {gapMinutes === 30 ? '30 Minute Gap' : gapMinutes / 60 + ' Hour Gap'}{view.group === 'gap' && view.gapMinutes === gapMinutes ? ' ✓' : ''}</button>)}
-      <button onClick={custom}>Custom Time Gap…</button>
-      <hr />
-      <button onClick={() => update({ showTime: !view.showTime })}>Show Capture Time{view.showTime ? ' ✓' : ''}</button>
+      <button aria-checked={view.showTime} onClick={() => update({ showTime: !view.showTime })}>{commandLabel('photos-show-time')}</button>
     </>}
     {!photos && <hr />}
-    <button onClick={() => update({ showSource: !view.showSource })}>Show Source Indicators{view.showSource ? ' ✓' : ''}</button>
+    <button aria-checked={view.showSource} onClick={() => update({ showSource: !view.showSource })}>{commandLabel('photos-show-source')}</button>
     {photos && activeProvidersOf(providers).map(({ provider, label, properties }) => <Submenu key={provider} label={label}>
-      {properties.map((spec) => <button key={spec.id} onClick={() => update(toggleProperty(view, spec))}>{spec.viewLabel}{showsProperty(view, spec) ? ' ✓' : ''}</button>)}
+      {properties.map((spec) => <button key={spec.id} aria-checked={showsProperty(view, spec)} onClick={() => update(toggleProperty(view, spec))}>{spec.viewLabel}</button>)}
       {provider === 'lightroom' && outdated && <><hr /><button onClick={() => void window.imageflow?.showSettings('sources')}>{lightroomUpdateLabel}</button></>}
     </Submenu>)}
   </ActionMenu>;

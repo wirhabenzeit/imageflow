@@ -218,7 +218,7 @@ test('the Book check reports a missing or wrong file per list item', () => {
     files: { gpx1: { name: 'one.gpx', extension: '.gpx', text: '' }, notes: { name: 'notes.txt', extension: '.txt', text: '' } } } as unknown as RenderProject;
   const findings = fileErrors(book, { tracks }, { tracks: [{ id: 'a', track: 'gpx1' }, { id: 'b', track: 'gone' }, { id: 'c', track: 'notes' }] }, 'Map');
   assert.deepEqual(findings.map(({ code, message, parameter, source }) => ({ code, message, parameter, source })), [
-    { code: 'file-missing', message: 'Map · Tracks 2 · GPX track: the assigned file is no longer in the project. Choose it again.', parameter: 'tracks', source: 'gone' },
+    { code: 'file-missing', message: 'Map · Tracks 2 · GPX track: the assigned file is no longer in the book. Choose it again.', parameter: 'tracks', source: 'gone' },
     { code: 'file-type', message: 'Map · Tracks 3 · GPX track: notes.txt is not a .gpx file. Choose another file.', parameter: 'tracks', source: 'notes' },
   ]);
   assert.match(findings[0].suggestion!, /\(item b, field track\)/);

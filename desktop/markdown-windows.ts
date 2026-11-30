@@ -61,7 +61,7 @@ export class MarkdownWindows {
       const source = document.book.project.texts[id];
       if (!source) throw new Error('This text source is no longer registered.');
       if (typeof source !== 'string' && source.linked) {
-        const choice = await dialog.showMessageBox(document.window, { type: 'question', message: 'Edit this external Markdown source?',
+        const choice = await dialog.showMessageBox(document.window, { type: 'question', message: 'Edit this external Markdown file?',
           detail: source.path + '\n\nEdit external writes directly to the original to preserve its tags, permissions and file links. An interrupted write may leave incomplete text. Copy first edits a copy inside this book and keeps all existing placements.',
           buttons: ['Edit external', 'Copy first', 'Abort'], defaultId: 1, cancelId: 2 });
         if (choice.response === 2) return;

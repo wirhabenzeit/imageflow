@@ -203,7 +203,7 @@ export async function collectSources(book: OpenProject, keys?: readonly string[]
       return book;
     }
     const after = await captureProjectInputs(book.folder);
-    if (before.revision !== after.revision || before.observation !== after.observation) throw new Error('Sources changed while collecting assets. Please retry.');
+    if (before.revision !== after.revision || before.observation !== after.observation) throw new Error('Assets changed while they were collected. Please retry.');
     files.project.importMode = 'copy';
     return await updateProject(book, files, true, { origin: 'app', label: 'Collect assets' });
   } catch (error) {
@@ -262,7 +262,7 @@ export async function removeSources(book: OpenProject, keys: readonly string[]) 
   if (sources.length !== new Set(keys).size) throw new Error('An asset changed. Select it again.');
   const files = filesOf(book);
   removeFromBook(files, sources);
-  return updateProject(book, files, true, { origin: 'app', label: 'Remove sources' });
+  return updateProject(book, files, true, { origin: 'app', label: 'Remove assets' });
 }
 
 /** Thrown by a Save a Copy cancelled while it materialized photos; nothing was created. */
@@ -312,7 +312,7 @@ export async function saveDocumentCopy(source: OpenProject, destination: string,
     const after = await captureProjectInputs(source.folder);
     // Without all files included, a photo without a file is copied as its entry: that it changed in its source, or that a
     // preview of it came, changes nothing of the copy.
-    if (includeAssets ? before.revision !== after.revision || before.observation !== after.observation : before.content !== after.content) throw new Error('Sources changed while preparing the saved copy. Retry after the external save finishes.');
+    if (includeAssets ? before.revision !== after.revision || before.observation !== after.observation : before.content !== after.content) throw new Error('Assets changed while preparing the saved copy. Retry after the external save finishes.');
   }, { keepLineage });
   if (!includeAssets) await transferSourceAccess(book.folder, result, sourceEntries(book));
   // A copy of the user's own book is theirs too (ADR 0006).

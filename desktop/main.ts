@@ -424,7 +424,7 @@ async function openDocumentLocation(document: DocumentSession, action: 'reveal' 
   const source = action === 'text' && id ? document.book.project.texts[id] : undefined;
   const path = action === 'template' ? await templateFolder(document.book.folder)
     : source ? await textSourcePath(document.book.folder, source, id) : undefined;
-  if (!path) throw new Error('Choose a text source first.');
+  if (!path) throw new Error('Choose a text first.');
   const error = await shell.openPath(path);
   if (error) throw new Error(error);
 }
@@ -2123,7 +2123,7 @@ async function receiveLightroomPhotos(sent: SentPhotos) {
     if (!document) return;
   }
   focus(document.window);
-  if (document.book.readOnly) throw new Error('This book is read-only. Use New Project to make an editable copy, then send the photos again.');
+  if (document.book.readOnly) throw new Error('This book is read-only. Use File → New Book… to make an editable copy, then send the photos again.');
   await importLightroomPhotos(document, sent);
 }
 
@@ -2500,7 +2500,7 @@ void app.whenReady().then(async () => {
         if (typeof entry === 'object' && 'type' in entry) return [{ type: 'separator' }];
         const request = typeof entry === 'string' ? { command: entry } : entry;
         if (!Object.hasOwn(commandRegistry, request.command)) return [];
-        const item = commandState(request.command, state, true);
+        const item = commandState(request.command, state);
         const children = request.items && build(request.items, depth + 1);
         return [{ ...item, label: typeof request.label === 'string' ? request.label.slice(0, 200) : item.label,
           enabled: item.enabled && request.enabled !== false, registerAccelerator: false,
@@ -2705,10 +2705,10 @@ void app.whenReady().then(async () => {
     if (!document || document.closing || quitting) return { error: 'Request is only available to an open book.' };
     try {
       // Only mutations take the book lock; dialogs and window loading must not block other editors' autosaves.
-      if (!request || typeof request !== 'object') throw new Error('Choose a Markdown source.');
+      if (!request || typeof request !== 'object') throw new Error('Choose a text.');
       if ('id' in request && typeof request.id === 'string') await markdownWindows.open(document, { id: request.id });
       else if ('name' in request && typeof request.name === 'string') await markdownWindows.open(document, { name: request.name });
-      else throw new Error('Choose a Markdown source or a name for new text.');
+      else throw new Error('Choose a text or a name for a new one.');
       return { value: undefined };
     } catch (error) { return { error: errorMessage(error) }; }
   });
@@ -2836,7 +2836,7 @@ void app.whenReady().then(async () => {
       message = 'Renamed to ' + sourceEntries(next).find(({ key }) => key === source.key)!.name + '.';
     }
     else if (request.action === 'locate-folder') {
-      const choice = await dialog.showOpenDialog(owner, { title: 'Locate Missing Sources in Folder', buttonLabel: 'Locate',
+      const choice = await dialog.showOpenDialog(owner, { title: 'Locate Missing Assets in Folder', buttonLabel: 'Locate',
         properties: ['openDirectory', 'treatPackageAsDirectory'] });
       if (!choice.canceled && choice.filePaths[0]) {
         // Every missing source the folder holds is located and approved, not only the selected ones (F-045): choosing

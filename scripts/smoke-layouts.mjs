@@ -69,7 +69,7 @@ try {
   const setCrop = async (box, values) => {
     await openBox(box);
     const toolbar = w.locator('.crop-content');
-    await popupAction(app, w, toolbar.locator('.crop-more .action-menu-trigger'), 'Crop values…');
+    await popupAction(app, w, toolbar.locator('.crop-more .action-menu-trigger'), 'Crop Values…');
     for (const [label, value] of Object.entries(values)) {
       await rerendered(async () => {
         await toolbar.getByRole('spinbutton', { name: label, exact: true }).fill(String(value));
@@ -186,13 +186,13 @@ try {
 
   // Replacing a photo starts its crop over; removing one is a real edit.
   await openBox('Left photo');
-  await popupAction(app, w, w.locator('.crop-more .action-menu-trigger'), 'Replace photo…');
+  await popupAction(app, w, w.locator('.crop-more .action-menu-trigger'), 'Replace Photo…');
   const replace = w.getByRole('dialog', { name: 'Replace photo in Left photo' }).locator('[data-photo]:not(:disabled)').first();
   const replacement = await replace.getAttribute('data-photo');
   await rerendered(() => replace.click());
   assert.deepEqual((await settlements()).boxes.hero, { photo: replacement, params: {} });
   await w.waitForFunction(() => !document.querySelector('.crop-editor'));
-  // Backspace on the selected photo removes it as Remove photo does, in one Undo step (UI-020).
+  // Backspace on the selected photo removes it as Remove Photo does, in one Undo step (UI-020).
   await openBox('Right photo');
   const kept2 = (await settlements()).boxes.second.photo;
   await rerendered(() => w.keyboard.press('Backspace'));
@@ -202,7 +202,7 @@ try {
   await rerendered(() => button('Undo').click());
   assert.equal((await settlements()).boxes.second.photo, kept2);
   await openBox('Right photo');
-  await rerendered(() => popupAction(app, w, w.locator('.crop-more .action-menu-trigger'), 'Remove photo'));
+  await rerendered(() => popupAction(app, w, w.locator('.crop-more .action-menu-trigger'), 'Remove Photo'));
 
   // B → C (no photo boxes) → A: the replacement and removal hold, the other photos and their crops return.
   await rerendered(() => layout('Text spread').click());

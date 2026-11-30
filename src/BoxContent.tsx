@@ -3,6 +3,7 @@ import { CaptionField } from './CaptionField';
 import type { ReactNode } from 'react';
 import { Icon } from './Icon';
 import { ActionMenu, Submenu } from './ActionMenu';
+import { commandLabel } from './commands';
 import { Field } from './Fields';
 import type { ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
@@ -59,7 +60,7 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
   }
   const pick = <select className="box-photo-pick" aria-label={(assigned ? 'Replace photo in ' : 'Choose photo for ') + label} value=""
     onChange={(event) => choosePhoto(event.target.value)}>
-    <option value={assigned ?? ''}>{assigned ? 'Replace photo…' : 'Choose photo…'}</option>
+    <option value={assigned ?? ''}>{assigned ? 'Replace Photo…' : 'Choose Photo…'}</option>
     {Object.entries(summary.photoIndex).filter(([photo]) => photo !== assigned).map(([photo, entry]) =>
       <option key={photo} value={photo} disabled={!summary.photos[photo]}>
         {photoName(summary, photo) + (summary.photos[photo] ? '' : ' (missing)')}</option>)}
@@ -97,10 +98,10 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
       <p className="muted crop-summary">{[placement.zoom !== 1 ? 'Zoomed ' + placement.zoom.toFixed(1) + '×' : '',
         moved ? 'Moved' : '', moved && !ownCrop ? 'From another layout' : ''].filter(Boolean).join(' · ')}</p>
       <div className="box-actions">
-        {adjustCrop && <button type="button" onClick={adjustCrop}>Adjust crop…</button>}
+        {adjustCrop && <button type="button" onClick={adjustCrop}>Adjust Crop</button>}
         <button type="button" disabled={!moved} onClick={() => change((item) => {
           if (item.boxes[box]?.photo) setPlacement(item.boxes[box], item.definition, centered);
-        }, 'Crop reset')}>Reset crop</button>
+        }, 'Crop reset')}>Reset Crop</button>
       </div>
       {cropValues}
     </div>}
@@ -136,16 +137,16 @@ function CropPhotoActions({ summary, assigned, label, choose, remove, fields, tu
   }, [open]);
   return <div ref={root} className="crop-actions">
     <ActionMenu className="crop-more" label={<><Icon name="cog" size={16} /><span className="visually-hidden">More photo actions</span></>}>
-      <button type="button" onClick={() => setOpen('photos')}>Replace photo…</button>
+      <button type="button" onClick={() => setOpen('photos')}>{commandLabel('box-replace-photo')}</button>
       {/* Backspace and Delete do the same while the photo is selected (UI-020). */}
-      <button type="button" disabled={!assigned} onClick={remove} aria-keyshortcuts="Backspace">Remove photo</button>
-      {fields && <button type="button" onClick={() => setOpen('values')}>Crop values…</button>}
+      <button type="button" disabled={!assigned} onClick={remove} aria-keyshortcuts="Backspace">{commandLabel('box-remove-photo')}</button>
+      {fields && <button type="button" onClick={() => setOpen('values')}>Crop Values…</button>}
       {turn && assigned && <>
         <hr />
-        <button type="button" onClick={() => turn('left')}>Rotate left</button>
-        <button type="button" onClick={() => turn('right')}>Rotate right</button>
-        <button type="button" onClick={() => turn('flip-horizontal')}>Flip horizontally</button>
-        <button type="button" onClick={() => turn('flip-vertical')}>Flip vertically</button>
+        <button type="button" onClick={() => turn('left')}>{commandLabel('box-rotate-left')}</button>
+        <button type="button" onClick={() => turn('right')}>{commandLabel('box-rotate-right')}</button>
+        <button type="button" onClick={() => turn('flip-horizontal')}>{commandLabel('box-flip-horizontal')}</button>
+        <button type="button" onClick={() => turn('flip-vertical')}>{commandLabel('box-flip-vertical')}</button>
       </>}
     </ActionMenu>
     {open && <div ref={panel} className="crop-action-panel" role="dialog" aria-label={open === 'photos' ? 'Replace photo in ' + label : 'Crop values'}>
@@ -200,15 +201,15 @@ export function TextContent({ summary, spread, box, label, change, importText, i
       <Submenu label={assigned ? 'Replace Text' : 'Choose Text'}>
         {others.map(({ id, title, file }) => <button key={id} title={file} onClick={() => assign(id)}>{title}</button>)}
         {others.length > 0 && <hr />}
-        <button onClick={importText}>Choose Markdown File…</button>
+        <button onClick={importText}>{commandLabel('box-replace-text')}</button>
       </Submenu>
       {linked && <>
         <hr />
-        <button disabled={!readable || !quickLook} onClick={() => assigned && quickLook?.({ kind: 'text', id: assigned })}>Show in Quick Look</button>
-        <button disabled={!readable} onClick={() => assigned && void window.imageflow?.sourceAction({ action: 'open', key: 'markdown:' + assigned })}>Edit in Default App</button>
+        <button disabled={!readable || !quickLook} onClick={() => assigned && quickLook?.({ kind: 'text', id: assigned })}>{commandLabel('asset-preview')}</button>
+        <button disabled={!readable} onClick={() => assigned && void window.imageflow?.sourceAction({ action: 'open', key: 'markdown:' + assigned })}>{commandLabel('asset-open')}</button>
       </>}
-      <button disabled={!assigned} onClick={() => assigned && void window.imageflow?.sourceAction({ action: 'reveal', key: 'markdown:' + assigned })}>Show in Finder</button>
-      <hr /><button disabled={!assigned} onClick={() => assign()}>Remove Text</button>
+      <button disabled={!assigned} onClick={() => assigned && void window.imageflow?.sourceAction({ action: 'reveal', key: 'markdown:' + assigned })}>{commandLabel('asset-reveal')}</button>
+      <hr /><button disabled={!assigned} onClick={() => assign()}>{commandLabel('box-remove-text')}</button>
     </ActionMenu>;
   }
   return <div className="box-content">
@@ -222,8 +223,8 @@ export function TextContent({ summary, spread, box, label, change, importText, i
           if (event.target.value === ':import') importText();
           else if (event.target.value) assign(event.target.value);
         }}>
-          <option value={assigned ?? ''}>{assigned ? 'Replace text…' : 'Choose text…'}</option>
-          <option value=":import">Choose Markdown file…</option>
+          <option value={assigned ?? ''}>{assigned ? 'Replace Text…' : 'Choose Text…'}</option>
+          <option value=":import">{commandLabel('box-replace-text')}</option>
           {choices.filter(([id]) => id !== assigned).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
         </select>
         {assigned && <button type="button" className="link" onClick={() => assign()}>Remove</button>}

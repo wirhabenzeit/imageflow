@@ -12,7 +12,7 @@ const slash = (path: string) => path.split(sep).join('/');
 function check(): TypecheckResult {
   const folder = realpathSync(workerData.folder);
   const root = realpathSync(join(folder, 'template'));
-  if (!inside(folder, root) || root === folder) throw new Error('template/ must stay inside the project.');
+  if (!inside(folder, root) || root === folder) throw new Error('template/ must stay inside the book.');
   const types = realpathSync(workerData.typesRoot);
   const lib = realpathSync(dirname(ts.getDefaultLibFilePath({})));
   const sources = new Map<string, string>();

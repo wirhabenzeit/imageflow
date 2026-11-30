@@ -121,7 +121,7 @@ export function configurePersistence(directory: string) { stateRoot = directory;
 
 async function stateFolder(folder: string, create: boolean) {
   // Reading before configuration finds no state. Writing without it must fail rather than put state somewhere unscoped.
-  if (!stateRoot) { if (create) throw new Error('Project persistence is not configured.'); return undefined; }
+  if (!stateRoot) { if (create) throw new Error('Book persistence is not configured.'); return undefined; }
   const key = await sourceBookKey(await realpath(folder));
   if (create) await mkdir(stateRoot, { recursive: true, mode: 0o700 });
   else if (!await lstat(stateRoot).catch(() => undefined)) return undefined;
@@ -173,7 +173,7 @@ async function manifest(folder: string, name: typeof names[number]) {
   const actual = await realpath(join(root, name));
   const path = relative(root, actual);
   if (!path || path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) {
-    throw new Error(name + ' points outside the project folder.');
+    throw new Error(name + ' points outside the book folder.');
   }
   return (await boundedFile(actual, maximumManifestBytes)).bytes;
 }
@@ -184,7 +184,7 @@ function validateManifest(name: typeof names[number], bytes: Buffer) {
   try { value = JSON.parse(bytes.toString('utf8')); }
   catch { throw new Error(name + ' contains invalid JSON in the pending save.'); }
   if (!(name === 'project.json' ? projectSchema : photoIndexSchema).safeParse(value).success) {
-    throw new Error(name + ' contains invalid project data in the pending save.');
+    throw new Error(name + ' contains invalid book data in the pending save.');
   }
 }
 
@@ -209,13 +209,13 @@ function decodeSource(name: typeof names[number], text: string) {
 function decodeJournal(bytes: Buffer): Journal {
   let value: unknown;
   try { value = JSON.parse(bytes.toString('utf8')); }
-  catch { throw new Error('The pending save journal contains invalid JSON. Preserve it and restore a valid journal before opening this project.'); }
+  catch { throw new Error('The pending save journal contains invalid JSON. Preserve it and restore a valid journal before opening this book.'); }
   const parsed = journalSchema.safeParse(value);
-  if (!parsed.success) throw new Error('The pending save journal has an unsupported version or invalid manifest entries. Preserve it before repairing this project.');
+  if (!parsed.success) throw new Error('The pending save journal has an unsupported version or invalid manifest entries. Preserve it before repairing this book.');
   const { transaction, manifests } = parsed.data;
   const checkpoint = parsed.data.version === 3 ? parsed.data.checkpoint : undefined;
   if (checkpoint !== undefined && parseCheckpoint(checkpoint)?.checkpoint !== transaction) {
-    throw new Error('The pending save journal has an invalid history record. Preserve it before repairing this project.');
+    throw new Error('The pending save journal has an invalid history record. Preserve it before repairing this book.');
   }
   return {
     transaction, checkpoint,
@@ -479,7 +479,7 @@ async function finishSave(folder: string, pending: NonNullable<Awaited<ReturnTyp
   }
   const current = await boundedFile(pending.path, maximumJournalBytes);
   if (current.info.ino !== pending.info.ino || current.info.dev !== pending.info.dev || !current.bytes.equals(pending.bytes)) {
-    throw new Error('The pending save journal changed during recovery. Preserve it and reopen the project after resolving the conflict.');
+    throw new Error('The pending save journal changed during recovery. Preserve it and reopen the book after resolving the conflict.');
   }
   // The journal stays until the history record is durable, so recovery can finish recording this save.
   if (journal.checkpoint) await appendCheckpoint(folder, journal.checkpoint, journal.transaction);
@@ -490,13 +490,13 @@ async function finishSave(folder: string, pending: NonNullable<Awaited<ReturnTyp
 export async function recoverProjectSave(folder: string, { readOnly = false }: { readOnly?: boolean } = {}) {
   // At most one journal per location. Loop in case a legacy journal sits beside one in App Support.
   for (let pending = await pendingJournal(folder); pending; pending = await pendingJournal(folder)) {
-    if (readOnly) throw new Error('This project has an interrupted save. Open it as a writable project to recover ' + pending.path + ' before checking or previewing it.');
+    if (readOnly) throw new Error('This book has an interrupted save. Open it as a writable book to recover ' + pending.path + ' before checking or previewing it.');
     await finishSave(await realpath(folder), pending, decodeJournal(pending.bytes));
   }
 }
 
 export async function persistProjectManifests(folder: string, before: ProjectManifests, after: ProjectManifests,
-  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Project edit' }) {
+  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Book edit' }) {
   const root = await realpath(folder);
   for (const name of names) {
     validateManifest(name, before[name]);
@@ -504,9 +504,9 @@ export async function persistProjectManifests(folder: string, before: ProjectMan
   }
   requireBookFormat(after);
   const internal = await stateFolder(root, true);
-  if (!internal) throw new Error('Could not create the project save directory.');
-  if (await pendingJournal(root)) throw new Error('A previous project save needs recovery. Reload this project before making another edit.');
-  for (const name of names) if (!(await manifest(root, name)).equals(before[name])) throw new Error('The project changed on disk. Reload before making more edits.');
+  if (!internal) throw new Error('Could not create the book save directory.');
+  if (await pendingJournal(root)) throw new Error('A previous book save needs recovery. Reload this book before making another edit.');
+  for (const name of names) if (!(await manifest(root, name)).equals(before[name])) throw new Error('The book changed on disk. Reload before making more edits.');
   const transaction = randomUUID();
   const line = checkpointLine(transaction, checkpoint, before, after);
   const edits = Object.fromEntries(names.map((name) => [name, before[name].equals(after[name])
@@ -532,13 +532,13 @@ export async function persistProjectManifests(folder: string, before: ProjectMan
     await finishSave(root, pending, { transaction, manifests: edits, checkpoint: line });
     complete = true;
   } catch (error) {
-    if (published) throw new CommittedProjectSaveError('The save was interrupted after its recovery journal was committed. Reload this project to finish saving before making more edits.', { cause: error });
+    if (published) throw new CommittedProjectSaveError('The save was interrupted after its recovery journal was committed. Reload this book to finish saving before making more edits.', { cause: error });
     throw error;
   } finally {
     if (!published || complete) {
       try { await rm(staging, { recursive: true }); }
       catch (error) {
-        if (published) throw new CommittedProjectSaveError('The project was saved, but its internal staging folder could not be removed. Reload the project before making more edits.', { cause: error });
+        if (published) throw new CommittedProjectSaveError('The book was saved, but its internal staging folder could not be removed. Reload the book before making more edits.', { cause: error });
         throw error;
       }
     }
@@ -558,16 +558,16 @@ async function readOwner(path: string) {
   const file = await boundedFile(path, 2048);
   let value: unknown;
   try { value = JSON.parse(file.bytes.toString('utf8')); }
-  catch { throw new Error('The project writer lock is invalid. Preserve ' + path + ' and resolve its ownership before opening the project.'); }
+  catch { throw new Error('The book writer lock is invalid. Preserve ' + path + ' and resolve its ownership before opening the book.'); }
   const result = ownerSchema.safeParse(value);
-  if (!result.success) throw new Error('The project writer lock is invalid. Preserve ' + path + ' and resolve its ownership before opening the project.');
+  if (!result.success) throw new Error('The book writer lock is invalid. Preserve ' + path + ' and resolve its ownership before opening the book.');
   return { ...file, owner: result.data };
 }
 
 type Owner = Awaited<ReturnType<typeof readOwner>>['owner'];
 const liveMessage = (owner: Owner) => owner.version === 1
-  ? 'This project has a legacy writer lock for a live or reused process ID. Close other ImageFlow sessions and resolve the recorded ownership before reopening.'
-  : 'This project is already open for editing in another ImageFlow session.';
+  ? 'This book has a legacy writer lock for a live or reused process ID. Close other ImageFlow sessions and resolve the recorded ownership before reopening.'
+  : 'This book is already open for editing in another ImageFlow session.';
 // Whether a recorded owner is a live writer. `directory` is the identity of the folder the lock is being claimed for.
 async function ownerLive(owner: Owner, directory: { device: string; inode: string }) {
   if (owner.version === 1) return processAlive(owner.pid);
@@ -597,12 +597,12 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
   });
   if (legacyOwner && await ownerLive(legacyOwner.owner, directoryIdentity)) throw new Error(liveMessage(legacyOwner.owner));
   const internal = await stateFolder(location, true);
-  if (!internal) throw new Error('Could not create the project lock directory.');
+  if (!internal) throw new Error('Could not create the book lock directory.');
   const gate = join(internal, 'writer-lock-acquire');
   try { await mkdir(gate, { mode: 0o700 }); }
   catch (error) {
     if (code(error) !== 'EEXIST') throw error;
-    throw new Error('Project lock acquisition is in progress or was interrupted. Close other ImageFlow instances and inspect ' + gate + ' before retrying.');
+    throw new Error('Book lock acquisition is in progress or was interrupted. Close other ImageFlow instances and inspect ' + gate + ' before retrying.');
   }
   const token = randomUUID();
   const path = join(internal, 'writer.lock');
@@ -667,7 +667,7 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
       }
     } catch (error) {
       if (code(error) !== 'ENOENT') {
-        throw new Error('Project ownership was retired, but its writer record could not be checked or removed. Preserve the remaining lock evidence in ' + internal + ' before repairing this project.', { cause: error });
+        throw new Error('Book ownership was retired, but its writer record could not be checked or removed. Preserve the remaining lock evidence in ' + internal + ' before repairing this book.', { cause: error });
       }
     } finally {
       // Releasing this capability always retires its proof, even when disk metadata needs manual repair.

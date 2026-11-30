@@ -57,10 +57,10 @@ export function isProjectInputPath(path: string) {
 export class ProjectRevisionError extends Error {
   constructor(readonly code: RevisionDiagnosticCode, readonly path?: string, options?: ErrorOptions) {
     const messages: Record<RevisionDiagnosticCode, string> = {
-      'source-changed': 'Project inputs changed during revision capture.',
-      'source-missing': 'A required project input is missing.',
-      'source-outside-project': 'A project input points outside its folder.',
-      'source-unreadable': 'A project input could not be read.',
+      'source-changed': 'Book inputs changed during revision capture.',
+      'source-missing': 'A required book input is missing.',
+      'source-outside-project': 'A book input points outside its folder.',
+      'source-unreadable': 'A book input could not be read.',
     };
     super(path ? messages[code] + ' ' + path : messages[code], options);
     this.name = 'ProjectRevisionError';
@@ -373,7 +373,7 @@ export class ProjectInputIndex {
 
   /** Input paths the watcher reported changed since `time`, at most `limit`. An unnamed change is the project folder. */
   changedSince(time: number, limit = 8) {
-    const paths = [...new Set(this.changes.filter(({ at }) => at >= time).map(({ path }) => path ?? '(project folder)'))];
+    const paths = [...new Set(this.changes.filter(({ at }) => at >= time).map(({ path }) => path ?? '(book folder)'))];
     return paths.slice(-limit);
   }
 

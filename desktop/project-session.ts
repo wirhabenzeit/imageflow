@@ -79,7 +79,7 @@ export class ProjectSession {
         texts: changedKeys(this.book.project.texts, book.project.texts),
         files: changedKeys(this.book.project.files, book.project.files),
       };
-      this.past.push({ files: filesOf(this.book), membership, label: label.slice(0, 160) || 'Project edit' });
+      this.past.push({ files: filesOf(this.book), membership, label: label.slice(0, 160) || 'Book edit' });
       if (this.past.length > 100) this.past.shift();
       this.future = [];
       this.resetBy = undefined;

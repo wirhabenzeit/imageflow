@@ -121,7 +121,7 @@ test('a pending committed save blocks new persistence and unrelated changed data
   const { root, folder } = await fixture();
   try {
     await publishJournal(folder);
-    await assert.rejects(persistProjectManifests(folder, before, after), /previous project save needs recovery/);
+    await assert.rejects(persistProjectManifests(folder, before, after), /previous book save needs recovery/);
     assert.deepEqual(await manifests(folder), before);
     await rm(await journalPath(folder));
     const external = Buffer.from(JSON.stringify({ ...project, title: 'Written by someone else' }));
@@ -144,7 +144,7 @@ test('read-only loading creates no internal folders and refuses recovery without
     const snapshot = await manifests(folder);
     const journal = await readFile(await journalPath(folder));
     const entries = await readdir(folder, { recursive: true });
-    await assert.rejects(loadProject(folder, cache, true), /Open it as a writable project to recover/);
+    await assert.rejects(loadProject(folder, cache, true), /Open it as a writable book to recover/);
     assert.deepEqual(await manifests(folder), snapshot);
     assert.deepEqual(await readFile(await journalPath(folder)), journal);
     assert.deepEqual(await readdir(folder, { recursive: true }), entries);
@@ -717,7 +717,7 @@ test('a legacy in-package pending save is recovered and then removed', async () 
     const legacy = join(folder, '.imageflow/persistence');
     await mkdir(legacy, { recursive: true });
     await writeFile(join(legacy, 'pending-save.json'), intendedJournal());
-    await assert.rejects(loadProject(folder, join(root, 'cache'), true), /Open it as a writable project to recover/);
+    await assert.rejects(loadProject(folder, join(root, 'cache'), true), /Open it as a writable book to recover/);
     await assert.rejects(persistProjectManifests(folder, before, after), /needs recovery/);
     await recoverProjectSave(folder);
     assert.deepEqual(await manifests(folder), after);

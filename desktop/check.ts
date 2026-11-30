@@ -119,7 +119,7 @@ export async function checkProject(
     result.revision = inputs.revision;
     if (parsed.data.expectedRevision && parsed.data.expectedRevision !== result.revision) {
       result.diagnostics.push({ code: 'revision-conflict', stage: 'project', severity: 'error',
-        message: 'The project inputs changed. Inspect the current revision before requesting an exact-revision check.' });
+        message: 'The book inputs changed. Inspect the current revision before requesting an exact-revision check.' });
       return result;
     }
     if (parsed.data.typescript) {
@@ -250,13 +250,13 @@ export async function checkProject(
         if (loaded ? !await stillDrawn() : !await inputsMatch()) {
           delete result.template;
           result.diagnostics = [{ code: 'source-changed', stage: 'project', severity: 'error',
-            message: 'Project inputs changed during this check. Run it again for current diagnostics.' }];
+            message: 'Book inputs changed during this check. Run it again for current diagnostics.' }];
         }
       } catch (captureError) {
         if (signal.aborted) throw error;
         delete result.template;
         result.diagnostics = [{ code: 'source-changed', stage: 'project', severity: 'error',
-          message: 'Project inputs could not be verified after the check: ' +
+          message: 'Book inputs could not be verified after the check: ' +
             (captureError instanceof Error ? captureError.message : String(captureError)) }];
       }
     }

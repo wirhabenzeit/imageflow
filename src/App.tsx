@@ -680,7 +680,7 @@ export function App() {
       if (template) files.project.template.version = template.version;
       if (JSON.stringify(files.project) === JSON.stringify(before.project) &&
           JSON.stringify(files.photoIndex) === JSON.stringify(before.photoIndex)) { applied = true; return; }
-      const label = (typeof notice === 'function' ? notice() : notice) ?? 'Project edit';
+      const label = (typeof notice === 'function' ? notice() : notice) ?? 'Book edit';
       // A structural edit shows in the book view and thumbnails while it saves (provisionalOrder).
       const ids = (spreads: readonly { id: string }[]) => spreads.map(({ id }) => id).join(' ');
       const structural = ids(files.project.spreads) !== ids(before.project.spreads);
@@ -896,16 +896,16 @@ export function App() {
           if (generation !== inputGeneration.current || current.current !== before) return;
           if ('error' in result) failReload(result.error);
           else if (result.value) adoptReload(result.value);
-          else failReload('Could not reload the project.');
+          else failReload('Could not reload the book.');
         } catch (error) {
           if (generation === inputGeneration.current && current.current === before) {
-            failReload(error instanceof Error ? error.message : 'Could not reload the project.');
+            failReload(error instanceof Error ? error.message : 'Could not reload the book.');
           }
         }
         return;
       }
       if (command !== 'new' && command !== 'open') return;
-      setBusy(command === 'new' ? 'Creating project…' : 'Opening project…');
+      setBusy(command === 'new' ? 'Creating book…' : 'Opening book…');
       const result = await api.openProject(command);
       if ('error' in result) throw new Error(result.error);
       // New/Open belongs to its own window; this editor keeps its book.
@@ -2359,7 +2359,7 @@ export function App() {
     <div className="editor-shell">
     <header className="toolbar">
       <div className="toolbar-actions project-context">
-        <button className="toolbar-icon" aria-label="Toggle project panel" aria-pressed={!panels.leftHidden} title="Toggle project panel (⌃⌘S)" onClick={() => togglePanel('left')}><Icon name="sidebarLeft" /></button>
+        <button className="toolbar-icon" aria-label="Toggle Sidebar" aria-pressed={!panels.leftHidden} title="Toggle Sidebar (⌃⌘S)" onClick={() => togglePanel('left')}><Icon name="sidebarLeft" /></button>
         {!nativeDocumentTitle && <div className="project-identity" title={summary?.folder}
           onContextMenu={(event) => { event.preventDefault(); void api?.documentProxy('path'); }}
           onClick={(event) => { if (event.metaKey) void api?.documentProxy('path'); }}>
@@ -2397,7 +2397,7 @@ export function App() {
       style={{ '--left-content': panels.left + 'px', '--right-content': panels.right + 'px', '--left-panel': panels.leftHidden ? '0px' : panels.left + 'px', '--right-panel': panels.rightHidden ? '0px' : panels.right + 'px',
         '--bottom-panel': panels.bottomHidden ? '0px' : panels.bottom + 'px', '--bottom-divider': panels.bottomHidden ? '0px' : '6px',
         '--left-divider': panels.leftHidden ? '0px' : '6px', '--right-divider': panels.rightHidden ? '0px' : '6px' } as CSSProperties}>
-      <aside className={'project-panel' + (panels.leftHidden ? ' is-collapsed' : '')} aria-label="Project" inert={panels.leftHidden} aria-hidden={panels.leftHidden}>
+      <aside className={'project-panel' + (panels.leftHidden ? ' is-collapsed' : '')} aria-label="Sidebar" inert={panels.leftHidden} aria-hidden={panels.leftHidden}>
         <div ref={projectContent} className="project-panel-content" style={{ '--settings-height': settingsHeight + 'px' } as CSSProperties}>
         <div className="project-head">
 
@@ -2421,12 +2421,12 @@ export function App() {
           <div className="spread-bar">
             <span className="eyebrow">Spreads</span>
             <div className="icon-actions">
-              <button aria-label="Add" title="Add spread" disabled={!canAdd} onClick={() => add()}><Icon name="add" /></button>
-              <button aria-label="Duplicate" title={selectedSpreads.length > 1 ? `Duplicate ${selectedSpreads.length} spreads` : 'Duplicate spread'} disabled={!canDuplicate}
+              <button aria-label="Add" title="New Spread" disabled={!canAdd} onClick={() => add()}><Icon name="add" /></button>
+              <button aria-label="Duplicate" title={selectedSpreads.length > 1 ? `Duplicate ${selectedSpreads.length} Spreads` : 'Duplicate Spread'} disabled={!canDuplicate}
                 onClick={() => { if (selectedSpreads.length > 1) duplicateSelected(selectedSpreads); else add(true); }}><Icon name="duplicate" /></button>
-              <button aria-label="Move spread up" title="Move up (⌥⌘↑)" disabled={!canMoveUp} onClick={() => moveSelected(selectedSpreads, 'up')}><Icon name="up" /></button>
-              <button aria-label="Move spread down" title="Move down (⌥⌘↓)" disabled={!canMoveDown} onClick={() => moveSelected(selectedSpreads, 'down')}><Icon name="down" /></button>
-              <button aria-label="Delete" title={selectedSpreads.length > 1 ? `Delete ${selectedSpreads.length} spreads` : 'Delete spread'} disabled={!canDelete}
+              <button aria-label="Move spread up" title="Move Up (⌥⌘↑)" disabled={!canMoveUp} onClick={() => moveSelected(selectedSpreads, 'up')}><Icon name="up" /></button>
+              <button aria-label="Move spread down" title="Move Down (⌥⌘↓)" disabled={!canMoveDown} onClick={() => moveSelected(selectedSpreads, 'down')}><Icon name="down" /></button>
+              <button aria-label="Delete" title={selectedSpreads.length > 1 ? `Delete ${selectedSpreads.length} Spreads` : 'Delete Spread'} disabled={!canDelete}
                 onClick={() => deleteSelected(selectedSpreads)}><Icon name="delete" /></button>
             </div>
           </div>
@@ -2503,10 +2503,10 @@ export function App() {
       <div className="workspace-center">
         <div ref={canvasWrap} className="canvas-wrap">
           {summary && <div className="canvas-zoom-controls" role="toolbar" aria-label="Book zoom">
-            <button type="button" aria-label="Zoom book out" title="Zoom out (⌘−)" disabled={!(canvasReady || agentRendering) || zoom <= .3}
+            <button type="button" aria-label="Zoom book out" title="Zoom Out (⌘−)" disabled={!(canvasReady || agentRendering) || zoom <= .3}
               onClick={() => setZoom((value) => value / 1.2)}><Icon name="minus" /></button>
             <span className="canvas-zoom-value" title={zoom > 1 ? 'Zoom relative to Fit. Hold Space and drag to pan.' : 'Zoom relative to the fitted view'}>{zoom === 1 ? 'Fit' : Math.round(zoom * 100) + '%'}</span>
-            <button type="button" aria-label="Zoom book in" title="Zoom in (⌘+)" disabled={!(canvasReady || agentRendering) || zoom >= 3}
+            <button type="button" aria-label="Zoom book in" title="Zoom In (⌘+)" disabled={!(canvasReady || agentRendering) || zoom >= 3}
               onClick={() => setZoom((value) => value * 1.2)}><Icon name="plus" /></button>
             {zoom !== 1 && <button type="button" className="canvas-return-fit" onClick={() => setZoom(1)} title="Restore the fitted view and reading position">Return to Fit</button>}
           </div>}
@@ -2661,7 +2661,7 @@ export function App() {
                 blocked={blockedInline || undefined}
                 edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}
                 actions={!editing.owner && editPhotoBox && !cropBlocked(editing.spread, editPhotoBox)
-                  ? <button type="button" onClick={() => startCrop(editing.spread, editPhotoBox, inline.target.page)}>Adjust crop…</button>
+                  ? <button type="button" onClick={() => startCrop(editing.spread, editPhotoBox, inline.target.page)}>Adjust Crop</button>
                   : editElement && editorOf(editing.spread, editElement)
                     ? <button type="button" onClick={() => openElementEditor(editing.spread, editElement, inline.target.page)}>
                       {(editorOf(editing.spread, editElement)!.label ?? 'Open editor') + '…'}</button> : undefined}>
@@ -2690,7 +2690,7 @@ export function App() {
         {/* The panels show from the start, before the book has loaded: what they hold fills in as it arrives. */}
         {!panels.bottomHidden ? <PanelDivider side="bottom" size={panels.bottom} maximum={bottomMaximum} resize={resizePanel} onResizing={setResizing} /> : <div />}
         <div className="sources-host" inert={panels.bottomHidden} aria-hidden={panels.bottomHidden}>
-        {sourcesPanel || <section className="sources" aria-label="Sources" aria-busy="true"><div className="sources-bar" /></section>}
+        {sourcesPanel || <section className="sources" aria-label="Assets" aria-busy="true"><div className="sources-bar" /></section>}
         </div>
       </div>
       {!panels.rightHidden ? <PanelDivider side="right" size={panels.right} resize={resizePanel} onResizing={setResizing} /> : <div />}

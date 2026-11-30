@@ -77,11 +77,11 @@ try {
   await menuAction(app, 'Zoom In');
   await page.waitForTimeout(250);
   const beforePanel = await anchor();
-  await menuAction(app, 'Hide Sources');
+  await menuAction(app, 'Hide Assets');
   await page.waitForTimeout(250);
   const afterPanel = await anchor();
   assert.ok(Math.abs(beforePanel.relative - afterPanel.relative) < .025, 'Panel changes preserve the reading position at manual zoom');
-  await menuAction(app, 'Show Sources');
+  await menuAction(app, 'Show Assets');
   await page.waitForTimeout(250);
   // The spread context menu selects its target and leaves presentation in the main menu.
   await app.evaluate(({ Menu }) => {

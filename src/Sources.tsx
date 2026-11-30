@@ -53,7 +53,7 @@ type SourcesProps = {
 };
 
 
-// The Assets tab holds the book's other assets: the files of file parameters. It is offered when the template has such
+// The Files tab holds the book's other assets: the files of file parameters. It is offered when the template has such
 // parameters or the book already holds files, so a book without any does not carry an empty tab.
 const hasAssets = (summary: ProjectSummary, fileTypes: string[]) => fileTypes.length > 0 || Object.keys(summary.project.files).length > 0;
 
@@ -62,9 +62,9 @@ function SourceTabs({ summary, tab, setTab, assets, filtered = {} }: { summary: 
   const tabs: [SourcesTab, string, number][] = [
     ['photo', 'Photos', Object.keys(summary.photoIndex).length],
     ['text', 'Texts', Object.keys(summary.project.texts).length],
-    ...(assets ? [['assets', 'Assets', Object.keys(summary.project.files).length] as [SourcesTab, string, number]] : []),
+    ...(assets ? [['assets', 'Files', Object.keys(summary.project.files).length] as [SourcesTab, string, number]] : []),
   ];
-  return <div className="segmented" role="tablist" aria-label="Source type">
+  return <div className="segmented" role="tablist" aria-label="Asset type">
     {tabs.map(([kind, label, count]) => <button key={kind} role="tab" aria-selected={tab === kind}
       aria-label={filtered[kind] !== undefined ? label + ', ' + filtered[kind] + ' of ' + count + ' shown' : undefined}
       onClick={() => setTab(kind)}>{label} <span className="count">{filtered[kind] !== undefined ? filtered[kind] + '/' + count : count}</span></button>)}
@@ -84,7 +84,7 @@ export function Sources(props: SourcesProps) {
   // The last file removed while its tab is open takes the tab with it; the strip shows photos again.
   if (tab !== 'assets' || !assets) return <SourceStrip {...props} tab={tab === 'assets' ? 'photo' : tab} assets={assets} />;
   const tabs = <SourceTabs summary={summary} tab={tab} setTab={setTab} assets filtered={filteredCounts(summary, filters, usage)} />;
-  if (!api) return <section className="sources" aria-label="Sources"><div className="sources-bar">{tabs}</div></section>;
+  if (!api) return <section className="sources" aria-label="Assets"><div className="sources-bar">{tabs}</div></section>;
   return <SourceManager embedded view={view} api={api} summary={summary} adopt={changed} disabled={busy} quickLook={quickLook} tabs={tabs}
     fileTypes={fileTypes} importFiles={(files) => { if (writable && !busy) importFileRequest(files); }} />;
 }
@@ -226,7 +226,7 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
   const change = (next: PhotoFilter) => setFilter(tab, next);
   const providers = useMemo(() => bookPhotoProviders(summary), [summary]);
 
-  return <section className="sources" aria-label="Sources" onDragOver={(event) => {
+  return <section className="sources" aria-label="Assets" onDragOver={(event) => {
     if (writable && event.dataTransfer.types.includes('Files')) event.preventDefault();
   }} onDrop={(event) => {
     event.preventDefault();
@@ -245,7 +245,7 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
       aria-label={tab === 'photo' ? 'Photos' : 'Texts'} onKeyDown={keys}>
       {!items.length && <p className="source-empty muted">{filterActive(filter) && (tab === 'photo' ? Object.keys(summary.photoIndex).length : Object.keys(summary.project.texts).length)
         ? <>No {noun} match the filters. <button type="button" className="link" onClick={() => change({})}>Clear Filters</button></>
-        : tab === 'photo' ? 'No photos yet. Import photos or drop them here.' : 'No Markdown sources yet. Import a .md file or drop it here.'}</p>}
+        : tab === 'photo' ? 'No photos yet. Import photos or drop them here.' : 'No texts yet. Import a Markdown file or drop it here.'}</p>}
       {tab === 'photo' && view.value.group !== 'none' ? groups.map((group) => {
         const count = (group.ids.length === group.total ? group.total : group.ids.length + ' of ' + group.total) +
           (unused ? ' unused' : group.ids.length === 1 && group.total === 1 ? ' photo' : ' photos');

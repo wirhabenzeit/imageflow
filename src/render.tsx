@@ -2449,7 +2449,7 @@ export async function startRender(root: HTMLElement) {
   });
   try {
     const response = await fetch(location.pathname + '/data');
-    if (!response.ok) throw new Error('Could not load the project. Reload and try again.');
+    if (!response.ok) throw new Error('Could not load the book. Reload and try again.');
     const book: RenderProject = await response.json();
     step('data');
     document.title = book.project.title;

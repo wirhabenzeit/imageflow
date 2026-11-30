@@ -96,7 +96,7 @@ export type RenderSessions = Map<string, { book: OpenProject; mode: RenderProjec
 const viewPath = /^\/render\/([a-f0-9-]{36})(?:\/(.*))?$/;
 /** A request named a revision of the book that is no longer the current one (`currentBook`). */
 export class StaleBookError extends Error {
-  constructor(message = 'The project changed. Try again using the current project.') { super(message); this.name = 'StaleBookError'; }
+  constructor(message = 'The book changed. Try again using the current book.') { super(message); this.name = 'StaleBookError'; }
 }
 
 /** The book is held by another operation (a save, a reload, a sync); `run` reports it as `BOOK_BUSY`. */
@@ -1747,7 +1747,7 @@ export class DocumentSession {
     this.projectSession!.adoptExternal(book);
     // One Undo step removes what the import added, and what it placed in a box (F-044). Copied files stay in the book
     // for Redo, as when assets are removed; sources the book already held are kept.
-    this.projectSession!.record(next, 'Import sources', true, false);
+    this.projectSession!.record(next, 'Import assets', true, false);
     return { summary: this.activate(next), imported, counts };
   }
 
@@ -1895,11 +1895,11 @@ export class DocumentSession {
         progress: ({ done, total }) => { if (total) { if (done < total) progress('Preparing originals', { done, total }); else progress('Preparing export…'); } } });
       if (job.signal.aborted) return null;
       const loaded = await this.projectSession.inputs.capture();
-      if (before.revision !== loaded.revision || before.observation !== loaded.observation) throw new Error('Sources changed while preparing export. Please retry.');
+      if (before.revision !== loaded.revision || before.observation !== loaded.observation) throw new Error('Assets changed while preparing export. Please retry.');
       // An original made from a revision the open book has not seen yet (the photo changed just before the export, and
       // its provider's watch has not reported it) would print another version than the one checked and shown.
       const facts = await this.factsOf(this.book);
-      if (Object.entries(book.materialized ?? {}).some(([id, revision]) => facts.get(id)?.revisions?.revision !== revision)) throw new Error('Sources changed while preparing export. Please retry.');
+      if (Object.entries(book.materialized ?? {}).some(([id, revision]) => facts.get(id)?.revisions?.revision !== revision)) throw new Error('Assets changed while preparing export. Please retry.');
       const fileName = bookName(book.folder).normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _-]/gu, '-').slice(0, 80) + (surface === 'cover' ? ' - Cover' : '') + '.pdf';
       const { canceled, filePath } = await dialog.showSaveDialog(owner, {
         title: surface === 'cover' ? 'Export Cover PDF' : 'Export PDF', defaultPath: join(app.getPath('documents'), fileName),
@@ -1921,7 +1921,7 @@ export class DocumentSession {
           if (choice.response !== 1) return null;
         }
         const after = await this.projectSession.inputs.capture({ signal: job.signal });
-        if (before.revision !== after.revision || before.observation !== after.observation) throw new Error('Sources changed during export. No PDF was saved; retry after the external save finishes.');
+        if (before.revision !== after.revision || before.observation !== after.observation) throw new Error('Assets changed during export. No PDF was saved; retry after the external save finishes.');
         progress('Saving PDF…');
         await savePdf(filePath, bytes, job.signal);
         return { warnings, errors };

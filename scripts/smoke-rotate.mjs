@@ -76,12 +76,12 @@ try {
   assert.equal((await overlay()).landscape, !upright.landscape);
 
   // The menu flips what is on screen; a crop made on the turned picture is kept through a flip.
-  await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Flip horizontally');
+  await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Flip Horizontally');
   assert.equal((await saved((box) => box.mirror === true)).rotation, 270);
   await shown(/\/turned\/270m\/photo\/[\w-]+$/);
-  await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Flip horizontally');
+  await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Flip Horizontally');
   await saved((box) => box.rotation === 90 && box.mirror === undefined);
-  await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Rotate left');
+  await popupAction(app, w, w.locator('.crop-toolbar .crop-more .action-menu-trigger'), 'Rotate Left');
   await saved((box) => box.rotation === undefined && box.mirror === undefined);
   assert.equal((await read()).schemaVersion, before.schemaVersion, 'turned back, the book is its earlier format again');
   const back = await shown(/\/render\/[\w-]+\/photo\/[\w-]+$/);

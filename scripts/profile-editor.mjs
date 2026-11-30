@@ -106,7 +106,7 @@ try {
     await page.locator('.spread-thumb').nth(2).click();
     await run('reorder-shortcuts', async () => { await menuAction(app, 'Move Spread Down'); await page.locator(ready).waitFor(); await settle(); await menuAction(app, 'Undo Book Edit'); });
     await run('reorder-drag', async () => { await page.locator('.spread-thumb').nth(1).dragTo(page.locator('.spread-thumb').nth(3)); });
-    await run('toggle-panels', async () => { for (const name of ['Toggle project panel', 'Toggle Inspector']) { const button = page.getByRole('button', { name, exact: true }); await button.click(); await page.waitForTimeout(200); await button.click(); } });
+    await run('toggle-panels', async () => { for (const name of ['Toggle Sidebar', 'Toggle Inspector']) { const button = page.getByRole('button', { name, exact: true }); await button.click(); await page.waitForTimeout(200); await button.click(); } });
     await run('resize-panel', async () => { const box = await page.locator('.panel-divider').first().boundingBox(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); for (let n = 1; n <= 25; n++) await page.mouse.move(box.x + n * 3, box.y + box.height / 2); await page.mouse.up(); });
     if (process.argv.includes('--panels')) { await page.close(); continue; }
     // Open the real inline editor, using the same canvas hit-testing as the desktop smoke suite.

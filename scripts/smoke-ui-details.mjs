@@ -72,7 +72,7 @@ try {
   assert.equal(await page.locator('.source-photo[data-id="early"] .badge').count(), 0);
   assert.equal(await page.locator('.source-photo[data-id="late"] .badge[aria-label="Used once"] svg').count(), 1);
   // A height change scales every preceding thumbnail; retain the same point in the center photo.
-  const divider = page.getByRole('separator', { name: 'Resize Sources', exact: true });
+  const divider = page.getByRole('separator', { name: 'Resize Assets', exact: true });
   // ResizeObserver restores the center after layout. Wait for those frames before scrolling or measuring.
   const settledStrip = () => page.evaluate(() => new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)));

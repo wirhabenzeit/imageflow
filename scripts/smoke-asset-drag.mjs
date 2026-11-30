@@ -25,7 +25,7 @@ try {
   const page = await testBook(app, folder);
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
-  await page.locator('.sources-bar [role="tab"]', { hasText: 'Assets' }).click();
+  await page.locator('.sources-bar [role="tab"]', { hasText: 'Files' }).click();
   const row = page.locator('.source-manager-embedded .asset-row[data-source="file:route"]');
   await row.waitFor();
   const field = (label) => page.locator('.pc-file').filter({ has: page.getByRole('combobox', { name: label }) });
