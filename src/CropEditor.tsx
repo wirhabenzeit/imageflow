@@ -137,7 +137,8 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   }, []);
 
   // Canvas shortcuts apply only when no control has focus: a focused button or the zoom slider handles its own
-  // Enter, Space and arrow keys. Escape and Enter deselect the photo, from its toolbar too.
+  // Enter, Space and arrow keys. Escape and Enter deselect the photo, as Done does: every gesture is already saved as
+  // its own Undo step, so there is nothing for Escape to discard. Escape does so from the toolbar too.
   const keys = useEffectEvent((event: KeyboardEvent) => {
     if (settling || event.defaultPrevented) return;
     // The nested menu or action panel handles Escape first, before it can end crop editing.
@@ -161,6 +162,8 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
       if (event.key === 'Escape' && toolbar.current?.contains(control)) {
         event.preventDefault();
         event.stopPropagation();
+        // Escape is Done here: a value being typed in one of the toolbar's fields applies, as it does on leaving the field.
+        (control as HTMLElement).blur();
         finish();
       }
       return;

@@ -231,11 +231,19 @@ try {
   await until(async () => (await current(page)).project.spreads[0].boxes.body.params.size === 12.5);
   assert.equal((await current(page)).project.spreads[0].boxes.body.params.columns, '2');
   await ready(page);
+  // Escape asks before it discards a value typed in this bar, and the field losing focus to the question applies nothing.
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
+  await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('14');
+  await page.keyboard.press('Escape');
+  await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard Changes', exact: true }).click();
+  await toolbar.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
+  assert.equal(await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).inputValue(), '12.5', 'Discard Changes keeps the saved size');
   await toolbar.getByLabel('More settings', { exact: true }).click();
   await toolbar.getByRole('textbox', { name: 'Footnote' }).fill('Remember this');
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
   await until(async () => (await current(page)).project.spreads[0].boxes.body.params.notes === 'Remember this');
+  assert.equal((await current(page)).project.spreads[0].boxes.body.params.size, 12.5, 'the discarded size was never saved');
   await ready(page);
   // A group drop replaces its explicit target, reports a partial placement, and clears the drag outline.
   const dropPhoto = await page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();

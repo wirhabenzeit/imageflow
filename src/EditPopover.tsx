@@ -1,5 +1,5 @@
 import { compactParameter } from './compact-controls';
-import { DoneButton } from './EditingBar';
+import { DiscardPrompt, DoneButton } from './EditingBar';
 import { Icon } from './Icon';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -90,6 +90,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     const valid = targets.filter(({ path, param }) => path in changes && isParameterValue(param, changes[path]) &&
       !sameValue(changes[path], readEdit(project, spread, targets.find((target) => target.path === path)!)));
     if (!valid.length || blocked) return;
+    for (const { path } of valid) typed.current.delete(path);
     edit(({ project: files }) => { for (const target of valid) writeEdit(files, spread.id, target, changes[target.path]); },
       valid.map(({ param }) => param.label).join(', ') + ' updated');
     setDrafts((previous) => ({ ...previous, ...Object.fromEntries(valid.map(({ path }) => [path, changes[path]])) }));
@@ -104,6 +105,18 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       return pending.length === Object.keys(previous).length ? previous : Object.fromEntries(pending);
     });
   }, [project]);
+  // Text and numbers that were typed and not applied yet. Escape asks before it discards them, as in the text bar;
+  // choices apply at once and have nothing to lose. While the question is open, the field losing focus to it does not
+  // apply the typing (`held`); Done, Return and a click outside still do.
+  const typed = useRef(new Set<string>());
+  const held = useRef<string[]>([]);
+  const [asking, setAsking] = useState<{ subject: string; focus: HTMLElement | null }>();
+  function keepEditing() {
+    const focus = asking?.focus;
+    held.current = [];
+    setAsking(undefined);
+    if (focus?.isConnected) focus.focus({ preventScroll: true });
+  }
   const commit = () => apply(drafts);
   const latest = useRef(commit);
   latest.current = commit;
@@ -148,7 +161,12 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     const multiline = (event.target as HTMLElement).tagName === 'TEXTAREA';
     if (event.key === 'Escape') {
       event.preventDefault();
-      close();
+      if (asking) { keepEditing(); return; }
+      const pending = targets.filter((target) => typed.current.has(target.path) && target.path in drafts && !sameValue(drafts[target.path], readEdit(project, spread, target)));
+      if (!pending.length) { close(); return; }
+      held.current = pending.map(({ path }) => path);
+      setAsking({ subject: pending.map(({ path, param }) => visible.find(({ target }) => target.path === path)?.label ?? param.label).join(', '),
+        focus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
     } else if (blocked) return;
     else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
@@ -189,8 +207,13 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
         {scopeLabel[target.scope] && <span className="muted"> · {scopeLabel[target.scope]}</span>}</span>}
       <ParamControl param={label === target.param.label ? target.param : { ...target.param, label }} value={readEdit(project, spread, target)}
         draft={drafts[target.path]} autoFocus={first} compact={inline} commitOnBlur={compact}
-        setDraft={(value) => setDrafts((previous) => ({ ...previous, [target.path]: value }))}
-        apply={(value) => apply({ [target.path]: value })} />
+        setDraft={(value) => {
+          if (target.param.type === 'string' || target.param.type === 'number' || target.param.type === 'integer') typed.current.add(target.path);
+          // Typing on answers the question: keep editing.
+          if (asking) { held.current = []; setAsking(undefined); }
+          setDrafts((previous) => ({ ...previous, [target.path]: value }));
+        }}
+        apply={(value) => { if (!held.current.includes(target.path)) apply({ [target.path]: value }); }} />
       {description && <small className="field-description">{description}</small>}
       {textFallback?.parameter === target.path && <small className="field-description">
         {String(drafts[target.path] ?? readEdit(project, spread, target)).trim() ? 'Leave empty to use ' : 'Using '}
@@ -209,12 +232,13 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
     {!compact && <div className="ep-head">
       <span>{heading}</span>
-      <button type="button" className="ep-close" aria-label="Close" title="Close (Esc cancels typing)" onClick={() => { commit(); close(); }}><Icon name="close" /></button>
+      <button type="button" className="ep-close" aria-label="Close" title="Close" onClick={() => { commit(); close(); }}><Icon name="close" /></button>
     </div>}
     <fieldset className={compact ? 'ep-compact-row' : undefined} disabled={!!blocked}>
       {children}
       {compact ? <>{render(inline, true)}{overflow.length > 0 && <details className="compact-overflow"><summary title="More settings" aria-label="More settings">⚙</summary><div>{render(overflow)}</div></details>}</> : render(shown)}
     </fieldset>
+    {asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />}
     {compact && <DoneButton shortcut="↩" done={() => { commit(); close(); }} />}
     {actions && !blocked && <div className="ep-actions">{actions}</div>}
   </div>, host);

@@ -4,7 +4,7 @@ import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { SourceUsage } from './editing';
-import { DoneButton } from './EditingBar';
+import { DiscardPrompt, DoneButton } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } from './inline-caption';
 import type { CaptionPlace } from './inline-caption';
@@ -221,12 +221,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
           onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
           onClick={() => frame.current?.contentWindow?.postMessage({ type: 'text-format', mark }, renderOrigin)}>{letter}</button>)}
     </span>}
-    {confirming && !finishing ? <div className="inline-text-note inline-text-confirm" role="alertdialog" aria-label="Discard changes">
-      <p>Discard your changes to {opened.param.label}?</p>
-      <div className="inline-text-actions">
-        <button type="button" autoFocus onClick={keepEditing}>Keep Editing</button>
-        <button type="button" onClick={close}>Discard Changes</button>
-      </div></div>
+    {confirming && !finishing ? <DiscardPrompt subject={opened.param.label} keep={keepEditing} discard={close} />
     : message ? <div className="inline-text-recovery" role="alert"><p>{message}</p>
       <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>
     : recovered && !finishing && <div className="inline-text-note inline-text-restore" role="status">

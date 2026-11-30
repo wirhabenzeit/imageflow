@@ -95,7 +95,22 @@ try {
   assert.equal(await field.evaluate((node) => getComputedStyle(node).resize), 'vertical', 'the field has the app’s field styles');
   await field.fill('Discarded');
   await page.keyboard.press('Escape');
-  await until(async () => await field.count() === 0, 'Escape closes the caption');
+  // Escape asks before it discards a typed caption, as it does on the page; Escape again keeps editing.
+  const discardCaption = page.getByRole('alertdialog', { name: 'Discard changes' });
+  await discardCaption.getByRole('button', { name: 'Keep Editing', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await until(async () => await discardCaption.count() === 0 && await field.evaluate((node) => node === document.activeElement && node.value === 'Discarded'), 'Keep Editing returns to the typed caption');
+  assert.equal((await current(page)).photoIndex.shown.caption, 'At the pass', 'asking saves nothing');
+  await page.keyboard.press('Escape');
+  await discardCaption.getByRole('button', { name: 'Discard Changes', exact: true }).click();
+  await until(async () => await field.count() === 0, 'Discard Changes closes the caption');
+  assert.equal((await current(page)).photoIndex.shown.caption, 'At the pass');
+  // With nothing typed, Escape closes the caption at once and leaves the photo selected.
+  await toolbar.getByRole('button', { name: 'Caption…' }).click();
+  await field.waitFor();
+  await page.keyboard.press('Escape');
+  await until(async () => await field.count() === 0, 'Escape closes an unchanged caption');
+  assert.equal(await toolbar.count(), 1, 'Escape closed the caption, not the photo toolbar');
   assert.equal((await current(page)).photoIndex.shown.caption, 'At the pass');
   // A request is used up: selecting the photo again later opens its toolbar without the caption.
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();

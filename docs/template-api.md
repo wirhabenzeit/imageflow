@@ -1267,7 +1267,7 @@ Photo capture time, location and camera are described under [Photo metadata](#ph
 
 ### Where editing happens
 
-Click a box, element, or marked node to edit it. Generated item controls and photo controls share a fixed position at the bottom center of the visible canvas; the selected item remains outlined on the page. The sidebar lists items without repeating their controls.
+Click a box, element, or marked node to edit it. Generated item controls and photo controls share a fixed position at the bottom center of the visible canvas; the selected item remains outlined on the page. The sidebar lists items without repeating their controls. The bars for a photo, for text typed on the page, for an inline element editor and for a Markdown box each end in **Done**, which shows the key that does the same there (↩, or ⌘↩ where Return belongs to the field). Escape closes; when text was typed and not applied, it first asks **Keep Editing** or **Discard Changes**. For a selected photo Escape is the same as Done, since every crop gesture is already saved.
 
 - **Photo boxes:** clicking a placed photo selects it to drag and pinch. Its toolbar has a **More photo actions** menu for **Replace Photo…**, **Remove Photo** (also Backspace or Delete while the photo is selected), and **Crop Values…**, alongside the box's own parameters and any other parameters the template marks the box with (such as a spread setting shown in its caption). An empty photo box (or one whose frame the template rotates) opens a popover with **Choose Photo…** and the same settings.
 - **Markdown boxes:** clicking one opens a popover with its text (assign, import, show), its place in the text flow, its parameters and any parameters the template marks it with.
