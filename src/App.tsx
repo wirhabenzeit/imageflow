@@ -800,6 +800,11 @@ export function App() {
       return;
     }
     if (command === 'book-check') { setCheckScope(coverActive ? coverInstance : undefined); setCheckRequest((value) => value + 1); return; }
+    if (command === 'move-spread-start' || command === 'move-spread-end') {
+      if (coverActive || controlFocused || editing || cropping || elementEditor || quick) return;
+      if (command === 'move-spread-start' ? canMoveUp : canMoveDown) moveSelected(selectedSpreads, command === 'move-spread-start' ? 'start' : 'end');
+      return;
+    }
     if ((spreadCommands as readonly string[]).includes(command)) {
       if (coverActive) return;
       // Native accelerators must never delete/reorder a spread while a field or another editor owns the keyboard.
@@ -1431,9 +1436,12 @@ export function App() {
       'move-spread-up': canReorder && !!spreadSelectionOrder(spreads, ids, 'up', template), 'move-spread-down': canReorder && !!spreadSelectionOrder(spreads, ids, 'down', template),
     } };
     const choices = editorLayoutPreviews(template.spreads, selected, template.layoutFamilies ?? {}, template.format, { index: at, count: spreads.length }, side);
-    const result = await api.showContextMenu(['add-spread', { command: 'duplicate-spread', label: ids.length > 1 ? 'Duplicate ' + ids.length + ' Spreads' : undefined }, 'move-spread-up', 'move-spread-down',
-      'move-spread-start', 'move-spread-end', ...(swappable ? ['swap-pages' as const] : []), ...(choices.length > 1 && ids.length === 1 ? [{ command: 'change-layout' as const, items: choices.map((value) => ({ command: 'change-layout' as const, value, label: template.spreads[value].label, checked: value === (selected.split ? selected.pages?.[side ?? 'left']?.definition : selected.definition) })) }] : []),
-      { type: 'separator' }, ...(spreadIssues.has(id) ? [{ command: 'book-check' as const, label: 'Check This Spread' }] : []), { command: 'delete-spread', label: ids.length > 1 ? 'Delete ' + ids.length + ' Spreads' : undefined }], state);
+    // Grouped as the Book menu is: create, move, layout, check, delete.
+    const result = await api.showContextMenu(['add-spread', { command: 'duplicate-spread', label: ids.length > 1 ? 'Duplicate ' + ids.length + ' Spreads' : undefined },
+      { type: 'separator' }, 'move-spread-up', 'move-spread-down', 'move-spread-start', 'move-spread-end', ...(swappable ? ['swap-pages' as const] : []),
+      ...(choices.length > 1 && ids.length === 1 ? [{ type: 'separator' as const }, { command: 'change-layout' as const, items: choices.map((value) => ({ command: 'change-layout' as const, value, label: template.spreads[value].label, checked: value === (selected.split ? selected.pages?.[side ?? 'left']?.definition : selected.definition) })) }] : []),
+      ...(spreadIssues.has(id) ? [{ type: 'separator' as const }, { command: 'book-check' as const, label: 'Check This Spread' }] : []),
+      { type: 'separator' }, { command: 'delete-spread', label: ids.length > 1 ? 'Delete ' + ids.length + ' Spreads' : undefined }], state);
     if (current.current?.id !== summary?.id) return;
     const command = result?.command;
     if (command === 'change-layout' && result?.value && choices.includes(result.value)) applyEditorLayout(id, result.value, side);
@@ -1457,13 +1465,14 @@ export function App() {
     const photo = top.type === 'photo';
     const items: import('./desktop').ContextMenuItem[] = photo ? ['box-replace-photo',
       { command: 'box-adjust-crop', enabled: !!source && !cropBlocked(sheet, top.id, top.page) }, { command: 'box-reset-crop', enabled: !!source },
-      { type: 'separator' }, ...(['box-rotate-left', 'box-rotate-right', 'box-flip-horizontal', 'box-flip-vertical'] as const).map((command) => ({ command, enabled: !!source }))]
+      ...(source ? ['box-edit-caption' as const] : []), { type: 'separator' }, ...(['box-rotate-left', 'box-rotate-right', 'box-flip-horizontal', 'box-flip-vertical'] as const).map((command) => ({ command, enabled: !!source }))]
       : ['box-edit-text', 'box-replace-text'];
-    if (source && photo) items.push('box-edit-caption');
     const entry = source?.kind === 'photo' ? sourceEntries(summary).find(({ key }) => key === 'photo:' + source.id) : undefined;
     if (source) items.push({ type: 'separator' }, 'asset-preview', 'box-show-assets',
       ...(entry && sourceProvider(entry) === 'lightroom' ? [{ command: 'asset-show-lightroom' as const, enabled: showsInLightroom(summary, entry) }] : []),
-      ...(entry && sourceProvider(entry) === 'photos' ? [{ command: 'asset-show-photos' as const, enabled: showsInPhotos(summary, entry) }] : []), photo ? 'box-remove-photo' : 'box-remove-text');
+      ...(entry && sourceProvider(entry) === 'photos' ? [{ command: 'asset-show-photos' as const, enabled: showsInPhotos(summary, entry) }] : []),
+      // Alone at the end, as Remove from Book is in an asset's menu.
+      { type: 'separator' }, photo ? 'box-remove-photo' : 'box-remove-text');
     const result = await api.showContextMenu(items, { ...menuState, editing: false });
     if (!result || current.current?.id !== summary.id) return;
     switch (result.command) {
@@ -2228,7 +2237,7 @@ export function App() {
     writable, busy: !!busy || exporting || !!reload || !!agentWorking, history: summary?.history,
     canExport, canProof, canSwapPages: !coverActive && !!spread && !!template && hasFacingPages(template.format) && sequence?.spreads[index]?.span === 'spread' && canSwapPages(spread, template.spreads),
     sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value, selectionCount: selectedSpreads.length,
-    saving, activeEditor, photoProviders, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
+    saving, activeEditor, photoProviders, canPresent: !editing && !cropping && !elementEditor, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
     pageLabels: Object.fromEntries(spreads.map(({ id }, i) => [id, pageLabels[i]])) };
   const menuKey = JSON.stringify(menuState);
   useEffect(() => { void api?.setBookMenuState(menuState); }, [api, menuKey]);
@@ -2374,7 +2383,7 @@ export function App() {
         </div>}
       </div>
       <div className="toolbar-actions">
-        <button className="toolbar-icon" aria-label="Presentation" title="Presentation (⇧W)" disabled={!summary || !!editing || !!cropping} onClick={() => act('presentation')}><Icon name="play" /></button>
+        <button className="toolbar-icon" aria-label="Presentation" title="Presentation (⇧W)" disabled={!commandState('presentation', menuState).enabled} onClick={() => act('presentation')}><Icon name="play" /></button>
         <div className="export-area">
           {/* One icon in one place: it exports what the book view shows, and cancels while exporting, so the toolbar never
               moves. The stages show in the status bar. The menu beside it exports the other PDF of a book with a cover. */}

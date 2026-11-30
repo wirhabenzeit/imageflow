@@ -136,8 +136,13 @@ export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, 
   coverShown?: boolean;
   // The providers of the book's photos (src/source-properties.ts, bookPhotoProviders): View shows a submenu of marks
   // for each of them that declares any (ADR 0014).
-  photoProviders?: string[] };
-export type Command = PhotoViewCommand | SpreadCommand | 'swap-pages' | 'book-check' | OpenAction | 'toggle-project' | 'toggle-inspector' | 'toggle-sources' | 'toggle-guides' | 'toggle-cover' | LayoutCommand | 'export' | 'export-proof' | 'import' | 'copy-assets' | 'presentation' | 'presentation-start' | 'manage-sources' | 'save-copy' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit' | 'revert-opened';
+  photoProviders?: string[];
+  // False while an inline editor, the crop or an element editor is open, which a presentation would cover.
+  canPresent?: boolean;
+  // Set by the app, not the editor: the book's window the menu bar serves when it is not the book window itself: its
+  // Assets window, or another (a Markdown editor, a presentation).
+  window?: 'assets' | 'other' };
+export type Command = PhotoViewCommand | SpreadCommand | 'swap-pages' | 'book-check' | OpenAction | 'toggle-project' | 'toggle-inspector' | 'toggle-sources' | 'toggle-guides' | 'toggle-cover' | LayoutCommand | 'export' | 'export-proof' | 'import' | 'copy-assets' | 'presentation' | 'presentation-start' | 'manage-sources' | 'save-copy' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit' | 'revert-opened' | 'move-spread-start' | 'move-spread-end';
 export type ProjectSummary = ProjectFiles & {
   id: string; folder: string;
   handle?: string; history?: HistoryState; viewKey?: string;

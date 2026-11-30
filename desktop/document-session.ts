@@ -1000,7 +1000,7 @@ export class DocumentSession {
     await this.refreshSync();
   }
   /**
-   * Templates → Stop Trusting This Book's Template…: withdraws the trust, and an untrusted book stops syncing on this
+   * Book → Stop Trusting This Book's Template…: withdraws the trust, and an untrusted book stops syncing on this
    * Mac (`SyncService.distrust`). Serialized with the book's other work, so it is refused while a sync of the book runs
    * instead of stopping it halfway.
    */

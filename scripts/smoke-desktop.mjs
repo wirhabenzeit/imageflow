@@ -87,6 +87,16 @@ try {
   // changes nothing.
   assert.deepEqual(await instance.evaluate(({ Menu }) => ['sync-now', 'sync-start', 'sync-stop', 'sync-setup'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.enabled)),
     [false, false, false, true]);
+  // Only the one that applies shows: Manage Synced Books… takes Set Up Sync…'s place once sync is set up.
+  assert.deepEqual(await instance.evaluate(({ Menu }) => ['sync-setup', 'sync-manage'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.visible)), [true, false]);
+  // The book's own template actions are in Book, the library alone in Templates, and the import setting follows the imports.
+  const menuLabels = (menu) => instance.evaluate(({ Menu }, menu) => Menu.getApplicationMenu().items.find(({ label }) => label === menu).submenu.items
+    .filter(({ visible }) => visible).map(({ label, type }) => type === 'separator' ? '-' : label), menu);
+  assert.deepEqual(await menuLabels('Book'), ['New Spread', 'Duplicate Spread', 'Delete Spread', '-', 'Move Up', 'Move Down', 'Move to Start', 'Move to End', 'Swap Pages',
+    '-', 'Check Book', '-', 'Rebuild Template Dependencies', 'Stop Trusting This Book’s Template…']);
+  assert.deepEqual(await menuLabels('Templates'), ['Manage Templates…']);
+  assert.deepEqual(await menuLabels('Assets'), ['Import…', 'Import Selected from Lightroom Classic…', 'Import from Photos…', 'Copy Imported Files into Book', '-', 'Manage Assets…']);
+  assert.deepEqual((await menuLabels('View')).filter((label) => /Zoom|Size/.test(label)), ['Actual Size', 'Zoom to Fit', 'Zoom In', 'Zoom Out']);
   assert.match((await window.evaluate(() => window.imageflow.syncAction('stop'))).error ?? '', /does not sync on this Mac/);
   assert.match((await window.evaluate(() => window.imageflow.syncAction('download'))).error ?? '', /not set up/);
   await window.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current][data-ready]'));
