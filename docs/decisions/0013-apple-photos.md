@@ -1,6 +1,6 @@
 # 0013: Apple Photos as a source provider
 
-Status: accepted, 2026-11-25, with the implementation. Builds on [0011](0011-lightroom-classic.md) (the source provider contract, previews and materialization of photos without a file) and [0012](0012-sync-backend-and-library.md) (sync by reach). The measurements behind it are in [`spikes/apple-photos/README.md`](../../spikes/apple-photos/README.md) (#327).
+Status: implemented, 2026-11-25 (accepted with the implementation). Builds on [0011](0011-lightroom-classic.md) (the source provider contract, previews and materialization of photos without a file) and [0012](0012-sync-backend-and-library.md) (sync by reach). The measurements behind it are in [`spikes/apple-photos/README.md`](../../spikes/apple-photos/README.md) (#327).
 
 ## Problem
 

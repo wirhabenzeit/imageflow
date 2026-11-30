@@ -53,6 +53,8 @@ PageState = { definition?, params, boxes, elements }  // a page remembers its la
 
 **Book format 2.** `projectSchema` strips unknown keys, so an older app would open a book with page states, drop them and save the loss. A book with any stored `pages`, `split` or `displaced` is written with `schemaVersion: 2`; other books stay at 1, so they still open in earlier versions. Older apps refuse format 2 with the existing *saved by a newer version* message.
 
+*Since then (noted 2026-11-30):* `projectSchema` keeps unknown keys (the guardrails of [ADR 0010](0010-sync-revisions-and-cloud-assets.md), `z.looseObject` in [`src/project.ts`](../../src/project.ts)), and the book format has moved on to 5. A format number still gates what an older app would misread.
+
 **Release gates.** Format 2 is defined before the app can handle everything it stores, so a build refuses, with a request to update, any book that uses what it cannot handle yet:
 
 - **Stored page states and replaced content** (`pages`, `displaced`) hold references to photos, texts and files (box assignments, and file sources in parameters). Code that enumerated references (asset usage, source removal, commands) read only the spread's own state, so it would have reported such sources as unused, and removing one would have left a dangling reference. Phase 2 lifted this gate: every reference consumer reads every state.
@@ -184,6 +186,8 @@ Phases 1 and 2 carry most of the risk and land before any visible feature.
 - **Page-scoped lookups** (`src/page-scope.ts`). Page containers are marked `data-if-page`, prefixed so a template's own `data-page` markup is not mistaken for one. Every lookup of a box or element by ID in the render frame (`src/render.tsx`, `src/rendered-image.tsx`) goes through `findDeclared`, `declaredNodes` or `ownerOf`, which name the page; no page means the spread's own layout. Validation checks each drawn layout's boxes and elements against that layout, and refuses page containers on a spread that is not shown as pages, since only ImageFlow draws them.
 - **`displaced`** stores replaced content (§3) with `from` and `box`; only a photo or text can be set aside. It makes a book format 2.
 - **Release gates.** `pageStatesSupported` and `pageLayoutsShown` are false: a book with `pages`, `displaced` or `split` is refused before validation with a request to update (`unsupportedBookMessage`) and left unchanged, and `projectSchema` refuses it for saves and revisions. `spreadSchema` itself is ungated, so format 2's spread is tested on its own. Phase 2 sets the first, phase 3 the second.
+
+  *Since then (noted 2026-11-30):* both phases are built and both gates are `true` in [`src/project.ts`](../../src/project.ts), so nothing is refused on their account.
 - **Pages in results.** Findings (`Issue`, diagnostics' `location`), the editor's box geometry, element inspection and rendered-image failures carry `page` for a box or element on a page. Every edit target carries `page` itself, also a standalone `ctx.edit('heading')` that is no box or element: target keys (`spread@left|…`; keys without a page are unchanged), occurrence numbers and an open editor's anchor are per page, and the inline-editing and crop-preview messages carry it. Live crop placements and photo-box `uid`s (`ifl-…`, `ifr-…`) are keyed by page. MCP diagnostics list `location.page` alongside the page inputs added in phase 6.
 - Nothing draws page containers yet, so every lookup resolves to the spread, and books, findings and messages are unchanged.
 
