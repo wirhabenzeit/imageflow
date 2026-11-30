@@ -64,7 +64,7 @@ try {
     const book = join(out, sample + '.imageflow');
     await copySample(join(root, 'sample', sample), book);
     const file = join(book, 'project.json'); const project = JSON.parse(await readFile(file, 'utf8'));
-    if (sample === 'starter') project.spreads.splice(1, 0, { id: 'route', definition: 'map', params: { mapTitle: 'Senja' }, boxes: {}, elements: { map: { params: { tracks: [{ id: 'senja', track: 'senja-road' }], longitude: 17.4, latitude: 69.3, zoom: 9 } } } });
+    if (sample === 'starter') project.spreads.splice(1, 0, { id: 'route', definition: 'map', params: { mapTitle: 'Senja' }, boxes: {}, elements: { map: { params: { tracks: [{ id: 'senja', track: 'kvaenan' }], longitude: 17.4, latitude: 69.3, zoom: 9 } } } });
     const seed = project.spreads.slice(1).filter(s => s.definition !== 'map');
     while (project.spreads.length < 20) { const spread = structuredClone(seed[project.spreads.length % seed.length]); spread.id = 'profile-' + project.spreads.length; project.spreads.push(spread); }
     await writeFile(file, JSON.stringify(project));

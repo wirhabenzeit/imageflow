@@ -5,6 +5,7 @@ import { build } from 'esbuild';
 import metadata from '../package.json' with { type: 'json' };
 import { buildMcp } from './build-mcp.mjs';
 import { buildCloudKit, buildMacHeader, buildPhotos } from './build-mac-header.mjs';
+import { writeNotices } from './generate-notices.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const desktop = join(root, '.build', 'desktop');
@@ -59,6 +60,8 @@ export async function stageDesktop({ packaged = false, dev = false, destination 
     buildPhotos(destination),
     build(mainBuild(destination, updateTest)),
   ]);
+  // The third-party notices list what was just staged (Help → Acknowledgements). Dev mode has no renderer bundle to read.
+  if (!dev) await writeNotices(destination, mainBuild(destination, updateTest));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await stageDesktop();

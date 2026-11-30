@@ -20,6 +20,8 @@ The seven release secrets in [Mac signing and notarization](signing.md) (six for
 
    Commit `package.json`, `package-lock.json` and `sample/released-templates.json`, open a PR, and merge after checks pass. The release workflow stops before approval when a built-in template's hash is missing from that list. To withdraw trust from a released built-in, for example because a site it uses changed owner, remove its hash in a later release. **ImageFlow → About ImageFlow** shows this version; packaged checks verify it against the Mac bundle and running app.
 
+   The third-party notices need no step: every build regenerates `THIRD-PARTY-NOTICES.txt` from what it ships and stops when a shipped package has no licence text (`npm run generate:notices` writes it into an already staged app; after changing the Photobook starter's packages, run `node scripts/generate-notices.mjs --refresh-vendored`).
+
    The **Packaged app** workflow runs on every push to `main`. It builds the app and runs the packaged smoke tests the release repeats after signing, so a break shows up when it merges, not when you tag. Before tagging, check that the run for the commit you will tag is green.
 
    The same tests run again after signing, inside the release, and a failure there burns the version, because a tag can't be moved. To catch it first, run them on your Mac from the merged commit on `main`, with the Developer ID identity installed ([Local credentials](signing.md#local-credentials)):
