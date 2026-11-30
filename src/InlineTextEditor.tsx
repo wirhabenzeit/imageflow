@@ -208,7 +208,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     aria-label={'Edit ' + opened.param.label} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
       event.stopPropagation();
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
       event.preventDefault();
       if (confirming) keepEditing(); else requestDiscard();
     }}>

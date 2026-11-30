@@ -231,9 +231,23 @@ try {
   assert.deepEqual(await doneButton.evaluate((node) => [node.type, node.classList.contains('primary'), node.title]), ['button', true, 'Done (↩)'], 'Done is the same primary button as in the other bars');
   await page.screenshot({ path: join(work, 'toolbar.png') });
   await toolbar.getByRole('radio', { name: '2 columns' }).click();
+  // Return in a field applies it once and closes the bar, and Done after typing applies once too: the status line keeps
+  // saying what was updated, which a second edit that changes nothing would clear.
+  const updated = async (size) => {
+    await until(async () => (await current(page)).project.spreads[0].boxes.body.params.size === size);
+    const status = page.locator('.status-bar .status');
+    await until(async () => (await status.innerText()).includes('updated'), 'the status line says what was updated');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.match(await status.innerText(), /updated/, 'the notice of the edit stays');
+  };
+  await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('13');
+  await page.keyboard.press('Enter');
+  await toolbar.waitFor({ state: 'detached' });
+  await updated(13);
+  await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
   await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('12.5');
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
-  await until(async () => (await current(page)).project.spreads[0].boxes.body.params.size === 12.5);
+  await updated(12.5);
   assert.equal((await current(page)).project.spreads[0].boxes.body.params.columns, '2');
   await ready(page);
   // Escape asks before it discards a value typed in this bar, and the field losing focus to the question applies nothing.
@@ -254,6 +268,12 @@ try {
   await flyout.waitFor({ state: 'detached' });
   assert.equal(await toolbar.count(), 1, 'Escape closed the flyout, not the bar');
   assert.ok(await more.evaluate((node) => node === document.activeElement), 'focus returns to More settings');
+  // Return on a focused button presses it; it is not the bar's Done.
+  await page.keyboard.press('Enter');
+  await flyout.waitFor();
+  assert.equal(await toolbar.count(), 1, 'Return on More settings opened it and kept the bar');
+  await page.keyboard.press('Escape');
+  await flyout.waitFor({ state: 'detached' });
   await more.click();
   await flyout.waitFor();
   await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).click();

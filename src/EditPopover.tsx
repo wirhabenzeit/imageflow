@@ -89,17 +89,23 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   const shown = arrange(targets, template, scopeSpread(spread, page) ?? spread, drafts);
   const visible = shownFields(shown);
 
+  // Values handed to `edit` that the saved project does not show yet. They are not applied again: Return applies a
+  // field as it leaves it and then applies the bar, and so does Done after the press that took the focus. The second
+  // edit would change nothing and clear the notice of the first.
+  const sent = useRef<Record<string, Value>>({});
   function apply(changes: Record<string, Value>) {
     const valid = targets.filter(({ path, param }) => path in changes && isParameterValue(param, changes[path]) &&
-      !sameValue(changes[path], readEdit(project, spread, targets.find((target) => target.path === path)!)));
+      !sameValue(changes[path], readEdit(project, spread, targets.find((target) => target.path === path)!)) &&
+      !(path in sent.current && sameValue(sent.current[path], changes[path])));
     if (!valid.length || blocked) return;
-    for (const { path } of valid) typed.current.delete(path);
+    for (const { path } of valid) { typed.current.delete(path); sent.current[path] = changes[path]; }
     edit(({ project: files }) => { for (const target of valid) writeEdit(files, spread.id, target, changes[target.path]); },
       valid.map(({ param }) => param.label).join(', ') + ' updated');
     setDrafts((previous) => ({ ...previous, ...Object.fromEntries(valid.map(({ path }) => [path, changes[path]])) }));
   }
   // Applied values stay shown until the saved project catches up, then the project is the source again.
   useEffect(() => {
+    sent.current = {};
     setDrafts((previous) => {
       const pending = Object.entries(previous).filter(([path, value]) => {
         const target = targets.find((item) => item.path === path);
@@ -145,7 +151,15 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       panel.current?.querySelector<HTMLElement>('fieldset :is(select, input, textarea, button):not(:disabled)'))?.focus({ preventScroll: true });
   }, [host]);
 
+  // Going on to another control answers the question: keep editing.
+  function resume(target: EventTarget) {
+    if (!asking || (target as Element).closest?.('[role="alertdialog"]')) return;
+    held.current = [];
+    setAsking(undefined);
+  }
+
   function keys(event: KeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
     const multiline = (event.target as HTMLElement).tagName === 'TEXTAREA';
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -157,6 +171,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
         focus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
     } else if (blocked) return;
     else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
+      // Plain Return on a button, a menu or a link presses it, as anywhere else.
+      if (!event.metaKey && !event.ctrlKey && (event.target as HTMLElement).closest('button, select, summary, a[href]')) return;
       event.preventDefault();
       commit();
       close();
@@ -199,6 +215,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
           if (target.param.type === 'string' || target.param.type === 'number' || target.param.type === 'integer') typed.current.add(target.path);
           // Typing on answers the question: keep editing.
           if (asking) { held.current = []; setAsking(undefined); }
+          delete sent.current[target.path];
           setDrafts((previous) => ({ ...previous, [target.path]: value }));
         }}
         apply={(value) => { if (!held.current.includes(target.path)) apply({ [target.path]: value }); }} />
@@ -210,7 +227,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     </div>;
   });
   return createPortal(<div ref={panel} className={'item-controls edit-popover' + (compact ? ' editing-bar edit-popover-compact' : '')} role={compact ? 'toolbar' : 'dialog'} aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
-    onKeyDown={keys} onPointerDown={(event) => event.stopPropagation()}
+    onKeyDown={keys} onPointerDown={(event) => { event.stopPropagation(); resume(event.target); }} onFocus={(event) => resume(event.target)}
     onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
     onMouseMove={(event) => event.stopPropagation()} onMouseLeave={(event) => event.stopPropagation()}
     onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
@@ -223,7 +240,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     <fieldset className={compact ? 'ep-compact-row' : undefined} disabled={!!blocked}>
       {children}
       {compact ? <CompactRow items={shown} fits={(item) => item.kind === 'field' && compactParameter(item.target.param)} draw={render}
-        typing={() => pendingTyping().length > 0} /> : render(shown)}
+        typing={(items) => { const paths = shownFields(items).map(({ target }) => target.path); return pendingTyping().some(({ path }) => paths.includes(path)); }} /> : render(shown)}
     </fieldset>
     {asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />}
     {compact && <DoneButton shortcut="↩" done={() => { commit(); close(); }} />}

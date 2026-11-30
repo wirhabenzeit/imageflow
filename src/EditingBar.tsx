@@ -22,7 +22,7 @@ export function DiscardPrompt({ subject, keep, discard, inline = false }: { subj
     onKeyDown={(event) => {
       // Return on a button here presses it; it is not the editor's Return, which would apply and close.
       event.stopPropagation();
-      if (event.key === 'Escape') { event.preventDefault(); keep(); }
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); keep(); }
     }}>
     <p>Discard your changes to {subject}?</p>
     <div className="inline-text-actions">
@@ -60,7 +60,8 @@ export function OverflowFlyout({ label, typing, children }: { label: string; typ
     };
     // On the window, before the editor around the bar sees the key, also when focus is outside the flyout.
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || question(event.target) || asks.current?.()) return;
+      // Escape that cancels an input method's composition is not the flyout's.
+      if (event.key !== 'Escape' || event.isComposing || question(event.target) || asks.current?.()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       leave();

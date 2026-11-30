@@ -60,6 +60,10 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
     pending.current = setTimeout(() => commit(), 450);
   }
   function finish() {
+    // A value being typed in one of the toolbar's fields applies, as it does on leaving the field. A press outside
+    // gets here before the field loses focus, and the field is gone before it would.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && toolbar.current?.contains(focused)) focused.blur();
     if (pending.current) commit();
     close();
   }
@@ -140,7 +144,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   // Enter, Space and arrow keys. Escape and Enter deselect the photo, as Done does: every gesture is already saved as
   // its own Undo step, so there is nothing for Escape to discard. Escape does so from the toolbar too.
   const keys = useEffectEvent((event: KeyboardEvent) => {
-    if (settling || event.defaultPrevented) return;
+    if (settling || event.defaultPrevented || event.isComposing) return;
     // A flyout open above the toolbar (photo actions, the caption, More settings, a list) handles Escape first, before
     // it can end crop editing.
     if (event.key === 'Escape' && toolbar.current?.querySelector('[role="dialog"]')) return;
@@ -163,8 +167,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
       if (event.key === 'Escape' && toolbar.current?.contains(control)) {
         event.preventDefault();
         event.stopPropagation();
-        // Escape is Done here: a value being typed in one of the toolbar's fields applies, as it does on leaving the field.
-        (control as HTMLElement).blur();
+        // Escape is Done here.
         finish();
       }
       return;

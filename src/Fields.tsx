@@ -112,7 +112,7 @@ function CompactList(props: { param: ListParameter; value: ListItem[]; apply: (v
     // Escape closes the list first, not the editor around it, also when focus left the list (a button that was
     // clicked became disabled, such as moving the first item up).
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       setOpen(false);
@@ -323,14 +323,15 @@ export function Fields({ schema, values, update, controls, exclude, compact = fa
 
 // Controls in a bar's one row (the photo toolbar, a Markdown box's bar): the first four that fit a row (a switch, a
 // number, a choice of up to four), each named by its tooltip, and every other control in full, with its label, under
-// More settings. `draw` draws a run of items for the row (`inline`) or for the flyout; `typing` is OverflowFlyout's.
+// More settings. `draw` draws a run of items for the row (`inline`) or for the flyout; `typing` is OverflowFlyout's,
+// asked about the items in the flyout only.
 export function CompactRow<T>({ items, fits, draw, typing }: {
-  items: T[]; fits: (item: T) => boolean; draw: (items: T[], inline: boolean) => ReactNode; typing?: () => boolean;
+  items: T[]; fits: (item: T) => boolean; draw: (items: T[], inline: boolean) => ReactNode; typing?: (items: T[]) => boolean;
 }) {
   const inline = items.filter(fits).slice(0, 4);
   const overflow = items.filter((item) => !inline.includes(item));
   return <>
     {draw(inline, true)}
-    {overflow.length > 0 && <OverflowFlyout label="More settings" typing={typing}>{draw(overflow, false)}</OverflowFlyout>}
+    {overflow.length > 0 && <OverflowFlyout label="More settings" typing={typing && (() => typing(overflow))}>{draw(overflow, false)}</OverflowFlyout>}
   </>;
 }

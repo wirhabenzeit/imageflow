@@ -98,7 +98,10 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
       data-autofocus={autoFocus || undefined} onFocus={autoFocus ? (event) => event.target.select() : undefined}
       onChange={(event) => { held.current = false; setAsking(false); type(event.target.value); }} onBlur={commit}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (event.key === 'Escape') {
+          // Escape again keeps editing, from the field as from the question.
+          if (asking) { event.preventDefault(); event.stopPropagation(); answer(true); return; }
           // With nothing typed, Escape is left to the panel or editor around the field, which closes.
           if (typed.current === undefined || typed.current === live.current.saved) { type(undefined); return; }
           event.preventDefault();
@@ -141,8 +144,15 @@ export function CaptionButton({ summary, photo, usage, save, request, printed }:
     if (!open) return;
     root.current?.querySelector('textarea')?.focus();
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
-    // After the field's own handler, which keeps Escape to itself while there is typing to ask about.
-    const keys = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
+    // After the field's own handler, which keeps Escape to itself while there is typing to ask about. While the field
+    // asks, Escape from anywhere else in the panel keeps editing too: closing would save the caption being asked about.
+    const keys = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const keep = root.current?.querySelector<HTMLElement>('[role="alertdialog"] button');
+      if (keep) keep.click(); else close();
+    };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', keys);
     return () => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', keys); };

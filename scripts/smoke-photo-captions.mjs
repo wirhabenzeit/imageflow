@@ -113,6 +113,17 @@ try {
   await page.keyboard.press('Escape');
   await until(async () => await discardCaption.count() === 0 && await field.evaluate((node) => node === document.activeElement && node.value === 'Discarded'), 'Keep Editing returns to the typed caption');
   assert.equal((await current(page)).photoIndex.shown.caption, 'At the pass', 'asking saves nothing');
+  // Escape keeps editing from anywhere in the panel while it asks: from its Close button, and from the field itself.
+  for (const elsewhere of [toolbar.getByRole('button', { name: 'Close caption', exact: true }), field]) {
+    await page.keyboard.press('Escape');
+    await discardCaption.getByRole('button', { name: 'Keep Editing', exact: true }).waitFor();
+    await elsewhere.focus();
+    await page.keyboard.press('Escape');
+    await until(async () => await discardCaption.count() === 0, 'Escape answers the question');
+    assert.ok(await field.evaluate((node) => node === document.activeElement && node.value === 'Discarded'), 'Escape kept the caption panel and its typing');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal((await current(page)).photoIndex.shown.caption, 'At the pass', 'Escape while asking saves nothing');
+  }
   await page.keyboard.press('Escape');
   await discardCaption.getByRole('button', { name: 'Discard Changes', exact: true }).click();
   await until(async () => await field.count() === 0, 'Discard Changes closes the caption');
