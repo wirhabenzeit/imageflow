@@ -12,10 +12,10 @@ const work = await mkdtemp(join(root, '.build/ui-polish-'));
 const folder = join(work, 'Polish.imageflow');
 await mkdir(join(folder, 'template'), { recursive: true });
 await mkdir(join(folder, 'photos'));
-await writeFile(join(folder, 'template/index.tsx'), `import { defineTemplate, mm, p, printFormat, Spread, box } from 'imageflow';
+await writeFile(join(folder, 'template/index.tsx'), `import { defineTemplate, mm, p, printFormat, Page, Spread, box } from 'imageflow';
 const make = (height) => printFormat({label:'Size '+height,trim:{width:mm(100),height:mm(height)},bleed:{all:mm(3),binding:mm(0)},safe:mm(5),ends:'single-pages',pageCount:{min:2,max:100,step:2}});
 export default defineTemplate({id:'polish',version:'1',contract:1,formats:{small:make(100),tall:make(170)},parameters:{show:p.boolean({label:'Show footer',default:true}),footer:p.string({label:'Footer',default:'Trip'})},
-spreads:Object.fromEntries(['right','spread','left'].map(span=>[span,{label:span,span,boxes:{hero:box.photo('Hero')},render:ctx=><Spread><ctx.PhotoBox id="hero" rect={ctx.geometry.spread('bleed')}/>{ctx.document.show&&<span style={{position:'absolute',top:'5mm',left:'5mm'}}>{ctx.document.footer}</span>}</Spread>}]))});`);
+spreads:Object.fromEntries(['right','spread','left'].map(id=>{const Root=id==='spread'?Spread:Page;return [id,{label:id,...(id==='spread'?{}:{span:'page',sides:[id]}),boxes:{hero:box.photo('Hero')},render:ctx=><Root><ctx.PhotoBox id="hero" rect={id==='spread'?ctx.geometry.spread('bleed'):ctx.geometry.page('bleed')}/>{ctx.document.show&&<span style={{position:'absolute',top:'5mm',left:'5mm'}}>{ctx.document.footer}</span>}</Root>}]}))});`);
 await writeFile(join(folder, 'project.json'), JSON.stringify({ schemaVersion: 1, title: 'Polish', template: { id: 'polish', version: '1' },
   spreads: Array.from({ length: 10 }, (_, i) => ({ id: 's' + i, definition: i === 0 ? 'right' : i === 9 ? 'left' : 'spread', boxes: { hero: { photo: 'image' } } })) }));
 await writeFile(join(folder, 'photos.json'), JSON.stringify({ image: { path: 'photos/Photo.png' } }));
