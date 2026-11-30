@@ -28,7 +28,9 @@ A rendering failure that prevents creating a usable PDF still stops export.
 
 To read the book through or send it to someone for comments, choose **File → Export Proof…** (⌥⌘E). Pick 1, 4 or 12 **Spreads per sheet** in the save panel. The proof keeps each spread together and prints it at trim size on A4 sheets. Each spread is labelled with its pages and layout, and with any Book check problems, such as an unavailable original.
 
-A proof is much quicker than the print PDF. It shows the book as it is on screen, uses screen-sized photos, and skips the print checks. Don't send it to a printer: export the print PDF for that. The proof leaves out the cover.
+A book with a cover also offers **Include cover**, on by default. The proof then starts with the whole cover on an A4 sheet of its own: back, spine and front, plus any flaps, cut to the trim, with the folds marked as dashed lines. The proof remembers both choices for the next one.
+
+A proof is much quicker than the print PDF. It shows the book as it is on screen, uses screen-sized photos, and skips the print checks. Don't send it to a printer: export the print PDF for that, and **Export Cover PDF…** for the cover.
 
 ## Print formats
 

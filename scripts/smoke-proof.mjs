@@ -6,6 +6,7 @@ import electron from 'electron';
 import { PDFDocument } from 'pdf-lib';
 import { _electron } from 'playwright-core';
 import { closeApp, copySpreadStarter, testBook } from './ui-actions.mjs';
+import { copySample } from '../desktop/sample-book.mjs';
 
 // Export Proof: the Photobook starter's spreads, kept together, on A4 sheets at each density; and faster than the
 // print PDF of the same book. Then a template whose photo box draws through a callback and whose picture never
@@ -15,16 +16,23 @@ const work = await mkdtemp(join(root, '.build/proof-'));
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
   env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' } });
 try {
-  const page = await testBook(app, join(work, 'Proof.imageflow'), true);
+  // The starter, with its cover laid out, so the proof can include it (F-061).
+  const proofBook = join(work, 'Proof.imageflow');
+  await copySample(join(root, 'sample/starter'), proofBook);
+  const projectFile = join(proofBook, 'project.json');
+  const starter = JSON.parse(await readFile(projectFile, 'utf8'));
+  starter.cover = { definition: 'wrapPhoto', params: { title: 'Proof' }, boxes: {}, elements: {} };
+  await writeFile(projectFile, JSON.stringify(starter, null, 2) + '\n');
+  const page = await testBook(app, proofBook);
   await page.waitForFunction(() => window.imageflow.currentProject);
   await page.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor();
   const spreads = await page.evaluate(async () => (await window.imageflow.currentProject()).value.project.spreads.length);
-  // The save panel answers with `value` spreads per sheet, or is cancelled.
-  const answer = async (filePath, value, canceled = false) => app.evaluate(({ dialog }, { filePath, value, canceled }) => {
+  // The save panel answers with `value` spreads per sheet and whether to include the cover, or is cancelled.
+  const answer = async (filePath, value, canceled = false, cover = false) => app.evaluate(({ dialog }, { filePath, value, canceled, cover }) => {
     globalThis.proofPrompts = [];
-    dialog.showSaveDialog = async (_owner, options) => { globalThis.proofPrompts.push(options); return { canceled, filePath, value }; };
+    dialog.showSaveDialog = async (_owner, options) => { globalThis.proofPrompts.push(options); return { canceled, filePath, values: [value, cover] }; };
     dialog.showMessageBox = async () => ({ response: 1 });
-  }, { filePath, value, canceled });
+  }, { filePath, value, canceled, cover });
   const run = (surface) => page.evaluate(async (surface) => {
     const { value } = await window.imageflow.currentProject();
     const started = performance.now();
@@ -43,6 +51,7 @@ try {
     const prompts = await app.evaluate(() => globalThis.proofPrompts);
     assert.equal(prompts.length, 1, 'One panel asks for the density and the destination');
     assert.deepEqual(prompts[0].control.choices.map(({ label }) => label), ['1', '4', '12']);
+    assert.deepEqual(prompts[0].controls.map(({ label }) => label), ['Spreads per sheet', 'Include cover'], 'The starter has a cover to include');
     assert.match(prompts[0].defaultPath, /Proof - Proof\.pdf$/);
     const pdf = await PDFDocument.load(await readFile(output));
     assert.equal(pdf.getPageCount(), Math.ceil(spreads / perPage), 'spreads per sheet: ' + perPage);
@@ -50,6 +59,20 @@ try {
     assert.ok(Math.abs(Math.max(width, height) - 841.9) < 2 && Math.abs(Math.min(width, height) - 595.3) < 2, 'A4 sheets: ' + width + ' × ' + height);
     assert.match(pdf.getTitle() ?? '', /Proof/);
   }
+  // With the cover (F-061): the whole wrap on an A4 sheet of its own, first, before the spreads' sheets.
+  const covered = join(work, 'proof-cover.pdf');
+  await answer(covered, 12, false, true);
+  const withCover = await run('proof');
+  assert.ok(withCover.result.value, JSON.stringify(withCover.result));
+  assert.equal(withCover.result.value.warnings.filter(({ code }) => code === 'proof-cover-unavailable').length, 0, JSON.stringify(withCover.result.value.warnings));
+  const coverPdf = await PDFDocument.load(await readFile(covered));
+  assert.equal(coverPdf.getPageCount(), Math.ceil(spreads / 12) + 1, 'the cover adds one sheet');
+  const first = coverPdf.getPage(0).getSize();
+  assert.ok(Math.abs(Math.max(first.width, first.height) - 841.9) < 2 && Math.abs(Math.min(first.width, first.height) - 595.3) < 2, 'the cover sheet is A4: ' + first.width + ' × ' + first.height);
+  // The choice is remembered with the density.
+  await answer(join(work, 'cancel.pdf'), 12, true);
+  await run('proof');
+  assert.equal((await app.evaluate(() => globalThis.proofPrompts))[0].controls[1].value, true);
   // The density is remembered for the next proof, and a cancelled panel does not change it.
   await answer(join(work, 'cancel.pdf'), 1, true);
   assert.equal((await run('proof')).result.value, null, 'Cancel saves nothing');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { proofLayout, proofPhotoPixels, proofPixelRatio, proofSheet } from '../src/proof-sheet';
+import { coverProofLayout, proofLayout, proofPhotoPixels, proofPixelRatio, proofSheet } from '../src/proof-sheet';
 import { commandState, emptyMenuState } from '../src/commands';
 import { presentationPhotoSource } from '../src/presentation-model';
 
@@ -57,4 +57,24 @@ test('Export Proof needs a rendered book with spreads, not an exportable cover',
   assert.equal(commandState('export-proof', { ...book, view: 'cover', canExport: false }).enabled, true, 'a cover that cannot export');
   assert.equal(commandState('export-proof', { ...book, canProof: false }).enabled, false);
   assert.equal(commandState('export-proof', { ...book, busy: true }).enabled, false);
+});
+
+test('the cover proofs as a whole wrap on one A4 sheet, in the orientation that shows it largest (F-061)', () => {
+  const { a4, margin, header, label } = proofSheet;
+  const fitsSheet = ({ page, scale }: ReturnType<typeof coverProofLayout>, trim: { width: number; height: number }) => {
+    assert.ok(trim.width * scale <= page.width - 2 * margin + 1e-9);
+    assert.ok(trim.height * scale <= page.height - 2 * margin - header - label + 1e-9);
+  };
+  // A hardcover wrap: back, spine and front, much wider than tall.
+  const wrap = { width: 2 * 216 + 14, height: 303 };
+  const landscape = coverProofLayout(wrap);
+  assert.deepEqual(landscape.page, { width: a4.width, height: a4.height });
+  fitsSheet(landscape, wrap);
+  assert.ok(Math.abs(landscape.scale - Math.min((a4.width - 2 * margin) / wrap.width, (a4.height - 2 * margin - header - label) / wrap.height)) < 1e-9,
+    'as large as the sheet allows');
+  // A narrow wrap of tall pages shows larger on a portrait sheet.
+  const tall = { width: 2 * 100 + 8, height: 400 };
+  const portrait = coverProofLayout(tall);
+  assert.deepEqual(portrait.page, { width: a4.height, height: a4.width });
+  fitsSheet(portrait, tall);
 });

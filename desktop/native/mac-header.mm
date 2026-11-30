@@ -3,6 +3,7 @@
 #include <node_api.h>
 #include <cstring>
 #include <string>
+#include <vector>
 
 // A transparent native drag target lets AppKit receive mouseDown directly,
 // before Chromium handles it. Buttons and the document pass through untouched.
@@ -202,9 +203,9 @@ static napi_value property(napi_env env, napi_value object, const char *key) {
   return value;
 }
 
-// The option asked in a save panel: a pop-up button when the description lists `options`, otherwise a checkbox. `value`
-// is the selected index, or 1 for a checked box.
-static NSControl *savePanelControl(napi_env env, napi_value spec, NSView **accessory) {
+// One option asked in a save panel: a pop-up button when the description lists `options`, otherwise a checkbox, with
+// its note under it in smaller text. `value` is the selected index, or 1 for a checked box.
+static NSControl *savePanelControl(napi_env env, napi_value spec, NSView **view) {
   NSString *label = stringValue(env, property(env, spec, "label")) ?: @"";
   NSString *note = stringValue(env, property(env, spec, "note"));
   int32_t value = 0;
@@ -251,16 +252,41 @@ static NSControl *savePanelControl(napi_env env, napi_value spec, NSView **acces
   stack.orientation = NSUserInterfaceLayoutOrientationVertical;
   stack.alignment = popup ? NSLayoutAttributeCenterX : NSLayoutAttributeLeading;
   stack.spacing = 6;
+  *view = stack;
+  return control;
+}
+
+// The options asked in a save panel (F-061), one under the other in the accessory view, each read back by its index.
+static NSArray<NSControl *> *savePanelControls(napi_env env, napi_value list, NSView **accessory) {
+  uint32_t count = 0;
+  napi_get_array_length(env, list, &count);
+  NSMutableArray<NSControl *> *controls = [NSMutableArray array];
+  NSMutableArray<NSView *> *views = [NSMutableArray array];
+  bool popups = true;
+  for (uint32_t index = 0; index < count; ++index) {
+    napi_value spec;
+    napi_get_element(env, list, index, &spec);
+    NSView *view;
+    NSControl *control = savePanelControl(env, spec, &view);
+    popups = popups && [control isKindOfClass:NSPopUpButton.class];
+    [controls addObject:control];
+    [views addObject:view];
+  }
+  NSStackView *stack = [NSStackView stackViewWithViews:views];
+  stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+  // A lone checkbox keeps to the leading edge; pop-ups, and options together, centre in the panel.
+  stack.alignment = popups || count > 1 ? NSLayoutAttributeCenterX : NSLayoutAttributeLeading;
+  stack.spacing = 12;
   stack.edgeInsets = NSEdgeInsetsMake(12, 20, 12, 20);
   *accessory = stack;
-  return control;
+  return controls;
 }
 
 struct SavePanelAnswer {
   napi_deferred deferred;
   bool accepted = false;
   std::string path;
-  int32_t value = 0;
+  std::vector<int32_t> values;
 };
 
 static void settleSavePanel(napi_env env, napi_value, void *, void *data) {
@@ -271,16 +297,21 @@ static void settleSavePanel(napi_env env, napi_value, void *, void *data) {
       napi_create_object(env, &result);
       napi_create_string_utf8(env, answer->path.data(), answer->path.size(), &path);
       napi_set_named_property(env, result, "filePath", path);
-      napi_create_int32(env, answer->value, &value);
-      napi_set_named_property(env, result, "value", value);
+      napi_value values;
+      napi_create_array_with_length(env, answer->values.size(), &values);
+      for (size_t index = 0; index < answer->values.size(); ++index) {
+        napi_create_int32(env, answer->values[index], &value);
+        napi_set_element(env, values, static_cast<uint32_t>(index), value);
+      }
+      napi_set_named_property(env, result, "values", values);
     } else napi_get_null(env, &result);
     napi_resolve_deferred(env, answer->deferred, result);
   }
   delete answer;
 }
 
-// The standard save sheet with one option in it, which Electron's save dialog cannot show (#274). Resolves with the
-// chosen path and the control's value, or null when cancelled.
+// The standard save sheet with options in it, which Electron's save dialog cannot show (#274, F-061). Resolves with the
+// chosen path and each control's value, in order, or null when cancelled.
 static napi_value savePanel(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value args[2];
@@ -314,8 +345,15 @@ static napi_value savePanel(napi_env env, napi_callback_info info) {
     types = unregistered ? @[unregistered] : @[];
   }
   panel.allowedContentTypes = types;
+  napi_value list = property(env, spec, "controls");
+  bool listed = false;
+  napi_is_array(env, list, &listed);
+  if (!listed) {
+    napi_throw_type_error(env, nullptr, "A save panel needs a list of controls.");
+    return nullptr;
+  }
   NSView *accessory;
-  NSControl *control = savePanelControl(env, spec, &accessory);
+  NSArray<NSControl *> *controls = savePanelControls(env, list, &accessory);
   panel.accessoryView = accessory;
 
   napi_value promise, name;
@@ -333,9 +371,9 @@ static napi_value savePanel(napi_env env, napi_callback_info info) {
     const char *path = panel.URL.path.UTF8String;
     answer->accepted = response == NSModalResponseOK && path;
     if (answer->accepted) answer->path = path;
-    answer->value = [control isKindOfClass:NSPopUpButton.class]
+    for (NSControl *control in controls) answer->values.push_back([control isKindOfClass:NSPopUpButton.class]
       ? static_cast<int32_t>(static_cast<NSPopUpButton *>(control).indexOfSelectedItem)
-      : static_cast<NSButton *>(control).state == NSControlStateValueOn;
+      : static_cast<NSButton *>(control).state == NSControlStateValueOn);
     if (napi_call_threadsafe_function(settle, answer, napi_tsfn_nonblocking) != napi_ok) delete answer;
     napi_release_threadsafe_function(settle, napi_tsfn_release);
   }];

@@ -36,6 +36,20 @@ export function proofLayout(unit: { width: number; height: number }, perPage: nu
   return best;
 }
 
+/**
+ * The exterior cover's sheet of a proof (F-061): the whole wrap, cropped to its trim, as large as an A4 sheet holds it
+ * under the header with its label, in the orientation that shows it biggest (landscape wins a tie).
+ */
+export function coverProofLayout(trim: { width: number; height: number }) {
+  const { a4, margin, header, label } = proofSheet;
+  const fit = (page: { width: number; height: number }) => ({ page,
+    scale: Math.min((page.width - 2 * margin) / trim.width, (page.height - 2 * margin - header - label) / trim.height) });
+  const [landscape, portrait] = [fit({ width: a4.width, height: a4.height }), fit({ width: a4.height, height: a4.width })];
+  const best = portrait.scale > landscape.scale + 1e-9 ? portrait : landscape;
+  if (!(best.scale > 0)) throw new Error('The proof sheet has no room for the cover.');
+  return best;
+}
+
 /** The width in pixels a photo `widthMm` wide in the book needs to look sharp on the proof. */
 export const proofPhotoPixels = (widthMm: number, scale: number) => Math.ceil(widthMm * scale / 25.4 * proofDpi);
 /**

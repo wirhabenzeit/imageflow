@@ -171,6 +171,9 @@ html:has(.if-book), html:has(.if-book) body { background: transparent; }
 /* An empty ctx.Text or ctx.Caption in the editor: the placeholder takes the template's own type, dimmed. */
 .if-text-placeholder { opacity: .45; }
 /* The text editor uses a full template spread with only its activated occurrence visible. */
+/* Its color scheme matches the app's, so the frame stays transparent (F-058): a frame whose scheme differs from its
+   iframe's gets an opaque backdrop. The sheet inside keeps light artwork defaults. */
+html:has(.if-inline-text-frame) { color-scheme: light dark; }
 html:has(.if-inline-text-frame), html:has(.if-inline-text-frame) body { overflow: hidden; background: transparent; }
 .if-inline-text-frame .if-sheet { visibility: hidden; }
 .if-inline-text-frame [data-text-editor] { visibility: visible; outline: none; cursor: text; }
@@ -257,6 +260,8 @@ html:has(.if-proof-page) body { margin: 0; background: #fff; }
 .if-proof-crop { position: absolute; left: 0; top: 0; overflow: hidden; contain: strict; transform-origin: 0 0; }
 .if-proof-crop > .if-sheet { position: absolute; top: 0; }
 .if-proof-fold { position: absolute; left: 50%; top: 0; bottom: 0; border-left: .15mm solid rgb(0 0 0 / .12); pointer-events: none; }
+/* The cover's folds on its proof sheet: the spine's edges and any flaps', marked so the panels read apart. */
+.if-proof-cover-fold { border-left: .2mm dashed rgb(230 0 126 / .55); }
 .if-proof-label { display: flex; justify-content: space-between; align-items: flex-end; gap: 2mm; width: 100%; box-sizing: border-box; }
 .if-proof-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .if-proof-problem { color: #a3170f; font-weight: 600; white-space: nowrap; }

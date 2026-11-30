@@ -28,7 +28,7 @@ import type { Locator, PhotoLocator } from '../src/source-locator';
 import { providerOf } from './providers';
 import type { Observed, SourceRef } from './source-provider';
 import { refreshProvided } from './provided-photos';
-import { materializePhotos, placedPhotos } from './materialized-photos';
+import { coverPhotos, materializePhotos, placedPhotos } from './materialized-photos';
 import type { MaterializeOptions } from './materialized-photos';
 import type { ProvidedOutcome } from './provided-photos';
 import { digestBytes, SourceStore } from './source-store';
@@ -255,9 +255,10 @@ const fileName = (path: string) => basename(path).replace(/^fl-[0-9a-f-]{12}-/, 
 /**
  * `previews: 'none'` is an authoring check's load: photos without a file are drawn from the previews there are, and one
  * that has none yet is `pending`, so the check waits neither for the previews being fetched nor for ones of its own.
- * Its `signal` ends the load, which then throws.
+ * Its `signal` ends the load, which then throws. `surface: 'cover'` is Export Cover PDF's load: it materializes only the
+ * photos the cover can show (`coverPhotos`).
  */
-export type LoadOptions = MaterializeOptions & { previews?: 'none' };
+export type LoadOptions = MaterializeOptions & { previews?: 'none'; surface?: 'cover' };
 
 /**
  * Loads a book. `pinSources` is an export's load: every photo is read from a private copy in `fallback`'s
@@ -415,8 +416,8 @@ type PinnedOriginal = { pinned: string; stored: StoredSource; revision: string }
  * it is printed from its preview, as a proof.
  */
 async function pinnedOriginals(book: Pick<OpenProject, 'folder' | 'cache' | 'project' | 'photoIndex'>, entries: readonly SourceEntry[],
-  provided: Map<string, ProvidedOutcome>, store: SourceStore, options: MaterializeOptions) {
-  const placed = placedPhotos(book);
+  provided: Map<string, ProvidedOutcome>, store: SourceStore, options: LoadOptions) {
+  const placed = options.surface === 'cover' ? coverPhotos(book) : placedPhotos(book);
   const requests = entries.flatMap((entry) => {
     const outcome = entry.kind === 'photo' && placed.has(entry.id) ? provided.get(entry.id) : undefined;
     return entry.kind === 'photo' && outcome?.state === 'available' && outcome.fact.revisions ? [{ source: entry, revisions: outcome.fact.revisions }] : [];
