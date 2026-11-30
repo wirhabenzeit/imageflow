@@ -1,6 +1,8 @@
 # 0003: A template library for new projects
 
-Status: accepted with changes, 2026-11-12; see #63. Implemented, including sharing with `.imageflow-template` files.
+Status: implemented, 2026-11-12, with changes (see #63), including sharing with `.imageflow-template` files.
+
+Amended in its own header: the body below still describes one folder per `id@version` with a `.library.json`; the app keeps one entry per template ID, `<id>/template/` beside `<id>/library.json` ([`desktop/template-library.ts`](../../desktop/template-library.ts)).
 
 Changes made while planning #63, which override the text below where they differ:
 

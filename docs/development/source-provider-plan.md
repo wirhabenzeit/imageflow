@@ -1,5 +1,7 @@
 # Source provider contract: inventory and plan
 
+> **Historical document, not maintained.** This is the plan for moving file sources behind the provider contract, and every step of it is done. It describes the code at commit `768a283`. The decision records describe the contract and its providers as they are: [0011](../decisions/0011-lightroom-classic.md) (the contract and Lightroom Classic), [0013](../decisions/0013-apple-photos.md) (Apple Photos) and [0014](../decisions/0014-source-properties-and-filtering.md) (source properties).
+
 Plan for the provider contract of [ADR 0011](../decisions/0011-lightroom-classic.md#source-providers): today's file behaviour moves behind a `SourceProvider` interface as two providers, `package` and `linked`, with no visible change, before any Lightroom code exists.
 
 It has four steps:

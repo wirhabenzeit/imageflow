@@ -46,7 +46,9 @@ export async function stageDesktop({ packaged = false, dev = false, destination 
     writeFile(join(destination, 'package.json'), JSON.stringify({
       name: 'imageflow', productName: 'ImageFlow', version, main: 'main.cjs',
     })),
-    cp(join(root, 'docs'), join(destination, 'docs'), { recursive: true }),
+    // Only what the app reads (the `docs` hook in desktop/authoring-service.ts): template API topics and examples.
+    // The guide, decision records and images are on the site, not in the app.
+    ...['template-api', 'examples'].map((name) => cp(join(root, 'docs', name), join(destination, 'docs', name), { recursive: true })),
     cp(join(root, 'skills'), join(destination, 'skills'), { recursive: true }),
     cp(join(root, 'resources', 'extension-icon.png'), join(destination, 'extension-icon.png')),
     // The Lightroom Classic plugin (ADR 0011): beside the app in development, Contents/Resources in a package.

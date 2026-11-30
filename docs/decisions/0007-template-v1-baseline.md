@@ -1,6 +1,8 @@
-# ADR 0007: Template contract-1 baseline
+# 0007: Template contract-1 baseline
 
-Status: accepted. Implements #92 C–I.
+Status: accepted, 2026-11-13. Implements #92 C–I.
+
+Amended by [0008](0008-baseline-freeze-at-release.md): the baseline is fixed at the first public release, not at this record, and has changed since.
 
 ## Decision
 

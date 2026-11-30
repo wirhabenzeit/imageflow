@@ -1,6 +1,6 @@
 # 0014: Source properties, overlays and filtering
 
-Status: proposed, 2026-11-26. Builds on [0011](0011-lightroom-classic.md) (the source provider contract and `AssetFact.extra`) and [0013](0013-apple-photos.md) (Apple Photos provider).
+Status: implemented, 2026-11-26 (all three phases of the [implementation plan](#implementation-plan)). Builds on [0011](0011-lightroom-classic.md) (the source provider contract and `AssetFact.extra`) and [0013](0013-apple-photos.md) (Apple Photos provider).
 
 ## Problem
 

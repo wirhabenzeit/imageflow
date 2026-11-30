@@ -1,6 +1,6 @@
 # Spike: Chromium PDF format behaviour
 
-Phase 1 experiment from `docs/validation-plan.md` (on the `docs/content-template-contract` branch). It answers format questions for exporting HTML/CSS pages with headless Chrome against the print targets in `docs/print-targets.md`: page geometry, image handling, colour profiles, transparency, fonts, and raster delivery. Text flow is not covered.
+Phase 1 experiment from [`docs/validation-plan.md`](../../docs/validation-plan.md). It answers format questions for exporting HTML/CSS pages with headless Chrome against the print targets in `docs/print-targets.md`: page geometry, image handling, colour profiles, transparency, fonts, and raster delivery. Text flow is not covered.
 
 Run on 2026-11-09 with Google Chrome 156.0.8078.80 (Skia/PDF m156), Ghostscript 10.03.0, poppler, ImageMagick, and pikepdf 9.11.
 
