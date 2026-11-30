@@ -60,6 +60,10 @@
     "246078013a51ce1df51d43d81286e89d458247fe08b6490cacd0831c6f54fedc": {
       "template": "starter",
       "app": "1.0.0-beta.27"
+    },
+    "04decd1c68c3c6fe1c364a1edd08c1ffc3644ec3df2ec8e2bc71557b16b760c9": {
+      "template": "starter",
+      "app": "1.0.0-beta.30"
     }
   }
 }
