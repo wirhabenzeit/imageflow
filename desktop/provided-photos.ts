@@ -204,6 +204,12 @@ function outOfDateFact(facts: AssetFacts, previous: AssetFact, { ref, facts: rep
 const compressions = 8;
 // A kept preview smaller than this on its long edge, of a larger photo, is replaced by one made from the photo.
 const smallestKept = 1000;
+// A kept preview larger than this may be no preview: just after the user leaves Develop, Lightroom may answer for the
+// photo edited there with a picture at the photo's full size and only a few hundred pixels of detail (F-057). Its
+// preview levels are halvings of the catalog's Standard Preview Size, so the one asked for is under twice the edge
+// asked for, unless it is a 1:1 preview. From a provider that did not check the size itself (`sized`, Lightroom plugin
+// 1.3.1), such a picture is never stored; the photo is made into a preview instead.
+const largestKept = previewEdge * 2;
 
 export type RefreshOptions = {
   staging: string; signal?: AbortSignal;
@@ -348,6 +354,15 @@ async function fetchPreviews(folder: string, provider: SourceProvider<Locator>, 
             const previous = facts.get(ref.id);
             // Too small to lay out by: used only until one made from the photo replaces it.
             const { width = 0, height = 0 } = result.kept ? await sharp(input).metadata() : {};
+            // What changed is told from before this refresh, not from a preview it stored a moment ago and replaces
+            // now, nor from the newer revision `keep` records in the fact before the photo is made into a preview.
+            const first = entry.first === undefined ? previous ?? null : entry.first;
+            if (result.kept && !result.sized && Math.max(width, height) > largestKept) {
+              // The picture there was, if any, stays until the photo's own preview replaces it.
+              if (entry.held) keep(entry, 'Preview unavailable: The source answered with a provisional picture.');
+              next.push({ ...entry, first, rendering: 'always' });
+              return;
+            }
             const small = result.kept && Math.max(width, height) < Math.min(smallestKept, Math.max(reported.facts.width, reported.facts.height));
             const bytes = await compactPreview(input);
             const digest = createHash('sha256').update(bytes).digest('hex');
@@ -355,16 +370,14 @@ async function fetchPreviews(folder: string, provider: SourceProvider<Locator>, 
             // Other content and the very same picture: the provider may have kept the one from before the edit.
             if (result.kept && entry.held && moved && digest === previous!.digest) {
               keep(entry, 'Preview unavailable: The source still shows the photo before its latest edit.');
-              next.push({ ...entry, rendering: 'always' });
+              next.push({ ...entry, first, rendering: 'always' });
               return;
             }
             await store.put(digest, bytes);
             const fact = factOf(facts, ref.id, digest, { facts: reported.facts, revisions: result.after });
             if (!fact) { failed(reported, invalidFacts); return; }
-            // What changed is told from before this refresh, not from a preview it stored a moment ago and replaces now.
-            const first = entry.first === undefined ? previous : entry.first ?? undefined;
             settle(reported, { state: 'available', fact, ...(first ? { previous: first } : {}), change: first?.digest === digest ? first.revisions?.revision === result.after.revision ? 'unchanged' : 'metadata' : 'content' });
-            if (small) next.push({ ...entry, held: true, first: first ?? null, rendering: 'always' });
+            if (small) next.push({ ...entry, held: true, first, rendering: 'always' });
           } catch (error) { keep({ ...entry, held: false }, 'Preview unavailable: ' + (error instanceof Error ? error.message : String(error))); }
           finally { await rm(result.file, { force: true }); }
         };

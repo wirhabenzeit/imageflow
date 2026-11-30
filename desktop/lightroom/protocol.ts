@@ -75,6 +75,11 @@ export const thumbnailsResultSchema = z.object({
 export type ThumbnailsResult = z.infer<typeof thumbnailsResultSchema>;
 /** The first plugin version that answers the `thumbnails` job. An older one that is still installed renders instead. */
 export const thumbnailsSince = '1.1.0';
+/**
+ * The first plugin version that asks again for a thumbnail larger than any preview level, which Lightroom may give for a
+ * photo just after Develop (F-057). ImageFlow renders such a thumbnail from an older one instead.
+ */
+export const sizedThumbnailsSince = '1.3.1';
 
 export const selectionResultSchema = z.object({
   catalog: identifier,

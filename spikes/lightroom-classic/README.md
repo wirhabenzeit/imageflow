@@ -69,6 +69,17 @@ Note anything that felt slow in Lightroom during the passes.
 
 The render benchmark logs `fullMatchesCropped`. Include photos with Upright, a straightened crop, and Enhance → Super Resolution.
 
+### F-057: thumbnails just after Develop [ADR section 2]
+
+Select a few virtual copies (10b edits them) and run:
+
+- **10a / 10b. Thumbnail callbacks**: one `requestJpegThumbnail(1400, 1400)` per photo, as the product plugin asks, with every answer saved; 10b first nudges Exposure so Lightroom has no preview of the new settings.
+- **10c. Thumbnail watch**: asks every 0.2 s for 3 minutes and saves every distinct answer, with the module it came in. Edit the photos in Develop, then go back to Library well before the end.
+
+`node spikes/lightroom-classic/thumbs.mjs` (from a checkout with `node_modules`) gives each saved answer's size and a detail score.
+
+**Result (2026-11-30, Lightroom Classic 16.0.1):** every request was answered exactly once. 66 photos edited from the plugin and asked for at once all came back sharp at 1440 px. In Develop the photo being edited was refused ("error loading thumb") or answered at 720 or 1440 px, all sharp. Just after switching to Library, the photo last edited in Develop came back twice at its full size with almost no detail (3503 × 4475, 7008 × 4672; detail score 0.004–0.006 against 0.035–0.068), then at 1440 px a second or two later. Plugin 1.3.1 waits 3 s after the switch before asking again for refused photos, and asks again for any answer over 2800 px (ADR 0011, section 2).
+
 ## Results
 
 First run 2026-11-22, Lightroom Classic 16.0.1 (build 202611171809), macOS 27.2.1, on a real catalog of 40,308 photos (Sony ARW, 7008×4672). Experiments 3–7 ran unattended from a temporary init script; experiment 1/2 (watch while editing) still needs a manual run.

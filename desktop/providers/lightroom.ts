@@ -8,7 +8,7 @@ import { withPlaceOffset } from '../place-zones';
 import type { PlaceZone } from '../place-zones';
 import { LightroomOffline } from '../lightroom/bridge';
 import type { LightroomBridge, LightroomConnection } from '../lightroom/bridge';
-import { metadataResultSchema, parseResult, renderResultSchema, thumbnailsResultSchema, thumbnailsSince } from '../lightroom/protocol';
+import { metadataResultSchema, parseResult, renderResultSchema, sizedThumbnailsSince, thumbnailsResultSchema, thumbnailsSince } from '../lightroom/protocol';
 import type { PhotoRow, RenderState } from '../lightroom/protocol';
 import type { Materialized, MaterializeOptions, Observed, PreviewOptions, Previewed, ProvidedFacts, Revisions, SourceProvider, SourceRef, Unavailable } from '../source-provider';
 
@@ -170,14 +170,17 @@ async function* render(bridge: LightroomPort, refs: readonly SourceRef<Lightroom
   }
 }
 
-const keepsThumbnails = (connection: LightroomConnection | undefined) => {
+const pluginSince = (connection: LightroomConnection | undefined, since: string) => {
   const version = connection && valid(connection.plugin.version);
-  return !!version && gte(version, thumbnailsSince);
+  return !!version && gte(version, since);
 };
+const keepsThumbnails = (connection: LightroomConnection | undefined) => pluginSince(connection, thumbnailsSince);
 
 async function* preview(bridge: LightroomPort, refs: readonly SourceRef<LightroomLocator>[], options: PreviewOptions): AsyncGenerator<Previewed> {
   const { staging, signal, rendering = 'fallback' } = options;
   if (rendering === 'always' || !keepsThumbnails(bridge.connection)) { yield* render(bridge, refs, 'preview', options); return; }
+  // The plugin that answers checks each thumbnail's size itself.
+  const sized = pluginSince(bridge.connection, sizedThumbnailsSince);
   const refused: SourceRef<LightroomLocator>[] = [];
   const run = (batch: readonly SourceRef<LightroomLocator>[]) => runBatch(bridge, batch, staging, async (reachable, folder) => {
     const answer = parseResult(thumbnailsResultSchema, await bridge.request('thumbnails',
@@ -202,7 +205,7 @@ async function* preview(bridge: LightroomPort, refs: readonly SourceRef<Lightroo
       else refused.push(ref);
     }
     for await (const result of results({ ...batch, refs: batch.refs.filter((ref) => !turned.has(ref)) }, 'Lightroom Classic has no preview of this photo.')) {
-      yield 'file' in result ? { ...result, kept: true } : result;
+      yield 'file' in result ? { ...result, kept: true, ...(sized ? { sized: true as const } : {}) } : result;
     }
   }
   if (refused.length) yield* render(bridge, refused, 'preview', options);

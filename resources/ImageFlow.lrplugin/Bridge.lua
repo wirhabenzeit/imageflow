@@ -165,8 +165,11 @@ end
 
 -- A photo reported this often is left alone until the user comes back to Library again.
 local reports = 5
+-- For a second or two after the user leaves Develop, Lightroom may answer for the photo edited there with a
+-- provisional picture instead of its preview (F-057), so the first report waits this long.
+local settle = 3
 -- Reports the photos Lightroom refused a thumbnail for, so ImageFlow asks for them again: in Library only (in Develop
--- Lightroom has no preview of a photo being edited), at once on coming back to it and then ever less often.
+-- Lightroom has no preview of a photo being edited), `settle` seconds after coming back to it and then ever less often.
 local wasLibrary = false
 local function reportRefused()
   local library = inLibrary()
@@ -177,9 +180,10 @@ local function reportRefused()
   for _, uuid in ipairs(state.watch) do
     local refusal = state.refused[uuid]
     if refusal then
-      if arrived then refusal.tries = 0 end
+      -- Due `settle` seconds from now: the wait for a first report is 2 ^ 0 = 1 s.
+      if arrived then refusal.tries = 0; refusal.at = at + settle - 1 end
       -- Then 2, 4, 8 and 16 s later.
-      if arrived or (refusal.tries < reports and at - refusal.at >= 2 ^ refusal.tries) then
+      if refusal.tries < reports and at - refusal.at >= 2 ^ refusal.tries then
         refusal.at = at
         refusal.tries = refusal.tries + 1
         uuids[#uuids + 1] = uuid

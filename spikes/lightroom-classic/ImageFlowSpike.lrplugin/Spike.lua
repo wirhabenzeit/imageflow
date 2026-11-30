@@ -1,6 +1,7 @@
 -- All experiments of the ImageFlow Lightroom Classic spike. Every experiment appends JSON lines to
 -- ~/Documents/ImageFlowSpike/log.jsonl; `analyze.mjs` summarizes them. See ../README.md.
 local LrApplication = import 'LrApplication'
+local LrApplicationView = import 'LrApplicationView'
 local LrBinding = import 'LrBinding'
 local LrDate = import 'LrDate'
 local LrDialogs = import 'LrDialogs'
@@ -622,5 +623,158 @@ end
 function Spike.reveal()
   LrShell.revealInShell(Spike.dir())
 end
+
+---------------------------------------------------------------------------------------------------
+-- 10. Thumbnail callbacks (F-057): how often, how fast and how large requestJpegThumbnail answers, especially
+-- for a photo that has no preview of its current develop settings yet. The product plugin keeps the first answer.
+---------------------------------------------------------------------------------------------------
+
+--- Pixel size from a JPEG's SOF segment, walking the segments rather than searching the bytes.
+local function jpegSize(bytes)
+  if type(bytes) ~= 'string' or bytes:byte(1) ~= 0xFF or bytes:byte(2) ~= 0xD8 then return nil end
+  local position = 3
+  while position + 8 <= #bytes do
+    if bytes:byte(position) ~= 0xFF then return nil end
+    local marker = bytes:byte(position + 1)
+    if marker == 0xD8 or marker == 0x01 or (marker >= 0xD0 and marker <= 0xD7) then position = position + 2
+    else
+      local length = bytes:byte(position + 2) * 256 + bytes:byte(position + 3)
+      if marker >= 0xC0 and marker <= 0xCF and marker ~= 0xC4 and marker ~= 0xC8 and marker ~= 0xCC then
+        local height = bytes:byte(position + 5) * 256 + bytes:byte(position + 6)
+        local width = bytes:byte(position + 7) * 256 + bytes:byte(position + 8)
+        return width, height
+      end
+      if marker == 0xDA then return nil end
+      position = position + 2 + length
+    end
+  end
+end
+
+-- As the product plugin asks (resources/ImageFlow.lrplugin/Catalog.lua).
+local thumbnailEdge = 1400
+-- Wait at most this long in all, and this long after the latest answer once every photo has one.
+local thumbnailWait, thumbnailQuiet = 90, 15
+
+local function thumbnailCallbacks(edit)
+  local catalog, photos = targets()
+  local run = 'thumbs-' .. LrDate.timeToUserFormat(now(), '%Y%m%d-%H%M%S') .. (edit and '-edited' or '-as-is')
+  local folder = LrPathUtils.child(Spike.dir(), run)
+  LrFileUtils.createAllDirectories(folder)
+  if edit then
+    for _, photo in ipairs(photos) do
+      if not photo:getRawMetadata('isVirtualCopy') then error('10b edits only virtual copies: ' .. name(photo) .. ' is not one.') end
+    end
+    -- A small exposure change gives each photo develop settings Lightroom has no preview of yet.
+    catalog:withWriteAccessDo('ImageFlow Spike: nudge exposure', function()
+      for _, photo in ipairs(photos) do
+        local settings = photo:getDevelopSettings() or {}
+        photo:applyDevelopSettings({ Exposure2012 = (tonumber(settings.Exposure2012) or 0) + 0.05 })
+      end
+    end, { timeout = 30 })
+  end
+  Spike.log({ kind = 'thumbs-start', run = run, edited = edit, photos = #photos, probe = 2 })
+  local labels, uuids = {}, {}
+  for index, photo in ipairs(photos) do labels[index] = name(photo); uuids[index] = photo:getRawMetadata('uuid') end
+  local start, last, requests, pending = now(), now(), {}, #photos
+  -- Lightroom answers outside this task, where SDK calls that yield fail: the callback only records, and the
+  -- answers are written and logged after the wait.
+  local answers, received = {}, {}
+  for index, photo in ipairs(photos) do
+    answers[index] = 0
+    local function answer(jpeg, problem)
+      answers[index] = answers[index] + 1
+      if answers[index] == 1 then pending = pending - 1 end
+      last = now()
+      received[#received + 1] = { index = index, n = answers[index], at = last, jpeg = jpeg, problem = problem }
+    end
+    local ok, request = LrTasks.pcall(function() return photo:requestJpegThumbnail(thumbnailEdge, thumbnailEdge, answer) end)
+    -- Held until the end: a request Lightroom's collector takes back is never answered.
+    if ok then requests[index] = request else answer(nil, request) end
+  end
+  while now() - start < thumbnailWait and (pending > 0 or now() - last < thumbnailQuiet) do LrTasks.sleep(0.05) end
+  for _, got in ipairs(received) do
+    local entry = { kind = 'thumbs-answer', run = run, file = labels[got.index], uuid = uuids[got.index], n = got.n,
+      ms = math.floor((got.at - start) * 1000 + 0.5), problem = got.problem and tostring(got.problem) or nil }
+    if type(got.jpeg) == 'string' and #got.jpeg > 0 then
+      entry.bytes = #got.jpeg
+      entry.width, entry.height = jpegSize(got.jpeg)
+      entry.saved = string.format('%02d-%s-%d.jpg', got.index, (labels[got.index]:gsub('[^%w%-]', '_')), got.n)
+      local file = io.open(LrPathUtils.child(folder, entry.saved), 'wb')
+      if file then file:write(got.jpeg); file:close() end
+    end
+    Spike.log(entry)
+  end
+  local counts = {}
+  for index = 1, #photos do counts[#counts + 1] = answers[index] end
+  Spike.log({ kind = 'thumbs-end', run = run, seconds = now() - start, answersPerPhoto = counts, held = #requests })
+  LrDialogs.message('ImageFlow Spike', 'Thumbnail callbacks finished (probe 2, ' .. run .. '). Answers per photo: ' .. table.concat(counts, ', '), 'info')
+end
+
+--- 10c: asks for thumbnails of the selected photos every 0.2 s for `watchSeconds`, while the user edits them in
+--- Develop and goes back to Library, as on 2026-11-27. Every distinct answer is saved, with the module and the
+--- photo's develop hash at the time it was asked for and when it came.
+local watchSeconds, roundWait = 180, 10
+
+function Spike.thumbnailsWatch()
+  local _, photos = targets()
+  local run = 'thumbs-' .. LrDate.timeToUserFormat(now(), '%Y%m%d-%H%M%S') .. '-watch'
+  local folder = LrPathUtils.child(Spike.dir(), run)
+  LrFileUtils.createAllDirectories(folder)
+  local labels, uuids, seen = {}, {}, {}
+  for index, photo in ipairs(photos) do labels[index] = name(photo); uuids[index] = photo:getRawMetadata('uuid') end
+  local function developHash(photo)
+    local ok, settings = LrTasks.pcall(photo.getDevelopSettings, photo)
+    return ok and type(settings) == 'table' and fingerprint(settings) or nil
+  end
+  local function module()
+    local ok, value = LrTasks.pcall(LrApplicationView.getCurrentModuleName)
+    return ok and value or nil
+  end
+  Spike.log({ kind = 'thumbs-watch-start', run = run, photos = #photos, probe = 4 })
+  LrDialogs.showBezel('ImageFlow Spike: watching thumbnails for ' .. watchSeconds .. ' s. Edit the photos in Develop now.', 4)
+  local start, round, saved = now(), 0, 0
+  while now() - start < watchSeconds do
+    round = round + 1
+    local asked, askedModule, hashes, received, requests, pending = now(), module(), {}, {}, {}, #photos
+    for index, photo in ipairs(photos) do
+      hashes[index] = developHash(photo)
+      local answered = false
+      local function answer(jpeg, problem)
+        if not answered then answered = true; pending = pending - 1 end
+        received[#received + 1] = { index = index, at = now(), jpeg = jpeg, problem = problem }
+      end
+      local ok, request = LrTasks.pcall(function() return photo:requestJpegThumbnail(thumbnailEdge, thumbnailEdge, answer) end)
+      if ok then requests[index] = request else answer(nil, request) end
+    end
+    while pending > 0 and now() - asked < roundWait do LrTasks.sleep(0.05) end
+    local answeredModule = module()
+    for _, got in ipairs(received) do
+      local photo = photos[got.index]
+      local entry = { kind = 'thumbs-watch-answer', run = run, round = round, file = labels[got.index], uuid = uuids[got.index],
+        ms = math.floor((got.at - asked) * 1000 + 0.5), sinceStart = math.floor(got.at - start), askedIn = askedModule, answeredIn = answeredModule,
+        hashAsked = hashes[got.index], hashNow = developHash(photo), problem = got.problem and tostring(got.problem) or nil }
+      if type(got.jpeg) == 'string' and #got.jpeg > 0 then
+        entry.bytes = #got.jpeg
+        entry.width, entry.height = jpegSize(got.jpeg)
+        entry.md5 = hex(LrMD5.digest(got.jpeg))
+        local key = got.index .. ':' .. entry.md5
+        if not seen[key] then
+          seen[key] = true
+          saved = saved + 1
+          entry.saved = string.format('%02d-r%03d-%s.jpg', got.index, round, (labels[got.index]:gsub('[^%w%-]', '_')))
+          local file = io.open(LrPathUtils.child(folder, entry.saved), 'wb')
+          if file then file:write(got.jpeg); file:close() end
+        end
+      end
+      Spike.log(entry)
+    end
+    LrTasks.sleep(0.2)
+  end
+  Spike.log({ kind = 'thumbs-watch-end', run = run, rounds = round, saved = saved })
+  LrDialogs.message('ImageFlow Spike', 'Thumbnail watch finished (probe 4, ' .. run .. '): ' .. round .. ' rounds, ' .. saved .. ' distinct pictures saved.', 'info')
+end
+
+function Spike.thumbnailsAsIs() thumbnailCallbacks(false) end
+function Spike.thumbnailsEdited() thumbnailCallbacks(true) end
 
 return Spike

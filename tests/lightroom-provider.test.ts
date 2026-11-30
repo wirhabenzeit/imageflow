@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import sharp from 'sharp';
 import { join, resolve } from 'node:path';
 import { LightroomBridge } from '../desktop/lightroom/bridge';
 import { captureTime, lightroomFacts, lightroomProvider } from '../desktop/providers/lightroom';
@@ -247,6 +248,21 @@ test('previews are the thumbnails Lightroom keeps, asked for in chunks, and noth
   }
   assert.equal((previews[30] as { state: string }).state, 'missing');
   assert.equal((previews[31] as { state: string }).state, 'offline');
+});
+
+test('a thumbnail from plugin 1.3.1 is marked as checked for its size, one from an older plugin is not (F-057)', async (t) => {
+  const { provider, fake, bridge, staging } = await setup(t);
+  for (const [version, sized] of [['1.3.0', false], ['1.3.1', true]] as const) {
+    const plugin = fake(version);
+    plugin.add(1);
+    await plugin.connect();
+    await until(() => bridge.connection?.plugin.version === version);
+    const [result] = await all(provider.preview!('/book', [ref('a', uuid(1))], { staging, signal: new AbortController().signal }));
+    assert.ok('file' in result && result.kept);
+    assert.equal('file' in result && !!result.sized, sized, version);
+    await plugin.quit();
+    await until(() => !bridge.connection);
+  }
 });
 
 test('a photo Lightroom has no preview of is rendered, deferred, or rendered at once, as the host asks', async (t) => {
@@ -606,6 +622,58 @@ test('a thumbnail too small to lay out by is replaced by a render', async (t) =>
   f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
   assert.deepEqual((await f.changes(f.loaded)).reload, ['lr1']);
   assert.equal(renderJobs(f.plugin).length, 1);
+});
+
+test('a provisional picture at the photo’s full size, as Lightroom gives just after Develop, is never stored: the photo is rendered (F-057)', async (t) => {
+  const f = await bookWithLightroom(t);
+  const before = f.facts.get('lr1')!;
+  f.plugin.keptEdge.set(uuid(1), 6000);
+  f.plugin.keptColor.set(uuid(1), '#ff00ff');
+  f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
+  assert.deepEqual((await f.changes(f.loaded)).reload, ['lr1']);
+  assert.deepEqual(renderJobs(f.plugin).map((job) => [job.uuids, job.size]), [[[uuid(1)], 'preview']]);
+  const fact = f.facts.get('lr1')!;
+  assert.notEqual(fact.digest, before.digest);
+  const stored = await f.proxies.path(fact.digest);
+  const { dominant } = await sharp(stored!).stats();
+  assert.ok(dominant.g > 200 && dominant.r < 50, 'the render, not the provisional picture');
+  assert.equal(fact.revisions?.contentRevision, f.plugin.developHash(uuid(1)));
+});
+
+test('a preview level up to twice the edge asked for, as of a Standard Preview Size of Auto on a 5K display, is taken as it is', async (t) => {
+  const f = await bookWithLightroom(t);
+  f.plugin.keptEdge.set(uuid(1), 2560);
+  f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
+  assert.deepEqual((await f.changes(f.loaded)).reload, ['lr1']);
+  assert.equal(renderJobs(f.plugin).length, 0);
+});
+
+test('a provisional picture is not stored as a photo’s first preview either: the photo is rendered (F-057)', async (t) => {
+  const f = await bookWithLightroom(t);
+  await rm((await f.proxies.path(f.facts.get('lr1')!.digest))!);
+  f.plugin.keptEdge.set(uuid(1), 6000);
+  f.plugin.keptColor.set(uuid(1), '#ff00ff');
+  f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
+  await f.changes(f.loaded);
+  assert.deepEqual(renderJobs(f.plugin).map((job) => job.uuids), [[uuid(1)]]);
+  const { dominant } = await sharp((await f.proxies.path(f.facts.get('lr1')!.digest))!).stats();
+  assert.ok(dominant.g > 200 && dominant.r < 50, 'the render, not the provisional picture');
+});
+
+test('a title changed with an edit whose render shows the same picture is reported, though a provisional picture came first', async (t) => {
+  const f = await bookWithLightroom(t);
+  f.plugin.keptEdge.set(uuid(1), 6000);
+  f.plugin.edit(uuid(1), { develop: { Exposure2012: 1 }, color: '#00ff00' });
+  await f.changes(f.loaded);
+  const rendered = f.facts.get('lr1')!;
+  const shown = await f.load();
+  // Other develop settings, the same pixels, and a new title.
+  f.plugin.edit(uuid(1), { develop: { Exposure2012: 0.5 }, title: 'Harbour at dusk' });
+  const changes = await f.changes(shown);
+  assert.equal(renderJobs(f.plugin).length, 2);
+  assert.equal(f.facts.get('lr1')!.digest, rendered.digest);
+  assert.deepEqual([changes.reload, changes.revised], [['lr1'], ['lr1']]);
+  assert.equal(f.facts.get('lr1')!.provided?.title, 'Harbour at dusk');
 });
 
 test('a small thumbnail of a panorama is too small by the panorama’s long edge, and its new shape is still reported', async (t) => {

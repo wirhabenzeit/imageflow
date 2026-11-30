@@ -16,6 +16,9 @@ return {
     { title = '7. Loopback HTTP tests (needs server.mjs)', file = 'Loopback.lua' },
     { title = '8. Reveal log folder', file = 'Reveal.lua' },
     { title = '9. Benchmark batch export (up to 20 selected photos)', file = 'BatchExport.lua', enabledWhen = 'photosSelected' },
+    { title = '10a. Thumbnail callbacks (selected photos, as they are)', file = 'ThumbsAsIs.lua', enabledWhen = 'photosSelected' },
+    { title = '10b. Thumbnail callbacks after an exposure nudge (selected virtual copies)', file = 'ThumbsEdited.lua', enabledWhen = 'photosSelected' },
+    { title = '10c. Thumbnail watch for 3 min while you edit in Develop (selected photos)', file = 'ThumbsWatch.lua', enabledWhen = 'photosSelected' },
   },
   VERSION = { major = 0, minor = 1, revision = 0 },
 }
