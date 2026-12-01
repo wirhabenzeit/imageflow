@@ -66,7 +66,7 @@ import { AssetFacts } from './asset-facts';
 import { StoreFullError } from './sync-store';
 import { formatMergeConflicts } from '../src/sync-merge';
 import type { MergeConflict } from '../src/sync-merge';
-import { describeLocalChange, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
+import { BookChangedDuringSyncError, describeLocalChange, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
 import type { SyncOptions, SyncOutcome, UploadedPreviews } from './sync-engine';
 import { BookDeletedError } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
@@ -444,8 +444,10 @@ export class DocumentSession {
       if (options.remoteId) await startSyncing(this.book.folder, options.remoteId, { unless: options.unless });
       this.stopWatch();
       // What a pull changes: the book state, or (photos only) the commit this Mac last synced.
-      const mark = async () => [await captureBookStateRevision(this.book.folder).catch(() => ''),
-        (await readSyncState(this.book.folder).catch(() => undefined))?.lastSynced?.commitId ?? ''].join(':');
+      const mark = async () => ({
+        revision: await captureBookStateRevision(this.book.folder).catch(() => ''),
+        commit: (await readSyncState(this.book.folder).catch(() => undefined))?.lastSynced?.commitId ?? '',
+      });
       const before = await mark();
       try {
         // Tests of automatic sync stand in for a slow remote (`IMAGEFLOW_SYNC_TEST_SLOW_MS`, development builds only).
@@ -465,10 +467,12 @@ export class DocumentSession {
       } catch (error) {
         if (error instanceof StoreFullError) options.full?.(error);
         // A sync can fail after it changed the book (a pull, then a failed push or fork commit): the editor takes what
-        // is on disk now, so its next edit does not fail as a change made outside ImageFlow.
-        if (await mark() !== before) {
+        // is on disk now, so its next edit does not fail as a change made outside ImageFlow. Only a moved synced
+        // commit means a pull happened; an external edit during sync reloads as an ordinary outside change.
+        const after = await mark();
+        if (after.revision !== before.revision || after.commit !== before.commit) {
           const next = await loadProject(this.book.folder, this.cache).catch(() => undefined);
-          if (next) this.notify({ value: this.activate(next, 'sync-pull') });
+          if (next) this.notify({ value: this.activate(next, after.commit !== before.commit ? 'sync-pull' : true) });
         }
         throw error;
       } finally { this.watchProject(this.book); }
@@ -1040,6 +1044,7 @@ export class DocumentSession {
       if (error instanceof NewerSyncFormatError) throw new AuthoringError('SYNC_NEEDS_UPDATE', error.message);
       if (error instanceof RemoteSyncingError) throw new AuthoringError('SYNC_ARRIVING', error.message);
       if (error instanceof StoreFullError) throw new AuthoringError('SYNC_STORAGE_FULL', error.message);
+      if (error instanceof BookChangedDuringSyncError) throw new AuthoringError('REVISION_CONFLICT', error.message);
       if (error instanceof BookBusyError) throw new AuthoringError('EDIT_IN_PROGRESS', error.message);
       throw new AuthoringError('SYNC_FAILED', errorMessage(error));
     };

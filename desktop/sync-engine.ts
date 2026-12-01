@@ -60,6 +60,21 @@ export class RemoteSyncingError extends Error {
   }
 }
 
+/** A file in the book changed on disk while sync was preparing or waiting for input, so sync stopped before overwriting it. */
+export class BookChangedDuringSyncError extends Error {
+  readonly code = 'BOOK_CHANGED_DURING_SYNC';
+  constructor(message = 'The book changed during sync. Sync again.') {
+    super(message);
+    this.name = 'BookChangedDuringSyncError';
+  }
+}
+
+async function checkBookUnchanged(root: string, expectedRevision: string, conflictCopy?: string) {
+  if (await captureBookStateRevision(root) === expectedRevision) return;
+  if (conflictCopy) await rm(conflictCopy, { recursive: true, force: true }).catch(() => {});
+  throw new BookChangedDuringSyncError();
+}
+
 export type SyncOptions = {
   remote: SyncRemote;
   /** The open, writable book. */
@@ -420,7 +435,7 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
     const key = contentBlobKey(bookId, digest);
     if (await remote.listsBlob(key)) return;
     const bytes = await readFile(state.files[path]);
-    if (sha(bytes) !== digest) throw new Error('The book changed during sync. Sync again.');
+    if (sha(bytes) !== digest) throw new BookChangedDuringSyncError();
     await remote.putBlob(key, bytes, { sha256: digest });
   });
   // A photo's fact from here goes up only when its original changed here since the last sync (or the snapshot lacks
@@ -864,6 +879,7 @@ async function keepBoth(context: Context, tips: CommitHeader[], localRevision: s
   // Everything is downloaded and verified first: a remote still syncing leaves neither a changed book nor a stray copy.
   const { marker } = await stagePull(context, target);
   const conflictCopy = unsynced ? await saveDocumentCopy(context.book, await conflictDestination(context.root, context.options.now?.() ?? new Date()), false) : undefined;
+  await checkBookUnchanged(context.root, localRevision, conflictCopy);
   await applyPull(context, conflictCopy ? { ...marker, conflictCopy } : marker);
   const pushed: string[] = [];
   if (tips.length > 1) {
@@ -895,7 +911,7 @@ async function loadMergeInputs(
   for (const path of conflictingTextPaths(baseBlob.content, local.contentDigests, remoteBlob.content)) {
     signal?.throwIfAborted();
     const localBytes = await readFile(local.files[path]);
-    if (sha(localBytes) !== local.contentDigests[path]) throw new Error('The book changed during sync. Sync again.');
+    if (sha(localBytes) !== local.contentDigests[path]) throw new BookChangedDuringSyncError();
     const remoteBytes = await remote.getBlob(contentBlobKey(bookId, remoteBlob.content[path]), { signal });
     if (!remoteBytes || sha(remoteBytes) !== remoteBlob.content[path]) throw new RemoteSyncingError('a text file of this book has not fully arrived yet.');
     let baseText: string | undefined;
@@ -1120,10 +1136,10 @@ async function mergeAndSync(
     const { marker } = await stagePull(context, tip);
     signal?.throwIfAborted();
     if (!await mayApply(context)) return { action: 'deferred', pushed: [], changed: false };
-    if (await captureBookStateRevision(root) !== local.revision) throw new Error('The book changed during sync. Sync again.');
     const conflictCopy = keepBackup
       ? await saveDocumentCopy(context.book, await conflictDestination(root, now), false)
       : undefined;
+    await checkBookUnchanged(root, local.revision, conflictCopy);
     const { wrote } = await applyPull(context, conflictCopy ? { ...marker, conflictCopy } : marker, { label: (pull) => mergeLabel(pull, merged.conflicts) });
     return { action: 'merged', pushed: [], pulled: tip.commitId, ...(merged.conflicts.length ? { conflicts: merged.conflicts } : {}),
       ...(resolvedByUser ? { resolvedByUser: true } : {}), ...(conflictCopy ? { conflictCopy } : {}), changed: wrote };
@@ -1149,7 +1165,7 @@ async function mergeAndSync(
       });
     } else if (entry.source === 'local') {
       const bytes = await readFile(local.files[path]);
-      if (sha(bytes) !== digest) throw new Error('The book changed during sync. Sync again.');
+      if (sha(bytes) !== digest) throw new BookChangedDuringSyncError();
       await writeFile(dest, bytes);
       uploadJobs.push(async () => {
         signal?.throwIfAborted();
@@ -1291,11 +1307,11 @@ async function mergeAndSync(
   // Last moment an automatic sync may defer before publishing the merge commit and applying it locally.
   signal?.throwIfAborted();
   if (!await mayApply(context)) return { action: 'deferred', pushed: [], changed: false };
-  if (await captureBookStateRevision(root) !== local.revision) throw new Error('The book changed during sync. Sync again.');
 
   const conflictCopy = keepBackup
     ? await saveDocumentCopy(context.book, await conflictDestination(root, now), false)
     : undefined;
+  await checkBookUnchanged(root, local.revision, conflictCopy);
   await remote.putCommit(mergeHeader);
   const { wrote } = await applyPull(context, conflictCopy ? { ...marker, conflictCopy } : marker, { label: (pull) => mergeLabel(pull, merged.conflicts) });
   return {
@@ -1485,7 +1501,12 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
     case 'diverged': {
       const halfPulled = !!state.abandoned?.bookStateRevision && state.abandoned.bookStateRevision === local.revision;
       if (!halfPulled && decision.tips.length === 1 && synced && isAncestor(commits, synced.commitId, decision.tips[0].commitId)) {
-        const merged = await mergeAndSync(context, decision.tips[0], local, facts, synced);
+        let merged: SyncOutcome | undefined;
+        try { merged = await mergeAndSync(context, decision.tips[0], local, facts, synced); }
+        catch (error) {
+          if (error instanceof BookChangedDuringSyncError && options.fastForwardOnly) return { action: 'deferred', pushed: [], changed };
+          throw error;
+        }
         if (merged) return { ...merged, changed: merged.changed || changed };
       }
       if (options.fastForwardOnly) return { action: 'diverged', pushed: [], tips: decision.tips, changed };

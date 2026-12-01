@@ -18,7 +18,7 @@ import { configureRenditionCache } from '../desktop/rendition-cache';
 import { copySample } from '../desktop/sample-book.mjs';
 import { configureSourceAccess } from '../desktop/source-access';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
-import { describeSync, previewSyncConflicts, syncBook, uploadOriginals } from '../desktop/sync-engine';
+import { BookChangedDuringSyncError, describeSync, previewSyncConflicts, syncBook, uploadOriginals } from '../desktop/sync-engine';
 import type { SyncOptions } from '../desktop/sync-engine';
 import { executeResolveSyncConflicts } from '../desktop/agent-sync';
 import { captureBookStateRevision } from '../desktop/revisions';
@@ -989,22 +989,106 @@ test('mergeAndSync aborts instead of clobbering disk edits made while the confli
   await sync(b, remote);
 
   await edit(b, (files) => { files.project.title = 'Remote title'; });
-  await sync(b, remote);
+  const pushB = await sync(b, remote);
+  const bookId = (await manifests(a)).project.bookId!;
   await edit(a, (files) => { files.project.title = 'Local title'; });
 
+  const parentDir = resolve(a.folder, '..');
+  const beforeEntries = (await readdir(parentDir)).sort();
+
+  // Case 1: resolving all conflicts to 'remote' takes the early stagePull branch (no putCommit).
   await assert.rejects(
     sync(a, remote, {
       resolveConflicts: async (prompt) => {
-        // Simulate an external or Markdown-window edit while the modal conflict dialog is open.
-        await writeFile(join(a.folder, 'texts', 'arrival.md'), '# Edited during dialog\n');
-        return { byId: Object.fromEntries(prompt.conflicts.map((c) => [c.id, 'remote' as const])), defaultSide: 'remote', keepBackup: false };
+        await writeFile(join(a.folder, 'texts', 'arrival.md'), '# Edited during remote-branch dialog\n');
+        return { byId: Object.fromEntries(prompt.conflicts.map((c) => [c.id, 'remote' as const])), defaultSide: 'remote', keepBackup: true };
       },
     }),
-    /The book changed during sync/,
+    (error: unknown) => error instanceof BookChangedDuringSyncError && /The book changed during sync/.test(error.message),
   );
+  assert.equal(await readFile(join(a.folder, 'texts', 'arrival.md'), 'utf8'), '# Edited during remote-branch dialog\n');
+  assert.deepEqual((await remoteTips(remote, bookId)).map((tip) => tip.commitId), pushB.pushed, 'remote still has only Mac B commit');
+  assert.deepEqual((await readdir(parentDir)).sort(), beforeEntries, 'no stray conflict copy left behind on abort');
 
-  // The external edit on disk was not overwritten and the remote still has only Mac B's commit.
-  assert.equal(await readFile(join(a.folder, 'texts', 'arrival.md'), 'utf8'), '# Edited during dialog\n');
+  // Case 2: resolving to 'local' takes the main putCommit merge branch and must still abort before pushing.
+  await assert.rejects(
+    sync(a, remote, {
+      resolveConflicts: async (prompt) => {
+        await writeFile(join(a.folder, 'texts', 'arrival.md'), '# Edited during local-branch dialog\n');
+        return { byId: Object.fromEntries(prompt.conflicts.map((c) => [c.id, 'local' as const])), defaultSide: 'local', keepBackup: true };
+      },
+    }),
+    (error: unknown) => error instanceof BookChangedDuringSyncError && /The book changed during sync/.test(error.message),
+  );
+  assert.equal(await readFile(join(a.folder, 'texts', 'arrival.md'), 'utf8'), '# Edited during local-branch dialog\n');
+  assert.deepEqual((await remoteTips(remote, bookId)).map((tip) => tip.commitId), pushB.pushed, 'remote still has only Mac B commit after local-branch abort');
+  assert.deepEqual((await readdir(parentDir)).sort(), beforeEntries, 'no stray conflict copy left behind on local-branch abort');
+});
+
+test('automatic sync (fastForwardOnly) defers instead of throwing when a file changes mid-merge', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(b, (files) => { files.project.title = 'Remote title'; });
+  const pushB = await sync(b, remote);
+  const bookId = (await manifests(a)).project.bookId!;
+  await edit(a, (files) => { files.project.spreads[0].params.zoom = 8.5; });
+
+  const outcome = await sync(a, remote, {
+    fastForwardOnly: true,
+    beforeApply: async () => {
+      await writeFile(join(a.folder, 'texts', 'arrival.md'), '# Saved while auto-merge prepared\n');
+      return true;
+    },
+  });
+  assert.equal(outcome.action, 'deferred');
+  assert.deepEqual(outcome.pushed, []);
+  assert.equal(outcome.changed, false);
+  assert.equal(await readFile(join(a.folder, 'texts', 'arrival.md'), 'utf8'), '# Saved while auto-merge prepared\n');
+  assert.deepEqual((await remoteTips(remote, bookId)).map((tip) => tip.commitId), pushB.pushed);
+});
+
+test('keepBoth aborts with BookChangedDuringSyncError instead of clobbering disk edits', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  // Trigger keepBoth fallback via template-ID change on Mac B vs local edit on Mac A.
+  await edit(b, (files) => { files.project.template.id = 'other-template'; });
+  const pushB = await sync(b, remote);
+  await edit(a, (files) => { files.project.spreads[0].params.zoom = 9.1; });
+  const bookId = (await manifests(a)).project.bookId!;
+  const parentDir = resolve(a.folder, '..');
+  const beforeEntries = (await readdir(parentDir)).sort();
+
+  // Mutate disk while keepBoth stages the remote tip (before saveDocumentCopy / applyPull).
+  let mutated = false;
+  const racingRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'downloadBlob') {
+        return async (key: string, destination: string, options?: Parameters<SyncRemote['downloadBlob']>[2]) => {
+          const ok = await target.downloadBlob(key, destination, options);
+          if (!mutated) {
+            mutated = true;
+            await writeFile(join(a.folder, 'texts', 'arrival.md'), '# Edited during keepBoth\n');
+          }
+          return ok;
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await assert.rejects(
+    sync(a, racingRemote),
+    (error: unknown) => error instanceof BookChangedDuringSyncError && /The book changed during sync/.test(error.message),
+  );
+  assert.equal(await readFile(join(a.folder, 'texts', 'arrival.md'), 'utf8'), '# Edited during keepBoth\n');
+  assert.deepEqual((await remoteTips(remote, bookId)).map((tip) => tip.commitId), pushB.pushed);
+  assert.deepEqual((await readdir(parentDir)).sort(), beforeEntries, 'no stray conflict copy left behind on keepBoth abort');
 });
 
 void persistenceRoot;
