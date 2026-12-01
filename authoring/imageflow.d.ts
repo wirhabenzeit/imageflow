@@ -61,7 +61,7 @@ export type SinglePageFormat = {
 };
 export type PrintFormat = FacingFormat | SinglePageFormat;
 
-export type CoverOutput = Omit<FormatOutput, 'maxFileSize' | 'fonts'> & { maxFileSize?: number };
+export type CoverOutput = Omit<FormatOutput, 'maxFileSize'> & { maxFileSize?: number };
 export type CoverWidths = { spine: Length; flaps?: { back: Length; front: Length } };
 export type CoverFormat = {
   kind: 'wrap';
@@ -536,7 +536,7 @@ export type BookSpread = {
   readonly id: string;
   /** The spread's current layout ID; absent while its pages are shown. */
   readonly layout?: string;
-  pages?: Partial<Record<'left' | 'right', { layout?: string; photos: BookPhotoPlacement[] }>>;
+  readonly pages?: Readonly<Partial<Record<'left' | 'right', { readonly layout?: string; readonly photos: readonly BookPhotoPlacement[] }>>>;
   /** Book page numbers: `left` and `right`, only one of them for a single page at a book end, or `number` without facing pages. */
   readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number }>;
   /** The current layout's photo boxes in declaration order. Content kept from other layouts is not listed. */

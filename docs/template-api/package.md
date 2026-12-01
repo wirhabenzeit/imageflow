@@ -31,6 +31,7 @@ The app bundles `index.tsx` with esbuild. `react` and `imageflow` are provided b
 | `layout-family.tsx` | A layout family of three variants (grid size × text box, one combination missing) with a picker of two independent choices. |
 | `inline-editor.tsx` | An element editor on the page (`presentation: 'inline'`): a focus ring dragged into place where it prints. |
 | `list-parameter.tsx` | A list parameter: timeline stops the user adds, reorders and removes, each with a place, a date and a colour. |
+| `photo-frames.tsx` | Photo boxes drawn by render callbacks: SVG shapes that mask the photo. |
 
 Agents receive them with `get_authoring_context` and `includeExamples`. To start a template, copy `minimal.tsx` (or the closest example) and add layouts. To extend one, copy a single layout and its declarations. The starter template is the complete reference book, not a required starting point.
 

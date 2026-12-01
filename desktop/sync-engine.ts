@@ -1120,6 +1120,7 @@ async function mergeAndSync(
     const { marker } = await stagePull(context, tip);
     signal?.throwIfAborted();
     if (!await mayApply(context)) return { action: 'deferred', pushed: [], changed: false };
+    if (await captureBookStateRevision(root) !== local.revision) throw new Error('The book changed during sync. Sync again.');
     const conflictCopy = keepBackup
       ? await saveDocumentCopy(context.book, await conflictDestination(root, now), false)
       : undefined;
@@ -1290,6 +1291,7 @@ async function mergeAndSync(
   // Last moment an automatic sync may defer before publishing the merge commit and applying it locally.
   signal?.throwIfAborted();
   if (!await mayApply(context)) return { action: 'deferred', pushed: [], changed: false };
+  if (await captureBookStateRevision(root) !== local.revision) throw new Error('The book changed during sync. Sync again.');
 
   const conflictCopy = keepBackup
     ? await saveDocumentCopy(context.book, await conflictDestination(root, now), false)

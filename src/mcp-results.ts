@@ -6,6 +6,7 @@ import type { LibraryEntry } from './library';
 import type { PhotoSheetMetadata } from './photo-sheet';
 import type { PreviewMetadata } from './preview';
 import { pageSides } from './project';
+import { mergeConflictKinds } from './sync-merge';
 import type { ActiveBookEditor } from './desktop';
 
 // Output schemas for the result shapes that MCP capability discovery freezes (#77): the input revision, the diagnostic
@@ -212,6 +213,9 @@ export const mcpOutputSchemas = {
       mcp: z.looseObject({ tool: z.string(), idempotencyKey: z.string(), requestFingerprint: z.string(), session: z.string() }).optional(),
     })).describe('Newest first.'),
     nextCursor: z.string().nullable(),
+    retained: z.number().optional(),
+    oldest: z.string().nullable().optional(),
+    unreadable: z.number().optional(),
     changedOutsideSinceLatest: z.array(z.string()).describe('Manifests on disk that differ from the newest checkpoint.'),
   }),
   rebuild_dependencies: z.looseObject({
@@ -263,7 +267,7 @@ export const mcpOutputSchemas = {
     canMerge: z.boolean().optional(),
     conflicts: z.array(z.looseObject({
       id: z.string(),
-      kind: z.string(),
+      kind: z.enum(mergeConflictKinds),
       location: z.string(),
       label: z.string(),
       localSummary: z.string(),
@@ -271,10 +275,12 @@ export const mcpOutputSchemas = {
       winner: z.enum(['local', 'remote']),
     })),
     suggestBackup: z.boolean().optional(),
+    remoteDate: z.string().optional(),
     conflictCopy: z.string().optional(),
     pushed: z.array(z.string()).optional(),
     pulled: z.string().optional(),
     changed: z.boolean().optional(),
+    history: history.optional(),
     message: z.string(),
   }),
 };

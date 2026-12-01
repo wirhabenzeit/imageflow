@@ -477,6 +477,8 @@ export class DocumentSession {
   private async chooseTip(tips: CommitHeader[]) {
     return this.window.isDestroyed() ? undefined : chooseSyncTip(this.window, tips);
   }
+  /** Whether this book window currently has an open sync conflict resolution modal. */
+  get resolvingSyncConflicts() { return this.conflictPrompts.size > 0; }
   /** Opens the in-app conflict resolution dialog in this book's editor window and waits for the user's choices. */
   private askSyncConflicts(prompt: SyncConflictPrompt, signal?: AbortSignal): Promise<SyncConflictResolution | undefined> {
     if (this.closing || this.window.isDestroyed() || this.window.webContents.isDestroyed() || signal?.aborted) {
@@ -492,6 +494,7 @@ export class DocumentSession {
         contents.removeListener('render-process-gone', onGone);
         contents.removeListener('did-start-navigation', onNavigate);
         signal?.removeEventListener('abort', onGone);
+        this.syncChanged?.();
         resolve(reply);
       };
       const onGone = () => finish(undefined);
@@ -499,6 +502,7 @@ export class DocumentSession {
         if (isMainFrame && !isInPlace) finish(undefined);
       };
       this.conflictPrompts.set(id, finish);
+      this.syncChanged?.();
       this.window.once('closed', onGone);
       contents.once('destroyed', onGone);
       contents.once('render-process-gone', onGone);

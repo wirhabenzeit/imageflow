@@ -152,7 +152,7 @@ export const mcpToolSchemas = {
   }),
   resolve_sync_conflicts: z.strictObject({
     project,
-    defaultSide: z.enum(['local', 'remote']).default('remote').describe('Side for conflicts not in choices.'),
+    defaultSide: z.enum(['local', 'remote']).default('remote').describe('Side for conflicts not in choices. Defaults to remote.'),
     choices: z.record(z.string().min(1).max(256), z.enum(['local', 'remote'])).optional()
       .describe('Per-conflict side by conflict id from dryRun or sync.conflicts.'),
     keepBackup: z.boolean().optional().describe('Save a conflict copy first. Defaults to true for file conflicts.'),

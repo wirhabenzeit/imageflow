@@ -29,23 +29,25 @@ import type { CommitHeader } from './sync-snapshot';
 
 export type MergeSide = 'local' | 'remote';
 
-export type MergeConflictKind =
-  | 'book-field'
-  | 'book-param'
-  | 'cover'
-  | 'spread-order'
-  | 'spread-delete-edit'
-  | 'spread-field'
-  | 'spread-param'
-  | 'box'
-  | 'box-param'
-  | 'element-param'
-  | 'photo'
-  | 'text-ref'
-  | 'file-ref'
-  | 'text-content'
-  | 'file-content'
-  | 'template-file';
+export const mergeConflictKinds = [
+  'book-field',
+  'book-param',
+  'cover',
+  'spread-order',
+  'spread-delete-edit',
+  'spread-field',
+  'spread-param',
+  'box',
+  'box-param',
+  'element-param',
+  'photo',
+  'text-ref',
+  'file-ref',
+  'text-content',
+  'file-content',
+  'template-file',
+] as const;
+export type MergeConflictKind = typeof mergeConflictKinds[number];
 
 export type MergeConflict = {
   /** Stable identifier matching a user's resolution choice back to this exact conflict. */

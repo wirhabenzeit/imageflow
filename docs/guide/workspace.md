@@ -8,7 +8,7 @@ The title bar shows the document name and icon, Undo, Redo and Export. Command-c
 | --- | --- |
 | ImageFlow | About ImageFlow, Check for Updates…, Restart to Update, Settings… ⌘, |
 | File | New Book… ⌘N, Open… ⌘O, Open Recent, Close Window ⌘W, Duplicate… ⇧⌘S, Rename…, Move To…, Show in Finder, Revert To (Last Opened, Version on Disk), Export PDF… ⌘E, Export Proof… ⌥⌘E, Sync (see [Syncing books between Macs](sync.md)) |
-| Edit | Undo ⌘Z, Redo ⇧⌘Z, Cut, Copy, Paste, Delete, Select All |
+| Edit | Undo ⌘Z, Redo ⇧⌘Z, Cut, Copy, Paste, Delete, Select All, Find (Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G in Markdown editors) |
 | Book | New Spread ⇧⌘N, Duplicate Spread ⌘D, Delete Spread ⌫, Move Up ⌥⌘↑, Move Down ⌥⌘↓, Move to Start, Move to End, Swap Pages, Check Book ⇧⌘K, Rebuild Template Dependencies, Stop Trusting This Book’s Template… |
 | Assets | Import… ⇧⌘I, Import Selected from Lightroom Classic…, Import from Photos…, Copy Imported Files into Book, Manage Assets… |
 | Templates | Manage Templates… |

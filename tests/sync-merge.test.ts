@@ -982,4 +982,29 @@ test('re-merge honours resolution.defaultSide for conflicts newly exposed in the
   assert.equal(afterA.project.title, 'Local title', 'unlisted conflict followed resolution.defaultSide (local)');
 });
 
+test('mergeAndSync aborts instead of clobbering disk edits made while the conflict dialog is open', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(b, (files) => { files.project.title = 'Remote title'; });
+  await sync(b, remote);
+  await edit(a, (files) => { files.project.title = 'Local title'; });
+
+  await assert.rejects(
+    sync(a, remote, {
+      resolveConflicts: async (prompt) => {
+        // Simulate an external or Markdown-window edit while the modal conflict dialog is open.
+        await writeFile(join(a.folder, 'texts', 'arrival.md'), '# Edited during dialog\n');
+        return { byId: Object.fromEntries(prompt.conflicts.map((c) => [c.id, 'remote' as const])), defaultSide: 'remote', keepBackup: false };
+      },
+    }),
+    /The book changed during sync/,
+  );
+
+  // The external edit on disk was not overwritten and the remote still has only Mac B's commit.
+  assert.equal(await readFile(join(a.folder, 'texts', 'arrival.md'), 'utf8'), '# Edited during dialog\n');
+});
+
 void persistenceRoot;
