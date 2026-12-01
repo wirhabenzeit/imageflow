@@ -335,7 +335,7 @@ async function fetchStateBytes(remote: SyncRemote, bookId: string, stateDigest: 
   // beta.32 merge commit names its book by another form of the same revision (`verifiedStateRevision`).
   const revision = header ? await verifiedStateRevision(parsed.data, header, schemas) : undefined;
   if (header && !revision) throw new Error('A snapshot of this book on the remote does not match its commit. The book was not changed.');
-  return { blob: parsed.data, bytes, revision: revision ?? header?.bookStateRevision };
+  return { blob: parsed.data, bytes, revision };
 }
 
 /**

@@ -7,6 +7,8 @@ import type { PhotoIndex, Project } from '../src/project';
 import { mergeBookStates } from '../src/sync-merge';
 import { portableManifests, projectManifests, verifiedStateRevision } from '../src/sync-snapshot';
 import type { StateBlob } from '../src/sync-snapshot';
+import { registerLocatorKind } from '../src/source-locator';
+import type { LocatorKind } from '../src/source-locator';
 
 /*
  * One book state has one revision on every path a sync takes it along (the Portugal book, 1 Dec): what a save writes and
@@ -15,6 +17,23 @@ import type { StateBlob } from '../src/sync-snapshot';
  * and `projectSchema` does not) leaves a commit no Mac can take. Every kind of source, at every book format.
  */
 const schemas = { project: projectSchema, photos: photoIndexSchema };
+// A photo on a server every Mac reads itself (reach `online`), which no build has yet: its locator syncs whole.
+type OnlineLocator = { provider: 'online'; url: string; name?: string };
+const onlineLocator: LocatorKind<OnlineLocator> = {
+  provider: 'online',
+  reach: 'online',
+  fields: ['online'],
+  read: (entry) => {
+    const value = entry.online as Partial<OnlineLocator> | undefined;
+    return typeof value?.url === 'string' ? { provider: 'online', url: value.url, ...(value.name ? { name: value.name } : {}) } : undefined;
+  },
+  write: ({ provider: _provider, ...online }) => ({ online }),
+  portable: ({ url }) => ({ online: { url } }),
+  shared: (locator) => locator,
+  adopt: (shared) => shared,
+  key: ({ url }) => url,
+  name: ({ name }) => name,
+};
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const content = { 'template/index.tsx': 'a'.repeat(64) };
 const books = ['sample/starter', 'sample/calendar', 'sample/typography', 'tests/fixtures/field-notes', 'tests/fixtures/spread-starter'];
@@ -22,6 +41,7 @@ const sources: Record<string, unknown> = {
   owned: { path: 'photos/extra.jpg' },
   linked: { path: '/Volumes/Disk/extra.jpg', linked: true },
   lightroom: { lightroom: { catalog: 'D44F56A2-6890-40E9-A731-C3AC6EBCCC55', uuid: '8C99A2A9-17F1-46AC-8404-FB5C05A9E1ED', name: 'extra.ARW' } },
+  online: { online: { url: 'https://photos.example/albums/7/harbour', name: 'harbour.jpg' } },
   applePhotos: { photos: { cloud: '4B66B535-684D-48C1-9387-CCECA57B5EE6:001:Ad2q9', local: '4BC793A6-43C4-49BE-8011-C846D1EFBE68/L0/001', name: 'IMG_1.HEIC' } },
 };
 type Raw = { spreads: { definition: string; params: Record<string, unknown>; pages?: unknown; split?: boolean }[]; cover?: unknown; texts?: Record<string, unknown> };
@@ -46,7 +66,8 @@ const written = (blob: StateBlob, here: { project: Project; photos: PhotoIndex }
   return { project: plain(withBookFormat(projectSchema.parse(projected.project), photos)), photos: plain(photos) };
 };
 
-test('a book state has one revision on every path a sync takes it along, for every kind of source and book format', async () => {
+test('a book state has one revision on every path a sync takes it along, for every kind of source and book format', async (t) => {
+  t.after(registerLocatorKind(onlineLocator));
   let checked = 0;
   for (const folder of books) {
     for (const [kind, entry] of Object.entries(sources)) {
