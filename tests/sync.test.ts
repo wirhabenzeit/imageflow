@@ -1194,6 +1194,9 @@ core('a Mac without a sync record whose book is exactly a beta.32 merge commit a
 
 core('a template file renamed only in case is taken by a Mac whose disk ignores case', async (t) => {
   const { a, b, remote } = await world(t);
+  // Only such a disk (APFS by default) keeps a file renamed in case under its old name. On one that does not (Linux),
+  // the template's own `import './styles.css'` would no longer resolve after the rename.
+  if (!await lstat(join(a.folder, 'template', 'STYLES.CSS')).catch(() => undefined)) { t.skip('the disk tells case apart'); return; }
   await sync(a, remote);
   await copyBook(a, b);
   assert.equal((await sync(b, remote)).action, 'adopt');
