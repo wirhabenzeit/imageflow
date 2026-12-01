@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { assetsMetaSchema } from './asset-facts';
 import { canonicalJson } from './canonical-json';
-import { computeBookStateRevision } from './book-revision';
+import { computeBookStateRevision, computeLegacyMergeRevision } from './book-revision';
 import type { PhotoIndex, Project } from './project';
 import { adoptedEntry, fileNameOf, sharedEntry, unlocatedPath } from './source-locator';
 import type { LocatorFields } from './source-locator';
@@ -204,14 +204,22 @@ export function projectManifests(snapshot: Pick<StateBlob, 'project' | 'photos'>
   };
 }
 
-/** Whether a state blob holds exactly the book state its header names. */
-export async function stateMatchesHeader(blob: StateBlob, header: Pick<CommitHeader, 'bookStateRevision'>, schemas: {
+/**
+ * The revision of the book state a blob holds, when it is the one its header names; undefined when it is not. The
+ * revision returned is always the current form (`computeBookStateRevision`), also for a merge commit of
+ * 1.0.0-beta.32, whose header has the revision in the form `computeLegacyMergeRevision` gives: what a Mac records as
+ * synced must be what it computes for the same book on disk.
+ */
+export async function verifiedStateRevision(blob: StateBlob, header: Pick<CommitHeader, 'bookStateRevision'>, schemas: {
   project: z.ZodType<Project>; photos: z.ZodType<PhotoIndex>;
-}) {
+}): Promise<string | undefined> {
   const project = schemas.project.safeParse(blob.project);
   const photos = schemas.photos.safeParse(blob.photos);
-  if (!project.success || !photos.success) return false;
-  return await computeBookStateRevision({ project: project.data, photos: photos.data, contentDigests: blob.content }) === header.bookStateRevision;
+  if (!project.success || !photos.success) return undefined;
+  const inputs = { project: project.data, photos: photos.data, contentDigests: blob.content };
+  const revision = await computeBookStateRevision(inputs);
+  if (revision === header.bookStateRevision || await computeLegacyMergeRevision(inputs) === header.bookStateRevision) return revision;
+  return undefined;
 }
 
 /** The tips of a book's commits: those no other commit names as a parent. Sorted oldest first, then by ID. */

@@ -52,8 +52,8 @@ import type { PhotoIndex, ProjectFiles } from '../src/project';
 import { printProblem } from '../src/source-locations';
 import { copySample } from '../desktop/sample-book.mjs';
 import { canonicalJson } from '../src/canonical-json';
-import { computeBookStateRevision } from '../src/book-revision';
-import { bookFormatVersion, photoIndexSchema, projectSchema } from '../src/project';
+import { computeBookStateRevision, computeLegacyMergeRevision } from '../src/book-revision';
+import { bookFormatOf, bookFormatVersion, photoIndexSchema, projectSchema, withBookFormat } from '../src/project';
 import { persistenceRoot } from './persistence-root';
 import { importProvidedPhotos } from '../desktop/project';
 import { LightroomBridge } from '../desktop/lightroom/bridge';
@@ -742,14 +742,17 @@ each('a push refuses a proxy another Mac has not finished writing, and a failed 
   assert.deepEqual((await readdir(a.folder)).filter((name) => name.startsWith('.imageflow-write-')), []);
 });
 
-/** A commit on top of `tip` whose state blob is `change`d by hand, as another version or a hostile remote might write. */
-async function forge(remote: Remote, tip: CommitHeader, change: (state: Record<string, any>) => void) {
+/**
+ * A commit on top of `tip` whose state blob is `change`d by hand, as another version or a hostile remote might write.
+ * `revisionOf` names the book state in its header (a beta.32 merge commit: `computeLegacyMergeRevision`).
+ */
+async function forge(remote: Remote, tip: CommitHeader, change: (state: Record<string, any>) => void, revisionOf = computeBookStateRevision) {
   const state = JSON.parse(Buffer.from(await stored(remote, contentBlobKey(tip.bookId, tip.stateDigest))).toString('utf8'));
   change(state);
   const bytes = new TextEncoder().encode(canonicalJson(state));
   const stateDigest = sha(bytes);
   await replace(remote, contentBlobKey(tip.bookId, stateDigest), bytes);
-  const bookStateRevision = await computeBookStateRevision({ project: projectSchema.parse(state.project), photos: photoIndexSchema.parse(state.photos), contentDigests: state.content });
+  const bookStateRevision = await revisionOf({ project: projectSchema.parse(state.project), photos: photoIndexSchema.parse(state.photos), contentDigests: state.content });
   const header: CommitHeader = { ...tip, commitId: crypto.randomUUID(), parents: [tip.commitId], stateDigest, bookStateRevision, createdAt: new Date().toISOString() };
   await remote.putCommit(header);
   return header;
@@ -1060,6 +1063,106 @@ test('an online photo syncs its locator whole with facts and a preview, never an
 const outcome = (mac: Mac, remote: SyncRemote) => sync(mac, remote).then(({ action, pushed }) => ({ action, pushed: pushed.length }));
 const webFactOf = async (remote: Remote, mac: Mac, id: string) => (await stateOf(remote, (await tips(remote, mac))[0])).assetsMeta.assets[id];
 const webFact = (remote: Remote, mac: Mac) => webFactOf(remote, mac, 'web');
+
+/**
+ * Two Macs syncing a book with a photo that is not a file (an online photo here; Apple Photos and Lightroom photos are
+ * the same to the book format). Such a book is saved as format 4, which `withBookFormat` gives from its photo index,
+ * while `projectSchema` alone reads format 3 or lower: the two forms of `schemaVersion` the revision has to agree on.
+ */
+async function photoWithoutFileOnTwoMacs(t: TestContext) {
+  const { root, a, b, remote } = await world(t);
+  const server = onlineServer(t);
+  server.assets.set(harbour, dawn);
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  await edit(a, (files) => { files.photoIndex.web = { online: { url: harbour, name: 'harbour.jpg' } } as never; });
+  assert.equal((await sync(a, remote)).action, 'push');
+  assert.equal((await sync(b, remote)).action, 'fast-forward');
+  const saved = (await manifests(a)).project;
+  assert.equal(saved.schemaVersion, 4, 'the book is saved as format 4, for its photo without a file');
+  assert.ok(projectSchema.parse(saved).schemaVersion < 4, 'which project.json alone does not show');
+  return { root, a, b, remote };
+}
+
+core('a merge of a book with a photo that is not a file is taken by the other Mac, a download and the next syncs (Portugal, 1 Dec)', async (t) => {
+  const { root, a, b, remote } = await photoWithoutFileOnTwoMacs(t);
+  // One book state, one revision, whichever form of the format it is given in.
+  const parsed = { project: projectSchema.parse((await manifests(a)).project), photos: photoIndexSchema.parse((await manifests(a)).photos), contentDigests: {} };
+  assert.equal(await computeBookStateRevision({ ...parsed, project: withBookFormat(parsed.project, parsed.photos) }), await computeBookStateRevision(parsed));
+  assert.equal(await computeBookStateRevision({ ...parsed, project: { ...parsed.project, schemaVersion: bookFormatOf(parsed.project) } }), await computeBookStateRevision(parsed));
+
+  // Desktop changes one spread, the laptop another: the laptop's automatic sync merges them and pushes the merge.
+  await edit(a, (files) => { files.project.spreads[0].params.fromDesktop = 'desktop'; });
+  assert.equal((await sync(a, remote)).action, 'push');
+  await edit(b, (files) => { files.project.spreads[1].params.fromLaptop = 'laptop'; });
+  const merged = await sync(b, remote, { fastForwardOnly: true });
+  assert.equal(merged.action, 'merged');
+  assert.equal(merged.pushed.length, 1);
+  const header = await commit(remote, b, merged.pushed[0]);
+  const state = await stateOf(remote, header);
+  assert.equal(await computeBookStateRevision({ project: projectSchema.parse(state.project), photos: photoIndexSchema.parse(state.photos), contentDigests: state.content }),
+    header.bookStateRevision, 'the merge commit names the revision its snapshot has when read back');
+  assert.equal(await captureBookStateRevision(b.folder), header.bookStateRevision, 'and the one the laptop has on disk after it');
+
+  // Desktop takes it; neither Mac sends anything more.
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  const desktop = (await manifests(a)).project;
+  assert.deepEqual([desktop.spreads[0].params.fromDesktop, desktop.spreads[1].params.fromLaptop], ['desktop', 'laptop']);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+  assert.equal((await sync(b, remote)).action, 'in-sync');
+
+  // A third Mac downloads the merge.
+  await use(a);
+  await mkdir(join(root, 'third'));
+  const third = await cloneFromRemote({ remote, tip: header, destination: join(root, 'third', 'Book') });
+  assert.equal(await captureBookStateRevision(third), header.bookStateRevision);
+});
+
+core('a merge commit of 1.0.0-beta.32, whose header names its book state by the format with photos, is taken, downloaded and merged, and recorded by its real revision', async (t) => {
+  const { root, a, b, remote } = await photoWithoutFileOnTwoMacs(t);
+  // What beta.32's merge pushed: a whole snapshot, and a header with the revision of the format that counts photos.
+  const [tip] = await tips(remote, a);
+  const legacy = await forge(remote, tip, (state) => { state.project.spreads[0].params.fromBeta = 'beta'; }, computeLegacyMergeRevision);
+  const blob = await stateOf(remote, legacy);
+  const real = await computeBookStateRevision({ project: projectSchema.parse(blob.project), photos: photoIndexSchema.parse(blob.photos), contentDigests: blob.content });
+  assert.notEqual(legacy.bookStateRevision, real, 'the two forms differ for this book');
+
+  // A download of it, and a Mac that takes it, record the real revision, so neither sends the book back as changed.
+  await use(a);
+  await mkdir(join(root, 'third'));
+  const third = await cloneFromRemote({ remote, tip: legacy, destination: join(root, 'third', 'Book') });
+  assert.equal((await readSyncState(third)).lastSynced?.bookStateRevision, real);
+  assert.equal(await captureBookStateRevision(third), real);
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  assert.equal((await manifests(a)).project.spreads[0].params.fromBeta, 'beta');
+  assert.equal((await readSyncState(a.folder)).lastSynced?.bookStateRevision, real);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+
+  // The Mac that made it recorded it by the header's revision. Once another Mac has pushed on top, it takes that
+  // push: the merge finds nothing of its own and writes no commit of its own.
+  await updateSyncState(b.folder, (record) => ({ ...record, lastSynced: { ...record.lastSynced!, commitId: legacy.commitId, bookStateRevision: legacy.bookStateRevision,
+    stateDigest: legacy.stateDigest } }));
+  await edit(b, (files) => { files.project.spreads[0].params.fromBeta = 'beta'; });
+  await edit(a, (files) => { files.project.spreads[1].params.afterBeta = 'desktop'; });
+  assert.equal((await sync(a, remote)).action, 'push');
+  const before = await commitCount(remote);
+  const taken = await sync(b, remote, { fastForwardOnly: true });
+  assert.deepEqual(taken.pushed, []);
+  assert.equal(await commitCount(remote), before, 'no commit of its own');
+  assert.equal((await manifests(b)).project.spreads[1].params.afterBeta, 'desktop');
+  assert.equal((await sync(b, remote)).action, 'in-sync');
+
+  // And a Mac with an edit of its own merges onto a beta.32 commit instead of stopping.
+  const [current] = await tips(remote, a);
+  const again = await forge(remote, current, (state) => { state.project.spreads[0].params.second = 'beta'; }, computeLegacyMergeRevision);
+  await edit(a, (files) => { files.project.spreads[1].params.ownEdit = 'desktop'; });
+  const mergedOnto = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(mergedOnto.action, 'merged');
+  const project = (await manifests(a)).project;
+  assert.deepEqual([project.spreads[0].params.second, project.spreads[1].params.ownEdit], ['beta', 'desktop']);
+  assert.equal((await commit(remote, a, mergedOnto.pushed[0])).parents[0], again.commitId);
+});
 
 test('a fact of an online photo that a pull changed is never pushed back, however often a Mac that sees an older version syncs', async (t) => {
   const { a, b, remote } = await world(t);
