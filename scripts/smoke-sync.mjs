@@ -364,6 +364,9 @@ try {
   assert.match(failed.error ?? '', /EACCES|permission denied/i, 'the push was refused: ' + JSON.stringify(failed));
   await captionIs(desktop, 'segla', 'Laptop again');
   assert.equal((await tips(bookId)).length, 1, 'nothing half-written reached the sync folder');
+  // The status says why, not only what the remote shows, until a sync finishes.
+  const statusTitle = () => desktop.locator('.sync-status').getAttribute('title');
+  await waitForPage(desktop, () => /The last sync could not be finished: .*(EACCES|permission denied)/is.test(document.querySelector('.sync-status')?.title ?? ''));
 
   // Five tips: the chooser shows four and Cancel, and Cancel continues with none of them.
   const [tip] = await tips(bookId);
@@ -381,6 +384,7 @@ try {
   assert.match(chooser.detail, /1 older version is not shown/);
   assert.equal((await tips(bookId)).length, 5, 'Cancel leaves the fork open');
   await statusIs(desktop, 'diverged');
+  assert.doesNotMatch(await statusTitle() ?? '', /could not be finished/, 'a sync that ran to its end clears the failure: ' + await statusTitle());
   // Download asks which version first: Cancel there asks for no place, and a cancelled panel downloads nothing.
   const startId = await windowId(start);
   await app.evaluate(() => { globalThis.savePanels.length = 0; });

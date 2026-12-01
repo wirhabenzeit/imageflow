@@ -1698,12 +1698,15 @@ const conflictCopies = async (mac: Mac) => (await readdir(mac.base)).filter((nam
 
 each('a Keep Both that keeps failing makes one conflict copy, not one per sync', async (t) => {
   const { a, b, remote } = await world(t);
+  // Edits the 3-way merge cannot combine (it merges two captions by itself): the laptop also switches the book to
+  // another template, so syncing it keeps both versions.
+  const unmergeable = (text: string) => edit(b, (files) => { caption('segla', text)(files); files.project.template = { ...files.project.template, id: 'switched-' + randomUUID().slice(0, 8) }; });
   await sync(a, remote);
   await copyBook(a, b);
   await sync(b, remote);
   await edit(a, caption('shore', 'Desktop'));
   await sync(a, remote);
-  await edit(b, caption('segla', 'Laptop'));
+  await unmergeable('Laptop');
   const [tip] = await tips(remote, a);
   // Something on this Mac breaks every pull after it was marked (here: a stray template file appears).
   const adopt = AssetFacts.adoptSynced;
@@ -1734,10 +1737,10 @@ each('a Keep Both that keeps failing makes one conflict copy, not one per sync',
   try {
     await edit(a, caption('shore', 'Desktop again'));
     await sync(a, remote);
-    await edit(b, caption('segla', 'Laptop again'));
+    await unmergeable('Laptop again');
     await assert.rejects(sync(b, remote), /does not match its snapshot/);
     assert.equal((await conflictCopies(b)).length, 2);
-    await edit(b, caption('segla', 'Laptop, after the failure'));
+    await unmergeable('Laptop, after the failure');
   } finally { AssetFacts.adoptSynced = adopt; }
   assert.ok((await sync(b, remote)).conflictCopy);
   assert.equal((await conflictCopies(b)).length, 3);
