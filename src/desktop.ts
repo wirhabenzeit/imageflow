@@ -9,6 +9,7 @@ import type { ImportMode, SourceStatus } from './source-locations';
 import type { AppSettings, ICloudSyncBackend, S3SyncBackend, SettingsPane } from './settings';
 import type { LibraryEntry, LibraryImportResult, NewBookChoice } from './library';
 import type { CoverFormat, CoverResolution } from './cover';
+import type { MergeConflict, MergeSide } from './sync-merge';
 
 export const desktopScheme = 'imageflow';
 export const editorURL = desktopScheme + '://editor/';
@@ -51,6 +52,7 @@ export const channels = {
   history: 'project:history', mcp: 'mcp:settings', mcpChanged: 'mcp:changed', mcpInstall: 'mcp:install',
   agentLease: 'project:agent-lease', agentLeaseReply: 'project:agent-lease-reply', agentRelease: 'project:agent-release',
   syncState: 'project:sync-state', syncChanged: 'project:sync-changed', syncAction: 'project:sync-action',
+  syncConflicts: 'project:sync-conflicts', syncConflictsReply: 'project:sync-conflicts-reply',
   chooseSyncFolder: 'app:choose-sync-folder',
   lightroom: 'lightroom:state', lightroomChanged: 'lightroom:changed', lightroomInstall: 'lightroom:install', lightroomLaunch: 'lightroom:launch',
   lightroomOutdated: 'lightroom:outdated', lightroomOutdatedChanged: 'lightroom:outdated-changed',
@@ -68,6 +70,8 @@ export type OpenAction = 'open' | 'new' | 'reload';
 export type SyncStatus = {
   state: 'in-sync' | 'ahead' | 'behind' | 'diverged' | 'remote-syncing' | 'abandoned' | 'newer' | 'unavailable' | 'removed';
   detail?: string; tips?: number;
+  /** The single remote tip commit ID when `state === 'diverged'` and `tips === 1`, so auto-sync avoids retrying the same conflict. */
+  tipId?: string;
   /**
    * What the remote held when it was last read, against this Mac's last sync: its tip is that commit (`same`), a later
    * one (`moved`), or several (`forked`). With it, an edit updates the status from the local revision alone.
@@ -114,6 +118,19 @@ export type SyncView = { folder: string; status?: SyncStatus; syncing?: boolean;
   uploadFailed?: { message: string; left?: number } };
 /** `start` makes the book sync on this Mac (asking first when it last synced somewhere else), `stop` stops that. */
 export type SyncAction = 'sync' | 'download' | 'cancel-download' | 'start' | 'stop' | 'manage-storage';
+/** Sent to the editor window when Sync Now finds real field/file collisions for the user to resolve. */
+export type SyncConflictPrompt = {
+  bookTitle: string;
+  remoteDate: string;
+  conflicts: MergeConflict[];
+  /** True when at least one conflict is a file-level edit (template/text/file), defaulting backup copy to checked. */
+  suggestBackup: boolean;
+};
+/** The user's resolution from the conflict dialog: per-conflict side choices and whether to also keep a backup copy. */
+export type SyncConflictResolution = {
+  byId: Record<string, MergeSide>;
+  keepBackup: boolean;
+};
 // The main canvas shows spreads in one vertical column, or a row-by-row grid with this many columns.
 export type CanvasLayout = { mode: 'vertical' | 'grid'; columns: number };
 export const gridColumns = [1, 2, 3, 4] as const;
@@ -337,6 +354,8 @@ export type DesktopApi = {
   syncState(): Promise<Result<SyncView | null>>;
   onSyncChanged(listener: (view: SyncView | null) => void): () => void;
   syncAction(action: SyncAction): Promise<Result<void>>;
+  /** Opens the sync conflict resolution dialog when Sync Now encounters real collisions; reply null to cancel. */
+  onSyncConflicts(listener: (prompt: SyncConflictPrompt, reply: (resolution: SyncConflictResolution | null) => void) => void): () => void;
   recentDocuments(): Promise<Result<RecentDocument[]>>;
   onRecentsChanged(listener: () => void): () => void;
   recentDocument(id: string, action: 'open' | 'locate' | 'remove' | 'reveal'): Promise<Result<null>>;

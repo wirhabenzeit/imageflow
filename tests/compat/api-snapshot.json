@@ -7107,6 +7107,163 @@
         ],
         "additionalProperties": {}
       }
+    },
+    "resolve_sync_conflicts": {
+      "readOnly": false,
+      "input": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "defaultSide": {
+            "default": "remote",
+            "type": "string",
+            "enum": [
+              "local",
+              "remote"
+            ]
+          },
+          "choices": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "local",
+                "remote"
+              ]
+            }
+          },
+          "keepBackup": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "preview",
+              "merged",
+              "in-sync",
+              "fast-forward",
+              "push",
+              "diverged",
+              "deferred"
+            ]
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "canMerge": {
+            "type": "boolean"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "localSummary": {
+                  "type": "string"
+                },
+                "remoteSummary": {
+                  "type": "string"
+                },
+                "winner": {
+                  "type": "string",
+                  "enum": [
+                    "local",
+                    "remote"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "location",
+                "label",
+                "localSummary",
+                "remoteSummary",
+                "winner"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "suggestBackup": {
+            "type": "boolean"
+          },
+          "conflictCopy": {
+            "type": "string"
+          },
+          "pushed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pulled": {
+            "type": "string"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "action",
+          "dryRun",
+          "revision",
+          "conflicts",
+          "message"
+        ],
+        "additionalProperties": {}
+      }
     }
   }
 }

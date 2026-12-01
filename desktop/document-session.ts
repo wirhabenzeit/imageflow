@@ -26,7 +26,7 @@ import type { FSWatcher } from 'node:fs';
 import { mkdtemp, realpath, readdir, rm, stat, mkdir, rename, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { channels, desktopScheme, issueText, renderOrigin, renderOrigins } from '../src/desktop';
-import type { AgentLeaseReply, BookMenuState, CanvasLayout, ImportRequest, Issue, ProjectChange, ProjectSummary, Result, TaskProgress } from '../src/desktop';
+import type { AgentLeaseReply, BookMenuState, CanvasLayout, ImportRequest, Issue, ProjectChange, ProjectSummary, Result, SyncConflictPrompt, SyncConflictResolution, TaskProgress } from '../src/desktop';
 import { coverInstance, identifier, sheetIdentifier } from '../src/project';
 import { parseActiveEditor } from '../src/mcp-results';
 import type { RenderProject } from '../src/project';
@@ -52,7 +52,7 @@ import type { CheckDraft } from './check';
 import { captureBookPreview, checkBookRender, checkCoverRender } from './preview';
 import { ProjectSession } from './project-session';
 import { createAuthoringService, AuthoringError, isReferenceCall } from './authoring-service';
-import { afterPullAttempt, afterSyncStep, agentSyncState, beforeAgentWrite, notPulledWarning } from './agent-sync';
+import { afterPullAttempt, afterSyncStep, agentSyncState, beforeAgentWrite, executeResolveSyncConflicts, notPulledWarning } from './agent-sync';
 import type { AgentWriteSync } from './agent-sync';
 import type { McpClientSession } from './mcp-connection';
 import { AuthoringQueue } from './authoring-queue';
@@ -64,7 +64,9 @@ import { rebuildTemplateDependencies } from './dependency-install';
 import type { DependencyRebuild } from './dependency-install';
 import { AssetFacts } from './asset-facts';
 import { StoreFullError } from './sync-store';
-import { describeLocalChange, describeSync, originalsNotHere, placeOriginals, stageOriginals, ensureBookId, newLineage, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
+import { formatMergeConflicts } from '../src/sync-merge';
+import type { MergeConflict } from '../src/sync-merge';
+import { describeLocalChange, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
 import type { SyncOptions, SyncOutcome, UploadedPreviews } from './sync-engine';
 import { BookDeletedError } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
@@ -82,7 +84,7 @@ import type { SyncView } from '../src/desktop';
 import { acquireProjectLock, CommittedProjectSaveError } from './persistence';
 import type { ProjectLock, SaveCheckpoint } from './persistence';
 import type { AuthoringCheckRequest } from '../src/authoring-check';
-import type { McpToolName } from '../src/mcp-contract';
+import type { McpToolArguments, McpToolName } from '../src/mcp-contract';
 import { renderIdleMs } from '../src/render-budget';
 import { previewPictures } from './preview-picture-cache';
 import { unreadableNotice } from '../src/away-originals';
@@ -138,7 +140,12 @@ export async function chooseSyncTip(owner: BrowserWindow, tips: CommitHeader[]) 
  * fast-forward, with `pushOnly` without changing the book, and stops with `signal`.
  */
 /** `automatic.agent`: the pull before an agent's write (API-025), which the agent's own queued request does not block. */
-export type SyncRequest = { start?: boolean; auto?: boolean; trust?: boolean; automatic?: { pushOnly: boolean; signal?: AbortSignal; agent?: boolean } };
+export type SyncRequest = {
+  start?: boolean; auto?: boolean; trust?: boolean;
+  automatic?: { pushOnly: boolean; signal?: AbortSignal; agent?: boolean };
+  /** Programmatic conflict resolution (MCP `resolve_sync_conflicts`), bypassing interactive dialogs. */
+  resolve?: { resolveConflicts: NonNullable<SyncOptions['resolveConflicts']>; signal?: AbortSignal };
+};
 
 /** How a failed automatic sync is taken (`AutoSync`): what may not sync by itself stops, a full remote waits, a busy book tries again soon. */
 export function automaticFailure(error: unknown): AutoFailure {
@@ -152,7 +159,20 @@ export function automaticFailure(error: unknown): AutoFailure {
 /** What a finished sync did, for the status bar. */
 export function describeOutcome(outcome: SyncOutcome) {
   const copy = outcome.conflictCopy ? ' This Mac’s version was kept as “' + basename(outcome.conflictCopy).replace(/\.imageflow$/i, '') + '”.' : '';
-  const text = outcome.action === 'diverged' && !outcome.pulled ? 'Not synced: the book has several versions. Sync again to choose one.'
+  const conflicts = outcome.conflicts?.length
+    ? outcome.conflicts.length + (outcome.conflicts.length === 1 ? ' conflict' : ' conflicts') + ' (' + formatMergeConflicts(outcome.conflicts) + ')'
+    : '';
+  const resolved = outcome.conflicts?.length
+    ? outcome.conflicts.length + (outcome.conflicts.length === 1 ? ' conflict' : ' conflicts') + ' resolved'
+    : '';
+  const text = outcome.action === 'merged'
+    ? outcome.resolvedByUser && resolved ? 'Synced: merged changes (' + resolved + ').' + copy
+      : conflicts ? 'Synced: merged changes with ' + conflicts + '.' + copy
+      : 'Synced: merged changes from both Macs.'
+    : outcome.action === 'diverged' && !outcome.pulled
+      ? outcome.cancelled ? 'Sync cancelled: no changes were made.'
+        : conflicts ? 'Not synced: ' + conflicts + '. Choose File → Sync → Sync Now to resolve.'
+        : 'Not synced: the book has several versions. Sync again to choose one.'
     : outcome.action === 'diverged' ? 'Synced: continued with the version on the remote.' + copy
     : outcome.action === 'fast-forward' ? 'Synced: took the changes from the remote' + (outcome.pushed.length ? ' and sent this Mac’s.' : '.')
     : outcome.action === 'initial-push' || outcome.action === 'push' || outcome.pushed.length ? 'Synced: sent the changes to the remote.'
@@ -188,6 +208,7 @@ export class DocumentSession {
   private observedChanges = new Set<string>();
   private importedWrites = new ImportReceipts();
   private agentLeases = new Map<string, (reply: AgentLeaseReply) => void>();
+  private conflictPrompts = new Map<string, (reply: SyncConflictResolution | undefined) => void>();
   private renderIds = new Set<string>();
   // This window's share of the pictures cache all book windows use; closing the book releases it.
   private previewPictures = previewPictures.view(randomUUID());
@@ -264,6 +285,7 @@ export class DocumentSession {
       changed: (next) => this.notify({ value: this.activate(next) }),
       recovery: (message) => this.notify({ error: message }),
       dependencies: (signal) => this.rebuildDependencies(signal),
+      resolveSyncConflicts: (args, signal) => this.resolveSyncConflictsForAgent(args, signal),
       authoringTypes: () => this.authoringTypes,
       import: async (request, paths, base, checkpoint) => {
         const result = await this.importFiles(this.window, this.active.id, { ...request, paths }, base, false, checkpoint);
@@ -408,7 +430,9 @@ export class DocumentSession {
    * watcher is paused while the engine pushes or pulls, and a pull is adopted as an external change, which resets
    * Undo and Redo. With several remote tips the user picks the one to continue from.
    */
-  async sync(remote: SyncRemote, options: Pick<SyncOptions, 'fetchOriginals' | 'fastForwardOnly' | 'pushOnly' | 'signal' | 'ahead' | 'beforeApply'> & { remoteId?: string;
+  async sync(remote: SyncRemote, options: Pick<SyncOptions, 'fetchOriginals' | 'fastForwardOnly' | 'pushOnly' | 'signal' | 'ahead' | 'beforeApply' | 'resolveConflicts'> & {
+    interactive?: boolean;
+    remoteId?: string;
     /** Told when the sync fails because the remote is full (its commit or a preview did not fit). */
     full?: (error: StoreFullError) => void;
     /** Whether sync was turned off since the sync began (`startSyncing`). */
@@ -431,7 +455,10 @@ export class DocumentSession {
           const timer = setTimeout(resolve, slow);
           signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal!.reason); }, { once: true });
         });
-        const outcome = await syncBook({ remote, book: this.book, fetchOriginals: options.fetchOriginals, chooseTip: (tips) => this.chooseTip(tips), cover: this.cover, device: macName(),
+        const outcome = await syncBook({ remote, book: this.book, fetchOriginals: options.fetchOriginals,
+          chooseTip: options.interactive === false ? undefined : (tips) => this.chooseTip(tips),
+          resolveConflicts: options.resolveConflicts ?? (options.fastForwardOnly || options.pushOnly || options.interactive === false ? undefined : (prompt) => this.askSyncConflicts(prompt)),
+          cover: this.cover, device: macName(),
           fastForwardOnly: options.fastForwardOnly, pushOnly: options.pushOnly, signal: options.signal, ahead: options.ahead, beforeApply: options.beforeApply });
         if (outcome.changed) this.notify({ value: this.activate(await loadProject(this.book.folder, this.cache), 'sync-pull') });
         return outcome;
@@ -449,6 +476,26 @@ export class DocumentSession {
   }
   private async chooseTip(tips: CommitHeader[]) {
     return this.window.isDestroyed() ? undefined : chooseSyncTip(this.window, tips);
+  }
+  /** Opens the in-app conflict resolution dialog in this book's editor window and waits for the user's choices. */
+  private askSyncConflicts(prompt: SyncConflictPrompt): Promise<SyncConflictResolution | undefined> {
+    if (this.closing || this.window.isDestroyed()) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const id = randomUUID();
+      const finish = (reply: SyncConflictResolution | undefined) => {
+        if (!this.conflictPrompts.delete(id)) return;
+        this.window.removeListener('closed', onClosed);
+        resolve(reply);
+      };
+      const onClosed = () => finish(undefined);
+      this.conflictPrompts.set(id, finish);
+      this.window.once('closed', onClosed);
+      this.window.webContents.send(channels.syncConflicts, { id, prompt });
+    });
+  }
+  /** Delivers the editor window's reply to a pending sync conflict prompt. */
+  resolveSyncConflicts(id: string, resolution: SyncConflictResolution | null) {
+    this.conflictPrompts.get(id)?.(resolution ?? undefined);
   }
 
   /** What the editor shows for sync (#251): undefined for a book that does not sync on this Mac. */
@@ -580,13 +627,22 @@ export class DocumentSession {
     if (this.textEditorsOpen?.()) return 'A text of the book is open in its editor.';
     return undefined;
   }
+  /** Last `(localRevision:tipId)` where sync saw real conflicts, so polls do not retry it in a loop and MCP can report them. */
+  private autoConflict?: { key: string; detail?: string; conflicts?: MergeConflict[] };
+  /** Conflicts matching the currently published diverged sync status, for synchronous MCP state reads. */
+  private activeConflicts?: MergeConflict[];
   /** What an automatic sync would do, from the status read just now, or a new read of it. */
   private async lookForAuto(): Promise<AutoLook> {
     if (Date.now() - this.statusRead > 3000) await this.refreshSync();
     if (this.removed) return 'stop';
-    const state = this.syncView?.status?.state;
+    const status = this.syncView?.status;
+    const state = status?.state;
     if (state === 'removed' || state === 'newer') return 'stop';
-    if (state === 'unavailable') throw new Error(this.syncView?.status?.detail ?? 'The remote cannot be read.');
+    if (state === 'unavailable') throw new Error(status?.detail ?? 'The remote cannot be read.');
+    if (state === 'diverged' && status?.remote === 'moved' && status.tips === 1 && status.tipId) {
+      const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
+      return localRev && localRev + ':' + status.tipId !== this.autoConflict?.key ? 'pull' : 'none';
+    }
     return state === 'behind' ? 'pull' : state === 'ahead' ? 'push' : 'none';
   }
   /** Whether the book changed since its last sync, from its revision and the sync record alone. */
@@ -701,6 +757,7 @@ export class DocumentSession {
     }
     if (standing.sync !== 'syncing' && standing.sync !== 'unavailable') {
       if (notice && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, notice);
+      this.activeConflicts = undefined;
       this.publishSync(undefined);
       return;
     }
@@ -710,7 +767,16 @@ export class DocumentSession {
     const described = remote ? await describeSync(this.book.folder, remote) : unavailableStatus(standing.error ?? 'The remote cannot be read.', standing.access);
     // A sync that found the book deleted from sync stays the status until the user decides: over a bucket a status
     // read does not see a tombstone over commits another Mac pushed after the deletion (#283).
-    const status = this.removed && described.state !== 'unavailable' ? { state: 'removed' as const, pendingOriginals: 0 } : described;
+    let status = this.removed && described.state !== 'unavailable' ? { state: 'removed' as const, pendingOriginals: 0 } : described;
+    let matchedConflicts: MergeConflict[] | undefined;
+    if (status.state === 'diverged' && status.tipId && this.autoConflict) {
+      const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
+      if (localRev && localRev + ':' + status.tipId === this.autoConflict.key) {
+        if (!status.detail && this.autoConflict.detail) status = { ...status, detail: this.autoConflict.detail };
+        matchedConflicts = this.autoConflict.conflicts;
+      }
+    }
+    this.activeConflicts = matchedConflicts;
     this.statusRead = Date.now();
     const none = { ids: [] as string[], notUploaded: [] as string[], neverUploaded: undefined };
     const away: Awaited<ReturnType<typeof originalsNotHere>> = remote && (status.pendingOriginals || status.neverUploaded) ? await originalsNotHere(this.book.folder, remote).catch(() => none) : none;
@@ -743,6 +809,8 @@ export class DocumentSession {
     }
     // One that is being stopped is not joined: Start Syncing right after Stop Syncing starts again once it ended.
     if (!options.automatic && this.syncTask && this.syncRun?.stopped) return this.syncTask.catch(() => undefined).then(() => this.syncNow(options));
+    // A programmatic MCP resolution must not join an unrelated interactive sync that may open a UI dialog.
+    if (options.resolve && this.syncTask) throw new AuthoringError('EDIT_IN_PROGRESS', 'A sync is already running for this book. Wait for it to finish, then retry.');
     // A second request while a sync runs (Start Syncing during the first sync by itself, a click on the status) joins
     // it before it touches anything, so only the request that set the syncing state clears it.
     if (this.syncTask) return this.syncTask;
@@ -814,7 +882,7 @@ export class DocumentSession {
   }
   /** Whether the sync that runs is automatic. */
   private syncAutomatic = false;
-  private async runSync({ start = false, auto = false, trust = false, automatic }: SyncRequest, run: { stopped: boolean }): Promise<SyncOutcome | undefined> {
+  private async runSync({ start = false, auto = false, trust = false, automatic, resolve }: SyncRequest, run: { stopped: boolean }): Promise<SyncOutcome | undefined> {
     if (!this.syncService) throw new Error('Sync is not available.');
     // Stop Syncing, or a declined “sync here?”, may still be being written: read before that, a book that was just turned
     // off would be asked about again (`elsewhere`) or sync once more.
@@ -849,7 +917,7 @@ export class DocumentSession {
             finally { this.watchProject(this.book); }
           });
         }
-        this.sendingTask = this.sendAhead(connection, run, automatic?.signal);
+        this.sendingTask = this.sendAhead(connection, run, automatic?.signal ?? resolve?.signal);
         ahead = await this.sendingTask;
       }
       catch (error) {
@@ -867,6 +935,7 @@ export class DocumentSession {
         result = await this.sync(connection.remote, { remoteId: connection.remoteId, ahead,
           // Turned off meanwhile, here or by its record (Delete from Sync).
           unless: (now) => run.stopped || (now.enabled === false && state.enabled !== false), full: (error) => { this.storageFull = { message: error.message, ...manage }; },
+          ...(resolve ? { interactive: false, resolveConflicts: resolve.resolveConflicts, signal: resolve.signal } : {}),
           ...(automatic && begun ? { fastForwardOnly: true, pushOnly: automatic.pushOnly, signal: begun.run.job.signal,
             // The gate is read again as the pull is applied: an editor may have opened while the sync read the remote.
             beforeApply: () => begun.mayApply(() => this.closing || !!this.pullBlocked({ holding: true, agent: automatic.agent })) } : {}) });
@@ -879,7 +948,18 @@ export class DocumentSession {
       const now = new Date().toISOString();
       if (result.pulled && result.changed) this.syncTimes.lastPull = now;
       if (result.pushed.length) this.syncTimes.lastPush = now;
-      synced = !automatic || (result.action !== 'deferred' && !(result.action === 'diverged' && !result.pulled));
+      if (result.action === 'diverged' && !result.pulled && result.tips?.length === 1) {
+        const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
+        if (localRev) {
+          const detail = result.conflicts?.length ? 'Conflicting edits: ' + formatMergeConflicts(result.conflicts) + '.' : undefined;
+          this.autoConflict = { key: localRev + ':' + result.tips[0].commitId, detail, conflicts: result.conflicts };
+          this.activeConflicts = result.conflicts;
+        }
+      } else if (result.action !== 'deferred') {
+        this.autoConflict = undefined;
+        this.activeConflicts = undefined;
+      }
+      synced = result.action !== 'deferred' && !(result.action === 'diverged' && !result.pulled);
       if (synced) this.removed = false;
       return result;
     } catch (error) {
@@ -924,7 +1004,54 @@ export class DocumentSession {
 
   /** The book's sync as agents see it (API-025): undefined for a book that does not sync on this Mac. */
   agentSync() {
-    return agentSyncState(this.syncView, { automatic: this.automatic(), checked: this.statusRead || undefined, ...this.syncTimes });
+    return agentSyncState(this.syncView, { automatic: this.automatic(), checked: this.statusRead || undefined, ...this.syncTimes, conflicts: this.activeConflicts });
+  }
+  /** Inspects or resolves sync conflicts for an MCP tool call without opening interactive app dialogs. */
+  private async resolveSyncConflictsForAgent(args: McpToolArguments['resolve_sync_conflicts'], signal: AbortSignal): Promise<Record<string, unknown>> {
+    const service = this.syncService;
+    if (!service || !service.configured) throw new AuthoringError('SYNC_NOT_CONFIGURED', 'Synced Books is not configured on this Mac.');
+    const wrapError = (error: unknown): never => {
+      if (error instanceof AuthoringError) throw error;
+      if (error instanceof UntrustedBookError) throw new AuthoringError('SYNC_UNTRUSTED', 'This book is not trusted for sync on this Mac. Ask the user to sync it in ImageFlow first.');
+      if (error instanceof SyncElsewhereError) throw new AuthoringError('SYNC_ELSEWHERE', 'This book last synced with another remote. Ask the user to resolve its sync setup in ImageFlow.');
+      if (error instanceof BookDeletedError) throw new AuthoringError('BOOK_DELETED', 'This book was deleted from sync on another Mac.');
+      if (error instanceof NewerSyncFormatError) throw new AuthoringError('SYNC_NEEDS_UPDATE', error.message);
+      if (error instanceof RemoteSyncingError) throw new AuthoringError('SYNC_ARRIVING', error.message);
+      if (error instanceof StoreFullError) throw new AuthoringError('SYNC_STORAGE_FULL', error.message);
+      if (error instanceof BookBusyError) throw new AuthoringError('EDIT_IN_PROGRESS', error.message);
+      throw new AuthoringError('SYNC_FAILED', errorMessage(error));
+    };
+    try {
+      return await executeResolveSyncConflicts(args, {
+        project: this.projectSession.handle,
+        preview: async () => {
+          await this.stopTask?.catch(() => {});
+          const connection = await service.connect(this.book.folder);
+          const state = await readSyncState(this.book.folder);
+          const standing = bookSync(state, connection.remoteId);
+          if (standing === 'elsewhere') throw new SyncElsewhereError();
+          if (standing !== 'syncing') throw new AuthoringError('SYNC_NOT_CONFIGURED', 'This book does not sync on this Mac.');
+          const preview = await previewSyncConflicts({ remote: connection.remote, book: this.book, signal });
+          if (preview.canMerge && preview.conflicts.length) {
+            const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
+            const detail = 'Conflicting edits: ' + formatMergeConflicts(preview.conflicts) + '.';
+            if (localRev) this.autoConflict = { key: localRev + ':' + preview.tipId, detail, conflicts: preview.conflicts };
+            this.activeConflicts = preview.conflicts;
+            if (this.syncView?.status?.state === 'diverged') {
+              this.publishSync({ ...this.syncView, status: { ...this.syncView.status, detail } });
+            }
+          }
+          return preview;
+        },
+        sync: (resolveConflicts) => this.syncNow({ resolve: { resolveConflicts, signal } }),
+        revision: () => this.projectSession.inputs.capture().then((inputs) => inputs.revision, () => null),
+        syncState: () => this.agentSync(),
+        history: () => this.projectSession.history,
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return wrapError(error);
+    }
   }
   /**
    * Before an agent's write (API-025): a book with changes to fetch that syncs by itself takes them first, as a focus
@@ -1160,13 +1287,14 @@ export class DocumentSession {
       return await this.queue.run(async (queuedSignal) => {
         requestSignal = queuedSignal;
         const mutation = (name === 'apply_book_changes' && args.dryRun !== true) || name === 'import_sources' || name === 'rename_source';
+        const syncResolve = name === 'resolve_sync_conflicts' && args.dryRun !== true;
         let locked = false;
         // A book behind another Mac takes its changes before the write, or the reply says it is behind (API-025).
         // Not for a retry of a request this session committed already: its stored reply is answered as it was.
         const replay = typeof args.idempotencyKey === 'string' && this.projectSession.receipts.has(args.idempotencyKey);
         const synced = mutation && !replay ? await this.syncBeforeAgentWrite(queuedSignal) : undefined;
         try {
-          if (mutation) await this.agentLease(queuedSignal, agentFootprint(name, args), name === 'import_sources' || name === 'rename_source');
+          if (mutation || syncResolve) await this.agentLease(queuedSignal, syncResolve ? { book: true } : agentFootprint(name, args), syncResolve || name === 'import_sources' || name === 'rename_source');
           queuedSignal.throwIfAborted();
           if (mutation) {
             if (this.busy) throw new AuthoringError('EDIT_IN_PROGRESS', 'An editor operation started. Let it finish, then retry.');
@@ -1175,7 +1303,7 @@ export class DocumentSession {
           }
           return await afterSyncStep(synced, () => this.agentSync(), () => this.service(name, args, queuedSignal, client));
         } finally {
-          if (mutation) {
+          if (mutation || syncResolve) {
             if (locked) this.busy = false;
             if (!this.window.isDestroyed()) this.window.webContents.send(channels.agentRelease);
           }
@@ -1204,6 +1332,8 @@ export class DocumentSession {
     this.exportJob?.abort();
     for (const job of this.checkJobs) job.abort();
     for (const reply of this.agentLeases.values()) reply(false);
+    for (const reply of [...this.conflictPrompts.values()]) reply(undefined);
+    this.conflictPrompts.clear();
     this.queue.close(new AuthoringError('PROJECT_CLOSED', 'This book closed. Other open books are still available.'));
     this.closeTask = (async () => {
       await this.queue.whenIdle();

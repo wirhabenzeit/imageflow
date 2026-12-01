@@ -7,6 +7,7 @@ import type { AssetFact } from '../src/asset-facts';
 import { parseDocument, photoIndexSchema, projectSchema, withBookFormat } from '../src/project';
 import type { PhotoIndex, Project } from '../src/project';
 import { pullChanges, pullLabel } from '../src/pull-summary';
+import type { PullChanges } from '../src/pull-summary';
 import { entryReach, packagePath } from '../src/source-locator';
 import { originalBlobKey, projectManifests, stateBlobSchema, withCaptureOf } from '../src/sync-snapshot';
 import type { StateBlob } from '../src/sync-snapshot';
@@ -489,8 +490,8 @@ export async function abandonPull(folder: string, marker: PullMarker, error: unk
 }
 
 /** Projects a marked pull, giving it up when that fails. */
-export async function finishPull(folder: string, marker: PullMarker, options: { atOpen?: boolean } = {}) {
-  try { return await applyStagedPull(folder, marker); }
+export async function finishPull(folder: string, marker: PullMarker, options: { atOpen?: boolean; label?: (pull: PullChanges) => string } = {}) {
+  try { return await applyStagedPull(folder, marker, options); }
   catch (error) { await abandonPull(folder, marker, error, options).catch(() => {}); throw error; }
 }
 
@@ -499,23 +500,25 @@ export async function finishPull(folder: string, marker: PullMarker, options: { 
  * no longer has), stale owned originals removed, the manifests through the save journal, and the merged facts.
  * Checks the result against the snapshot's revision before it records the commit as synced and drops the marker.
  */
-export async function applyStagedPull(folder: string, marker: PullMarker) {
+export async function applyStagedPull(folder: string, marker: PullMarker, options: { label?: (pull: PullChanges) => string } = {}) {
   const root = await realpath(folder);
   const blob = await readStaged(root, marker);
   // For the history's entry. A pull finished after an interruption names only what it still wrote.
   const files: string[] = [];
   for (const [path, sha] of Object.entries(blob.content)) if (await place(root, path, sha, () => stagedBlob(root, sha))) files.push(path);
   files.push(...await pruneTemplate(root, new Set(Object.keys(blob.content).filter((path) => path.startsWith('template/')))));
+  let removedStale = false;
   for (const [path, stale] of Object.entries(marker.staleOriginals)) {
     const target = await bookPath(root, path);
-    if (await digestOrUndefined(target) === stale) await rm(target, { force: true });
+    if (await digestOrUndefined(target) === stale) { await rm(target, { force: true }); removedStale = true; }
   }
   const before = await manifests(root);
   const { project, photos, after } = projectedManifests(blob, before);
   // A pull that only replaced files is recorded too: the history then says that the template changed (API-015).
+  const wrote = files.length > 0 || !after['project.json'].equals(before['project.json']) || !after['photos.json'].equals(before['photos.json']) || removedStale;
   if (files.length || !after['project.json'].equals(before['project.json']) || !after['photos.json'].equals(before['photos.json'])) {
     const pull = pullChanges(parseDocument(projectSchema, JSON.parse(before['project.json'].toString('utf8')), 'project.json'), project, files);
-    await persistProjectManifests(root, before, after, { origin: 'app', label: pullLabel(pull), pull });
+    await persistProjectManifests(root, before, after, { origin: 'app', label: options.label ? options.label(pull) : pullLabel(pull), pull });
   }
   const facts = mergePulledFacts(photos, await readAssetFacts(root), blob.assetsMeta.assets, new Set(marker.keepLocal));
   await AssetFacts.adoptSynced(root, facts);
@@ -530,7 +533,7 @@ export async function applyStagedPull(folder: string, marker: PullMarker) {
       localKeys: Object.fromEntries(Object.entries(marker.localKeys).filter(([id]) => photos[id])),
       localProps: Object.fromEntries(Object.entries(marker.localProps).filter(([id]) => photos[id])) } }));
   await rm(await stagingFolder(root), { recursive: true, force: true });
-  return { blob, project, photos };
+  return { blob, project, photos, wrote };
 }
 
 /**

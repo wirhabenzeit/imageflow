@@ -3241,6 +3241,21 @@ void app.whenReady().then(async () => {
     catch (error) { return { error: errorMessage(error) }; }
   });
   ipcMain.on(channels.agentLeaseReply, (event, id: string, reply: AgentLeaseReply) => { editorOwner(event)?.replyLease(id, reply); });
+  ipcMain.on(channels.syncConflictsReply, (event, id: unknown, reply: unknown) => {
+    if (typeof id !== 'string') return;
+    if (reply === null || reply === undefined) { editorOwner(event)?.resolveSyncConflicts(id, null); return; }
+    if (typeof reply !== 'object' || Array.isArray(reply)) { editorOwner(event)?.resolveSyncConflicts(id, null); return; }
+    const { byId, keepBackup } = reply as { byId?: unknown; keepBackup?: unknown };
+    if (!byId || typeof byId !== 'object' || Array.isArray(byId) || typeof keepBackup !== 'boolean') {
+      editorOwner(event)?.resolveSyncConflicts(id, null);
+      return;
+    }
+    const clean: Record<string, 'local' | 'remote'> = {};
+    for (const [key, value] of Object.entries(byId as Record<string, unknown>)) {
+      if (value === 'local' || value === 'remote') clean[key] = value;
+    }
+    editorOwner(event)?.resolveSyncConflicts(id, { byId: clean, keepBackup });
+  });
   ipcMain.handle(channels.import, (event, id: string, request: ImportRequest) => fromEditor(event, async (document) => {
     if (request.target && request.paths?.length) {
       document.currentBook(id);

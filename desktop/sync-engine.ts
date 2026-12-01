@@ -10,10 +10,15 @@ import { sourceEntries, sourceProvider } from '../src/source-locations';
 import { declaredExtra, declaredProperties, withDeclaredExtra } from '../src/source-properties';
 import { entryReach, isFileLocator, packagePath } from '../src/source-locator';
 import type { LocatorFields } from '../src/source-locator';
+import { computeBookStateRevision } from '../src/book-revision';
+import { mergeLabel } from '../src/pull-summary';
+import type { PullChanges } from '../src/pull-summary';
+import { conflictingTextPaths, isAncestor, isFileConflict, mergeBookStates } from '../src/sync-merge';
+import type { MergeConflict } from '../src/sync-merge';
 import { capturedAhead, changedOriginals, changedProperties, commitHeaderSchema, commitHeaderVersion, contentBlobKey, coverBlobKey, decideSync, deriveTips, encodeStateBlob, factsAhead, newerStateBlob, NewerSyncFormatError, originalBlobKey, portableManifests, withCaptureOf,
   projectManifests, proxyBlobKey, stateBlobSchema, stateMatchesHeader } from '../src/sync-snapshot';
 import type { CommitHeader, StateBlob, SyncDecision, SyncedCommit } from '../src/sync-snapshot';
-import type { SyncStatus } from '../src/desktop';
+import type { SyncConflictPrompt, SyncConflictResolution, SyncStatus } from '../src/desktop';
 import { AssetFacts, readAssetFacts } from './asset-facts';
 import { documentPath } from './documents';
 import { holdsProjectLock, persistProjectManifests } from './persistence';
@@ -67,6 +72,11 @@ export type SyncOptions = {
   /** Asks which tip to continue from when the remote holds several; undefined leaves the book as it is. */
   chooseTip?: (tips: CommitHeader[]) => Promise<string | undefined>;
   /**
+   * Asks the user how to resolve real field/file collisions during a manual 3-way merge; undefined cancels without
+   * touching the book. When omitted (non-interactive callers), collisions take remote provisionally with a backup copy.
+   */
+  resolveConflicts?: (prompt: SyncConflictPrompt) => Promise<SyncConflictResolution | undefined>;
+  /**
    * The book's cached 320 px JPEG cover (the app keeps it with the recent books, made in the background), for the
    * library on other Macs. It may be missing or older than the book; a push then carries its parent's cover forward.
    */
@@ -75,10 +85,10 @@ export type SyncOptions = {
   device?: string;
   now?: () => Date;
   /**
-   * An automatic sync (#284): it applies a fast-forward and pushes, and nothing else. A divergence, with one remote tip
-   * or several, is left as it is (`diverged` without `pulled`): no conflict copy, no overwrite of the book and no commit
-   * that closes a fork, also when another Mac pushed between the listing and this Mac's commit (that commit then makes a
-   * second tip, which the next sync reports). The user chooses with Sync Now.
+   * An automatic sync (#284): it applies fast-forwards, clean 3-way merges (zero real conflicts), and pushes. A
+   * divergence with real conflicts, no common ancestor, or multiple remote tips is left as it is (`diverged` without
+   * `pulled`): no conflict copy, no overwrite of the book and no commit that closes a fork. The user resolves it with
+   * Sync Now.
    */
   fastForwardOnly?: boolean;
   /**
@@ -130,14 +140,20 @@ async function eachAtOnce<T>(items: readonly T[], task: (item: T) => Promise<voi
 }
 export type SyncOutcome = {
   /** `deferred`: with `pushOnly`, the sync needed to change the book and did nothing. */
-  action: 'initial-push' | 'push' | 'in-sync' | 'adopt' | 'fast-forward' | 'diverged' | 'deferred';
-  /** Commits written to the remote, oldest first: pushes and the commit that closed a fork. */
+  action: 'initial-push' | 'push' | 'in-sync' | 'adopt' | 'fast-forward' | 'merged' | 'diverged' | 'deferred';
+  /** Commits written to the remote, oldest first: pushes, merge commits, and the commit that closed a fork. */
   pushed: string[];
-  /** The commit pulled into the book, if any. */
+  /** The commit pulled or merged into the book, if any. */
   pulled?: string;
-  /** The sibling package holding this Mac's version when both were kept. */
+  /** The sibling package holding this Mac's version when a conflict copy was saved. */
   conflictCopy?: string;
-  /** The tips when the remote has several and none was chosen. */
+  /** Real field/file collisions found during a 3-way merge (resolved in the dialog, provisionally, or blocking auto-sync). */
+  conflicts?: MergeConflict[];
+  /** True when the user explicitly resolved conflicts through the resolution UI. */
+  resolvedByUser?: true;
+  /** True when the user cancelled the conflict resolution UI without changing the book. */
+  cancelled?: true;
+  /** The tips when the remote has several and none was chosen, or when auto-sync paused on conflicts. */
   tips?: CommitHeader[];
   /** Whether the book's files changed, so the host reloads it. */
   changed: boolean;
@@ -684,12 +700,13 @@ async function pull(context: Context, tip: CommitHeader) {
 const mayApply = async (context: Context) => !context.options.beforeApply || await context.options.beforeApply();
 
 /** Marks and projects a staged pull, then looks at the originals here again: stale ones went, downloaded ones came. */
-async function applyPull(context: Context, marker: PullMarker) {
+async function applyPull(context: Context, marker: PullMarker, options?: { label?: (pull: PullChanges) => string }) {
   const seen = new Set(Object.keys(context.props));
   await markPull(context.root, marker);
   context.stale = true;
-  await finishPull(context.root, marker);
+  const result = await finishPull(context.root, marker, options);
   await agreePulledMarks(context, await refreshFacts(context), seen);
+  return result;
 }
 
 /**
@@ -860,6 +877,436 @@ async function keepBoth(context: Context, tips: CommitHeader[], localRevision: s
   return { action: 'diverged', pushed, pulled: target.commitId, ...(conflictCopy ? { conflictCopy } : {}), ...(tips.length > 1 ? { tips } : {}), changed: true };
 }
 
+async function loadMergeInputs(
+  remote: SyncRemote,
+  bookId: string,
+  baseStateDigest: string,
+  tip: CommitHeader,
+  local: Awaited<ReturnType<typeof captureBookState>>,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const baseBlob = await fetchState(remote, bookId, baseStateDigest, undefined, { cached: true });
+  const { blob: remoteBlob } = await fetchStateBytes(remote, bookId, tip.stateDigest, tip, { signal });
+  const localPortable = portableManifests(local.project, local.photos);
+
+  // Load UTF-8 contents for owned `texts/*` that both sides edited differently so Markdown frontmatter + diff3 can run.
+  const texts: Record<string, { base?: string; local: string; remote: string }> = {};
+  for (const path of conflictingTextPaths(baseBlob.content, local.contentDigests, remoteBlob.content)) {
+    signal?.throwIfAborted();
+    const localBytes = await readFile(local.files[path]);
+    if (sha(localBytes) !== local.contentDigests[path]) throw new Error('The book changed during sync. Sync again.');
+    const remoteBytes = await remote.getBlob(contentBlobKey(bookId, remoteBlob.content[path]), { signal });
+    if (!remoteBytes || sha(remoteBytes) !== remoteBlob.content[path]) throw new RemoteSyncingError('a text file of this book has not fully arrived yet.');
+    let baseText: string | undefined;
+    if (baseBlob.content[path]) {
+      const baseBytes = await remote.getBlob(contentBlobKey(bookId, baseBlob.content[path]), { signal });
+      if (!baseBytes || sha(baseBytes) !== baseBlob.content[path]) throw new RemoteSyncingError('an earlier text file of this book has not fully arrived yet.');
+      baseText = Buffer.from(baseBytes).toString('utf8');
+    }
+    texts[path] = { ...(baseText !== undefined ? { base: baseText } : {}), local: localBytes.toString('utf8'), remote: Buffer.from(remoteBytes).toString('utf8') };
+  }
+
+  return { baseBlob, remoteBlob, localPortable, texts };
+}
+
+export type SyncConflictPreview =
+  | { state: 'in-sync' | 'to-fetch' | 'to-send'; canMerge: false; conflicts: [] }
+  | { state: 'diverged'; canMerge: true; conflicts: MergeConflict[]; suggestBackup: boolean; remoteDate: string; tipId: string }
+  | { state: 'diverged'; canMerge: false; reason: string; conflicts: []; tips?: number }
+  | { state: 'arriving' | 'interrupted' | 'needs-update' | 'removed'; canMerge: false; reason: string; conflicts: [] };
+
+/**
+ * Inspects whether a syncing book has diverged from the remote and, when a 3-way merge is possible, computes the
+ * structured conflicts in memory without changing the book or pushing anything.
+ */
+export async function previewSyncConflicts({ remote, book, signal }: { remote: SyncRemote; book: OpenProject; signal?: AbortSignal }): Promise<SyncConflictPreview> {
+  const root = await realpath(book.folder);
+  signal?.throwIfAborted();
+  const abortable = abortableRemote(remote, signal);
+  const state = await readSyncState(root);
+  if (state.pull) return { state: 'interrupted', canMerge: false, reason: 'An earlier sync was interrupted. Sync again to finish it.', conflicts: [] };
+  const local = await captureBookState(root);
+  const bookId = local.project.bookId;
+  if (!bookId) return { state: 'to-send', canMerge: false, conflicts: [] };
+  let commits: CommitHeader[];
+  try { commits = await remoteCommits(abortable, bookId); }
+  catch (error) {
+    if (error instanceof NewerSyncFormatError) return { state: 'needs-update', canMerge: false, reason: error.message, conflicts: [] };
+    throw error;
+  }
+  const tombstone = await deletedFromSync(abortable, bookId, commits.length);
+  if (tombstone) return { state: 'removed', canMerge: false, reason: 'This book was deleted from sync on another Mac.', conflicts: [] };
+  const tips = deriveTips(commits);
+  const synced = state.lastSynced;
+  const decision = decideSync({ pullInProgress: false, tips, commits, lastSynced: synced, localRevision: local.revision, factsChanged: false });
+  if (decision.action === 'in-sync' || decision.action === 'adopt') return { state: 'in-sync', canMerge: false, conflicts: [] };
+  if (decision.action === 'push' || decision.action === 'initial-push') return { state: 'to-send', canMerge: false, conflicts: [] };
+  if (decision.action === 'fast-forward') return { state: 'to-fetch', canMerge: false, conflicts: [] };
+  if (decision.action === 'remote-behind') return { state: 'arriving', canMerge: false, reason: 'The version this Mac last synced is not on the remote yet.', conflicts: [] };
+  if (decision.action !== 'diverged') return { state: 'interrupted', canMerge: false, reason: 'The interrupted sync could not be finished.', conflicts: [] };
+  const halfPulled = !!state.abandoned?.bookStateRevision && state.abandoned.bookStateRevision === local.revision;
+  if (halfPulled) {
+    return { state: 'diverged', canMerge: false, reason: 'An earlier sync was abandoned mid-pull. Run Sync Now to finish pulling the remote version.', conflicts: [] };
+  }
+  if (decision.tips.length > 1) {
+    return {
+      state: 'diverged',
+      canMerge: false,
+      reason: 'The remote has ' + decision.tips.length + ' competing versions. Ask the user to choose File → Sync → Sync Now in ImageFlow to pick which version to keep.',
+      conflicts: [],
+      tips: decision.tips.length,
+    };
+  }
+  const tip = decision.tips[0];
+  if (!synced || !isAncestor(commits, synced.commitId, tip.commitId)) {
+    return {
+      state: 'diverged',
+      canMerge: false,
+      reason: 'The two versions have no common synced ancestor, so a 3-way merge is not possible. Syncing will save a conflict copy of this Mac\'s book and pull the remote version.',
+      conflicts: [],
+    };
+  }
+  const { baseBlob, remoteBlob, localPortable, texts } = await loadMergeInputs(abortable, bookId, synced.stateDigest, tip, local, signal);
+  const merged = mergeBookStates({
+    base: { project: baseBlob.project, photos: baseBlob.photos, content: baseBlob.content },
+    local: { project: localPortable.project, photos: localPortable.photos, content: local.contentDigests },
+    remote: { project: remoteBlob.project, photos: remoteBlob.photos, content: remoteBlob.content },
+    texts,
+    prefer: 'remote',
+  });
+  if (!merged.ok) {
+    return {
+      state: 'diverged',
+      canMerge: false,
+      reason: 'The two versions cannot be merged structurally (' + merged.reason + '). Syncing will save a conflict copy of this Mac\'s book and pull the remote version.',
+      conflicts: [],
+    };
+  }
+  return {
+    state: 'diverged',
+    canMerge: true,
+    conflicts: merged.conflicts,
+    suggestBackup: merged.conflicts.some(isFileConflict),
+    remoteDate: tip.createdAt,
+    tipId: tip.commitId,
+  };
+}
+
+/**
+ * 3-way merge of a diverged book against its last common synced commit (ADR 0010, Milestone 2):
+ * merges non-conflicting files, spreads, boxes, parameters, texts and photos automatically.
+ *
+ * - Under `fastForwardOnly` (automatic sync): applies and pushes only when the merge is completely clean (zero real
+ *   conflicts); any real collision leaves the book untouched and returns `diverged` with `conflicts`.
+ * - Under manual sync (Sync Now): merges all non-conflicting changes, picks a provisional winner (remote) for each real
+ *   collision, saves a sibling conflict copy of this Mac's pre-merge state as a safety net when there were conflicts,
+ *   publishes the merge commit with `parents: [tip.commitId]`, and applies the merged state via the crash-safe pull path.
+ */
+async function mergeAndSync(
+  context: Context,
+  tip: CommitHeader,
+  local: Awaited<ReturnType<typeof captureBookState>>,
+  facts: Record<string, AssetFact>,
+  synced: SyncedCommit,
+): Promise<SyncOutcome | undefined> {
+  const { root, remote, options } = context;
+  const { signal } = options;
+  const bookId = local.project.bookId!;
+  const { baseBlob, remoteBlob, localPortable, texts } = await loadMergeInputs(remote, bookId, synced.stateDigest, tip, local, signal);
+
+  let merged = mergeBookStates({
+    base: { project: baseBlob.project, photos: baseBlob.photos, content: baseBlob.content },
+    local: { project: localPortable.project, photos: localPortable.photos, content: local.contentDigests },
+    remote: { project: remoteBlob.project, photos: remoteBlob.photos, content: remoteBlob.content },
+    texts,
+    prefer: 'remote',
+  });
+  if (!merged.ok) return undefined;
+
+  // Automatic sync never overwrites a real collision or writes a conflict copy.
+  if (options.fastForwardOnly && merged.conflicts.length > 0) {
+    return { action: 'diverged', pushed: [], tips: [tip], conflicts: merged.conflicts, changed: false };
+  }
+
+  let keepBackup = merged.conflicts.length > 0;
+  let resolvedByUser = false;
+  if (!options.fastForwardOnly && merged.conflicts.length > 0 && options.resolveConflicts) {
+    const resolution = await options.resolveConflicts({
+      bookTitle: local.project.title,
+      remoteDate: tip.createdAt,
+      conflicts: merged.conflicts,
+      suggestBackup: merged.conflicts.some(isFileConflict),
+    });
+    if (!resolution) {
+      return { action: 'diverged', pushed: [], tips: [tip], conflicts: merged.conflicts, cancelled: true, changed: false };
+    }
+    const resolved = mergeBookStates({
+      base: { project: baseBlob.project, photos: baseBlob.photos, content: baseBlob.content },
+      local: { project: localPortable.project, photos: localPortable.photos, content: local.contentDigests },
+      remote: { project: remoteBlob.project, photos: remoteBlob.photos, content: remoteBlob.content },
+      texts,
+      choices: { defaultSide: 'remote', byId: resolution.byId },
+    });
+    if (!resolved.ok) return undefined;
+    merged = resolved;
+    keepBackup = resolution.keepBackup;
+    resolvedByUser = true;
+  }
+
+  // Finalize content digests and inline merged Markdown bytes.
+  const contentDigests: Record<string, string> = {};
+  const mergedBytesByDigest = new Map<string, Uint8Array>();
+  for (const [path, entry] of Object.entries(merged.content)) {
+    if (entry.source === 'merged') {
+      const bytes = Buffer.from(entry.text, 'utf8');
+      const digest = sha(bytes);
+      contentDigests[path] = digest;
+      mergedBytesByDigest.set(digest, bytes);
+    } else {
+      contentDigests[path] = entry.digest;
+    }
+  }
+  const mergedRevision = await computeBookStateRevision({ project: merged.project, photos: merged.photos, contentDigests });
+
+  // Merge derived photo facts, owned originals and names.
+  const localChanged = changedOriginals(hereDigests(context), synced, hereKeys(context));
+  const localMarked = changedProperties(hereProps(context), synced);
+  const assets: Record<string, AssetFact> = {};
+  for (const id of Object.keys(merged.photos)) {
+    const remoteFact = remoteBlob.assetsMeta.assets[id];
+    const baseFact = baseBlob.assetsMeta.assets[id];
+    if ((localChanged.has(id) || !remoteFact) && facts[id]) {
+      assets[id] = withObservedMarks(context, id, facts[id]);
+    } else if (remoteFact) {
+      const mergedFact = withCaptureOf(remoteFact, facts[id]);
+      assets[id] = localMarked.has(id) ? withObservedMarks(context, id, mergedFact) : mergedFact;
+    } else if (baseFact) {
+      assets[id] = baseFact;
+    }
+  }
+
+  const now = options.now?.() ?? new Date();
+  const originals: StateBlob['originals'] = {};
+  const named: NonNullable<StateBlob['named']> = {};
+  for (const [id, photo] of Object.entries(merged.photos)) {
+    const owned = syncedOriginalPath(photo);
+    if (owned === undefined) continue;
+    const here = context.here[id];
+    if (here?.path !== undefined && here.digest === assets[id]?.digest) {
+      originals[id] = { digest: here.digest, ext: extname(owned).toLowerCase() };
+    } else if (remoteBlob.originals[id] && (!assets[id] || remoteBlob.originals[id].digest === assets[id].digest)) {
+      originals[id] = remoteBlob.originals[id];
+    } else if (baseBlob.originals[id] && (!assets[id] || baseBlob.originals[id].digest === assets[id].digest)) {
+      originals[id] = baseBlob.originals[id];
+    }
+    const earlier = remoteBlob.named?.[id] ?? baseBlob.named?.[id];
+    if (originals[id] && earlier?.digest === originals[id].digest) {
+      named[id] = earlier;
+    } else if (originals[id] && here?.path !== undefined && here.digest === originals[id].digest) {
+      named[id] = { digest: originals[id].digest, at: now.toISOString(), ...(options.device ? { by: options.device.slice(0, 100) } : {}) };
+    }
+  }
+
+  // If the merged state is byte-for-byte identical to the remote tip (e.g. every local change lost a conflict to remote)
+  // and no local facts or unnamed originals need pushing, pull the remote tip directly without a duplicate commit.
+  const hasFactsToPush = Object.entries(assets).some(([id, fact]) => !remoteBlob.assetsMeta.assets[id] ||
+    remoteBlob.assetsMeta.assets[id].digest !== fact.digest ||
+    capturedAhead(fact, remoteBlob.assetsMeta.assets[id]) ||
+    localMarked.has(id)) ||
+    Object.keys(originals).some((id) => !remoteBlob.originals[id]);
+
+  if (mergedRevision === tip.bookStateRevision && !hasFactsToPush) {
+    const { marker } = await stagePull(context, tip);
+    signal?.throwIfAborted();
+    if (!await mayApply(context)) return { action: 'deferred', pushed: [], changed: false };
+    const conflictCopy = keepBackup
+      ? await saveDocumentCopy(context.book, await conflictDestination(root, now), false)
+      : undefined;
+    const { wrote } = await applyPull(context, conflictCopy ? { ...marker, conflictCopy } : marker, { label: (pull) => mergeLabel(pull, merged.conflicts) });
+    return { action: 'merged', pushed: [], pulled: tip.commitId, ...(merged.conflicts.length ? { conflicts: merged.conflicts } : {}),
+      ...(resolvedByUser ? { resolvedByUser: true } : {}), ...(conflictCopy ? { conflictCopy } : {}), changed: wrote };
+  }
+
+  // Stage every content blob the merged snapshot needs and upload local/merged content blobs to the remote.
+  const staging = await stagingFolder(root, true);
+  const stagedDigests = new Set<string>();
+  const uploadJobs: (() => Promise<void>)[] = [];
+  const downloadJobs: (() => Promise<void>)[] = [];
+  for (const [path, entry] of Object.entries(merged.content)) {
+    const digest = contentDigests[path];
+    if (stagedDigests.has(digest)) continue;
+    stagedDigests.add(digest);
+    const dest = join(staging, digest);
+    if (entry.source === 'merged') {
+      const bytes = mergedBytesByDigest.get(digest)!;
+      await writeFile(dest, bytes);
+      uploadJobs.push(async () => {
+        signal?.throwIfAborted();
+        const key = contentBlobKey(bookId, digest);
+        if (!await remote.listsBlob(key)) await remote.putBlob(key, bytes, { sha256: digest });
+      });
+    } else if (entry.source === 'local') {
+      const bytes = await readFile(local.files[path]);
+      if (sha(bytes) !== digest) throw new Error('The book changed during sync. Sync again.');
+      await writeFile(dest, bytes);
+      uploadJobs.push(async () => {
+        signal?.throwIfAborted();
+        const key = contentBlobKey(bookId, digest);
+        if (!await remote.listsBlob(key)) await remote.putBlob(key, bytes, { sha256: digest });
+      });
+    } else {
+      downloadJobs.push(async () => {
+        signal?.throwIfAborted();
+        if (!await remote.downloadBlob(contentBlobKey(bookId, digest), dest, { signal }) || await fileDigest(dest) !== digest) {
+          throw new RemoteSyncingError('a file of this book has not fully arrived yet.');
+        }
+      });
+    }
+  }
+  await eachAtOnce(downloadJobs, (job) => job());
+  await eachAtOnce(uploadJobs, (job) => job());
+
+  // Build proxies map for the merged snapshot (reusing remote/base proxies and uploading any new local previews).
+  const proxies: StateBlob['proxies'] = {};
+  const localProxyStore = await proxyStore();
+  const byDigest = new Map<string, string[]>();
+  for (const [id, { digest }] of Object.entries(assets)) byDigest.set(digest, [...(byDigest.get(digest) ?? []), id]);
+  let opened: Promise<OpenProject> | undefined;
+  const openBook = () => opened ??= currentBook(context);
+  const addPreview = async (digest: string, id: string) => {
+    signal?.throwIfAborted();
+    const carried = remoteBlob.proxies[digest] ?? baseBlob.proxies[digest];
+    if (carried && (await remote.hasBlob(proxyBlobKey(bookId, digest, carried.ext)) || await restoreProxy(remote, bookId, digest, carried))) {
+      proxies[digest] = carried;
+      return;
+    }
+    const ahead = options.ahead?.get(aheadKey(bookId, digest));
+    if (ahead && await remote.listsBlob(proxyBlobKey(bookId, digest, ahead.ext))) { proxies[digest] = ahead; return; }
+    const here = context.here[id];
+    if (here?.path !== undefined && here.digest === digest) {
+      const book = await openBook();
+      const photo = book.photos.get(id);
+      if (photo && photo.original === here.path) {
+        const path = await photoFile(photo, 'preview');
+        const bytes = await readFile(path);
+        const ext = extname(path).toLowerCase() === '.png' ? '.png' : '.jpg';
+        await localProxyStore?.put(digest, bytes).catch((error) => console.warn('ImageFlow could not keep a sync proxy', error));
+        proxies[digest] = await uploadProxy(remote, bookId, digest, bytes, ext);
+        return;
+      }
+    }
+    const stored = await localProxyStore?.path(digest);
+    if (stored) proxies[digest] = await uploadProxy(remote, bookId, digest, await readFile(stored), extname(stored) === '.png' ? '.png' : '.jpg');
+    else if (carried) proxies[digest] = carried;
+  };
+  await eachAtOnce([...byDigest], async ([digest, ids]) => {
+    for (const id of ids) { if (proxies[digest]) break; await addPreview(digest, id); }
+  });
+  signal?.throwIfAborted();
+
+  // Assemble, stage and upload the merged state blob.
+  const mergedPortable = portableManifests(merged.project, merged.photos);
+  const mergedBlob: StateBlob = {
+    version: 1,
+    project: mergedPortable.project,
+    photos: mergedPortable.photos,
+    assetsMeta: { version: 1, assets },
+    content: contentDigests,
+    originals,
+    ...(Object.keys(named).length ? { named } : {}),
+    proxies,
+  };
+  const mergedBytes = encodeStateBlob(mergedBlob);
+  const mergedStateDigest = sha(mergedBytes);
+  await writeFile(join(staging, mergedStateDigest), mergedBytes);
+  if (!await remote.listsBlob(contentBlobKey(bookId, mergedStateDigest))) {
+    await remote.putBlob(contentBlobKey(bookId, mergedStateDigest), mergedBytes, { sha256: mergedStateDigest });
+  }
+
+  // Fetch proxies this Mac lacks for remote photos now present in the merged book.
+  const projectedPhotos = photoIndexSchema.parse(projectManifests(mergedBlob, { project: local.project, photos: local.photos }).photos);
+  const here = hereDigests(context);
+  const fetchedProxies = await fetchProxies(remote, bookId, await missingProxies(mergedBlob, projectedPhotos, here));
+  await storeProxies(fetchedProxies);
+
+  // Reconcile local owned originals with the merged snapshot (reuse renamed bytes, flag replaced stale originals).
+  const referenced = new Set(Object.values(local.photos).flatMap((photo) => { const p = packagePath(photo); return p === undefined ? [] : [join(root, p)]; }));
+  const staleOriginals: PullMarker['staleOriginals'] = {};
+  const localDigests: PullMarker['localDigests'] = {};
+  let uploaded: Promise<Set<string>> | undefined;
+  const onRemote = async (original: StateBlob['originals'][string]) =>
+    (await (uploaded ??= remote.listBook(bookId, 'originals').then((entries) => new Set(entries.map(({ key }) => key))))).has(originalBlobKey(bookId, original.digest, original.ext));
+  for (const [id, photo] of Object.entries(projectedPhotos)) {
+    const path = syncedOriginalPath(photo);
+    const owned = !!path?.startsWith('photos/');
+    const original = owned ? mergedBlob.originals[id] : undefined;
+    const wanted = owned ? original?.digest ?? mergedBlob.assetsMeta.assets[id]?.digest : undefined;
+    const entry = context.here[id];
+    const target = path === undefined ? undefined : join(root, path);
+    if (path !== undefined && target && wanted && !localChanged.has(id) && !(entry?.path === target && entry.digest === wanted)) {
+      const reuse = Object.values(context.here).find((item) => item.digest === wanted && item.path !== undefined && item.path !== target)?.path;
+      if (reuse && !referenced.has(target) && await copyBeside(root, path, reuse, wanted)) {
+        localDigests[id] = wanted;
+        continue;
+      }
+    }
+    if (!entry) continue;
+    if (!localChanged.has(id) && path !== undefined && original && original.digest !== entry.digest && entry.path === target && await onRemote(original)) {
+      staleOriginals[path] = entry.digest;
+      continue;
+    }
+    if (entry.path !== undefined) localDigests[id] = entry.digest;
+  }
+
+  const coverDigest = await uploadCover(context, bookId, tip.coverDigest);
+  const mergeHeader = commitHeaderSchema.parse({
+    version: commitHeaderVersion,
+    commitId: randomUUID(),
+    bookId,
+    parents: [tip.commitId],
+    bookStateRevision: mergedRevision,
+    createdAt: now.toISOString(),
+    title: merged.project.title.slice(0, 400),
+    stateDigest: mergedStateDigest,
+    ...(coverDigest ? { coverDigest } : {}),
+  });
+
+  const templates = (content: Record<string, string>) => JSON.stringify(Object.entries(content).filter(([path]) => path.startsWith('template/')).sort());
+  const marker: PullMarker = {
+    targetCommit: mergeHeader.commitId,
+    previousCommit: synced.commitId,
+    stateDigest: mergedStateDigest,
+    bookStateRevision: mergedRevision,
+    templateChanged: templates(local.contentDigests) !== templates(mergedBlob.content),
+    staleOriginals,
+    keepLocal: [],
+    localDigests,
+    localKeys: syncedKeys(context, synced, projectedPhotos),
+    localProps: syncedProps(context, synced, projectedPhotos, new Set(Object.keys(context.props).filter((id) => !assets[id]))),
+  };
+  await preflightPull(root, marker);
+
+  // Last moment an automatic sync may defer before publishing the merge commit and applying it locally.
+  signal?.throwIfAborted();
+  if (!await mayApply(context)) return { action: 'deferred', pushed: [], changed: false };
+
+  const conflictCopy = keepBackup
+    ? await saveDocumentCopy(context.book, await conflictDestination(root, now), false)
+    : undefined;
+  await remote.putCommit(mergeHeader);
+  const { wrote } = await applyPull(context, conflictCopy ? { ...marker, conflictCopy } : marker, { label: (pull) => mergeLabel(pull, merged.conflicts) });
+  return {
+    action: 'merged',
+    pushed: [mergeHeader.commitId],
+    pulled: tip.commitId,
+    ...(merged.conflicts.length ? { conflicts: merged.conflicts } : {}),
+    ...(resolvedByUser ? { resolvedByUser: true } : {}),
+    ...(conflictCopy ? { conflictCopy } : {}),
+    changed: wrote,
+  };
+}
+
 /** Gives a book from before lineage IDs its `bookId` (ADR 0010), the key of its commits on a remote. */
 /** Gives a book its lineage ID, with the book held; whether it had none. */
 export async function ensureBookId(root: string) {
@@ -958,8 +1405,12 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
   const decision = decideSync({ pullInProgress: false, tips, commits, lastSynced: synced, localRevision: local.revision, factsChanged });
   // Without changing the book, only a push goes ahead: a pull waits (`deferred`), and a divergence is left as it is.
   if (options.pushOnly && decision.action === 'fast-forward') return deferred;
-  // An automatic sync never keeps both: neither a conflict copy nor a pull over this Mac's version (ADR 0012, section 2).
-  if ((options.fastForwardOnly || options.pushOnly) && decision.action === 'diverged') return { action: 'diverged', pushed: [], tips: decision.tips, changed };
+  if (options.pushOnly && decision.action === 'diverged') return { action: 'diverged', pushed: [], tips: decision.tips, changed };
+  // An automatic sync (`fastForwardOnly`) still attempts a clean 3-way merge when there is a single remote tip and a
+  // known common ancestor; multi-tip forks and books without a common ancestor stay diverged for Sync Now.
+  if (options.fastForwardOnly && decision.action === 'diverged' && (decision.tips.length !== 1 || !synced || !isAncestor(commits, synced.commitId, decision.tips[0].commitId))) {
+    return { action: 'diverged', pushed: [], tips: decision.tips, changed };
+  }
   switch (decision.action) {
     case 'resume': throw new Error('The interrupted sync could not be finished.');
     case 'remote-behind': throw new RemoteSyncingError('the version this Mac last synced is not on the remote yet.');
@@ -1030,6 +1481,12 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       return { action: 'fast-forward', pushed: [], pulled: decision.tip.commitId, changed: true };
     }
     case 'diverged': {
+      const halfPulled = !!state.abandoned?.bookStateRevision && state.abandoned.bookStateRevision === local.revision;
+      if (!halfPulled && decision.tips.length === 1 && synced && isAncestor(commits, synced.commitId, decision.tips[0].commitId)) {
+        const merged = await mergeAndSync(context, decision.tips[0], local, facts, synced);
+        if (merged) return { ...merged, changed: merged.changed || changed };
+        if (options.fastForwardOnly) return { action: 'diverged', pushed: [], tips: decision.tips, changed };
+      }
       const outcome = await keepBoth(context, decision.tips, local.revision, synced);
       return { ...outcome, changed: outcome.changed || changed };
     }
@@ -1621,6 +2078,7 @@ export async function describeSync(folder: string, remote: SyncRemote): Promise<
     const remoteState = !synced || state.pull || decision.action === 'remote-behind' ? undefined
       : tips.length > 1 ? 'forked' as const : tips[0]?.commitId === synced.commitId ? 'same' as const : 'moved' as const;
     return { ...base, state: states[decision.action], ...(decision.action === 'diverged' ? { tips: decision.tips.length } : {}),
+      ...(decision.action === 'diverged' && decision.tips.length === 1 ? { tipId: decision.tips[0].commitId } : {}),
       ...(remoteState ? { remote: remoteState } : {}) };
   } catch (error) {
     if (error instanceof NewerSyncFormatError) return { state: 'newer', detail: error.message, pendingOriginals: 0 };

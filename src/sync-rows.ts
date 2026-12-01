@@ -24,7 +24,7 @@ const statusTexts: Record<SyncStatus['state'], SyncRowState> = {
   'in-sync': { text: 'Up to date' },
   'ahead': { text: 'Changes to send' },
   'behind': { text: 'Changes to fetch' },
-  'diverged': { text: 'Changed on two Macs', tone: 'problem', detail: 'Open the book and choose File → Sync → Sync Now. It keeps both versions.' },
+  'diverged': { text: 'Changed on two Macs', tone: 'problem', detail: 'Open the book and choose File → Sync → Sync Now to merge changes and resolve conflicts.' },
   'remote-syncing': { text: 'Still arriving', detail: 'Another Mac has not sent everything yet.' },
   'abandoned': { text: 'Sync stopped', tone: 'problem', detail: 'The last sync could not be finished. Open the book and choose File → Sync → Sync Now.' },
   'newer': { text: 'Needs an update', action: 'update' },

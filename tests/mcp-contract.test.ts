@@ -63,7 +63,8 @@ test('output schemas keep the frozen result fields strict and allow later additi
 // inspect_book's cover view and its sources filter by kind add their options. rename_source adds its entry and result.
 // inspect_book's photo choice and sheet (API-015) and fixture values (API-021) add their options and the sheet's metadata;
 // the evening session's checkpoint lists and version notices (#330) theirs. The 1.0 contract review adds what spread IDs
-// may be given by their start, and what a changed revision does to a check and to a draft.
+// may be given by their start, and what a changed revision does to a check and to a draft. resolve_sync_conflicts adds
+// its conflict-resolution options and merge outcome.
 test('every tool names its parameters at the top level of its schema (API-016)', () => {
   for (const { name } of mcpTools) {
     const { input } = advertisedSchemas(name) as { input: { properties?: object; required?: string[]; anyOf?: unknown } };
@@ -78,8 +79,8 @@ test('every tool names its parameters at the top level of its schema (API-016)',
 test('the advertised tool list stays within its size budget', () => {
   const bytes = (part: 'input' | 'output') => mcpTools.reduce((sum, { name }) => sum + JSON.stringify(advertisedSchemas(name)[part]).length, 0);
   const descriptions = mcpTools.reduce((sum, { title, description }) => sum + title.length + description.length, 0);
-  assert.ok(bytes('input') + descriptions <= 54_000, 'Input schemas and descriptions use ' + (bytes('input') + descriptions) + ' bytes.');
-  assert.ok(bytes('output') <= 34_500, 'Output schemas use ' + bytes('output') + ' bytes.');
+  assert.ok(bytes('input') + descriptions <= 55_000, 'Input schemas and descriptions use ' + (bytes('input') + descriptions) + ' bytes.');
+  assert.ok(bytes('output') <= 35_500, 'Output schemas use ' + bytes('output') + ' bytes.');
 });
 
 test('a preview target that fits one shape reports that shape\'s issue, otherwise the list of shapes', () => {

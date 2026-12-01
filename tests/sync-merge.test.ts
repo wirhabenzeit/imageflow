@@ -1,0 +1,822 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import sharp from 'sharp';
+import { mergeLabel } from '../src/pull-summary';
+import { formatMergeConflicts, isAncestor, mergeBookStates, mergeIdSequence, mergeMarkdown, mergeTextLines } from '../src/sync-merge';
+import type { MergeManifestInput } from '../src/sync-merge';
+import type { ProjectFiles } from '../src/project';
+import { AssetFacts } from '../desktop/asset-facts';
+import { acquireProjectLock, readSaveLedger } from '../desktop/persistence';
+import { importIntoProject, loadProject, updateProject } from '../desktop/project';
+import type { OpenProject } from '../desktop/project';
+import { configureProxyStore } from '../desktop/proxy-store';
+import { configureRenditionCache } from '../desktop/rendition-cache';
+import { copySample } from '../desktop/sample-book.mjs';
+import { configureSourceAccess } from '../desktop/source-access';
+import { configureSourceStore, SourceStore } from '../desktop/source-store';
+import { describeSync, previewSyncConflicts, syncBook, uploadOriginals } from '../desktop/sync-engine';
+import type { SyncOptions } from '../desktop/sync-engine';
+import { executeResolveSyncConflicts } from '../desktop/agent-sync';
+import { captureBookStateRevision } from '../desktop/revisions';
+import { updateSyncState } from '../desktop/sync-pull';
+import { memoryRemote, remoteTips } from '../desktop/sync-remote';
+import type { SyncRemote } from '../desktop/sync-remote';
+import { checkedOutput } from './mcp-output-check';
+import { persistenceRoot } from './persistence-root';
+
+const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+
+const baseProject = (): Record<string, unknown> => ({
+  schemaVersion: 1,
+  title: 'Portugal',
+  bookId: '11111111-1111-4111-8111-111111111111',
+  template: { id: 'travel', version: '1.0.0' },
+  params: { theme: 'light', showNumbers: true },
+  texts: { intro: 'texts/intro.md', notes: { path: 'notes.md', linked: true } },
+  files: { track: 'files/route.gpx' },
+  spreads: [
+    {
+      id: 'overview',
+      definition: 'overview-map',
+      params: { zoom: 7.8, longitude: -7.614, latitude: 39.5 },
+      boxes: {
+        hero: { photo: 'p1', crops: { 'overview-map': { centerX: 0.5, centerY: 0.5, zoom: 1 } }, params: { caption: 'Coast' } },
+      },
+      elements: {
+        map: { params: { zoom: 7.8, longitude: -7.614, showRoute: true } },
+      },
+    },
+    {
+      id: 'costa-vicentina',
+      definition: 'script',
+      params: { accent: '#224466' },
+      boxes: { main: { photo: 'p2', params: {} }, story: { text: 'intro', params: {} } },
+      elements: {},
+    },
+  ],
+});
+
+const basePhotos = (): Record<string, unknown> => ({
+  p1: { path: 'photos/p1.jpg', caption: 'Lisbon', title: 'Alfama' },
+  p2: { path: 'p2.jpg', linked: true, caption: 'Cliffs' },
+});
+
+const baseContent = (): Record<string, string> => ({
+  'template/index.tsx': sha('export default 1;'),
+  'template/styles.css': sha('body { color: black; }'),
+  'texts/intro.md': sha('---\ntitle: Intro\n---\nFirst paragraph.\n'),
+  'files/route.gpx': sha('<gpx/>'),
+});
+
+const baseState = (): MergeManifestInput => ({
+  project: baseProject(),
+  photos: basePhotos(),
+  content: baseContent(),
+});
+
+// --- Pure 3-way merge unit tests ---
+
+test('replays the 1 December Portugal incident: merges template, other spread and longitude, flags only zoom', () => {
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+
+  // This Mac: reworked template/index.tsx + styles.css, moved overview map west (longitude) and zoomed in (zoom 8.35).
+  local.content['template/index.tsx'] = sha('export default "redesign";');
+  local.content['template/styles.css'] = sha('body { color: navy; }');
+  const localOverview = (local.project.spreads as Record<string, unknown>[])[0];
+  ((localOverview.elements as Record<string, { params: Record<string, unknown> }>).map.params).longitude = -9.65;
+  ((localOverview.elements as Record<string, { params: Record<string, unknown> }>).map.params).zoom = 8.35;
+
+  // Other Mac: switched Costa Vicentina layout to tiles, zoomed overview map out to 7.45 (longitude untouched).
+  const remoteOverview = (remote.project.spreads as Record<string, unknown>[])[0];
+  ((remoteOverview.elements as Record<string, { params: Record<string, unknown> }>).map.params).zoom = 7.45;
+  (remote.project.spreads as Record<string, unknown>[])[1].definition = 'tiles';
+
+  const result = mergeBookStates({ base, local, remote });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+
+  // Template files: local won cleanly.
+  assert.deepEqual(result.content['template/index.tsx'], { source: 'local', digest: local.content['template/index.tsx'] });
+  assert.deepEqual(result.content['template/styles.css'], { source: 'local', digest: local.content['template/styles.css'] });
+  // Costa Vicentina: remote's tiles layout kept cleanly.
+  assert.equal(result.project.spreads[1].definition, 'tiles');
+  // Overview map: local's longitude merged cleanly with remote's provisional zoom.
+  assert.equal(result.project.spreads[0].elements.map.params.longitude, -9.65);
+  assert.equal(result.project.spreads[0].elements.map.params.zoom, 7.45);
+  // Exactly one conflict: zoom.
+  assert.equal(result.conflicts.length, 1);
+  assert.equal(result.conflicts[0].kind, 'element-param');
+  assert.deepEqual(result.conflicts[0].path, ['spreads', 'overview', 'elements', 'map', 'params', 'zoom']);
+  assert.match(result.conflicts[0].label, /zoom.*7\.45.*8\.35/);
+});
+
+test('disjoint edits across pages, boxes, crops, list params, cover and photo metadata merge with zero conflicts', () => {
+  const base = baseState();
+  base.project.cover = { definition: 'cover-a', params: { spine: 'Portugal' }, boxes: { front: { photo: 'p1', params: {} } }, elements: {} };
+  (base.project.spreads as Record<string, unknown>[])[0].pages = {
+    left: { definition: 'page-l', params: { pad: 10 }, boxes: {}, elements: {} },
+    right: { definition: 'page-r', params: { pad: 10 }, boxes: {}, elements: {} },
+  };
+  (base.project.params as Record<string, unknown>).stops = [
+    { id: 'lisbon', name: 'Lisbon', day: 1 },
+    { id: 'porto', name: 'Porto', day: 4 },
+  ];
+
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+
+  // Local edits: left page param, cover spine, crop for layout-a, list item field + new item, photo caption, copy into book on p2.
+  (((local.project.spreads as Record<string, unknown>[])[0].pages as Record<string, { params: Record<string, unknown> }>).left.params).pad = 16;
+  ((local.project.cover as { params: Record<string, unknown> }).params).spine = 'Portugal 2026';
+  (((local.project.spreads as Record<string, unknown>[])[0].boxes as Record<string, { crops: Record<string, unknown> }>).hero.crops)['layout-a'] = { centerX: 0.2, centerY: 0.3, zoom: 1.5 };
+  (local.project.params as { stops: Record<string, unknown>[] }).stops[0].name = 'Lisboa';
+  (local.project.params as { stops: Record<string, unknown>[] }).stops.push({ id: 'faro', name: 'Faro', day: 7 });
+  (local.photos.p1 as Record<string, unknown>).caption = 'Alfama roofs';
+  local.photos.p2 = { path: 'photos/p2.jpg', caption: 'Cliffs' }; // Copy into Book
+
+  // Remote edits: right page param, crop for layout-b, rotation on hero, other list item field + new item, photo title & p2 caption.
+  (((remote.project.spreads as Record<string, unknown>[])[0].pages as Record<string, { params: Record<string, unknown> }>).right.params).pad = 24;
+  (((remote.project.spreads as Record<string, unknown>[])[0].boxes as Record<string, { crops: Record<string, unknown>; rotation?: number }>).hero.crops)['layout-b'] = { centerX: 0.8, centerY: 0.4, zoom: 2 };
+  ((remote.project.spreads as Record<string, unknown>[])[0].boxes as Record<string, { rotation?: number }>).hero.rotation = 90;
+  (remote.project.params as { stops: Record<string, unknown>[] }).stops[1].day = 5;
+  (remote.project.params as { stops: Record<string, unknown>[] }).stops.push({ id: 'sagres', name: 'Sagres', day: 8 });
+  (remote.photos.p1 as Record<string, unknown>).title = 'Sunset';
+  (remote.photos.p2 as Record<string, unknown>).caption = 'Atlantic cliffs';
+
+  const result = mergeBookStates({ base, local, remote });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.conflicts, []);
+  assert.equal(result.project.schemaVersion, 5, 'rotation bumps format to 5 automatically');
+  assert.equal(result.project.cover?.params.spine, 'Portugal 2026');
+  assert.equal(result.project.spreads[0].pages?.left?.params.pad, 16);
+  assert.equal(result.project.spreads[0].pages?.right?.params.pad, 24);
+  assert.deepEqual(Object.keys(result.project.spreads[0].boxes.hero.crops ?? {}).sort(), ['layout-a', 'layout-b', 'overview-map']);
+  assert.equal(result.project.spreads[0].boxes.hero.rotation, 90);
+  const stops = result.project.params.stops as { id: string; name: string; day: number }[];
+  assert.deepEqual(stops.map((s) => s.id), ['lisbon', 'porto', 'sagres', 'faro']);
+  assert.equal(stops[0].name, 'Lisboa');
+  assert.equal(stops[1].day, 5);
+  assert.equal(result.photos.p1.caption, 'Alfama roofs');
+  assert.equal(result.photos.p1.title, 'Sunset');
+  assert.equal(result.photos.p2.path, 'photos/p2.jpg', 'Copy into Book kept');
+  assert.equal(result.photos.p2.linked, undefined);
+  assert.equal(result.photos.p2.caption, 'Atlantic cliffs', 'remote caption merged with local Copy into Book');
+});
+
+test('box schema invariants stay valid on photo vs text collision and replace-vs-crop collision', () => {
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+
+  // Local replaces hero photo p1 with text intro; remote adjusts crop on p1.
+  ((local.project.spreads as Record<string, unknown>[])[0].boxes as Record<string, unknown>).hero = { text: 'intro', params: { pad: 4 } };
+  (((remote.project.spreads as Record<string, unknown>[])[0].boxes as Record<string, { crops: Record<string, { zoom: number }> }>).hero.crops)['overview-map'].zoom = 2.5;
+
+  const result = mergeBookStates({ base, local, remote });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.conflicts.length, 1);
+  assert.equal(result.conflicts[0].kind, 'box');
+  // Remote won provisionally with p1 + zoom 2.5, never mixing photo + text; box param from local still merged.
+  assert.equal(result.project.spreads[0].boxes.hero.photo, 'p1');
+  assert.equal(result.project.spreads[0].boxes.hero.text, undefined);
+  assert.equal(result.project.spreads[0].boxes.hero.crops?.['overview-map']?.zoom, 2.5);
+  assert.equal(result.project.spreads[0].boxes.hero.params.pad, 4);
+});
+
+test('spread order merges disjoint moves, inserts and deletes, and flags conflicting moves and delete-vs-edit', () => {
+  // Disjoint moves: S5 moved after S1 on local, S3 moved after S6 on remote.
+  const disjoint = mergeIdSequence(
+    ['s1', 's2', 's3', 's4', 's5', 's6'],
+    ['s1', 's5', 's2', 's3', 's4', 's6'],
+    ['s1', 's2', 's4', 's5', 's6', 's3'],
+    { kept: new Set(['s1', 's2', 's3', 's4', 's5', 's6']), prefer: 'remote' },
+  );
+  assert.equal(disjoint.conflicted, false);
+  assert.deepEqual(disjoint.ids, ['s1', 's5', 's2', 's4', 's6', 's3']);
+
+  // Conflicting moves of the same spread s5 to different anchors.
+  const conflicting = mergeIdSequence(
+    ['s1', 's2', 's3', 's4', 's5'],
+    ['s5', 's1', 's2', 's3', 's4'],
+    ['s1', 's2', 's5', 's3', 's4'],
+    { kept: new Set(['s1', 's2', 's3', 's4', 's5']), prefer: 'remote' },
+  );
+  assert.equal(conflicting.conflicted, true);
+  assert.deepEqual(conflicting.movedConflicts, ['s5']);
+  assert.deepEqual(conflicting.ids, ['s1', 's2', 's5', 's3', 's4']);
+
+  // Delete-vs-edit on a spread preserves the edited spread and flags a conflict.
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  (local.project.spreads as Record<string, unknown>[]).splice(1, 1); // delete costa-vicentina locally
+  (remote.project.spreads as Record<string, unknown>[])[1].definition = 'tiles'; // edit remotely
+  const merged = mergeBookStates({ base, local, remote });
+  assert.equal(merged.ok, true);
+  if (!merged.ok) return;
+  assert.deepEqual(merged.project.spreads.map((s) => s.id), ['overview', 'costa-vicentina']);
+  assert.equal(merged.project.spreads[1].definition, 'tiles');
+  assert.equal(merged.conflicts.some((c) => c.kind === 'spread-delete-edit'), true);
+});
+
+test('displaced content merges as a multiset without losing either Mac’s set-aside items', () => {
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  (local.project.spreads as Record<string, unknown>[])[0].displaced = [{ from: 'spread', box: 'extra1', state: { photo: 'p1', params: {} } }];
+  (remote.project.spreads as Record<string, unknown>[])[0].displaced = [{ from: 'spread', box: 'extra2', state: { photo: 'p2', params: {} } }];
+  const merged = mergeBookStates({ base, local, remote });
+  assert.equal(merged.ok, true);
+  if (!merged.ok) return;
+  assert.equal(merged.conflicts.length, 0);
+  assert.deepEqual(merged.project.spreads[0].displaced?.map((d) => d.box).sort(), ['extra1', 'extra2']);
+});
+
+test('cross-file referential integrity retains photos, texts and files deleted on one Mac but placed on the other', () => {
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+
+  // Local deletes p2, text intro and file track (and clears costa-vicentina's references to them).
+  delete local.photos.p2;
+  delete (local.project.texts as Record<string, unknown>).intro;
+  delete (local.project.files as Record<string, unknown>).track;
+  delete local.content['texts/intro.md'];
+  delete local.content['files/route.gpx'];
+  (local.project.spreads as Record<string, unknown>[])[1].boxes = {};
+
+  // Remote adds a new spread referencing p2, intro, and track!
+  (remote.project.spreads as Record<string, unknown>[]).push({
+    id: 'extra',
+    definition: 'script',
+    params: { gpx: 'track' },
+    boxes: { a: { photo: 'p2', params: {} }, b: { text: 'intro', params: {} } },
+    elements: {},
+  });
+
+  const merged = mergeBookStates({ base, local, remote });
+  assert.equal(merged.ok, true);
+  if (!merged.ok) return;
+  assert.ok(merged.photos.p2, 'photo retained');
+  assert.ok(merged.project.texts.intro, 'text entry retained');
+  assert.ok(merged.project.files.track, 'file entry retained');
+  assert.ok(merged.content['texts/intro.md'], 'owned text content retained');
+  assert.ok(merged.content['files/route.gpx'], 'owned file content retained');
+  assert.equal(merged.conflicts.length, 3);
+});
+
+test('unknown additive keys survive 3-way merge without being dropped', () => {
+  const base = baseState();
+  base.project.futureRoot = 'v1';
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  local.project.futureLocal = { ok: true };
+  remote.project.futureRemote = 42;
+  const merged = mergeBookStates({ base, local, remote });
+  assert.equal(merged.ok, true);
+  if (!merged.ok) return;
+  assert.equal(merged.conflicts.length, 0);
+  const raw = merged.project as unknown as Record<string, unknown>;
+  assert.equal(raw.futureRoot, 'v1');
+  assert.deepEqual(raw.futureLocal, { ok: true });
+  assert.equal(raw.futureRemote, 42);
+});
+
+test('Markdown 3-way merge merges YAML frontmatter by key and body lines via diff3', () => {
+  const base = '---\ntitle: Portugal\nauthor: Dominik\n---\nLine one.\nLine two.\nLine three.\nLine four.\n';
+  const local = '---\ntitle: Portugal 2026\nauthor: Dominik\n---\nLine one edited.\nLine two.\nLine three.\nLine four.\n';
+  const remote = '---\ntitle: Portugal\nauthor: Dominik\ndate: 2026-12-01\n---\nLine one.\nLine two.\nLine three.\nLine four edited.\n';
+  const clean = mergeMarkdown(base, local, remote);
+  assert.deepEqual(clean.conflicts, []);
+  assert.match(clean.text, /title: Portugal 2026/);
+  assert.match(clean.text, /date: 2026-12-01/);
+  assert.match(clean.text, /Line one edited\.\nLine two\.\nLine three\.\nLine four edited\.\n$/);
+
+  // Overlapping line edit conflicts cleanly without leaving git conflict markers.
+  const collide = mergeTextLines('A\nB\nC\n', 'A\nB local\nC\n', 'A\nB remote\nC\n', 'remote');
+  assert.equal(collide.conflicted, true);
+  assert.equal(collide.text, 'A\nB remote\nC\n');
+  assert.doesNotMatch(collide.text, /<<<<<<</);
+});
+
+test('conflicting template file edits never auto-merge and flag a template-file conflict', () => {
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  local.content['template/index.tsx'] = sha('local edit');
+  remote.content['template/index.tsx'] = sha('remote edit');
+  const merged = mergeBookStates({ base, local, remote });
+  assert.equal(merged.ok, true);
+  if (!merged.ok) return;
+  assert.equal(merged.conflicts.length, 1);
+  assert.equal(merged.conflicts[0].kind, 'template-file');
+  assert.deepEqual(merged.content['template/index.tsx'], { source: 'remote', digest: remote.content['template/index.tsx'] });
+});
+
+test('isAncestor walks commit parents and formatMergeConflicts summarises conflicts cleanly', () => {
+  const commits = [
+    { commitId: 'c1', parents: [] },
+    { commitId: 'c2', parents: ['c1'] },
+    { commitId: 'c3', parents: ['c2'] },
+    { commitId: 'other', parents: [] },
+  ];
+  assert.equal(isAncestor(commits, 'c1', 'c3'), true);
+  assert.equal(isAncestor(commits, 'c3', 'c1'), false);
+  assert.equal(isAncestor(commits, 'other', 'c3'), false);
+  assert.equal(formatMergeConflicts([
+    { id: '1', kind: 'book-field', location: 'A', path: ['a'], label: 'A', localSummary: '1', remoteSummary: '2', winner: 'remote' },
+    { id: '2', kind: 'book-field', location: 'B', path: ['b'], label: 'B', localSummary: '1', remoteSummary: '2', winner: 'remote' },
+    { id: '3', kind: 'book-field', location: 'C', path: ['c'], label: 'C', localSummary: '1', remoteSummary: '2', winner: 'remote' },
+    { id: '4', kind: 'book-field', location: 'D', path: ['d'], label: 'D', localSummary: '1', remoteSummary: '2', winner: 'remote' },
+  ], 2), 'A; B; and 2 more');
+});
+
+test('per-conflict choices resolve each collision individually and switching templates falls back to conflict copy', () => {
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  ((local.project.spreads as Record<string, unknown>[])[0].elements as Record<string, { params: Record<string, unknown> }>).map.params.zoom = 8.35;
+  (local.photos.p1 as Record<string, unknown>).caption = 'Local Lisbon';
+  ((remote.project.spreads as Record<string, unknown>[])[0].elements as Record<string, { params: Record<string, unknown> }>).map.params.zoom = 7.45;
+  (remote.photos.p1 as Record<string, unknown>).caption = 'Remote Lisbon';
+
+  const preview = mergeBookStates({ base, local, remote });
+  assert.equal(preview.ok, true);
+  if (!preview.ok) return;
+  assert.equal(preview.conflicts.length, 2);
+  const zoomConflict = preview.conflicts.find((c) => c.path.includes('zoom'))!;
+  const captionConflict = preview.conflicts.find((c) => c.path.includes('caption'))!;
+  assert.equal(zoomConflict.localSummary, '8.35');
+  assert.equal(zoomConflict.remoteSummary, '7.45');
+
+  // Choose local for zoom, remote for caption.
+  const resolved = mergeBookStates({ base, local, remote, choices: { byId: { [zoomConflict.id]: 'local', [captionConflict.id]: 'remote' } } });
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) return;
+  assert.equal(resolved.project.spreads[0].elements.map.params.zoom, 8.35);
+  assert.equal(resolved.photos.p1.caption, 'Remote Lisbon');
+
+  // Switching to a different template ID is treated as a structural change and falls back to conflict copy.
+  const switched = structuredClone(base);
+  (switched.project.template as Record<string, unknown>).id = 'other-template';
+  const fallback = mergeBookStates({ base, local: switched, remote });
+  assert.equal(fallback.ok, false);
+});
+
+// --- End-to-end sync engine integration tests ---
+
+type Mac = { base: string; folder: string; cache: string; external: string };
+async function world(t: { after: (fn: () => Promise<void>) => void }) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'if-sync-merge-')));
+  const prevState = process.env.IMAGEFLOW_STATE_DIR;
+  process.env.IMAGEFLOW_STATE_DIR = join(root, 'state');
+  t.after(async () => {
+    await SourceStore.drain();
+    configureProxyStore(undefined);
+    if (prevState === undefined) delete process.env.IMAGEFLOW_STATE_DIR; else process.env.IMAGEFLOW_STATE_DIR = prevState;
+    await rm(root, { recursive: true, force: true });
+  });
+  const mac = async (name: string): Promise<Mac> => {
+    const base = join(root, name);
+    await mkdir(join(base, 'cache'), { recursive: true });
+    await mkdir(join(base, 'external'), { recursive: true });
+    return { base, folder: join(base, 'Book.imageflow'), cache: join(base, 'cache'), external: join(base, 'external') };
+  };
+  const a = await mac('desktop');
+  const b = await mac('laptop');
+  await copySample(resolve('sample/starter'), a.folder);
+  return { root, a, b, remote: memoryRemote() };
+}
+
+async function use(mac: Mac) {
+  await SourceStore.drain();
+  configureSourceStore(join(mac.base, 'source-cache'));
+  configureSourceAccess(join(mac.base, 'source-access'));
+  await configureRenditionCache(mac.cache, join(mac.base, 'renditions'));
+  await configureProxyStore(join(mac.base, 'proxies'));
+}
+async function on<T>(mac: Mac, step: (book: OpenProject) => Promise<T>) {
+  await use(mac);
+  const release = await acquireProjectLock(mac.folder);
+  try { return await step(await loadProject(mac.folder, mac.cache)); }
+  finally { await AssetFacts.release(mac.folder); await SourceStore.drain(); await release(); }
+}
+async function sync(mac: Mac, remote: SyncRemote, options: Omit<SyncOptions, 'remote' | 'book'> = {}) {
+  const outcome = await on(mac, (book) => syncBook({ remote, book, ...options }));
+  const remoteId = await remote.remoteId();
+  await updateSyncState(mac.folder, (state) => (state.remoteId || !state.lastSynced ? state : { ...state, remoteId }));
+  await uploadOriginals({ folder: mac.folder, connect: async () => ({ remote, remoteId }) });
+  return outcome;
+}
+const edit = (mac: Mac, change: (files: ProjectFiles) => void) => on(mac, async (book) => {
+  const files = structuredClone({ project: book.project, photoIndex: book.photoIndex });
+  change(files);
+  return updateProject(book, files);
+});
+const manifests = async (mac: Mac) => ({
+  project: JSON.parse(await readFile(join(mac.folder, 'project.json'), 'utf8')),
+  photos: JSON.parse(await readFile(join(mac.folder, 'photos.json'), 'utf8')),
+});
+const siblings = async (mac: Mac) => (await readdir(mac.base)).filter((name) => name.endsWith('.imageflow'));
+const image = (path: string, color: string, width = 120, height = 80) =>
+  sharp({ create: { width, height, channels: 3, background: color } }).jpeg().toFile(path);
+
+test('clean 3-way merge runs silently during automatic sync across template, spreads, markdown and new photos', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  // Mac A (desktop): edits template/index.tsx, spread 0 param, top of texts/arrival.md, and imports a new owned photo.
+  const indexPathA = join(a.folder, 'template', 'index.tsx');
+  await writeFile(indexPathA, (await readFile(indexPathA, 'utf8')) + '\n// Desktop template edit\n');
+  const arrivalPathA = join(a.folder, 'texts', 'arrival.md');
+  const baseArrival = await readFile(arrivalPathA, 'utf8');
+  await writeFile(arrivalPathA, 'Desktop opening line.\n\n' + baseArrival);
+  const photoA = join(a.external, 'desktop-new.jpg');
+  await image(photoA, '#aa2233');
+  const importedA = await on(a, async (book) => (await importIntoProject(book, { kind: 'photo', mode: 'copy' }, [photoA])).imported[0]);
+  await edit(a, (files) => { files.project.spreads[0].params.desktopNote = 'from-a'; });
+
+  // Mac B (laptop): edits a different spread, bottom of texts/arrival.md, edits a photo caption, imports a different photo, and pushes.
+  const arrivalPathB = join(b.folder, 'texts', 'arrival.md');
+  await writeFile(arrivalPathB, baseArrival + '\nLaptop closing line.\n');
+  const photoB = join(b.external, 'laptop-new.jpg');
+  await image(photoB, '#2244aa');
+  const importedB = await on(b, async (book) => (await importIntoProject(book, { kind: 'photo', mode: 'copy' }, [photoB])).imported[0]);
+  await edit(b, (files) => {
+    files.project.spreads[1].params.laptopNote = 'from-b';
+    files.photoIndex.shore.caption = 'Laptop caption';
+  });
+  assert.equal((await sync(b, remote, { fastForwardOnly: true })).action, 'push');
+
+  // Mac A runs automatic sync (`fastForwardOnly: true`): merges cleanly without creating a conflict copy!
+  const merged = await sync(a, remote, { fastForwardOnly: true, fetchOriginals: true });
+  assert.equal(merged.action, 'merged');
+  assert.equal(merged.conflicts, undefined);
+  assert.equal(merged.conflictCopy, undefined);
+  assert.equal(merged.pushed.length, 1);
+  assert.equal(merged.changed, true);
+  assert.deepEqual(await siblings(a), ['Book.imageflow'], 'no conflict copy created');
+
+  const afterA = await manifests(a);
+  assert.equal(afterA.project.spreads[0].params.desktopNote, 'from-a');
+  assert.equal(afterA.project.spreads[1].params.laptopNote, 'from-b');
+  assert.equal(afterA.photos.shore.caption, 'Laptop caption');
+  assert.ok(afterA.photos[importedA] && afterA.photos[importedB], 'both imported photos present');
+  assert.match(await readFile(indexPathA, 'utf8'), /Desktop template edit/);
+  const mergedArrival = await readFile(arrivalPathA, 'utf8');
+  assert.match(mergedArrival, /^Desktop opening line\./);
+  assert.match(mergedArrival, /Laptop closing line\.\n$/);
+  assert.equal((await sync(a, remote, { fastForwardOnly: true })).action, 'in-sync');
+
+  // History ledger records a Sync merge label.
+  const ledger = await readSaveLedger(a.folder);
+  assert.match(ledger.records.at(-1)?.label ?? '', /^Sync merge/);
+
+  // Mac B fast-forwards cleanly to Mac A's merge commit and receives all of Mac A's work + imported photo.
+  const bPull = await sync(b, remote, { fastForwardOnly: true, fetchOriginals: true });
+  assert.equal(bPull.action, 'fast-forward');
+  const afterB = await manifests(b);
+  assert.equal(afterB.project.spreads[0].params.desktopNote, 'from-a');
+  assert.equal(afterB.project.spreads[1].params.laptopNote, 'from-b');
+  assert.ok(afterB.photos[importedA] && afterB.photos[importedB]);
+  assert.match(await readFile(join(b.folder, 'template', 'index.tsx'), 'utf8'), /Desktop template edit/);
+  assert.equal(await readFile(arrivalPathB, 'utf8'), mergedArrival);
+  assert.equal((await remoteTips(remote, afterA.project.bookId)).length, 1);
+});
+
+test('real conflict pauses automatic sync, and manual Sync Now merges all non-conflicting work with a backup conflict copy', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  // Mac A (this Mac): edits template/index.tsx, spread 0 longitude AND zoom=8.35.
+  const indexPathA = join(a.folder, 'template', 'index.tsx');
+  await writeFile(indexPathA, (await readFile(indexPathA, 'utf8')) + '\n// Overview redesign\n');
+  await edit(a, (files) => {
+    files.project.spreads[0].params.longitude = -9.65;
+    files.project.spreads[0].params.zoom = 8.35;
+  });
+
+  // Mac B (other Mac): edits spread 1 AND spread 0 zoom=7.45, then pushes.
+  await edit(b, (files) => {
+    files.project.spreads[0].params.zoom = 7.45;
+    files.project.spreads[1].params.layoutChoice = 'tiles';
+  });
+  await sync(b, remote);
+
+  // Automatic sync pauses at diverged with conflict details and leaves Mac A untouched.
+  const auto = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(auto.action, 'diverged');
+  assert.equal(auto.pulled, undefined);
+  assert.equal(auto.conflictCopy, undefined);
+  assert.equal(auto.changed, false);
+  assert.equal(auto.conflicts?.length, 1);
+  assert.match(auto.conflicts![0].label, /zoom/);
+  assert.deepEqual(await siblings(a), ['Book.imageflow']);
+  assert.equal((await describeSync(a.folder, remote)).state, 'diverged');
+
+  // Manual Sync Now merges template + longitude + spread 1, picks provisional zoom=7.45, and saves Mac A's backup copy.
+  const manual = await sync(a, remote);
+  assert.equal(manual.action, 'merged');
+  assert.equal(manual.conflicts?.length, 1);
+  assert.ok(manual.conflictCopy, 'backup conflict copy created');
+  assert.equal((await siblings(a)).length, 2);
+  assert.match(mergeLabel({ spreads: { added: 0, removed: 0, changed: 1 }, files: [] }, manual.conflicts), /Sync merge \(1 conflict:.*zoom/i);
+
+  const afterA = await manifests(a);
+  assert.equal(afterA.project.spreads[0].params.longitude, -9.65, 'non-conflicting local longitude kept');
+  assert.equal(afterA.project.spreads[0].params.zoom, 7.45, 'remote zoom won provisionally');
+  assert.equal(afterA.project.spreads[1].params.layoutChoice, 'tiles', 'remote spread 1 edit kept');
+  assert.match(await readFile(indexPathA, 'utf8'), /Overview redesign/, 'non-conflicting local template edit kept');
+
+  // Conflict copy preserves this Mac's exact pre-merge zoom (8.35).
+  const copyProject = JSON.parse(await readFile(join(manual.conflictCopy!, 'project.json'), 'utf8'));
+  assert.equal(copyProject.spreads[0].params.zoom, 8.35);
+
+  // Mac B fast-forwards cleanly and gets the merged template + longitude!
+  assert.equal((await sync(b, remote, { fastForwardOnly: true })).action, 'fast-forward');
+  assert.equal((await manifests(b)).project.spreads[0].params.longitude, -9.65);
+  assert.match(await readFile(join(b.folder, 'template', 'index.tsx'), 'utf8'), /Overview redesign/);
+});
+
+test('all-conflicting edits pull the remote tip without pushing a duplicate commit and keep a backup conflict copy', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(b, (files) => { files.photoIndex.shore.caption = 'Remote caption'; });
+  const pushed = await sync(b, remote);
+  await edit(a, (files) => { files.photoIndex.shore.caption = 'Local caption'; });
+
+  const merged = await sync(a, remote);
+  assert.equal(merged.action, 'merged');
+  assert.deepEqual(merged.pushed, [], 'no redundant commit pushed when merged state matches remote tip');
+  assert.equal(merged.pulled, pushed.pushed[0]);
+  assert.equal(merged.conflicts?.length, 1);
+  assert.ok(merged.conflictCopy);
+  assert.equal((await manifests(a)).photos.shore.caption, 'Remote caption');
+  assert.equal(JSON.parse(await readFile(join(merged.conflictCopy!, 'photos.json'), 'utf8')).shore.caption, 'Local caption');
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+});
+
+test('conflicting template edits pause auto-sync, while manual Sync Now still merges non-conflicting spreads', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  const indexA = join(a.folder, 'template', 'index.tsx');
+  const indexB = join(b.folder, 'template', 'index.tsx');
+  const baseIndex = await readFile(indexA, 'utf8');
+  await writeFile(indexA, baseIndex + '\n// Local template change\n');
+  await edit(a, (files) => { files.project.spreads[0].params.fromA = true; });
+  await writeFile(indexB, baseIndex + '\n// Remote template change\n');
+  await edit(b, (files) => { files.project.spreads[1].params.fromB = true; });
+  await sync(b, remote);
+
+  const auto = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(auto.action, 'diverged');
+  assert.equal(auto.conflicts?.[0].kind, 'template-file');
+  assert.equal(auto.changed, false);
+
+  const manual = await sync(a, remote);
+  assert.equal(manual.action, 'merged');
+  assert.equal(manual.conflicts?.length, 1);
+  assert.equal(manual.conflicts![0].kind, 'template-file');
+  assert.ok(manual.conflictCopy);
+  assert.match(await readFile(indexA, 'utf8'), /Remote template change/);
+  assert.match(await readFile(join(manual.conflictCopy!, 'template', 'index.tsx'), 'utf8'), /Local template change/);
+  const afterA = await manifests(a);
+  assert.equal(afterA.project.spreads[0].params.fromA, true, 'local spread edit preserved');
+  assert.equal(afterA.project.spreads[1].params.fromB, true, 'remote spread edit preserved');
+});
+
+test('beforeApply=false defers a clean auto-merge without publishing a commit, and pushOnly never mutates the book', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(a, (files) => { files.project.spreads[0].params.aOnly = 1; });
+  await edit(b, (files) => { files.project.spreads[1].params.bOnly = 2; });
+  const bPush = await sync(b, remote);
+  const tipsBefore = (await remoteTips(remote, (await manifests(a)).project.bookId)).map((c) => c.commitId);
+
+  // pushOnly leaves diverged book untouched.
+  const pushOnly = await sync(a, remote, { pushOnly: true });
+  assert.equal(pushOnly.action, 'diverged');
+  assert.equal(pushOnly.changed, false);
+  assert.deepEqual(pushOnly.pushed, []);
+
+  // beforeApply returning false defers without publishing a merge commit or changing disk.
+  const deferred = await sync(a, remote, { fastForwardOnly: true, beforeApply: () => false });
+  assert.equal(deferred.action, 'deferred');
+  assert.equal(deferred.changed, false);
+  assert.deepEqual(deferred.pushed, []);
+  assert.deepEqual((await remoteTips(remote, (await manifests(a)).project.bookId)).map((c) => c.commitId), tipsBefore);
+  assert.equal((await manifests(a)).project.spreads[1].params.bOnly, undefined);
+
+  // Once unblocked, auto-merge completes cleanly.
+  const merged = await sync(a, remote, { fastForwardOnly: true, beforeApply: () => true });
+  assert.equal(merged.action, 'merged');
+  assert.equal(merged.pulled, bPush.pushed[0]);
+  assert.equal((await manifests(a)).project.spreads[0].params.aOnly, 1);
+  assert.equal((await manifests(a)).project.spreads[1].params.bOnly, 2);
+});
+
+test('deleting a template file on one Mac merges cleanly with spread edits on the other Mac', async (t) => {
+  const { a, b, remote } = await world(t);
+  await writeFile(join(a.folder, 'template', 'helper.ts'), 'export const x = 1;\n');
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  // Mac B deletes template/helper.ts and pushes; Mac A edits spread 0.
+  await rm(join(b.folder, 'template', 'helper.ts'));
+  await sync(b, remote);
+  await edit(a, (files) => { files.project.spreads[0].params.keepMe = 'yes'; });
+
+  const merged = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(merged.action, 'merged');
+  assert.equal(merged.conflicts, undefined);
+  assert.equal((await readdir(join(a.folder, 'template'))).includes('helper.ts'), false, 'deleted template file pruned');
+  assert.equal((await manifests(a)).project.spreads[0].params.keepMe, 'yes');
+});
+
+test('interactive resolveConflicts lets the user pick per conflict (or cancel) without a conflict copy', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(a, (files) => {
+    files.project.spreads[0].params.zoom = 8.35;
+    files.project.spreads[0].params.longitude = -9.65;
+    files.photoIndex.shore.caption = 'Local shore';
+  });
+  await edit(b, (files) => {
+    files.project.spreads[0].params.zoom = 7.45;
+    files.project.spreads[1].params.layoutChoice = 'tiles';
+    files.photoIndex.shore.caption = 'Remote shore';
+  });
+  await sync(b, remote);
+
+  // Cancelling the dialog leaves both disk and remote untouched.
+  const cancelled = await sync(a, remote, { resolveConflicts: async () => undefined });
+  assert.equal(cancelled.action, 'diverged');
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.changed, false);
+  assert.equal(cancelled.conflictCopy, undefined);
+  assert.deepEqual(await siblings(a), ['Book.imageflow']);
+  assert.equal((await manifests(a)).project.spreads[0].params.zoom, 8.35);
+
+  // Resolving per conflict: keep local zoom (8.35), use remote caption, no backup copy.
+  let promptedSuggestBackup: boolean | undefined;
+  const resolved = await sync(a, remote, {
+    resolveConflicts: async (prompt) => {
+      promptedSuggestBackup = prompt.suggestBackup;
+      const byId: Record<string, 'local' | 'remote'> = {};
+      for (const c of prompt.conflicts) byId[c.id] = c.path.includes('zoom') ? 'local' : 'remote';
+      return { byId, keepBackup: false };
+    },
+  });
+  assert.equal(promptedSuggestBackup, false, 'simple parameter/field conflicts default backup copy off');
+  assert.equal(resolved.action, 'merged');
+  assert.equal(resolved.resolvedByUser, true);
+  assert.equal(resolved.conflictCopy, undefined, 'no conflict copy when user resolved without backup');
+  assert.deepEqual(await siblings(a), ['Book.imageflow']);
+  const afterA = await manifests(a);
+  assert.equal(afterA.project.spreads[0].params.zoom, 8.35, 'user picked local zoom');
+  assert.equal(afterA.project.spreads[0].params.longitude, -9.65, 'non-conflicting local longitude merged');
+  assert.equal(afterA.project.spreads[1].params.layoutChoice, 'tiles', 'non-conflicting remote spread merged');
+  assert.equal(afterA.photos.shore.caption, 'Remote shore', 'user picked remote caption');
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+
+  // Mac B fast-forwards cleanly to the resolved merge!
+  assert.equal((await sync(b, remote, { fastForwardOnly: true })).action, 'fast-forward');
+  assert.equal((await manifests(b)).project.spreads[0].params.zoom, 8.35);
+  assert.equal((await manifests(b)).photos.shore.caption, 'Remote shore');
+});
+
+test('switching template identity falls back to whole-book conflict copy rather than merging', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(b, (files) => { files.project.title = 'Remote title'; });
+  await sync(b, remote);
+  await edit(a, (files) => { files.project.template.id = 'different-template'; });
+
+  const outcome = await sync(a, remote);
+  assert.equal(outcome.action, 'diverged');
+  assert.ok(outcome.conflictCopy, 'structural template switch falls back to conflict copy');
+  assert.equal((await manifests(a)).project.title, 'Remote title');
+});
+
+test('previewSyncConflicts and executeResolveSyncConflicts inspect and resolve real conflicts end-to-end', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(b, (files) => {
+    files.project.spreads[0].params.zoom = 7.45;
+    files.project.spreads[1].params.layoutChoice = 'tiles';
+    files.photoIndex.shore.caption = 'Remote shore';
+  });
+  await sync(b, remote);
+
+  await edit(a, (files) => {
+    files.project.spreads[0].params.zoom = 8.35;
+    files.project.spreads[0].params.longitude = -9.65;
+    files.photoIndex.shore.caption = 'Local shore';
+  });
+
+  const runTool = (args: { defaultSide: 'local' | 'remote'; choices?: Record<string, 'local' | 'remote'>; keepBackup?: boolean; dryRun: boolean }) =>
+    executeResolveSyncConflicts(args, {
+      project: 'book-a',
+      preview: () => on(a, (book) => previewSyncConflicts({ remote, book })),
+      sync: (resolveConflicts) => sync(a, remote, { resolveConflicts }),
+      revision: () => captureBookStateRevision(a.folder),
+      syncState: () => undefined,
+    }).then((result) => checkedOutput('resolve_sync_conflicts', result));
+
+  // dryRun inspects conflicts without mutating disk or remote.
+  const beforeRev = await captureBookStateRevision(a.folder);
+  const dry = await runTool({ defaultSide: 'remote', dryRun: true });
+  assert.equal(dry.action, 'preview');
+  assert.equal(dry.canMerge, true);
+  assert.equal(dry.suggestBackup, false);
+  const conflicts = dry.conflicts as { id: string; location: string; winner: string }[];
+  assert.equal(conflicts.length, 2);
+  const zoomId = conflicts.find((c) => c.location.includes('zoom'))!.id;
+  assert.equal(await captureBookStateRevision(a.folder), beforeRev, 'dryRun leaves disk untouched');
+  assert.deepEqual(await siblings(a), ['Book.imageflow']);
+
+  // Resolve picking local for zoom and defaultSide (remote) for caption, with no backup copy.
+  const applied = await runTool({ defaultSide: 'remote', choices: { [zoomId]: 'local' }, dryRun: false });
+  assert.equal(applied.action, 'merged');
+  assert.equal(applied.changed, true);
+  assert.equal(applied.conflictCopy, undefined);
+  assert.equal((applied.pushed as string[]).length, 1);
+  assert.deepEqual(await siblings(a), ['Book.imageflow']);
+
+  const afterA = await manifests(a);
+  assert.equal(afterA.project.spreads[0].params.zoom, 8.35);
+  assert.equal(afterA.project.spreads[0].params.longitude, -9.65);
+  assert.equal(afterA.project.spreads[1].params.layoutChoice, 'tiles');
+  assert.equal(afterA.photos.shore.caption, 'Remote shore');
+
+  // Subsequent dryRun sees the book in sync.
+  const done = await runTool({ defaultSide: 'remote', dryRun: true });
+  assert.equal(done.action, 'preview');
+  assert.equal(done.canMerge, false);
+  assert.deepEqual(done.conflicts, []);
+});
+
+test('previewSyncConflicts reports structural incompatibility and resolve_sync_conflicts falls back to a conflict copy', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(b, (files) => { files.project.title = 'Remote title'; });
+  await sync(b, remote);
+  await edit(a, (files) => { files.project.template.id = 'different-template'; });
+
+  const runTool = (args: { defaultSide: 'local' | 'remote'; dryRun: boolean }) =>
+    executeResolveSyncConflicts(args, {
+      project: 'book-a',
+      preview: () => on(a, (book) => previewSyncConflicts({ remote, book })),
+      sync: (resolveConflicts) => sync(a, remote, { resolveConflicts }),
+      revision: () => captureBookStateRevision(a.folder),
+      syncState: () => undefined,
+    }).then((result) => checkedOutput('resolve_sync_conflicts', result));
+
+  const dry = await runTool({ defaultSide: 'remote', dryRun: true });
+  assert.equal(dry.action, 'preview');
+  assert.equal(dry.canMerge, false);
+  assert.match(String(dry.message), /cannot be merged structurally/i);
+
+  const fallback = await runTool({ defaultSide: 'remote', dryRun: false });
+  assert.equal(fallback.action, 'diverged');
+  assert.equal(fallback.canMerge, false);
+  assert.ok(fallback.conflictCopy);
+  assert.ok(fallback.pulled);
+  assert.equal((await manifests(a)).project.title, 'Remote title');
+});
+
+void persistenceRoot;
