@@ -1122,27 +1122,74 @@ core('a merge of a book with a photo that is not a file is taken by the other Ma
   assert.equal(await captureBookStateRevision(third), header.bookStateRevision);
 });
 
-core('a text missing on the Mac that syncs is not sent, and a pull of a snapshot that lacks one sets this Mac’s copy aside', async (t) => {
+core('a text missing on one Mac is unknown there, not removed: it comes back from sync, and a snapshot that lacks one is healed by the Mac that has it', async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);
   await copyBook(a, b);
   assert.equal((await sync(b, remote)).action, 'adopt');
-  // The laptop loses texts/return.md (deleted in Finder) and changes something else: nothing goes up.
+  const text = await readFile(join(a.folder, 'texts', 'return.md'), 'utf8');
+
+  // The laptop loses texts/return.md (deleted in Finder) and changes something else: the sync puts the text back
+  // from the version it last synced, and sends the change with it.
   await rm(join(b.folder, 'texts', 'return.md'));
   await edit(b, caption('segla', 'Laptop'));
-  const before = await commitCount(remote);
-  await assert.rejects(sync(b, remote), /“return\.md” of this book is missing on this Mac\. Put it back, or remove it from the book/);
-  assert.equal(await commitCount(remote), before, 'nothing was sent');
-
-  // A build before this one sent such a snapshot: the desktop, which still has the text, takes it all the same.
-  const [tip] = await tips(remote, a);
-  await forge(remote, tip, (state) => { delete state.content['texts/return.md']; state.photos.segla.caption = 'Laptop'; });
-  const ours = await readFile(join(a.folder, 'texts', 'return.md'), 'utf8');
+  const pushed = await sync(b, remote);
+  assert.equal(pushed.action, 'push');
+  assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), text);
+  assert.ok((await stateOf(remote, await commit(remote, b, pushed.pushed[0]))).content['texts/return.md']);
   assert.equal((await sync(a, remote)).action, 'fast-forward');
-  assert.equal((await manifests(a)).photos.segla.caption, 'Laptop');
-  assert.equal(await lstat(join(a.folder, 'texts', 'return.md')).catch(() => undefined), undefined, 'the text is missing here too, as in the snapshot');
-  assert.equal(await readFile(join(a.folder, 'texts', 'return (not synced).md'), 'utf8'), ours, 'and its bytes are kept beside it');
+
+  // An earlier build sent a snapshot without it. The desktop, which has it, takes the snapshot, keeps its text, and
+  // sends it back; the laptop then has it again.
+  const [tip] = await tips(remote, a);
+  await forge(remote, tip, (state) => { delete state.content['texts/return.md']; state.photos.segla.caption = 'Without the text'; });
+  assert.equal((await sync(a, remote, { fastForwardOnly: true })).action, 'fast-forward');
+  assert.equal((await manifests(a)).photos.segla.caption, 'Without the text');
+  assert.equal(await readFile(join(a.folder, 'texts', 'return.md'), 'utf8'), text, 'the text stays');
+  const healed = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(healed.action, 'push', 'and goes back up');
+  assert.ok((await stateOf(remote, await commit(remote, a, healed.pushed[0]))).content['texts/return.md']);
   assert.equal((await sync(a, remote)).action, 'in-sync');
+  assert.equal((await sync(b, remote)).action, 'fast-forward');
+  assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), text);
+
+  // The same snapshot, with an edit of the desktop's own: the merge carries the desktop's text.
+  const [next] = await tips(remote, a);
+  await forge(remote, next, (state) => { delete state.content['texts/return.md']; state.photos.segla.caption = 'Without it again'; });
+  await edit(a, caption('shore', 'Desktop'));
+  const merged = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(merged.action, 'merged');
+  assert.ok((await stateOf(remote, await commit(remote, a, merged.pushed[0]))).content['texts/return.md'], 'the merge commit has the text');
+  assert.equal(await readFile(join(a.folder, 'texts', 'return.md'), 'utf8'), text);
+  assert.deepEqual([(await manifests(a)).photos.segla.caption, (await manifests(a)).photos.shore.caption], ['Without it again', 'Desktop']);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+});
+
+core('a text that never synced and is missing is not sent: the sync says which, and nothing goes up', async (t) => {
+  const { a, remote } = await world(t);
+  await sync(a, remote);
+  await writeFile(join(a.folder, 'texts', 'later.md'), 'Written later.\n');
+  await edit(a, (files) => { files.project.texts.later = 'texts/later.md'; });
+  await rm(join(a.folder, 'texts', 'later.md'));
+  const before = await commitCount(remote);
+  await assert.rejects(sync(a, remote), /“later\.md” of this book is missing on this Mac\. Put it back, or remove it from the book/);
+  assert.equal(await commitCount(remote), before, 'nothing was sent');
+});
+
+core('a Mac without a sync record whose book is exactly a beta.32 merge commit adopts it, without a conflict copy', async (t) => {
+  const { root, a, remote } = await photoWithoutFileOnTwoMacs(t);
+  const [tip] = await tips(remote, a);
+  await forge(remote, tip, (state) => { state.project.spreads[0].params.fromBeta = 'beta'; }, computeLegacyMergeRevision);
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  // A Finder copy of that book, on a Mac that never synced it.
+  const third: Mac = { base: join(root, 'third'), folder: join(root, 'third', 'Book.imageflow'), cache: join(root, 'third', 'cache'), external: join(root, 'third', 'external') };
+  await mkdir(third.cache, { recursive: true });
+  await mkdir(third.external, { recursive: true });
+  await copyBook(a, third);
+  assert.equal((await describeSync(third.folder, remote)).state, 'in-sync');
+  assert.equal((await sync(third, remote)).action, 'adopt');
+  assert.deepEqual((await readdir(third.base)).filter((name) => name.includes('(Conflict')), []);
+  assert.equal((await sync(third, remote)).action, 'in-sync');
 });
 
 core('a template file renamed only in case is taken by a Mac whose disk ignores case', async (t) => {

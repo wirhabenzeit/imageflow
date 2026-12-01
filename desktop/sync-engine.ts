@@ -339,31 +339,31 @@ async function fetchStateBytes(remote: SyncRemote, bookId: string, stateDigest: 
 }
 
 /**
- * Refuses to publish a commit that another Mac could not take: its header must name the revision its own snapshot
- * gives when read back (`fetchStateBytes`). Any difference between how a snapshot is built and how it is read (a
+ * Refuses to publish a commit that another Mac could not take, before anything of it is uploaded: the book state of its
+ * snapshot (`state`, portable manifests and content digests) must give the revision its header will name (`revision`)
+ * when read back, both as stored and as a Mac writes it that takes it with nothing of its own (a download), and it
+ * must have every text and file it refers to. Any difference between how a snapshot is built and how it is read (a
  * derived field computed two ways, a field a schema drops or defaults) would otherwise leave a commit on the remote that
  * every Mac refuses, and the book stuck as changed on two Macs.
  */
-async function checkPublishable(blob: StateBlob, header: CommitHeader) {
-  // A text or file the book refers to but does not have here: a Mac that has it could never take the commit.
-  const missing = missingOwnedContent(blob.project as Project, blob.content);
+async function checkPublishable(state: Pick<StateBlob, 'project' | 'photos' | 'content'>, revision: string) {
+  // A text or file the book refers to but does not have here, nor in the snapshot last synced (`restoreMissing`).
+  const missing = missingOwnedContent(state.project as Project, state.content);
   if (missing.length) {
     throw new Error('“' + missing[0].split('/').at(-1) + '”' + (missing.length > 1 ? ' and ' + (missing.length - 1) + ' more' : '') +
       ' of this book ' + (missing.length > 1 ? 'are' : 'is') + ' missing on this Mac. Put ' + (missing.length > 1 ? 'them' : 'it') +
       ' back, or remove ' + (missing.length > 1 ? 'them' : 'it') + ' from the book, then sync again. Nothing was sent.');
   }
-  const read = stateBlobSchema.safeParse(JSON.parse(Buffer.from(encodeStateBlob(blob)).toString('utf8')));
-  if (read.success && await verifiedStateRevision(read.data, header, schemas) === header.bookStateRevision) {
-    // And as a Mac writes it that takes the snapshot with nothing of its own (a download): the manifests it projects,
-    // read back as from disk.
-    const projected = projectManifests(read.data, {});
+  const read = JSON.parse(JSON.stringify({ project: state.project, photos: state.photos, content: state.content })) as StateBlob;
+  if (await verifiedStateRevision(read, { bookStateRevision: revision }, schemas) === revision) {
+    const projected = projectManifests(read, {});
     const photos = photoIndexSchema.safeParse(projected.photos);
     const project = photos.success ? projectSchema.safeParse(projected.project) : undefined;
     if (photos.success && project?.success) {
       const written = withBookFormat(project.data, photos.data);
       const again = { project: projectSchema.safeParse(JSON.parse(JSON.stringify(written))), photos: photoIndexSchema.safeParse(JSON.parse(JSON.stringify(photos.data))) };
       if (again.project.success && again.photos.success &&
-        await computeBookStateRevision({ project: again.project.data, photos: again.photos.data, contentDigests: read.data.content }) === header.bookStateRevision) return;
+        await computeBookStateRevision({ project: again.project.data, photos: again.photos.data, contentDigests: read.content }) === revision) return;
     }
   }
   throw new Error('ImageFlow made a snapshot of this book that does not match its own commit, and did not send it. Nothing was changed on the remote.');
@@ -464,6 +464,10 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
   const state = await captureBookState(root);
   const bookId = state.project.bookId;
   if (!bookId) throw new Error('This book has no lineage ID yet. Make an edit, then sync.');
+  // In the format a save writes, which counts the photos: a build that cannot read a photo without a file then asks
+  // for an update instead of failing to read the snapshot. The revision does not depend on it.
+  const portable = portableManifests(withBookFormat(state.project, state.photos), state.photos);
+  await checkPublishable({ project: portable.project, photos: portable.photos, content: state.contentDigests }, state.revision);
   await eachAtOnce(contentFiles(state), async ([path, digest]) => {
     signal?.throwIfAborted();
     const key = contentBlobKey(bookId, digest);
@@ -550,9 +554,6 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
     for (const id of ids) { if (proxies[digest]) break; await addPreview(digest, id); }
   });
   signal?.throwIfAborted();
-  // In the format a save writes, which counts the photos: a build that cannot read a photo without a file then asks
-  // for an update instead of failing to read the snapshot. The revision does not depend on it.
-  const portable = portableManifests(withBookFormat(state.project, state.photos), state.photos);
   const blob: StateBlob = { version: 1, project: portable.project, photos: portable.photos, assetsMeta: { version: 1, assets },
     content: state.contentDigests, originals, ...(Object.keys(named).length ? { named } : {}), proxies };
   const bytes = encodeStateBlob(blob);
@@ -562,7 +563,6 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
   const header = commitHeaderSchema.parse({ version: commitHeaderVersion, commitId: randomUUID(), bookId, parents, bookStateRevision: state.revision,
     createdAt: (context.options.now?.() ?? new Date()).toISOString(), title: state.project.title.slice(0, 400), stateDigest, ...(coverDigest ? { coverDigest } : {}) });
   signal?.throwIfAborted();
-  await checkPublishable(blob, header);
   await remote.putCommit(header);
   await recordSynced(root, { commitId: header.commitId, bookId, bookStateRevision: header.bookStateRevision, stateDigest, photoDigests: digestsOf(assets),
     // What this Mac has: originals at the snapshot's digest, and older versions a pull kept until their new ones arrive.
@@ -604,7 +604,7 @@ export async function uploadAhead({ remote: unbounded, book, ahead, signal, prog
     const commits = await remoteCommits(remote, bookId);
     // A book deleted from sync gets nothing stored again; the sync itself says so.
     if (await deletedFromSync(remote, bookId, commits.length)) return;
-    const decision = decideSync({ pullInProgress: false, tips: deriveTips(commits), commits, lastSynced: record.lastSynced, localRevision: state.revision, factsChanged: false });
+    const decision = decideSync({ pullInProgress: false, tips: deriveTips(commits), commits, lastSynced: record.lastSynced, localRevision: state.revision, localLegacyRevision: state.legacyRevision, factsChanged: false });
     if (decision.action !== 'initial-push' && decision.action !== 'push') return;
     const facts = photoFacts((await AssetFacts.forBook(root)).all(), state.photos);
     const base = record.lastSynced && decision.action === 'push' ? (await fetchState(remote, bookId, record.lastSynced.stateDigest, undefined, { cached: true })).proxies : {};
@@ -750,6 +750,34 @@ async function pull(context: Context, tip: CommitHeader) {
   return blob;
 }
 const mayApply = async (context: Context) => !context.options.beforeApply || await context.options.beforeApply();
+
+/**
+ * Puts back the owned texts and files the book refers to that are missing here, from the snapshot this Mac last synced
+ * (`synced`), when it has them and a pull may change the book now. Whether any was put back.
+ */
+async function restoreMissing(context: Context, bookId: string, synced: SyncedCommit, local: Awaited<ReturnType<typeof captureBookState>>) {
+  const missing = missingOwnedContent(local.project, local.contentDigests);
+  if (!missing.length) return false;
+  const base = await fetchState(context.remote, synced.bookId ?? bookId, synced.stateDigest, undefined, { cached: true }).catch(() => undefined);
+  const restorable = missing.filter((path) => base?.content[path]);
+  if (!restorable.length || !await mayApply(context)) return false;
+  let restored = false;
+  for (const path of restorable) {
+    const target = await bookPath(context.root, path);
+    if (await lstat(target).catch(() => undefined)) continue;
+    const digest = base!.content[path];
+    const staging = join(dirname(target), '.imageflow-write-' + randomUUID() + '.tmp');
+    try {
+      await mkdir(dirname(target), { recursive: true });
+      if (!await context.remote.downloadBlob(contentBlobKey(synced.bookId ?? bookId, digest), staging) || await fileDigest(staging) !== digest) continue;
+      // Never over a file that appeared meanwhile.
+      if (await lstat(target).catch(() => undefined)) continue;
+      await rename(staging, target);
+      restored = true;
+    } finally { await rm(staging, { force: true }); }
+  }
+  return restored;
+}
 
 /** Marks and projects a staged pull, then looks at the originals here again: stale ones went, downloaded ones came. */
 async function applyPull(context: Context, marker: PullMarker, options?: { label?: (pull: PullChanges) => string }) {
@@ -900,7 +928,7 @@ async function conflictDestination(root: string, now: Date) {
  * record, then the book is fast-forwarded to the remote tip, or to the tip the user picks when there are several. Only
  * that choice writes the commit that closes the fork, naming every tip as a parent.
  */
-async function keepBoth(context: Context, tips: CommitHeader[], localRevision: string, lastSynced: SyncedCommit | undefined): Promise<SyncOutcome> {
+async function keepBoth(context: Context, tips: CommitHeader[], localRevision: string, lastSynced: SyncedCommit | undefined, localLegacyRevision?: string): Promise<SyncOutcome> {
   let target = tips.length === 1 ? tips[0] : undefined;
   if (!target) {
     const chosen = await context.options.chooseTip?.(tips);
@@ -912,7 +940,8 @@ async function keepBoth(context: Context, tips: CommitHeader[], localRevision: s
   // and an abandoned Keep Both made its copy before it started. It is pulled again without another copy.
   const { abandoned } = await readSyncState(context.root);
   const halfPulled = !!abandoned?.bookStateRevision && abandoned.bookStateRevision === localRevision;
-  const unsynced = !halfPulled && localRevision !== lastSynced?.bookStateRevision && !tips.some((tip) => tip.bookStateRevision === localRevision);
+  const unsynced = !halfPulled && localRevision !== lastSynced?.bookStateRevision &&
+    !tips.some((tip) => tip.bookStateRevision === localRevision || (!!localLegacyRevision && tip.bookStateRevision === localLegacyRevision));
   // Everything is downloaded and verified first: a remote still syncing leaves neither a changed book nor a stray copy.
   const { marker } = await stagePull(context, target);
   const conflictCopy = unsynced ? await saveDocumentCopy(context.book, await conflictDestination(context.root, context.options.now?.() ?? new Date()), false) : undefined;
@@ -992,7 +1021,7 @@ export async function previewSyncConflicts({ remote, book, signal }: { remote: S
   if (tombstone) return { state: 'removed', canMerge: false, reason: 'This book was deleted from sync on another Mac.', conflicts: [] };
   const tips = deriveTips(commits);
   const synced = state.lastSynced;
-  const decision = decideSync({ pullInProgress: false, tips, commits, lastSynced: synced, localRevision: local.revision, factsChanged: false });
+  const decision = decideSync({ pullInProgress: false, tips, commits, lastSynced: synced, localRevision: local.revision, localLegacyRevision: local.legacyRevision, factsChanged: false });
   if (decision.action === 'in-sync' || decision.action === 'adopt') return { state: 'in-sync', canMerge: false, conflicts: [] };
   if (decision.action === 'push' || decision.action === 'initial-push') return { state: 'to-send', canMerge: false, conflicts: [] };
   if (decision.action === 'fast-forward') return { state: 'to-fetch', canMerge: false, conflicts: [] };
@@ -1076,6 +1105,11 @@ async function mergeAndSync(
     prefer: 'remote',
   });
   if (!merged.ok) return undefined;
+  // A merged text larger than a book reads could be taken by no Mac: the versions are kept apart, before anyone is
+  // asked which side of a conflict to take.
+  const oversized = (result: typeof merged) => result.ok && Object.entries(result.content).some(([path, entry]) =>
+    entry.source === 'merged' && Buffer.byteLength(entry.text, 'utf8') > ownedFileLimits[path.startsWith('texts/') ? 'texts' : 'files']);
+  if (oversized(merged)) return undefined;
 
   // Automatic sync never overwrites a real collision or writes a conflict copy.
   if (options.fastForwardOnly && merged.conflicts.length > 0) {
@@ -1102,9 +1136,18 @@ async function mergeAndSync(
       choices: { defaultSide: resolution.defaultSide ?? 'remote', byId: resolution.byId },
     });
     if (!resolved.ok) return undefined;
+    if (oversized(resolved)) throw new Error('Merging the two versions makes a text larger than a book can hold. Nothing was changed.');
     merged = resolved;
     keepBackup = resolution.keepBackup;
     resolvedByUser = true;
+  }
+
+  // A text or file the merged book refers to that neither side's content has (one side sent a snapshot while it was
+  // missing there): this Mac's copy, or the one last synced, goes with it. Missing everywhere, the versions stay apart.
+  for (const path of missingOwnedContent(merged.project, merged.content)) {
+    if (local.contentDigests[path]) merged.content[path] = { source: 'local', digest: local.contentDigests[path] };
+    else if (baseBlob.content[path]) merged.content[path] = { source: 'base', digest: baseBlob.content[path] };
+    else return undefined;
   }
 
   // Finalize content digests and inline merged Markdown bytes.
@@ -1113,8 +1156,6 @@ async function mergeAndSync(
   for (const [path, entry] of Object.entries(merged.content)) {
     if (entry.source === 'merged') {
       const bytes = Buffer.from(entry.text, 'utf8');
-      // A merged text larger than a book reads could be taken by no Mac: the versions are kept apart instead.
-      if (bytes.length > ownedFileLimits[path.startsWith('texts/') ? 'texts' : 'files']) return undefined;
       const digest = sha(bytes);
       contentDigests[path] = digest;
       mergedBytesByDigest.set(digest, bytes);
@@ -1123,6 +1164,8 @@ async function mergeAndSync(
     }
   }
   const mergedRevision = await computeBookStateRevision({ project: merged.project, photos: merged.photos, contentDigests });
+  // Before anything is uploaded or written.
+  await checkPublishable({ ...portableManifests(merged.project, merged.photos), content: contentDigests }, mergedRevision);
 
   // Merge derived photo facts, owned originals and names.
   const localChanged = changedOriginals(hereDigests(context), synced, hereKeys(context));
@@ -1327,7 +1370,6 @@ async function mergeAndSync(
     stateDigest: mergedStateDigest,
     ...(coverDigest ? { coverDigest } : {}),
   });
-  await checkPublishable(mergedBlob, mergeHeader);
 
   const templates = (content: Record<string, string>) => JSON.stringify(Object.entries(content).filter(([path]) => path.startsWith('template/')).sort());
   const marker: PullMarker = {
@@ -1437,16 +1479,23 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
   // One that cannot be finished is given up (`abandonPull`), and the decision below keeps both versions.
   if (interrupted) await finishPull(root, interrupted).catch((error) => console.warn('ImageFlow gave up an interrupted sync', error));
   const assigned = await ensureBookId(root);
-  const changed = !!interrupted || assigned;
+  let changed = !!interrupted || assigned;
   context.stale = changed;
   const state = await readSyncState(root);
   if (state.pull) throw new Error('The interrupted sync could not be finished.');
   context.copiedFrom = copySource(state);
   const facts = await refreshFacts(context);
   if (interrupted) await agreePulledMarks(context, facts);
-  const local = await captureBookState(root);
+  let local = await captureBookState(root);
   const bookId = local.project.bookId;
   if (!bookId) throw new Error('This book has no lineage ID yet. Make an edit, then sync.');
+  // A text or file the book refers to and does not have here is unknown here, not removed: the version this Mac last
+  // synced is put back, so it is neither sent as missing nor merged as deleted. Not in a sync that must not change the
+  // book; its push is then refused until a sync that may (`checkPublishable`).
+  if (!options.pushOnly && state.lastSynced && await restoreMissing(context, bookId, state.lastSynced, local)) {
+    local = await captureBookState(root);
+    changed = context.stale = true;
+  }
   // One listing of the book answers this sync's questions over a bucket: its commits, the content files and previews a
   // push would ask about, and the originals. It ends with the sync (`syncBook`).
   context.endSync = await options.remote.prepareSync?.(bookId);
@@ -1460,7 +1509,7 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
   // A capture time corrected here changes no digest: it is told from the snapshot this Mac last synced (read once).
   const factsChanged = !!synced && (factsAhead(hereDigests(context), synced, hereKeys(context), hereProps(context)) ||
     capturesAhead(facts, await fetchState(options.remote, bookId, synced.stateDigest, undefined, { cached: true }).catch(() => undefined)));
-  const decision = decideSync({ pullInProgress: false, tips, commits, lastSynced: synced, localRevision: local.revision, factsChanged });
+  const decision = decideSync({ pullInProgress: false, tips, commits, lastSynced: synced, localRevision: local.revision, localLegacyRevision: local.legacyRevision, factsChanged });
   // Without changing the book, only a push goes ahead: a pull waits (`deferred`), and a divergence is left as it is.
   if (options.pushOnly && decision.action === 'fast-forward') return deferred;
   if (options.pushOnly && decision.action === 'diverged') return { action: 'diverged', pushed: [], tips: decision.tips, changed };
@@ -1550,7 +1599,7 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
         if (merged) return { ...merged, changed: merged.changed || changed };
       }
       if (options.fastForwardOnly) return { action: 'diverged', pushed: [], tips: decision.tips, changed };
-      const outcome = await keepBoth(context, decision.tips, local.revision, synced);
+      const outcome = await keepBoth(context, decision.tips, local.revision, synced, local.legacyRevision);
       return { ...outcome, changed: outcome.changed || changed };
     }
   }
@@ -2134,14 +2183,15 @@ export async function describeSync(folder: string, remote: SyncRemote): Promise<
     // commits only where a listing answers it (see `deletedFromSync`).
     if (await deletedFromSync(remote, bookId, commits.length, { listedOnly: true })) return { state: 'removed', pendingOriginals: 0 };
     const tips = deriveTips(commits);
-    const decision = decideSync({ pullInProgress: !!state.pull, tips, commits, lastSynced: state.lastSynced, localRevision: local.revision, factsChanged: false });
+    const decision = decideSync({ pullInProgress: !!state.pull, tips, commits, lastSynced: state.lastSynced, localRevision: local.revision, localLegacyRevision: local.legacyRevision, factsChanged: false });
     const states: Record<SyncDecision['action'], SyncStatus['state']> = { 'resume': 'behind', 'remote-behind': 'remote-syncing', 'initial-push': 'ahead',
       'push': 'ahead', 'in-sync': 'in-sync', 'adopt': 'in-sync', 'fast-forward': 'behind', 'diverged': 'diverged' };
     const synced = state.lastSynced;
     const remoteState = !synced || state.pull || decision.action === 'remote-behind' ? undefined
       : tips.length > 1 ? 'forked' as const : tips[0]?.commitId === synced.commitId ? 'same' as const : 'moved' as const;
     return { ...base, state: states[decision.action], ...(decision.action === 'diverged' ? { tips: decision.tips.length } : {}),
-      ...(decision.action === 'diverged' && decision.tips.length === 1 ? { tipId: decision.tips[0].commitId } : {}),
+      // The remote's one tip, whatever the state: what a status says about the remote holds until it moves.
+      ...(tips.length === 1 ? { tipId: tips[0].commitId } : {}),
       ...(remoteState ? { remote: remoteState } : {}) };
   } catch (error) {
     if (error instanceof NewerSyncFormatError) return { state: 'newer', detail: error.message, pendingOriginals: 0 };

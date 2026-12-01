@@ -70,7 +70,7 @@ export type OpenAction = 'open' | 'new' | 'reload';
 export type SyncStatus = {
   state: 'in-sync' | 'ahead' | 'behind' | 'diverged' | 'remote-syncing' | 'abandoned' | 'newer' | 'unavailable' | 'removed';
   detail?: string; tips?: number;
-  /** The single remote tip commit ID when `state === 'diverged'` and `tips === 1`, so auto-sync avoids retrying the same conflict. */
+  /** The remote's tip commit ID when it has one tip: auto-sync does not retry the same conflict, and a failure shown is dropped once the remote moves. */
   tipId?: string;
   /**
    * What the remote held when it was last read, against this Mac's last sync: its tip is that commit (`same`), a later

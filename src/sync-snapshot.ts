@@ -211,7 +211,7 @@ export function projectManifests(snapshot: Pick<StateBlob, 'project' | 'photos'>
  * disk (a revision skips a missing file). A Mac that still has such a file would hash it after a pull and never match
  * the snapshot, so a commit with one is not sent, and a pull sets the file aside.
  */
-export function missingOwnedContent(project: { texts?: Record<string, unknown>; files?: Record<string, unknown> }, content: Record<string, string>) {
+export function missingOwnedContent(project: { texts?: Record<string, unknown>; files?: Record<string, unknown> }, content: Record<string, unknown>) {
   const missing: string[] = [];
   for (const references of [project.texts ?? {}, project.files ?? {}]) {
     for (const reference of Object.values(references)) {
@@ -367,12 +367,16 @@ export function factsAhead(here: Record<string, string>, synced: Pick<SyncedComm
  * The Milestone 1 decision table (ADR 0010): fast-forward or keep both. `factsChanged` says whether this Mac verified a photo fact
  * the last synced snapshot lacks (`factsAhead`); facts never make a book diverge.
  */
-export function decideSync({ pullInProgress, tips, commits = tips, lastSynced, localRevision, factsChanged }: {
+export function decideSync({ pullInProgress, tips, commits = tips, lastSynced, localRevision, localLegacyRevision, factsChanged }: {
   pullInProgress: boolean; tips: readonly CommitHeader[]; lastSynced?: Pick<SyncedCommit, 'commitId' | 'bookStateRevision'>;
   /** Every commit the remote lists; the tips by default. */
   commits?: readonly Pick<CommitHeader, 'commitId'>[];
-  localRevision: string; factsChanged: boolean;
+  localRevision: string;
+  /** The book here in the form a 1.0.0-beta.32 merge header names it (`computeLegacyMergeRevision`): such a tip holding this state is this state. */
+  localLegacyRevision?: string;
+  factsChanged: boolean;
 }): SyncDecision {
+  const sameState = (tip: Pick<CommitHeader, 'bookStateRevision'>) => tip.bookStateRevision === localRevision || (!!localLegacyRevision && tip.bookStateRevision === localLegacyRevision);
   if (pullInProgress) return { action: 'resume' };
   // The commit this Mac last synced is not there (yet): a folder still downloading, or the wrong one. Pushing now would
   // start a second history that shows as diverged once the real commits arrive. A book last synced on the layout before
@@ -381,11 +385,11 @@ export function decideSync({ pullInProgress, tips, commits = tips, lastSynced, l
   if (!tips.length) return { action: 'initial-push' };
   if (tips.length > 1) return { action: 'diverged', tips: [...tips] };
   const [tip] = tips;
-  if (!lastSynced) return localRevision === tip.bookStateRevision ? { action: 'adopt', tip } : { action: 'diverged', tips: [tip] };
+  if (!lastSynced) return sameState(tip) ? { action: 'adopt', tip } : { action: 'diverged', tips: [tip] };
   const edited = localRevision !== lastSynced.bookStateRevision;
   if (tip.commitId === lastSynced.commitId) return edited || factsChanged ? { action: 'push', tip } : { action: 'in-sync', tip };
   // The remote moved on. Nothing was edited here: take it, and push back facts this Mac knows better.
   if (!edited) return { action: 'fast-forward', tip, thenPush: factsChanged };
   // Edited here too, unless this Mac's edit is exactly what the remote now holds.
-  return localRevision === tip.bookStateRevision ? { action: 'adopt', tip } : { action: 'diverged', tips: [tip] };
+  return sameState(tip) ? { action: 'adopt', tip } : { action: 'diverged', tips: [tip] };
 }

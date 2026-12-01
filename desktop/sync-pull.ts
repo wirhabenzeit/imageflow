@@ -13,7 +13,8 @@ import { missingOwnedContent, originalBlobKey, projectManifests, stateBlobSchema
 import type { StateBlob } from '../src/sync-snapshot';
 import { AssetFacts, readAssetFacts } from './asset-facts';
 import { bookStateFolder, persistProjectManifests } from './persistence';
-import { captureBookStateRevision, ignoredName } from './revisions';
+import { captureBookState, captureBookStateRevision, ignoredName } from './revisions';
+import { computeBookStateRevision } from '../src/book-revision';
 
 /**
  * The local half of a sync pull (ADR 0010, Milestone 1): this Mac's sync record of a book, and projecting a snapshot
@@ -396,25 +397,6 @@ async function place(root: string, path: string, sha: string, bytes: () => Promi
   return true;
 }
 
-/** Renames the files at `paths` that are here to “<name> (not synced)<ext>”, numbered when that is taken. */
-async function setAside(root: string, paths: string[]) {
-  const moved: string[] = [];
-  for (const path of paths) {
-    const target = await bookPath(root, path);
-    if (!await lstat(target).catch(() => undefined)) continue;
-    const ext = extname(path);
-    const stem = target.slice(0, target.length - ext.length);
-    for (let index = 1; ; index++) {
-      const aside = stem + ' (not synced' + (index > 1 ? ' ' + index : '') + ')' + ext;
-      if (await lstat(aside).catch(() => undefined)) continue;
-      await rename(target, aside);
-      moved.push(path);
-      break;
-    }
-  }
-  return moved;
-}
-
 /** Removes template files the snapshot does not have, and folders that end up empty. Ignored names stay. */
 async function pruneTemplate(root: string, keep: Set<string>) {
   const removed: string[] = [];
@@ -529,10 +511,6 @@ export async function applyStagedPull(folder: string, marker: PullMarker, option
   // lacks.
   files.push(...await pruneTemplate(root, new Set(Object.keys(blob.content).filter((path) => path.startsWith('template/')))));
   for (const [path, sha] of Object.entries(blob.content)) if (await place(root, path, sha, () => stagedBlob(root, sha))) files.push(path);
-  // An owned text or file the book refers to and the snapshot lacks (it was missing on the Mac that sent it, which a
-  // build before this one still sent): its bytes here would count in the revision and never match the snapshot. They
-  // are kept beside it, under a name nothing refers to, and the book shows the file as missing, as on that Mac.
-  files.push(...await setAside(root, missingOwnedContent(blob.project as Project, blob.content)));
   let removedStale = false;
   for (const [path, stale] of Object.entries(marker.staleOriginals)) {
     const target = await bookPath(root, path);
@@ -548,8 +526,14 @@ export async function applyStagedPull(folder: string, marker: PullMarker, option
   }
   const facts = mergePulledFacts(photos, await readAssetFacts(root), blob.assetsMeta.assets, new Set(marker.keepLocal));
   await AssetFacts.adoptSynced(root, facts);
-  const revision = await captureBookStateRevision(root);
-  if (revision !== marker.bookStateRevision) {
+  // An owned text or file the book refers to and the snapshot lacks (it was missing on the Mac that sent it, which an
+  // earlier build still sent) is unknown there, not removed: the one here stays. Everything else must be the snapshot;
+  // the book then differs from it by that file alone, and the next push sends it back.
+  const captured = await captureBookState(root);
+  const kept = new Set(missingOwnedContent(captured.project, blob.content));
+  const asPulled = kept.size ? await computeBookStateRevision({ project: captured.project, photos: captured.photos,
+    contentDigests: Object.fromEntries(Object.entries(captured.contentDigests).filter(([path]) => !kept.has(path))) }) : captured.revision;
+  if (asPulled !== marker.bookStateRevision) {
     throw new Error('The pulled book does not match its snapshot. It is kept as pulled so far; the next sync keeps it as a separate copy and pulls again.');
   }
   const photoDigests = Object.fromEntries(Object.entries(blob.assetsMeta.assets).filter(([id]) => photos[id]).map(([id, fact]) => [id, fact.digest]));

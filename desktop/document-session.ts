@@ -553,7 +553,7 @@ export class DocumentSession {
     // An edit since the failure makes it stale: the next sync of the edited book is another attempt.
     const failure = this.autoFailure;
     if (failure && await captureBookStateRevision(this.book.folder).catch(() => '') !== failure.revision) {
-      this.autoFailure = undefined;
+      if (this.autoFailure === failure) this.autoFailure = undefined;
       status = this.withoutFailure(status, failure.detail);
     }
     // A sync or a remote refresh that started meanwhile publishes its own, newer status.
@@ -667,10 +667,10 @@ export class DocumentSession {
   private autoFailure?: { revision: string; tip?: string; detail: string };
   /** States whose detail already says what is wrong, or that sync nothing: the failure is not added to them. */
   private static readonly ownDetail = new Set<SyncStatus['state']>(['abandoned', 'removed', 'newer', 'unavailable']);
-  /** `status` without the failure's line in its detail. */
+  /** `status` without the failure in its detail, where `refreshSync` added it: at the end, on lines of its own. */
   private withoutFailure(status: SyncStatus, failure: string): SyncStatus {
     const { detail, ...rest } = status;
-    const kept = detail?.split('\n').filter((line) => line !== failure).join('\n');
+    const kept = detail === failure ? '' : detail?.endsWith('\n' + failure) ? detail.slice(0, -failure.length - 1) : detail;
     return kept ? { ...rest, detail: kept } : rest;
   }
   /** Conflicts matching the currently published diverged sync status, for synchronous MCP state reads. */
@@ -824,10 +824,13 @@ export class DocumentSession {
     if (failure) {
       const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
       const tip = status.tipId ?? '';
-      if (localRev !== failure.revision || (failure.tip !== undefined && failure.tip !== tip)) this.autoFailure = undefined;
-      else {
-        if (failure.tip === undefined) this.autoFailure = { ...failure, tip };
-        if (!DocumentSession.ownDetail.has(status.state)) status = { ...status, detail: [status.detail, failure.detail].filter(Boolean).join('\n') };
+      // A sync that failed meanwhile recorded a newer failure, which this read says nothing about.
+      if (this.autoFailure === failure) {
+        if (localRev !== failure.revision || (failure.tip !== undefined && failure.tip !== tip)) this.autoFailure = undefined;
+        else {
+          if (failure.tip === undefined) this.autoFailure = { ...failure, tip };
+          if (!DocumentSession.ownDetail.has(status.state)) status = { ...status, detail: [status.detail, failure.detail].filter(Boolean).join('\n') };
+        }
       }
     }
     this.activeConflicts = matchedConflicts;
@@ -1026,7 +1029,8 @@ export class DocumentSession {
       if (error instanceof BookDeletedError) this.removed = true;
       // A failure that is tried again as it is (not a busy book, an edit, a full remote or a stop, which say so
       // themselves) stays the status's detail until something changes (`autoFailure`).
-      if (automaticFailure(error) === 'retry') {
+      // An edit made during the sync is no failure either: the save that made it syncs again.
+      if (automaticFailure(error) === 'retry' && !(error instanceof BookChangedDuringSyncError)) {
         const revision = await captureBookStateRevision(this.book.folder).catch(() => '');
         if (revision) {
           this.autoFailure = { revision, detail: 'The last sync could not be finished: ' + errorMessage(error).replace(/\.?$/, '.') +
