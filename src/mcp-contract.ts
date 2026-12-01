@@ -150,6 +150,14 @@ export const mcpToolSchemas = {
     source: z.string().min(1).max(256).describe('ID of a text or file stored in the book, not linked.'),
     name: z.string().trim().min(1).max(200).describe('New file name. The extension is kept.'),
   }),
+  resolve_sync_conflicts: z.strictObject({
+    project,
+    defaultSide: z.enum(['local', 'remote']).default('remote').describe('Side for conflicts not in choices.'),
+    choices: z.record(z.string().min(1).max(256), z.enum(['local', 'remote'])).optional()
+      .describe('Per-conflict side by conflict id from dryRun or sync.conflicts.'),
+    keepBackup: z.boolean().optional().describe('Save a conflict copy first. Defaults to true for file conflicts.'),
+    dryRun: z.boolean().default(false).describe('Inspect conflicts without changing the book or pushing.'),
+  }),
 };
 
 export type McpToolName = keyof typeof mcpToolSchemas;
@@ -181,6 +189,8 @@ export const mcpTools: { name: McpToolName; title: string; description: string; 
     description: 'Register files you copied into the book\'s inbox/ folder as photos, Markdown texts or files, and return their source IDs for assign_source or file parameters.' },
   { name: 'rename_source', title: 'Rename source', readOnly: false,
     description: 'Rename a stored text or file, as Rename… in Assets does. Its ID and assignments stay. Photos are named by title (set_photo_metadata). Not undoable.' },
+  { name: 'resolve_sync_conflicts', title: 'Resolve sync conflicts', readOnly: false,
+    description: 'Inspect (dryRun: true) or resolve sync conflicts on a diverged book with 3-way merge.' },
 ];
 
 // The names two tools had in the betas, before tools were named for books. A call to one is a call to the tool it names

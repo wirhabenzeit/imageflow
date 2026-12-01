@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AgentFootprint } from '../src/agent-footprint';
 import { channels } from '../src/desktop';
-import type { DesktopApi } from '../src/desktop';
+import type { DesktopApi, SyncConflictPrompt } from '../src/desktop';
 
 function listen<T>(channel: string, listener: (value: T) => void) {
   const callback = (_event: Electron.IpcRendererEvent, value: T) => listener(value);
@@ -48,6 +48,9 @@ const api: DesktopApi = {
   syncState: () => ipcRenderer.invoke(channels.syncState),
   onSyncChanged: (listener) => listen(channels.syncChanged, listener),
   syncAction: (action) => ipcRenderer.invoke(channels.syncAction, action),
+  onSyncConflicts: (listener) => listen<{ id: string; prompt: SyncConflictPrompt }>(channels.syncConflicts, ({ id, prompt }) => {
+    listener(prompt, (resolution) => ipcRenderer.send(channels.syncConflictsReply, id, resolution));
+  }),
   recentDocuments: () => ipcRenderer.invoke(channels.recents),
   onRecentsChanged: (listener) => listen(channels.recentsChanged, listener),
   recentDocument: (id, action) => ipcRenderer.invoke(channels.recentAction, id, action),

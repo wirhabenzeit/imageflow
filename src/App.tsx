@@ -45,6 +45,7 @@ import { BookFrame } from './BookFrame';
 import type { CropPreview } from './BookFrame';
 import { AgentStatus } from './AgentStatus';
 import { SyncStatus } from './SyncStatus';
+import { SyncConflictHost } from './SyncConflictDialog';
 import { revealIn } from './reveal';
 import { EditPopover, MarkedFields } from './EditPopover';
 import { CropEditor } from './CropEditor';
@@ -2730,6 +2731,7 @@ export function App() {
     {summary && quick && <QuickLook view={photoView.value} summary={summary} source={quick} usage={usage} navigate={navigateQuick} list={quickItems}
       close={() => setQuick(undefined)} jump={(id) => select(id)} />}
     {photoView.dialog}
+    <SyncConflictHost api={api} />
     <footer className="status-bar">
       <span title={issue || busy || notice || undefined} className={issue ? 'status status-error' : busy || updating || agentActive ? 'status status-busy' : 'status'} role={issue && !summary ? 'alert' : 'status'}>
         {!issue && busy ? <TaskStatus progress={busyTask ?? { text: busy }} cancel={exporting || copying || busyTask?.cancel ? () => void api?.cancelExport() : undefined} />

@@ -255,6 +255,28 @@ export const mcpOutputSchemas = {
     source: z.looseObject({ id: z.string(), kind: z.enum(['markdown', 'file']), path: z.string() }).optional(),
     replayed: z.literal(true).optional(), ...checkpointFields, notice: z.string().optional(),
   }),
+  resolve_sync_conflicts: z.looseObject({
+    project: z.string(),
+    action: z.enum(['preview', 'merged', 'in-sync', 'fast-forward', 'push', 'diverged', 'deferred']),
+    dryRun: z.boolean(),
+    revision,
+    canMerge: z.boolean().optional(),
+    conflicts: z.array(z.looseObject({
+      id: z.string(),
+      kind: z.string(),
+      location: z.string(),
+      label: z.string(),
+      localSummary: z.string(),
+      remoteSummary: z.string(),
+      winner: z.enum(['local', 'remote']),
+    })),
+    suggestBackup: z.boolean().optional(),
+    conflictCopy: z.string().optional(),
+    pushed: z.array(z.string()).optional(),
+    pulled: z.string().optional(),
+    changed: z.boolean().optional(),
+    message: z.string(),
+  }),
 };
 
 // The declared shapes accept every value of the app's own types, so output validation cannot reject a typed result.

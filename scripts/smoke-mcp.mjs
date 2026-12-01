@@ -77,7 +77,7 @@ try {
   assert.match((await window.evaluate(()=>window.imageflow.installMcp('claude'))).error,/only available to Settings/);
   await closeSettings(app);
   const tools = await client.listTools();
-  assert.deepEqual(tools.tools.map(t=>t.name).sort(),['apply_book_changes','check_book','get_authoring_context','import_sources','inspect_book','list_book_checkpoints','list_books','list_templates','read_library_template','rebuild_dependencies','rename_source','save_template_to_library'].sort());
+  assert.deepEqual(tools.tools.map(t=>t.name).sort(),['apply_book_changes','check_book','get_authoring_context','import_sources','inspect_book','list_book_checkpoints','list_books','list_templates','read_library_template','rebuild_dependencies','rename_source','resolve_sync_conflicts','save_template_to_library'].sort());
   // The skill comes with the connection, from the files beside the bridge (outside app.asar in a package).
   assert.ok((await client.listResources()).resources.some(r=>r.uri==='skill://imageflow-templates/SKILL.md'));
   const reference=await client.readResource({uri:'skill://imageflow-templates/references/authoring-workflow.md'});

@@ -48,6 +48,7 @@ import { closestIds } from '../src/closest-ids';
 import { templateFiles, templateHash } from './template-library';
 import { docTopics } from '../src/doc-topics';
 import { mcpFormerToolNames } from '../src/mcp-contract';
+import type { McpToolArguments } from '../src/mcp-contract';
 
 // Fixture checks share the bridge's three-minute call deadline with queueing, so they stop starting renders after this.
 const fixtureBudgetMs = 60_000;
@@ -196,6 +197,8 @@ type Hooks = {
   rename?: (key: string, name: string, base: OpenProject, checkpoint: SaveCheckpoint) => Promise<OpenProject>;
   // Installs the template's packages outside the book and rebuilds template/vendor/ (ADR 0006).
   dependencies?: (signal: AbortSignal) => Promise<Record<string, unknown>>;
+  // Inspects or resolves sync conflicts on a diverged book with 3-way merge.
+  resolveSyncConflicts?: (args: McpToolArguments['resolve_sync_conflicts'], signal: AbortSignal) => Promise<Record<string, unknown>>;
   // The installed app's authoring SDK, to tell whether the template's .imageflow-sdk snapshot is current.
   authoringTypes?: () => string | undefined;
 };
@@ -1077,6 +1080,11 @@ export function createAuthoringService(hooks: Hooks) {
         if (error instanceof DependencyInstallError) throw new AuthoringError(error.code.toUpperCase().replaceAll('-', '_'), error.message);
         throw error;
       }
+    }
+    if (name === 'resolve_sync_conflicts') {
+      if (session.book.readOnly) throw new AuthoringError('READ_ONLY', 'This book is read-only. Use File → New Book… in ImageFlow to make an editable copy, then call list_books for its handle.');
+      if (!hooks.resolveSyncConflicts) throw new AuthoringError('SYNC_UNAVAILABLE', 'Sync conflict resolution is not available.');
+      return await hooks.resolveSyncConflicts(args as McpToolArguments['resolve_sync_conflicts'], signal);
     }
     // What is left are the writes: apply_book_changes, import_sources and rename_source.
     if (name !== 'apply_book_changes' && name !== 'import_sources' && name !== 'rename_source') throw new Error('Unhandled authoring tool ' + name + '.');
