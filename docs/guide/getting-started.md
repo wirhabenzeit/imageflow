@@ -36,6 +36,8 @@ Each book opens in its own window. Closing the last book returns to the Welcome 
 
 **Wall calendar** offers A3 and A2 landscape formats, with an optional cover and one photo per month. Book settings control the first month, language and colours. Mark dates in **Marked days**, such as `25.12` for every year or `2027-04-16` for once, or import all-day events from an `.ics` file. Click a month's days to mark a date once; Option-click marks it every year. Unsupported calendar repeats mark only their first date and produce a Book check warning.
 
+**Typography** is a square photobook built around expressive title typography — two-tone, cropped, stacked, fitted and effect type — paired with photo and story layouts.
+
 Templates run code. Only open books and templates you trust.
 
 ## Next steps

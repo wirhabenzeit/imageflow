@@ -1896,11 +1896,13 @@ function installMenu() {
 function updateMenus() {
   const document = focusedDocument();
   const owner = BrowserWindow.getFocusedWindow() ?? document?.window;
-  const inBook = !!document && owner === document.window;
-  const state: BookMenuState = { ...emptyMenuState, ...document?.menuState, document: !!document && !document.closing,
+  const modal = !!document && owner === document.window && document.resolvingSyncConflicts;
+  const inBook = !!document && owner === document.window && !modal;
+  const state: BookMenuState = { ...emptyMenuState, ...document?.menuState, document: !!document && !document.closing && !modal,
     sidebar: document?.sidebar, inspector: document?.inspector, sources: document?.sources, guides: document?.guides, layout: document?.layout,
     window: document && bookWindow(document, owner) };
   if (!inBook) { state.editing = true; state.canExport = false; state.canProof = false; }
+  if (modal) { state.busy = true; state.canPresent = false; }
   const menu = Menu.getApplicationMenu();
   for (const id of Object.keys(commandRegistry) as RegisteredCommand[]) {
     const item = menu?.getMenuItemById(id);
@@ -1948,7 +1950,7 @@ function updateMenus() {
     if (own) own.visible = !native;
     if (text) text.visible = native;
   }
-  const providers = state.document ? state.photoProviders ?? [] : [];
+  const providers = document && !document.closing ? state.photoProviders ?? [] : [];
   for (const { provider } of sourceProperties) { const item = menu?.getMenuItemById('photos-provider-' + provider); if (item) item.visible = providers.includes(provider); }
   const outdated = lightroomOutdated();
   for (const id of ['lightroom-update-separator', 'lightroom-update']) { const item = menu?.getMenuItemById(id); if (item) item.visible = outdated; }

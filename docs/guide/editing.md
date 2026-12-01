@@ -42,7 +42,7 @@ Drop a Markdown file onto a text box, or click the box to assign or import a tex
 
 Drag a text box that holds a text onto another text box to swap the two texts, or onto an empty text box to move it there. Only the dragged box's assignment moves: other boxes the text continues through keep it. Undo reverts the swap in one step.
 
-**New Text** in the strip's **Texts** tab creates a text inside the book, saved as a Markdown file. A text's pencil button (**Edit Text…**) opens ImageFlow's text editor with a live preview. Changes save after a short pause. Linked texts offer a choice to edit the original or copy it into the book first.
+**New Text** in the strip's **Texts** tab creates a text inside the book, saved as a Markdown file. A text's pencil button (**Edit Text…**) or **Edit Text…** in a placed text box's context menu opens ImageFlow's text editor with a live preview. Use **Edit → Find → Find…** (⌘F), **Find Next** (⌘G) and **Find Previous** (⇧⌘G) to search within the text. Changes save after a short pause. Linked texts offer a choice to edit the original or copy it into the book first.
 
 External changes reload automatically unless you have pending edits; then the editor asks you to resolve the conflict. Changes made to a text or template file outside ImageFlow, by you or an agent, are not steps of the book's Undo: Undo only goes back through the book's own edits. Keep a copy of the files before a larger outside pass.
 

@@ -133,12 +133,12 @@ export type BookPhotoPlacement = {
   photo: Photo | null;
 };
 export type BookSpread = {
-  id: string;
-  layout?: string;
-  pages?: Partial<Record<PageSide, { layout?: string; photos: BookPhotoPlacement[] }>>;
-  pageNumbers: UnitPages;
+  readonly id: string;
+  readonly layout?: string;
+  readonly pages?: Readonly<Partial<Record<PageSide, { readonly layout?: string; readonly photos: readonly BookPhotoPlacement[] }>>>;
+  readonly pageNumbers: UnitPages;
   // The active layout's photo boxes, in declaration order. Content kept from other layouts is not listed.
-  photos: BookPhotoPlacement[];
+  readonly photos: readonly BookPhotoPlacement[];
 };
 // A box a text flows through, in `BookText.boxes`. `pageNumbers` are the book pages of its spread, or of its page
 // when the spread is shown as pages.

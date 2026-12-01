@@ -192,9 +192,8 @@ node scripts/upgrade-fixtures.mjs untrust
    - `tests/compat/README.md` (the introduction, "Until the release, recreate the books…", "It never fails the build" and the last paragraph),
    - `scripts/compat-books.mjs` (its header: from now on it is not run),
    - `src/runtime-exports.ts` (the comments above `contract1Capabilities` and `capabilities`: the baseline is the list as of `v1.0.0`; later features are appended to `capabilities` only and declared in `requires`),
-   - `docs/template-api/compatibility.md` and `docs/template-api/package.md` ("Extensions after the first public release will use `requires`" becomes the present rule), followed by `npm run generate:docs`,
-   - `README.md` ("ImageFlow is in public beta", and where betas are found).
-7. In [ADR 0007](decisions/0007-template-v1-baseline.md) and [ADR 0008](decisions/0008-baseline-freeze-at-release.md), state that "the first public release" is 1.0.0, tagged `v1.0.0`, not the public betas before it, and that `contract1Capabilities` at that tag is the frozen baseline. In this section, replace the first paragraph with the date of the freeze.
+   - `docs/template-api/compatibility.md` ("Extensions after the first public release will use `requires`" becomes the present rule), followed by `npm run generate:docs`.
+7. In [ADR 0007](decisions/0007-template-v1-baseline.md), [ADR 0008](decisions/0008-baseline-freeze-at-release.md) and [ADR 0009](decisions/0009-page-templates.md), state that "the first public release" is 1.0.0, tagged `v1.0.0`, not the public betas before it, and that `contract1Capabilities` at that tag is the frozen baseline. In this section, replace the first paragraph with the date of the freeze.
 8. Commit, open the PR, merge after checks pass, and tag and publish `v1.0.0` as in [Prepare and tag](#prepare-and-tag).
 9. Once `v1.0.0` is published and is GitHub's Latest release, mark the betas before it as pre-releases. They were published as full releases while no final release existed:
 

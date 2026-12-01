@@ -62,6 +62,7 @@ What a photo syncs follows from where it comes from:
 | Copied into the book | Its details and a 1400-pixel preview | Uploads after the book syncs, and downloads on your other Macs |
 | Linked file | Its details, a preview and its file name | Stays on its Mac; locate it on each Mac |
 | Lightroom Classic | Its details and a preview | Stays in the catalog on its Mac |
+| Apple Photos | Its details, a preview and its iCloud identifier | Prints on any Mac signed in to the same iCloud Photos library |
 
 The book's text, files, template, layout and settings always sync. On a Mac without a photo's original, the book shows its preview, and **Book check** says in one line that the originals are needed for printing. Exporting without them asks first and marks the pages.
 

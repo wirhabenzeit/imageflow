@@ -18,7 +18,7 @@ function formatRemoteTime(iso: string) {
   return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-type Pending = { prompt: SyncConflictPrompt; reply: (resolution: SyncConflictResolution | null) => void };
+type Pending = { key: number; prompt: SyncConflictPrompt; reply: (resolution: SyncConflictResolution | null) => void };
 
 /**
  * Listens for sync conflict resolution prompts from the main process and renders a modal sheet where the user can
@@ -26,17 +26,19 @@ type Pending = { prompt: SyncConflictPrompt; reply: (resolution: SyncConflictRes
  */
 export function SyncConflictHost({ api }: { api?: DesktopApi }) {
   const [pending, setPending] = useState<Pending | null>(null);
+  const seq = useRef(0);
   useEffect(() => {
     if (!api) return;
     return api.onSyncConflicts((prompt, reply) => {
+      const key = ++seq.current;
       setPending((previous) => {
         previous?.reply(null);
-        return { prompt, reply };
+        return { key, prompt, reply };
       });
     });
   }, [api]);
   if (!pending) return null;
-  return <SyncConflictDialog key={pending.prompt.remoteDate + ':' + pending.prompt.conflicts.length} prompt={pending.prompt}
+  return <SyncConflictDialog key={pending.key} prompt={pending.prompt}
     done={(resolution) => { const { reply } = pending; setPending(null); reply(resolution); }} />;
 }
 
@@ -81,14 +83,21 @@ export function SyncConflictDialog({ prompt, done }: { prompt: SyncConflictPromp
               <span className="sync-conflict-location">{conflict.location}</span>
               {badge && <span className="sync-conflict-badge">{badge}</span>}
             </div>
-            <div className="sync-conflict-options" role="radiogroup" aria-label={conflict.location}>
-              <button type="button" role="radio" aria-checked={selected === 'local'}
+            <div className="sync-conflict-options" role="radiogroup" aria-label={conflict.location}
+              onKeyDown={(event) => {
+                if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const next: MergeSide = event.key === 'Home' ? 'local' : event.key === 'End' ? 'remote' : selected === 'local' ? 'remote' : 'local';
+                setChoices((current) => ({ ...current, [conflict.id]: next }));
+                event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next === 'local' ? 0 : 1]?.focus();
+              }}>
+              <button type="button" role="radio" aria-checked={selected === 'local'} tabIndex={selected === 'local' ? 0 : -1}
                 className={'sync-conflict-choice' + (selected === 'local' ? ' selected' : '')}
                 onClick={() => setChoices((current) => ({ ...current, [conflict.id]: 'local' }))}>
                 <span className="sync-conflict-side">This Mac</span>
                 <span className="sync-conflict-value" title={conflict.localSummary}>{conflict.localSummary}</span>
               </button>
-              <button type="button" role="radio" aria-checked={selected === 'remote'}
+              <button type="button" role="radio" aria-checked={selected === 'remote'} tabIndex={selected === 'remote' ? 0 : -1}
                 className={'sync-conflict-choice' + (selected === 'remote' ? ' selected' : '')}
                 onClick={() => setChoices((current) => ({ ...current, [conflict.id]: 'remote' }))}>
                 <span className="sync-conflict-side">Other Mac</span>

@@ -1515,7 +1515,7 @@
         "FacingFormat": "export type FacingFormat = { label: string; trim: { width: Length; height: Length; }; bleed: Insets; safe: Insets; structure: { facingPages?: true; delivery: 'pages' | 'spreads'; ends: 'single-pages' | 'inside-covers'; pageCount: { min: number; max: number; step: 2 | 4; }; }; output: FormatOutput; };",
         "SinglePageFormat": "export type SinglePageFormat = { label: string; trim: { width: Length; height: Length; }; bleed: PageInsets; safe: PageInsets; structure: { facingPages: false; pageCount: { min: number; max: number; step: 1 | 2 | 4; }; }; output: FormatOutput; };",
         "PrintFormat": "export type PrintFormat = FacingFormat | SinglePageFormat;",
-        "CoverOutput": "export type CoverOutput = Omit<FormatOutput, 'maxFileSize' | 'fonts'> & { maxFileSize?: number; };",
+        "CoverOutput": "export type CoverOutput = Omit<FormatOutput, 'maxFileSize'> & { maxFileSize?: number; };",
         "CoverWidths": "export type CoverWidths = { spine: Length; flaps?: { back: Length; front: Length; }; };",
         "CoverFormat": "export type CoverFormat = { kind: 'wrap'; height: Length; panels: { back: Length; front: Length; }; widths: { kind: 'fixed'; value: CoverWidths; } | { kind: 'page-bands'; bands: { from: number; to: number; value: CoverWidths; }[]; }; outer: { kind: 'bleed' | 'wrap'; insets: PageInsets; }; safe: { back: PageInsets; spine: PageInsets; front: PageInsets; }; flaps?: { safe: { back: PageInsets; front: PageInsets; }; }; foldAvoidance?: { back: Length; front: Length; }; output: CoverOutput; };",
         "CoverRegion": "export type CoverRegion = 'backFlap' | 'back' | 'spine' | 'front' | 'frontFlap';",
@@ -1587,7 +1587,7 @@
         "AnchorDeclaration": "export type AnchorDeclaration = { id: string; title?: string; side?: 'left' | 'right'; };",
         "Anchor": "export type Anchor = { id: string; title?: string; spread: string; page: number; side: 'left' | 'right' | 'page'; };",
         "BookPhotoPlacement": "export type BookPhotoPlacement = { readonly side?: 'left' | 'right'; readonly box: string; readonly photoId: string | null; readonly photo: Readonly<Photo> | null; };",
-        "BookSpread": "export type BookSpread = { readonly id: string; readonly layout?: string; pages?: Partial<Record<'left' | 'right', { layout?: string; photos: BookPhotoPlacement[]; }>>; readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number; }>; readonly photos: readonly BookPhotoPlacement[]; };",
+        "BookSpread": "export type BookSpread = { readonly id: string; readonly layout?: string; readonly pages?: Readonly<Partial<Record<'left' | 'right', { readonly layout?: string; readonly photos: readonly BookPhotoPlacement[]; }>>>; readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number; }>; readonly photos: readonly BookPhotoPlacement[]; };",
         "BookTextPlacement": "export type BookTextPlacement = { readonly spread: string; readonly side?: 'left' | 'right'; readonly box: string; readonly part: number; readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number; }>; };",
         "BookText": "export type BookText = { readonly id: string; readonly title?: string; readonly meta: Readonly<TextMeta>; readonly boxes: readonly BookTextPlacement[]; };",
         "BookContext": "export type BookContext = { pageCount: number; spreads: readonly BookSpread[]; texts: readonly BookText[]; anchor(id: string): Anchor | undefined; anchors(id?: string): Anchor[]; credits: readonly Credit[]; };",
@@ -6401,6 +6401,22 @@
               }
             ]
           },
+          "retained": {
+            "type": "number"
+          },
+          "oldest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unreadable": {
+            "type": "number"
+          },
           "changedOutsideSinceLatest": {
             "type": "array",
             "items": {
@@ -7198,7 +7214,25 @@
                   "type": "string"
                 },
                 "kind": {
-                  "type": "string"
+                  "type": "string",
+                  "enum": [
+                    "book-field",
+                    "book-param",
+                    "cover",
+                    "spread-order",
+                    "spread-delete-edit",
+                    "spread-field",
+                    "spread-param",
+                    "box",
+                    "box-param",
+                    "element-param",
+                    "photo",
+                    "text-ref",
+                    "file-ref",
+                    "text-content",
+                    "file-content",
+                    "template-file"
+                  ]
                 },
                 "location": {
                   "type": "string"
@@ -7235,6 +7269,9 @@
           "suggestBackup": {
             "type": "boolean"
           },
+          "remoteDate": {
+            "type": "string"
+          },
           "conflictCopy": {
             "type": "string"
           },
@@ -7249,6 +7286,18 @@
           },
           "changed": {
             "type": "boolean"
+          },
+          "history": {
+            "type": "object",
+            "properties": {
+              "undo": {
+                "type": "string"
+              },
+              "redo": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": {}
           },
           "message": {
             "type": "string"
