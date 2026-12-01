@@ -311,13 +311,25 @@ try {
   await ready();
 
   // A save is not refused while the editor renders the book again after a template edit (F-041). While macOS reports
-  // the window as covered, that render can take minutes; here the book view's status is held back to keep it rendering.
+  // the window as covered, that render can take minutes; here the book view's status is held back to keep it rendering,
+  // and replayed on release so a replacement revision that already finished rendering before the MCP reply returns is
+  // never stranded waiting for a ready message that already arrived.
   await window.evaluate(() => {
-    window.holdRenderStatus = true;
+    const held = [];
     const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
+    window.releaseRenderStatus = () => {
+      Object.defineProperty(MessageEvent.prototype, 'data', data);
+      for (const { origin, source, value } of held.splice(0)) {
+        if (source) window.dispatchEvent(new MessageEvent('message', { data: value, origin, source }));
+      }
+    };
     Object.defineProperty(MessageEvent.prototype, 'data', { configurable: true, get() {
       const value = data.get.call(this);
-      return window.holdRenderStatus && value && typeof value === 'object' && 'state' in value ? { held: true } : value;
+      if (value && typeof value === 'object' && 'state' in value) {
+        if (!held.some((entry) => entry.event === this)) held.push({ event: this, origin: this.origin, source: this.source, value });
+        return { held: true };
+      }
+      return value;
     } });
   });
   const current=await readFile(entry,'utf8');
@@ -329,7 +341,7 @@ try {
   const duringReload=await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'during-reload',label:'Saved during a reload',
     operations:[{op:'set_parameter',scope:'spread',spread:applied.references.chapter,key:'heading',value:'Saved during a reload'}]});
   assert.equal(duringReload.committed,true);
-  await window.evaluate(() => { window.holdRenderStatus = false; });
+  await window.evaluate(() => { window.releaseRenderStatus(); });
   await ready();
   assert.equal((await window.evaluate(() => window.imageflow.currentProject())).value.project.spreads.find((s)=>s.id===applied.references.chapter).params.heading,'Saved during a reload');
   await writeFile(entry,current);
