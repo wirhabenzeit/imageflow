@@ -114,13 +114,17 @@ export async function afterSyncStep<T>(prior: AgentWriteSync | undefined, state:
 }
 
 function validateConflictChoices(conflicts: readonly MergeConflict[], choices: Readonly<Record<string, MergeSide>> | undefined) {
-  if (!choices || !conflicts.length) return;
+  const keys = choices ? Object.keys(choices) : [];
+  if (!keys.length) return;
   const known = new Set(conflicts.map((conflict) => conflict.id));
-  const unknown = Object.keys(choices).filter((id) => !known.has(id));
+  const unknown = keys.filter((id) => !known.has(id));
   if (!unknown.length) return;
+  const available = conflicts.length
+    ? 'Current conflicts: ' + conflicts.map((conflict) => conflict.id).join(', ') + '.'
+    : 'There are currently no merge conflicts.';
   throw new AuthoringError(
     'INVALID_TOOL_ARGUMENTS',
-    'Unknown conflict ID ' + unknown.join(', ') + '. Current conflicts: ' + conflicts.map((conflict) => conflict.id).join(', ') + '.',
+    'Unknown conflict ID ' + unknown.join(', ') + '. ' + available,
     { unknownIds: unknown, currentIds: conflicts.map((conflict) => conflict.id) },
   );
 }
@@ -143,10 +147,10 @@ export async function executeResolveSyncConflicts(
   const sync = () => hooks.syncState();
   if (args.dryRun) {
     const preview = await hooks.preview();
+    validateConflictChoices(preview.canMerge ? preview.conflicts : [], args.choices);
     const rev = await hooks.revision();
     const currentSync = sync();
     if (preview.canMerge) {
-      validateConflictChoices(preview.conflicts, args.choices);
       const conflicts = preview.conflicts.map((conflict) => toAgentConflict(conflict, args.choices?.[conflict.id] ?? args.defaultSide));
       const message = conflicts.length
         ? conflicts.length + (conflicts.length === 1 ? ' sync conflict can be resolved by 3-way merge: ' : ' sync conflicts can be resolved by 3-way merge: ') +
@@ -184,10 +188,16 @@ export async function executeResolveSyncConflicts(
     };
   }
 
+  // Validate explicit per-conflict choices before syncing so stale or misspelled IDs fail even when no conflicts remain.
+  if (args.choices && Object.keys(args.choices).length > 0) {
+    const preview = await hooks.preview();
+    validateConflictChoices(preview.canMerge ? preview.conflicts : [], args.choices);
+  }
+
   const outcome = await hooks.sync(async (prompt) => {
     validateConflictChoices(prompt.conflicts, args.choices);
     const byId = Object.fromEntries(prompt.conflicts.map((conflict) => [conflict.id, args.choices?.[conflict.id] ?? args.defaultSide]));
-    return { byId, keepBackup: args.keepBackup ?? prompt.suggestBackup };
+    return { byId, defaultSide: args.defaultSide, keepBackup: args.keepBackup ?? prompt.suggestBackup };
   });
 
   const rev = await hooks.revision();

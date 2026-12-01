@@ -515,7 +515,7 @@ export function mergeMarkdown(
   local: string,
   remote: string,
   prefer: MergeSide = 'remote',
-  chooseField?: (field?: string) => MergeSide,
+  chooseField?: (field?: string, fallback?: MergeSide) => MergeSide,
 ): {
   text: string;
   conflicts: { field?: string; local?: unknown; remote?: unknown; winner: MergeSide }[];
@@ -523,7 +523,7 @@ export function mergeMarkdown(
   if (local === remote) return { text: local, conflicts: [] };
   if (local === base) return { text: remote, conflicts: [] };
   if (remote === base) return { text: local, conflicts: [] };
-  const pick = (field?: string, fallback: MergeSide = prefer) => chooseField?.(field) ?? fallback;
+  const pick = (field?: string, fallback: MergeSide = prefer) => chooseField?.(field, fallback) ?? fallback;
   const b = parseMarkdownForMerge(base);
   const l = parseMarkdownForMerge(local);
   const r = parseMarkdownForMerge(remote);
@@ -1030,6 +1030,7 @@ function mergeSourceRefMap(
   base: Record<string, unknown> | undefined,
   local: Record<string, unknown> | undefined,
   remote: Record<string, unknown> | undefined,
+  chosenRemoved: Set<string>,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   const noun = section === 'texts' ? 'Text' : 'File';
@@ -1057,6 +1058,7 @@ function mergeSourceRefMap(
       });
       const chosen = winner === 'local' ? l : r;
       if (chosen !== undefined) result[id] = chosen;
+      else chosenRemoved.add(id);
       continue;
     }
     const winner = chooseSide(ctx, kind, [section, id]);
@@ -1098,6 +1100,7 @@ function mergePhotos(
   base: Record<string, unknown>,
   local: Record<string, unknown>,
   remote: Record<string, unknown>,
+  chosenRemoved: Set<string>,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const id of unionKeys(base, local, remote)) {
@@ -1125,6 +1128,7 @@ function mergePhotos(
       });
       const chosen = winner === 'local' ? lRaw : rRaw;
       if (chosen) result[id] = chosen;
+      else chosenRemoved.add(id);
       continue;
     }
     // Both sides kept the photo and modified it: merge locator and metadata fields independently.
@@ -1185,6 +1189,73 @@ function referencedIds(project: Project, known: { photos: ReadonlySet<string>; t
     }
   }
   return { photos, texts, files };
+}
+
+/** Clears references in `projectRaw` to photos, texts or files the user explicitly chose to remove. */
+function stripDeletedReferences(
+  projectRaw: Record<string, unknown>,
+  removed: { photos: ReadonlySet<string>; texts: ReadonlySet<string>; files: ReadonlySet<string> },
+) {
+  if (!removed.photos.size && !removed.texts.size && !removed.files.size) return;
+  const isRemoved = (value: string) => removed.photos.has(value) || removed.texts.has(value) || removed.files.has(value);
+  const cleanParams = (params: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(params)) {
+      if (typeof value === 'string' && isRemoved(value)) {
+        delete params[key];
+      } else if (Array.isArray(value)) {
+        for (const item of value) {
+          if (!isPlainObject(item)) continue;
+          for (const [ik, iv] of Object.entries(item)) {
+            if (ik !== 'id' && typeof iv === 'string' && isRemoved(iv)) delete item[ik];
+          }
+        }
+      }
+    }
+  };
+  const cleanBox = (box: Record<string, unknown>) => {
+    if (typeof box.photo === 'string' && removed.photos.has(box.photo)) {
+      delete box.photo;
+      delete box.crop;
+      delete box.focus;
+    }
+    if (typeof box.text === 'string' && removed.texts.has(box.text)) {
+      delete box.text;
+    }
+    if (isPlainObject(box.params)) cleanParams(box.params);
+  };
+  const cleanLayout = (layout: Record<string, unknown>) => {
+    if (isPlainObject(layout.params)) cleanParams(layout.params);
+    if (isPlainObject(layout.boxes)) {
+      for (const box of Object.values(layout.boxes)) if (isPlainObject(box)) cleanBox(box);
+    }
+    if (isPlainObject(layout.elements)) {
+      for (const element of Object.values(layout.elements)) {
+        if (isPlainObject(element) && isPlainObject(element.params)) cleanParams(element.params);
+      }
+    }
+    if (isPlainObject(layout.displaced)) {
+      if (Array.isArray(layout.displaced.boxes)) {
+        for (const box of layout.displaced.boxes) if (isPlainObject(box)) cleanBox(box);
+      }
+      if (Array.isArray(layout.displaced.elements)) {
+        for (const element of layout.displaced.elements) {
+          if (isPlainObject(element) && isPlainObject(element.params)) cleanParams(element.params);
+        }
+      }
+    }
+  };
+  if (isPlainObject(projectRaw.params)) cleanParams(projectRaw.params);
+  if (isPlainObject(projectRaw.cover)) cleanLayout(projectRaw.cover);
+  if (Array.isArray(projectRaw.spreads)) {
+    for (const spread of projectRaw.spreads) {
+      if (!isPlainObject(spread)) continue;
+      cleanLayout(spread);
+      if (isPlainObject(spread.pages)) {
+        if (isPlainObject(spread.pages.left)) cleanLayout(spread.pages.left);
+        if (isPlainObject(spread.pages.right)) cleanLayout(spread.pages.right);
+      }
+    }
+  }
 }
 
 /**
@@ -1253,16 +1324,18 @@ export function mergeBookStates({ base, local, remote, texts = {}, prefer = 'rem
     isPlainObject(lp.params) ? lp.params : undefined,
     isPlainObject(rp.params) ? rp.params : undefined);
 
+  const chosenRemoved = { photos: new Set<string>(), texts: new Set<string>(), files: new Set<string>() };
+
   // `texts` & `files` registries.
   const bTexts = isPlainObject(bp.texts) ? bp.texts : {};
   const lTexts = isPlainObject(lp.texts) ? lp.texts : {};
   const rTexts = isPlainObject(rp.texts) ? rp.texts : {};
-  mergedProject.texts = mergeSourceRefMap(ctx, 'text-ref', 'texts', bTexts, lTexts, rTexts);
+  mergedProject.texts = mergeSourceRefMap(ctx, 'text-ref', 'texts', bTexts, lTexts, rTexts, chosenRemoved.texts);
 
   const bFiles = isPlainObject(bp.files) ? bp.files : {};
   const lFiles = isPlainObject(lp.files) ? lp.files : {};
   const rFiles = isPlainObject(rp.files) ? rp.files : {};
-  mergedProject.files = mergeSourceRefMap(ctx, 'file-ref', 'files', bFiles, lFiles, rFiles);
+  mergedProject.files = mergeSourceRefMap(ctx, 'file-ref', 'files', bFiles, lFiles, rFiles, chosenRemoved.files);
 
   // Exterior `cover`.
   const bCover = isPlainObject(bp.cover) ? bp.cover : undefined;
@@ -1356,14 +1429,15 @@ export function mergeBookStates({ base, local, remote, texts = {}, prefer = 'rem
   }
 
   // Merge `photos.json`.
-  const mergedPhotosRaw = mergePhotos(ctx, base.photos, local.photos, remote.photos);
+  const mergedPhotosRaw = mergePhotos(ctx, base.photos, local.photos, remote.photos, chosenRemoved.photos);
 
   // Validate preliminary manifests before cross-file referential check.
   const preliminaryProject = projectSchema.safeParse(mergedProject);
   if (!preliminaryProject.success) return { ok: false, reason: 'Merged project.json failed validation: ' + preliminaryProject.error.issues[0]?.message };
 
   // Cross-file referential integrity (ADR 0010, Milestone 2): retain any photo, text or file that one side deleted
-  // while the other side placed or referenced it in the merged project.
+  // while the other side placed or referenced it in the merged project, unless the user explicitly chose "Removed"
+  // (in which case dangling references to that asset are cleared).
   const known = {
     photos: new Set(unionKeys(base.photos, local.photos, remote.photos)),
     texts: new Set(unionKeys(bTexts, lTexts, rTexts)),
@@ -1371,13 +1445,15 @@ export function mergeBookStates({ base, local, remote, texts = {}, prefer = 'rem
   };
   const refs = referencedIds(preliminaryProject.data, known);
   for (const photoId of refs.photos) {
-    if (has(mergedPhotosRaw, photoId)) continue;
+    if (has(mergedPhotosRaw, photoId) || chosenRemoved.photos.has(photoId)) continue;
     const restored = local.photos[photoId] ?? remote.photos[photoId] ?? base.photos[photoId];
     if (restored !== undefined) {
-      const winner: MergeSide = has(local.photos, photoId) ? 'local' : 'remote';
-      mergedPhotosRaw[photoId] = restored;
-      recordConflict(ctx, 'photo', ['photos', photoId], `Photo “${photoId}”`, {
-        label: `Photo “${photoId}” (removed on one Mac, used on the other; kept)`,
+      const keepingSide: MergeSide = has(local.photos, photoId) ? 'local' : 'remote';
+      const winner = chooseSide(ctx, 'photo', ['photos', photoId, 'referenced'], keepingSide);
+      if (winner === keepingSide) mergedPhotosRaw[photoId] = restored;
+      else chosenRemoved.photos.add(photoId);
+      recordConflict(ctx, 'photo', ['photos', photoId, 'referenced'], `Photo “${photoId}”`, {
+        label: `Photo “${photoId}” (removed on one Mac, used on the other; ${winner === keepingSide ? 'kept' : 'removed'})`,
         localSummary: has(local.photos, photoId) ? 'Used on this Mac' : 'Removed',
         remoteSummary: has(remote.photos, photoId) ? 'Used on other Mac' : 'Removed',
         winner,
@@ -1386,13 +1462,15 @@ export function mergeBookStates({ base, local, remote, texts = {}, prefer = 'rem
   }
   const mergedTextsRaw = mergedProject.texts as Record<string, unknown>;
   for (const textId of refs.texts) {
-    if (has(mergedTextsRaw, textId)) continue;
+    if (has(mergedTextsRaw, textId) || chosenRemoved.texts.has(textId)) continue;
     const restored = lTexts[textId] ?? rTexts[textId] ?? bTexts[textId];
     if (restored !== undefined) {
-      const winner: MergeSide = has(lTexts, textId) ? 'local' : 'remote';
-      mergedTextsRaw[textId] = restored;
-      recordConflict(ctx, 'text-ref', ['texts', textId], `Text “${textId}”`, {
-        label: `Text “${textId}” (removed on one Mac, used on the other; kept)`,
+      const keepingSide: MergeSide = has(lTexts, textId) ? 'local' : 'remote';
+      const winner = chooseSide(ctx, 'text-ref', ['texts', textId, 'referenced'], keepingSide);
+      if (winner === keepingSide) mergedTextsRaw[textId] = restored;
+      else chosenRemoved.texts.add(textId);
+      recordConflict(ctx, 'text-ref', ['texts', textId, 'referenced'], `Text “${textId}”`, {
+        label: `Text “${textId}” (removed on one Mac, used on the other; ${winner === keepingSide ? 'kept' : 'removed'})`,
         localSummary: has(lTexts, textId) ? 'Used on this Mac' : 'Removed',
         remoteSummary: has(rTexts, textId) ? 'Used on other Mac' : 'Removed',
         winner,
@@ -1401,19 +1479,22 @@ export function mergeBookStates({ base, local, remote, texts = {}, prefer = 'rem
   }
   const mergedFilesRaw = mergedProject.files as Record<string, unknown>;
   for (const fileId of refs.files) {
-    if (has(mergedFilesRaw, fileId)) continue;
+    if (has(mergedFilesRaw, fileId) || chosenRemoved.files.has(fileId)) continue;
     const restored = lFiles[fileId] ?? rFiles[fileId] ?? bFiles[fileId];
     if (restored !== undefined) {
-      const winner: MergeSide = has(lFiles, fileId) ? 'local' : 'remote';
-      mergedFilesRaw[fileId] = restored;
-      recordConflict(ctx, 'file-ref', ['files', fileId], `File “${fileId}”`, {
-        label: `File “${fileId}” (removed on one Mac, used on the other; kept)`,
+      const keepingSide: MergeSide = has(lFiles, fileId) ? 'local' : 'remote';
+      const winner = chooseSide(ctx, 'file-ref', ['files', fileId, 'referenced'], keepingSide);
+      if (winner === keepingSide) mergedFilesRaw[fileId] = restored;
+      else chosenRemoved.files.add(fileId);
+      recordConflict(ctx, 'file-ref', ['files', fileId, 'referenced'], `File “${fileId}”`, {
+        label: `File “${fileId}” (removed on one Mac, used on the other; ${winner === keepingSide ? 'kept' : 'removed'})`,
         localSummary: has(lFiles, fileId) ? 'Used on this Mac' : 'Removed',
         remoteSummary: has(rFiles, fileId) ? 'Used on other Mac' : 'Removed',
         winner,
       });
     }
   }
+  stripDeletedReferences(mergedProject, chosenRemoved);
 
   // Final schema validation with recomputed `schemaVersion`.
   const parsedPhotos = photoIndexSchema.safeParse(mergedPhotosRaw);
@@ -1477,7 +1558,7 @@ export function mergeBookStates({ base, local, remote, texts = {}, prefer = 'rem
     const supplied = texts[path];
     if (supplied) {
       const merged = mergeMarkdown(supplied.base ?? '', supplied.local, supplied.remote, defaultSide,
-        (field) => chooseSide(ctx, 'text-content', ['content', path, ...(field ? [field] : [])], defaultSide));
+        (field, fallback) => chooseSide(ctx, 'text-content', ['content', path, ...(field ? [field] : [])], fallback ?? defaultSide));
       for (const issue of merged.conflicts) {
         const conflictPath = ['content', path, ...(issue.field ? [issue.field] : [])];
         const loc = issue.field ? `${path} (${issue.field})` : path;

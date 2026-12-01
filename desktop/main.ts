@@ -3245,7 +3245,7 @@ void app.whenReady().then(async () => {
     if (typeof id !== 'string') return;
     if (reply === null || reply === undefined) { editorOwner(event)?.resolveSyncConflicts(id, null); return; }
     if (typeof reply !== 'object' || Array.isArray(reply)) { editorOwner(event)?.resolveSyncConflicts(id, null); return; }
-    const { byId, keepBackup } = reply as { byId?: unknown; keepBackup?: unknown };
+    const { byId, defaultSide, keepBackup } = reply as { byId?: unknown; defaultSide?: unknown; keepBackup?: unknown };
     if (!byId || typeof byId !== 'object' || Array.isArray(byId) || typeof keepBackup !== 'boolean') {
       editorOwner(event)?.resolveSyncConflicts(id, null);
       return;
@@ -3254,7 +3254,8 @@ void app.whenReady().then(async () => {
     for (const [key, value] of Object.entries(byId as Record<string, unknown>)) {
       if (value === 'local' || value === 'remote') clean[key] = value;
     }
-    editorOwner(event)?.resolveSyncConflicts(id, { byId: clean, keepBackup });
+    const fallback = defaultSide === 'local' || defaultSide === 'remote' ? defaultSide : undefined;
+    editorOwner(event)?.resolveSyncConflicts(id, { byId: clean, ...(fallback ? { defaultSide: fallback } : {}), keepBackup });
   });
   ipcMain.handle(channels.import, (event, id: string, request: ImportRequest) => fromEditor(event, async (document) => {
     if (request.target && request.paths?.length) {

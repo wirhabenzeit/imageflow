@@ -819,4 +819,167 @@ test('previewSyncConflicts reports structural incompatibility and resolve_sync_c
   assert.equal((await manifests(a)).project.title, 'Remote title');
 });
 
+test('automatic sync (fastForwardOnly) never falls through to keepBoth when an earlier pull was half-done', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  await edit(b, (files) => { files.project.title = 'Remote title'; });
+  await sync(b, remote);
+  await edit(a, (files) => { files.project.title = 'Local half-pulled'; });
+
+  const localRev = await captureBookStateRevision(a.folder);
+  await updateSyncState(a.folder, (state) => ({
+    ...state,
+    abandoned: { at: new Date().toISOString(), targetCommit: '00000000-0000-4000-8000-000000000000', error: 'Interrupted test pull', bookStateRevision: localRev },
+  }));
+
+  let beforeApplyCalled = false;
+  const outcome = await sync(a, remote, {
+    fastForwardOnly: true,
+    beforeApply: () => { beforeApplyCalled = true; return false; },
+  });
+  assert.equal(outcome.action, 'diverged');
+  assert.equal(outcome.pulled, undefined, 'automatic sync must not apply keepBoth');
+  assert.equal(outcome.changed, false);
+  assert.equal(beforeApplyCalled, false);
+  assert.equal((await manifests(a)).project.title, 'Local half-pulled', 'book stays untouched while editing');
+});
+
+test('delete-vs-edit and restore conflicts have distinct IDs and honour choosing Removed without duplicates', () => {
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+
+  // Case 1: Local deletes p2 (and clears its box), remote edits p2 caption AND places p2 in a new spread.
+  delete local.photos.p2;
+  (local.project.spreads as Record<string, unknown>[])[1].boxes = {};
+  (remote.photos.p2 as Record<string, unknown>).caption = 'Edited caption';
+  (remote.project.spreads as Record<string, unknown>[]).push({
+    id: 'extra',
+    definition: 'script',
+    params: {},
+    boxes: { a: { photo: 'p2', params: {} } },
+    elements: {},
+  });
+
+  const first = mergeBookStates({ base, local, remote });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  const photoConflict = first.conflicts.find((c) => c.kind === 'photo');
+  assert.ok(photoConflict);
+  assert.equal(new Set(first.conflicts.map((c) => c.id)).size, first.conflicts.length, 'no duplicate IDs');
+
+  const removed = mergeBookStates({ base, local, remote, choices: { defaultSide: 'remote', byId: { [photoConflict.id]: 'local' } } });
+  assert.equal(removed.ok, true);
+  if (!removed.ok) return;
+  assert.equal(removed.photos.p2, undefined, 'choosing Removed actually removes the photo');
+  const extraSpread = removed.project.spreads.find((s) => s.id === 'extra')!;
+  assert.equal((extraSpread.boxes as Record<string, { photo?: string }>).a.photo, undefined, 'dangling photo ref is cleared');
+  assert.equal(new Set(removed.conflicts.map((c) => c.id)).size, removed.conflicts.length, 'no duplicate conflict IDs after choosing Removed');
+  assert.equal(removed.conflicts.filter((c) => c.kind === 'photo').length, 1);
+
+  // Case 2: Pure delete-vs-use (remote does NOT edit p2 metadata, only places p2) uses distinct `referenced` ID and honours Removed.
+  const remoteUseOnly = structuredClone(base);
+  (remoteUseOnly.project.spreads as Record<string, unknown>[]).push({
+    id: 'extra',
+    definition: 'script',
+    params: {},
+    boxes: { a: { photo: 'p2', params: {} } },
+    elements: {},
+  });
+  const useFirst = mergeBookStates({ base, local, remote: remoteUseOnly });
+  assert.equal(useFirst.ok, true);
+  if (!useFirst.ok) return;
+  const restoreConflict = useFirst.conflicts.find((c) => c.kind === 'photo');
+  assert.ok(restoreConflict);
+  assert.equal(restoreConflict.id, 'photo:photos/p2/referenced');
+  assert.ok(useFirst.photos.p2, 'default keeps referenced photo');
+
+  const useRemoved = mergeBookStates({ base, local, remote: remoteUseOnly, choices: { defaultSide: 'remote', byId: { [restoreConflict.id]: 'local' } } });
+  assert.equal(useRemoved.ok, true);
+  if (!useRemoved.ok) return;
+  assert.equal(useRemoved.photos.p2, undefined, 'choosing Removed on restore conflict removes the photo');
+  assert.equal((useRemoved.project.spreads.find((s) => s.id === 'extra')!.boxes as Record<string, { photo?: string }>).a.photo, undefined);
+});
+
+test('mergeBookStates keeps edited Markdown frontmatter when the other Mac removes it', () => {
+  const base = baseState();
+  const baseMd = '---\ntitle: Arrival\n---\nLine 1\n';
+  const localMd = '---\ntitle: Arrival in Lisbon\n---\nLine 1\nLocal line\n';
+  const remoteMd = 'Line 1\nRemote line\n';
+  base.content['texts/intro.md'] = sha(baseMd);
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  local.content['texts/intro.md'] = sha(localMd);
+  remote.content['texts/intro.md'] = sha(remoteMd);
+
+  const merged = mergeBookStates({
+    base,
+    local,
+    remote,
+    texts: { 'texts/intro.md': { base: baseMd, local: localMd, remote: remoteMd } },
+    prefer: 'remote',
+  });
+  assert.equal(merged.ok, true);
+  if (!merged.ok) return;
+  const entry = merged.content['texts/intro.md'];
+  assert.equal(entry.source, 'merged');
+  if (entry.source !== 'merged') return;
+  assert.match(entry.text, /title: Arrival in Lisbon/, 'local edited frontmatter is preserved even when prefer is remote');
+  const fmConflict = merged.conflicts.find((c) => c.path.includes('frontmatter'));
+  assert.ok(fmConflict);
+  assert.equal(fmConflict.winner, 'local');
+
+  // Explicit choice can still choose to remove frontmatter.
+  const removed = mergeBookStates({
+    base,
+    local,
+    remote,
+    texts: { 'texts/intro.md': { base: baseMd, local: localMd, remote: remoteMd } },
+    choices: { defaultSide: 'remote', byId: { [fmConflict.id]: 'remote' } },
+  });
+  assert.equal(removed.ok, true);
+  if (!removed.ok) return;
+  const removedEntry = removed.content['texts/intro.md'];
+  assert.equal(removedEntry.source, 'merged');
+  if (removedEntry.source !== 'merged') return;
+  assert.doesNotMatch(removedEntry.text, /Arrival in Lisbon/);
+});
+
+test('re-merge honours resolution.defaultSide for conflicts newly exposed in the second pass', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  // Create a situation where pass 1 (prefer: 'remote') drops `texts/arrival.md` (remote removes it from texts),
+  // while both Macs edited `texts/arrival.md` differently (local keeps it in texts).
+  // Wait: text-ref delete-vs-edit defaults to keeping the edited side — instead use a conflict where pass 1
+  // omits the conflict and pass 2 exposes it: both Macs change cover differently where remote removes cover,
+  // OR pass 1 has `defaultSide: 'local'` and a conflict ID omitted from `byId`.
+  await edit(b, (files) => {
+    files.project.spreads[0].params.zoom = 7.45;
+    files.project.title = 'Remote title';
+  });
+  await sync(b, remote);
+  await edit(a, (files) => {
+    files.project.spreads[0].params.zoom = 8.35;
+    files.project.title = 'Local title';
+  });
+
+  // Resolve passing only one ID in byId and defaultSide: 'local' — the unlisted conflict must take 'local', not 'remote'.
+  const outcome = await sync(a, remote, {
+    resolveConflicts: async (prompt) => {
+      const zoom = prompt.conflicts.find((c) => c.location.includes('zoom'))!;
+      return { byId: { [zoom.id]: 'remote' }, defaultSide: 'local', keepBackup: false };
+    },
+  });
+  assert.equal(outcome.action, 'merged');
+  const afterA = await manifests(a);
+  assert.equal(afterA.project.spreads[0].params.zoom, 7.45, 'explicit byId picked remote');
+  assert.equal(afterA.project.title, 'Local title', 'unlisted conflict followed resolution.defaultSide (local)');
+});
+
 void persistenceRoot;

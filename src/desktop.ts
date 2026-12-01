@@ -129,6 +129,8 @@ export type SyncConflictPrompt = {
 /** The user's resolution from the conflict dialog: per-conflict side choices and whether to also keep a backup copy. */
 export type SyncConflictResolution = {
   byId: Record<string, MergeSide>;
+  /** Fallback side for any conflict not listed in `byId` (such as one exposed during re-merge). */
+  defaultSide?: MergeSide;
   keepBackup: boolean;
 };
 // The main canvas shows spreads in one vertical column, or a row-by-row grid with this many columns.

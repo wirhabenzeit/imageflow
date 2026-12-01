@@ -457,7 +457,7 @@ export class DocumentSession {
         });
         const outcome = await syncBook({ remote, book: this.book, fetchOriginals: options.fetchOriginals,
           chooseTip: options.interactive === false ? undefined : (tips) => this.chooseTip(tips),
-          resolveConflicts: options.resolveConflicts ?? (options.fastForwardOnly || options.pushOnly || options.interactive === false ? undefined : (prompt) => this.askSyncConflicts(prompt)),
+          resolveConflicts: options.resolveConflicts ?? (options.fastForwardOnly || options.pushOnly || options.interactive === false ? undefined : (prompt) => this.askSyncConflicts(prompt, options.signal)),
           cover: this.cover, device: macName(),
           fastForwardOnly: options.fastForwardOnly, pushOnly: options.pushOnly, signal: options.signal, ahead: options.ahead, beforeApply: options.beforeApply });
         if (outcome.changed) this.notify({ value: this.activate(await loadProject(this.book.folder, this.cache), 'sync-pull') });
@@ -478,19 +478,33 @@ export class DocumentSession {
     return this.window.isDestroyed() ? undefined : chooseSyncTip(this.window, tips);
   }
   /** Opens the in-app conflict resolution dialog in this book's editor window and waits for the user's choices. */
-  private askSyncConflicts(prompt: SyncConflictPrompt): Promise<SyncConflictResolution | undefined> {
-    if (this.closing || this.window.isDestroyed()) return Promise.resolve(undefined);
+  private askSyncConflicts(prompt: SyncConflictPrompt, signal?: AbortSignal): Promise<SyncConflictResolution | undefined> {
+    if (this.closing || this.window.isDestroyed() || this.window.webContents.isDestroyed() || signal?.aborted) {
+      return Promise.resolve(undefined);
+    }
+    const contents = this.window.webContents;
     return new Promise((resolve) => {
       const id = randomUUID();
       const finish = (reply: SyncConflictResolution | undefined) => {
         if (!this.conflictPrompts.delete(id)) return;
-        this.window.removeListener('closed', onClosed);
+        this.window.removeListener('closed', onGone);
+        contents.removeListener('destroyed', onGone);
+        contents.removeListener('render-process-gone', onGone);
+        contents.removeListener('did-start-navigation', onNavigate);
+        signal?.removeEventListener('abort', onGone);
         resolve(reply);
       };
-      const onClosed = () => finish(undefined);
+      const onGone = () => finish(undefined);
+      const onNavigate = (_event: Electron.Event, _url: string, isInPlace: boolean, isMainFrame: boolean) => {
+        if (isMainFrame && !isInPlace) finish(undefined);
+      };
       this.conflictPrompts.set(id, finish);
-      this.window.once('closed', onClosed);
-      this.window.webContents.send(channels.syncConflicts, { id, prompt });
+      this.window.once('closed', onGone);
+      contents.once('destroyed', onGone);
+      contents.once('render-process-gone', onGone);
+      contents.on('did-start-navigation', onNavigate);
+      signal?.addEventListener('abort', onGone, { once: true });
+      contents.send(channels.syncConflicts, { id, prompt });
     });
   }
   /** Delivers the editor window's reply to a pending sync conflict prompt. */
@@ -901,6 +915,7 @@ export class DocumentSession {
     this.publishSync({ ...this.syncView, folder: connection.name, syncing: true, message: undefined });
     let message: string | undefined;
     let synced = false;
+    let resumeUploads = false;
     // Whether Undo had steps a pull would end (LOG-089).
     const undoable = !!(this.projectSession.history.undo || this.projectSession.history.redo);
     try {
@@ -949,17 +964,20 @@ export class DocumentSession {
       if (result.pulled && result.changed) this.syncTimes.lastPull = now;
       if (result.pushed.length) this.syncTimes.lastPush = now;
       if (result.action === 'diverged' && !result.pulled && result.tips?.length === 1) {
-        const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
-        if (localRev) {
-          const detail = result.conflicts?.length ? 'Conflicting edits: ' + formatMergeConflicts(result.conflicts) + '.' : undefined;
-          this.autoConflict = { key: localRev + ':' + result.tips[0].commitId, detail, conflicts: result.conflicts };
-          this.activeConflicts = result.conflicts;
+        if (!automatic?.pushOnly) {
+          const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
+          if (localRev) {
+            const detail = result.conflicts?.length ? 'Conflicting edits: ' + formatMergeConflicts(result.conflicts) + '.' : undefined;
+            this.autoConflict = { key: localRev + ':' + result.tips[0].commitId, detail, conflicts: result.conflicts };
+            this.activeConflicts = result.conflicts;
+          }
         }
       } else if (result.action !== 'deferred') {
         this.autoConflict = undefined;
         this.activeConflicts = undefined;
       }
       synced = result.action !== 'deferred' && !(result.action === 'diverged' && !result.pulled);
+      resumeUploads = synced || !automatic;
       if (synced) this.removed = false;
       return result;
     } catch (error) {
@@ -971,7 +989,7 @@ export class DocumentSession {
       await this.refreshSync({ message }).catch((error) => console.warn('ImageFlow could not read the sync status', error));
       // The originals the commit named go up now, in the background. A remote that was full pauses them until Sync Now
       // (or the book's next open): an automatic sync does not try the same original again at every idle.
-      if (synced && !run.stopped) this.uploadOriginals(!automatic);
+      if (resumeUploads && !run.stopped) this.uploadOriginals(!automatic);
       // Placing downloaded originals reloads the book, which an automatic sync does only when nothing blocks a pull.
       if (!run.stopped && (!automatic || !automatic.pushOnly) && this.keepOriginals?.() && this.syncView?.status && this.syncView.status.pendingOriginals > (this.syncView.status.notUploaded ?? 0)) void this.downloadSyncedOriginals({ automatic: !!automatic }).catch((error) => { if (!automatic && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, 'Originals are still to be downloaded: ' + errorMessage(error)); });
     }

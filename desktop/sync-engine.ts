@@ -1046,7 +1046,7 @@ async function mergeAndSync(
       local: { project: localPortable.project, photos: localPortable.photos, content: local.contentDigests },
       remote: { project: remoteBlob.project, photos: remoteBlob.photos, content: remoteBlob.content },
       texts,
-      choices: { defaultSide: 'remote', byId: resolution.byId },
+      choices: { defaultSide: resolution.defaultSide ?? 'remote', byId: resolution.byId },
     });
     if (!resolved.ok) return undefined;
     merged = resolved;
@@ -1485,8 +1485,8 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       if (!halfPulled && decision.tips.length === 1 && synced && isAncestor(commits, synced.commitId, decision.tips[0].commitId)) {
         const merged = await mergeAndSync(context, decision.tips[0], local, facts, synced);
         if (merged) return { ...merged, changed: merged.changed || changed };
-        if (options.fastForwardOnly) return { action: 'diverged', pushed: [], tips: decision.tips, changed };
       }
+      if (options.fastForwardOnly) return { action: 'diverged', pushed: [], tips: decision.tips, changed };
       const outcome = await keepBoth(context, decision.tips, local.revision, synced);
       return { ...outcome, changed: outcome.changed || changed };
     }

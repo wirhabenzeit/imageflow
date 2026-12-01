@@ -56,7 +56,7 @@ export function SyncConflictDialog({ prompt, done }: { prompt: SyncConflictPromp
 
   return <dialog ref={dialog} className="sync-conflict-dialog" aria-labelledby="sync-conflict-title"
     onCancel={(event) => { event.preventDefault(); done(null); }}>
-    <form className="sync-conflict-form" onSubmit={(event) => { event.preventDefault(); done({ byId: choices, keepBackup }); }}>
+    <form className="sync-conflict-form" onSubmit={(event) => { event.preventDefault(); done({ byId: choices, defaultSide: allLocal ? 'local' : 'remote', keepBackup }); }}>
       <header className="sync-conflict-header">
         <div className="sync-conflict-heading">
           <h2 id="sync-conflict-title">Resolve {count === 1 ? 'sync conflict' : count + ' sync conflicts'}</h2>

@@ -252,4 +252,14 @@ test('resolve_sync_conflicts previews conflicts, validates choices, resolves the
   assert.equal(after.action, 'preview');
   assert.equal(after.canMerge, false);
   assert.deepEqual(after.conflicts, []);
+
+  // Stale or misspelled conflict IDs are rejected even when there are no conflicts (both dryRun and apply).
+  await assert.rejects(
+    call('resolve_sync_conflicts', { dryRun: true, defaultSide: 'remote', choices: { 'param:one:zoom': 'local' } }),
+    (error: AuthoringError) => error.code === 'INVALID_TOOL_ARGUMENTS' && /no merge conflicts/i.test(error.message),
+  );
+  await assert.rejects(
+    call('resolve_sync_conflicts', { dryRun: false, defaultSide: 'remote', choices: { 'param:one:zoom': 'local' } }),
+    (error: AuthoringError) => error.code === 'INVALID_TOOL_ARGUMENTS' && /no merge conflicts/i.test(error.message),
+  );
 });
