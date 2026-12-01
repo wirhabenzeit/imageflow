@@ -9,7 +9,7 @@ import type { PhotoIndex, Project } from '../src/project';
 import { pullChanges, pullLabel } from '../src/pull-summary';
 import type { PullChanges } from '../src/pull-summary';
 import { entryReach, packagePath } from '../src/source-locator';
-import { originalBlobKey, projectManifests, stateBlobSchema, withCaptureOf } from '../src/sync-snapshot';
+import { missingOwnedContent, originalBlobKey, projectManifests, stateBlobSchema, withCaptureOf } from '../src/sync-snapshot';
 import type { StateBlob } from '../src/sync-snapshot';
 import { AssetFacts, readAssetFacts } from './asset-facts';
 import { bookStateFolder, persistProjectManifests } from './persistence';
@@ -396,6 +396,25 @@ async function place(root: string, path: string, sha: string, bytes: () => Promi
   return true;
 }
 
+/** Renames the files at `paths` that are here to “<name> (not synced)<ext>”, numbered when that is taken. */
+async function setAside(root: string, paths: string[]) {
+  const moved: string[] = [];
+  for (const path of paths) {
+    const target = await bookPath(root, path);
+    if (!await lstat(target).catch(() => undefined)) continue;
+    const ext = extname(path);
+    const stem = target.slice(0, target.length - ext.length);
+    for (let index = 1; ; index++) {
+      const aside = stem + ' (not synced' + (index > 1 ? ' ' + index : '') + ')' + ext;
+      if (await lstat(aside).catch(() => undefined)) continue;
+      await rename(target, aside);
+      moved.push(path);
+      break;
+    }
+  }
+  return moved;
+}
+
 /** Removes template files the snapshot does not have, and folders that end up empty. Ignored names stay. */
 async function pruneTemplate(root: string, keep: Set<string>) {
   const removed: string[] = [];
@@ -505,8 +524,15 @@ export async function applyStagedPull(folder: string, marker: PullMarker, option
   const blob = await readStaged(root, marker);
   // For the history's entry. A pull finished after an interruption names only what it still wrote.
   const files: string[] = [];
-  for (const [path, sha] of Object.entries(blob.content)) if (await place(root, path, sha, () => stagedBlob(root, sha))) files.push(path);
+  // The template is pruned first: on a disk that ignores case, a file renamed only in case (`Foo.css` → `foo.css`) is
+  // the same file to `place`, which would keep its old name, and the prune would then remove it as one the snapshot
+  // lacks.
   files.push(...await pruneTemplate(root, new Set(Object.keys(blob.content).filter((path) => path.startsWith('template/')))));
+  for (const [path, sha] of Object.entries(blob.content)) if (await place(root, path, sha, () => stagedBlob(root, sha))) files.push(path);
+  // An owned text or file the book refers to and the snapshot lacks (it was missing on the Mac that sent it, which a
+  // build before this one still sent): its bytes here would count in the revision and never match the snapshot. They
+  // are kept beside it, under a name nothing refers to, and the book shows the file as missing, as on that Mac.
+  files.push(...await setAside(root, missingOwnedContent(blob.project as Project, blob.content)));
   let removedStale = false;
   for (const [path, stale] of Object.entries(marker.staleOriginals)) {
     const target = await bookPath(root, path);

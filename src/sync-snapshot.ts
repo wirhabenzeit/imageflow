@@ -5,6 +5,8 @@ import { computeBookStateRevision, computeLegacyMergeRevision } from './book-rev
 import type { PhotoIndex, Project } from './project';
 import { adoptedEntry, fileNameOf, sharedEntry, unlocatedPath } from './source-locator';
 import type { LocatorFields } from './source-locator';
+import { sourceLinked, sourcePath } from './source-locations';
+import type { SourceReference } from './source-locations';
 
 /**
  * Immutable sync snapshots (ADR 0010, Milestone 1). A sync remote keeps two kinds of immutable record per book, all
@@ -202,6 +204,24 @@ export function projectManifests(snapshot: Pick<StateBlob, 'project' | 'photos'>
       files: mapReferences(project.files ?? {}, (id, reference) => withPath(reference, localPath(local.project?.files, id) ?? unlocatedPath(reference.path))) },
     photos: Object.fromEntries(Object.entries(snapshot.photos).map(([id, photo]) => [id, isEntry(photo) ? adoptedEntry(photo, local.photos?.[id]) : photo])),
   };
+}
+
+/**
+ * The owned texts and files a project refers to that a content map lacks: a snapshot made while one was missing on
+ * disk (a revision skips a missing file). A Mac that still has such a file would hash it after a pull and never match
+ * the snapshot, so a commit with one is not sent, and a pull sets the file aside.
+ */
+export function missingOwnedContent(project: { texts?: Record<string, unknown>; files?: Record<string, unknown> }, content: Record<string, string>) {
+  const missing: string[] = [];
+  for (const references of [project.texts ?? {}, project.files ?? {}]) {
+    for (const reference of Object.values(references)) {
+      if (typeof reference !== 'string' && !(reference !== null && typeof reference === 'object' && typeof (reference as { path?: unknown }).path === 'string')) continue;
+      if (sourceLinked(reference as SourceReference)) continue;
+      const path = sourcePath(reference as SourceReference);
+      if (!(path in content)) missing.push(path);
+    }
+  }
+  return [...new Set(missing)].sort();
 }
 
 /**

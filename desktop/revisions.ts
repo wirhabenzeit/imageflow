@@ -95,7 +95,7 @@ async function inspect(root: string, { path, folder, external, token }: Input): 
     const info = await stat(actual, { bigint: true });
     if (info.isFile()) {
       if (folder && folder !== 'template') {
-        const limit = folder === 'photos' ? external ? 50 : undefined : folder === 'texts' ? 5 : 20;
+        const limit = folder === 'photos' ? external ? 50 : undefined : ownedFileLimits[folder === 'texts' ? 'texts' : 'files'] / (1024 * 1024);
         if (limit && info.size > BigInt(limit * 1024 * 1024)) return { kind: 'unavailable' };
         try { await access(actual, constants.R_OK); }
         catch { return { kind: 'unavailable' }; }
@@ -422,6 +422,9 @@ export async function captureProjectRevision(folder: string, options?: CaptureOp
  * `assets-meta.json`, so two Macs agree on it. Reads the manifests and hashes the owned texts and files the manifest references and every file of
  * `template/`; a link leaving the book throws. An invalid manifest throws.
  */
+/** The largest owned text and file, in bytes, that a book reads (and a revision covers); a larger one is unavailable. */
+export const ownedFileLimits = { texts: 5 * 1024 * 1024, files: 20 * 1024 * 1024 } as const;
+
 export async function captureBookStateRevision(folder: string): Promise<string> {
   return (await captureBookState(folder)).revision;
 }

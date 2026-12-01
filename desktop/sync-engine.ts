@@ -5,7 +5,7 @@ import { basename, dirname, extname, join } from 'node:path';
 import sharp from 'sharp';
 import type { AssetFact } from '../src/asset-facts';
 import { parseDocument, photoIndexSchema, projectSchema, unsupportedBookMessage, withBookFormat } from '../src/project';
-import type { PhotoIndex } from '../src/project';
+import type { PhotoIndex, Project } from '../src/project';
 import { sourceEntries, sourceProvider } from '../src/source-locations';
 import { declaredExtra, declaredProperties, withDeclaredExtra } from '../src/source-properties';
 import { entryReach, isFileLocator, packagePath } from '../src/source-locator';
@@ -16,7 +16,7 @@ import type { PullChanges } from '../src/pull-summary';
 import { conflictingTextPaths, isAncestor, isFileConflict, mergeBookStates } from '../src/sync-merge';
 import type { MergeConflict } from '../src/sync-merge';
 import { capturedAhead, changedOriginals, changedProperties, commitHeaderSchema, commitHeaderVersion, contentBlobKey, coverBlobKey, decideSync, deriveTips, encodeStateBlob, factsAhead, newerStateBlob, NewerSyncFormatError, originalBlobKey, portableManifests, withCaptureOf,
-  projectManifests, proxyBlobKey, stateBlobSchema, verifiedStateRevision } from '../src/sync-snapshot';
+  missingOwnedContent, projectManifests, proxyBlobKey, stateBlobSchema, verifiedStateRevision } from '../src/sync-snapshot';
 import type { CommitHeader, StateBlob, SyncDecision, SyncedCommit } from '../src/sync-snapshot';
 import type { SyncConflictPrompt, SyncConflictResolution, SyncStatus } from '../src/desktop';
 import { AssetFacts, readAssetFacts } from './asset-facts';
@@ -28,7 +28,7 @@ import { loadProject, observePhotos } from './project';
 import type { OpenProject } from './project';
 import { contentKey } from './provided-photos';
 import { proxyStore } from './proxy-store';
-import { captureBookState, captureBookStateRevision } from './revisions';
+import { captureBookState, captureBookStateRevision, ownedFileLimits } from './revisions';
 import { saveDocumentCopy } from './source-actions';
 import { SourceStore } from './source-store';
 import { bookPath, copySource, finishPull, keptOriginals, preflightPull, readSyncState, stagingFolder, SyncHalfPulledError, updateSyncState } from './sync-pull';
@@ -345,8 +345,27 @@ async function fetchStateBytes(remote: SyncRemote, bookId: string, stateDigest: 
  * every Mac refuses, and the book stuck as changed on two Macs.
  */
 async function checkPublishable(blob: StateBlob, header: CommitHeader) {
+  // A text or file the book refers to but does not have here: a Mac that has it could never take the commit.
+  const missing = missingOwnedContent(blob.project as Project, blob.content);
+  if (missing.length) {
+    throw new Error('“' + missing[0].split('/').at(-1) + '”' + (missing.length > 1 ? ' and ' + (missing.length - 1) + ' more' : '') +
+      ' of this book ' + (missing.length > 1 ? 'are' : 'is') + ' missing on this Mac. Put ' + (missing.length > 1 ? 'them' : 'it') +
+      ' back, or remove ' + (missing.length > 1 ? 'them' : 'it') + ' from the book, then sync again. Nothing was sent.');
+  }
   const read = stateBlobSchema.safeParse(JSON.parse(Buffer.from(encodeStateBlob(blob)).toString('utf8')));
-  if (read.success && await verifiedStateRevision(read.data, header, schemas) === header.bookStateRevision) return;
+  if (read.success && await verifiedStateRevision(read.data, header, schemas) === header.bookStateRevision) {
+    // And as a Mac writes it that takes the snapshot with nothing of its own (a download): the manifests it projects,
+    // read back as from disk.
+    const projected = projectManifests(read.data, {});
+    const photos = photoIndexSchema.safeParse(projected.photos);
+    const project = photos.success ? projectSchema.safeParse(projected.project) : undefined;
+    if (photos.success && project?.success) {
+      const written = withBookFormat(project.data, photos.data);
+      const again = { project: projectSchema.safeParse(JSON.parse(JSON.stringify(written))), photos: photoIndexSchema.safeParse(JSON.parse(JSON.stringify(photos.data))) };
+      if (again.project.success && again.photos.success &&
+        await computeBookStateRevision({ project: again.project.data, photos: again.photos.data, contentDigests: read.data.content }) === header.bookStateRevision) return;
+    }
+  }
   throw new Error('ImageFlow made a snapshot of this book that does not match its own commit, and did not send it. Nothing was changed on the remote.');
 }
 
@@ -531,7 +550,9 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
     for (const id of ids) { if (proxies[digest]) break; await addPreview(digest, id); }
   });
   signal?.throwIfAborted();
-  const portable = portableManifests(state.project, state.photos);
+  // In the format a save writes, which counts the photos: a build that cannot read a photo without a file then asks
+  // for an update instead of failing to read the snapshot. The revision does not depend on it.
+  const portable = portableManifests(withBookFormat(state.project, state.photos), state.photos);
   const blob: StateBlob = { version: 1, project: portable.project, photos: portable.photos, assetsMeta: { version: 1, assets },
     content: state.contentDigests, originals, ...(Object.keys(named).length ? { named } : {}), proxies };
   const bytes = encodeStateBlob(blob);
@@ -1092,6 +1113,8 @@ async function mergeAndSync(
   for (const [path, entry] of Object.entries(merged.content)) {
     if (entry.source === 'merged') {
       const bytes = Buffer.from(entry.text, 'utf8');
+      // A merged text larger than a book reads could be taken by no Mac: the versions are kept apart instead.
+      if (bytes.length > ownedFileLimits[path.startsWith('texts/') ? 'texts' : 'files']) return undefined;
       const digest = sha(bytes);
       contentDigests[path] = digest;
       mergedBytesByDigest.set(digest, bytes);
