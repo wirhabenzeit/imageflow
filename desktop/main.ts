@@ -31,7 +31,9 @@ import { importFeedback } from '../src/import-feedback';
 import { configureSourceStore, pruneSourceCache, SourceStore } from './source-store';
 import { bookTrusted, configureSourceAccess, trustBook } from './source-access';
 import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, pushNotifications, safeStorage, shell } from 'electron';
+import { session as browserSession } from 'electron';
 import type { BaseWindow, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
+import { nowhere, probeURL, proxyScript } from './network-gate';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -175,6 +177,30 @@ let trust: TemplateTrust;
 // Hashes of the built-in templates every release shipped (`sample/released-templates.json`).
 let releasedTemplates: Promise<ReleasedTemplates> = Promise.resolve(new ReleasedTemplates());
 const sessions: RenderSessions = new Map();
+// The network below the pages (desktop/network-gate.ts): no page's WebRTC leaves this Mac unproxied, and the windows'
+// session reaches only the origins the open books' render sessions allow, by the system's own route to each.
+app.on('web-contents-created', (_event, contents) => contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'));
+// A session of its own, with the system's proxy settings, for what ImageFlow itself fetches (the update feed) and for
+// asking which route those settings give a host.
+let systemNetwork: Electron.Session | undefined;
+let gated: string | undefined;
+let gating: Promise<void> = Promise.resolve();
+function gateNetwork() {
+  gating = gating.then(async () => {
+    const origins = [...new Set([...sessions.values()].flatMap((session) => session.network?.() ?? []))].sort();
+    if (devServer) origins.push(new URL(devServer).origin);
+    const key = JSON.stringify(origins);
+    if (key === gated || !systemNetwork) return;
+    const routes = await Promise.all(origins.map(async (origin) => {
+      const url = probeURL(origin);
+      return { origin, via: url ? await systemNetwork!.resolveProxy(url).catch(() => 'DIRECT') : 'DIRECT' };
+    }));
+    await browserSession.defaultSession.setProxy({ mode: 'pac_script',
+      pacScript: 'data:application/x-ns-proxy-autoconfig,' + encodeURIComponent(proxyScript(routes)) });
+    gated = key;
+  }).catch((error) => console.warn('ImageFlow could not update what its windows may reach on the network', error));
+  return gating;
+}
 const documents = new Map<number, DocumentSession>();
 const identities = new Map<string, DocumentSession>();
 const opening = new Map<string, Promise<DocumentSession | undefined>>();
@@ -290,6 +316,8 @@ async function serve(request: Request) {
     // Network preparation finishes after the session is activated. Scope its pictures to the policy actually
     // served to the frame, so an already-approved book can cache its first preview as well as later saves.
     session.pictureScope ??= JSON.stringify(['pictures-2', origins]);
+    // The origins are reachable before the page that may use them loads.
+    if (origins.length) await gateNetwork();
     return response(await pageHtml(dist), 'text/html; charset=utf-8', {
       'Content-Security-Policy': renderPolicy(csp, origins) + '; frame-ancestors ' + editorURL + "; base-uri 'self'",
     });
@@ -2317,6 +2345,12 @@ function showSettings(pane?: SettingsPane) {
 
 
 void app.whenReady().then(async () => {
+  systemNetwork = browserSession.fromPartition('imageflow-system-network');
+  await gateNetwork();
+  // A proxy script that fails to load leaves the session unproxied, so say so rather than run open unnoticed.
+  if (await browserSession.defaultSession.resolveProxy('https://unlisted.invalid/') !== nowhere) {
+    console.warn('ImageFlow could not limit what its windows may reach on the network.');
+  }
   // The channel follows the running version until one is chosen in Settings; a final release drops the Beta that the
   // betas stored unasked (SettingsStore.load).
   const ownChannel = releaseChannel(app.getVersion());
@@ -2349,7 +2383,7 @@ void app.whenReady().then(async () => {
   nativeTheme.themeSource = settings.value.appearance;
   const checkFeed = () => checkUpdateFeed({ baseURL: updateTestConfiguration?.baseURL ?? updateBaseURL,
     channel: settings.value.updateChannel, platform: process.platform + '-' + process.arch, installed: app.getVersion(),
-    request: net.fetch as typeof fetch, current: () => updates.current(), native: autoUpdater });
+    request: ((input, init) => systemNetwork!.fetch(input as string, init)) as typeof fetch, current: () => updates.current(), native: autoUpdater });
   updates = new AppUpdater({
     pending: true,
     driver: {
