@@ -24,21 +24,28 @@ export type SourcesTab = SourceKind | 'assets';
 
 // Imported files are stored as "<id>-<name>"; show the original name.
 export const fileName = (path: SourceReference) => sourceFileName(path);
-// A YAML header is not part of the text (src/frontmatter.ts): words, excerpts and previews leave it out.
-export const words = (source: string) => splitFrontmatter(source).body.split(/\s+/).filter(Boolean).length;
+// A YAML header is not part of the text (src/frontmatter.ts): words, excerpts and previews leave it out, and what
+// Obsidian adds to Markdown counts as the page prints it (src/markdown.ts): a wikilink by its text, no embeds or comments.
+const printed = (text: string) => text.replace(/%%[\s\S]*?%%/g, ' ').replace(/!\[\[[^[\]\n]*\]\]/g, ' ')
+  .replace(/\[\[([^[\]\n|]*)\|([^[\]\n]*)\]\]/g, (_, target: string, alias: string) => alias.trim() || target)
+  .replace(/\[\[([^[\]\n|]*)\]\]/g, (_, target: string) => target.split('#').filter((part) => part && !part.startsWith('^')).join(' > '))
+  .replace(/==/g, '').replace(/^(\s*>\s*)\[![^\]\s]+\][+-]?/gm, '$1');
+// A word has a letter or digit: a quote's `>` or a list's `-` is none.
+export const words = (source: string) => printed(splitFrontmatter(source).body).split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 
 /** A text's first heading, or its header's title, and the start of its text, for a tile; with the header's fields. */
 export function excerpt(source: string) {
-  const { body: text, meta } = splitFrontmatter(source);
-  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const { body, meta } = splitFrontmatter(source);
+  const lines = printed(body).split('\n').map((line) => line.trim()).filter(Boolean);
   const title = typeof meta?.title === 'string' && meta.title.trim() ? meta.title.trim() : undefined;
   // The text's own heading when it starts with one, else its header's title. A heading further down names a later
   // section, such as a second day in a diary, not the text.
   const leading = /^#{1,6}\s/.test(lines[0] ?? '') ? lines[0].replace(/^#+\s*/, '') : undefined;
   const heading = leading ?? title;
-  const body = (leading === undefined ? lines : lines.slice(1)).map((line) => line.replace(/^#{1,6}\s+/, '')).join(' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`>#]|^[-+]\s/g, '').slice(0, 4096);
-  return { heading, body, meta };
+  // A quote's `>` goes, not one in the text, such as a link's `Note > Heading`.
+  const start = (leading === undefined ? lines : lines.slice(1)).map((line) => line.replace(/^#{1,6}\s+/, '').replace(/^(?:>\s*)+/, '')).join(' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#]|^[-+]\s/g, '').replace(/\s+/g, ' ').trim().slice(0, 4096);
+  return { heading, body: start, meta };
 }
 
 export function sourceList(summary: ProjectSummary, kind: SourceKind, view?: PhotoView) {
@@ -92,10 +99,11 @@ export function textMenuChoices(summary: Pick<ProjectSummary, 'project' | 'texts
     ? { ...entry, title: entry.title + ' — ' + entry.file } : entry);
 }
 
-// The name shown for a photo or Markdown source.
+// The name shown for a photo or Markdown source: a text's heading or header title, as its tile shows it, else its file's.
 export function sourceTitle(summary: ProjectSummary, kind: SourceKind, id: string) {
   if (kind === 'photo') return photoName(summary, id);
-  return summary.project.texts[id] ? fileName(summary.project.texts[id]) : id;
+  const source = summary.texts[id];
+  return (source !== undefined ? excerpt(source).heading : undefined) ?? (summary.project.texts[id] ? fileName(summary.project.texts[id]) : id);
 }
 
 // A header value in one line: lists joined, fields of an object named.

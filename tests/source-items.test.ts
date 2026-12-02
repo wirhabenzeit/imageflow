@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { excerpt, textChoices, textMenuChoices, words } from '../src/source-items';
+import { excerpt, sourceTitle, textChoices, textMenuChoices, words } from '../src/source-items';
 import { projectSchema } from '../src/project';
 import { sourceFileName, storedFileName } from '../src/source-locations';
 
@@ -57,4 +57,18 @@ test('the text box menu names texts by heading and date, not by file name (F-043
   assert.deepEqual(textMenuChoices({ project, texts }).map(({ title }) => title),
     ['Nachtflug nach Bishkek · 15 Aug', 'Bishkek', 'Plain.md', 'Gone.md']);
   assert.equal(textMenuChoices({ project, texts })[0].file, 'Bishkek.md — texts');
+});
+
+test('a text from Obsidian counts and shows as it prints: links by their text, without embeds and comments', () => {
+  const note = '---\ntitle: Odeceixe – Monchique\n---\n\n> [!tip] Lunch\n> Fish in [[Monchique|town]] ==twice== %%check the price%% then ![[IMG_1.jpg]] [[Sagres#Cape]].\n';
+  assert.equal(excerpt(note).body, 'Lunch Fish in town twice then Sagres > Cape.');
+  assert.equal(words(note), 8);
+});
+
+test('a text is named by its heading or header title wherever it is named, else by its file', () => {
+  const book = { project: { texts: { a: { path: '/v/03.11.md', linked: true }, b: { path: '/v/Notes.md', linked: true }, c: 'texts/tx-000000000003-Gone.md' } },
+    texts: { a: '---\ntitle: Odeceixe – Monchique\n---\nText.', b: 'Just text.' } } as unknown as Parameters<typeof sourceTitle>[0];
+  assert.equal(sourceTitle(book, 'text', 'a'), 'Odeceixe – Monchique');
+  assert.equal(sourceTitle(book, 'text', 'b'), 'Notes.md');
+  assert.equal(sourceTitle(book, 'text', 'c'), 'Gone.md');
 });

@@ -115,6 +115,16 @@ try {
   await writeFile(markdownReplacement, '# Revised externally\n\nA second edition.');
   await rename(markdownReplacement, text);
   await waitForPage(page, async (id) => (await window.imageflow.currentProject()).value.texts[id]?.includes('A second edition.'), imported.markdown);
+  // A text renamed where it is, as Obsidian renames a note with its title, is followed to its new name, and back.
+  const renamedText = join(external, 'Story – renamed.md');
+  const followed = (path) => waitForPage(page, async ({ id, path }) => {
+    const { value } = await window.imageflow.currentProject();
+    return value.project.texts[id]?.path === path && value.sources['markdown:' + id].state === 'available' && value.texts[id]?.includes('A second edition.');
+  }, { id: imported.markdown, path });
+  await rename(text, renamedText);
+  await followed(renamedText);
+  await rename(renamedText, text);
+  await followed(text);
   const fileBefore = (await current(page)).sources['file:' + imported.file].digest;
   await writeFile(file, (await readFile(file, 'utf8')).replace('</gpx>', '<!-- external save --></gpx>'));
   await waitForPage(page, async ({ id, before }) => (await window.imageflow.currentProject()).value.sources['file:' + id].digest !== before, { id: imported.file, before: fileBefore });

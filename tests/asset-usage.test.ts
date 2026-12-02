@@ -113,3 +113,15 @@ test('a missing photo offers Locate… and Locate Folder…, which finds every m
   assert.ok(!commands(['photo:a', 'photo:b']).includes('asset-locate'));
   assert.ok(commands(['photo:a', 'photo:b']).includes('asset-locate-folder'));
 });
+
+test('a linked text in an Obsidian vault offers Open in Obsidian beside Edit in Default App', () => {
+  const summary: ProjectSummary = { id: 'book', folder: 'Book', photos: {}, photoSizes: {}, photoIndex: {}, texts: { day: 'Text.', plain: 'Text.' },
+    sources: { 'markdown:day': { state: 'available', obsidian: true }, 'markdown:plain': { state: 'available' } },
+    project: projectSchema.parse({ schemaVersion: 1, title: 'Book', template: { id: 't', version: '1' }, spreads: [],
+      texts: { day: { path: '/Vault/Portugal/Day.md', linked: true }, plain: { path: '/Notes/Plain.md', linked: true } } }) } as unknown as ProjectSummary;
+  const commands = (keys: string[]) => assetMenu(summary, keys).flatMap((item) => typeof item === 'object' && 'command' in item ? [item.command] : []);
+  const day = commands(['markdown:day']);
+  assert.equal(day.indexOf('asset-open-obsidian'), day.indexOf('asset-open') + 1);
+  assert.ok(!commands(['markdown:plain']).includes('asset-open-obsidian'));
+  assert.ok(!commands(['markdown:day', 'markdown:plain']).includes('asset-open-obsidian'));
+});

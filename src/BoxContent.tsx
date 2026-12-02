@@ -189,7 +189,7 @@ export function TextContent({ summary, spread, box, label, change, importText, i
     catch { failure?.('Could not open the Markdown editor.'); }
   }
   // Show in Finder and Edit in Default App say what went wrong, as Edit Text… does.
-  async function fileAction(action: 'reveal' | 'open', id: string) {
+  async function fileAction(action: 'reveal' | 'open' | 'open-obsidian', id: string) {
     const fallback = action === 'reveal' ? 'Could not show the file in Finder.' : 'Could not open the file.';
     try { const result = await window.imageflow?.sourceAction({ action, key: 'markdown:' + id }); if (result && 'error' in result) failure?.(result.error); }
     catch (error) { failure?.(error instanceof Error ? error.message : fallback); }
@@ -217,6 +217,8 @@ export function TextContent({ summary, spread, box, label, change, importText, i
         <hr />
         <button disabled={!readable || !quickLook} onClick={() => assigned && quickLook?.({ kind: 'text', id: assigned })}>{commandLabel('asset-preview')}</button>
         <button disabled={!readable} onClick={() => assigned && void fileAction('open', assigned)}>{commandLabel('asset-open')}</button>
+        {summary.sources?.['markdown:' + assigned]?.obsidian && <button disabled={!present}
+          onClick={() => assigned && void fileAction('open-obsidian', assigned)}>{commandLabel('asset-open-obsidian')}</button>}
       </>}
       {/* Not for a text whose file is missing, as in an asset's menu. */}
       <button disabled={!present} onClick={() => assigned && void fileAction('reveal', assigned)}>{commandLabel('asset-reveal')}</button>

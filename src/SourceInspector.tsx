@@ -145,6 +145,10 @@ export function SourceInspector({ summary, source, template, render, usage, writ
       setOpenError('');
       void window.imageflow?.documentAction('text', source.id).then((result) => { if ('error' in result) setOpenError(result.error); });
     }}>{commandLabel('asset-open')}</button>}
+    {summary.sources?.['markdown:' + source.id]?.obsidian && <button type="button" onClick={() => {
+      setOpenError('');
+      void window.imageflow?.sourceAction({ action: 'open-obsidian', key: 'markdown:' + source.id }).then((result) => { if (result && 'error' in result) setOpenError(result.error); });
+    }}>{commandLabel('asset-open-obsidian')}</button>}
     {openError && <p role="alert" className="error-text">{openError}</p>}
     {html !== undefined && <details open><summary>Preview</summary>
       <button type="button" className="si-text-preview" title="Quick Look (Space)" onClick={quickLook}>

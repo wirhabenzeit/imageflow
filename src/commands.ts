@@ -85,6 +85,7 @@ export const commandRegistry = {
   'asset-jump': { label: 'Go to Spread', enabled: book },
   'asset-reveal': { label: 'Show in Finder', enabled: book },
   'asset-open': { label: 'Edit in Default App', enabled: book },
+  'asset-open-obsidian': { label: 'Open in Obsidian', enabled: book },
   'asset-copy': { label: 'Copy into Book…', enabled: writable },
   'asset-remove': { label: 'Remove from Book', enabled: writable },
   'asset-locate': { label: 'Locate…', enabled: writable },

@@ -56,7 +56,9 @@ export type SourceStatus = SourceEntry & { state: SourceState; problem?: string;
   /** The photo has no preview yet, and one is being fetched: it is not a failure. */
   pending?: boolean;
   /** The photo's aspect ratio changed in its source after it was placed: a crop may frame another part of it. */
-  reshaped?: boolean };
+  reshaped?: boolean;
+  /** A linked text in an Obsidian vault (a folder above it holds `.obsidian`): it can be opened there. */
+  obsidian?: true };
 /** What a Book check error for an unavailable original adds after its cause; the export summary strips it again. */
 export const cachedPreviewNote = '. Showing a cached preview; the original is required for print.';
 /** A Book check error's text for an unavailable original, on a spread or the cover: its cause, which may end with a full stop of its own, and the note. */

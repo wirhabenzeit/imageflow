@@ -540,6 +540,7 @@ render: (ctx) => {
 - **Recognising a header.** The first line of the file is exactly `---`, a later line is `---` or `...`, and the lines between are a YAML mapping. Anything else, such as a file that starts with a thematic break followed by a paragraph, stays Markdown. A file that starts `---`, then `key: value` lines and `---`, is a header even though it would otherwise read as a rule and a heading.
 - **Values.** `meta` holds what JSON can: strings, numbers, booleans, `null`, lists and objects. YAML 1.2's core schema applies, so `2024-05-01` and `no` stay strings. A source without a header has `meta: {}`. ImageFlow does not check the fields, except `lang` (below): read the keys your layout understands, check their shape, and fall back to the layout's normal rendering otherwise. Report a field you cannot use with [`issue()`](#template-findings).
 - **One source, every box.** `meta` is read from the saved file before any spread renders and is the same object for every box of the chain, whatever the flow puts in it, so a layout may size or style its boxes from it. Two sources on a spread each keep their own `meta`; the layout decides which one, if any, styles the page around them. Other pages read it through [`ctx.book.texts`](#texts), and `anchors` through `boxes`. In layout previews a Markdown box has no flow position, so its `text` is `null` there.
+- **Common fields.** The app reads two fields to name a text: `title` heads its tile in the Texts tab and names it in menus, the Inspector and the Book check, unless the text starts with a heading, and `date` (`2026-11-03`) tells days apart in menus. Use them for those meanings, so the texts of a book, written in ImageFlow or in an app such as Obsidian, behave the same in every template: the starter shows `title` above a story and marks the `places` (`[{ name, latitude, longitude }, …]`) on its inset map.
 - **Language.** One field is ImageFlow's own: `lang`, a BCP 47 tag such as `lang: fr`, sets the language of the text in every box it flows through, over the box's own `lang` and the template's `language`, so hyphenation follows it ([Language and hyphenation](#language-and-hyphenation)). A value that is not a language tag is a `text-lang-invalid` warning on the text's first box, and the text keeps the box's language. It stays in `meta` like any other field.
 - **Unreadable headers.** A header whose YAML cannot be read is a `text-frontmatter-invalid` warning on the text's first box. The header is still left out of the text, and `meta` is `{}`.
 - **Editing.** ImageFlow does not change the header. Edit it in the Markdown editor or the linked file.
@@ -1571,7 +1572,12 @@ The spread's content box is the two trims side by side (`2 × --trim-width` by `
 
 ### Markdown
 
-Template CSS styles the elements inside a `MarkdownBox`: `p`, `h1`–`h6`, `em`, `strong`, `a`, `ul`, `ol`, `li`, `blockquote`. The platform adds and owns:
+Template CSS styles the elements inside a `MarkdownBox`: `p`, `h1`–`h6`, `em`, `strong`, `a`, `ul`, `ol`, `li`, `blockquote`, `code`, `hr`, and, from texts written in Obsidian:
+
+- `mark` for a highlight `==…==`. The platform shows it like the text around it (no background, the same color), so a highlight is only seen where the template styles it, for example `mark { background: #f3e7b3; }`.
+- `blockquote[data-callout]` for a callout `> [!note] Title`, with its type in lower case (`data-callout="warning"`), and the title, when it has one, as its first paragraph, `p[data-callout-title]`. The title stays with the paragraph after it, as a heading does.
+
+Wikilinks print as their text and embeds and comments are left out, so they need no CSS. The platform adds and owns:
 
 - `overflow-wrap: break-word` and `hyphens: manual` on Markdown boxes (set `hyphens: auto` to hyphenate in the book's language, see [Language and hyphenation](#language-and-hyphenation)).
 - Multi-column and fragmentation properties on Markdown boxes (`column-*`, `break-*` are set by the platform; `orphans`, `widows` may be set by templates).

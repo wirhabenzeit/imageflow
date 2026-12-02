@@ -129,6 +129,8 @@ html:has(.if-artwork) { overflow: hidden; }
 .if-markdown [data-keep-next] { break-inside: avoid; }
 .if-markdown .cont { text-indent: 0; }
 .if-markdown li.cont { list-style-type: none; }
+/* An Obsidian highlight (==…==) is marked in the text, not painted: a template that wants it seen styles mark. */
+:where(.if-markdown mark) { background: none; color: inherit; }
 .if-spread > .bleed { position: absolute; inset: calc(-1 * var(--bleed-top)) calc(-1 * var(--bleed-outside)) calc(-1 * var(--bleed-bottom)); }
 
 /* Book view photos load near the screen; until then the box shows a neutral fill and no broken image. */

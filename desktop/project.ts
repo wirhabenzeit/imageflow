@@ -32,6 +32,7 @@ import { coverPhotos, materializePhotos, placedPhotos } from './materialized-pho
 import type { MaterializeOptions } from './materialized-photos';
 import type { ProvidedOutcome } from './provided-photos';
 import { digestBytes, SourceStore } from './source-store';
+import { obsidianVault } from './obsidian';
 import type { ResolvedSource, StoredSource } from './source-store';
 import { AssetFacts } from './asset-facts';
 import { proxyStore } from './proxy-store';
@@ -345,6 +346,7 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
         if (loaded?.fact) unavailablePhotos[source.id] = loaded.fact;
       } else if (source.kind === 'markdown') {
         if (stored) texts[source.id] = await readFile(stored.snapshot, 'utf8');
+        if (source.linked && status.state === 'available' && await obsidianVault(source.path)) sources[source.key] = { ...status, obsidian: true };
       } else {
         files[source.id] = { name: fileName(source.path), extension: extname(source.path).toLowerCase(),
           ...(stored ? { text: await readFile(stored.snapshot, 'utf8') } : {}), ...(status.problem ? { problem: status.problem } : {}) };
