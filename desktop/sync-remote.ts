@@ -239,7 +239,7 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
   constructor(store: Store, private readonly options: { headerCache?: CommitHeaderCache; keyIndex?: KeyIndexCache;
     /** Runs before each commit is stored and refuses it by throwing: the iCloud remote checks that the account is still its own. */
     beforeCommit?: () => Promise<void> } = {}) {
-    // Each request a sync, status read or upload makes counts in the sync log (`desktop/sync-log.ts`).
+    // Each store operation of a sync, status read or upload counts in the sync log (`desktop/sync-log.ts`).
     this.store = timedStore(store);
   }
   readonly store: Store;

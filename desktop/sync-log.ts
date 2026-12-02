@@ -7,11 +7,15 @@ import { join } from 'node:path';
  * Mac (`~/Library/Logs/ImageFlow/sync.log`, Help → Show Sync Log). It is never sent anywhere.
  *
  * Every run writes one line: what ran, for which book (its lineage ID, shortened), how it ended, how long it took, how
- * many requests it made to the remote, how long it waited because the remote asked it to (throttling), and the time of
- * each phase. It holds no book content. The detailed log adds a line per request (the key it named, how long it took,
- * how it ended); betas write it, other versions only with `IMAGEFLOW_SYNC_TRACE=1`.
+ * many operations it asked of the remote's store, how long it waited because the remote asked it to (throttling), and the
+ * time of each phase. It holds no book content. The detailed log adds a line per operation (the key it named, how long it
+ * took, how it ended); betas write it, other versions only with `IMAGEFLOW_SYNC_TRACE=1`.
  *
- * Runs are told apart through the asynchronous context they run in (`traced`), so requests of several books syncing at
+ * An operation is one call of the store (`timedStore`), not one request on the network: a store may make several for
+ * it (S3 looks before it puts, iCloud makes a book's zone before its first record, and both try again), all within the
+ * operation's time.
+ *
+ * Runs are told apart through the asynchronous context they run in (`traced`), so operations of several books syncing at
  * once each count for their own. A run started inside another counts with that one, as a phase of it.
  */
 
@@ -64,7 +68,7 @@ export function describeFailure(error: unknown) {
 /**
  * Runs `run` as one entry of the log (`kind`: sync, status, originals, download), for the book `book` names (now, or
  * later with `syncLogBook`). `outcome` says how it ended; a failure says itself. Inside another entry it is a phase of it.
- * An entry whose `outcome` is undefined and that made no request is not written (an upload of originals with none to send).
+ * An entry whose `outcome` is undefined and that asked nothing of the store is not written (an upload of originals with none to send).
  */
 export async function traced<T>(kind: string, book: string | undefined, run: () => Promise<T>, outcome?: (result: T) => string | undefined): Promise<T> {
   const outer = current.getStore();
@@ -90,7 +94,7 @@ function log(kind: string, trace: Trace, ended: string) {
   const total = performance.now() - trace.started;
   const phases = trace.phases.map(([label, ms]) => label + ' ' + seconds(ms)).join(', ');
   const line = new Date().toISOString() + ' ' + kind + ' ' + (trace.book?.slice(0, 8) ?? '-') + ' ' + ended + ' in ' + seconds(total) +
-    ' · ' + trace.requests.length + ' request' + (trace.requests.length === 1 ? '' : 's') +
+    ' · ' + trace.requests.length + ' operation' + (trace.requests.length === 1 ? '' : 's') +
     (trace.retries ? ', ' + trace.retries + ' retr' + (trace.retries === 1 ? 'y' : 'ies') + ' (' + seconds(trace.waited) + ' waiting)' : '') +
     (trace.phases.length > 1 ? ' · ' + phases : '') + '\n';
   const details = target?.detailed ? trace.requests.map(({ at, ms, op, key, outcome: result }) =>
@@ -114,7 +118,8 @@ const shortKey = (key: string) => key.replace(/\b[0-9a-f]{64}\b/g, (digest) => d
   .replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, '$1…');
 
 /**
- * Times every call of a store (any object of asynchronous methods) for the entry running, if any: one request each.
+ * Times every call of a store (any object of asynchronous methods) for the entry running, if any: one operation each,
+ * however many requests the store makes for it.
  * The first string argument is what it is about (a key, a prefix, a zone). Nothing changes outside an entry.
  */
 export function timedStore<S extends object>(store: S): S {

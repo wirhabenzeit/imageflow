@@ -37,7 +37,7 @@ import { abortableRemote, BookDeletedError, remoteCommits } from './sync-remote'
 import type { SyncRemote } from './sync-remote';
 import { StoreAccessError, StoreFullError, uploadClonePrefix } from './sync-store';
 import type { StoreAccessReason } from './sync-store';
-import { syncLogBook, syncPhase, traced } from './sync-log';
+import { describeFailure, syncLogBook, syncPhase, traced } from './sync-log';
 
 /**
  * The Milestone 1 sync engine (ADR 0010): fast-forward or keep both, over any `SyncRemote`.
@@ -1964,7 +1964,9 @@ export type UploadOutcome = { uploaded: number; left: number; changed: number; f
  * does not fit (`full`), instead of failing each in turn. `progress` gets the originals uploaded of those pending.
  */
 export function uploadOriginals(options: Parameters<typeof runUploadOriginals>[0]): Promise<UploadOutcome> {
-  return traced('originals', undefined, () => runUploadOriginals(options), (outcome) => outcome.uploaded || outcome.left || outcome.stopped ? outcome.uploaded + ' uploaded, ' + outcome.left + ' left' + (outcome.stopped ? ', ' + outcome.stopped : '') : undefined);
+  return traced('originals', undefined, () => runUploadOriginals(options), (outcome) => outcome.uploaded || outcome.left || outcome.stopped || outcome.full
+    // A full remote is why the rest is left: the log says so, as it would for an upload that failed.
+    ? outcome.uploaded + ' uploaded, ' + outcome.left + ' left' + (outcome.stopped ? ', ' + outcome.stopped : '') + (outcome.full ? ', ' + describeFailure(outcome.full) : '') : undefined);
 }
 async function runUploadOriginals({ folder, connect, signal, progress }: { folder: string; connect: () => Promise<UploadConnection>;
   signal?: AbortSignal; progress?: (done: number, total: number) => void }): Promise<UploadOutcome> {

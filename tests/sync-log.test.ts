@@ -21,7 +21,7 @@ async function logged(detailed: boolean, run: () => Promise<void>) {
   } finally { configureSyncLog(undefined); await rm(folder, { recursive: true, force: true }); }
 }
 
-test('a sync is one line of the sync log: book, outcome, time, requests, waits and phases; betas add a line per request', async () => {
+test('a sync is one line of the sync log: book, outcome, time, operations, waits and phases; betas add a line per operation', async () => {
   const lines = await logged(true, () => traced('sync', undefined, async () => {
     syncLogBook('61fe6cc4-d001-49af-81f8-b99df280acfd');
     await store.get('there');
@@ -33,7 +33,7 @@ test('a sync is one line of the sync log: book, outcome, time, requests, waits a
     return 'push';
   }, (outcome) => outcome).then(() => {}));
   assert.equal(lines.length, 4);
-  assert.match(lines[0], /^\d{4}-\d\d-\d\dT\S+ sync 61fe6cc4 push in \d+\.\d\ds · 3 requests, 1 retry \(1\.50s waiting\) · local \d\.\d\ds, status \d\.\d\ds, end \d\.\d\ds$/);
+  assert.match(lines[0], /^\d{4}-\d\d-\d\dT\S+ sync 61fe6cc4 push in \d+\.\d\ds · 3 operations, 1 retry \(1\.50s waiting\) · local \d\.\d\ds, status \d\.\d\ds, end \d\.\d\ds$/);
   assert.match(lines[1], /^ {4}\+ *\d\.\d\ds +\d\.\d\ds  get there$/);
   assert.match(lines[2], /get gone → missing$/);
 });
@@ -42,7 +42,7 @@ test('a failed run says why; without the detailed log only the line is written, 
   await store.get('outside');
   const lines = await logged(false, () => traced('originals', 'abc', async () => { await store.put('full'); }).catch(() => {}));
   assert.deepEqual(lines.length, 1);
-  assert.match(lines[0], / originals abc failed \(quotaExceeded: The quota is used up\.\) in \d\.\d\ds · 1 request$/);
+  assert.match(lines[0], / originals abc failed \(quotaExceeded: The quota is used up\.\) in \d\.\d\ds · 1 operation$/);
 });
 
 test('an entry gives back what its run gave, and one with nothing to say and no request is not written', async () => {

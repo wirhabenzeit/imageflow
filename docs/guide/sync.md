@@ -107,7 +107,7 @@ Your sync keeps every version of every book, but not every photo. When you remov
 
 ## When sync is slow
 
-ImageFlow writes how long each sync takes, and where the time goes, to a log on your Mac: **Help → Show Sync Log** shows it in Finder (`~/Library/Logs/ImageFlow/sync.log`). Each sync, status check and upload of originals is one line: the book (the start of its sync ID), how it ended, how long it took, how many requests it made, and how long it waited because the remote asked it to slow down. Betas also list each request. The log holds no content of your books and is never sent anywhere. When you report a slow or failing sync, attach it.
+ImageFlow writes how long each sync takes, and where the time goes, to a log on your Mac: **Help → Show Sync Log** shows it in Finder (`~/Library/Logs/ImageFlow/sync.log`). Each sync, status check and upload of originals is one line: the book (the start of its sync ID), how it ended, how long it took, how many operations it asked of the remote (one may take several requests), and how long it waited because the remote asked it to slow down. Betas also list each operation. The log holds no content of your books and is never sent anywhere. When you report a slow or failing sync, attach it.
 
 ## Your sync is yours
 
