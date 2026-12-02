@@ -63,6 +63,7 @@ The sample books are small, so they hide costs that only a long book shows. `scr
 ```sh
 npm run build && node scripts/stage-desktop.mjs
 node scripts/bench-edits.mjs            # Add, Delete, Move Down and Duplicate on the heavy book
+node scripts/bench-edits.mjs --photo    # also removing a photo from its box with Backspace, and Undo
 node scripts/bench-edits.mjs --book ~/Books/Trip.imageflow   # a copy of your own book, with your app's approvals
 ```
 
