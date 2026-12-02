@@ -10,7 +10,7 @@ import { languageTag } from '../src/language';
 import { p } from '../src/parameters';
 import { projectSchema } from '../src/project';
 import type { RenderProject } from '../src/project';
-import { box, chooseFormat, defineTemplate, normalizeTemplate, runtime, spreadFor, SpreadView, templateInfo, templateSchema } from '../src/template';
+import { box, chooseFormat, defineTemplate, normalizeTemplate, runtime, spreadFor, SpreadView, templateInfo, templateSchema, unsupportedTemplate } from '../src/template';
 import type { RenderContext } from '../src/template';
 
 const templateInfoOf = (declared: Parameters<typeof chooseFormat>[0]) => templateInfo(chooseFormat(declared));
@@ -134,6 +134,19 @@ test('a template for a later contract asks for a newer ImageFlow', () => {
   const wrong = templateSchema.safeParse({ ...declared, contract: 'one' });
   assert.doesNotMatch(wrong.error!.issues.find(({ path }) => path[0] === 'contract')!.message, /Update ImageFlow/);
   assert.ok(templateSchema.safeParse({ ...declared, contract: 1 }).success);
+});
+
+test('a template for a later ImageFlow is known before its declaration is checked', () => {
+  // What a later contract may look like: fields contract 1 rejects, names it retired, properties it does not know.
+  const later = { id: { name: 'later' }, version: 2, contract: 2, layouts: {}, format: { ...format, output: { ...format.output, maximumFileSize: 1 } } };
+  assert.deepEqual(unsupportedTemplate(later), { path: 'contract',
+    message: 'This template was made for a newer version of ImageFlow (template contract 2; this version runs contract 1). Update ImageFlow to use it.' });
+  const capable = unsupportedTemplate({ id: 'x', version: '1', contract: 1, requires: ['physical-covers', 'holograms', 7], holograms: {} });
+  assert.equal(capable?.path, 'requires');
+  assert.match(capable!.message, /does not provide: holograms\. Update ImageFlow\./);
+  for (const fine of [{ contract: 1 }, { contract: 1, requires: ['physical-covers'] }, { contract: '2' }, { contract: 0 }, { contract: 1.5 }, { requires: 'all' }, null, 'template']) {
+    assert.equal(unsupportedTemplate(fine), undefined, JSON.stringify(fine));
+  }
 });
 
 test('contract 1 accepts calendar and map declarations without feature opt-ins', () => {

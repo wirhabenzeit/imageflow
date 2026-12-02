@@ -353,7 +353,7 @@ The authoring types reject declaration mistakes that used to load silently:
 
 At runtime, for templates that are not type-checked, an unknown property anywhere in the declaration (template, format, spread, box, element, element editor or parameter) is reported as a `declaration-unknown-property` warning that names the property, its path and the property it probably meant. It is a warning rather than an error so that contract-1 templates that loaded before keep loading. When an unknown property makes the declaration invalid, for example `lable` leaving `label` missing, the declaration error lists it next to the schema error.
 
-The print output fields that were renamed before 1.0.0 are the exception: a format or cover format that still declares `minimumTextSize`, `maximumFileSize`, or `minimum` or `maximum` in `resolution`, fails to load, with an error that names the old field and the new one ([renames](#persistence-and-evolution)). Ignored, the book would lose a check or a limit without notice. The same holds for the declarations removed before 1.0.0, `output.fonts` in a format or cover format and `span: 'left'` or `span: 'right'` on a layout: the load fails with an error that names what replaces them.
+The print output fields that were renamed before 1.0.0 are the exception: a format or cover format that still declares `minimumTextSize`, `maximumFileSize`, or `minimum` or `maximum` in `resolution`, fails to load, with an error that names the old field and the new one ([renames](#persistence-and-evolution)). Ignored, the book would lose a check or a limit without notice. The same holds for the declarations removed before 1.0.0, `output.fonts` in a format or cover format, `output.maxFileSize` as an object (`{ pages, cover }`) and `span: 'left'` or `span: 'right'` on a layout: the load fails with an error that names what replaces them.
 
 ### Reusable declarations and typed IDs
 
@@ -1547,9 +1547,9 @@ The platform validates the rendered result (computed styles and the exported PDF
 
 ### What a template may rely on
 
-The classes, attributes and custom properties named in these pages are the contract: a template may select on them, and they keep their meaning in every 1.x version. That covers the geometry variables below, `data-side`, `data-empty`, the attributes a template sets itself (such as `data-edit`, `data-decorative`, `data-credits`, `data-caption`, `data-keep-next` and `data-vector`) and the `--if-editor-*` variables of element editors.
+The classes, attributes and custom properties named in these pages are the contract: a template may select on them, and they keep their meaning in every 1.x version. That covers the geometry variables below, the classes and attributes ImageFlow sets and these pages describe (`if-photo` and `if-rendered-image`, `data-side`, `data-empty`, `data-photo-render`, and `data-rendered` and `data-vector` on a `<RenderedImage>`), the attributes a template sets itself (such as `data-edit`, `data-decorative`, `data-credits`, `data-caption` and `data-keep-next`) and the `--if-editor-*` variables of element editors.
 
-Anything else in a rendered page is ImageFlow's own and can change in any release: other `if-*` classes, other `data-*` attributes (`data-box`, `data-spread` and the like) and the elements ImageFlow wraps around a layout. Do not select on them or read them from a script. If a template needs one, ask for it to be documented.
+Anything else in a rendered page is ImageFlow's own and can change in any release: every other `if-*` class, every other `data-*` attribute (`data-box`, `data-spread` and the like) and the elements ImageFlow wraps around a layout. Do not select on them or read them from a script. If a template needs one, ask for it to be documented.
 
 ### Geometry variables
 

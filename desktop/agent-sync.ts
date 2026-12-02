@@ -97,7 +97,7 @@ export const notPulledWarning = (reason?: string) => fetchWarning + ' ImageFlow 
 
 /**
  * Runs an agent's write after the sync step before it (`prior`): a REVISION_CONFLICT after a pull says that the pull
- * moved the book, and the reply carries `sync` (the state now, `pulled`, `warning`) whenever the step did anything.
+ * moved the book, and the reply carries `sync` (the state now, `pulled`, `notice`) whenever the step did anything.
  */
 export async function afterSyncStep<T>(prior: AgentWriteSync | undefined, state: () => AgentSyncState | undefined, write: () => Promise<T>): Promise<T> {
   let result: T;
@@ -110,7 +110,8 @@ export async function afterSyncStep<T>(prior: AgentWriteSync | undefined, state:
     throw error;
   }
   if (!prior || (!prior.pulled && !prior.warning) || !result || typeof result !== 'object' || (result as { state?: unknown }).state === 'error') return result;
-  return { ...result, sync: { ...state(), ...prior } };
+  // In the reply the caution is a `notice`, as all advice in a result is.
+  return { ...result, sync: { ...state(), ...(prior.pulled ? { pulled: true } : {}), ...(prior.warning ? { notice: prior.warning } : {}) } };
 }
 
 function validateConflictChoices(conflicts: readonly MergeConflict[], choices: Readonly<Record<string, MergeSide>> | undefined) {

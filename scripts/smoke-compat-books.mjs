@@ -109,7 +109,9 @@ try {
 
   // So is a template that needs more than this app has: a later template contract, or a capability it does not know.
   // The book opens, shows the request instead of its pages, and stays as it was.
-  for (const [label, from, to] of [['contract', 'contract: 1,', 'contract: 2,'], ['capability', 'contract: 1,', "contract: 1, requires: ['a-capability-from-later'],"]]) {
+  // Each also declares what this app does not know and a name it retired, as a later template may: neither is reported.
+  for (const [label, from, to] of [['contract', 'contract: 1,', 'contract: 2, layouts: {}, lable: 7,'],
+    ['capability', 'contract: 1,', "contract: 1, requires: ['a-capability-from-later'], layouts: {}, lable: 7,"]]) {
     const folder = join(work, 'newer-' + label + '.imageflow');
     await cp(join(books, first), folder, { recursive: true });
     const entry = join(folder, 'template', 'index.tsx');
@@ -127,7 +129,9 @@ try {
       if (status?.state === 'error' || status?.state === 'ready') break;
     }
     assert.equal(status?.state, 'error', label + ': ' + JSON.stringify(status)?.slice(0, 400));
-    assert.match(JSON.stringify(status), /Update ImageFlow/, label + ': ' + JSON.stringify(status).slice(0, 600));
+    assert.match(status.message, /^This template (was made for a newer version of ImageFlow|requires ImageFlow features this app does not provide)/, label + ': ' + status.message);
+    assert.match(status.message, /Update ImageFlow/, label);
+    assert.equal(status.declarationIssues?.length, 1, label + ': ' + JSON.stringify(status.declarationIssues));
     assert.deepEqual(await contents(folder), before, label + ': the book was changed');
     await w.close();
   }

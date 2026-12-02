@@ -145,7 +145,7 @@ try {
   // A batch that changes nothing, so the laptop's copy is not changed on two Macs.
   const warned = await call('apply_book_changes', { project: behind.project, expectedRevision: behind.revision, idempotencyKey: 'same-title', label: 'Same title',
     operations: [{ op: 'set_title', title: 'Titled by an agent' }] });
-  assert.match(warned.sync?.warning ?? '', /changes to fetch from another Mac\. ImageFlow could not take them now/, JSON.stringify(warned.sync));
+  assert.match(warned.sync?.notice ?? '', /changes to fetch from another Mac\. ImageFlow could not take them now/, JSON.stringify(warned.sync));
   assert.equal(await caption(laptop, 'shore'), 'Edited on the desktop', 'nothing was pulled under the editor');
   await app.browserWindow(markdown).then((window) => window.evaluate((window) => window.close()));
   await until(async () => await caption(laptop, 'shore') === 'While the laptop edits text', 'the pull ran once the editor closed');

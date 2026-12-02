@@ -39,7 +39,7 @@ import type { Parameters } from './parameters';
 import { flow } from './text-flow';
 import { declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
-import { bookIndex, chooseFormat, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, textComposition } from './template';
+import { bookIndex, chooseFormat, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, unsupportedTemplate, textComposition } from './template';
 import type { AnchorLookup, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
 import type { FlowPosition, Template } from './template';
 import { resolveEditPath } from './editing';
@@ -2472,6 +2472,10 @@ export async function startRender(root: HTMLElement) {
     // The project's format choice is resolved first; everything below works with that one format.
     // `spreads` may be a builder function when the template was exported without defineTemplate.
     const exported = normalizeTemplate(module.default);
+    // A template for a later ImageFlow says only that: checked against contract 1 it would also report what it declares
+    // that contract 1 does not know.
+    const unsupported = unsupportedTemplate(exported);
+    if (unsupported) throw new DeclarationError(unsupported.message, [unsupported]);
     const declaration = declarationWarnings(exported, templateSchema as unknown as Schema);
     const declared = templateSchema.safeParse(exported);
     // A field under its name from before 1.0.0, or a feature removed before it, stops the load with its replacement,

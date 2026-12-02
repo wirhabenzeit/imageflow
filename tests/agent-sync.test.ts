@@ -71,7 +71,7 @@ test('after a pull a write planned at the old revision fails with REVISION_CONFL
   const committed = { state: 'ready', revision: null, committed: true };
   assert.deepEqual(await afterSyncStep({ pulled: true }, () => state, async () => committed), { ...committed, sync: { ...state, pulled: true } });
   assert.deepEqual(await afterSyncStep({ warning: 'Behind.' }, () => ({ ...state, state: 'to-fetch' }), async () => committed),
-    { ...committed, sync: { state: 'to-fetch', automatic: true, warning: 'Behind.' } });
+    { ...committed, sync: { state: 'to-fetch', automatic: true, notice: 'Behind.' } });
   assert.equal(await afterSyncStep(undefined, () => state, async () => committed), committed, 'nothing to say: the reply is unchanged');
   checkedOutput('apply_book_changes', await afterSyncStep({ pulled: true }, () => state, async () => committed));
 });
