@@ -63,6 +63,7 @@ test('a text from Obsidian counts and shows as it prints: links by their text, w
   const note = '---\ntitle: Odeceixe – Monchique\n---\n\n> [!tip] Lunch\n> Fish in [[Monchique|town]] ==twice== %%check the price%% then ![[IMG_1.jpg]] [[Sagres#Cape]].\n';
   assert.equal(excerpt(note).body, 'Lunch Fish in town twice then Sagres > Cape.');
   assert.equal(words(note), 8);
+  assert.equal(excerpt('A == b and [[Sagres#Cape| ]].').body, 'A == b and Sagres > Cape.');
 });
 
 test('a text is named by its heading or header title wherever it is named, else by its file', () => {

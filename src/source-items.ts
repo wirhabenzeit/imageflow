@@ -4,6 +4,7 @@ import { photoName, sourceFileName, sourcePath } from './source-locations';
 import type { SourceReference } from './source-locations';
 import type { ProjectSummary } from './desktop';
 import { splitFrontmatter } from './frontmatter';
+import { wikilinkText } from './markdown';
 import type { TextMetaValue } from './frontmatter';
 
 // Source helpers live outside Sources.tsx so React fast refresh can treat that file as components only.
@@ -27,9 +28,8 @@ export const fileName = (path: SourceReference) => sourceFileName(path);
 // A YAML header is not part of the text (src/frontmatter.ts): words, excerpts and previews leave it out, and what
 // Obsidian adds to Markdown counts as the page prints it (src/markdown.ts): a wikilink by its text, no embeds or comments.
 const printed = (text: string) => text.replace(/%%[\s\S]*?%%/g, ' ').replace(/!\[\[[^[\]\n]*\]\]/g, ' ')
-  .replace(/\[\[([^[\]\n|]*)\|([^[\]\n]*)\]\]/g, (_, target: string, alias: string) => alias.trim() || target)
-  .replace(/\[\[([^[\]\n|]*)\]\]/g, (_, target: string) => target.split('#').filter((part) => part && !part.startsWith('^')).join(' > '))
-  .replace(/==/g, '').replace(/^(\s*>\s*)\[![^\]\s]+\][+-]?/gm, '$1');
+  .replace(/\[\[([^[\]\n|]*)(?:\|([^[\]\n]*))?\]\]/g, (_, target: string, alias?: string) => wikilinkText(target, alias))
+  .replace(/==([^\n]*?)==/g, '$1').replace(/^(\s*>\s*)\[![^\]\s]+\][+-]?/gm, '$1');
 // A word has a letter or digit: a quote's `>` or a list's `-` is none.
 export const words = (source: string) => printed(splitFrontmatter(source).body).split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 

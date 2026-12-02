@@ -85,3 +85,24 @@ test('a file in the trash, another extension or another file with the name is no
   assert.equal(await renamedOriginal(join(root, 'Vault', 'Portugal', 'Gone.md'), stamp), undefined);
   assert.equal(await renamedOriginal(note, undefined), undefined, 'nothing was read from it');
 });
+
+test('a note renamed only in case is found by its real name, which an unapproved one only is', async (t) => {
+  const root = await vault();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const before = join(root, 'Vault', 'Portugal', 'odeceixe.md');
+  await writeFile(before, 'Text.');
+  const stamp = await observation(before);
+  const after = join(root, 'Vault', 'Portugal', 'Odeceixe.md');
+  await rename(before, after);
+  const caseInsensitive = await stat(before).then(() => true, () => false);
+  if (!caseInsensitive) { t.skip('this volume tells names apart by case'); return; }
+  assert.equal(await renamedOriginal(before, stamp), after);
+  assert.equal(await renamedOriginal(before, stamp, true), after);
+  // Not approved at its path: never found in another folder.
+  const moved = join(root, 'Vault', 'Archive', 'Day.md');
+  await writeFile(moved, 'Text.');
+  const movedStamp = await observation(moved);
+  await rename(moved, join(root, 'Vault', 'Archive', '2026', 'Day.md'));
+  assert.equal(await renamedOriginal(moved, movedStamp, true), undefined);
+  assert.equal(await renamedOriginal(moved, movedStamp), join(root, 'Vault', 'Archive', '2026', 'Day.md'));
+});

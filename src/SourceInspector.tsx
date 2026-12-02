@@ -10,7 +10,7 @@ import { sheetLayoutLabel } from './layouts';
 import { Field } from './Fields';
 import type { Edit } from './Inspector';
 import { markdownToHtml } from './markdown';
-import { fileName, metaText, words } from './source-items';
+import { fileName, metaText, sourceTitle, words } from './source-items';
 import { splitFrontmatter } from './frontmatter';
 import type { SourceRef } from './source-items';
 import { captureFact, photoDate } from './photo-view';
@@ -124,7 +124,7 @@ export function SourceInspector({ summary, source, template, render, usage, writ
   return <div className="source-inspector">
     <div className="si-head">
       <p className="eyebrow">Text</p>
-      <h2>{fileName(path)}</h2>
+      <h2 title={fileName(path)}>{sourceTitle(summary, 'text', source.id)}</h2>
       <p className="muted si-source">{(() => { const origin = sourceOrigin(summary.sources?.['markdown:' + source.id]); return origin && <SourceBadge origin={origin} labelled />; })()}<span>{sourcePath(path)}</span></p>
       {summary.sources?.['markdown:' + source.id]?.problem && <p className="error-text">{summary.sources['markdown:' + source.id].problem}{summary.sources['markdown:' + source.id].cached ? ' · Showing cached text' : ''}</p>}
     </div>
@@ -145,7 +145,7 @@ export function SourceInspector({ summary, source, template, render, usage, writ
       setOpenError('');
       void window.imageflow?.documentAction('text', source.id).then((result) => { if ('error' in result) setOpenError(result.error); });
     }}>{commandLabel('asset-open')}</button>}
-    {summary.sources?.['markdown:' + source.id]?.obsidian && <button type="button" onClick={() => {
+    {writable && summary.sources?.['markdown:' + source.id]?.obsidian && <button type="button" onClick={() => {
       setOpenError('');
       void window.imageflow?.sourceAction({ action: 'open-obsidian', key: 'markdown:' + source.id }).then((result) => { if (result && 'error' in result) setOpenError(result.error); });
     }}>{commandLabel('asset-open-obsidian')}</button>}

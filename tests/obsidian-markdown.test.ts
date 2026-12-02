@@ -53,3 +53,30 @@ test('elements of a callout keep distinct flow keys', () => {
 test('plain Markdown is unchanged', () => {
   assert.equal(html('A [link](https://example.com) and [x] and = and %.'), '<p>A <a href="https://example.com">link</a> and [x] and = and %.</p>');
 });
+
+test('a wikilink or embed with emphasis characters in it is still one', () => {
+  assert.equal(html('See [[a *b* c]] and [[Note|*my* alias]].'), '<p>See a *b* c and *my* alias.</p>');
+  assert.equal(html('Before ![[my _draft_ photo.jpg]]after.'), '<p>Before after.</p>');
+  assert.equal(markdownBlocks('Via [[snake_case_note]].')[0].text, 'Via snake_case_note.');
+  assert.equal(html('Still *emphasis* here.'), '<p>Still <em>emphasis</em> here.</p>');
+});
+
+test('code and escaped delimiters are no comment or highlight', () => {
+  assert.equal(html('Use `%%` for comments.\n\nKept.\n\nEnd with `%%`.'),
+    '<p>Use <code>%%</code> for comments.</p><p>Kept.</p><p>End with <code>%%</code>.</p>');
+  assert.equal(html('```\n%%\n```\n\nKept.\n\n```\n%%\n```'), '<p>Kept.</p>');
+  assert.equal(html('A \\%% and \\== stay.\n\nKept %%gone%%.'), '<p>A %% and == stay.</p><p>Kept .</p>');
+  assert.equal(html('Code `[[a*b]]` stays.'), '<p>Code <code>[[a*b]]</code> stays.</p>');
+});
+
+test('a callout title ending in a hard break keeps the body apart', () => {
+  assert.equal(html('> [!note] Title  \n> Body.'),
+    '<blockquote data-callout="note"><p data-callout-title="" data-keep-next="">Title</p><p>Body.</p></blockquote>');
+  assert.equal(html('> [!note] Title\\\n> Body.'),
+    '<blockquote data-callout="note"><p data-callout-title="" data-keep-next="">Title</p><p>Body.</p></blockquote>');
+});
+
+test('a quote, list item or heading of only an embed or comment prints nothing', () => {
+  assert.equal(html('One.\n\n> ![[IMG_1.jpg]]\n\n- ![[IMG_1.jpg]]\n- Kept.\n\n# %%hidden%%\n\nTwo.'), '<p>One.</p><ul><li>Kept.</li></ul><p>Two.</p>');
+  assert.equal(markdownBlocks('- ![[IMG_1.jpg]]\n\n# %%hidden%%').length, 0);
+});

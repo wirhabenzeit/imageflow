@@ -34,7 +34,7 @@ import { printBook, printProof, savePdf } from './export';
 import { showSavePanel } from './save-panel';
 import { proofDensities } from '../src/proof-sheet';
 import type { ProofDensity } from '../src/proof-sheet';
-import { approveNetwork, approvedNetwork, bookTrusted, distrustBook, trustBook } from './source-access';
+import { approveNetwork, approvedNetwork, approvedSource, bookTrusted, distrustBook, trustBook } from './source-access';
 import { importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectManifest } from './project';
 import type { ImportProgress } from './project';
 import type { OpenProject } from './project';
@@ -91,6 +91,7 @@ import { previewPictures } from './preview-picture-cache';
 import { unreadableNotice } from '../src/away-originals';
 // A missing linked original is looked for under another name again after this long, should it turn up only later.
 const renameRetry = 30_000;
+const renameRetryLongest = 10 * 60_000;
 
 // `network` lists the origins this book's frames may reach now (ADR 0006): its preview, check, export and element
 // editor frames. Absent for frames that stay offline, such as template probes. `photos: 'preview'` serves the editor's
@@ -1549,19 +1550,26 @@ export class DocumentSession {
       this.linkedWatch = { signature, stop: () => stops.forEach((stop) => stop()) };
     })().catch((error) => this.notify({ error: String(error) }));
   }
-  /** When each missing linked original was last looked for under another name, by its key, path and stamp. */
-  private renamesLooked = new Map<string, number>();
+  /**
+   * When each missing linked original may be looked for again under another name, by its key, path and stamp: a
+   * while after it was, twice as long each time it was not found, up to `renameRetryLongest`.
+   */
+  private renamesLooked = new Map<string, { until: number; wait: number }>();
   private followingRenames = false;
+  private followRenamesAgain = false;
   /**
    * Linked texts and files that an app renamed or moved, such as Obsidian when a note's title changes, are found again
    * by their file and located there (ADR 0005, revised): the book refers to the new path, approved like the old one.
    * A file is looked for once a while after it went missing, so editing a book with a missing original costs nothing.
+   * One whose name changed only in case is at its path still for a case-insensitive volume, but no longer approved there.
    */
   private followRenamed(book: OpenProject) {
-    if (book.readOnly || this.followingRenames || this.closing) return;
+    if (book.readOnly || this.closing) return;
+    // Called again while looking, as when the book a found file is located in activates: it looks again after.
+    if (this.followingRenames) { this.followRenamesAgain = true; return; }
     const now = Date.now();
     const missing = sourceEntries(book).filter((source): source is FileSourceEntry => source.kind !== 'photo' && source.linked &&
-      book.sources?.[source.key]?.state === 'missing');
+      (book.sources?.[source.key]?.state === 'missing' || book.sources?.[source.key]?.state === 'unapproved'));
     if (!missing.length) return;
     this.followingRenames = true;
     void (async () => {
@@ -1570,9 +1578,14 @@ export class DocumentSession {
       for (const source of missing) {
         const observation = store.observed(source.key);
         const looked = source.key + '\n' + source.path + '\n' + observation;
-        if ((this.renamesLooked.get(looked) ?? 0) > now) continue;
-        this.renamesLooked.set(looked, now + renameRetry);
-        const path = await renamedOriginal(source.path, observation);
+        const last = this.renamesLooked.get(looked);
+        if (last && last.until > now) continue;
+        const wait = last ? Math.min(last.wait * 2, renameRetryLongest) : renameRetry;
+        this.renamesLooked.set(looked, { until: now + wait, wait });
+        // One not approved at its path is followed only if it was, and only to a name that differs in case.
+        const unapproved = book.sources?.[source.key]?.state === 'unapproved';
+        if (unapproved && !await approvedSource(book.folder, source)) continue;
+        const path = await renamedOriginal(source.path, observation, unapproved);
         if (path) found.set(source.key, path);
       }
       if (!found.size || this.closing) return;
@@ -1583,7 +1596,7 @@ export class DocumentSession {
           const current = sourceEntries(next).find((entry) => entry.key === key);
           if (!current || current.kind === 'photo' || !missing.some((source) => source.key === key && source.path === current.path)) continue;
           // Back at its path by now, as after an app's save that moves the file aside for a moment: it stays there.
-          if (await lstat(current.path).then(() => true, () => false)) continue;
+          if (await realpath(current.path).then((actual) => actual === current.path, () => false)) continue;
           next = await relocateSource(next, key, path).catch(() => next);
         }
         if (next === this.book) return;
@@ -1592,7 +1605,12 @@ export class DocumentSession {
       });
       if ('error' in result) console.warn('ImageFlow could not follow a renamed original:', result.error);
     })().catch((error) => console.warn('ImageFlow could not look for renamed originals:', error))
-      .finally(() => { this.followingRenames = false; });
+      .finally(() => {
+        this.followingRenames = false;
+        if (!this.followRenamesAgain) return;
+        this.followRenamesAgain = false;
+        this.followRenamed(this.book);
+      });
   }
   // The facts of the open book: the session's own, or a read-only set for a book this session only reads.
   private factsOf(book: OpenProject) { return book.readOnly ? AssetFacts.readOnly(book.folder) : AssetFacts.forBook(book.folder); }

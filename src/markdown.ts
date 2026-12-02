@@ -29,7 +29,7 @@ const blockTypes = { paragraph: 'paragraph', heading: 'heading', blockquote: 'bl
 const obsidianTokens = /%%|==|(!?)\[\[([^[\]\n|]*)(?:\|([^[\]\n]*))?\]\]/g;
 
 /** What a wikilink shows: its alias, or its target as Obsidian's reading view writes it (`Note > Heading`). */
-function wikilinkText(target: string, alias: string | undefined) {
+export function wikilinkText(target: string, alias: string | undefined) {
   if (alias?.trim()) return alias.trim();
   const [note, ...headings] = target.split('#').map((part) => part.trim());
   return [note, ...headings.filter((heading) => heading && !heading.startsWith('^'))].filter(Boolean).join(' > ');
@@ -48,12 +48,12 @@ function inline(children: readonly RootContent[]): Inline[] {
     if (node.type !== 'text') { pieces.push({ node }); continue; }
     let last = 0;
     for (const match of node.value.matchAll(obsidianTokens)) {
-      if (match.index > last) pieces.push({ text: node.value.slice(last, match.index) });
+      if (match.index > last) pieces.push({ text: restore(node.value.slice(last, match.index)) });
       last = match.index + match[0].length;
       if (match[0] === '%%' || match[0] === '==') pieces.push({ delimiter: match[0] });
-      else if (!match[1]) pieces.push({ text: wikilinkText(match[2], match[3]) });
+      else if (!match[1]) pieces.push({ text: wikilinkText(restore(match[2]), match[3] === undefined ? undefined : restore(match[3])) });
     }
-    if (last < node.value.length) pieces.push({ text: node.value.slice(last) });
+    if (last < node.value.length) pieces.push({ text: restore(node.value.slice(last)) });
   }
   const paired = (delimiter: '%%' | '==', list: Piece[]) => {
     const at = list.flatMap((piece, i) => 'delimiter' in piece && piece.delimiter === delimiter ? [i] : []);
@@ -78,18 +78,44 @@ function inline(children: readonly RootContent[]): Inline[] {
   });
 }
 
-/**
- * A comment that spans lines may hold whole blocks, so it is blanked in the source before parsing, the way the
- * header is: offsets still count from the start of the file. One within a line is resolved with the line's text.
+/*
+ * Characters of the source that Markdown would read otherwise than Obsidian does stand in for themselves as
+ * placeholders while it is parsed, one UTF-16 unit each, so offsets still count from the start of the file: an
+ * escaped `\%%` or `\==` is no delimiter, and `*` or `_` in a wikilink is no emphasis. Text is restored as it prints.
  */
-function blankComments(body: string) {
-  const at = [...body.matchAll(/%%/g)].map((match) => match.index);
-  let result = body;
+const placeholders: Record<string, string> = { '\uE000': '%', '\uE001': '=', '\uE002': '*', '\uE003': '_', '\uE004': '' };
+const restore = (text: string) => text.replace(/[\uE000-\uE004]/g, (char) => placeholders[char]);
+
+/**
+ * The source as it is parsed. Code is left as written. A comment that spans lines may hold whole blocks, so it is
+ * blanked before parsing, the way the header is; one within a line is resolved with the line's text.
+ */
+function prepare(body: string) {
+  if (!/%%|\\[%=]|\[\[/.test(body)) return body;
+  const code: [number, number][] = [];
+  const collect = (node: Root | RootContent) => {
+    if ((node.type === 'code' || node.type === 'inlineCode') && node.position) code.push([node.position.start.offset!, node.position.end.offset!]);
+    else if ('children' in node) node.children.forEach(collect);
+  };
+  collect(fromMarkdown(body));
+  const inCode = (at: number) => code.some(([start, end]) => at >= start && at < end);
+  const chars = body.split('');
+  for (const match of body.matchAll(/\\+(?=%%|==)/g)) {
+    // An odd run of backslashes escapes the delimiter after it; an even one escapes itself.
+    const at = match.index + match[0].length - 1;
+    if (match[0].length % 2 && !inCode(at)) { chars[at] = '\uE004'; chars[at + 1] = chars[at + 1] === '%' ? '\uE000' : '\uE001'; }
+  }
+  for (const match of chars.join('').matchAll(/!?\[\[[^[\]\n]*\]\]/g)) {
+    for (let at = match.index; at < match.index + match[0].length; at++) {
+      if ((chars[at] === '*' || chars[at] === '_') && !inCode(at)) chars[at] = chars[at] === '*' ? '\uE002' : '\uE003';
+    }
+  }
+  const at = [...chars.join('').matchAll(/%%/g)].map((match) => match.index).filter((index) => !inCode(index));
   for (let i = 0; i + 1 < at.length; i += 2) {
     const [start, end] = [at[i], at[i + 1] + 2];
-    if (body.slice(start, end).includes('\n')) result = result.slice(0, start) + body.slice(start, end).replace(/[^\r\n]/g, ' ') + result.slice(end);
+    if (chars.slice(start, end).includes('\n')) for (let k = start; k < end; k++) if (chars[k] !== '\n' && chars[k] !== '\r') chars[k] = ' ';
   }
-  return result;
+  return chars.join('');
 }
 
 const calloutMarker = /^\[!([^\]\s]+)\][+-]?[ \t]*/;
@@ -101,10 +127,15 @@ function calloutOf(node: Blockquote): Callout | undefined {
   const marker = lead?.type === 'text' ? calloutMarker.exec(lead.value) : null;
   if (!marker || first?.type !== 'paragraph' || lead?.type !== 'text') return;
   const children: PhrasingContent[] = [{ ...lead, value: lead.value.slice(marker[0].length) }, ...first.children.slice(1)];
-  // The title is the rest of the marker's line; the paragraph's next lines are the callout's first paragraph.
-  const split = children.findIndex((child) => child.type === 'text' && child.value.includes('\n'));
+  // The title is the rest of the marker's line, which may end in a hard break; the paragraph's next lines are the
+  // callout's first paragraph.
+  const split = children.findIndex((child) => child.type === 'break' || child.type === 'text' && child.value.includes('\n'));
   let title = children, body: PhrasingContent[] = [];
-  if (split >= 0) {
+  if (split >= 0 && children[split].type === 'break') {
+    title = children.slice(0, split);
+    body = children.slice(split + 1);
+    if (body[0]?.type === 'text') body[0] = { ...body[0], value: body[0].value.replace(/^\n/, '') };
+  } else if (split >= 0) {
     const text = children[split] as Extract<PhrasingContent, { type: 'text' }>;
     const cut = text.value.indexOf('\n');
     title = [...children.slice(0, split), { type: 'text', value: text.value.slice(0, cut) }];
@@ -120,7 +151,8 @@ const calloutChildren = (node: Blockquote, callout: Callout) =>
   [...(callout.title ? [callout.title] : []), ...(callout.body ? [callout.body] : []), ...node.children.slice(1)];
 
 function plain(node: Root | RootContent): string {
-  if (node.type === 'text' || node.type === 'inlineCode') return node.value;
+  if (node.type === 'text') return restore(node.value);
+  if (node.type === 'inlineCode') return node.value;
   if (node.type === 'break') return ' ';
   if (!('children' in node)) return '';
   const block = node.type === 'root' || node.type === 'blockquote' || node.type === 'list' || node.type === 'listItem';
@@ -137,7 +169,7 @@ export function markdownToHtml(source: string) {
 // Keep source offsets for the continuation engine from the text-flow spike. A YAML header is not part of the text;
 // it is blanked in place, so offsets still count from the start of the file.
 export function markdownBlocks(source: string): MarkdownBlock[] {
-  const root = fromMarkdown(blankComments(splitFrontmatter(source).body));
+  const root = fromMarkdown(prepare(splitFrontmatter(source).body));
   const definitions = new Map<string, Definition>();
   function collect(node: Root | RootContent) {
     if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
@@ -159,29 +191,32 @@ export function markdownBlocks(source: string): MarkdownBlock[] {
         if (!html.trim()) return '';
         return tight ? html : wrap('p', html, titles.has(node) ? ' data-callout-title="" data-keep-next=""' : '');
       }
-      case 'heading': return wrap('h' + node.depth);
-      case 'text': return escape(node.value);
+      // A heading, quote or list item that held only an embed or a comment prints nothing either.
+      case 'heading': { const html = children(); return html.trim() ? wrap('h' + node.depth, html) : ''; }
+      case 'text': return escape(restore(node.value));
       case 'emphasis': return wrap('em');
       case 'strong': return wrap('strong');
       case 'link':
       case 'linkReference': {
-        const url = node.type === 'link' ? node.url : definitions.get(node.identifier)?.url;
+        const found = node.type === 'link' ? node.url : definitions.get(node.identifier)?.url;
+        const url = found && restore(found);
         return url && /^(https?:|mailto:)/i.test(url) ? wrap('a', children(), ' href="' + escape(url) + '"') : children();
       }
       case 'inlineCode': return wrap('code', escape(node.value));
       case 'break': return '<br>';
       case 'blockquote': {
         const callout = calloutOf(node);
-        if (!callout) return wrap('blockquote');
+        if (!callout) { const html = children(); return html.trim() ? wrap('blockquote', html) : ''; }
         if (callout.title) titles.add(callout.title);
         return wrap('blockquote', calloutChildren(node, callout).map((child) => render(child)).join(''), ' data-callout="' + escape(callout.type) + '"');
       }
       case 'list': {
         const start = node.ordered && node.start != null ? ' start="' + node.start + '"' : '';
         const items = node.children.map((item) => render(item, !node.spread && !item.spread)).join('');
+        if (!items) return '';
         return wrap(node.ordered ? 'ol' : 'ul', items, start);
       }
-      case 'listItem': return wrap('li', node.children.map((child) => render(child, tight)).join(''));
+      case 'listItem': { const html = node.children.map((child) => render(child, tight)).join(''); return html.trim() ? wrap('li', html) : ''; }
       case 'thematicBreak': return inner ? '' : '<hr' + range + '>';
       default: return '';
     }
