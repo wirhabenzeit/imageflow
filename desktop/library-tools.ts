@@ -45,7 +45,7 @@ const conflictMessages: Record<Conflict['reason'], string> = {
   'changed': 'The library has other files under this ID and version. Raise version in the template declaration and save again, or pass replaceHash to replace the entry.',
   'older': 'The library has a later version of this template. Raise version, or pass replaceHash to replace the later version.',
   'built-in': 'This ID belongs to a template that ships with ImageFlow. Give the template its own id, or pass replaceHash to hide the built-in template behind this one.',
-  'replaced-meanwhile': 'replaceHash does not match the library entry with this ID, which may have changed. Call list_templates and decide again.',
+  'replaced-meanwhile': 'replaceHash does not match the library entry with this ID, which may have changed. Call list_library_templates and decide again.',
 };
 
 /**
@@ -71,12 +71,12 @@ export async function saveTemplateToLibrary(library: TemplateLibrary, folder: st
   if (result.status === 'cancelled') {
     const found = decided?.conflict;
     if (!found) throw new AuthoringError('LIBRARY_SAVE_FAILED', 'The template was not saved to the library.');
-    return { status: 'conflict' as const, template: saved, reason: found.reason, current: identity(found.current), message: conflictMessages[found.reason] };
+    return { status: 'conflict' as const, template: saved, reason: found.reason, current: identity(found.current), notice: conflictMessages[found.reason] };
   }
   if (result.status === 'unchanged') {
     const current = (await library.list()).find((entry) => entry.id === result.id);
     return { status: 'unchanged' as const, template: { ...saved, ...(current ? { hash: current.hash } : {}) },
-      message: 'The library already has this template with these files.' };
+      notice: 'The library already has this template with these files.' };
   }
   const network = decided?.plan.info.network ?? [];
   return {

@@ -130,7 +130,7 @@ export function diagnosticsSince(seen: Map<string, ReadonlySet<string>>, session
   if (!known.length) return { diagnostics };
   const count = (severity: string) => known.filter((diagnostic) => diagnostic.severity === severity).length;
   return { diagnostics: fresh, diagnosticsUnchanged: { errors: count('error'), warnings: count('warning'), ...(resolved ? { resolved } : {}),
-    note: 'Findings this connection was given before and that are still there are counted, not listed; check_book with include: ["occurrences"] lists every finding.' } };
+    notice: 'Findings this connection was given before and that are still there are counted, not listed; check_book with include: ["occurrences"] lists every finding.' } };
 }
 
 /**
@@ -917,7 +917,7 @@ export function createAuthoringService(hooks: Hooks) {
           ...(template?.basedOn ? { basedOn: template.basedOn } : {}) },
         matchesSavedHash,
         // What a mismatch means, which agents asked for (API-004), and how a fork tells itself apart (API-003).
-        ...(matchesSavedHash === false ? { note: 'The template files differ from the library template this book was made from (saved). ' +
+        ...(matchesSavedHash === false ? { notice: 'The template files differ from the library template this book was made from (saved). ' +
           'That is expected once template/ has been edited: the book renders and exports its own copy, and nothing updates saved.hash, which records where the template came from.' +
           (template?.id === project?.template.id && !template?.basedOn ? ' If the template is now a fork, give it an id of its own and name the original as basedOn: { id, version }, so it is not mistaken for an outdated copy.' : '') } : {}),
       };

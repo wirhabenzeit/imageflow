@@ -26,8 +26,8 @@ type FormatOutput = {
   /** Effective photo resolution in ppi. Below `min` blocks print export; export downsamples to `max`. */
   resolution?: Resolution;
   minTextSize?: Length;
-  /** Maximum PDF size in bytes. */
-  maxFileSize?: { pages: number; cover?: number };
+  /** Maximum size in bytes of the PDF this format exports: the content PDF, or the cover PDF for a cover format. */
+  maxFileSize?: number;
 };
 /** A format with facing pages: layouts are designed as spreads. */
 export type FacingFormat = {
@@ -61,7 +61,7 @@ export type SinglePageFormat = {
 };
 export type PrintFormat = FacingFormat | SinglePageFormat;
 
-export type CoverOutput = Omit<FormatOutput, 'maxFileSize'> & { maxFileSize?: number };
+export type CoverOutput = FormatOutput;
 export type CoverWidths = { spine: Length; flaps?: { back: Length; front: Length } };
 export type CoverFormat = {
   kind: 'wrap';

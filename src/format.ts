@@ -19,7 +19,7 @@ export const printOutputSchema = z.object({
   transparency: z.enum(['allow', 'forbid'], "transparency must be 'allow' or 'forbid'."),
   resolution: resolution.optional(),
   minTextSize: positiveLength.optional(),
-  maxFileSize: z.object({ pages: z.number().positive(), cover: z.number().positive().optional() }).optional(),
+  maxFileSize: z.int().positive().optional(),
 });
 const common = {
   label: z.string().trim().min(1),

@@ -1,4 +1,5 @@
 import { exportAction, testBook } from './ui-actions.mjs';
+import { packagedMacExecutable } from './mac-paths.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -12,11 +13,16 @@ import { _electron } from 'playwright-core';
 // (except the warnings tests/compat/expected.json records for a book), keep
 // their format, page count and trim size (tests/compat/expected.json), export a print PDF with one trimmed page per
 // book page, and are not rewritten by any of it. A book in a newer book format is refused with
-// a request to update ImageFlow and left unchanged. See tests/compat/README.md.
+// a request to update ImageFlow and left unchanged, and so is a template that needs a later template contract or a
+// capability this app does not have. See tests/compat/README.md.
+//
+// --packaged runs the same against the packaged app (out/, after `npm run package:mac`), which #77 asks for before a
+// release: `npm run test:packaged:existing` includes it.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const build = join(root, '.build');
 const books = join(root, 'tests', 'compat', 'books');
 const expected = JSON.parse(await readFile(join(root, 'tests', 'compat', 'expected.json'), 'utf8'));
+const packaged = process.argv.includes('--packaged');
 const work = await mkdtemp(join(build, 'compat-books-'));
 
 // `assets-meta.json` is derived: opening a book writes it in the background, outside the save journal (ADR 0010), so
@@ -46,7 +52,8 @@ const near = (actual, wanted, message) => assert.ok(Math.abs(actual - wanted) < 
 
 let app;
 try {
-  app = await _electron.launch({ executablePath: electron, args: [join(build, 'desktop'), '--user-data-dir=' + join(work, 'profile')],
+  app = await _electron.launch({ executablePath: packaged ? packagedMacExecutable(root) : electron,
+    args: [...(packaged ? [] : [join(build, 'desktop')]), '--user-data-dir=' + join(work, 'profile')],
     env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }, timeout: 15000 });
   for (const name of Object.keys(expected)) {
     const want = expected[name];
@@ -99,6 +106,35 @@ try {
   const before = await contents(newer);
   await assert.rejects(testBook(app, newer), /newer version of ImageFlow.*Update ImageFlow/s);
   assert.deepEqual(await contents(newer), before);
+
+  // So is a template that needs more than this app has: a later template contract, or a capability it does not know.
+  // The book opens, shows the request instead of its pages, and stays as it was.
+  // Each also declares what this app does not know and a name it retired, as a later template may: neither is reported.
+  for (const [label, from, to] of [['contract', 'contract: 1,', 'contract: 2, layouts: {}, lable: 7,'],
+    ['capability', 'contract: 1,', "contract: 1, requires: ['a-capability-from-later'], layouts: {}, lable: 7,"]]) {
+    const folder = join(work, 'newer-' + label + '.imageflow');
+    await cp(join(books, first), folder, { recursive: true });
+    const entry = join(folder, 'template', 'index.tsx');
+    const source = await readFile(entry, 'utf8');
+    assert.ok(source.includes(from), 'the compatibility book declares its contract as expected');
+    await writeFile(entry, source.replace(from, to));
+    const before = await contents(folder);
+    const w = await testBook(app, folder);
+    w.setDefaultTimeout(60000);
+    const frame = w.frameLocator('iframe.book-frame-book[data-current]');
+    await w.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current]'));
+    let status;
+    for (const start = Date.now(); Date.now() - start < 60000; await new Promise((resolve) => setTimeout(resolve, 200))) {
+      status = await frame.locator('body').evaluate(() => window.imageflowRenderStatus).catch(() => undefined);
+      if (status?.state === 'error' || status?.state === 'ready') break;
+    }
+    assert.equal(status?.state, 'error', label + ': ' + JSON.stringify(status)?.slice(0, 400));
+    assert.match(status.message, /^This template (was made for a newer version of ImageFlow|requires ImageFlow features this app does not provide)/, label + ': ' + status.message);
+    assert.match(status.message, /Update ImageFlow/, label);
+    assert.equal(status.declarationIssues?.length, 1, label + ': ' + JSON.stringify(status.declarationIssues));
+    assert.deepEqual(await contents(folder), before, label + ': the book was changed');
+    await w.close();
+  }
   console.log('ImageFlow compatibility book smoke test passed.');
 } finally {
   await app?.close();

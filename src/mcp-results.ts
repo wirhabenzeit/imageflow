@@ -64,7 +64,7 @@ export const templateIdentitySchema = z.looseObject({
     basedOn: z.looseObject({ id: z.string(), version: z.string() }).optional() })
     .describe('Identity declared by the template files now, and the library hash of those files.'),
   matchesSavedHash: z.boolean().nullable().describe('Whether the template files are unchanged since the book was made; null when either hash is unknown.'),
-  note: z.string().optional().describe('What a mismatch means.'),
+  notice: z.string().optional().describe('What a mismatch means.'),
 });
 
 const pageImage = {
@@ -229,7 +229,7 @@ export const mcpOutputSchemas = {
     leftoverNodeModules: z.boolean().optional().describe('template/node_modules exists. The book does not use it; ask the user before deleting it.'),
     notice: z.string().optional(),
   }),
-  list_templates: z.looseObject({
+  list_library_templates: z.looseObject({
     templates: z.array(libraryEntry),
   }),
   read_library_template: z.looseObject({
@@ -245,7 +245,7 @@ export const mcpOutputSchemas = {
     reason: z.enum(['changed', 'older', 'built-in', 'replaced-meanwhile']).optional(),
     current: libraryVersion.optional().describe('The entry a conflict would replace.'),
     replaced: libraryVersion.optional(),
-    message: z.string().optional(), notice: z.string().optional(),
+    notice: z.string().optional(),
   }),
   import_sources: z.looseObject({
     state, revision, committed: z.union([z.boolean(), z.literal('pending')]),
@@ -281,7 +281,7 @@ export const mcpOutputSchemas = {
     pulled: z.string().optional(),
     changed: z.boolean().optional(),
     history: history.optional(),
-    message: z.string(),
+    notice: z.string(),
   }),
 };
 

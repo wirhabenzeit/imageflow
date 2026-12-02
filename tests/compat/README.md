@@ -15,8 +15,8 @@ are byte-identical to the samples', so git stores them only once. They were last
 were fixed for 1.0.0 (`ctx.pageNumbers`, `pageCount`, `min`/`max` in the print output; see
 [compatibility](../../docs/template-api/compatibility.md#persistence-and-evolution)): a template with the old names no
 longer loads, on purpose, so the books of before could not stay; and written again when the deprecated template
-features were removed and the starter's `vendor/LICENSES/` was completed. They hold Photobook starter 0.14.1, with its
-cover and page layouts and the sample's recorded route, Wall calendar 1.3.0 and Typography 0.2.0.
+features were removed and the starter's `vendor/LICENSES/` was completed. They were written once more when a format's `maxFileSize` became a number. They hold Photobook starter 0.14.2, with its
+cover and page layouts and the sample's recorded route, Wall calendar 1.3.1 and Typography 0.2.0.
 
 - `tests/compat-books.test.ts` (unit tests, every CI run): each book opens with the current schema, resolves every
   source, bundles its own template copy with the recorded hash, and is not changed by opening. A book with a newer

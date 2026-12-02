@@ -10,7 +10,7 @@ import { languageTag } from '../src/language';
 import { p } from '../src/parameters';
 import { projectSchema } from '../src/project';
 import type { RenderProject } from '../src/project';
-import { box, chooseFormat, defineTemplate, normalizeTemplate, runtime, spreadFor, SpreadView, templateInfo, templateSchema } from '../src/template';
+import { box, chooseFormat, defineTemplate, normalizeTemplate, runtime, spreadFor, SpreadView, templateInfo, templateSchema, unsupportedTemplate } from '../src/template';
 import type { RenderContext } from '../src/template';
 
 const templateInfoOf = (declared: Parameters<typeof chooseFormat>[0]) => templateInfo(chooseFormat(declared));
@@ -60,7 +60,7 @@ test('output fields under their names from before 1.0.0 are named with their rep
   ]);
   assert.deepEqual(renamedFields({ formats: { a4: { output: { minimumTextSize: pt(6) } } }, coverFormats: { a4: { output: { maximumFileSize: 1 } } } }).map(({ path }) => path),
     ['formats.a4.output.minimumTextSize', 'coverFormats.a4.output.maximumFileSize']);
-  const current = { ...format, output: { ...format.output, minTextSize: pt(6), maxFileSize: { pages: 1 }, resolution: { min: 150, target: 300, max: 300 } } };
+  const current = { ...format, output: { ...format.output, minTextSize: pt(6), maxFileSize: 1, resolution: { min: 150, target: 300, max: 300 } } };
   assert.deepEqual(renamedFields({ format: current, formats: undefined, coverFormats: null }), []);
   assert.ok(formatSchema.safeParse(current).success);
   assert.deepEqual(renamedFields(null), []);
@@ -116,6 +116,37 @@ test('declarations removed before 1.0.0 stop the load and name what replaces the
   assert.deepEqual(removedFeatures({ format, spreads: { main: { label: 'Main', span: 'page', sides: ['left'], render } } }), []);
   assert.deepEqual(removedFeatures({ format: null, spreads: 'none' }), []);
   assert.deepEqual(removedFeatures(undefined), []);
+  // A format's file-size limit is one number, as a cover format's always was.
+  assert.deepEqual(removedFeatures({ format: { output: { maxFileSize: { pages: 500, cover: 2 } } }, formats: { a4: { output: { maxFileSize: { pages: 7 } } } },
+    coverFormats: { wrap: { output: { maxFileSize: 2 } } } }), [
+    { path: 'format.output.maxFileSize', message: 'maxFileSize is one number of bytes now, not { pages }. Use format.output.maxFileSize: 500. The cover\'s limit goes in its cover format, as its output.maxFileSize.' },
+    { path: 'formats.a4.output.maxFileSize', message: 'maxFileSize is one number of bytes now, not { pages }. Use formats.a4.output.maxFileSize: 7.' },
+  ]);
+  assert.deepEqual(removedFeatures({ format: { output: { maxFileSize: 1 } } }), []);
+});
+
+test('a template for a later contract asks for a newer ImageFlow', () => {
+  const declared = { id: 'later', version: '1', format, spreads: { main: { label: 'Main', render: () => null } } };
+  const later = templateSchema.safeParse({ ...declared, contract: 2 });
+  assert.equal(later.success, false);
+  assert.match(later.error!.issues.find(({ path }) => path[0] === 'contract')!.message, /newer version of ImageFlow \(template contract 2;.*Update ImageFlow/);
+  // Anything else that is not the contract keeps the schema's own message.
+  const wrong = templateSchema.safeParse({ ...declared, contract: 'one' });
+  assert.doesNotMatch(wrong.error!.issues.find(({ path }) => path[0] === 'contract')!.message, /Update ImageFlow/);
+  assert.ok(templateSchema.safeParse({ ...declared, contract: 1 }).success);
+});
+
+test('a template for a later ImageFlow is known before its declaration is checked', () => {
+  // What a later contract may look like: fields contract 1 rejects, names it retired, properties it does not know.
+  const later = { id: { name: 'later' }, version: 2, contract: 2, layouts: {}, format: { ...format, output: { ...format.output, maximumFileSize: 1 } } };
+  assert.deepEqual(unsupportedTemplate(later), { path: 'contract',
+    message: 'This template was made for a newer version of ImageFlow (template contract 2; this version runs contract 1). Update ImageFlow to use it.' });
+  const capable = unsupportedTemplate({ id: 'x', version: '1', contract: 1, requires: ['physical-covers', 'holograms', 7], holograms: {} });
+  assert.equal(capable?.path, 'requires');
+  assert.match(capable!.message, /does not provide: holograms\. Update ImageFlow\./);
+  for (const fine of [{ contract: 1 }, { contract: 1, requires: ['physical-covers'] }, { contract: '2' }, { contract: 0 }, { contract: 1.5 }, { requires: 'all' }, null, 'template']) {
+    assert.equal(unsupportedTemplate(fine), undefined, JSON.stringify(fine));
+  }
 });
 
 test('contract 1 accepts calendar and map declarations without feature opt-ins', () => {

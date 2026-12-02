@@ -77,7 +77,7 @@ try {
   assert.match((await window.evaluate(()=>window.imageflow.installMcp('claude'))).error,/only available to Settings/);
   await closeSettings(app);
   const tools = await client.listTools();
-  assert.deepEqual(tools.tools.map(t=>t.name).sort(),['apply_book_changes','check_book','get_authoring_context','import_sources','inspect_book','list_book_checkpoints','list_books','list_templates','read_library_template','rebuild_dependencies','rename_source','resolve_sync_conflicts','save_template_to_library'].sort());
+  assert.deepEqual(tools.tools.map(t=>t.name).sort(),['apply_book_changes','check_book','get_authoring_context','import_sources','inspect_book','list_book_checkpoints','list_books','list_library_templates','read_library_template','rebuild_dependencies','rename_source','resolve_sync_conflicts','save_template_to_library'].sort());
   // The skill comes with the connection, from the files beside the bridge (outside app.asar in a package).
   assert.ok((await client.listResources()).resources.some(r=>r.uri==='skill://imageflow-templates/SKILL.md'));
   const reference=await client.readResource({uri:'skill://imageflow-templates/references/authoring-workflow.md'});
@@ -136,7 +136,7 @@ try {
   }
   // The template library: list it, save the book's template, and get a conflict instead of a dialog for other files
   // under the same version.
-  let library=await good('list_templates');
+  let library=await good('list_library_templates');
   assert.ok(library.templates.some(t=>t.source==='built-in'));
   assert.ok(library.templates.every(t=>!('importedFrom' in t)));
   // A built-in template's files, compared with the book's, and one of them read (API-002).
@@ -146,7 +146,7 @@ try {
   assert.match((await good('read_library_template',{template:'imageflow-starter',path:'CHANGELOG.md'})).text,/^# Photobook starter/);
   const saved=await good('save_template_to_library',{project});
   assert.equal(saved.status,'saved',JSON.stringify(saved));
-  library=await good('list_templates');
+  library=await good('list_library_templates');
   const savedEntry=library.templates.find(t=>t.id==='mcp-test');
   assert.equal(savedEntry?.hash,saved.template.hash);
   assert.equal((await good('save_template_to_library',{project})).status,'unchanged');

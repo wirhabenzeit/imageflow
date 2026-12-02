@@ -58,8 +58,9 @@ Before 1.0.0 these names of the template API changed, without aliases. A templat
 | `output.resolution: { minimum, target, maximum }` | `{ min, target, max }` |
 | `output.minimumTextSize` | `output.minTextSize` |
 | `output.maximumFileSize` (formats and cover formats) | `output.maxFileSize` |
+| `output.maxFileSize: { pages, cover }` of a format | `output.maxFileSize`, a number of bytes; the cover's limit is the cover format's `output.maxFileSize` |
 
-A template that declares one of the old `output` names fails to load, with an error naming the old field and the new one. An old context name reads as `undefined`: type checking the template (`tsc`, or `check_book` with `typescript: true`) reports each use, and without it a page number is missing or the layout fails to render with the JavaScript error. `anchor.page`, `geometry.page()`, the `page` builder, `<Page>`, `credit.pages` and a spread's `pages` in `ctx.book.spreads` keep their names.
+A template that declares one of the old `output` names, or `maxFileSize` as an object, fails to load, with an error naming the old field and the new one. An old context name reads as `undefined`: type checking the template (`tsc`, or `check_book` with `typescript: true`) reports each use, and without it a page number is missing or the layout fails to render with the JavaScript error. `anchor.page`, `geometry.page()`, the `page` builder, `<Page>`, `credit.pages` and a spread's `pages` in `ctx.book.spreads` keep their names.
 
 ## Preview limitations
 

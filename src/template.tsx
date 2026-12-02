@@ -506,6 +506,25 @@ function withSpans(template: unknown) {
 }
 
 // A template declares one print format, or several named formats the user chooses between in template controls.
+/** A template made for a later template contract: this app cannot run it, and says so as a newer book does. */
+export const newerContractMessage = (contract: number) => 'This template was made for a newer version of ImageFlow (template contract ' +
+  contract + '; this version runs contract 1). Update ImageFlow to use it.';
+const missingCapabilitiesMessage = (missing: string[]) => 'This template requires ImageFlow features this app does not provide: ' +
+  missing.join(', ') + '. Update ImageFlow. This app provides: ' + capabilities.join(', ') + '.';
+const missingCapabilities = (required: unknown) => Array.isArray(required)
+  ? required.filter((name): name is string => typeof name === 'string' && !(capabilities as readonly string[]).includes(name)) : [];
+/**
+ * Why this app cannot run a template at all, when it was made for a later one: a later contract, or a capability this
+ * app does not have. Asked before the declaration is checked (as `unsupportedBookMessage` is for a book), because such a
+ * template may declare what contract 1 does not know, and those findings would bury the one thing to do: update.
+ */
+export function unsupportedTemplate(declared: unknown): { path: string; message: string } | undefined {
+  if (!plainRecord(declared)) return undefined;
+  const { contract, requires } = declared;
+  if (typeof contract === 'number' && Number.isInteger(contract) && contract > 1) return { path: 'contract', message: newerContractMessage(contract) };
+  const missing = missingCapabilities(requires);
+  return missing.length ? { path: 'requires', message: missingCapabilitiesMessage(missing) } : undefined;
+}
 export const templateSchema = z.preprocess(withSpans, z.object({
   id: identifier,
   version: z.string().min(1),
@@ -520,14 +539,11 @@ export const templateSchema = z.preprocess(withSpans, z.object({
   // The book's language, a BCP 47 tag set as `lang` on every rendered page, so hyphenation and :lang() follow it (API-024).
   language: z.string().refine((tag) => languageTag(tag) !== undefined, 'This is not a language tag. ' + languageHint)
     .transform((tag) => languageTag(tag)!).optional(),
-  contract: z.literal(1),
+  contract: z.literal(1, { error: ({ input }) => typeof input === 'number' && Number.isInteger(input) && input > 1 ? newerContractMessage(input) : undefined }),
   // Optional extensions beyond the contract-1 baseline. Baseline names in older templates remain valid.
   requires: z.array(z.string()).optional().superRefine((required, context) => {
-    const missing = (required ?? []).filter((name) => !(capabilities as readonly string[]).includes(name));
-    if (missing.length) {
-      context.addIssue({ code: 'custom', message: 'This template requires ImageFlow features this app does not provide: ' +
-        missing.join(', ') + '. Update ImageFlow. This app provides: ' + capabilities.join(', ') + '.' });
-    }
+    const missing = missingCapabilities(required);
+    if (missing.length) context.addIssue({ code: 'custom', message: missingCapabilitiesMessage(missing) });
   }),
   // HTTPS origins editors and RenderedImage.draw may reach after user approval (ADR 0006).
   network: z.array(z.string().regex(/^https:\/\/(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{1,5})?$/,

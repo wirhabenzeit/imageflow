@@ -33,11 +33,11 @@ try {
   await writeFile(projectFile, JSON.stringify(project));
   const templateFile = join(folder, 'template/index.tsx');
   const template = await readFile(templateFile, 'utf8');
-  const withLegacyLimit = template.replace('blurbJacket: blurb.format,',
-    'blurbJacket: { ...blurb.format, output: { ...blurb.format.output, maxFileSize: { pages: 500_000_000, cover: 1024 } } },');
-  assert.notEqual(withLegacyLimit, template);
+  const withCoverLimit = template.replace('blurbJacket: blurb.coverFormat }',
+    'blurbJacket: { ...blurb.coverFormat, output: { ...blurb.coverFormat.output, maxFileSize: 1024 } } }');
+  assert.notEqual(withCoverLimit, template);
   // A cover element with an editor of its own, which reads the book (context.book) as a spread's editors do.
-  const withBadge = withLegacyLimit.replace("boxes: { hero: { type: 'photo', label: 'Cover photo' } },",
+  const withBadge = withCoverLimit.replace("boxes: { hero: { type: 'photo', label: 'Cover photo' } },",
     `boxes: { hero: { type: 'photo', label: 'Cover photo' } },
       elements: { badge: { label: 'Badge', parameters: { badge: p.string({ label: 'Badge text', default: 'New' }) },
         editor: { label: 'Edit badge', parameters: ['badge'], component: ({ values, set, commit, context }) =>
@@ -298,7 +298,7 @@ try {
   await onCover(window, '[data-element="badge"]').filter({ hasText: 'Signed' }).waitFor();
 
   let destination = 0;
-  async function exportPdf(name, pageCount, width, height, trimWidth, trimHeight, expectLegacyLimit = false) {
+  async function exportPdf(name, pageCount, width, height, trimWidth, trimHeight, expectCoverLimit = false) {
     const filePath = join(work, 'proof-' + destination++ + '.pdf');
     await app.evaluate(({ dialog }, filePath) => {
       globalThis.coverExportDetails = [];
@@ -316,7 +316,7 @@ try {
       if (Date.now() - wait > 60000) throw new Error('No PDF was saved at ' + filePath);
     }
     await window.waitForFunction(() => document.querySelector('.status-bar .status')?.textContent.includes('PDF saved.'));
-    assert.equal((await app.evaluate(() => globalThis.coverExportDetails)).some((detail) => /the format allows 0 MB/.test(detail)), expectLegacyLimit);
+    assert.equal((await app.evaluate(() => globalThis.coverExportDetails)).some((detail) => /the format allows 0 MB/.test(detail)), expectCoverLimit);
     const pdf = await PDFDocument.load(await readFile(filePath));
     assert.equal(pdf.getPageCount(), pageCount);
     const first = pdf.getPage(0);

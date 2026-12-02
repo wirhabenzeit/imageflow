@@ -1511,11 +1511,11 @@
         "PageInsets": "type PageInsets = { top: Length; bottom: Length; left: Length; right: Length; };",
         "Span": "export type Span = 'spread' | 'page';",
         "Resolution": "export type Resolution = { min: number; target: number; max: number; };",
-        "FormatOutput": "type FormatOutput = { container: 'pdf'; colorSpace: 'sRGB'; transparency: 'allow' | 'forbid'; resolution?: Resolution; minTextSize?: Length; maxFileSize?: { pages: number; cover?: number; }; };",
+        "FormatOutput": "type FormatOutput = { container: 'pdf'; colorSpace: 'sRGB'; transparency: 'allow' | 'forbid'; resolution?: Resolution; minTextSize?: Length; maxFileSize?: number; };",
         "FacingFormat": "export type FacingFormat = { label: string; trim: { width: Length; height: Length; }; bleed: Insets; safe: Insets; structure: { facingPages?: true; delivery: 'pages' | 'spreads'; ends: 'single-pages' | 'inside-covers'; pageCount: { min: number; max: number; step: 2 | 4; }; }; output: FormatOutput; };",
         "SinglePageFormat": "export type SinglePageFormat = { label: string; trim: { width: Length; height: Length; }; bleed: PageInsets; safe: PageInsets; structure: { facingPages: false; pageCount: { min: number; max: number; step: 1 | 2 | 4; }; }; output: FormatOutput; };",
         "PrintFormat": "export type PrintFormat = FacingFormat | SinglePageFormat;",
-        "CoverOutput": "export type CoverOutput = Omit<FormatOutput, 'maxFileSize'> & { maxFileSize?: number; };",
+        "CoverOutput": "export type CoverOutput = FormatOutput;",
         "CoverWidths": "export type CoverWidths = { spine: Length; flaps?: { back: Length; front: Length; }; };",
         "CoverFormat": "export type CoverFormat = { kind: 'wrap'; height: Length; panels: { back: Length; front: Length; }; widths: { kind: 'fixed'; value: CoverWidths; } | { kind: 'page-bands'; bands: { from: number; to: number; value: CoverWidths; }[]; }; outer: { kind: 'bleed' | 'wrap'; insets: PageInsets; }; safe: { back: PageInsets; spine: PageInsets; front: PageInsets; }; flaps?: { safe: { back: PageInsets; front: PageInsets; }; }; foldAvoidance?: { back: Length; front: Length; }; output: CoverOutput; };",
         "CoverRegion": "export type CoverRegion = 'backFlap' | 'back' | 'spine' | 'front' | 'frontFlap';",
@@ -2203,7 +2203,7 @@
                   }
                 ]
               },
-              "note": {
+              "notice": {
                 "type": "string"
               }
             },
@@ -2770,7 +2770,7 @@
                   }
                 ]
               },
-              "note": {
+              "notice": {
                 "type": "string"
               }
             },
@@ -6503,7 +6503,7 @@
         "additionalProperties": {}
       }
     },
-    "list_templates": {
+    "list_library_templates": {
       "readOnly": true,
       "input": {
         "type": "object",
@@ -6800,9 +6800,6 @@
           },
           "replaced": {
             "$ref": "#/$defs/__schema0"
-          },
-          "message": {
-            "type": "string"
           },
           "notice": {
             "type": "string"
@@ -7299,7 +7296,7 @@
             },
             "additionalProperties": {}
           },
-          "message": {
+          "notice": {
             "type": "string"
           }
         },
@@ -7309,7 +7306,7 @@
           "dryRun",
           "revision",
           "conflicts",
-          "message"
+          "notice"
         ],
         "additionalProperties": {}
       }

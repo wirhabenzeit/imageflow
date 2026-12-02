@@ -95,12 +95,12 @@ test('context and summary distinguish saved library provenance from the current 
   const editedHash = await templateHash(join(folder, 'template'));
   assert.notEqual(editedHash, hash);
   for (const tool of ['get_authoring_context', 'inspect_book']) {
-    const { note, ...identity } = (await call(tool)).templateIdentity as { note?: string };
+    const { notice, ...identity } = (await call(tool)).templateIdentity as { notice?: string };
     assert.deepEqual(identity, {
       saved, current: { id: null, version: '1', hash: editedHash }, matchesSavedHash: false,
     });
     // A mismatch says what it means and that nothing updates the saved hash (API-004).
-    assert.match(note ?? '', /renders and exports its own copy, and nothing updates saved\.hash/);
+    assert.match(notice ?? '', /renders and exports its own copy, and nothing updates saved\.hash/);
   }
 });
 
@@ -113,12 +113,12 @@ test('a fork names the template it was copied from and opens in a book made from
   const identity = (await call('get_authoring_context')).templateIdentity as Record<string, any>;
   assert.deepEqual(identity.current, { id: 'field-book', version: '1', hash, basedOn: { id: 'test', version: '1' } });
   assert.equal(identity.matchesSavedHash, false);
-  assert.doesNotMatch(identity.note, /give it an id of its own/);
+  assert.doesNotMatch(identity.notice, /give it an id of its own/);
   // The same edits without basedOn suggest it.
   session.inputs.invalidate('template/index.tsx');
   hooks.check = (book, request, signal, index) => checkProject(book, hooks.cache, request,
     async () => ({ status: { ...status, template: { ...status.template, id: 'test' } } }), signal, index);
-  assert.match(((await call('get_authoring_context')).templateIdentity as { note: string }).note, /give it an id of its own and name the original as basedOn/);
+  assert.match(((await call('get_authoring_context')).templateIdentity as { notice: string }).notice, /give it an id of its own and name the original as basedOn/);
 });
 
 test('books without saved provenance do not claim an unchanged library template', async (t) => {
@@ -1133,11 +1133,11 @@ test('replies list the findings that changed since this connection last saw them
   // The same again: none listed, all counted.
   const again = diagnosticsSince(seen, 's1', found);
   assert.deepEqual(again.diagnostics, []);
-  assert.deepEqual({ ...(again as { diagnosticsUnchanged: object }).diagnosticsUnchanged, note: undefined }, { errors: 1, warnings: 1, note: undefined });
+  assert.deepEqual({ ...(again as { diagnosticsUnchanged: object }).diagnosticsUnchanged, notice: undefined }, { errors: 1, warnings: 1, notice: undefined });
   // After an edit: the overflow went, an empty box came. Only that is listed; the one that went is counted.
   const edited = diagnosticsSince(seen, 's1', [offline, empty] as typeof found);
   assert.deepEqual(edited.diagnostics, [empty]);
-  assert.deepEqual({ ...(edited as { diagnosticsUnchanged: object }).diagnosticsUnchanged, note: undefined }, { errors: 0, warnings: 1, resolved: 1, note: undefined });
+  assert.deepEqual({ ...(edited as { diagnosticsUnchanged: object }).diagnosticsUnchanged, notice: undefined }, { errors: 0, warnings: 1, resolved: 1, notice: undefined });
   // A finding that changed (another count of places) is listed again.
   assert.deepEqual(diagnosticsSince(seen, 's1', [offline, { ...empty, message: '3 photo boxes are empty.' }] as typeof found).diagnostics.length, 1);
   // Another connection, or a full listing: every finding.

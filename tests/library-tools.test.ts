@@ -51,7 +51,7 @@ test('list entries leave out local paths and match the advertised schema', async
     const listed = (await library.list()).map(agentLibraryEntry);
     assert.deepEqual(listed.map(({ id, source }) => [id, source]), [['starter', 'built-in'], ['travel', 'imported']]);
     assert.ok(listed.every((entry) => !('importedFrom' in entry) && !('render' in entry)));
-    assert.ok(mcpOutputSchemas.list_templates.safeParse({ templates: listed }).success);
+    assert.ok(mcpOutputSchemas.list_library_templates.safeParse({ templates: listed }).success);
   } finally { await done(); }
 });
 

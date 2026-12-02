@@ -97,7 +97,7 @@ export const notPulledWarning = (reason?: string) => fetchWarning + ' ImageFlow 
 
 /**
  * Runs an agent's write after the sync step before it (`prior`): a REVISION_CONFLICT after a pull says that the pull
- * moved the book, and the reply carries `sync` (the state now, `pulled`, `warning`) whenever the step did anything.
+ * moved the book, and the reply carries `sync` (the state now, `pulled`, `notice`) whenever the step did anything.
  */
 export async function afterSyncStep<T>(prior: AgentWriteSync | undefined, state: () => AgentSyncState | undefined, write: () => Promise<T>): Promise<T> {
   let result: T;
@@ -110,7 +110,8 @@ export async function afterSyncStep<T>(prior: AgentWriteSync | undefined, state:
     throw error;
   }
   if (!prior || (!prior.pulled && !prior.warning) || !result || typeof result !== 'object' || (result as { state?: unknown }).state === 'error') return result;
-  return { ...result, sync: { ...state(), ...prior } };
+  // In the reply the caution is a `notice`, as all advice in a result is.
+  return { ...result, sync: { ...state(), ...(prior.pulled ? { pulled: true } : {}), ...(prior.warning ? { notice: prior.warning } : {}) } };
 }
 
 function validateConflictChoices(conflicts: readonly MergeConflict[], choices: Readonly<Record<string, MergeSide>> | undefined) {
@@ -152,7 +153,7 @@ export async function executeResolveSyncConflicts(
     const currentSync = sync();
     if (preview.canMerge) {
       const conflicts = preview.conflicts.map((conflict) => toAgentConflict(conflict, args.choices?.[conflict.id] ?? args.defaultSide));
-      const message = conflicts.length
+      const notice = conflicts.length
         ? conflicts.length + (conflicts.length === 1 ? ' sync conflict can be resolved by 3-way merge: ' : ' sync conflicts can be resolved by 3-way merge: ') +
           formatMergeConflicts(preview.conflicts) + '. Call resolve_sync_conflicts with dryRun: false to merge and sync.'
         : 'Both Macs changed different parts of this book and can be merged cleanly with no conflicts. Call resolve_sync_conflicts with dryRun: false to merge and sync.';
@@ -165,11 +166,11 @@ export async function executeResolveSyncConflicts(
         conflicts,
         suggestBackup: preview.suggestBackup,
         remoteDate: preview.remoteDate,
-        message,
+        notice,
         ...(currentSync ? { sync: currentSync } : {}),
       };
     }
-    const message = 'reason' in preview
+    const notice = 'reason' in preview
       ? preview.reason
       : preview.state === 'in-sync'
         ? 'This book is already in sync with the remote.'
@@ -183,7 +184,7 @@ export async function executeResolveSyncConflicts(
       revision: rev,
       canMerge: false,
       conflicts: [],
-      message,
+      notice,
       ...(currentSync ? { sync: currentSync } : {}),
     };
   }
@@ -210,7 +211,7 @@ export async function executeResolveSyncConflicts(
       revision: rev,
       conflicts: [],
       changed: false,
-      message: 'Sync was stopped before it finished.',
+      notice: 'Sync was stopped before it finished.',
       ...(currentSync ? { sync: currentSync } : {}),
     };
   }
@@ -220,7 +221,7 @@ export async function executeResolveSyncConflicts(
     : outcome.action;
   const conflicts = (outcome.conflicts ?? []).map((conflict) => toAgentConflict(conflict));
   const copy = outcome.conflictCopy ? ' Saved a conflict copy at ' + outcome.conflictCopy + '.' : '';
-  const message = action === 'merged'
+  const notice = action === 'merged'
     ? conflicts.length
       ? 'Merged changes from both Macs and resolved ' + conflicts.length + (conflicts.length === 1 ? ' conflict (' : ' conflicts (') + formatMergeConflicts(outcome.conflicts!) + ').' + copy
       : 'Merged non-conflicting changes from both Macs.' + copy
@@ -249,7 +250,7 @@ export async function executeResolveSyncConflicts(
     pushed: outcome.pushed,
     ...(outcome.pulled ? { pulled: outcome.pulled } : {}),
     changed: outcome.changed,
-    message,
+    notice,
     ...(history ? { history } : {}),
     ...(currentSync ? { sync: currentSync } : {}),
   };
