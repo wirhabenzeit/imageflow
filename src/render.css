@@ -81,10 +81,12 @@ html:has(.if-book), html:has(.if-book) body { overflow: hidden; }
 .if-book .if-spread-container:not([data-fitted]) { visibility: hidden; }
 .if-book .if-spread-container[hidden] { display: none; }
 html.if-busy, html.if-busy * { cursor: progress !important; }
-.if-preview [data-empty] {
+.if-preview :is([data-empty], [data-provisional-empty]) {
   outline: 1px dashed #908b80;
   outline-offset: -1px;
 }
+/* A photo taken out of its box shows as gone while that edit saves and the book renders again. */
+[data-provisional-empty] > * { visibility: hidden; }
 .if-print-page {
   contain: strict;
   position: relative;

@@ -133,10 +133,14 @@ export async function heavyBook({ out = join(root, '.build', 'heavy-book'), chap
   patch("import './styles.css';", "import './styles.css';\nimport { TerrainPicture } from './terrain';");
   // 244 pages: the cover formats' spine widths must cover every page count the format allows.
   patch('pageCount: { min: 28, max: 112, step: 4 }', 'pageCount: { min: 28, max: 248, step: 4 }');
-  patch('bands: Array.from({ length: 11 }', 'bands: Array.from({ length: 28 }');
   patch('    contents: pageLayout({', terrainLayout.trimStart().replace(/^/, '    ') + '\n    contents: pageLayout({');
   await writeFile(entry, source);
   await writeFile(join(book, 'template', 'terrain.tsx'), terrainModule);
+  // The printer presets derive their spine bands from each paper's largest page count.
+  const presets = join(book, 'template', 'print-presets.ts');
+  const presetSource = await readFile(presets, 'utf8');
+  if (!/pages: \d+, max: \d+ \}/.test(presetSource)) throw new Error('The starter template changed; update scripts/heavy-book.mjs (print-presets.ts).');
+  await writeFile(presets, presetSource.replace(/(pages: \d+, max: )\d+( \})/g, '$1248$2'));
 
   // Stories: one per chapter, from the starter's paragraphs.
   const paragraphs = (await Promise.all(['arrival', 'notebook', 'return'].map((name) => readFile(join(root, 'sample', 'starter', 'texts', name + '.md'), 'utf8'))))

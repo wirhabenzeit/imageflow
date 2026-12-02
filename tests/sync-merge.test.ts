@@ -1122,4 +1122,44 @@ test('keepBoth aborts with BookChangedDuringSyncError instead of clobbering disk
   assert.deepEqual((await readdir(parentDir)).sort(), beforeEntries, 'no stray conflict copy left behind on keepBoth abort');
 });
 
+test('a fast-forward pull aborts with BookChangedDuringSyncError instead of clobbering disk edits', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  // Mac B is ahead; Mac A has nothing of its own to send, so its sync is a plain pull.
+  await edit(b, (files) => { files.project.spreads[0].params.zoom = 9.1; });
+  const pushB = await sync(b, remote);
+  const bookId = (await manifests(a)).project.bookId!;
+  const pushStateDigest = (await remoteTips(remote, bookId))[0].stateDigest;
+
+  // A text changes on disk while the pull stages the remote tip, after the sync read the book and decided.
+  let mutated = false;
+  const racingRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'getBlob') {
+        return async (key: string, options?: Parameters<SyncRemote['getBlob']>[1]) => {
+          const ok = await target.getBlob(key, options);
+          if (!mutated && key.endsWith(pushStateDigest)) {
+            mutated = true;
+            await writeFile(join(a.folder, 'texts', 'arrival.md'), '# Edited during the pull\n');
+          }
+          return ok;
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await assert.rejects(
+    sync(a, racingRemote),
+    (error: unknown) => error instanceof BookChangedDuringSyncError && /The book changed during sync/.test(error.message),
+  );
+  assert.equal(mutated, true);
+  assert.equal(await readFile(join(a.folder, 'texts', 'arrival.md'), 'utf8'), '# Edited during the pull\n');
+  assert.notEqual((await manifests(a)).project.spreads[0].params.zoom, 9.1, 'the pull was not applied');
+  assert.deepEqual((await remoteTips(remote, bookId)).map((tip) => tip.commitId), pushB.pushed);
+});
+
 void persistenceRoot;

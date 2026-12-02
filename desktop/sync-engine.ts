@@ -773,11 +773,14 @@ async function recordSynced(root: string, synced: SyncedCommit) {
  * Pulls a commit into the book: verifies the snapshot and stages every blob it needs (content and missing proxies)
  * before anything changes, then marks the pull and projects it. Owned originals are not part of it.
  */
-async function pull(context: Context, tip: CommitHeader) {
+async function pull(context: Context, tip: CommitHeader, localRevision: string) {
   const { blob, marker } = await stagePull(context, tip);
   // The last moment an automatic sync may leave the book as it is: from here on the pull is applied, which is local.
   context.options.signal?.throwIfAborted();
   if (!await mayApply(context)) return undefined;
+  // The pull was decided for the book as it was read. A file changed on disk since, while the tip downloaded, would be
+  // overwritten without a copy; the next sync sees that change and merges or keeps both.
+  await checkBookUnchanged(context.root, localRevision);
   await applyPull(context, marker);
   return blob;
 }
@@ -1633,7 +1636,12 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       return { action: 'adopt', pushed: [], changed };
     }
     case 'fast-forward': {
-      const blob = await pull(context, decision.tip);
+      let blob: Awaited<ReturnType<typeof pull>>;
+      try { blob = await pull(context, decision.tip, local.revision); }
+      catch (error) {
+        if (error instanceof BookChangedDuringSyncError && options.fastForwardOnly) return { ...deferred, changed };
+        throw error;
+      }
       if (!blob) return { ...deferred, changed };
       const now = (await readSyncState(root)).lastSynced!;
       // The merge kept the facts of originals that changed here, and capture times known better here; they go back,

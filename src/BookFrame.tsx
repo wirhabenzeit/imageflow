@@ -18,13 +18,14 @@ type FrameState = { element?: HTMLIFrameElement; geometry?: BookGeometry; status
 export type InlineEditing = ({ spread: string; element: string } | { spread: string; edits: string; occurrence: number }) & { page?: PageSide };
 
 // The unsaved placement of a crop gesture on a photo box with a render callback.
+export type EmptiedBox = { base: string; spread: string; box: string; page?: PageSide; saved?: boolean };
 export type CropPreview = { spread: string; box: string; page?: PageSide; placement: { centerX: number; centerY: number; zoom: number } };
 
 const sameSheets = (a?: BookGeometry, b?: BookGeometry) => !!a && !!b && a.sheets.length === b.sheets.length &&
   a.sheets.every((sheet, i) => ['x', 'y', 'width', 'height'].every((key) => sheet[key as 'x'] === b.sheets[i][key as 'x']));
 
 // Keep the displayed frame and its geometry until the latest candidate has finished rendering successfully.
-export function BookFrame({ busy = false, provisional, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview, onPrepared, onShown, release }: {
+export function BookFrame({ busy = false, provisional, emptied, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview, onPrepared, onShown, release }: {
   // Paired views reveal one revision together, on the shared animation clock.
   onPrepared?: (project: string) => void;
   // Called when a revision is shown, paired or not, so the other view does not wait for this one to prepare it again.
@@ -36,6 +37,9 @@ export function BookFrame({ busy = false, provisional, project, view, query = ''
   // order at once, while the edit saves and until a newer frame shows it, so a structural edit shows immediately. An
   // edit that fails to save returns the order to the saved one.
   provisional?: { order: string[]; added: Record<string, { like?: string; copy?: boolean }> };
+  // A photo box emptied by an edit that is saving: the frame showing the revision it was made on hides that photo at
+  // once. Without it the photo shows again, as after a save that failed; once `saved`, the next revision takes over.
+  emptied?: EmptiedBox;
   project: string; view: BookView | 'cover'; query?: string; title: string;
   presentation?: PresentationView;
   hold?: boolean;
@@ -280,6 +284,19 @@ export function BookFrame({ busy = false, provisional, project, view, query = ''
     if (!sheets || JSON.stringify(sheets) === JSON.stringify(provisional.order)) return;
     refs.current.get(shown)?.contentWindow?.postMessage({ type: 'provisional', ...provisional }, origin);
   }, [provisionalKey, shown, target]);
+  const emptiedKey = JSON.stringify(emptied ?? null);
+  const emptiedIn = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (!shown || emptied?.saved) return;
+    const frame = refs.current.get(shown)?.contentWindow;
+    if (emptied && projectOf(shown) === emptied.base) {
+      frame?.postMessage({ type: 'provisional-empty', spread: emptied.spread, box: emptied.box, page: emptied.page }, origin);
+      emptiedIn.current = shown;
+    } else if (!emptied && emptiedIn.current === shown) {
+      frame?.postMessage({ type: 'provisional-empty' }, origin);
+      emptiedIn.current = undefined;
+    }
+  }, [emptiedKey, shown]);
   useLayoutEffect(() => {
     if (!presentation) return;
     if (shown) refs.current.get(shown)?.contentWindow?.postMessage({ type: 'present', ...presentation }, origin);

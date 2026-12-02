@@ -703,6 +703,14 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
       } else if (event.data?.type === 'cancel-reorder') {
         animations.forEach(animation => animation.cancel());
         animations = [];
+      } else if (event.data?.type === 'provisional-empty') {
+        // A photo box emptied by an edit that is still saving (BookFrame's `emptied`); without a box, shown again.
+        for (const node of root.querySelectorAll('[data-provisional-empty]')) node.removeAttribute('data-provisional-empty');
+        const { spread, box, page } = event.data;
+        if (typeof spread !== 'string' || typeof box !== 'string') return;
+        for (const node of sheets.find((sheet) => sheet.spread === spread)?.sheet.querySelectorAll('[data-box-type="photo"][data-box]') ?? []) {
+          if (node.getAttribute('data-box') === box && (page === undefined || pageOf(node) === page)) node.setAttribute('data-provisional-empty', '');
+        }
       } else if (event.data?.type === 'provisional' && Array.isArray(event.data.order) && event.data.order.every((id: unknown) => typeof id === 'string') &&
           event.data.added && typeof event.data.added === 'object') {
         provisional(event.data as ProvisionalOrder);

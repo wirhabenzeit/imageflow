@@ -42,7 +42,7 @@ import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
 import { ActionMenu } from './ActionMenu';
 import { BookFrame } from './BookFrame';
-import type { CropPreview } from './BookFrame';
+import type { CropPreview, EmptiedBox } from './BookFrame';
 import { AgentStatus } from './AgentStatus';
 import { SyncStatus } from './SyncStatus';
 import { SyncConflictHost } from './SyncConflictDialog';
@@ -245,6 +245,9 @@ export function App() {
   }, [template]);
   // The spreads of an edit that changes their order while it saves, for the book it was made on (`base`).
   const [pendingSpreads, setPendingSpreads] = useState<{ base: string; spreads: SpreadState[] }>();
+  // A photo taken out of its box, while that edit saves and renders: the frames on show empty the box at once (the
+  // book rendered again takes a moment on a long book, during which Backspace seemed to do nothing).
+  const [emptiedBox, setEmptiedBox] = useState<EmptiedBox>();
   const [thumbnailState, setThumbnailState] = useState<{ geometry?: BookGeometry; animate: boolean; start?: number }>({ animate: true });
   const thumbs = thumbnailState.geometry;
   // Each view can first appear on its own. Once both show artwork, release replacement frames together.
@@ -1496,7 +1499,14 @@ export function App() {
       case 'asset-show-lightroom': if (entry) void runSourceAction({ action: 'show-lightroom', keys: [entry.key] }); break;
       case 'asset-show-photos': if (entry) void runSourceAction({ action: 'show-photos', keys: [entry.key] }); break;
       case 'box-show-assets': if (source) showInAssets(source); break;
-      case 'box-remove-photo': case 'box-remove-text': changeSpreadAt(sheet, (spread) => { spread.boxes[top.id] = boxBase(spread.boxes[top.id]); }, (photo ? 'Photo removed from ' : 'Text removed from ') + ownerLabel(sheetById(sheet)!, { type: photo ? 'photo' : 'markdown', id: top.id, page: top.page }), top.page); setCropping(undefined); break;
+      case 'box-remove-photo': case 'box-remove-text': {
+        const update = (spread: SpreadState) => { spread.boxes[top.id] = boxBase(spread.boxes[top.id]); };
+        const notice = (photo ? 'Photo removed from ' : 'Text removed from ') + ownerLabel(sheetById(sheet)!, { type: photo ? 'photo' : 'markdown', id: top.id, page: top.page });
+        if (photo) removePhotoAt(sheet, top.id, top.page, update, notice);
+        else changeSpreadAt(sheet, update, notice, top.page);
+        setCropping(undefined);
+        break;
+      }
     }
   }
   function changeFormat(format: string) {
@@ -1695,10 +1705,21 @@ export function App() {
   const readyFlow = render?.state === 'ready' ? render.flow : lastReady?.state === 'ready' ? lastReady.flow : undefined;
   // Edits one spread, if it still exists when the edit applies.
   function changeSpreadAt(id: string, update: (spread: SpreadState) => void, notice?: string, page?: PageSide) {
-    edit(({ project }) => {
+    return edit(({ project }) => {
       const state = editableSpread(sheetIn(project, id), page);
       if (state) update(state);
     }, notice);
+  }
+  // Takes the photo out of a box, which the frames on show do at once (`emptiedBox`). If the book did not change after
+  // all, because the save failed or the edit no longer applied, the photo shows again.
+  function removePhotoAt(spread: string, box: string, page: PageSide | undefined, update: (spread: SpreadState) => void, notice: string) {
+    const base = current.current?.id;
+    if (!base) return;
+    const emptied = { base, spread, box, ...(page ? { page } : {}) };
+    setEmptiedBox(emptied);
+    void changeSpreadAt(spread, update, notice, page).then(() => {
+      setEmptiedBox((now) => now !== emptied ? now : current.current?.id === base ? undefined : { ...emptied, saved: true });
+    });
   }
   // The same for the spread an inline editor is open on, and only while it shows the layout it opened in.
   function changeSpreadInline(update: (spread: SpreadState) => void, notice?: string) {
@@ -1907,11 +1928,11 @@ export function App() {
     if (!cropping || cropping.settling || !cropPhoto) return;
     const { spread, box, layout, page } = cropping;
     const photo = cropPhoto;
-    changeSpreadAt(spread, (state) => {
+    removePhotoAt(spread, box, page, (state) => {
       // As with a crop, the edit may apply after the book changed: only this photo, in this layout, is removed.
       if (state.definition !== layout || state.boxes[box]?.photo !== photo) return;
       state.boxes[box] = boxBase(state.boxes[box]);
-    }, 'Photo removed from ' + (cropBox?.label ?? box), page);
+    }, 'Photo removed from ' + (cropBox?.label ?? box));
     setCropping(undefined);
   }
   function deselectPhoto() {
@@ -2514,7 +2535,7 @@ export function App() {
                 left: reorder.indicator.rect.x, top: reorder.indicator.rect.y, width: reorder.indicator.rect.width, height: reorder.indicator.rect.height }}>
                 <Icon name="swap" /></div>}
               {reorder.indicator && !reorder.indicator.swap && <div className="spread-insertion" aria-hidden="true" style={{ top: reorder.indicator.top }} />}
-              <BookFrame busy={busyCursor} provisional={thumbsProvisional} project={summary.id} view="thumbs" query={coverShown ? '' : 'cover=hidden'} onPrepared={pairFrames ? (id) => preparedView(id, 'thumbs') : undefined} onShown={(id) => preparedView(id, 'thumbs')}
+              <BookFrame busy={busyCursor} provisional={thumbsProvisional} emptied={emptiedBox} project={summary.id} view="thumbs" query={coverShown ? '' : 'cover=hidden'} onPrepared={pairFrames ? (id) => preparedView(id, 'thumbs') : undefined} onShown={(id) => preparedView(id, 'thumbs')}
                 release={frameRelease} title="Spread thumbnails" onGeometry={setThumbs}
                 viewport={thumbnailViewport} hold={holdPreview} accept={acceptCandidate} />
             </div>
@@ -2601,7 +2622,7 @@ export function App() {
               >
               <div className="canvas-artwork-clip">
                 <div className="canvas-artwork">
-                  <BookFrame busy={busyCursor} provisional={bookProvisional} project={summary.id} view="book" query={coverShown ? '' : 'cover=hidden'} onPrepared={pairFrames ? (id) => preparedView(id, 'book') : undefined} onShown={(id) => preparedView(id, 'book')}
+                  <BookFrame busy={busyCursor} provisional={bookProvisional} emptied={emptiedBox} project={summary.id} view="book" query={coverShown ? '' : 'cover=hidden'} onPrepared={pairFrames ? (id) => preparedView(id, 'book') : undefined} onShown={(id) => preparedView(id, 'book')}
                     release={frameRelease} title="Book preview" cropPreview={cropPreview} onGeometry={setCanvasGeometry} onStatus={bookStatus} onTemplate={bookTemplate} onPictures={bookPictures}
                     viewport={frameViewport} hold={holdPreview} accept={acceptCandidate} inlineEditing={inlineEditing}
                     onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }} />

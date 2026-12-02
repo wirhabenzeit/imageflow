@@ -30,8 +30,7 @@ import { assetPageLabels, assetUsage, usageLabel } from '../src/asset-usage';
 import { importFeedback } from '../src/import-feedback';
 import { configureSourceStore, pruneSourceCache, SourceStore } from './source-store';
 import { bookTrusted, configureSourceAccess, trustBook } from './source-access';
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, pushNotifications, safeStorage, shell } from 'electron';
-import { session as browserSession } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, pushNotifications, safeStorage, session as browserSession, shell } from 'electron';
 import type { BaseWindow, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { nowhere, probeURL, proxyScript } from './network-gate';
 import { execFile } from 'node:child_process';
@@ -2351,6 +2350,11 @@ void app.whenReady().then(async () => {
   if (await browserSession.defaultSession.resolveProxy('https://unlisted.invalid/') !== nowhere) {
     console.warn('ImageFlow could not limit what its windows may reach on the network.');
   }
+  // Template code asks for nothing a browser would prompt for: Electron grants such requests unless told otherwise, so
+  // a render frame could, for one, show a notification in ImageFlow's name.
+  const fromRender = (url: string | undefined) => !!url && renderOrigins.some((origin) => url === origin || url.startsWith(origin + '/'));
+  browserSession.defaultSession.setPermissionRequestHandler((_contents, _permission, callback, details) => callback(!fromRender(details.requestingUrl)));
+  browserSession.defaultSession.setPermissionCheckHandler((_contents, _permission, origin, details) => !fromRender(origin) && !fromRender(details.requestingUrl));
   // The channel follows the running version until one is chosen in Settings; a final release drops the Beta that the
   // betas stored unasked (SettingsStore.load).
   const ownChannel = releaseChannel(app.getVersion());

@@ -6,9 +6,12 @@
 // - feedback: the first painted frame in which the sidebar or the book view's labels show the edit;
 // - shown:    when the book view shows the edited book's render;
 // - settled:  when the window last changed, after 2 s without change (screenshots, so about ±0.2 s).
+//   The screenshots load the app: `shown` reads two to three times what it is without them (0.4 s for most edits).
 //
 // --book     another book; it is copied next to itself, and its photo approvals are taken from the installed app's
 //            profile, so its linked photos load (see approveHeavyBook)
+// --photo    also Backspace on a selected photo and Undo: edits to one box, with no change to the book's structure.
+//            Their feedback is not measured (the sidebar does not change); the frame on show hides the photo at once.
 // --profile  with a profiling build (IMAGEFLOW_PROFILE=1 npx vite build), also the render steps and pictures drawn
 // --template also edits the copy's template, as an agent does: a layout file (index.tsx), the stylesheet and, on the
 //            heavy book, the file that draws the terrain pictures; with --profile it counts the pictures drawn again
@@ -22,7 +25,7 @@ import { _electron } from 'playwright-core';
 import { testBook } from './ui-actions.mjs';
 import { approveHeavyBook, bookKey, heavyBook } from './heavy-book.mjs';
 
-const { values } = parseArgs({ options: { book: { type: 'string' }, repeat: { type: 'string', default: '3' }, profile: { type: 'boolean' }, template: { type: 'boolean' },
+const { values } = parseArgs({ options: { book: { type: 'string' }, repeat: { type: 'string', default: '3' }, profile: { type: 'boolean' }, template: { type: 'boolean' }, photo: { type: 'boolean' },
   settle: { type: 'string', default: '30000' } } });
 const root = fileURLToPath(new URL('../', import.meta.url));
 let source; let approvals;
@@ -117,6 +120,29 @@ try {
     await w.waitForTimeout(1500);
     results.duplicate.push(await measure(() => button('Duplicate').click()));
     await w.waitForTimeout(1500);
+  }
+  if (values.photo) {
+    // Backspace on a selected photo, then Undo: an edit to one box, which changes nothing in the book's structure.
+    results['remove photo'] = []; results['undo remove'] = [];
+    const selectPhoto = async () => {
+      const boxes = w.locator('.inspector button.content-item');
+      for (let i = 0; i < await boxes.count(); i++) {
+        await boxes.nth(i).click();
+        if (await w.locator('.crop-editor').waitFor({ timeout: 1500 }).then(() => true, () => false) && await w.locator('.crop-editor img').count()) return true;
+        await w.keyboard.press('Escape'); await w.keyboard.press('Escape');
+      }
+      return false;
+    };
+    for (let run = 0; run < Number(values.repeat); run++) {
+      let at = Math.round(count * (run + 1) / (Number(values.repeat) + 1));
+      await pick(at);
+      while (!await selectPhoto()) await pick(++at);
+      await w.waitForTimeout(1000);
+      results['remove photo'].push(await measure(() => w.keyboard.press('Backspace')));
+      await w.waitForTimeout(1500);
+      results['undo remove'].push(await measure(() => button('Undo').click()));
+      await w.waitForTimeout(1500);
+    }
   }
   if (values.template) {
     for (const file of ['index.tsx', 'styles.css', 'terrain.tsx']) {
