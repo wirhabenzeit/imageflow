@@ -60,7 +60,7 @@ test('output fields under their names from before 1.0.0 are named with their rep
   ]);
   assert.deepEqual(renamedFields({ formats: { a4: { output: { minimumTextSize: pt(6) } } }, coverFormats: { a4: { output: { maximumFileSize: 1 } } } }).map(({ path }) => path),
     ['formats.a4.output.minimumTextSize', 'coverFormats.a4.output.maximumFileSize']);
-  const current = { ...format, output: { ...format.output, minTextSize: pt(6), maxFileSize: { pages: 1 }, resolution: { min: 150, target: 300, max: 300 } } };
+  const current = { ...format, output: { ...format.output, minTextSize: pt(6), maxFileSize: 1, resolution: { min: 150, target: 300, max: 300 } } };
   assert.deepEqual(renamedFields({ format: current, formats: undefined, coverFormats: null }), []);
   assert.ok(formatSchema.safeParse(current).success);
   assert.deepEqual(renamedFields(null), []);
@@ -116,11 +116,13 @@ test('declarations removed before 1.0.0 stop the load and name what replaces the
   assert.deepEqual(removedFeatures({ format, spreads: { main: { label: 'Main', span: 'page', sides: ['left'], render } } }), []);
   assert.deepEqual(removedFeatures({ format: null, spreads: 'none' }), []);
   assert.deepEqual(removedFeatures(undefined), []);
-  // The cover's file-size limit has one place: the cover format, where it is a number.
-  assert.deepEqual(removedFeatures({ format: { output: { maxFileSize: { pages: 1, cover: 2 } } }, coverFormats: { wrap: { output: { maxFileSize: 2 } } } }), [
-    { path: 'format.output.maxFileSize.cover', message: 'maxFileSize.cover was removed. Set the cover\'s limit as output.maxFileSize of its cover format, in bytes.' },
+  // A format's file-size limit is one number, as a cover format's always was.
+  assert.deepEqual(removedFeatures({ format: { output: { maxFileSize: { pages: 500, cover: 2 } } }, formats: { a4: { output: { maxFileSize: { pages: 7 } } } },
+    coverFormats: { wrap: { output: { maxFileSize: 2 } } } }), [
+    { path: 'format.output.maxFileSize', message: 'maxFileSize is one number of bytes now, not { pages }. Use format.output.maxFileSize: 500. The cover\'s limit goes in its cover format, as its output.maxFileSize.' },
+    { path: 'formats.a4.output.maxFileSize', message: 'maxFileSize is one number of bytes now, not { pages }. Use formats.a4.output.maxFileSize: 7.' },
   ]);
-  assert.deepEqual(removedFeatures({ format: { output: { maxFileSize: { pages: 1 } } } }), []);
+  assert.deepEqual(removedFeatures({ format: { output: { maxFileSize: 1 } } }), []);
 });
 
 test('a template for a later contract asks for a newer ImageFlow', () => {

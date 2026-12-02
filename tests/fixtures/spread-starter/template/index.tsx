@@ -21,7 +21,7 @@ const bookFormat = (label: string, width: number, height: number) => printFormat
   pageCount: { min: 28, max: 112, step: 4 },
   output: {
     resolution: { min: 180, target: 250, max: 300 }, minTextSize: pt(8),
-    maxFileSize: { pages: 500_000_000 },
+    maxFileSize: 500_000_000,
   },
 });
 

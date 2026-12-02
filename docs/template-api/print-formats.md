@@ -23,9 +23,9 @@ defaultFormat: 'square',   // optional; otherwise the first format
 | `transparency` | `'allow'` or `'forbid'` | With `'forbid'`, export reports every page whose PDF uses transparency. |
 | `resolution` | `{ min, target, max }` in ppi, with `min` ≤ `target` ≤ `max` | A placed photo below `min` at its printed size is an error (`photo-resolution-low`), and the crop toolbar marks it low, or fair below `target`. `<RenderedImage>` pictures are drawn at `target` for export (300 when left out). Export loads photos no larger than `max` needs (300 when left out). |
 | `minTextSize` | A length, such as `pt(7)` | The Book check warns about smaller text (`text-too-small`), except in nodes marked `decorative`. |
-| `maxFileSize` | `{ pages }` in bytes; in a cover format's `output`, one number | Export reports a larger PDF (`pdf-file-size`): `pages` limits the content PDF, and the cover format's number the cover PDF. |
+| `maxFileSize` | bytes | Export reports a larger PDF (`pdf-file-size`). A format's limit is for the content PDF, a cover format's for the cover PDF. |
 
-A cover format's `output` has the same fields, with `maxFileSize` as a number. Photos on the cover are checked and loaded by the cover's `resolution`.
+A cover format's `output` has the same fields. Photos on the cover are checked and loaded by the cover's `resolution`.
 
 Each entry is a complete `PrintFormat`, so presets may differ in bleed, safe area, page-count rules and output limits, not only in trim. Every format is validated when the template loads (schema and geometry: PDF edges between 10 and 1000 mm, binding bleed within the facing page, safe insets leaving room inside the trim), so a broken preset is a template error rather than something a book discovers after switching to it. The choice is stored as `format` in `project.json` and applies to the whole book. A project without it uses `defaultFormat`, else the first format. A project naming a format the template no longer has is previewed in the default format, but the Book check reports an error, so export asks for confirmation until a format is chosen again. A template with a single `format` ignores the project's choice.
 

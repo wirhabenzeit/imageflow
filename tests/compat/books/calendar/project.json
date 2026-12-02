@@ -4,7 +4,7 @@
   "template": {
     "id": "imageflow-calendar",
     "version": "1.0.0",
-    "hash": "b40cb674fae50916e39b2ea21c8c5d2f037e8df7c1602313c3f24f59a42a1ae6"
+    "hash": "d9ae489678caf97c88a9c7bd122343f800f3a809ce050e2d2f8c35b0d151c04b"
   },
   "params": {
     "markedDates": "17.05, 24.12, 25.12, 26.12, 31.12"

@@ -42,7 +42,7 @@ export function renamedFields(declared: unknown): { path: string; message: strin
 }
 
 // Declarations removed before 1.0.0, with what replaces them. A template that still uses one must not load: the
-// schema would ignore `output.fonts` and `maxFileSize.cover` as unknown properties, and reject a left or right span without naming page layouts.
+// schema would ignore `output.fonts` as an unknown property, reject `maxFileSize: { pages }` without saying what replaces it, and reject a left or right span without naming page layouts.
 export function removedFeatures(declared: unknown): { path: string; message: string }[] {
   const template = record(declared);
   const found: { path: string; message: string }[] = [];
@@ -50,9 +50,12 @@ export function removedFeatures(declared: unknown): { path: string; message: str
     if (Object.hasOwn(record(record(format).output), 'fonts')) {
       found.push({ path: path + '.output.fonts', message: 'output.fonts was removed. Print always rejects Type 3 fonts and fonts outside the template bundle. Remove ' + path + '.output.fonts.' });
     }
-    // The cover's limit has one place, its cover format, where `maxFileSize` is a number.
-    if (!path.startsWith('coverFormats.') && Object.hasOwn(record(record(record(format).output).maxFileSize), 'cover')) {
-      found.push({ path: path + '.output.maxFileSize.cover', message: 'maxFileSize.cover was removed. Set the cover\'s limit as output.maxFileSize of its cover format, in bytes.' });
+    // `maxFileSize` was `{ pages, cover? }` in a format: now one number, the limit of the PDF that format exports.
+    const limit = record(record(format).output).maxFileSize;
+    if (plain(limit)) {
+      found.push({ path: path + '.output.maxFileSize', message: 'maxFileSize is one number of bytes now, not { pages }. Use ' + path + '.output.maxFileSize: ' +
+        (typeof limit.pages === 'number' ? limit.pages : '<bytes>') + '.' +
+        (Object.hasOwn(limit, 'cover') ? ' The cover\'s limit goes in its cover format, as its output.maxFileSize.' : '') });
     }
   }
   for (const [id, definition] of Object.entries(record(template.spreads))) {

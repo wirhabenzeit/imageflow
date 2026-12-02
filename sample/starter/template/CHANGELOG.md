@@ -5,6 +5,12 @@ an earlier version can bring over what it wants. A book's template is its own co
 it. Compare the two with the `read_library_template` agent tool, port the parts you want by hand, and then raise
 `basedOn.version` in your template.
 
+## 0.14.2
+
+- A format's `output.maxFileSize` is one number of bytes, the limit of its content PDF, as a cover format's always
+  was. In a template copied from an earlier starter, change `maxFileSize: { pages: 500_000_000 }` to
+  `maxFileSize: 500_000_000` (twice in `index.tsx`); a template with the old form no longer loads, and says so.
+
 ## 0.14.1
 
 - `vendor/LICENSES/` also holds the licence texts of the packages that the published bundles of MapLibre GL JS and

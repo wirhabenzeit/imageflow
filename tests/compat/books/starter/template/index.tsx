@@ -23,7 +23,7 @@ const bookFormat = (label: string, width: number, height: number) => printFormat
   pageCount: { min: 28, max: 112, step: 4 },
   output: {
     resolution: { min: 180, target: 250, max: 300 }, minTextSize: pt(8),
-    maxFileSize: { pages: 500_000_000 },
+    maxFileSize: 500_000_000,
   },
 });
 
@@ -301,7 +301,7 @@ const compass = <svg viewBox="0 0 100 100" aria-hidden="true">
 
 export default defineTemplate({
   id: 'imageflow-starter',
-  version: '0.14.1',
+  version: '0.14.2',
   label: 'Photobook',
   description: 'A travel journal with full-bleed photographs, stories, grids, maps and a picture list, in a light or a dark theme.',
   preview: './preview.jpg',
@@ -310,7 +310,7 @@ export default defineTemplate({
   // it, in their editor, the page and export.
   network: [mapOrigin, elevationOrigin],
   formats: {
-    square: { ...whiteWall.format, output: { ...whiteWall.format.output, minTextSize: pt(8), maxFileSize: { pages: 500_000_000 } } },
+    square: { ...whiteWall.format, output: { ...whiteWall.format.output, minTextSize: pt(8), maxFileSize: 500_000_000 } },
     landscape: bookFormat('Landscape · 32 × 24 cm', 320, 240),
     blurbJacket: blurb.format,
   },

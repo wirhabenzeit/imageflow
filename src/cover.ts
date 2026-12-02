@@ -24,8 +24,7 @@ export const coverFormatSchema = z.strictObject({
   safe: z.strictObject({ back: edges, spine: edges, front: edges }),
   flaps: z.strictObject({ safe: z.strictObject({ back: edges, front: edges }) }).optional(),
   foldAvoidance: z.strictObject({ back: lengthSchema, front: lengthSchema }).optional(),
-  output: printOutputSchema.omit({ maxFileSize: true })
-    .extend({ maxFileSize: z.int().positive().optional() }).strict(),
+  output: printOutputSchema.strict(),
 });
 
 export type CoverFormat = z.infer<typeof coverFormatSchema>;
