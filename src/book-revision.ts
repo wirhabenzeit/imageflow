@@ -1,4 +1,5 @@
 import { canonicalJson } from './canonical-json';
+import { bookFormatOf, withBookFormat } from './project';
 import type { PhotoIndex, Project } from './project';
 import { portableEntry } from './source-locator';
 
@@ -36,7 +37,28 @@ export const portablePhotos = (photos: PhotoIndex) => Object.fromEntries(Object.
 
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
-export async function computeBookStateRevision({ project, photos, contentDigests }: BookStateInputs): Promise<string> {
+const digestOf = async (project: Project, photos: PhotoIndex, contentDigests: Record<string, string>) => {
   const text = canonicalJson({ version: revisionVersion, project: portableProject(project), photos: portablePhotos(photos), content: contentDigests });
   return hex(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+};
+
+/**
+ * The revision of a book state. `schemaVersion` is derived from the rest of the book, and the code holds it in two
+ * forms: `projectSchema` sets the format of `project.json` alone, while `withBookFormat` (what a save writes) also
+ * counts the photo index, so a book with a photo that is not a file is format 3 in one and 4 in the other. The revision
+ * always hashes the first, `projectSchema`'s, whichever form it is given: the same book state must have one revision
+ * whether it was read from disk, parsed from a snapshot or produced by a merge, or a commit would not match its own
+ * snapshot on another Mac.
+ */
+export async function computeBookStateRevision({ project, photos, contentDigests }: BookStateInputs): Promise<string> {
+  return digestOf({ ...project, schemaVersion: bookFormatOf(project) }, photos, contentDigests);
+}
+
+/**
+ * The revision 1.0.0-beta.32 wrote into the header of a merge commit: hashed with `withBookFormat`'s format, which
+ * counts the photo index. Its snapshot is whole and its revision only differs by that number, so a reader accepts a
+ * commit with this revision as well (`verifiedStateRevision`) and records the book under its real one.
+ */
+export async function computeLegacyMergeRevision({ project, photos, contentDigests }: BookStateInputs): Promise<string> {
+  return digestOf(withBookFormat({ ...project, schemaVersion: bookFormatOf(project) }, photos), photos, contentDigests);
 }

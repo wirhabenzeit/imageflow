@@ -7,7 +7,7 @@ import { access, open, readdir, readFile, realpath, stat } from 'node:fs/promise
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ProjectRevision, RevisionDiagnosticCode } from '../src/authoring';
 import { photoIndexSchema, projectSchema } from '../src/project';
-import { computeBookStateRevision } from '../src/book-revision';
+import { computeBookStateRevision, computeLegacyMergeRevision } from '../src/book-revision';
 import { approvedSource } from './source-access';
 import { AssetFacts, readAssetFacts } from './asset-facts';
 
@@ -95,7 +95,7 @@ async function inspect(root: string, { path, folder, external, token }: Input): 
     const info = await stat(actual, { bigint: true });
     if (info.isFile()) {
       if (folder && folder !== 'template') {
-        const limit = folder === 'photos' ? external ? 50 : undefined : folder === 'texts' ? 5 : 20;
+        const limit = folder === 'photos' ? external ? 50 : undefined : ownedFileLimits[folder === 'texts' ? 'texts' : 'files'] / (1024 * 1024);
         if (limit && info.size > BigInt(limit * 1024 * 1024)) return { kind: 'unavailable' };
         try { await access(actual, constants.R_OK); }
         catch { return { kind: 'unavailable' }; }
@@ -416,6 +416,9 @@ export async function captureProjectRevision(folder: string, options?: CaptureOp
   return (await captureProjectInputs(folder, options)).revision;
 }
 
+/** The largest owned text and file, in bytes, that a book reads (and a revision covers); a larger one is unavailable. */
+export const ownedFileLimits = { texts: 5 * 1024 * 1024, files: 20 * 1024 * 1024 } as const;
+
 /**
  * The portable book-state revision of a book folder (ADR 0010; see src/book-revision.ts), for sync. Unlike the local
  * render-input revision above it ignores machine-local linked paths, local availability, original photo bytes and
@@ -464,5 +467,7 @@ export async function captureBookState(folder: string) {
     for (const name of names) await walk(join(relativePath, name));
   };
   await walk('template');
-  return { project, photos, contentDigests, files, revision: await computeBookStateRevision({ project, photos, contentDigests }) };
+  return { project, photos, contentDigests, files, revision: await computeBookStateRevision({ project, photos, contentDigests }),
+    // The same state as a merge commit of 1.0.0-beta.32 named it in its header, which some still do on the remote.
+    legacyRevision: await computeLegacyMergeRevision({ project, photos, contentDigests }) };
 }

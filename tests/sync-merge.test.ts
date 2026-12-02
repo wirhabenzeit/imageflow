@@ -904,6 +904,35 @@ test('delete-vs-edit and restore conflicts have distinct IDs and honour choosing
   assert.equal((useRemoved.project.spreads.find((s) => s.id === 'extra')!.boxes as Record<string, { photo?: string }>).a.photo, undefined);
 });
 
+test('choosing Removed for a photo the other Mac placed takes its crop, turn and mirror with it, and the content it set aside', () => {
+  const base = baseState();
+  const local = structuredClone(base);
+  delete local.photos.p2;
+  (local.project.spreads as Record<string, unknown>[])[1].boxes = {};
+  const remote = structuredClone(base);
+  // The other Mac places p2 turned, mirrored and cropped, and has it set aside on another spread too.
+  (remote.project.spreads as Record<string, unknown>[]).push({
+    id: 'extra',
+    definition: 'script',
+    params: {},
+    boxes: { a: { photo: 'p2', crops: { script: { centerX: 0.4, centerY: 0.5, zoom: 2 } }, focus: { centerX: 0.4, centerY: 0.5 }, rotation: 90, mirror: true, params: {} } },
+    elements: {},
+    displaced: [{ from: 'spread', box: 'old', state: { photo: 'p2', rotation: 180, params: {} } }, { from: 'spread', box: 'kept', state: { photo: 'p1', params: {} } }],
+  });
+  const first = mergeBookStates({ base, local, remote });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  const conflict = first.conflicts.find((c) => c.kind === 'photo');
+  assert.ok(conflict);
+  const removed = mergeBookStates({ base, local, remote, choices: { defaultSide: 'remote', byId: { [conflict.id]: 'local' } } });
+  assert.equal(removed.ok, true, removed.ok ? '' : removed.reason);
+  if (!removed.ok) return;
+  assert.equal(removed.photos.p2, undefined);
+  const extra = removed.project.spreads.find((s) => s.id === 'extra')!;
+  assert.deepEqual((extra.boxes as Record<string, unknown>).a, { params: {} }, 'nothing of the photo stays in its box');
+  assert.deepEqual(extra.displaced, [{ from: 'spread', box: 'kept', state: { photo: 'p1', params: {} } }], 'only content that is still there stays set aside');
+});
+
 test('mergeBookStates keeps edited Markdown frontmatter when the other Mac removes it', () => {
   const base = baseState();
   const baseMd = '---\ntitle: Arrival\n---\nLine 1\n';

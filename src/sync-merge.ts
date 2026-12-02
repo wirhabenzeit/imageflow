@@ -1216,9 +1216,12 @@ function stripDeletedReferences(
   };
   const cleanBox = (box: Record<string, unknown>) => {
     if (typeof box.photo === 'string' && removed.photos.has(box.photo)) {
+      // What only a photo has goes with it, or the box would not validate.
       delete box.photo;
-      delete box.crop;
+      delete box.crops;
       delete box.focus;
+      delete box.rotation;
+      delete box.mirror;
     }
     if (typeof box.text === 'string' && removed.texts.has(box.text)) {
       delete box.text;
@@ -1235,16 +1238,18 @@ function stripDeletedReferences(
         if (isPlainObject(element) && isPlainObject(element.params)) cleanParams(element.params);
       }
     }
-    if (isPlainObject(layout.displaced)) {
-      if (Array.isArray(layout.displaced.boxes)) {
-        for (const box of layout.displaced.boxes) if (isPlainObject(box)) cleanBox(box);
-      }
-      if (Array.isArray(layout.displaced.elements)) {
-        for (const element of layout.displaced.elements) {
-          if (isPlainObject(element) && isPlainObject(element.params)) cleanParams(element.params);
-        }
-      }
-    }
+  };
+  // Content a layout change set aside (`{ from, box, state }`): an item whose photo or text was removed holds nothing
+  // and goes.
+  const cleanDisplaced = (spread: Record<string, unknown>) => {
+    if (!Array.isArray(spread.displaced)) return;
+    const kept = spread.displaced.filter((item) => {
+      if (!isPlainObject(item) || !isPlainObject(item.state)) return true;
+      cleanBox(item.state);
+      return item.state.photo !== undefined || item.state.text !== undefined;
+    });
+    if (kept.length) spread.displaced = kept;
+    else delete spread.displaced;
   };
   if (isPlainObject(projectRaw.params)) cleanParams(projectRaw.params);
   if (isPlainObject(projectRaw.cover)) cleanLayout(projectRaw.cover);
@@ -1252,6 +1257,7 @@ function stripDeletedReferences(
     for (const spread of projectRaw.spreads) {
       if (!isPlainObject(spread)) continue;
       cleanLayout(spread);
+      cleanDisplaced(spread);
       if (isPlainObject(spread.pages)) {
         if (isPlainObject(spread.pages.left)) cleanLayout(spread.pages.left);
         if (isPlainObject(spread.pages.right)) cleanLayout(spread.pages.right);

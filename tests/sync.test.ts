@@ -52,8 +52,8 @@ import type { PhotoIndex, ProjectFiles } from '../src/project';
 import { printProblem } from '../src/source-locations';
 import { copySample } from '../desktop/sample-book.mjs';
 import { canonicalJson } from '../src/canonical-json';
-import { computeBookStateRevision } from '../src/book-revision';
-import { bookFormatVersion, photoIndexSchema, projectSchema } from '../src/project';
+import { computeBookStateRevision, computeLegacyMergeRevision } from '../src/book-revision';
+import { bookFormatOf, bookFormatVersion, photoIndexSchema, projectSchema, withBookFormat } from '../src/project';
 import { persistenceRoot } from './persistence-root';
 import { importProvidedPhotos } from '../desktop/project';
 import { LightroomBridge } from '../desktop/lightroom/bridge';
@@ -742,14 +742,17 @@ each('a push refuses a proxy another Mac has not finished writing, and a failed 
   assert.deepEqual((await readdir(a.folder)).filter((name) => name.startsWith('.imageflow-write-')), []);
 });
 
-/** A commit on top of `tip` whose state blob is `change`d by hand, as another version or a hostile remote might write. */
-async function forge(remote: Remote, tip: CommitHeader, change: (state: Record<string, any>) => void) {
+/**
+ * A commit on top of `tip` whose state blob is `change`d by hand, as another version or a hostile remote might write.
+ * `revisionOf` names the book state in its header (a beta.32 merge commit: `computeLegacyMergeRevision`).
+ */
+async function forge(remote: Remote, tip: CommitHeader, change: (state: Record<string, any>) => void, revisionOf = computeBookStateRevision) {
   const state = JSON.parse(Buffer.from(await stored(remote, contentBlobKey(tip.bookId, tip.stateDigest))).toString('utf8'));
   change(state);
   const bytes = new TextEncoder().encode(canonicalJson(state));
   const stateDigest = sha(bytes);
   await replace(remote, contentBlobKey(tip.bookId, stateDigest), bytes);
-  const bookStateRevision = await computeBookStateRevision({ project: projectSchema.parse(state.project), photos: photoIndexSchema.parse(state.photos), contentDigests: state.content });
+  const bookStateRevision = await revisionOf({ project: projectSchema.parse(state.project), photos: photoIndexSchema.parse(state.photos), contentDigests: state.content });
   const header: CommitHeader = { ...tip, commitId: crypto.randomUUID(), parents: [tip.commitId], stateDigest, bookStateRevision, createdAt: new Date().toISOString() };
   await remote.putCommit(header);
   return header;
@@ -1060,6 +1063,245 @@ test('an online photo syncs its locator whole with facts and a preview, never an
 const outcome = (mac: Mac, remote: SyncRemote) => sync(mac, remote).then(({ action, pushed }) => ({ action, pushed: pushed.length }));
 const webFactOf = async (remote: Remote, mac: Mac, id: string) => (await stateOf(remote, (await tips(remote, mac))[0])).assetsMeta.assets[id];
 const webFact = (remote: Remote, mac: Mac) => webFactOf(remote, mac, 'web');
+
+/**
+ * Two Macs syncing a book with a photo that is not a file (an online photo here; Apple Photos and Lightroom photos are
+ * the same to the book format). Such a book is saved as format 4, which `withBookFormat` gives from its photo index,
+ * while `projectSchema` alone reads format 3 or lower: the two forms of `schemaVersion` the revision has to agree on.
+ */
+async function photoWithoutFileOnTwoMacs(t: TestContext) {
+  const { root, a, b, remote } = await world(t);
+  const server = onlineServer(t);
+  server.assets.set(harbour, dawn);
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  await edit(a, (files) => { files.photoIndex.web = { online: { url: harbour, name: 'harbour.jpg' } } as never; });
+  const pushed = await sync(a, remote);
+  assert.equal(pushed.action, 'push');
+  assert.equal((await stateOf(remote, await commit(remote, a, pushed.pushed[0]))).project.schemaVersion, 4,
+    'the snapshot has the format a save writes, so a build that cannot read the photo asks for an update');
+  assert.equal((await sync(b, remote)).action, 'fast-forward');
+  const saved = (await manifests(a)).project;
+  assert.equal(saved.schemaVersion, 4, 'the book is saved as format 4, for its photo without a file');
+  assert.ok(projectSchema.parse(saved).schemaVersion < 4, 'which project.json alone does not show');
+  return { root, a, b, remote };
+}
+
+core('a merge of a book with a photo that is not a file is taken by the other Mac, a download and the next syncs (Portugal, 1 Dec)', async (t) => {
+  const { root, a, b, remote } = await photoWithoutFileOnTwoMacs(t);
+  // One book state, one revision, whichever form of the format it is given in.
+  const parsed = { project: projectSchema.parse((await manifests(a)).project), photos: photoIndexSchema.parse((await manifests(a)).photos), contentDigests: {} };
+  assert.equal(await computeBookStateRevision({ ...parsed, project: withBookFormat(parsed.project, parsed.photos) }), await computeBookStateRevision(parsed));
+  assert.equal(await computeBookStateRevision({ ...parsed, project: { ...parsed.project, schemaVersion: bookFormatOf(parsed.project) } }), await computeBookStateRevision(parsed));
+
+  // Desktop changes one spread, the laptop another: the laptop's automatic sync merges them and pushes the merge.
+  await edit(a, (files) => { files.project.spreads[0].params.fromDesktop = 'desktop'; });
+  assert.equal((await sync(a, remote)).action, 'push');
+  await edit(b, (files) => { files.project.spreads[1].params.fromLaptop = 'laptop'; });
+  const merged = await sync(b, remote, { fastForwardOnly: true });
+  assert.equal(merged.action, 'merged');
+  assert.equal(merged.pushed.length, 1);
+  const header = await commit(remote, b, merged.pushed[0]);
+  const state = await stateOf(remote, header);
+  assert.equal(await computeBookStateRevision({ project: projectSchema.parse(state.project), photos: photoIndexSchema.parse(state.photos), contentDigests: state.content }),
+    header.bookStateRevision, 'the merge commit names the revision its snapshot has when read back');
+  assert.equal(await captureBookStateRevision(b.folder), header.bookStateRevision, 'and the one the laptop has on disk after it');
+
+  // Desktop takes it; neither Mac sends anything more.
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  const desktop = (await manifests(a)).project;
+  assert.deepEqual([desktop.spreads[0].params.fromDesktop, desktop.spreads[1].params.fromLaptop], ['desktop', 'laptop']);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+  assert.equal((await sync(b, remote)).action, 'in-sync');
+
+  // A third Mac downloads the merge.
+  await use(a);
+  await mkdir(join(root, 'third'));
+  const third = await cloneFromRemote({ remote, tip: header, destination: join(root, 'third', 'Book') });
+  assert.equal(await captureBookStateRevision(third), header.bookStateRevision);
+});
+
+core('a text missing on one Mac is unknown there, not removed: it comes back from sync, and a snapshot that lacks one is healed by the Mac that has it', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  const text = await readFile(join(a.folder, 'texts', 'return.md'), 'utf8');
+
+  // The laptop loses texts/return.md (deleted in Finder) and changes something else: the sync puts the text back
+  // from the version it last synced, and sends the change with it.
+  await rm(join(b.folder, 'texts', 'return.md'));
+  await edit(b, caption('segla', 'Laptop'));
+  const pushed = await sync(b, remote);
+  assert.equal(pushed.action, 'push');
+  assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), text);
+  assert.ok((await stateOf(remote, await commit(remote, b, pushed.pushed[0]))).content['texts/return.md']);
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+
+  // An earlier build sent a snapshot without it. The desktop, which has it, takes the snapshot, keeps its text, and
+  // sends it back; the laptop then has it again.
+  const [tip] = await tips(remote, a);
+  await forge(remote, tip, (state) => { delete state.content['texts/return.md']; state.photos.segla.caption = 'Without the text'; });
+  assert.equal((await sync(a, remote, { fastForwardOnly: true })).action, 'fast-forward');
+  assert.equal((await manifests(a)).photos.segla.caption, 'Without the text');
+  assert.equal(await readFile(join(a.folder, 'texts', 'return.md'), 'utf8'), text, 'the text stays');
+  const healed = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(healed.action, 'push', 'and goes back up');
+  assert.ok((await stateOf(remote, await commit(remote, a, healed.pushed[0]))).content['texts/return.md']);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+  assert.equal((await sync(b, remote)).action, 'fast-forward');
+  assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), text);
+
+  // The same snapshot, with an edit of the desktop's own: the merge carries the desktop's text.
+  const [next] = await tips(remote, a);
+  await forge(remote, next, (state) => { delete state.content['texts/return.md']; state.photos.segla.caption = 'Without it again'; });
+  await edit(a, caption('shore', 'Desktop'));
+  const merged = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(merged.action, 'merged');
+  assert.ok((await stateOf(remote, await commit(remote, a, merged.pushed[0]))).content['texts/return.md'], 'the merge commit has the text');
+  assert.equal(await readFile(join(a.folder, 'texts', 'return.md'), 'utf8'), text);
+  assert.deepEqual([(await manifests(a)).photos.segla.caption, (await manifests(a)).photos.shore.caption], ['Without it again', 'Desktop']);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+});
+
+core('a text missing everywhere does not stop the book syncing: one that never synced, or one a snapshot was sent without', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  // Referred to, but gone before it was ever sent: the book goes up without it, and the laptop takes that.
+  await writeFile(join(a.folder, 'texts', 'later.md'), 'Written later.\n');
+  await edit(a, (files) => { files.project.texts.later = 'texts/later.md'; });
+  await rm(join(a.folder, 'texts', 'later.md'));
+  const pushed = await sync(a, remote);
+  assert.equal(pushed.action, 'push');
+  assert.equal((await stateOf(remote, await commit(remote, a, pushed.pushed[0]))).content['texts/later.md'], undefined);
+  assert.equal((await sync(b, remote)).action, 'fast-forward');
+  assert.equal((await sync(b, remote)).action, 'in-sync');
+
+  // An earlier build sent a snapshot without texts/return.md, and both Macs lost it since: each still syncs.
+  const [tip] = await tips(remote, a);
+  await forge(remote, tip, (state) => { delete state.content['texts/return.md']; });
+  await rm(join(a.folder, 'texts', 'return.md'));
+  await rm(join(b.folder, 'texts', 'return.md'));
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  await edit(a, caption('segla', 'Desktop'));
+  assert.equal((await sync(a, remote)).action, 'push');
+  await edit(b, caption('shore', 'Laptop'));
+  assert.equal((await sync(b, remote, { fastForwardOnly: true })).action, 'merged');
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+});
+
+core('a text missing here that the last sync had waits for a sync that may put it back, instead of being refused', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  const text = await readFile(join(a.folder, 'texts', 'return.md'), 'utf8');
+  await rm(join(b.folder, 'texts', 'return.md'));
+  await edit(b, caption('segla', 'Laptop'));
+  const before = await commitCount(remote);
+  assert.equal((await sync(b, remote, { pushOnly: true })).action, 'deferred');
+  assert.equal((await sync(b, remote, { beforeApply: async () => false })).action, 'deferred');
+  assert.equal(await commitCount(remote), before, 'nothing was sent');
+  assert.equal((await sync(b, remote)).action, 'push');
+  assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), text);
+});
+
+core('a Mac whose pull of a beta.32 merge commit was given up there takes it after the update with one sync, without a conflict copy', async (t) => {
+  const { a, remote } = await photoWithoutFileOnTwoMacs(t);
+  const [tip] = await tips(remote, a);
+  const legacy = await forge(remote, tip, (state) => { state.project.spreads[0].params.fromBeta = 'beta'; }, computeLegacyMergeRevision);
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  // What beta.32 left: the pull projected, then given up because the book did not have the header's revision.
+  const revision = await captureBookStateRevision(a.folder);
+  await updateSyncState(a.folder, ({ lastSynced: _, ...record }) => ({ ...record, abandoned: { targetCommit: legacy.commitId,
+    error: 'The pulled book does not match its commit.', at: new Date().toISOString(), bookStateRevision: revision } }));
+  assert.equal((await describeSync(a.folder, remote)).state, 'abandoned');
+  assert.equal((await sync(a, remote)).action, 'adopt');
+  assert.deepEqual((await readdir(a.base)).filter((name) => name.includes('(Conflict')), []);
+  assert.equal((await readSyncState(a.folder)).abandoned, undefined);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+});
+
+core('a Mac without a sync record whose book is exactly a beta.32 merge commit adopts it, without a conflict copy', async (t) => {
+  const { root, a, remote } = await photoWithoutFileOnTwoMacs(t);
+  const [tip] = await tips(remote, a);
+  await forge(remote, tip, (state) => { state.project.spreads[0].params.fromBeta = 'beta'; }, computeLegacyMergeRevision);
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  // A Finder copy of that book, on a Mac that never synced it.
+  const third: Mac = { base: join(root, 'third'), folder: join(root, 'third', 'Book.imageflow'), cache: join(root, 'third', 'cache'), external: join(root, 'third', 'external') };
+  await mkdir(third.cache, { recursive: true });
+  await mkdir(third.external, { recursive: true });
+  await copyBook(a, third);
+  assert.equal((await describeSync(third.folder, remote)).state, 'in-sync');
+  assert.equal((await sync(third, remote)).action, 'adopt');
+  assert.deepEqual((await readdir(third.base)).filter((name) => name.includes('(Conflict')), []);
+  assert.equal((await sync(third, remote)).action, 'in-sync');
+});
+
+core('a template file renamed only in case is taken by a Mac whose disk ignores case', async (t) => {
+  const { a, b, remote } = await world(t);
+  // Only such a disk (APFS by default) keeps a file renamed in case under its old name. On one that does not (Linux),
+  // the template's own `import './styles.css'` would no longer resolve after the rename.
+  if (!await lstat(join(a.folder, 'template', 'STYLES.CSS')).catch(() => undefined)) { t.skip('the disk tells case apart'); return; }
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  await rename(join(a.folder, 'template', 'styles.css'), join(a.folder, 'template', 'Styles.css'));
+  assert.equal((await sync(a, remote)).action, 'push');
+  assert.equal((await sync(b, remote)).action, 'fast-forward');
+  assert.ok((await readdir(join(b.folder, 'template'))).includes('Styles.css'), 'the file is there under its new name');
+  assert.equal(await captureBookStateRevision(b.folder), await captureBookStateRevision(a.folder));
+  assert.equal((await sync(b, remote)).action, 'in-sync');
+});
+
+core('a merge commit of 1.0.0-beta.32, whose header names its book state by the format with photos, is taken, downloaded and merged, and recorded by its real revision', async (t) => {
+  const { root, a, b, remote } = await photoWithoutFileOnTwoMacs(t);
+  // What beta.32's merge pushed: a whole snapshot, and a header with the revision of the format that counts photos.
+  const [tip] = await tips(remote, a);
+  const legacy = await forge(remote, tip, (state) => { state.project.spreads[0].params.fromBeta = 'beta'; }, computeLegacyMergeRevision);
+  const blob = await stateOf(remote, legacy);
+  const real = await computeBookStateRevision({ project: projectSchema.parse(blob.project), photos: photoIndexSchema.parse(blob.photos), contentDigests: blob.content });
+  assert.notEqual(legacy.bookStateRevision, real, 'the two forms differ for this book');
+
+  // A download of it, and a Mac that takes it, record the real revision, so neither sends the book back as changed.
+  await use(a);
+  await mkdir(join(root, 'third'));
+  const third = await cloneFromRemote({ remote, tip: legacy, destination: join(root, 'third', 'Book') });
+  assert.equal((await readSyncState(third)).lastSynced?.bookStateRevision, real);
+  assert.equal(await captureBookStateRevision(third), real);
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  assert.equal((await manifests(a)).project.spreads[0].params.fromBeta, 'beta');
+  assert.equal((await readSyncState(a.folder)).lastSynced?.bookStateRevision, real);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+
+  // The Mac that made it recorded it by the header's revision. Once another Mac has pushed on top, it takes that
+  // push: the merge finds nothing of its own and writes no commit of its own.
+  await updateSyncState(b.folder, (record) => ({ ...record, lastSynced: { ...record.lastSynced!, commitId: legacy.commitId, bookStateRevision: legacy.bookStateRevision,
+    stateDigest: legacy.stateDigest } }));
+  await edit(b, (files) => { files.project.spreads[0].params.fromBeta = 'beta'; });
+  await edit(a, (files) => { files.project.spreads[1].params.afterBeta = 'desktop'; });
+  assert.equal((await sync(a, remote)).action, 'push');
+  const before = await commitCount(remote);
+  const taken = await sync(b, remote, { fastForwardOnly: true });
+  assert.deepEqual(taken.pushed, []);
+  assert.equal(await commitCount(remote), before, 'no commit of its own');
+  assert.equal((await manifests(b)).project.spreads[1].params.afterBeta, 'desktop');
+  assert.equal((await sync(b, remote)).action, 'in-sync');
+
+  // And a Mac with an edit of its own merges onto a beta.32 commit instead of stopping.
+  const [current] = await tips(remote, a);
+  const again = await forge(remote, current, (state) => { state.project.spreads[0].params.second = 'beta'; }, computeLegacyMergeRevision);
+  await edit(a, (files) => { files.project.spreads[1].params.ownEdit = 'desktop'; });
+  const mergedOnto = await sync(a, remote, { fastForwardOnly: true });
+  assert.equal(mergedOnto.action, 'merged');
+  const project = (await manifests(a)).project;
+  assert.deepEqual([project.spreads[0].params.second, project.spreads[1].params.ownEdit], ['beta', 'desktop']);
+  assert.equal((await commit(remote, a, mergedOnto.pushed[0])).parents[0], again.commitId);
+});
 
 test('a fact of an online photo that a pull changed is never pushed back, however often a Mac that sees an older version syncs', async (t) => {
   const { a, b, remote } = await world(t);
@@ -1595,12 +1837,15 @@ const conflictCopies = async (mac: Mac) => (await readdir(mac.base)).filter((nam
 
 each('a Keep Both that keeps failing makes one conflict copy, not one per sync', async (t) => {
   const { a, b, remote } = await world(t);
+  // Edits the 3-way merge cannot combine (it merges two captions by itself): the laptop also switches the book to
+  // another template, so syncing it keeps both versions.
+  const unmergeable = (text: string) => edit(b, (files) => { caption('segla', text)(files); files.project.template = { ...files.project.template, id: 'switched-' + randomUUID().slice(0, 8) }; });
   await sync(a, remote);
   await copyBook(a, b);
   await sync(b, remote);
   await edit(a, caption('shore', 'Desktop'));
   await sync(a, remote);
-  await edit(b, caption('segla', 'Laptop'));
+  await unmergeable('Laptop');
   const [tip] = await tips(remote, a);
   // Something on this Mac breaks every pull after it was marked (here: a stray template file appears).
   const adopt = AssetFacts.adoptSynced;
@@ -1631,10 +1876,10 @@ each('a Keep Both that keeps failing makes one conflict copy, not one per sync',
   try {
     await edit(a, caption('shore', 'Desktop again'));
     await sync(a, remote);
-    await edit(b, caption('segla', 'Laptop again'));
+    await unmergeable('Laptop again');
     await assert.rejects(sync(b, remote), /does not match its snapshot/);
     assert.equal((await conflictCopies(b)).length, 2);
-    await edit(b, caption('segla', 'Laptop, after the failure'));
+    await unmergeable('Laptop, after the failure');
   } finally { AssetFacts.adoptSynced = adopt; }
   assert.ok((await sync(b, remote)).conflictCopy);
   assert.equal((await conflictCopies(b)).length, 3);

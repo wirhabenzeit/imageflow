@@ -80,7 +80,7 @@ import { FirstSync } from './sync-start';
 import { networkNotice } from './sync-library';
 import { NewerSyncFormatError } from '../src/sync-snapshot';
 import type { CommitHeader } from '../src/sync-snapshot';
-import type { SyncView } from '../src/desktop';
+import type { SyncStatus, SyncView } from '../src/desktop';
 import { acquireProjectLock, CommittedProjectSaveError } from './persistence';
 import type { ProjectLock, SaveCheckpoint } from './persistence';
 import type { AuthoringCheckRequest } from '../src/authoring-check';
@@ -549,7 +549,13 @@ export class DocumentSession {
   private async refreshLocalSync() {
     const view = this.syncView;
     if (this.closing || this.syncing || !view?.status) return;
-    const status = await describeLocalChange(this.book.folder, view.status);
+    let status = await describeLocalChange(this.book.folder, view.status);
+    // An edit since the failure makes it stale: the next sync of the edited book is another attempt.
+    const failure = this.autoFailure;
+    if (failure && await captureBookStateRevision(this.book.folder).catch(() => '') !== failure.revision) {
+      if (this.autoFailure === failure) this.autoFailure = undefined;
+      status = this.withoutFailure(status, failure.detail);
+    }
     // A sync or a remote refresh that started meanwhile publishes its own, newer status.
     if (this.syncView === view && !this.syncing && status !== view.status) this.publishSync({ folder: view.folder, status });
   }
@@ -607,7 +613,8 @@ export class DocumentSession {
     blocked: () => this.pullBlocked(),
     start: () => this.firstSync.run(),
     look: () => this.lookForAuto(),
-    edited: () => this.editedSinceSync(),
+    // A failure the status still names is retried even with nothing edited since (`lookForAuto`).
+    edited: async () => !!this.autoFailure || await this.editedSinceSync(),
     sync: async ({ pushOnly, signal }) => {
       const outcome = await this.syncNow({ automatic: { pushOnly, signal } });
       return outcome?.action === 'deferred' ? 'deferred' : undefined;
@@ -651,6 +658,22 @@ export class DocumentSession {
   }
   /** Last `(localRevision:tipId)` where sync saw real conflicts, so polls do not retry it in a loop and MCP can report them. */
   private autoConflict?: { key: string; detail?: string; conflicts?: MergeConflict[] };
+  /**
+   * Why the last sync failed, for this Mac's book at `revision`: the status says so while it and the remote tip are
+   * unchanged, rather than only what the remote shows. Without it a sync that keeps failing (a merge that cannot be
+   * finished, a snapshot that cannot be read) left the book "Changed on two Macs" with no reason. The tip is the one the
+   * first status read after the failure sees (`tip`), since the status from before the sync may be older. Ends with the
+   * next sync that finishes, and as soon as either side changes.
+   */
+  private autoFailure?: { revision: string; tip?: string; detail: string };
+  /** States whose detail already says what is wrong, or that sync nothing: the failure is not added to them. */
+  private static readonly ownDetail = new Set<SyncStatus['state']>(['abandoned', 'removed', 'newer', 'unavailable']);
+  /** `status` without the failure in its detail, where `refreshSync` added it: at the end, on lines of its own. */
+  private withoutFailure(status: SyncStatus, failure: string): SyncStatus {
+    const { detail, ...rest } = status;
+    const kept = detail === failure ? '' : detail?.endsWith('\n' + failure) ? detail.slice(0, -failure.length - 1) : detail;
+    return kept ? { ...rest, detail: kept } : rest;
+  }
   /** Conflicts matching the currently published diverged sync status, for synchronous MCP state reads. */
   private activeConflicts?: MergeConflict[];
   /** What an automatic sync would do, from the status read just now, or a new read of it. */
@@ -665,6 +688,9 @@ export class DocumentSession {
       const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
       return localRev && localRev + ':' + status.tipId !== this.autoConflict?.key ? 'pull' : 'none';
     }
+    // A failure the status still names (one that came after the push was recorded) is retried, as it says: only a
+    // sync that finishes ends it.
+    if (state === 'in-sync' && this.autoFailure) return 'push';
     return state === 'behind' ? 'pull' : state === 'ahead' ? 'push' : 'none';
   }
   /** Whether the book changed since its last sync, from its revision and the sync record alone. */
@@ -796,6 +822,19 @@ export class DocumentSession {
       if (localRev && localRev + ':' + status.tipId === this.autoConflict.key) {
         if (!status.detail && this.autoConflict.detail) status = { ...status, detail: this.autoConflict.detail };
         matchedConflicts = this.autoConflict.conflicts;
+      }
+    }
+    const failure = this.autoFailure;
+    if (failure) {
+      const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
+      const tip = status.tipId ?? '';
+      // A sync that failed meanwhile recorded a newer failure, which this read says nothing about.
+      if (this.autoFailure === failure) {
+        if (localRev !== failure.revision || (failure.tip !== undefined && failure.tip !== tip)) this.autoFailure = undefined;
+        else {
+          if (failure.tip === undefined) this.autoFailure = { ...failure, tip };
+          if (!DocumentSession.ownDetail.has(status.state)) status = { ...status, detail: [status.detail, failure.detail].filter(Boolean).join('\n') };
+        }
       }
     }
     this.activeConflicts = matchedConflicts;
@@ -984,6 +1023,7 @@ export class DocumentSession {
         this.autoConflict = undefined;
         this.activeConflicts = undefined;
       }
+      if (result.action !== 'deferred') this.autoFailure = undefined;
       synced = result.action !== 'deferred' && !(result.action === 'diverged' && !result.pulled);
       resumeUploads = synced || !automatic;
       if (synced) this.removed = false;
@@ -991,6 +1031,16 @@ export class DocumentSession {
     } catch (error) {
       if (error instanceof SyncStoppedError) { await this.stopTask?.catch(() => {}); return undefined; }
       if (error instanceof BookDeletedError) this.removed = true;
+      // A failure that is tried again as it is (not a busy book, an edit, a full remote or a stop, which say so
+      // themselves) stays the status's detail until something changes (`autoFailure`).
+      // An edit made during the sync is no failure either: the save that made it syncs again.
+      if (automaticFailure(error) === 'retry' && !(error instanceof BookChangedDuringSyncError)) {
+        const revision = await captureBookStateRevision(this.book.folder).catch(() => '');
+        if (revision) {
+          this.autoFailure = { revision, detail: 'The last sync could not be finished: ' + errorMessage(error).replace(/\.?$/, '.') +
+            (this.automatic() ? ' ImageFlow tries again later.' : ' Choose File → Sync → Sync Now to try again.') };
+        }
+      }
       throw error;
     } finally {
       this.syncing = false;

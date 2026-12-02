@@ -9,11 +9,12 @@ import type { PhotoIndex, Project } from '../src/project';
 import { pullChanges, pullLabel } from '../src/pull-summary';
 import type { PullChanges } from '../src/pull-summary';
 import { entryReach, packagePath } from '../src/source-locator';
-import { originalBlobKey, projectManifests, stateBlobSchema, withCaptureOf } from '../src/sync-snapshot';
+import { missingOwnedContent, originalBlobKey, projectManifests, stateBlobSchema, withCaptureOf } from '../src/sync-snapshot';
 import type { StateBlob } from '../src/sync-snapshot';
 import { AssetFacts, readAssetFacts } from './asset-facts';
 import { bookStateFolder, persistProjectManifests } from './persistence';
-import { captureBookStateRevision, ignoredName } from './revisions';
+import { captureBookState, captureBookStateRevision, ignoredName } from './revisions';
+import { computeBookStateRevision } from '../src/book-revision';
 
 /**
  * The local half of a sync pull (ADR 0010, Milestone 1): this Mac's sync record of a book, and projecting a snapshot
@@ -505,8 +506,11 @@ export async function applyStagedPull(folder: string, marker: PullMarker, option
   const blob = await readStaged(root, marker);
   // For the history's entry. A pull finished after an interruption names only what it still wrote.
   const files: string[] = [];
-  for (const [path, sha] of Object.entries(blob.content)) if (await place(root, path, sha, () => stagedBlob(root, sha))) files.push(path);
+  // The template is pruned first: on a disk that ignores case, a file renamed only in case (`Foo.css` → `foo.css`) is
+  // the same file to `place`, which would keep its old name, and the prune would then remove it as one the snapshot
+  // lacks.
   files.push(...await pruneTemplate(root, new Set(Object.keys(blob.content).filter((path) => path.startsWith('template/')))));
+  for (const [path, sha] of Object.entries(blob.content)) if (await place(root, path, sha, () => stagedBlob(root, sha))) files.push(path);
   let removedStale = false;
   for (const [path, stale] of Object.entries(marker.staleOriginals)) {
     const target = await bookPath(root, path);
@@ -522,8 +526,14 @@ export async function applyStagedPull(folder: string, marker: PullMarker, option
   }
   const facts = mergePulledFacts(photos, await readAssetFacts(root), blob.assetsMeta.assets, new Set(marker.keepLocal));
   await AssetFacts.adoptSynced(root, facts);
-  const revision = await captureBookStateRevision(root);
-  if (revision !== marker.bookStateRevision) {
+  // An owned text or file the book refers to and the snapshot lacks (it was missing on the Mac that sent it, which an
+  // earlier build still sent) is unknown there, not removed: the one here stays. Everything else must be the snapshot;
+  // the book then differs from it by that file alone, and the next push sends it back.
+  const captured = await captureBookState(root);
+  const kept = new Set(missingOwnedContent(captured.project, blob.content));
+  const asPulled = kept.size ? await computeBookStateRevision({ project: captured.project, photos: captured.photos,
+    contentDigests: Object.fromEntries(Object.entries(captured.contentDigests).filter(([path]) => !kept.has(path))) }) : captured.revision;
+  if (asPulled !== marker.bookStateRevision) {
     throw new Error('The pulled book does not match its snapshot. It is kept as pulled so far; the next sync keeps it as a separate copy and pulls again.');
   }
   const photoDigests = Object.fromEntries(Object.entries(blob.assetsMeta.assets).filter(([id]) => photos[id]).map(([id, fact]) => [id, fact.digest]));

@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { assetsMetaSchema } from './asset-facts';
 import { canonicalJson } from './canonical-json';
-import { computeBookStateRevision } from './book-revision';
+import { computeBookStateRevision, computeLegacyMergeRevision } from './book-revision';
 import type { PhotoIndex, Project } from './project';
 import { adoptedEntry, fileNameOf, sharedEntry, unlocatedPath } from './source-locator';
 import type { LocatorFields } from './source-locator';
+import { sourceLinked, sourcePath } from './source-locations';
+import type { SourceReference } from './source-locations';
 
 /**
  * Immutable sync snapshots (ADR 0010, Milestone 1). A sync remote keeps two kinds of immutable record per book, all
@@ -204,14 +206,41 @@ export function projectManifests(snapshot: Pick<StateBlob, 'project' | 'photos'>
   };
 }
 
-/** Whether a state blob holds exactly the book state its header names. */
-export async function stateMatchesHeader(blob: StateBlob, header: Pick<CommitHeader, 'bookStateRevision'>, schemas: {
+/**
+ * The owned texts and files a project refers to that a content map lacks: a snapshot made while one was missing on
+ * disk (a revision skips a missing file). Such a file is unknown there, not removed: a Mac that still has it keeps it
+ * when it takes the snapshot (and sends it back), a sync puts it back from the snapshot last synced, and a merge carries
+ * the copy one side has.
+ */
+export function missingOwnedContent(project: { texts?: Record<string, unknown>; files?: Record<string, unknown> }, content: Record<string, unknown>) {
+  const missing: string[] = [];
+  for (const references of [project.texts ?? {}, project.files ?? {}]) {
+    for (const reference of Object.values(references)) {
+      if (typeof reference !== 'string' && !(reference !== null && typeof reference === 'object' && typeof (reference as { path?: unknown }).path === 'string')) continue;
+      if (sourceLinked(reference as SourceReference)) continue;
+      const path = sourcePath(reference as SourceReference);
+      if (!(path in content)) missing.push(path);
+    }
+  }
+  return [...new Set(missing)].sort();
+}
+
+/**
+ * The revision of the book state a blob holds, when it is the one its header names; undefined when it is not. The
+ * revision returned is always the current form (`computeBookStateRevision`), also for a merge commit of
+ * 1.0.0-beta.32, whose header has the revision in the form `computeLegacyMergeRevision` gives: what a Mac records as
+ * synced must be what it computes for the same book on disk.
+ */
+export async function verifiedStateRevision(blob: StateBlob, header: Pick<CommitHeader, 'bookStateRevision'>, schemas: {
   project: z.ZodType<Project>; photos: z.ZodType<PhotoIndex>;
-}) {
+}): Promise<string | undefined> {
   const project = schemas.project.safeParse(blob.project);
   const photos = schemas.photos.safeParse(blob.photos);
-  if (!project.success || !photos.success) return false;
-  return await computeBookStateRevision({ project: project.data, photos: photos.data, contentDigests: blob.content }) === header.bookStateRevision;
+  if (!project.success || !photos.success) return undefined;
+  const inputs = { project: project.data, photos: photos.data, contentDigests: blob.content };
+  const revision = await computeBookStateRevision(inputs);
+  if (revision === header.bookStateRevision || await computeLegacyMergeRevision(inputs) === header.bookStateRevision) return revision;
+  return undefined;
 }
 
 /** The tips of a book's commits: those no other commit names as a parent. Sorted oldest first, then by ID. */
@@ -339,12 +368,16 @@ export function factsAhead(here: Record<string, string>, synced: Pick<SyncedComm
  * The Milestone 1 decision table (ADR 0010): fast-forward or keep both. `factsChanged` says whether this Mac verified a photo fact
  * the last synced snapshot lacks (`factsAhead`); facts never make a book diverge.
  */
-export function decideSync({ pullInProgress, tips, commits = tips, lastSynced, localRevision, factsChanged }: {
+export function decideSync({ pullInProgress, tips, commits = tips, lastSynced, localRevision, localLegacyRevision, factsChanged }: {
   pullInProgress: boolean; tips: readonly CommitHeader[]; lastSynced?: Pick<SyncedCommit, 'commitId' | 'bookStateRevision'>;
   /** Every commit the remote lists; the tips by default. */
   commits?: readonly Pick<CommitHeader, 'commitId'>[];
-  localRevision: string; factsChanged: boolean;
+  localRevision: string;
+  /** The book here in the form a 1.0.0-beta.32 merge header names it (`computeLegacyMergeRevision`): such a tip holding this state is this state. */
+  localLegacyRevision?: string;
+  factsChanged: boolean;
 }): SyncDecision {
+  const sameState = (tip: Pick<CommitHeader, 'bookStateRevision'>) => tip.bookStateRevision === localRevision || (!!localLegacyRevision && tip.bookStateRevision === localLegacyRevision);
   if (pullInProgress) return { action: 'resume' };
   // The commit this Mac last synced is not there (yet): a folder still downloading, or the wrong one. Pushing now would
   // start a second history that shows as diverged once the real commits arrive. A book last synced on the layout before
@@ -353,11 +386,11 @@ export function decideSync({ pullInProgress, tips, commits = tips, lastSynced, l
   if (!tips.length) return { action: 'initial-push' };
   if (tips.length > 1) return { action: 'diverged', tips: [...tips] };
   const [tip] = tips;
-  if (!lastSynced) return localRevision === tip.bookStateRevision ? { action: 'adopt', tip } : { action: 'diverged', tips: [tip] };
+  if (!lastSynced) return sameState(tip) ? { action: 'adopt', tip } : { action: 'diverged', tips: [tip] };
   const edited = localRevision !== lastSynced.bookStateRevision;
   if (tip.commitId === lastSynced.commitId) return edited || factsChanged ? { action: 'push', tip } : { action: 'in-sync', tip };
   // The remote moved on. Nothing was edited here: take it, and push back facts this Mac knows better.
   if (!edited) return { action: 'fast-forward', tip, thenPush: factsChanged };
   // Edited here too, unless this Mac's edit is exactly what the remote now holds.
-  return localRevision === tip.bookStateRevision ? { action: 'adopt', tip } : { action: 'diverged', tips: [tip] };
+  return sameState(tip) ? { action: 'adopt', tip } : { action: 'diverged', tips: [tip] };
 }
