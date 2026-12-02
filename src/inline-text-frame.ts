@@ -68,8 +68,9 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   node.dataset.textEditor = '';
   node.removeAttribute('data-empty');
   // The sheet around the node is hidden, and Chromium has no caret position in an empty inline element under a hidden
-  // ancestor: an empty `as="span"` field took focus but dropped every typed key. An inline-block holds the caret.
-  if (getComputedStyle(node).display === 'inline') node.style.display = 'inline-block';
+  // ancestor: an empty `as="span"` field took focus but dropped every typed key. Empty, it is an inline-block, which
+  // holds the caret (render.css); with text it stays inline, so it wraps beside the text around it as on the page.
+  if (getComputedStyle(node).display === 'inline') node.dataset.inlineDisplay = '';
   // `markdown: 'inline'` strings show their formatting while typing and keep their own Undo history.
   const rich = param.markdown === 'inline' ? formattedEditing(node, value, () => { dirty = true; draft(); }, paragraphs) : undefined;
   if (!rich) {
@@ -206,19 +207,29 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   // The frame is larger than the text it shows (an empty field, a short line). A click beside the text would land on
   // the hidden sheet and take focus from the field, so typing went nowhere. Let the click focus this frame (preventing
   // it would keep the frame unfocused), then put the caret back in the field, at the end nearer the click.
+  // The release that ends a press beside the text; a gesture that ends outside the frame leaves none.
+  let release: (() => void) | undefined;
+  const forgetRelease = () => {
+    if (release) document.removeEventListener('mouseup', release, true);
+    release = undefined;
+  };
+  window.addEventListener('blur', forgetRelease);
   document.addEventListener('mousedown', (event) => {
+    forgetRelease();
     if (event.button !== 0 || node.contains(event.target as Node) || node.contentEditable !== 'true') return;
     const rect = node.getBoundingClientRect();
     const before = event.clientY < rect.top || (event.clientY <= rect.bottom && event.clientX < rect.left);
     const restore = () => {
+      // The field can be disabled meanwhile, by a save that is rendering.
+      if (node.contentEditable !== 'true') return;
       node.focus({ preventScroll: true });
-      // Inside the first or last text (or paragraph), not between `<p>` blocks.
-      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      // Inside the first or last paragraph, even an empty one, not between `<p>` blocks.
+      const edge = paragraphs ? (before ? node.firstElementChild : node.lastElementChild) ?? node : node;
+      const walker = document.createTreeWalker(edge, NodeFilter.SHOW_TEXT);
       let text: Node | null = before ? walker.nextNode() : null;
       if (!before) for (let next = walker.nextNode(); next; next = walker.nextNode()) text = next;
-      const container = text ?? (paragraphs ? (before ? node.firstElementChild : node.lastElementChild) : null) ?? node;
       const range = document.createRange();
-      range.selectNodeContents(container);
+      range.selectNodeContents(text ?? edge);
       range.collapse(before);
       getSelection()?.removeAllRanges();
       getSelection()?.addRange(range);
@@ -226,7 +237,8 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
     // After the press has moved focus, and again on the release: a drag on the hidden sheet would otherwise select
     // around the field.
     setTimeout(restore);
-    document.addEventListener('mouseup', restore, { once: true, capture: true });
+    release = () => { release = undefined; restore(); };
+    document.addEventListener('mouseup', release, { once: true, capture: true });
   }, true);
   node.addEventListener('keydown', (event) => {
     event.stopPropagation();

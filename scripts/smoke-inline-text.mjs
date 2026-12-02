@@ -326,10 +326,15 @@ try {
     await w.locator('.inline-text-editor.showing').waitFor();
   }
   assert.equal(await input().getAttribute('contenteditable'), 'true');
+  // Typed right away, with no click in the editor first.
+  await w.keyboard.type('Ana');
+  assert.equal(await input().innerText(), 'Ana');
+  // With text it is inline again, wrapping as on the page; cleared, it holds the caret again.
+  assert.equal(await input().evaluate((node) => getComputedStyle(node).display), 'inline');
+  for (let i = 0; i < 3; i++) await w.keyboard.press('Backspace');
+  assert.equal(await input().evaluate((node) => getComputedStyle(node).display), 'inline-block');
   // A click in the editor beside the (empty) text keeps the field: it lands on the hidden sheet around it.
   const besideBox = await w.locator('.inline-text-editor').boundingBox();
-  // The frame is another process: clicks reach it once the shown editor has been drawn.
-  await w.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await w.mouse.click(besideBox.x + besideBox.width * .9, besideBox.y + besideBox.height * .5);
   await w.keyboard.type('Ana');
   assert.equal(await input().innerText(), 'Ana');
