@@ -627,7 +627,7 @@ defaultFormat: 'square',   // optional; otherwise the first format
 | `transparency` | `'allow'` or `'forbid'` | With `'forbid'`, export reports every page whose PDF uses transparency. |
 | `resolution` | `{ min, target, max }` in ppi, with `min` ≤ `target` ≤ `max` | A placed photo below `min` at its printed size is an error (`photo-resolution-low`), and the crop toolbar marks it low, or fair below `target`. `<RenderedImage>` pictures are drawn at `target` for export (300 when left out). Export loads photos no larger than `max` needs (300 when left out). |
 | `minTextSize` | A length, such as `pt(7)` | The Book check warns about smaller text (`text-too-small`), except in nodes marked `decorative`. |
-| `maxFileSize` | `{ pages, cover? }` in bytes; in a cover format's `output`, one number | Export reports a larger PDF (`pdf-file-size`): `pages` limits the content PDF, `cover` the cover PDF unless the cover format has a limit of its own. |
+| `maxFileSize` | `{ pages }` in bytes; in a cover format's `output`, one number | Export reports a larger PDF (`pdf-file-size`): `pages` limits the content PDF, and the cover format's number the cover PDF. |
 
 A cover format's `output` has the same fields, with `maxFileSize` as a number. Photos on the cover are checked and loaded by the cover's `resolution`.
 
@@ -1545,6 +1545,12 @@ Templates style with inline React `style` objects (positions, sizes, and anythin
 
 The platform validates the rendered result (computed styles and the exported PDF), so its checks do not depend on how styles were written.
 
+### What a template may rely on
+
+The classes, attributes and custom properties named in these pages are the contract: a template may select on them, and they keep their meaning in every 1.x version. That covers the geometry variables below, `data-side`, `data-empty`, the attributes a template sets itself (such as `data-edit`, `data-decorative`, `data-credits`, `data-caption`, `data-keep-next` and `data-vector`) and the `--if-editor-*` variables of element editors.
+
+Anything else in a rendered page is ImageFlow's own and can change in any release: other `if-*` classes, other `data-*` attributes (`data-box`, `data-spread` and the like) and the elements ImageFlow wraps around a layout. Do not select on them or read them from a script. If a template needs one, ask for it to be documented.
+
 ### Geometry variables
 
 `<Spread>` and `<Page>` set, in physical units from the resolved format:
@@ -1728,8 +1734,9 @@ Before 1.0.0 these names of the template API changed, without aliases. A templat
 | `output.resolution: { minimum, target, maximum }` | `{ min, target, max }` |
 | `output.minimumTextSize` | `output.minTextSize` |
 | `output.maximumFileSize` (formats and cover formats) | `output.maxFileSize` |
+| `output.maxFileSize.cover` of a format | `output.maxFileSize` of the cover format, a number |
 
-A template that declares one of the old `output` names fails to load, with an error naming the old field and the new one. An old context name reads as `undefined`: type checking the template (`tsc`, or `check_book` with `typescript: true`) reports each use, and without it a page number is missing or the layout fails to render with the JavaScript error. `anchor.page`, `geometry.page()`, the `page` builder, `<Page>`, `credit.pages` and a spread's `pages` in `ctx.book.spreads` keep their names.
+A template that declares one of the old `output` names, or `maxFileSize.cover`, fails to load, with an error naming the old field and the new one. An old context name reads as `undefined`: type checking the template (`tsc`, or `check_book` with `typescript: true`) reports each use, and without it a page number is missing or the layout fails to render with the JavaScript error. `anchor.page`, `geometry.page()`, the `page` builder, `<Page>`, `credit.pages` and a spread's `pages` in `ctx.book.spreads` keep their names.
 
 ### Preview limitations
 

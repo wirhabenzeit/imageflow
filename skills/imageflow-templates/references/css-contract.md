@@ -20,6 +20,12 @@ Templates style with inline React `style` objects (positions, sizes, and anythin
 
 The platform validates the rendered result (computed styles and the exported PDF), so its checks do not depend on how styles were written.
 
+## What a template may rely on
+
+The classes, attributes and custom properties named in these pages are the contract: a template may select on them, and they keep their meaning in every 1.x version. That covers the geometry variables below, `data-side`, `data-empty`, the attributes a template sets itself (such as `data-edit`, `data-decorative`, `data-credits`, `data-caption`, `data-keep-next` and `data-vector`) and the `--if-editor-*` variables of element editors.
+
+Anything else in a rendered page is ImageFlow's own and can change in any release: other `if-*` classes, other `data-*` attributes (`data-box`, `data-spread` and the like) and the elements ImageFlow wraps around a layout. Do not select on them or read them from a script. If a template needs one, ask for it to be documented.
+
 ## Geometry variables
 
 `<Spread>` and `<Page>` set, in physical units from the resolved format:

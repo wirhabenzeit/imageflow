@@ -126,16 +126,16 @@ export const mcpToolSchemas = {
       .describe('changes: each agent checkpoint\'s full lists of changes, affected spreads, references and sources, instead of their counts.'),
   }),
   rebuild_dependencies: z.strictObject({ project }),
-  list_templates: z.strictObject({}),
+  list_library_templates: z.strictObject({}),
   read_library_template: z.strictObject({
-    template: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/).describe('Template ID from list_templates.'),
+    template: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/).describe('Template ID from list_library_templates.'),
     path: z.string().min(1).max(512).optional().describe('A text file from the file list, such as index.tsx. Without it, lists the files.'),
     project: project.optional().describe('Compare the file list with this book\'s template/.'),
   }),
   save_template_to_library: z.strictObject({
     project,
-    replaceHash: z.string().regex(/^[a-f0-9]{64}$/, 'Expected a template hash from list_templates.').optional()
-      .describe('Hash of the library entry with the same ID that this save may replace, from list_templates or a conflict result. Needed to replace a built-in template, the same version with other files, or a later version.'),
+    replaceHash: z.string().regex(/^[a-f0-9]{64}$/, 'Expected a template hash from list_library_templates.').optional()
+      .describe('Hash of the library entry with the same ID that this save may replace, from list_library_templates or a conflict result. Needed to replace a built-in template, the same version with other files, or a later version.'),
   }),
   // One object, not a union by kind: clients that show only top-level properties would show none (API-016).
   import_sources: z.strictObject({ ...importFields,
@@ -179,7 +179,7 @@ export const mcpTools: { name: McpToolName; title: string; description: string; 
     description: 'List the book history, newest first: a checkpoint per committed save, with what it changed. Look up a lost reply by idempotencyKey after reopening.' },
   { name: 'rebuild_dependencies', title: 'Rebuild template dependencies', readOnly: false,
     description: 'Install the npm packages listed in template/package.json outside the book, in a cache ImageFlow manages, and bundle the ones the template imports into template/vendor/, which is all the book renders. Call it after changing template/package.json or adding a package import; never run npm install in template/. A long install answers state "installing": call again until it is "ready", then check_book.' },
-  { name: 'list_templates', title: 'List library templates', readOnly: true,
+  { name: 'list_library_templates', title: 'List library templates', readOnly: true,
     description: 'List built-in and imported templates. Compare their hashes with a book\'s templateIdentity.' },
   { name: 'read_library_template', title: 'Read library template', readOnly: true,
     description: 'List a library template\'s files, or read one, such as a newer starter\'s, to port its changes into a book\'s fork. With project, says which files differ from the book\'s template/.' },

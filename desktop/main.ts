@@ -2269,7 +2269,7 @@ async function enableMcp() {
           return { projects: results.flatMap((result) => 'projects' in result && Array.isArray(result.projects) ? result.projects : []),
             scope: 'Open, authorized books. Select an explicit project handle; focus does not change the target. Handles expire when the book closes.' };
         }
-        if (name === 'list_templates') return { templates: (await libraryWithTrust()).map(agentLibraryEntry) };
+        if (name === 'list_library_templates') return { templates: (await libraryWithTrust()).map(agentLibraryEntry) };
         if (name === 'read_library_template') {
           const book = args.project === undefined ? undefined
             : [...documents.values()].find((document) => !document.closing && document.projectSession.handle === args.project);

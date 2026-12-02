@@ -809,7 +809,7 @@ test('previewSyncConflicts reports structural incompatibility and resolve_sync_c
   const dry = await runTool({ defaultSide: 'remote', dryRun: true });
   assert.equal(dry.action, 'preview');
   assert.equal(dry.canMerge, false);
-  assert.match(String(dry.message), /cannot be merged structurally/i);
+  assert.match(String(dry.notice), /cannot be merged structurally/i);
 
   const fallback = await runTool({ defaultSide: 'remote', dryRun: false });
   assert.equal(fallback.action, 'diverged');

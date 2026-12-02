@@ -270,7 +270,7 @@ test('every error of the bridge and the connection carries a SCREAMING_SNAKE cod
   let release = () => {}, holding = 0;
   const held = new Promise<void>((resolve) => { release = resolve; });
   const { descriptorPath, work, connection } = await fixture(t, async (name, args) => {
-    if (name === 'list_templates') throw new Error('The library folder is unreadable.');
+    if (name === 'list_library_templates') throw new Error('The library folder is unreadable.');
     // An app from before 1.0 answers in kebab-case; the bridge reports today's code.
     if (name === 'rebuild_dependencies') return { state: 'error', error: { code: 'npm-unavailable', message: 'npm is not installed.' } };
     if (args.offset === 1) return { state: 'ready', project: 'book', revision: hash, diagnostics: [], checks, filler: 'x'.repeat(mcpLimits.responseBytes - 4096) };
@@ -281,7 +281,7 @@ test('every error of the bridge and the connection carries a SCREAMING_SNAKE cod
   const call = (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
   const inspect = (offset: number) => call('inspect_book', { project: 'book', view: 'spreads', offset });
   assert.equal(errorOf(await call('import_sources', { project: 'book' })).code, 'INVALID_TOOL_ARGUMENTS');
-  assert.equal(errorOf(await call('list_templates')).code, 'APP_CALL_FAILED');
+  assert.equal(errorOf(await call('list_library_templates')).code, 'APP_CALL_FAILED');
   assert.equal(errorOf(await call('rebuild_dependencies', { project: 'book' })).code, 'NPM_UNAVAILABLE');
   const running = Array.from({ length: mcpLimits.callsPerClient }, () => inspect(2));
   // Calls reach the app in no fixed order, so the fifth is sent once the four are running.
@@ -504,7 +504,7 @@ test('a bridge from another version is told so where a conversation starts, and 
 
   const older = bridge('1.9.0');
   assert.match(String((await older.client.call('list_books', {})).notice), /started by ImageFlow 1\.9\.0, and ImageFlow 2\.0\.0 is running/);
-  assert.equal((await older.client.call('list_templates', {})).notice, undefined, 'not with every reply');
+  assert.equal((await older.client.call('list_library_templates', {})).notice, undefined, 'not with every reply');
   assert.deepEqual(Object.keys(await older.client.call('get_authoring_context', { project: 'book' })), ['state', 'error'], 'nor beside an error');
   await assert.rejects(older.client.call('import_sources', {}), /ImageFlow 1\.9\.0/);
   // A bridge from before it named its version.

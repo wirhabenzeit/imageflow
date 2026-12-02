@@ -142,7 +142,7 @@ The library list is read by both the pane and the picker from the same main-proc
 - **Updating a project's template.** If the library has a newer version of a project's template ID, offer *Update Template to 2.1.0*. It replaces `template/` and applies the existing layout switching rules: identical IDs carry over, and everything else is kept in `project.json` and reported. If `template.hash` shows that the project's copy was edited, the update warns before overwriting.
 - **Switching to another template ID**, using the same switching rules.
 - **Example books in templates:** a template could ship sample spreads, texts and placeholder photos the way the starter does.
-- **MCP:** `list_templates` and creating a book from a library entry, so that agents can start projects.
+- **MCP:** `list_library_templates` and creating a book from a library entry, so that agents can start projects.
 - **Remote catalogues** and signed templates.
 
 ## Validation plan

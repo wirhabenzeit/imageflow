@@ -17,7 +17,7 @@ ImageFlow includes Photobook, Wall calendar and Typography templates. Each `.ima
 
 ## Install
 
-ImageFlow runs on Macs with Apple silicon. Download the `.dmg` of the latest release from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**.
+ImageFlow runs on Macs with Apple silicon and macOS 13 or later. Download the `.dmg` of the latest release from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**.
 
 See [Getting started](https://wirhabenzeit.github.io/imageflow/guide/getting-started) for your first book and [updates](https://wirhabenzeit.github.io/imageflow/guide/getting-started#updates) for automatic updates and Stable/Beta channels. Open only books and templates you trust: templates run code.
 

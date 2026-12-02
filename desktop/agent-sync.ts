@@ -152,7 +152,7 @@ export async function executeResolveSyncConflicts(
     const currentSync = sync();
     if (preview.canMerge) {
       const conflicts = preview.conflicts.map((conflict) => toAgentConflict(conflict, args.choices?.[conflict.id] ?? args.defaultSide));
-      const message = conflicts.length
+      const notice = conflicts.length
         ? conflicts.length + (conflicts.length === 1 ? ' sync conflict can be resolved by 3-way merge: ' : ' sync conflicts can be resolved by 3-way merge: ') +
           formatMergeConflicts(preview.conflicts) + '. Call resolve_sync_conflicts with dryRun: false to merge and sync.'
         : 'Both Macs changed different parts of this book and can be merged cleanly with no conflicts. Call resolve_sync_conflicts with dryRun: false to merge and sync.';
@@ -165,11 +165,11 @@ export async function executeResolveSyncConflicts(
         conflicts,
         suggestBackup: preview.suggestBackup,
         remoteDate: preview.remoteDate,
-        message,
+        notice,
         ...(currentSync ? { sync: currentSync } : {}),
       };
     }
-    const message = 'reason' in preview
+    const notice = 'reason' in preview
       ? preview.reason
       : preview.state === 'in-sync'
         ? 'This book is already in sync with the remote.'
@@ -183,7 +183,7 @@ export async function executeResolveSyncConflicts(
       revision: rev,
       canMerge: false,
       conflicts: [],
-      message,
+      notice,
       ...(currentSync ? { sync: currentSync } : {}),
     };
   }
@@ -210,7 +210,7 @@ export async function executeResolveSyncConflicts(
       revision: rev,
       conflicts: [],
       changed: false,
-      message: 'Sync was stopped before it finished.',
+      notice: 'Sync was stopped before it finished.',
       ...(currentSync ? { sync: currentSync } : {}),
     };
   }
@@ -220,7 +220,7 @@ export async function executeResolveSyncConflicts(
     : outcome.action;
   const conflicts = (outcome.conflicts ?? []).map((conflict) => toAgentConflict(conflict));
   const copy = outcome.conflictCopy ? ' Saved a conflict copy at ' + outcome.conflictCopy + '.' : '';
-  const message = action === 'merged'
+  const notice = action === 'merged'
     ? conflicts.length
       ? 'Merged changes from both Macs and resolved ' + conflicts.length + (conflicts.length === 1 ? ' conflict (' : ' conflicts (') + formatMergeConflicts(outcome.conflicts!) + ').' + copy
       : 'Merged non-conflicting changes from both Macs.' + copy
@@ -249,7 +249,7 @@ export async function executeResolveSyncConflicts(
     pushed: outcome.pushed,
     ...(outcome.pulled ? { pulled: outcome.pulled } : {}),
     changed: outcome.changed,
-    message,
+    notice,
     ...(history ? { history } : {}),
     ...(currentSync ? { sync: currentSync } : {}),
   };

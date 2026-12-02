@@ -116,6 +116,22 @@ test('declarations removed before 1.0.0 stop the load and name what replaces the
   assert.deepEqual(removedFeatures({ format, spreads: { main: { label: 'Main', span: 'page', sides: ['left'], render } } }), []);
   assert.deepEqual(removedFeatures({ format: null, spreads: 'none' }), []);
   assert.deepEqual(removedFeatures(undefined), []);
+  // The cover's file-size limit has one place: the cover format, where it is a number.
+  assert.deepEqual(removedFeatures({ format: { output: { maxFileSize: { pages: 1, cover: 2 } } }, coverFormats: { wrap: { output: { maxFileSize: 2 } } } }), [
+    { path: 'format.output.maxFileSize.cover', message: 'maxFileSize.cover was removed. Set the cover\'s limit as output.maxFileSize of its cover format, in bytes.' },
+  ]);
+  assert.deepEqual(removedFeatures({ format: { output: { maxFileSize: { pages: 1 } } } }), []);
+});
+
+test('a template for a later contract asks for a newer ImageFlow', () => {
+  const declared = { id: 'later', version: '1', format, spreads: { main: { label: 'Main', render: () => null } } };
+  const later = templateSchema.safeParse({ ...declared, contract: 2 });
+  assert.equal(later.success, false);
+  assert.match(later.error!.issues.find(({ path }) => path[0] === 'contract')!.message, /newer version of ImageFlow \(template contract 2;.*Update ImageFlow/);
+  // Anything else that is not the contract keeps the schema's own message.
+  const wrong = templateSchema.safeParse({ ...declared, contract: 'one' });
+  assert.doesNotMatch(wrong.error!.issues.find(({ path }) => path[0] === 'contract')!.message, /Update ImageFlow/);
+  assert.ok(templateSchema.safeParse({ ...declared, contract: 1 }).success);
 });
 
 test('contract 1 accepts calendar and map declarations without feature opt-ins', () => {

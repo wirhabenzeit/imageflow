@@ -506,6 +506,9 @@ function withSpans(template: unknown) {
 }
 
 // A template declares one print format, or several named formats the user chooses between in template controls.
+/** A template made for a later template contract: this app cannot run it, and says so as a newer book does. */
+export const newerContractMessage = (contract: number) => 'This template was made for a newer version of ImageFlow (template contract ' +
+  contract + '; this version runs contract 1). Update ImageFlow to use it. The book was not changed.';
 export const templateSchema = z.preprocess(withSpans, z.object({
   id: identifier,
   version: z.string().min(1),
@@ -520,7 +523,7 @@ export const templateSchema = z.preprocess(withSpans, z.object({
   // The book's language, a BCP 47 tag set as `lang` on every rendered page, so hyphenation and :lang() follow it (API-024).
   language: z.string().refine((tag) => languageTag(tag) !== undefined, 'This is not a language tag. ' + languageHint)
     .transform((tag) => languageTag(tag)!).optional(),
-  contract: z.literal(1),
+  contract: z.literal(1, { error: ({ input }) => typeof input === 'number' && Number.isInteger(input) && input > 1 ? newerContractMessage(input) : undefined }),
   // Optional extensions beyond the contract-1 baseline. Baseline names in older templates remain valid.
   requires: z.array(z.string()).optional().superRefine((required, context) => {
     const missing = (required ?? []).filter((name) => !(capabilities as readonly string[]).includes(name));

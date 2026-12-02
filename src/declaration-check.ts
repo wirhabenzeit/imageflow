@@ -42,13 +42,17 @@ export function renamedFields(declared: unknown): { path: string; message: strin
 }
 
 // Declarations removed before 1.0.0, with what replaces them. A template that still uses one must not load: the
-// schema would ignore `output.fonts` as an unknown property, and reject a left or right span without naming page layouts.
+// schema would ignore `output.fonts` and `maxFileSize.cover` as unknown properties, and reject a left or right span without naming page layouts.
 export function removedFeatures(declared: unknown): { path: string; message: string }[] {
   const template = record(declared);
   const found: { path: string; message: string }[] = [];
   for (const [path, format] of declaredFormats(template)) {
     if (Object.hasOwn(record(record(format).output), 'fonts')) {
       found.push({ path: path + '.output.fonts', message: 'output.fonts was removed. Print always rejects Type 3 fonts and fonts outside the template bundle. Remove ' + path + '.output.fonts.' });
+    }
+    // The cover's limit has one place, its cover format, where `maxFileSize` is a number.
+    if (!path.startsWith('coverFormats.') && Object.hasOwn(record(record(record(format).output).maxFileSize), 'cover')) {
+      found.push({ path: path + '.output.maxFileSize.cover', message: 'maxFileSize.cover was removed. Set the cover\'s limit as output.maxFileSize of its cover format, in bytes.' });
     }
   }
   for (const [id, definition] of Object.entries(record(template.spreads))) {

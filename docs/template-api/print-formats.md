@@ -23,7 +23,7 @@ defaultFormat: 'square',   // optional; otherwise the first format
 | `transparency` | `'allow'` or `'forbid'` | With `'forbid'`, export reports every page whose PDF uses transparency. |
 | `resolution` | `{ min, target, max }` in ppi, with `min` ≤ `target` ≤ `max` | A placed photo below `min` at its printed size is an error (`photo-resolution-low`), and the crop toolbar marks it low, or fair below `target`. `<RenderedImage>` pictures are drawn at `target` for export (300 when left out). Export loads photos no larger than `max` needs (300 when left out). |
 | `minTextSize` | A length, such as `pt(7)` | The Book check warns about smaller text (`text-too-small`), except in nodes marked `decorative`. |
-| `maxFileSize` | `{ pages, cover? }` in bytes; in a cover format's `output`, one number | Export reports a larger PDF (`pdf-file-size`): `pages` limits the content PDF, `cover` the cover PDF unless the cover format has a limit of its own. |
+| `maxFileSize` | `{ pages }` in bytes; in a cover format's `output`, one number | Export reports a larger PDF (`pdf-file-size`): `pages` limits the content PDF, and the cover format's number the cover PDF. |
 
 A cover format's `output` has the same fields, with `maxFileSize` as a number. Photos on the cover are checked and loaded by the cover's `resolution`.
 

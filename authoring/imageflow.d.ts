@@ -26,8 +26,8 @@ type FormatOutput = {
   /** Effective photo resolution in ppi. Below `min` blocks print export; export downsamples to `max`. */
   resolution?: Resolution;
   minTextSize?: Length;
-  /** Maximum PDF size in bytes. */
-  maxFileSize?: { pages: number; cover?: number };
+  /** Maximum size of the content PDF in bytes. A cover's limit is `output.maxFileSize` of its cover format. */
+  maxFileSize?: { pages: number };
 };
 /** A format with facing pages: layouts are designed as spreads. */
 export type FacingFormat = {
