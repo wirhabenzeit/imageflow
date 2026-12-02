@@ -1165,15 +1165,65 @@ core('a text missing on one Mac is unknown there, not removed: it comes back fro
   assert.equal((await sync(a, remote)).action, 'in-sync');
 });
 
-core('a text that never synced and is missing is not sent: the sync says which, and nothing goes up', async (t) => {
-  const { a, remote } = await world(t);
+core('a text missing everywhere does not stop the book syncing: one that never synced, or one a snapshot was sent without', async (t) => {
+  const { a, b, remote } = await world(t);
   await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  // Referred to, but gone before it was ever sent: the book goes up without it, and the laptop takes that.
   await writeFile(join(a.folder, 'texts', 'later.md'), 'Written later.\n');
   await edit(a, (files) => { files.project.texts.later = 'texts/later.md'; });
   await rm(join(a.folder, 'texts', 'later.md'));
+  const pushed = await sync(a, remote);
+  assert.equal(pushed.action, 'push');
+  assert.equal((await stateOf(remote, await commit(remote, a, pushed.pushed[0]))).content['texts/later.md'], undefined);
+  assert.equal((await sync(b, remote)).action, 'fast-forward');
+  assert.equal((await sync(b, remote)).action, 'in-sync');
+
+  // An earlier build sent a snapshot without texts/return.md, and both Macs lost it since: each still syncs.
+  const [tip] = await tips(remote, a);
+  await forge(remote, tip, (state) => { delete state.content['texts/return.md']; });
+  await rm(join(a.folder, 'texts', 'return.md'));
+  await rm(join(b.folder, 'texts', 'return.md'));
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  await edit(a, caption('segla', 'Desktop'));
+  assert.equal((await sync(a, remote)).action, 'push');
+  await edit(b, caption('shore', 'Laptop'));
+  assert.equal((await sync(b, remote, { fastForwardOnly: true })).action, 'merged');
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  assert.equal((await sync(a, remote)).action, 'in-sync');
+});
+
+core('a text missing here that the last sync had waits for a sync that may put it back, instead of being refused', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  const text = await readFile(join(a.folder, 'texts', 'return.md'), 'utf8');
+  await rm(join(b.folder, 'texts', 'return.md'));
+  await edit(b, caption('segla', 'Laptop'));
   const before = await commitCount(remote);
-  await assert.rejects(sync(a, remote), /“later\.md” of this book is missing on this Mac\. Put it back, or remove it from the book/);
+  assert.equal((await sync(b, remote, { pushOnly: true })).action, 'deferred');
+  assert.equal((await sync(b, remote, { beforeApply: async () => false })).action, 'deferred');
   assert.equal(await commitCount(remote), before, 'nothing was sent');
+  assert.equal((await sync(b, remote)).action, 'push');
+  assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), text);
+});
+
+core('a Mac whose pull of a beta.32 merge commit was given up there takes it after the update with one sync, without a conflict copy', async (t) => {
+  const { a, remote } = await photoWithoutFileOnTwoMacs(t);
+  const [tip] = await tips(remote, a);
+  const legacy = await forge(remote, tip, (state) => { state.project.spreads[0].params.fromBeta = 'beta'; }, computeLegacyMergeRevision);
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  // What beta.32 left: the pull projected, then given up because the book did not have the header's revision.
+  const revision = await captureBookStateRevision(a.folder);
+  await updateSyncState(a.folder, ({ lastSynced: _, ...record }) => ({ ...record, abandoned: { targetCommit: legacy.commitId,
+    error: 'The pulled book does not match its commit.', at: new Date().toISOString(), bookStateRevision: revision } }));
+  assert.equal((await describeSync(a.folder, remote)).state, 'abandoned');
+  assert.equal((await sync(a, remote)).action, 'adopt');
+  assert.deepEqual((await readdir(a.base)).filter((name) => name.includes('(Conflict')), []);
+  assert.equal((await readSyncState(a.folder)).abandoned, undefined);
+  assert.equal((await sync(a, remote)).action, 'in-sync');
 });
 
 core('a Mac without a sync record whose book is exactly a beta.32 merge commit adopts it, without a conflict copy', async (t) => {

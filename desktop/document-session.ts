@@ -613,7 +613,8 @@ export class DocumentSession {
     blocked: () => this.pullBlocked(),
     start: () => this.firstSync.run(),
     look: () => this.lookForAuto(),
-    edited: () => this.editedSinceSync(),
+    // A failure the status still names is retried even with nothing edited since (`lookForAuto`).
+    edited: async () => !!this.autoFailure || await this.editedSinceSync(),
     sync: async ({ pushOnly, signal }) => {
       const outcome = await this.syncNow({ automatic: { pushOnly, signal } });
       return outcome?.action === 'deferred' ? 'deferred' : undefined;
@@ -687,6 +688,9 @@ export class DocumentSession {
       const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
       return localRev && localRev + ':' + status.tipId !== this.autoConflict?.key ? 'pull' : 'none';
     }
+    // A failure the status still names (one that came after the push was recorded) is retried, as it says: only a
+    // sync that finishes ends it.
+    if (state === 'in-sync' && this.autoFailure) return 'push';
     return state === 'behind' ? 'pull' : state === 'ahead' ? 'push' : 'none';
   }
   /** Whether the book changed since its last sync, from its revision and the sync record alone. */

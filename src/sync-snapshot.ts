@@ -208,8 +208,9 @@ export function projectManifests(snapshot: Pick<StateBlob, 'project' | 'photos'>
 
 /**
  * The owned texts and files a project refers to that a content map lacks: a snapshot made while one was missing on
- * disk (a revision skips a missing file). A Mac that still has such a file would hash it after a pull and never match
- * the snapshot, so a commit with one is not sent, and a pull sets the file aside.
+ * disk (a revision skips a missing file). Such a file is unknown there, not removed: a Mac that still has it keeps it
+ * when it takes the snapshot (and sends it back), a sync puts it back from the snapshot last synced, and a merge carries
+ * the copy one side has.
  */
 export function missingOwnedContent(project: { texts?: Record<string, unknown>; files?: Record<string, unknown> }, content: Record<string, unknown>) {
   const missing: string[] = [];

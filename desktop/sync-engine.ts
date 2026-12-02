@@ -342,13 +342,15 @@ async function fetchStateBytes(remote: SyncRemote, bookId: string, stateDigest: 
  * Refuses to publish a commit that another Mac could not take, before anything of it is uploaded: the book state of its
  * snapshot (`state`, portable manifests and content digests) must give the revision its header will name (`revision`)
  * when read back, both as stored and as a Mac writes it that takes it with nothing of its own (a download), and it
- * must have every text and file it refers to. Any difference between how a snapshot is built and how it is read (a
+ * must have every text and file it refers to that its parents had (`parents`, their content digests). Any difference between how a snapshot is built and how it is read (a
  * derived field computed two ways, a field a schema drops or defaults) would otherwise leave a commit on the remote that
  * every Mac refuses, and the book stuck as changed on two Macs.
  */
-async function checkPublishable(state: Pick<StateBlob, 'project' | 'photos' | 'content'>, revision: string) {
-  // A text or file the book refers to but does not have here, nor in the snapshot last synced (`restoreMissing`).
-  const missing = missingOwnedContent(state.project as Project, state.content);
+async function checkPublishable(state: Pick<StateBlob, 'project' | 'photos' | 'content'>, revision: string, parents: Record<string, string>[]) {
+  // A text or file the book refers to that a parent had, and that could not be put back here (`restoreMissing`). One
+  // no parent had is missing everywhere already (sent so by an earlier build, or never synced): refusing it would leave
+  // the book unable to sync at all, and a Mac that still has such a file keeps it when it takes the commit.
+  const missing = missingOwnedContent(state.project as Project, state.content).filter((path) => parents.some((content) => content[path]));
   if (missing.length) {
     throw new Error('“' + missing[0].split('/').at(-1) + '”' + (missing.length > 1 ? ' and ' + (missing.length - 1) + ' more' : '') +
       ' of this book ' + (missing.length > 1 ? 'are' : 'is') + ' missing on this Mac. Put ' + (missing.length > 1 ? 'them' : 'it') +
@@ -467,7 +469,7 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
   // In the format a save writes, which counts the photos: a build that cannot read a photo without a file then asks
   // for an update instead of failing to read the snapshot. The revision does not depend on it.
   const portable = portableManifests(withBookFormat(state.project, state.photos), state.photos);
-  await checkPublishable({ project: portable.project, photos: portable.photos, content: state.contentDigests }, state.revision);
+  await checkPublishable({ project: portable.project, photos: portable.photos, content: state.contentDigests }, state.revision, base ? [base.content] : []);
   await eachAtOnce(contentFiles(state), async ([path, digest]) => {
     signal?.throwIfAborted();
     const key = contentBlobKey(bookId, digest);
@@ -753,14 +755,17 @@ const mayApply = async (context: Context) => !context.options.beforeApply || awa
 
 /**
  * Puts back the owned texts and files the book refers to that are missing here, from the snapshot this Mac last synced
- * (`synced`), when it has them and a pull may change the book now. Whether any was put back.
+ * (`synced`), when it has them. Whether any was put back, or `deferred` when one is to be put back but the sync may not
+ * change the book now (`pushOnly`, or an editor open): its push would be refused, so the sync waits instead. A download
+ * that fails is retried with the next sync, like any file still arriving.
  */
 async function restoreMissing(context: Context, bookId: string, synced: SyncedCommit, local: Awaited<ReturnType<typeof captureBookState>>) {
   const missing = missingOwnedContent(local.project, local.contentDigests);
   if (!missing.length) return false;
   const base = await fetchState(context.remote, synced.bookId ?? bookId, synced.stateDigest, undefined, { cached: true }).catch(() => undefined);
   const restorable = missing.filter((path) => base?.content[path]);
-  if (!restorable.length || !await mayApply(context)) return false;
+  if (!restorable.length) return false;
+  if (context.options.pushOnly || !await mayApply(context)) return 'deferred';
   let restored = false;
   for (const path of restorable) {
     const target = await bookPath(context.root, path);
@@ -769,7 +774,9 @@ async function restoreMissing(context: Context, bookId: string, synced: SyncedCo
     const staging = join(dirname(target), '.imageflow-write-' + randomUUID() + '.tmp');
     try {
       await mkdir(dirname(target), { recursive: true });
-      if (!await context.remote.downloadBlob(contentBlobKey(synced.bookId ?? bookId, digest), staging) || await fileDigest(staging) !== digest) continue;
+      if (!await context.remote.downloadBlob(contentBlobKey(synced.bookId ?? bookId, digest), staging) || await fileDigest(staging) !== digest) {
+        throw new RemoteSyncingError('a file of this book has not fully arrived yet.');
+      }
       // Never over a file that appeared meanwhile.
       if (await lstat(target).catch(() => undefined)) continue;
       await rename(staging, target);
@@ -1143,11 +1150,10 @@ async function mergeAndSync(
   }
 
   // A text or file the merged book refers to that neither side's content has (one side sent a snapshot while it was
-  // missing there): this Mac's copy, or the one last synced, goes with it. Missing everywhere, the versions stay apart.
+  // missing there): this Mac's copy, or the one last synced, goes with it. Missing everywhere, it stays missing.
   for (const path of missingOwnedContent(merged.project, merged.content)) {
     if (local.contentDigests[path]) merged.content[path] = { source: 'local', digest: local.contentDigests[path] };
     else if (baseBlob.content[path]) merged.content[path] = { source: 'base', digest: baseBlob.content[path] };
-    else return undefined;
   }
 
   // Finalize content digests and inline merged Markdown bytes.
@@ -1165,7 +1171,7 @@ async function mergeAndSync(
   }
   const mergedRevision = await computeBookStateRevision({ project: merged.project, photos: merged.photos, contentDigests });
   // Before anything is uploaded or written.
-  await checkPublishable({ ...portableManifests(merged.project, merged.photos), content: contentDigests }, mergedRevision);
+  await checkPublishable({ ...portableManifests(merged.project, merged.photos), content: contentDigests }, mergedRevision, [remoteBlob.content, baseBlob.content]);
 
   // Merge derived photo facts, owned originals and names.
   const localChanged = changedOriginals(hereDigests(context), synced, hereKeys(context));
@@ -1490,9 +1496,11 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
   const bookId = local.project.bookId;
   if (!bookId) throw new Error('This book has no lineage ID yet. Make an edit, then sync.');
   // A text or file the book refers to and does not have here is unknown here, not removed: the version this Mac last
-  // synced is put back, so it is neither sent as missing nor merged as deleted. Not in a sync that must not change the
-  // book; its push is then refused until a sync that may (`checkPublishable`).
-  if (!options.pushOnly && state.lastSynced && await restoreMissing(context, bookId, state.lastSynced, local)) {
+  // synced is put back, so it is neither sent as missing nor merged as deleted. A sync that must not change the book
+  // waits for one that may.
+  const restored = state.lastSynced ? await restoreMissing(context, bookId, state.lastSynced, local) : false;
+  if (restored === 'deferred') return { ...deferred, changed };
+  if (restored) {
     local = await captureBookState(root);
     changed = context.stale = true;
   }
