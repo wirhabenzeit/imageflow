@@ -142,14 +142,18 @@ export const aheadKey = (bookId: string, digest: string) => bookId + '/' + diges
  * previews of a book of 1200 photos took more than half an hour to upload, hardly any of it spent sending (#304).
  */
 const transfersAtOnce = 6;
-/** Runs `task` for every item, a few at once. After a failure no further one starts; it rejects once those running ended. */
-async function eachAtOnce<T>(items: readonly T[], task: (item: T) => Promise<void>) {
+/**
+ * Runs `task` for every item, a few at once. After a failure, or a task that answers 'stop', no further one starts; it
+ * ends (rejects, after a failure) once those running ended.
+ */
+async function eachAtOnce<T>(items: readonly T[], task: (item: T) => Promise<void | 'stop'>) {
   let next = 0;
   let failure: { error: unknown } | undefined;
+  let stopped = false;
   await Promise.all(Array.from({ length: Math.min(transfersAtOnce, items.length) }, async () => {
-    while (!failure && next < items.length) {
+    while (!failure && !stopped && next < items.length) {
       const item = items[next++];
-      try { await task(item); } catch (error) { failure ??= { error }; }
+      try { if (await task(item) === 'stop') stopped = true; } catch (error) { failure ??= { error }; }
     }
   }));
   if (failure) throw failure.error;
@@ -321,6 +325,14 @@ function keepState(key: string, bytes: Uint8Array) {
   statesRead.delete(key);
   statesRead.set(key, { bytes, at: performance.now() });
   for (const oldest of statesRead.keys()) { if (statesRead.size <= statesKept) break; statesRead.delete(oldest); }
+}
+/**
+ * The snapshot a book last synced (or any this Mac has read): the copy kept here when the remote still lists it, which
+ * over iCloud costs no request; else read from the remote (once since `since`). The snapshot after a push is the one
+ * just sent, so the uploads of originals that follow never download it.
+ */
+async function fetchListedState(remote: SyncRemote, bookId: string, stateDigest: string, since?: number) {
+  return fetchState(remote, bookId, stateDigest, undefined, { cached: await remote.listsBlob(contentBlobKey(bookId, stateDigest)), since });
 }
 /** The same, with the bytes as stored, which a pull stages: re-encoding would drop fields a newer version added. */
 async function fetchStateBytes(remote: SyncRemote, bookId: string, stateDigest: string, header?: CommitHeader,
@@ -1572,13 +1584,12 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
     case 'push': {
       // The snapshot this Mac last synced: kept from that sync when the remote still lists it (snapshots are immutable and
       // checked against their digest when read), else read from the remote, once in this sync.
-      const listed = await options.remote.listsBlob(contentBlobKey(bookId, synced!.stateDigest));
-      const base = await fetchState(options.remote, bookId, synced!.stateDigest, undefined, { cached: listed, since: context.started });
+      const base = await fetchListedState(options.remote, bookId, synced!.stateDigest, context.started);
       const { header } = await push(context, [decision.tip.commitId], base, facts, synced, decision.tip.coverDigest);
       return { action: 'push', pushed: [header.commitId], changed };
     }
     case 'in-sync': {
-      const blob = await fetchState(options.remote, bookId, decision.tip.stateDigest).catch(() => undefined);
+      const blob = await fetchListedState(options.remote, bookId, decision.tip.stateDigest, context.started).catch(() => undefined);
       if (blob) await refetchProxies(context, bookId, blob);
       if (blob) await restoreProxies(context.remote, bookId, blob);
       // Originals here that an older push left out (it found iCloud full) are named now; they upload after the commit.
@@ -1721,8 +1732,8 @@ export type StagedOriginal = { id: string; path: string; staging: string; digest
   replaces?: string };
 
 /**
- * The first half of a download that leaves the book usable: the owned originals photos/ lacks are downloaded one by one
- * into `.imageflow-write-*.tmp` files in the book's root (which revision tracking ignores) and checked against their
+ * The first half of a download that leaves the book usable: the owned originals photos/ lacks are downloaded a few at a
+ * time into `.imageflow-write-*.tmp` files in the book's root (which revision tracking ignores) and checked against their
  * digests, without holding the book. Originals another Mac has not uploaded yet are left for later, and `notUploaded`
  * is told how many. `signal` stops between files; what was downloaded by then is returned, whole. `placeOriginals`
  * then moves them into place while the session holds the book.
@@ -1733,26 +1744,30 @@ export async function stageOriginals({ remote, folder, signal, progress, notUplo
   const synced = (await readSyncState(root)).lastSynced;
   if (!synced) return [];
   const bookId = await syncedBookId(root, synced);
-  const all = await missingOriginals(root, remote, bookId, await fetchState(remote, bookId, synced.stateDigest), undefined, synced);
+  const all = await missingOriginals(root, remote, bookId, await fetchListedState(remote, bookId, synced.stateDigest), undefined, synced);
   const missing = all.filter(({ uploaded }) => uploaded);
   // A kept older version whose new one is not there yet is no original away: the photo has its file.
   let away = all.filter(({ uploaded, replaces }) => !uploaded && !replaces).length;
   const staged: StagedOriginal[] = [];
   progress?.(0, missing.length);
   try {
-    for (const { id, path, original, replaces } of missing) {
-      if (signal?.aborted) break;
+    // A few at once; one that fails ends the others first, so none is left behind staged.
+    await eachAtOnce(missing, async ({ id, path, original, replaces }) => {
+      if (signal?.aborted) return 'stop';
       const staging = join(root, '.imageflow-write-' + randomUUID() + '.tmp');
-      const downloaded = await remote.downloadBlob(originalBlobKey(bookId, original.digest, original.ext), staging);
+      const downloaded = await remote.downloadBlob(originalBlobKey(bookId, original.digest, original.ext), staging).catch(async (error) => {
+        await rm(staging, { force: true });
+        throw error;
+      });
       // Gone since it was listed: the remote lost it, and the Mac that has it uploads it again.
-      if (!downloaded) { away++; continue; }
+      if (!downloaded) { away++; return; }
       if (await fileDigest(staging) !== original.digest) {
         await rm(staging, { force: true });
         throw new RemoteSyncingError('an original photo has not fully arrived yet.');
       }
       staged.push({ id, path, staging, digest: original.digest, ...(replaces ? { replaces } : {}) });
       progress?.(staged.length, missing.length);
-    }
+    });
     notUploaded?.(away);
     return staged;
   } catch (error) {
@@ -1848,28 +1863,30 @@ async function fetchOriginals(root: string, remote: SyncRemote, ids?: readonly s
   const synced = (await readSyncState(root)).lastSynced;
   if (!synced) return { downloaded: [], notUploaded: 0 };
   const bookId = await syncedBookId(root, synced);
-  const blob = await fetchState(remote, bookId, synced.stateDigest);
+  const blob = await fetchListedState(remote, bookId, synced.stateDigest);
   const downloaded: string[] = [];
   const replaced: Record<string, string> = {};
   let notUploaded = 0;
-  for (const { id, path, original, uploaded, replaces } of await missingOriginals(root, remote, bookId, blob, ids, synced)) {
-    if (keptOnly && !replaces) continue;
+  // A few at once. One that fails ends the others first; those already in place stay, and are recorded.
+  const failed = await eachAtOnce(await missingOriginals(root, remote, bookId, blob, ids, synced), async ({ id, path, original, uploaded, replaces }) => {
+    if (keptOnly && !replaces) return;
     // Still uploading from another Mac: downloaded once it has arrived. A kept older version stays until then.
-    if (!uploaded) { if (!replaces) notUploaded++; continue; }
+    if (!uploaded) { if (!replaces) notUploaded++; return; }
     const target = await bookPath(root, path);
     // Staged beside its target, so a transport on the same volume can clone it, and removed whatever happens.
     const staging = join(dirname(target), '.imageflow-write-' + randomUUID() + '.tmp');
     try {
-      if (!await remote.downloadBlob(originalBlobKey(bookId, original.digest, original.ext), staging)) { if (!replaces) notUploaded++; continue; }
+      if (!await remote.downloadBlob(originalBlobKey(bookId, original.digest, original.ext), staging)) { if (!replaces) notUploaded++; return; }
       if (await fileDigest(staging) !== original.digest) throw new RemoteSyncingError('an original photo has not fully arrived yet.');
       // Only the kept older version is replaced, as it still is: a file changed here since is this Mac's own.
-      if (replaces && await fileDigest(target).catch(() => undefined) !== replaces) continue;
+      if (replaces && await fileDigest(target).catch(() => undefined) !== replaces) return;
       await rename(staging, target);
       if (replaces) replaced[id] = original.digest;
     } finally { await rm(staging, { force: true }); }
     downloaded.push(id);
-  }
+  }).then(() => undefined, (error: unknown) => ({ error }));
   await recordReplaced(root, replaced);
+  if (failed) throw failed.error;
   return { downloaded, notUploaded };
 }
 
@@ -1916,7 +1933,7 @@ export async function pendingUploads(folder: string, remote: SyncRemote): Promis
   // Only the originals the book it was copied from had: a photo added to the copy later is uploaded, never asked for there.
   const fromSource = new Set(source && source.bookId !== bookId ? Object.values(source.originals).map(({ digest, ext }) => digest + ext) : []);
   const copiedFrom = (original: StateBlob['originals'][string]) => (source && fromSource.has(original.digest + original.ext) ? source.bookId : undefined);
-  const blob = await fetchState(remote, bookId, synced.stateDigest);
+  const blob = await fetchListedState(remote, bookId, synced.stateDigest);
   const photos = photoIndexSchema.parse(JSON.parse(await readFile(join(root, 'photos.json'), 'utf8')));
   const named = Object.entries(blob.originals).flatMap(([id, original]) => {
     const photo = photos[id];
@@ -1997,63 +2014,80 @@ async function runUploadOriginals({ folder, connect, signal, progress }: { folde
   const expected = await syncsWith();
   const outcome: UploadOutcome = { uploaded: 0, left: 0, changed: 0 };
   if (!expected) return outcome;
-  let connection = await connect();
-  if (connection.remoteId !== expected) return { ...outcome, stopped: 'elsewhere' };
+  const first = await connect();
+  if (first.remoteId !== expected) return { ...outcome, stopped: 'elsewhere' };
   // A book deleted from sync uploads nothing: on iCloud an upload would make its zone again.
   const synced = (await readSyncState(root)).lastSynced;
   const lineage = synced && await syncedBookId(root, synced);
   syncLogBook(lineage || undefined);
   // One listing of the book (over a bucket) answers its commits, its tombstone and what is to upload.
-  const end = lineage ? await connection.remote.prepareSync?.(lineage) : undefined;
+  const end = lineage ? await first.remote.prepareSync?.(lineage) : undefined;
   let pending: PendingUpload[];
   try {
-    if (lineage && await deletedFromSync(connection.remote, lineage, (await connection.remote.listBook(lineage, 'snapshots')).length)) return { ...outcome, stopped: 'deleted' };
+    if (lineage && await deletedFromSync(first.remote, lineage, (await first.remote.listBook(lineage, 'snapshots')).length)) return { ...outcome, stopped: 'deleted' };
     await sweepUploadClones(root);
-    pending = await pendingUploads(root, connection.remote);
+    pending = await pendingUploads(root, first.remote);
   } finally { end?.(); }
   // Looked at again while the upload runs (at most every 30 s), so a deletion on another Mac stops it soon.
   let looked = Date.now();
+  let looking: Promise<boolean> | undefined;
   // Originals of a copy still to copy from the book it was made from, which that book does not have (yet).
   let waiting = 0;
   progress?.(0, pending.length);
-  for (const [index, { path, key, digest, from }] of pending.entries()) {
-    const left = pending.length - index;
-    if (signal?.aborted) return { ...outcome, left, stopped: 'cancelled' };
+  // The first alone, so a remote that is full or another account costs one try; then a few at once, each with the
+  // remote taken anew. The first that finds a reason to stop (cancelled, another remote, deleted, full) keeps the others
+  // from starting; those already sending finish. `left` is what did not get done.
+  let started = 0;
+  let done = 0;
+  let stop: Pick<UploadOutcome, 'stopped' | 'full'> | undefined;
+  const stopWith = (reason: NonNullable<typeof stop>) => { stop ??= reason; return 'stop' as const; };
+  const uploadOne = async ({ path, key, digest, from }: PendingUpload) => {
+    if (stop) return 'stop';
+    if (signal?.aborted) return stopWith({ stopped: 'cancelled' });
     // The remote anew for each photo: the account or the bucket may have changed since the commit, or since the last one.
-    if (index > 0) connection = await connect();
-    if (connection.remoteId !== expected || await syncsWith() !== expected) return { ...outcome, left, stopped: 'elsewhere' };
-    if (lineage && Date.now() - looked > 30_000) {
-      looked = Date.now();
-      if (await connection.remote.bookTombstone(lineage, { fresh: true }) || await connection.remote.deletionMarker(lineage).then((marker) => marker && connection.remote.listBook(lineage, 'snapshots')
-        .then((commits) => !commits.length))) return { ...outcome, left, stopped: 'deleted' };
+    const connection = started++ > 0 ? await connect() : first;
+    if (connection.remoteId !== expected || await syncsWith() !== expected) return stopWith({ stopped: 'elsewhere' });
+    // One look at a time, which every upload waits for, so none starts before a deletion it would have shown.
+    if (lineage && Date.now() - looked > 30_000 && !looking) {
+      const { remote } = connection;
+      looking = Promise.resolve().then(async () => !!(await remote.bookTombstone(lineage, { fresh: true }) || await remote.deletionMarker(lineage).then((marker) => marker && remote.listBook(lineage, 'snapshots')
+        .then((commits) => !commits.length)))).finally(() => { looked = Date.now(); looking = undefined; });
     }
+    if (looking && await looking) return stopWith({ stopped: 'deleted' });
     try {
       // A copy's original is copied from the book it was copied from, inside the store, without uploading it (#285).
+      // Another upload may have found a reason to stop while this one got ready (hashing a large original takes a while).
+      if (stop) return 'stop';
       const copied = from !== undefined && await connection.remote.copyBlob(from, key);
       if (!copied) {
         if (path === undefined) {
           // Not here (a Mac that keeps only previews), and the store cannot copy (iCloud): downloaded from the book it was
           // copied from and uploaded again. One that book does not have yet waits for a later sync.
-          if (!from || !await reupload(root, connection.remote, from, key, digest, signal)) { waiting++; continue; }
+          if (!from || !await reupload(root, connection.remote, from, key, digest, signal)) { waiting++; done++; return; }
         } else {
-          if (await fileDigest(path).catch(() => undefined) !== digest) { outcome.changed++; continue; }
+          if (await fileDigest(path).catch(() => undefined) !== digest) { outcome.changed++; done++; return; }
+          if (stop) return 'stop';
           try { await connection.remote.putBlob(key, { file: path }, { sha256: digest, signal }); }
           catch (error) {
             // Changed while it uploaded: the store refused bytes without the digest, and the next sync names the new version.
-            if (!signal?.aborted && !(error instanceof BookDeletedError) && !(error instanceof StoreFullError) && await fileDigest(path).catch(() => undefined) !== digest) { outcome.changed++; continue; }
+            if (!signal?.aborted && !(error instanceof BookDeletedError) && !(error instanceof StoreFullError) && await fileDigest(path).catch(() => undefined) !== digest) { outcome.changed++; done++; return; }
             throw error;
           }
         }
       }
     } catch (error) {
-      if (signal?.aborted) return { ...outcome, left, stopped: 'cancelled' };
-      if (error instanceof BookDeletedError) return { ...outcome, left, stopped: 'deleted' };
-      if (error instanceof StoreFullError) return { ...outcome, left, full: error };
+      if (signal?.aborted) return stopWith({ stopped: 'cancelled' });
+      if (error instanceof BookDeletedError) return stopWith({ stopped: 'deleted' });
+      if (error instanceof StoreFullError) return stopWith({ full: error });
       throw error;
     }
+    done++;
     outcome.uploaded++;
     progress?.(outcome.uploaded, pending.length);
-  }
+  };
+  await eachAtOnce(pending.slice(0, 1), uploadOne);
+  if (!stop) await eachAtOnce(pending.slice(1), uploadOne);
+  if (stop) return { ...outcome, left: pending.length - done, ...stop };
   // A copy that has every original its first push took from the book it was made from needs the hint no more: from here
   // on its originals upload as any book's, with no copy request first.
   if (!waiting) await forgetCopySource(root);
