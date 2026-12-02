@@ -67,6 +67,9 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   sheet.style.top = -(rect.top - sheetRect.top) + 'px';
   node.dataset.textEditor = '';
   node.removeAttribute('data-empty');
+  // The sheet around the node is hidden, and Chromium has no caret position in an empty inline element under a hidden
+  // ancestor: an empty `as="span"` field took focus but dropped every typed key. An inline-block holds the caret.
+  if (getComputedStyle(node).display === 'inline') node.style.display = 'inline-block';
   // `markdown: 'inline'` strings show their formatting while typing and keep their own Undo history.
   const rich = param.markdown === 'inline' ? formattedEditing(node, value, () => { dirty = true; draft(); }, paragraphs) : undefined;
   if (!rich) {
@@ -199,6 +202,31 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
     insertText(pasted);
   });
   node.addEventListener('drop', (event) => { event.preventDefault(); });
+  // The frame is larger than the text it shows (an empty field, a short line). A click beside the text would land on
+  // the hidden sheet and take focus from the field, so typing went nowhere. Let the click focus this frame (preventing
+  // it would keep the frame unfocused), then put the caret back in the field, at the end nearer the click.
+  document.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || node.contains(event.target as Node) || node.contentEditable !== 'true') return;
+    const rect = node.getBoundingClientRect();
+    const before = event.clientY < rect.top || (event.clientY <= rect.bottom && event.clientX < rect.left);
+    const restore = () => {
+      node.focus({ preventScroll: true });
+      // Inside the first or last text (or paragraph), not between `<p>` blocks.
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let text: Node | null = before ? walker.nextNode() : null;
+      if (!before) for (let next = walker.nextNode(); next; next = walker.nextNode()) text = next;
+      const container = text ?? (paragraphs ? (before ? node.firstElementChild : node.lastElementChild) : null) ?? node;
+      const range = document.createRange();
+      range.selectNodeContents(container);
+      range.collapse(before);
+      getSelection()?.removeAllRanges();
+      getSelection()?.addRange(range);
+    };
+    // After the press has moved focus, and again on the release: a drag on the hidden sheet would otherwise select
+    // around the field.
+    setTimeout(restore);
+    document.addEventListener('mouseup', restore, { once: true, capture: true });
+  }, true);
   node.addEventListener('keydown', (event) => {
     event.stopPropagation();
     const command = (event.metaKey || event.ctrlKey) && !event.altKey ? event.key.toLowerCase() : '';
