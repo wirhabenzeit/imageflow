@@ -92,9 +92,9 @@ try {
   assert.equal(await occurrence(0).getAttribute('data-if-editing'), null);
   await occurrence(1).evaluate((node) => { if (!node.hasAttribute('data-if-editing')) throw new Error('Only activated occurrence hides'); });
   const styles = (node) => node.evaluate((node) => {
-    const css = getComputedStyle(node); return [css.fontFamily, css.fontSize, css.lineHeight, css.letterSpacing, css.width, css.whiteSpace];
+    const css = getComputedStyle(node); return [css.fontFamily, css.fontSize, css.lineHeight, css.letterSpacing, css.width, css.textWrapMode];
   });
-  assert.deepEqual(await styles(input()), await styles(occurrence(1)), 'same typography and width');
+  assert.deepEqual(await styles(input()), await styles(occurrence(1)), 'same typography, width and line wrapping');
   await input().fill('Pending heading');
   assert.equal(await saved(), baseline, 'typing stays pending');
   if (process.env.INLINE_TEXT_SCREENSHOT) await w.screenshot({ path: process.env.INLINE_TEXT_SCREENSHOT });
@@ -193,15 +193,23 @@ try {
   }
   console.log('agent save beside an open text editor passed');
 
-  // Whitespace rules come from the template, including the starter's pre-line class, without changing saved spaces.
+  // Line wrapping comes from the template, including the starter's pre-line class. While editing, every typed space
+  // shows (a trailing one too, so the caret moves); the saved text keeps them and the artwork collapses them again.
   await open();
-  assert.equal(await input().evaluate((node) => getComputedStyle(node).whiteSpace), 'pre-line');
+  assert.deepEqual(await input().evaluate((node) => [getComputedStyle(node).whiteSpaceCollapse, getComputedStyle(node).textWrapMode]), ['break-spaces', 'wrap']);
+  await input().fill('Ana');
+  await input().press('End');
+  const caretX = () => input().evaluate(() => { const rect = getSelection().getRangeAt(0).getClientRects()[0] ?? getSelection().getRangeAt(0).getBoundingClientRect(); return rect.right; });
+  const beforeSpace = await caretX();
+  await input().pressSequentially(' ');
+  assert.ok(await caretX() > beforeSpace + 2, 'a typed trailing space moves the caret');
   await input().fill('');
   await input().pressSequentially('  Two  spaces  ');
-  const shownSpacing = await input().innerText();
+  assert.equal(await input().innerText(), '  Two  spaces  ', 'typed spaces show while editing');
   await done();
   assert.equal(await saved(), '  Two  spaces  ');
-  assert.equal(await occurrence().innerText(), shownSpacing, 'restored artwork uses the same whitespace');
+  assert.equal(await occurrence().evaluate((node) => getComputedStyle(node).whiteSpace), 'pre-line');
+  assert.equal(await occurrence().innerText(), 'Two spaces', 'the artwork collapses them as the template does');
   console.log('authored whitespace and literal saved spaces passed');
 
 

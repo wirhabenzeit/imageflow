@@ -77,7 +77,8 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
     else node.replaceChildren(document.createTextNode(value));
   }
   // Chromium forces pre-wrap on plaintext-only regardless of author CSS. Use the normal editing surface with
-  // plain-text input/paste guards so the page's own pre-line/normal/pre-wrap typography remains authoritative.
+  // plain-text input/paste guards so the page's own typography and line wrapping remain authoritative. Its spaces
+  // all show while editing (render.css).
   node.contentEditable = 'true';
   if (paragraphs && !rich) document.execCommand('defaultParagraphSeparator', false, 'p');
   node.setAttribute('role', 'textbox');
