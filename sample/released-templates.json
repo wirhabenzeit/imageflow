@@ -76,6 +76,14 @@
     "9319255d3efb570b78e1f9b014f8c59cceaf65a8b2a0919024f8d6690093f494": {
       "template": "typography",
       "app": "1.0.0-beta.31"
+    },
+    "b29f6b827b92a18538504b0885174075e872c6a672834971d4484cfd8a2ed5d8": {
+      "template": "starter",
+      "app": "1.0.0-beta.35"
+    },
+    "d9ae489678caf97c88a9c7bd122343f800f3a809ce050e2d2f8c35b0d151c04b": {
+      "template": "calendar",
+      "app": "1.0.0-beta.35"
     }
   }
 }
