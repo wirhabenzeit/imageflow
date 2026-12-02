@@ -871,7 +871,8 @@ async function stagePull(context: Context, tip: CommitHeader) {
   // The texts, files and template files the book has here with the same bytes are copied, not downloaded: a pull of
   // one changed text downloads that text alone. The others download a few at a time.
   // A book that cannot be read whole here (a damaged manifest, a file too large) reuses nothing and downloads all. Only
-  // photos/ is written before the pull is marked, so this reading also says what the template is now (`current`).
+  // photos/ is written before the pull is marked, so this reading also says what the template is now (`current`, for
+  // `templateChanged`, which the marker records but nothing has read since #295).
   const current = await captureBookState(root).catch(() => undefined);
   const onDisk = new Map(Object.entries(current?.contentDigests ?? {}).map(([path, digest]) => [digest, current!.files[path]]));
   await eachAtOnce([...new Set(Object.values(blob.content))], async (digest) => {
