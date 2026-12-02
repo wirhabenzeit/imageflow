@@ -569,14 +569,16 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
     content: state.contentDigests, originals, ...(Object.keys(named).length ? { named } : {}), proxies };
   const bytes = encodeStateBlob(blob);
   const stateDigest = sha(bytes);
-  if (!await remote.listsBlob(contentBlobKey(bookId, stateDigest))) await remote.putBlob(contentBlobKey(bookId, stateDigest), bytes, { sha256: stateDigest });
-  keepState(contentBlobKey(bookId, stateDigest), bytes);
+  // The snapshot goes with the commit (`putCommit`): over iCloud both in one request.
+  const stateKey = contentBlobKey(bookId, stateDigest);
+  const stateListed = await remote.listsBlob(stateKey);
+  keepState(stateKey, bytes);
   const coverDigest = await uploadCover(context, bookId, parentCover);
   syncPhase('upload');
   const header = commitHeaderSchema.parse({ version: commitHeaderVersion, commitId: randomUUID(), bookId, parents, bookStateRevision: state.revision,
     createdAt: (context.options.now?.() ?? new Date()).toISOString(), title: state.project.title.slice(0, 400), stateDigest, ...(coverDigest ? { coverDigest } : {}) });
   signal?.throwIfAborted();
-  await remote.putCommit(header);
+  await remote.putCommit(header, stateListed ? {} : { state: { key: stateKey, bytes, sha256: stateDigest } });
   syncPhase('commit');
   await recordSynced(root, { commitId: header.commitId, bookId, bookStateRevision: header.bookStateRevision, stateDigest, photoDigests: digestsOf(assets),
     // What this Mac has: originals at the snapshot's digest, and older versions a pull kept until their new ones arrive.
@@ -1562,8 +1564,10 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       return { action: 'initial-push', pushed: [header.commitId], changed };
     }
     case 'push': {
-      // Read from the remote once in this sync: just above, unless the facts said enough without it.
-      const base = await fetchState(options.remote, bookId, synced!.stateDigest, undefined, { since: context.started });
+      // The snapshot this Mac last synced: kept from that sync when the remote still lists it (snapshots are immutable and
+      // checked against their digest when read), else read from the remote, once in this sync.
+      const listed = await options.remote.listsBlob(contentBlobKey(bookId, synced!.stateDigest));
+      const base = await fetchState(options.remote, bookId, synced!.stateDigest, undefined, { cached: listed, since: context.started });
       const { header } = await push(context, [decision.tip.commitId], base, facts, synced, decision.tip.coverDigest);
       return { action: 'push', pushed: [header.commitId], changed };
     }

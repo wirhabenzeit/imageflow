@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from '../src/canonical-json';
 import { blobKeyPattern, bookIdOfDeletedMarker, bookIdOfPrefix, bookPrefix, booksPrefix, bookTombstoneSchema, commitHeaderSchema, commitKey, deletedMarkerKey, deletedPrefix, deriveTips,
   NewerSyncFormatError, readBookTombstone, readCommitHeader, readRemoteIdentity, remoteIdentityKey, remoteIdentitySchema, snapshotsPrefix, tombstoneKey } from '../src/sync-snapshot';
@@ -62,9 +62,14 @@ export class BookDeletedError extends Error {
  * torn head file. `StoreRemote` implements it over any object store; the sync engine never trusts what it returns and
  * verifies every digest itself.
  */
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+/** What a commit is stored with: `state`, its snapshot, when the remote may not have it yet. */
+export type CommitOptions = { state?: { key: string; bytes: Uint8Array; sha256: string } };
+
 export interface SyncRemote {
   /** Stores a commit header. Headers are immutable: storing one whose ID exists is an error unless it is identical. */
-  putCommit(header: CommitHeader): Promise<void>;
+  putCommit(header: CommitHeader, options?: CommitOptions): Promise<void>;
   /** A commit header as stored (parsed JSON), or undefined. The engine validates it (`readCommitHeader`). */
   getCommit(bookId: string, commitId: string): Promise<unknown>;
   /** Every commit header of a book as stored (parsed JSON). Objects that are not whole JSON are left out; anything
@@ -326,6 +331,11 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
     return listing;
   }
   /** Notes an object this remote stored, so a check later in the same sync needs no request. */
+  /**
+   * Commit headers this remote stored, by key, until a listing takes them: headers never change, so the next
+   * `listCommits` need not read back the one this Mac just sent (the header cache knows it only once listed).
+   */
+  private readonly written = new Map<string, unknown>();
   private noteStored(key: string, size: number) {
     const entry = { key, size, lastModified: new Date() };
     const index = this.indexOf(key);
@@ -340,13 +350,34 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
     try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { return undefined; }
   }
 
-  async putCommit(header: CommitHeader) {
+  /**
+   * Stores a commit header, and with `state` its snapshot first: in one request where the store can (iCloud), so the
+   * commit never exists without it, otherwise the snapshot and then the header. The one request fails as a whole when
+   * either is there already (the snapshot pushed before, the commit sent again); then each is stored on its own.
+   */
+  async putCommit(header: CommitHeader, { state }: CommitOptions = {}) {
     const parsed = commitHeaderSchema.parse(header);
     this.refuseDeleted(commitKey(parsed.bookId, parsed.commitId));
     await this.options.beforeCommit?.();
     const bytes = encode(parsed);
+    if (state) {
+      this.refuseDeleted(requireBlobKey(state.key));
+      if (sha(state.bytes) !== state.sha256) throw new Error('A snapshot does not have the SHA-256 it is stored with: ' + state.key);
+      const together = await this.store.putAllIfAbsent?.([{ key: state.key, bytes: state.bytes }, { key: commitKey(parsed.bookId, parsed.commitId), bytes }]);
+      if (together?.created) {
+        this.noteStored(state.key, state.bytes.length);
+        this.noteStored(commitKey(parsed.bookId, parsed.commitId), bytes.length);
+        this.written.set(commitKey(parsed.bookId, parsed.commitId), JSON.parse(new TextDecoder().decode(bytes)));
+        return;
+      }
+      await this.putBlob(state.key, state.bytes, { sha256: state.sha256 });
+    }
     const { existed } = await this.store.putIfAbsent(commitKey(parsed.bookId, parsed.commitId), bytes);
-    if (!existed) { this.noteStored(commitKey(parsed.bookId, parsed.commitId), bytes.length); return; }
+    if (!existed) {
+      this.noteStored(commitKey(parsed.bookId, parsed.commitId), bytes.length);
+      this.written.set(commitKey(parsed.bookId, parsed.commitId), JSON.parse(new TextDecoder().decode(bytes)));
+      return;
+    }
     const existing = await this.getCommit(parsed.bookId, parsed.commitId);
     if (existing === undefined || canonicalJson(existing) !== canonicalJson(parsed)) throw new Error('A different commit with this ID exists.');
   }
@@ -366,16 +397,20 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
     const remoteId = cache && listed.length ? await this.knownRemoteId() : undefined;
     const cached = remoteId ? await cache!.read(remoteId, bookId).catch(() => new Map<string, CachedHeader>()) : new Map<string, CachedHeader>();
     const values: unknown[] = new Array(listed.length);
+    let ownUsed = false;
     const missing = listed.flatMap((entry, index) => {
       const hit = cached.get(entry.key);
       if (hit && hit.tag === entryTag(entry)) { values[index] = hit.value; return []; }
+      const own = this.written.get(entry.key);
+      this.written.delete(entry.key);
+      if (own !== undefined) { values[index] = own; ownUsed = true; return []; }
       return [index];
     });
     // A few at a time: over a bucket each is a request.
     for (let start = 0; start < missing.length; start += 8) {
       await Promise.all(missing.slice(start, start + 8).map(async (index) => { values[index] = await this.json(listed[index].key); }));
     }
-    if (remoteId && (missing.length || cached.size !== listed.length)) {
+    if (remoteId && (missing.length || ownUsed || cached.size !== listed.length)) {
       const entries = new Map(listed.flatMap((entry, index) => (values[index] === undefined ? [] : [[entry.key, { tag: entryTag(entry), value: values[index] }] as const])));
       await cache!.write(remoteId, bookId, entries).catch((error) => console.warn('ImageFlow could not keep the commits it read', error));
     }

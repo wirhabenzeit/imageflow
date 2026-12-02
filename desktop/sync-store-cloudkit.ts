@@ -39,6 +39,8 @@ export interface CloudKitNative {
   deleteZones(zones: string[]): Promise<void>;
   listZones(): Promise<string[]>;
   putIfAbsent(zone: string, name: string, value: { data?: Uint8Array; file?: string; sha256?: string }, options?: Operation): Promise<{ created: boolean }>;
+  /** Saves inline records in one atomic operation: all, or none when one exists (`created: false`). Missing from an addon built before it. */
+  putAllIfAbsent?(zone: string, records: { name: string; data: Uint8Array; sha256?: string }[], options?: Operation): Promise<{ created: boolean }>;
   /** Undefined when the record or its zone is not there. In file mode, `file` must not exist yet. */
   fetch(zone: string, name: string, options: Operation & { mode: 'head' | 'bytes' | 'file'; file?: string }): Promise<CloudKitRecord | undefined>;
   changes(zone: string, token?: string, options?: { limit?: number }): Promise<{ changed: CloudKitRecord[]; deleted: string[]; token?: string; more: boolean }>;
@@ -185,8 +187,13 @@ export type CloudKitStoreOptions = {
 };
 
 export class CloudKitStore implements SyncStore {
-  /** Blobs up to this size go inline in their record (a record holds at most 1 MB in all); larger ones as an asset. */
-  static readonly inlineLimit = 256 * 1024;
+  /**
+   * Blobs up to this size go inline in their record (a record holds at most 1 MB in all); larger ones as an asset, which
+   * CloudKit uploads in a step of its own: a book's snapshot of a few hundred kilobytes is written in one request.
+   */
+  static readonly inlineLimit = 900 * 1024;
+  /** The most a write of several records together carries (`putAllIfAbsent`), well within a request CloudKit takes. */
+  static readonly batchLimit = 1024 * 1024;
   readonly indexZone: string;
   private readonly namespace: string;
   private readonly attempts: number;
@@ -292,6 +299,26 @@ export class CloudKitStore implements SyncStore {
       saving.catch(() => { if (this.zones.get(zone) === saving) this.zones.delete(zone); });
     }
     return saving;
+  }
+
+  async putAllIfAbsent(entries: { key: string; bytes: Uint8Array }[], { signal }: TransferOptions = {}) {
+    const located = entries.map(({ key, bytes }) => ({ ...this.locate(key), bytes }));
+    const zone = located[0]?.zone;
+    if (!this.native.putAllIfAbsent || !zone || located.some((entry) => entry.zone !== zone || entry.bytes.length > CloudKitStore.inlineLimit) ||
+      located.reduce((total, entry) => total + entry.bytes.length, 0) > CloudKitStore.batchLimit) return undefined;
+    signal?.throwIfAborted();
+    await this.open();
+    const records = located.map(({ name, bytes }) => ({ name, data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), sha256: sha(bytes) }));
+    const put = (id?: number) => this.native.putAllIfAbsent!(zone, records, { id });
+    await this.ensureZone(zone);
+    try { return await this.call(put, signal); }
+    catch (error) {
+      // As in putIfAbsent: a zone deleted since this store created it is made again for this write.
+      if (!missingZone(error)) throw error;
+      this.zones.delete(zone);
+      await this.ensureZone(zone);
+      return await this.call(put, signal);
+    }
   }
 
   async putIfAbsent(key: string, source: StoreSource, { sha256, signal, onProgress }: PutOptions = {}) {

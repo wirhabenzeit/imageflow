@@ -52,3 +52,20 @@ test('cloudkit (iCloud): a second listing of a book asks only for what changed',
   console.log('Changes since the token: ' + (Date.now() - started) + ' ms');
   assert.equal(await remote.hasBlob(contentBlobKey(bookId, 'c'.repeat(64))), true);
 });
+
+test('cloudkit (iCloud): records stored together are all stored, or none when one is there already', async (t) => {
+  const store = fresh(t);
+  const book = randomUUID();
+  const key = (name: string) => 'books/' + book + '/content/' + name;
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  assert.deepEqual(await store.putAllIfAbsent([{ key: key('a'), bytes: bytes('a') }, { key: key('b'), bytes: bytes('b') }]), { created: true });
+  assert.deepEqual([await store.get(key('a')), await store.get(key('b'))], [bytes('a'), bytes('b')]);
+  // `b` is there: nothing is stored, `c` neither.
+  assert.deepEqual(await store.putAllIfAbsent([{ key: key('c'), bytes: bytes('c') }, { key: key('b'), bytes: bytes('other') }]), { created: false });
+  assert.equal(await store.get(key('c')), undefined);
+  assert.deepEqual(await store.get(key('b')), bytes('b'));
+  // A snapshot of several hundred kilobytes goes inline, with its commit, in one request.
+  const large = new Uint8Array(600 * 1024).fill(7);
+  assert.deepEqual(await store.putAllIfAbsent([{ key: key('large'), bytes: large }, { key: key('header'), bytes: bytes('{}') }]), { created: true });
+  assert.deepEqual(await store.get(key('large')), large);
+});
