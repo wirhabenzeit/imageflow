@@ -645,6 +645,8 @@ each('keep both leaves no conflict copy behind while the remote is still syncing
   await writeFile(join(a.folder, 'template', 'notes.txt'), 'remote');
   await sync(a, remote);
   await copyBook(a, b);
+  // The laptop's own version of the file, so the pull needs the remote's (one it has is copied, not downloaded).
+  await writeFile(join(b.folder, 'template', 'notes.txt'), 'laptop');
   await edit(b, caption('shore', 'Laptop, never synced'));
   const [tip] = await tips(remote, a);
   const notes = contentBlobKey(tip.bookId, (await stateOf(remote, tip)).content['template/notes.txt']);
@@ -1163,6 +1165,31 @@ core('a text missing on one Mac is unknown there, not removed: it comes back fro
   assert.equal(await readFile(join(a.folder, 'texts', 'return.md'), 'utf8'), text);
   assert.deepEqual([(await manifests(a)).photos.segla.caption, (await manifests(a)).photos.shore.caption], ['Without it again', 'Desktop']);
   assert.equal((await sync(a, remote)).action, 'in-sync');
+});
+
+core('a pull downloads only the texts and files that changed: the rest is copied from the book here', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  const downloads: string[] = [];
+  const counted = new Proxy(remote, { get(target, name, receiver) {
+    const value = Reflect.get(target, name, receiver);
+    if (name !== 'downloadBlob' || typeof value !== 'function') return typeof value === 'function' ? value.bind(target) : value;
+    return (key: string, ...rest: unknown[]) => { if (key.includes('/content/')) downloads.push(key); return value.call(target, key, ...rest); };
+  } }) as typeof remote;
+  // A parameter: nothing but the snapshot.
+  await edit(a, (files) => { files.project.spreads[0].params.fromDesktop = 'desktop'; });
+  assert.equal((await sync(a, remote)).action, 'push');
+  assert.equal((await sync(b, counted)).action, 'fast-forward');
+  assert.deepEqual(downloads, []);
+  // A text: that text alone.
+  await writeFile(join(a.folder, 'texts', 'return.md'), 'Changed on the desktop.\n');
+  assert.equal((await sync(a, remote)).action, 'push');
+  assert.equal((await sync(b, counted)).action, 'fast-forward');
+  assert.equal(downloads.length, 1);
+  assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), 'Changed on the desktop.\n');
+  assert.equal(await captureBookStateRevision(b.folder), await captureBookStateRevision(a.folder));
 });
 
 core('a text missing everywhere does not stop the book syncing: one that never synced, or one a snapshot was sent without', async (t) => {

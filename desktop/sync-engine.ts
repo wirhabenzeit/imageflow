@@ -862,12 +862,20 @@ async function stagePull(context: Context, tip: CommitHeader) {
   const { blob, bytes, revision } = await fetchStateBytes(remote, tip.bookId, tip.stateDigest, tip);
   const staging = await stagingFolder(root, true);
   await writeFile(join(staging, tip.stateDigest), bytes);
-  for (const digest of new Set(Object.values(blob.content))) {
+  // The texts, files and template files the book has here with the same bytes are copied, not downloaded: a pull of
+  // one changed text downloads that text alone. The others download a few at a time.
+  const local = await captureBookState(root);
+  const onDisk = new Map(Object.entries(local.contentDigests).map(([path, digest]) => [digest, local.files[path]]));
+  await eachAtOnce([...new Set(Object.values(blob.content))], async (digest) => {
     const path = join(staging, digest);
+    const source = onDisk.get(digest);
+    if (source && await copyFile(source, path, constants.COPYFILE_FICLONE).then(async () => await fileDigest(path) === digest, () => false)) return;
+    // Changed since it was read, or unreadable: downloaded after all.
+    await rm(path, { force: true });
     if (!await remote.downloadBlob(contentBlobKey(tip.bookId, digest), path) || await fileDigest(path) !== digest) {
       throw new RemoteSyncingError('a file of this book has not fully arrived yet.');
     }
-  }
+  });
   const localPhotos = photoIndexSchema.safeParse(JSON.parse(await readFile(join(root, 'photos.json'), 'utf8'))).data;
   const localProject = projectSchema.safeParse(JSON.parse(await readFile(join(root, 'project.json'), 'utf8'))).data;
   const projected = photoIndexSchema.parse(projectManifests(blob, { project: localProject, photos: localPhotos }).photos);

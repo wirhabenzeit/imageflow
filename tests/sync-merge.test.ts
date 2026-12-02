@@ -1088,6 +1088,7 @@ test('keepBoth aborts with BookChangedDuringSyncError instead of clobbering disk
   // Trigger keepBoth fallback via template-ID change on Mac B vs local edit on Mac A.
   await edit(b, (files) => { files.project.template.id = 'other-template'; });
   const pushB = await sync(b, remote);
+  const pushStateDigest = (await remoteTips(remote, (await manifests(b)).project.bookId!))[0].stateDigest;
   await edit(a, (files) => { files.project.spreads[0].params.zoom = 9.1; });
   const bookId = (await manifests(a)).project.bookId!;
   const parentDir = resolve(a.folder, '..');
@@ -1097,10 +1098,11 @@ test('keepBoth aborts with BookChangedDuringSyncError instead of clobbering disk
   let mutated = false;
   const racingRemote = new Proxy(remote, {
     get(target, prop, receiver) {
-      if (prop === 'downloadBlob') {
-        return async (key: string, destination: string, options?: Parameters<SyncRemote['downloadBlob']>[2]) => {
-          const ok = await target.downloadBlob(key, destination, options);
-          if (!mutated) {
+      // The tip's snapshot is read while keepBoth stages it; its files are here already, so nothing is downloaded.
+      if (prop === 'getBlob') {
+        return async (key: string, options?: Parameters<SyncRemote['getBlob']>[1]) => {
+          const ok = await target.getBlob(key, options);
+          if (!mutated && key.endsWith(pushStateDigest)) {
             mutated = true;
             await writeFile(join(a.folder, 'texts', 'arrival.md'), '# Edited during keepBoth\n');
           }
