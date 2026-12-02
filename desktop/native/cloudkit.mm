@@ -537,7 +537,7 @@ static napi_value PutAllIfAbsent(napi_env env, napi_callback_info info) {
     if (!error) return;
     // In an atomic operation the other records fail with batchRequestFailed: the record that existed says why.
     if (error.code == CKErrorServerRecordChanged && [error.domain isEqualToString:CKErrorDomain]) existed = true;
-    else if (error.code != CKErrorBatchRequestFailed && !recordError) recordError = error;
+    else if (!(error.code == CKErrorBatchRequestFailed && [error.domain isEqualToString:CKErrorDomain]) && !recordError) recordError = error;
   };
   operation.modifyRecordsCompletionBlock = ^(NSArray *, NSArray *, NSError *error) {
     // The same from the operation's own error, whichever of the two CloudKit reports it through.
@@ -545,7 +545,7 @@ static napi_value PutAllIfAbsent(napi_env env, napi_callback_info info) {
       NSDictionary *errors = error.userInfo[CKPartialErrorsByItemIDKey];
       if ([errors isKindOfClass:NSDictionary.class]) for (NSError *item in errors.allValues) {
         if (item.code == CKErrorServerRecordChanged && [item.domain isEqualToString:CKErrorDomain]) existed = true;
-        else if (item.code != CKErrorBatchRequestFailed && !recordError) recordError = item;
+        else if (!(item.code == CKErrorBatchRequestFailed && [item.domain isEqualToString:CKErrorDomain]) && !recordError) recordError = item;
       }
     }
     if (existed) {

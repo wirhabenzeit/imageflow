@@ -64,12 +64,17 @@ export class BookDeletedError extends Error {
  */
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-/** What a commit is stored with: `state`, its snapshot, when the remote may not have it yet. */
-export type CommitOptions = { state?: { key: string; bytes: Uint8Array; sha256: string } };
+/**
+ * What a commit is stored with: `state`, its snapshot, when the remote may not have it yet. `signal` stops an upload of
+ * the snapshot on its own (`abortableRemote` passes it); a request that sends the commit is never stopped once sent.
+ */
+export type CommitOptions = { state?: { key: string; bytes: Uint8Array; sha256: string }; signal?: AbortSignal };
 
 export interface SyncRemote {
   /** Stores a commit header. Headers are immutable: storing one whose ID exists is an error unless it is identical. */
   putCommit(header: CommitHeader, options?: CommitOptions): Promise<void>;
+  /** Whether `putCommit` stores a snapshot with its commit in one request (iCloud); elsewhere a push uploads it first. */
+  storesWithCommit?(): boolean;
   /** A commit header as stored (parsed JSON), or undefined. The engine validates it (`readCommitHeader`). */
   getCommit(bookId: string, commitId: string): Promise<unknown>;
   /** Every commit header of a book as stored (parsed JSON). Objects that are not whole JSON are left out; anything
@@ -179,8 +184,9 @@ export function abortableRemote(remote: SyncRemote, signal?: AbortSignal): SyncR
       if (typeof value !== 'function' || typeof name !== 'string') return value;
       return (...args: unknown[]) => {
         signal.throwIfAborted();
-        // Uploads and downloads stop with the signal themselves.
+        // Uploads and downloads stop with the signal themselves, and so does the snapshot a commit uploads first.
         if (name === 'putBlob' || name === 'downloadBlob') args[2] = { ...(args[2] as object | undefined), signal };
+        if (name === 'putCommit') args[1] = { ...(args[1] as object | undefined), signal };
         const result = (value as (...values: unknown[]) => unknown).apply(target, args);
         // A commit that was sent is waited for, and the sync records it: one left to land unrecorded while the user
         // edits on would come back as a second tip next to this Mac's next push, a fork of its own making.
@@ -330,12 +336,12 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
     listing.catch(() => { if (session.listing === listing) session.listing = undefined; });
     return listing;
   }
-  /** Notes an object this remote stored, so a check later in the same sync needs no request. */
   /**
    * Commit headers this remote stored, by key, until a listing takes them: headers never change, so the next
    * `listCommits` need not read back the one this Mac just sent (the header cache knows it only once listed).
    */
   private readonly written = new Map<string, unknown>();
+  /** Notes an object this remote stored, so a check later in the same sync needs no request. */
   private noteStored(key: string, size: number) {
     const entry = { key, size, lastModified: new Date() };
     const index = this.indexOf(key);
@@ -353,29 +359,37 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
   /**
    * Stores a commit header, and with `state` its snapshot first: in one request where the store can (iCloud), so the
    * commit never exists without it, otherwise the snapshot and then the header. The one request fails as a whole when
-   * either is there already (the snapshot pushed before, the commit sent again); then each is stored on its own.
+   * either is there already (the snapshot pushed before, the commit sent again); then each is stored on its own. The
+   * account is checked (`beforeCommit`) right before each request that sends the commit, and `signal` stops a snapshot
+   * uploaded on its own, before its commit is sent.
    */
-  async putCommit(header: CommitHeader, { state }: CommitOptions = {}) {
+  storesWithCommit() { return !!this.store.putAllIfAbsent; }
+  async putCommit(header: CommitHeader, { state, signal }: CommitOptions = {}) {
     const parsed = commitHeaderSchema.parse(header);
-    this.refuseDeleted(commitKey(parsed.bookId, parsed.commitId));
-    await this.options.beforeCommit?.();
+    const key = commitKey(parsed.bookId, parsed.commitId);
+    this.refuseDeleted(key);
     const bytes = encode(parsed);
     if (state) {
       this.refuseDeleted(requireBlobKey(state.key));
       if (sha(state.bytes) !== state.sha256) throw new Error('A snapshot does not have the SHA-256 it is stored with: ' + state.key);
-      const together = await this.store.putAllIfAbsent?.([{ key: state.key, bytes: state.bytes }, { key: commitKey(parsed.bookId, parsed.commitId), bytes }]);
-      if (together?.created) {
-        this.noteStored(state.key, state.bytes.length);
-        this.noteStored(commitKey(parsed.bookId, parsed.commitId), bytes.length);
-        this.written.set(commitKey(parsed.bookId, parsed.commitId), JSON.parse(new TextDecoder().decode(bytes)));
-        return;
+      if (this.store.putAllIfAbsent) {
+        await this.options.beforeCommit?.();
+        const together = await this.store.putAllIfAbsent([{ key: state.key, bytes: state.bytes }, { key, bytes }]);
+        if (together?.created) {
+          this.noteStored(state.key, state.bytes.length);
+          this.noteStored(key, bytes.length);
+          this.written.set(key, JSON.parse(new TextDecoder().decode(bytes)));
+          return;
+        }
       }
-      await this.putBlob(state.key, state.bytes, { sha256: state.sha256 });
+      await this.putBlob(state.key, state.bytes, { sha256: state.sha256, signal });
+      signal?.throwIfAborted();
     }
-    const { existed } = await this.store.putIfAbsent(commitKey(parsed.bookId, parsed.commitId), bytes);
+    await this.options.beforeCommit?.();
+    const { existed } = await this.store.putIfAbsent(key, bytes);
     if (!existed) {
-      this.noteStored(commitKey(parsed.bookId, parsed.commitId), bytes.length);
-      this.written.set(commitKey(parsed.bookId, parsed.commitId), JSON.parse(new TextDecoder().decode(bytes)));
+      this.noteStored(key, bytes.length);
+      this.written.set(key, JSON.parse(new TextDecoder().decode(bytes)));
       return;
     }
     const existing = await this.getCommit(parsed.bookId, parsed.commitId);

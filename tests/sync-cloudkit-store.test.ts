@@ -396,3 +396,36 @@ test('cloudkit store: objects are stored together only in one book and small eno
   (older as unknown as { native: { putAllIfAbsent?: unknown } }).native.putAllIfAbsent = undefined;
   assert.equal(await older.putAllIfAbsent([{ key: 'books/' + book + '/content/g', bytes: bytes('g') }]), undefined);
 });
+
+test('a commit stored with its snapshot one by one: the snapshot upload stops with the signal, before the commit and its account check', async () => {
+  const { MemoryStore } = await import('../desktop/sync-store');
+  const memory = new MemoryStore();
+  const controller = new AbortController();
+  const order: string[] = [];
+  const store = new Proxy(memory, { get(target, name, receiver) {
+    if (name !== 'putIfAbsent') return Reflect.get(target, name, receiver);
+    return async (key: string, ...rest: unknown[]) => {
+      order.push(key.includes('/content/') ? 'snapshot' : 'commit');
+      const result = await (target.putIfAbsent as (...args: unknown[]) => Promise<unknown>).call(target, key, ...rest);
+      if (key.includes('/content/')) controller.abort(new Error('edited'));
+      return result;
+    };
+  } });
+  const remote = new StoreRemote(store, { beforeCommit: async () => { order.push('account'); } });
+  const state = bytes('{"snapshot":2}');
+  const sha256 = createHash('sha256').update(state).digest('hex');
+  await assert.rejects(remote.putCommit({ ...header('9d4c5e6f-7081-4c92-ada3-ce5f60718293'), stateDigest: sha256 },
+    { state: { key: contentBlobKey(book, sha256), bytes: state, sha256 }, signal: controller.signal }), /edited/);
+  assert.deepEqual(order, ['snapshot'], 'no account check and no commit after the stop');
+  assert.deepEqual(await remote.listCommits(book), []);
+  // Without a stop: the snapshot, then the account check right before the commit.
+  order.length = 0;
+  await remote.putCommit({ ...header('9d4c5e6f-7081-4c92-ada3-ce5f60718293'), stateDigest: sha256 }, { state: { key: contentBlobKey(book, sha256), bytes: state, sha256 } });
+  assert.deepEqual(order, ['snapshot', 'account', 'commit']);
+});
+
+test('cloudkit store: the same record twice is not sent in one request', async () => {
+  const { native, store } = make();
+  assert.equal(await store.putAllIfAbsent([{ key: 'books/' + book + '/content/a', bytes: bytes('a') }, { key: 'books/' + book + '/content/a', bytes: bytes('a') }]), undefined);
+  assert.deepEqual(native.calls.filter((call) => call === 'putAllIfAbsent'), []);
+});

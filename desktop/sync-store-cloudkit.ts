@@ -304,7 +304,9 @@ export class CloudKitStore implements SyncStore {
   async putAllIfAbsent(entries: { key: string; bytes: Uint8Array }[], { signal }: TransferOptions = {}) {
     const located = entries.map(({ key, bytes }) => ({ ...this.locate(key), bytes }));
     const zone = located[0]?.zone;
-    if (!this.native.putAllIfAbsent || !zone || located.some((entry) => entry.zone !== zone || entry.bytes.length > CloudKitStore.inlineLimit) ||
+    // One request saves each record once: CloudKit refuses the same record twice in it, so such a call is not sent.
+    if (!this.native.putAllIfAbsent || !zone || new Set(located.map((entry) => entry.name)).size !== located.length ||
+      located.some((entry) => entry.zone !== zone || entry.bytes.length > CloudKitStore.inlineLimit) ||
       located.reduce((total, entry) => total + entry.bytes.length, 0) > CloudKitStore.batchLimit) return undefined;
     signal?.throwIfAborted();
     await this.open();

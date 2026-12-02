@@ -569,16 +569,20 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
     content: state.contentDigests, originals, ...(Object.keys(named).length ? { named } : {}), proxies };
   const bytes = encodeStateBlob(blob);
   const stateDigest = sha(bytes);
-  // The snapshot goes with the commit (`putCommit`): over iCloud both in one request.
+  // Over iCloud the snapshot goes with the commit, both in one request (`putCommit`); elsewhere it is uploaded first,
+  // so an edit can still stop the push while it uploads.
   const stateKey = contentBlobKey(bookId, stateDigest);
   const stateListed = await remote.listsBlob(stateKey);
-  keepState(stateKey, bytes);
+  const together = !stateListed && !!remote.storesWithCommit?.();
+  if (!stateListed && !together) await remote.putBlob(stateKey, bytes, { sha256: stateDigest });
   const coverDigest = await uploadCover(context, bookId, parentCover);
   syncPhase('upload');
   const header = commitHeaderSchema.parse({ version: commitHeaderVersion, commitId: randomUUID(), bookId, parents, bookStateRevision: state.revision,
     createdAt: (context.options.now?.() ?? new Date()).toISOString(), title: state.project.title.slice(0, 400), stateDigest, ...(coverDigest ? { coverDigest } : {}) });
   signal?.throwIfAborted();
-  await remote.putCommit(header, stateListed ? {} : { state: { key: stateKey, bytes, sha256: stateDigest } });
+  await remote.putCommit(header, together ? { state: { key: stateKey, bytes, sha256: stateDigest } } : {});
+  // Kept once it is on the remote: the cache holds only snapshots the remote has.
+  keepState(stateKey, bytes);
   syncPhase('commit');
   await recordSynced(root, { commitId: header.commitId, bookId, bookStateRevision: header.bookStateRevision, stateDigest, photoDigests: digestsOf(assets),
     // What this Mac has: originals at the snapshot's digest, and older versions a pull kept until their new ones arrive.
@@ -866,8 +870,10 @@ async function stagePull(context: Context, tip: CommitHeader) {
   await writeFile(join(staging, tip.stateDigest), bytes);
   // The texts, files and template files the book has here with the same bytes are copied, not downloaded: a pull of
   // one changed text downloads that text alone. The others download a few at a time.
-  const local = await captureBookState(root);
-  const onDisk = new Map(Object.entries(local.contentDigests).map(([path, digest]) => [digest, local.files[path]]));
+  // A book that cannot be read whole here (a damaged manifest, a file too large) reuses nothing and downloads all. Only
+  // photos/ is written before the pull is marked, so this reading also says what the template is now (`current`).
+  const current = await captureBookState(root).catch(() => undefined);
+  const onDisk = new Map(Object.entries(current?.contentDigests ?? {}).map(([path, digest]) => [digest, current!.files[path]]));
   await eachAtOnce([...new Set(Object.values(blob.content))], async (digest) => {
     const path = join(staging, digest);
     const source = onDisk.get(digest);
@@ -930,7 +936,6 @@ async function stagePull(context: Context, tip: CommitHeader) {
     if (local.path !== undefined) localDigests[id] = local.digest;
   }
   await storeProxies(proxies);
-  const current = await captureBookState(root).catch(() => undefined);
   const templates = (content: Record<string, string>) => JSON.stringify(Object.entries(content).filter(([path]) => path.startsWith('template/')).sort());
   const marker: PullMarker = { targetCommit: tip.commitId, ...(synced ? { previousCommit: synced.commitId } : {}), stateDigest: tip.stateDigest,
     bookStateRevision: revision!, templateChanged: !current || templates(current.contentDigests) !== templates(blob.content),
