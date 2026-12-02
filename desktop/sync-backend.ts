@@ -4,6 +4,7 @@ import { credentialScope } from './sync-credentials';
 import type { CredentialStore } from './sync-credentials';
 import { FileHeaderCache } from './sync-header-cache';
 import type { CommitHeaderCache } from './sync-header-cache';
+import { timedStore } from './sync-log';
 import { StoreRemote } from './sync-remote';
 import { StoreAccessError } from './sync-store';
 import { CloudKitAccessError, CloudKitStore } from './sync-store-cloudkit';
@@ -146,7 +147,8 @@ export function cloudKitOpener({ cloudKit, cacheFolder, headerCache, keyIndex, n
       // A sync still running when another Apple ID signs in must not finish in that account's database: before each
       // commit, the user is read again, and a commit for another user is refused.
       const beforeCommit = async () => {
-        if (await current.store.userRecordId() !== user) {
+        // Through the sync log, like the store's other operations: it is a request of the sync that commits.
+        if (await timedStore(current.store).userRecordId() !== user) {
           current.user = undefined;
           throw new StoreAccessError('unavailable', 'The iCloud account changed during the sync. Sync again.');
         }
