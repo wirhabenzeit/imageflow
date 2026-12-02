@@ -134,7 +134,12 @@ export function timedStore<S extends object>(store: S): S {
         const at = performance.now();
         const key = typeof args[0] === 'string' ? shortKey(args[0]) : Array.isArray(args[0]) ? args[0].length + ' keys' : '';
         const record = (outcome: string) => trace.requests.push({ at, ms: performance.now() - at, op: name, key, outcome });
-        return result.then((answer) => { record((answer === undefined || answer === false) && /^(get|head|download)/.test(name) ? 'missing' : 'ok'); return answer; },
+        return result.then((answer) => {
+          // A store that cannot store these together says so without asking anything (`putAllIfAbsent`): no operation.
+          if (answer === undefined && name === 'putAllIfAbsent') return answer;
+          record((answer === undefined || answer === false) && /^(get|head|download)/.test(name) ? 'missing' : 'ok');
+          return answer;
+        },
           (error) => { record(describeFailure(error)); throw error; });
       };
     },

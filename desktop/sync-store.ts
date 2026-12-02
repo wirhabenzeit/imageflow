@@ -31,6 +31,12 @@ export type PutOptions = TransferOptions & {
 export interface SyncStore {
   /** Stores an object unless the key exists; never replaces one. `existed` says whether it was there already. */
   putIfAbsent(key: string, source: StoreSource, options?: PutOptions): Promise<{ existed: boolean }>;
+  /**
+   * Stores small objects in one request, all or none: `created` is false when one of the keys existed, and then none
+   * was stored. Undefined when this store cannot store these together (another store, keys in different books, objects
+   * too large): the caller stores them one by one. Only iCloud has it, where each write costs most of a second.
+   */
+  putAllIfAbsent?(entries: { key: string; bytes: Uint8Array }[], options?: TransferOptions): Promise<{ created: boolean } | undefined>;
   /** A whole object in memory, or undefined when the store does not have it. For small objects. */
   get(key: string, options?: TransferOptions): Promise<Uint8Array | undefined>;
   /** Writes an object to `file`, replacing it whole (never a partial file there); false when the store does not have it. */

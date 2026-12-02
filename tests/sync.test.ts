@@ -21,7 +21,7 @@ import { BookDownloads } from '../desktop/downloads';
 import { cloneFromRemote, describeLocalChange, describeSync, downloadName, downloadOriginals, newBookHistory, newLineage, originalsAway, originalsNotHere, pendingOriginals, pendingUploads, placeOriginals, RemoteSyncingError, stageOriginals, stageSyncPull, syncBook, ensureBookId, uploadAhead, uploadOriginals } from '../desktop/sync-engine';
 import type { SyncOptions, UploadedPreviews } from '../desktop/sync-engine';
 import { memoryRemote, remoteBooks, remoteTips, StoreRemote } from '../desktop/sync-remote';
-import type { SyncRemote } from '../desktop/sync-remote';
+import type { CommitOptions, SyncRemote } from '../desktop/sync-remote';
 import { FolderStore, folderRemote } from '../desktop/sync-store-folder';
 import { MemoryStore } from '../desktop/sync-store';
 import type { SyncStore } from '../desktop/sync-store';
@@ -645,6 +645,8 @@ each('keep both leaves no conflict copy behind while the remote is still syncing
   await writeFile(join(a.folder, 'template', 'notes.txt'), 'remote');
   await sync(a, remote);
   await copyBook(a, b);
+  // The laptop's own version of the file, so the pull needs the remote's (one it has is copied, not downloaded).
+  await writeFile(join(b.folder, 'template', 'notes.txt'), 'laptop');
   await edit(b, caption('shore', 'Laptop, never synced'));
   const [tip] = await tips(remote, a);
   const notes = contentBlobKey(tip.bookId, (await stateOf(remote, tip)).content['template/notes.txt']);
@@ -1163,6 +1165,51 @@ core('a text missing on one Mac is unknown there, not removed: it comes back fro
   assert.equal(await readFile(join(a.folder, 'texts', 'return.md'), 'utf8'), text);
   assert.deepEqual([(await manifests(a)).photos.segla.caption, (await manifests(a)).photos.shore.caption], ['Without it again', 'Desktop']);
   assert.equal((await sync(a, remote)).action, 'in-sync');
+});
+
+core('a push over iCloud is one read of what changed and one write of snapshot and commit together', async (t) => {
+  const { a, b } = await world(t);
+  const native = new FakeCloudKit();
+  // As the app has it: the key index and the headers read are kept.
+  const remote = new StoreRemote(new CloudKitStore(native, { backoff: () => 0 }), { keyIndex: new MemoryKeyIndexCache(), headerCache: new MemoryHeaderCache() });
+  await sync(a, remote);
+  await edit(a, caption('shore', 'Once'));
+  assert.equal((await sync(a, remote)).action, 'push');
+  // A push after a push: what this Mac sent last is not read back, and the snapshot goes with its commit.
+  await edit(a, caption('shore', 'Twice'));
+  native.calls.length = 0;
+  const pushed = await commitOnly(a, remote);
+  assert.equal(pushed.action, 'push');
+  assert.deepEqual(native.calls.filter((call) => call !== 'status'), ['changes', 'putAllIfAbsent']);
+  // Another Mac takes it as usual.
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  assert.equal((await manifests(b)).photos.shore.caption, 'Twice');
+});
+
+core('a pull downloads only the texts and files that changed: the rest is copied from the book here', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await copyBook(a, b);
+  assert.equal((await sync(b, remote)).action, 'adopt');
+  const downloads: string[] = [];
+  const counted = new Proxy(remote, { get(target, name, receiver) {
+    const value = Reflect.get(target, name, receiver);
+    if (name !== 'downloadBlob' || typeof value !== 'function') return typeof value === 'function' ? value.bind(target) : value;
+    return (key: string, ...rest: unknown[]) => { if (key.includes('/content/')) downloads.push(key); return value.call(target, key, ...rest); };
+  } }) as typeof remote;
+  // A parameter: nothing but the snapshot.
+  await edit(a, (files) => { files.project.spreads[0].params.fromDesktop = 'desktop'; });
+  assert.equal((await sync(a, remote)).action, 'push');
+  assert.equal((await sync(b, counted)).action, 'fast-forward');
+  assert.deepEqual(downloads, []);
+  // A text: that text alone.
+  await writeFile(join(a.folder, 'texts', 'return.md'), 'Changed on the desktop.\n');
+  assert.equal((await sync(a, remote)).action, 'push');
+  assert.equal((await sync(b, counted)).action, 'fast-forward');
+  assert.equal(downloads.length, 1);
+  assert.equal(await readFile(join(b.folder, 'texts', 'return.md'), 'utf8'), 'Changed on the desktop.\n');
+  assert.equal(await captureBookStateRevision(b.folder), await captureBookStateRevision(a.folder));
 });
 
 core('a text missing everywhere does not stop the book syncing: one that never synced, or one a snapshot was sent without', async (t) => {
@@ -2939,6 +2986,7 @@ test('iCloud storage full during the background upload: the commit and previews 
   // When the book's own state does not fit, the sync fails with the same words and the remote keeps its tip.
   await edit(a, caption('shore', 'Full again'));
   native.fail('putIfAbsent', 'quotaExceeded', { times: Infinity });
+  native.fail('putAllIfAbsent', 'quotaExceeded', { times: Infinity });
   await assert.rejects(syncWith(a, service), (error: unknown) => error instanceof StoreFullError && error.message === 'iCloud storage full.');
   assert.deepEqual((await tips(remote, a)).map(({ commitId }) => commitId), [tip.commitId]);
 });
@@ -2974,7 +3022,9 @@ test('iCloud: a sync running when another Apple ID signs in writes no commit the
   assert.equal(native.calls.filter((call) => call === 'userRecordId').length, 0, 'the user is kept until the account changes');
   // Another Apple ID signs in while the sync uploads, and CloudKit's event has not arrived yet: its commit is refused.
   await edit(a, caption('shore', 'During the switch'));
-  native.onCall = (op, _zone, record) => { if (op === 'putIfAbsent' && record?.startsWith('content/')) { native.user = '_user-two'; native.onCall = undefined; } };
+  // The snapshot goes up with the commit, so nothing else is written before it: the account changes just before, as
+  // the sync reads the user once more.
+  native.onCall = (op) => { if (op === 'userRecordId') { native.user = '_user-two'; native.onCall = undefined; } };
   await assert.rejects(syncWith(a, service), (error: unknown) => error instanceof StoreAccessError && /account changed during the sync/.test(error.message));
   native.user = '_user-two';
   const other = await service.connect();
@@ -4260,9 +4310,9 @@ core('an automatic sync applies only a fast-forward: a divergence with one tip o
   // is merged or kept both; the next automatic sync on either Mac leaves the fork for the user.
   await edit(a, caption('shore', 'Desktop again'));
   let raced = false;
-  const racing = new Proxy(remote, { get: (target, name, receiver) => (name !== 'putCommit' ? Reflect.get(target, name, receiver) : async (header: CommitHeader) => {
-    if (!raced) { raced = true; await target.putCommit({ ...header, commitId: randomUUID(), bookStateRevision: 'e'.repeat(64) }); }
-    return target.putCommit(header);
+  const racing = new Proxy(remote, { get: (target, name, receiver) => (name !== 'putCommit' ? Reflect.get(target, name, receiver) : async (header: CommitHeader, options?: CommitOptions) => {
+    if (!raced) { raced = true; await target.putCommit({ ...header, commitId: randomUUID(), bookStateRevision: 'e'.repeat(64) }, options); }
+    return target.putCommit(header, options);
   }) });
   assert.equal((await sync(a, racing, { fastForwardOnly: true })).action, 'push');
   assert.equal((await tips(remote, a)).length, 2);
@@ -4445,7 +4495,8 @@ core('an edit during an automatic push stops it and is kept; one during a pull b
       .finally(() => { holding = false; begun.end(); });
   };
   await edit(b, caption('shore', 'First edit'));
-  const atBlob = slowAt('putBlob');
+  // Slowed where the push asks whether the remote has its snapshot, before the commit.
+  const atBlob = slowAt('listsBlob');
   const pushing = automaticPush(atBlob.slowed);
   await atBlob.reached;
   assert.equal(await runs.yieldTo(() => holding), true);

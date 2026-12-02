@@ -569,14 +569,20 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
     content: state.contentDigests, originals, ...(Object.keys(named).length ? { named } : {}), proxies };
   const bytes = encodeStateBlob(blob);
   const stateDigest = sha(bytes);
-  if (!await remote.listsBlob(contentBlobKey(bookId, stateDigest))) await remote.putBlob(contentBlobKey(bookId, stateDigest), bytes, { sha256: stateDigest });
-  keepState(contentBlobKey(bookId, stateDigest), bytes);
+  // Over iCloud the snapshot goes with the commit, both in one request (`putCommit`); elsewhere it is uploaded first,
+  // so an edit can still stop the push while it uploads.
+  const stateKey = contentBlobKey(bookId, stateDigest);
+  const stateListed = await remote.listsBlob(stateKey);
+  const together = !stateListed && !!remote.storesWithCommit?.();
+  if (!stateListed && !together) await remote.putBlob(stateKey, bytes, { sha256: stateDigest });
   const coverDigest = await uploadCover(context, bookId, parentCover);
   syncPhase('upload');
   const header = commitHeaderSchema.parse({ version: commitHeaderVersion, commitId: randomUUID(), bookId, parents, bookStateRevision: state.revision,
     createdAt: (context.options.now?.() ?? new Date()).toISOString(), title: state.project.title.slice(0, 400), stateDigest, ...(coverDigest ? { coverDigest } : {}) });
   signal?.throwIfAborted();
-  await remote.putCommit(header);
+  await remote.putCommit(header, together ? { state: { key: stateKey, bytes, sha256: stateDigest } } : {});
+  // Kept once it is on the remote: the cache holds only snapshots the remote has.
+  keepState(stateKey, bytes);
   syncPhase('commit');
   await recordSynced(root, { commitId: header.commitId, bookId, bookStateRevision: header.bookStateRevision, stateDigest, photoDigests: digestsOf(assets),
     // What this Mac has: originals at the snapshot's digest, and older versions a pull kept until their new ones arrive.
@@ -862,12 +868,23 @@ async function stagePull(context: Context, tip: CommitHeader) {
   const { blob, bytes, revision } = await fetchStateBytes(remote, tip.bookId, tip.stateDigest, tip);
   const staging = await stagingFolder(root, true);
   await writeFile(join(staging, tip.stateDigest), bytes);
-  for (const digest of new Set(Object.values(blob.content))) {
+  // The texts, files and template files the book has here with the same bytes are copied, not downloaded: a pull of
+  // one changed text downloads that text alone. The others download a few at a time.
+  // A book that cannot be read whole here (a damaged manifest, a file too large) reuses nothing and downloads all. Only
+  // photos/ is written before the pull is marked, so this reading also says what the template is now (`current`, for
+  // `templateChanged`, which the marker records but nothing has read since #295).
+  const current = await captureBookState(root).catch(() => undefined);
+  const onDisk = new Map(Object.entries(current?.contentDigests ?? {}).map(([path, digest]) => [digest, current!.files[path]]));
+  await eachAtOnce([...new Set(Object.values(blob.content))], async (digest) => {
     const path = join(staging, digest);
+    const source = onDisk.get(digest);
+    if (source && await copyFile(source, path, constants.COPYFILE_FICLONE).then(async () => await fileDigest(path) === digest, () => false)) return;
+    // Changed since it was read, or unreadable: downloaded after all.
+    await rm(path, { force: true });
     if (!await remote.downloadBlob(contentBlobKey(tip.bookId, digest), path) || await fileDigest(path) !== digest) {
       throw new RemoteSyncingError('a file of this book has not fully arrived yet.');
     }
-  }
+  });
   const localPhotos = photoIndexSchema.safeParse(JSON.parse(await readFile(join(root, 'photos.json'), 'utf8'))).data;
   const localProject = projectSchema.safeParse(JSON.parse(await readFile(join(root, 'project.json'), 'utf8'))).data;
   const projected = photoIndexSchema.parse(projectManifests(blob, { project: localProject, photos: localPhotos }).photos);
@@ -920,7 +937,6 @@ async function stagePull(context: Context, tip: CommitHeader) {
     if (local.path !== undefined) localDigests[id] = local.digest;
   }
   await storeProxies(proxies);
-  const current = await captureBookState(root).catch(() => undefined);
   const templates = (content: Record<string, string>) => JSON.stringify(Object.entries(content).filter(([path]) => path.startsWith('template/')).sort());
   const marker: PullMarker = { targetCommit: tip.commitId, ...(synced ? { previousCommit: synced.commitId } : {}), stateDigest: tip.stateDigest,
     bookStateRevision: revision!, templateChanged: !current || templates(current.contentDigests) !== templates(blob.content),
@@ -1554,8 +1570,10 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       return { action: 'initial-push', pushed: [header.commitId], changed };
     }
     case 'push': {
-      // Read from the remote once in this sync: just above, unless the facts said enough without it.
-      const base = await fetchState(options.remote, bookId, synced!.stateDigest, undefined, { since: context.started });
+      // The snapshot this Mac last synced: kept from that sync when the remote still lists it (snapshots are immutable and
+      // checked against their digest when read), else read from the remote, once in this sync.
+      const listed = await options.remote.listsBlob(contentBlobKey(bookId, synced!.stateDigest));
+      const base = await fetchState(options.remote, bookId, synced!.stateDigest, undefined, { cached: listed, since: context.started });
       const { header } = await push(context, [decision.tip.commitId], base, facts, synced, decision.tip.coverDigest);
       return { action: 'push', pushed: [header.commitId], changed };
     }

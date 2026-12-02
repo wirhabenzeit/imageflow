@@ -488,6 +488,84 @@ static napi_value PutIfAbsent(napi_env env, napi_callback_info info) {
   return promise;
 }
 
+// putAllIfAbsent(zone, [{ name, data: Buffer, sha256? }], { id? }): { created }
+// Saves inline records in one atomic operation: every one is created, or none is. A record that exists already fails
+// the operation (serverRecordChanged, as in putIfAbsent), and then nothing was saved: `created` is false. A push sends
+// its snapshot and its commit header this way, one request instead of two, so a commit never exists without its
+// snapshot.
+static napi_value PutAllIfAbsent(napi_env env, napi_callback_info info) {
+  size_t argc = 3; napi_value argv[3] = {nullptr, nullptr, nullptr};
+  CHECK(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+  if (!requireContainer(env)) return nullptr;
+  NSString *zone = argString(env, argv[0]);
+  if (!requireStrings(env, {zone})) return nullptr;
+  bool isArray = false;
+  if (!argv[1] || napi_is_array(env, argv[1], &isArray) != napi_ok || !isArray) {
+    napi_throw_type_error(env, nullptr, "putAllIfAbsent needs an array of records.");
+    return nullptr;
+  }
+  uint32_t count = 0;
+  CHECK(napi_get_array_length(env, argv[1], &count));
+  NSMutableArray<CKRecord *> *records = [NSMutableArray arrayWithCapacity:count];
+  for (uint32_t index = 0; index < count; index++) {
+    napi_value entry;
+    CHECK(napi_get_element(env, argv[1], index, &entry));
+    NSString *name = argString(env, prop(env, entry, "name"));
+    napi_value dataValue = prop(env, entry, "data"), shaValue = prop(env, entry, "sha256");
+    if (!requireStrings(env, {name})) return nullptr;
+    if (!dataValue) {
+      napi_throw_type_error(env, nullptr, "putAllIfAbsent saves inline data only.");
+      return nullptr;
+    }
+    void *data; size_t length;
+    CHECK(napi_get_buffer_info(env, dataValue, &data, &length));
+    CKRecord *record = [[CKRecord alloc] initWithRecordType:kRecordType recordID:[[CKRecordID alloc] initWithRecordName:name zoneID:zoneID(zone)]];
+    record[@"size"] = @(length);
+    record[@"data"] = [NSData dataWithBytes:data length:length];
+    if (shaValue) record[@"sha256"] = argString(env, shaValue);
+    [records addObject:record];
+  }
+  napi_value promise;
+  PendingRef pending = newPending(env, &promise, nullptr);
+  CKModifyRecordsOperation *operation = [[CKModifyRecordsOperation alloc] initWithRecordsToSave:records recordIDsToDelete:nil];
+  operation.savePolicy = CKRecordSaveIfServerRecordUnchanged;
+  operation.atomic = YES;
+  configure(operation);
+  __block NSError *recordError = nil;
+  __block bool existed = false;
+  operation.perRecordSaveBlock = ^(CKRecordID *, CKRecord *, NSError *error) {
+    if (!error) return;
+    // In an atomic operation the other records fail with batchRequestFailed: the record that existed says why.
+    if (error.code == CKErrorServerRecordChanged && [error.domain isEqualToString:CKErrorDomain]) existed = true;
+    else if (!(error.code == CKErrorBatchRequestFailed && [error.domain isEqualToString:CKErrorDomain]) && !recordError) recordError = error;
+  };
+  operation.modifyRecordsCompletionBlock = ^(NSArray *, NSArray *, NSError *error) {
+    // The same from the operation's own error, whichever of the two CloudKit reports it through.
+    if (error.code == CKErrorPartialFailure && [error.domain isEqualToString:CKErrorDomain]) {
+      NSDictionary *errors = error.userInfo[CKPartialErrorsByItemIDKey];
+      if ([errors isKindOfClass:NSDictionary.class]) for (NSError *item in errors.allValues) {
+        if (item.code == CKErrorServerRecordChanged && [item.domain isEqualToString:CKErrorDomain]) existed = true;
+        else if (!(item.code == CKErrorBatchRequestFailed && [item.domain isEqualToString:CKErrorDomain]) && !recordError) recordError = item;
+      }
+    }
+    if (existed) {
+      return settle(pending, false, ^napi_value(napi_env env) {
+        napi_value object; napi_create_object(env, &object);
+        setProp(env, object, "created", boolean(env, false)); return object;
+      });
+    }
+    NSError *cause = recordError ?: itemError(error);
+    if (cause) return rejectWith(pending, cause);
+    settle(pending, false, ^napi_value(napi_env env) {
+      napi_value object; napi_create_object(env, &object);
+      setProp(env, object, "created", boolean(env, true)); return object;
+    });
+  };
+  track(env, argv[2], operation);
+  [database addOperation:operation];
+  return promise;
+}
+
 // fetch(zone, name, { mode: 'head' | 'bytes' | 'file', file?, id?, onProgress? }):
 //   head  → { name, size, lastModified, sha256? }, or undefined when there is no such record or zone (also one the
 //           user deleted)
@@ -744,6 +822,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"deleteZones", nullptr, DeleteZones, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"listZones", nullptr, ListZones, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"putIfAbsent", nullptr, PutIfAbsent, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"putAllIfAbsent", nullptr, PutAllIfAbsent, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"fetch", nullptr, Fetch, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"changes", nullptr, Changes, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"deleteRecords", nullptr, DeleteRecords, nullptr, nullptr, nullptr, napi_default, nullptr},

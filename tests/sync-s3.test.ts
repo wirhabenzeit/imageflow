@@ -374,7 +374,7 @@ test('commit headers are read once per remote and book, and again only when the 
   const gets = () => fake.requests.filter(({ method, key }) => method === 'GET' && key.includes('/snapshots/')).length;
   fake.requests.length = 0;
   assert.deepEqual((await remote.listCommits(bookId)).map((value) => (value as { title: string }).title).sort(), ['Book 1', 'Book 2']);
-  assert.equal(gets(), 2);
+  assert.equal(gets(), 1, 'the header this remote stored is not read back');
   fake.requests.length = 0;
   const fresh = new StoreRemote(make(), { headerCache: cache });
   assert.equal((await fresh.listCommits(bookId)).length, 2);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -351,4 +352,80 @@ test('storage reads in the units Finder uses', () => {
   assert.equal(formatStorage(2_345_678), '2.3 MB');
   assert.equal(formatStorage(4_870_000_000), '4.9 GB');
   assert.equal(formatStorage(12_000_000_000_000), '12 TB');
+});
+
+test('cloudkit store: a commit goes up with its snapshot in one request, all or nothing', async () => {
+  const { native, store } = make();
+  const remote = new StoreRemote(store);
+  const state = bytes('{"snapshot":1}');
+  const sha256 = createHash('sha256').update(state).digest('hex');
+  const stateKey = contentBlobKey(book, sha256);
+  const first = '6a1f2b3c-4d5e-4f60-8a71-9b2c3d4e5f60';
+  await remote.putCommit({ ...header(first), stateDigest: sha256 }, { state: { key: stateKey, bytes: state, sha256 } });
+  assert.deepEqual(native.calls.filter((call) => call.startsWith('put')), ['putAllIfAbsent'], 'one request for both');
+  assert.deepEqual(await store.get(stateKey), state);
+  assert.equal(ids(await remote.listCommits(book)).length, 1);
+
+  // The snapshot is there already (pushed before): the request stores nothing, and the commit goes up on its own.
+  native.calls.length = 0;
+  const second = '7b2a3c4d-5e6f-4a70-8b81-ac3d4e5f6071';
+  await remote.putCommit({ ...header(second, [first]), stateDigest: sha256 }, { state: { key: stateKey, bytes: state, sha256 } });
+  assert.deepEqual(native.calls.filter((call) => call.startsWith('put')), ['putAllIfAbsent', 'putIfAbsent', 'putIfAbsent']);
+  assert.deepEqual(ids(await remote.listCommits(book)), [first, second].sort());
+
+  // The same commit sent again is the same commit; one that differs is refused.
+  await remote.putCommit({ ...header(second, [first]), stateDigest: sha256 }, { state: { key: stateKey, bytes: state, sha256 } });
+  await assert.rejects(remote.putCommit({ ...header(second, []), stateDigest: sha256 }, { state: { key: stateKey, bytes: state, sha256 } }), /different commit/);
+  // A snapshot whose bytes are not the ones named is never stored.
+  await assert.rejects(remote.putCommit(header('8c3b4d5e-6f70-4b81-9c92-bd4e5f607182'), { state: { key: contentBlobKey(book, 'c'.repeat(64)), bytes: state, sha256: 'c'.repeat(64) } }), /SHA-256/);
+});
+
+test('cloudkit store: objects are stored together only in one book and small enough; a zone deleted meanwhile is made again', async () => {
+  const { native, store } = make();
+  assert.equal(await store.putAllIfAbsent([{ key: 'books/' + book + '/content/a', bytes: bytes('a') }, { key: 'books/' + other + '/content/b', bytes: bytes('b') }]), undefined);
+  assert.equal(await store.putAllIfAbsent([{ key: 'books/' + book + '/content/big', bytes: new Uint8Array(CloudKitStore.inlineLimit + 1) }]), undefined);
+  assert.equal(await store.putAllIfAbsent([{ key: 'books/' + book + '/content/c', bytes: new Uint8Array(CloudKitStore.inlineLimit) },
+    { key: 'books/' + book + '/content/d', bytes: new Uint8Array(CloudKitStore.inlineLimit) }]), undefined, 'together too large for one request');
+  assert.deepEqual(native.calls.filter((call) => call === 'putAllIfAbsent'), []);
+  assert.deepEqual(await store.putAllIfAbsent([{ key: 'books/' + book + '/content/e', bytes: bytes('e') }]), { created: true });
+  native.userDeletes(book);
+  assert.deepEqual(await store.putAllIfAbsent([{ key: 'books/' + book + '/content/f', bytes: bytes('f') }]), { created: true });
+  assert.deepEqual(await store.get('books/' + book + '/content/f'), bytes('f'));
+  // An addon built before it has none: the caller stores one by one.
+  const { store: older } = make();
+  (older as unknown as { native: { putAllIfAbsent?: unknown } }).native.putAllIfAbsent = undefined;
+  assert.equal(await older.putAllIfAbsent([{ key: 'books/' + book + '/content/g', bytes: bytes('g') }]), undefined);
+});
+
+test('a commit stored with its snapshot one by one: the snapshot upload stops with the signal, before the commit and its account check', async () => {
+  const { MemoryStore } = await import('../desktop/sync-store');
+  const memory = new MemoryStore();
+  const controller = new AbortController();
+  const order: string[] = [];
+  const store = new Proxy(memory, { get(target, name, receiver) {
+    if (name !== 'putIfAbsent') return Reflect.get(target, name, receiver);
+    return async (key: string, ...rest: unknown[]) => {
+      order.push(key.includes('/content/') ? 'snapshot' : 'commit');
+      const result = await (target.putIfAbsent as (...args: unknown[]) => Promise<unknown>).call(target, key, ...rest);
+      if (key.includes('/content/')) controller.abort(new Error('edited'));
+      return result;
+    };
+  } });
+  const remote = new StoreRemote(store, { beforeCommit: async () => { order.push('account'); } });
+  const state = bytes('{"snapshot":2}');
+  const sha256 = createHash('sha256').update(state).digest('hex');
+  await assert.rejects(remote.putCommit({ ...header('9d4c5e6f-7081-4c92-ada3-ce5f60718293'), stateDigest: sha256 },
+    { state: { key: contentBlobKey(book, sha256), bytes: state, sha256 }, signal: controller.signal }), /edited/);
+  assert.deepEqual(order, ['snapshot'], 'no account check and no commit after the stop');
+  assert.deepEqual(await remote.listCommits(book), []);
+  // Without a stop: the snapshot, then the account check right before the commit.
+  order.length = 0;
+  await remote.putCommit({ ...header('9d4c5e6f-7081-4c92-ada3-ce5f60718293'), stateDigest: sha256 }, { state: { key: contentBlobKey(book, sha256), bytes: state, sha256 } });
+  assert.deepEqual(order, ['snapshot', 'account', 'commit']);
+});
+
+test('cloudkit store: the same record twice is not sent in one request', async () => {
+  const { native, store } = make();
+  assert.equal(await store.putAllIfAbsent([{ key: 'books/' + book + '/content/a', bytes: bytes('a') }, { key: 'books/' + book + '/content/a', bytes: bytes('a') }]), undefined);
+  assert.deepEqual(native.calls.filter((call) => call === 'putAllIfAbsent'), []);
 });

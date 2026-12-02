@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { StoreRemote } from '../desktop/sync-remote';
 import { CloudKitStore } from '../desktop/sync-store-cloudkit';
@@ -51,4 +51,40 @@ test('cloudkit (iCloud): a second listing of a book asks only for what changed',
   assert.equal((await remote.listCommits(bookId)).length, 2);
   console.log('Changes since the token: ' + (Date.now() - started) + ' ms');
   assert.equal(await remote.hasBlob(contentBlobKey(bookId, 'c'.repeat(64))), true);
+});
+
+test('cloudkit (iCloud): records stored together are all stored, or none when one is there already', async (t) => {
+  const store = fresh(t);
+  const book = randomUUID();
+  const key = (name: string) => 'books/' + book + '/content/' + name;
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  assert.deepEqual(await store.putAllIfAbsent([{ key: key('a'), bytes: bytes('a') }, { key: key('b'), bytes: bytes('b') }]), { created: true });
+  assert.deepEqual([await store.get(key('a')), await store.get(key('b'))], [bytes('a'), bytes('b')]);
+  // `b` is there: nothing is stored, `c` neither.
+  assert.deepEqual(await store.putAllIfAbsent([{ key: key('c'), bytes: bytes('c') }, { key: key('b'), bytes: bytes('other') }]), { created: false });
+  assert.equal(await store.get(key('c')), undefined);
+  assert.deepEqual(await store.get(key('b')), bytes('b'));
+  // A snapshot of several hundred kilobytes goes inline, with its commit, in one request.
+  const large = new Uint8Array(600 * 1024).fill(7);
+  assert.deepEqual(await store.putAllIfAbsent([{ key: key('large'), bytes: large }, { key: key('header'), bytes: bytes('{}') }]), { created: true });
+  assert.deepEqual(await store.get(key('large')), large);
+});
+
+test('cloudkit (iCloud): records at the inline limit are stored, alone and with a commit, and a write together at its limit', async (t) => {
+  const store = fresh(t);
+  const book = randomUUID();
+  const key = (name: string) => 'books/' + book + '/content/' + name;
+  // Random bytes, so nothing on the way makes them smaller than they are.
+  const random = (size: number) => new Uint8Array(randomBytes(size));
+  const alone = random(CloudKitStore.inlineLimit);
+  assert.equal((await store.putIfAbsent(key('alone'), alone)).existed, false);
+  assert.deepEqual(await store.get(key('alone')), alone);
+  const snapshot = random(CloudKitStore.inlineLimit);
+  const header = random(4 * 1024);
+  assert.deepEqual(await store.putAllIfAbsent([{ key: key('snapshot'), bytes: snapshot }, { key: key('commit'), bytes: header }]), { created: true });
+  assert.deepEqual([await store.get(key('snapshot')), await store.get(key('commit'))], [snapshot, header]);
+  const half = () => random(CloudKitStore.batchLimit / 2);
+  const [first, second] = [half(), half()];
+  assert.deepEqual(await store.putAllIfAbsent([{ key: key('first'), bytes: first }, { key: key('second'), bytes: second }]), { created: true });
+  assert.deepEqual([await store.get(key('first')), await store.get(key('second'))], [first, second]);
 });

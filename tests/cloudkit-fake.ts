@@ -108,6 +108,22 @@ export class FakeCloudKit implements CloudKitNative {
     return { created: true };
   }
 
+  async putAllIfAbsent(zoneName: string, records: { name: string; data: Uint8Array; sha256?: string }[], { id }: { id?: number } = {}) {
+    await this.begin('putAllIfAbsent', zoneName, records[0]?.name);
+    if (records.some(({ data }) => data.length > 1024 * 1024)) throw failure('limitExceeded');
+    this.checkCancelled(id);
+    await tick();
+    this.checkCancelled(id);
+    const zone = this.zone(zoneName);
+    // Atomic: one that exists fails them all, and nothing is saved.
+    if (records.some(({ name }) => zone.records.has(name))) return { created: false };
+    for (const { name, data, sha256 } of records) {
+      zone.records.set(name, { name, data: new Uint8Array(data), sha256, lastModified: Date.now(), seq: ++this.seq });
+      zone.deletions.delete(name);
+    }
+    return { created: true };
+  }
+
   async fetch(zoneName: string, name: string, { mode, file, id }: { mode: 'head' | 'bytes' | 'file'; file?: string; id?: number }) {
     await this.begin('fetch', zoneName);
     await tick();

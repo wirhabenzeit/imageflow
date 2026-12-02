@@ -55,3 +55,9 @@ test('an entry gives back what its run gave, and one with nothing to say and no 
   assert.equal(lines.length, 2);
   assert.match(lines[0], / originals def done in /);
 });
+
+test('a store that declines to store objects together asked nothing, and that is no operation', async () => {
+  const declining = timedStore({ async putAllIfAbsent() { return undefined; }, async put() {} });
+  const lines = await logged(false, () => traced('sync', 'abc', async () => { await declining.putAllIfAbsent(); await declining.put(); }));
+  assert.match(lines[0], / · 1 operation$/);
+});
