@@ -1732,8 +1732,8 @@ export type StagedOriginal = { id: string; path: string; staging: string; digest
   replaces?: string };
 
 /**
- * The first half of a download that leaves the book usable: the owned originals photos/ lacks are downloaded one by one
- * into `.imageflow-write-*.tmp` files in the book's root (which revision tracking ignores) and checked against their
+ * The first half of a download that leaves the book usable: the owned originals photos/ lacks are downloaded a few at a
+ * time into `.imageflow-write-*.tmp` files in the book's root (which revision tracking ignores) and checked against their
  * digests, without holding the book. Originals another Mac has not uploaded yet are left for later, and `notUploaded`
  * is told how many. `signal` stops between files; what was downloaded by then is returned, whole. `placeOriginals`
  * then moves them into place while the session holds the book.
@@ -2030,6 +2030,7 @@ async function runUploadOriginals({ folder, connect, signal, progress }: { folde
   } finally { end?.(); }
   // Looked at again while the upload runs (at most every 30 s), so a deletion on another Mac stops it soon.
   let looked = Date.now();
+  let looking: Promise<boolean> | undefined;
   // Originals of a copy still to copy from the book it was made from, which that book does not have (yet).
   let waiting = 0;
   progress?.(0, pending.length);
@@ -2046,13 +2047,17 @@ async function runUploadOriginals({ folder, connect, signal, progress }: { folde
     // The remote anew for each photo: the account or the bucket may have changed since the commit, or since the last one.
     const connection = started++ > 0 ? await connect() : first;
     if (connection.remoteId !== expected || await syncsWith() !== expected) return stopWith({ stopped: 'elsewhere' });
-    if (lineage && Date.now() - looked > 30_000) {
-      looked = Date.now();
-      if (await connection.remote.bookTombstone(lineage, { fresh: true }) || await connection.remote.deletionMarker(lineage).then((marker) => marker && connection.remote.listBook(lineage, 'snapshots')
-        .then((commits) => !commits.length))) return stopWith({ stopped: 'deleted' });
+    // One look at a time, which every upload waits for, so none starts before a deletion it would have shown.
+    if (lineage && Date.now() - looked > 30_000 && !looking) {
+      const { remote } = connection;
+      looking = Promise.resolve().then(async () => !!(await remote.bookTombstone(lineage, { fresh: true }) || await remote.deletionMarker(lineage).then((marker) => marker && remote.listBook(lineage, 'snapshots')
+        .then((commits) => !commits.length)))).finally(() => { looked = Date.now(); looking = undefined; });
     }
+    if (looking && await looking) return stopWith({ stopped: 'deleted' });
     try {
       // A copy's original is copied from the book it was copied from, inside the store, without uploading it (#285).
+      // Another upload may have found a reason to stop while this one got ready (hashing a large original takes a while).
+      if (stop) return 'stop';
       const copied = from !== undefined && await connection.remote.copyBlob(from, key);
       if (!copied) {
         if (path === undefined) {
@@ -2061,6 +2066,7 @@ async function runUploadOriginals({ folder, connect, signal, progress }: { folde
           if (!from || !await reupload(root, connection.remote, from, key, digest, signal)) { waiting++; done++; return; }
         } else {
           if (await fileDigest(path).catch(() => undefined) !== digest) { outcome.changed++; done++; return; }
+          if (stop) return 'stop';
           try { await connection.remote.putBlob(key, { file: path }, { sha256: digest, signal }); }
           catch (error) {
             // Changed while it uploaded: the store refused bytes without the digest, and the next sync names the new version.

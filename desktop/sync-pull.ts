@@ -374,9 +374,15 @@ export async function bookPath(root: string, path: string, { checking = false } 
   let missing = false;
   for (const part of parts.slice(0, -1)) {
     current = join(current, part);
-    const info = missing ? undefined : await lstat(current).catch(() => undefined);
-    if (!info) { missing = true; if (!checking) await mkdir(current); }
-    else if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('A synced file would go through a file or link here: ' + path);
+    let info = missing ? undefined : await lstat(current).catch(() => undefined);
+    if (!info) {
+      // Made here, or by a download running beside this one (originals come down a few at once): what is there then is
+      // looked at as any folder on the way.
+      if (checking || await mkdir(current).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; return false; })) { missing = true; continue; }
+      missing = false;
+      info = await lstat(current);
+    }
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('A synced file would go through a file or link here: ' + path);
   }
   const target = join(current, parts.at(-1)!);
   const info = await lstat(target).catch(() => undefined);

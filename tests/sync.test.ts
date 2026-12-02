@@ -38,7 +38,7 @@ import { MemoryKeyIndexCache } from '../desktop/sync-key-index';
 import { MemoryHeaderCache } from '../desktop/sync-header-cache';
 import { readCommitHeaderV1 } from './sync-v1-reader';
 import { bookTrusted, distrustBook, trustBook } from '../desktop/source-access';
-import { configureSyncSetup, mergePulledFacts, readSyncState, startNewBook, startsWithSetup, startSyncing, SyncElsewhereError, SyncHalfPulledError, SyncStoppedError, takeAbandonedAtOpen, updateSyncState } from '../desktop/sync-pull';
+import { bookPath, configureSyncSetup, mergePulledFacts, readSyncState, startNewBook, startsWithSetup, startSyncing, SyncElsewhereError, SyncHalfPulledError, SyncStoppedError, takeAbandonedAtOpen, updateSyncState } from '../desktop/sync-pull';
 import { insideBook, pendingUploadsText, SyncService, UntrustedBookError } from '../desktop/sync-service';
 import { ClosedBookSyncs } from '../desktop/sync-closed';
 import { FirstSync, settleSyncSetup, syncExcludedBook } from '../desktop/sync-start';
@@ -1205,8 +1205,9 @@ core('originals come down and go up a few at a time; the first goes up alone, an
         counts.calls.push(++running);
         counts.most = Math.max(counts.most, running);
         try {
-          await new Promise((resolve) => setTimeout(resolve, 20));
+          // One that fails fails at once, while the others are still sending.
           if (fail?.(key)) throw new StoreFullError('full');
+          await new Promise((resolve) => setTimeout(resolve, 20));
           return await value.call(target, key, ...rest);
         } finally { running--; }
       };
@@ -1223,7 +1224,7 @@ core('originals come down and go up a few at a time; the first goes up alone, an
   const full = atOnce('putBlob', (key) => key === second.key);
   const paused = await uploadOriginals({ folder: a.folder, connect: async () => ({ remote: full.slowed, remoteId }) });
   assert.ok(paused.full);
-  assert.equal(full.counts.calls[0], 1, 'the first goes up alone');
+  assert.deepEqual(full.counts.calls.slice(0, 2), [1, 1], 'the first goes up alone: the second starts once it is done');
   assert.ok(full.counts.calls.length <= 1 + 6, 'none starts after the one that found the remote full');
   assert.ok(paused.uploaded >= 1);
   assert.equal(paused.left, pending.length - paused.uploaded);
@@ -1247,6 +1248,18 @@ core('originals come down and go up a few at a time; the first goes up alone, an
   await on(b, async (book) => assert.deepEqual((await downloadOriginals({ remote: down.slowed, book })).sort(), [...missing].sort()));
   assert.ok(down.counts.most > 1);
   assert.deepEqual(await pendingOriginals(b.folder, remote), []);
+});
+
+core('downloads side by side make the folders they share once, and each finds it there', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'imageflow-bookpath-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const paths = Array.from({ length: 8 }, (_, i) => 'photos/2026/trip/' + i + '.jpg');
+  const targets = await Promise.all(paths.map((path) => bookPath(root, path)));
+  assert.deepEqual(targets, paths.map((path) => join(root, path)));
+  assert.ok((await lstat(join(root, 'photos/2026/trip'))).isDirectory());
+  // A file where a folder would go is still refused.
+  await writeFile(join(root, 'photos', 'file'), '');
+  await assert.rejects(Promise.all([bookPath(root, 'photos/file/a.jpg'), bookPath(root, 'photos/file/b.jpg')]), /through a file or link/);
 });
 
 core('a pull downloads only the texts and files that changed: the rest is copied from the book here', async (t) => {
