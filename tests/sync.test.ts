@@ -1181,10 +1181,72 @@ core('a push over iCloud is one read of what changed and one write of snapshot a
   const pushed = await commitOnly(a, remote);
   assert.equal(pushed.action, 'push');
   assert.deepEqual(native.calls.filter((call) => call !== 'status'), ['changes', 'putAllIfAbsent']);
+  // What is left to upload of its originals is read from the snapshot just sent, kept here, not from iCloud.
+  native.calls.length = 0;
+  await pendingUploads(a.folder, remote);
+  assert.deepEqual(native.calls.filter((call) => call === 'fetch'), []);
   // Another Mac takes it as usual.
   await copyBook(a, b);
   assert.equal((await sync(b, remote)).action, 'adopt');
   assert.equal((await manifests(b)).photos.shore.caption, 'Twice');
+});
+
+core('originals come down and go up a few at a time; the first goes up alone, and one that fails stops the rest', async (t) => {
+  const { a, b, remote } = await world(t);
+  /** The remote, with each call of `method` taking a moment, counting how many ran at once. */
+  const atOnce = (method: string, fail?: (key: string) => boolean) => {
+    let running = 0;
+    const counts = { most: 0, calls: [] as number[] };
+    const slowed = new Proxy(remote, { get(target, name, receiver) {
+      const value = Reflect.get(target, name, receiver);
+      if (typeof value !== 'function') return value;
+      if (name !== method) return value.bind(target);
+      return async (key: string, ...rest: unknown[]) => {
+        counts.calls.push(++running);
+        counts.most = Math.max(counts.most, running);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          if (fail?.(key)) throw new StoreFullError('full');
+          return await value.call(target, key, ...rest);
+        } finally { running--; }
+      };
+    } }) as typeof remote;
+    return { slowed, counts };
+  };
+  await commitOnly(a, remote);
+  const pending = await pendingUploads(a.folder, remote);
+  assert.ok(pending.length > 2);
+  const remoteId = await remote.remoteId();
+  await updateSyncState(a.folder, (state) => ({ ...state, remoteId }));
+  // Full at the second original: the first went up alone, then those already sending finish and no more start.
+  const [, second] = pending;
+  const full = atOnce('putBlob', (key) => key === second.key);
+  const paused = await uploadOriginals({ folder: a.folder, connect: async () => ({ remote: full.slowed, remoteId }) });
+  assert.ok(paused.full);
+  assert.equal(full.counts.calls[0], 1, 'the first goes up alone');
+  assert.ok(full.counts.calls.length <= 1 + 6, 'none starts after the one that found the remote full');
+  assert.ok(paused.uploaded >= 1);
+  assert.equal(paused.left, pending.length - paused.uploaded);
+  const up = atOnce('putBlob');
+  const outcome = await uploadOriginals({ folder: a.folder, connect: async () => ({ remote: up.slowed, remoteId }) });
+  assert.equal(outcome.uploaded, paused.left);
+  assert.ok(up.counts.most > 1, 'the rest at once');
+  assert.deepEqual(await pendingUploads(a.folder, remote), []);
+  // Another Mac downloads them, a few at once, in the background and into the open book.
+  const [tip] = await tips(remote, a);
+  await use(b);
+  await cloneFromRemote({ remote, tip, destination: b.folder });
+  const missing = await pendingOriginals(b.folder, remote);
+  assert.equal(missing.length, pending.length);
+  const staging = atOnce('downloadBlob');
+  const staged = await stageOriginals({ remote: staging.slowed, folder: b.folder });
+  assert.deepEqual(staged.map(({ id }) => id).sort(), [...missing].sort());
+  assert.ok(staging.counts.most > 1);
+  await Promise.all(staged.map(({ staging: file }) => rm(file, { force: true })));
+  const down = atOnce('downloadBlob');
+  await on(b, async (book) => assert.deepEqual((await downloadOriginals({ remote: down.slowed, book })).sort(), [...missing].sort()));
+  assert.ok(down.counts.most > 1);
+  assert.deepEqual(await pendingOriginals(b.folder, remote), []);
 });
 
 core('a pull downloads only the texts and files that changed: the rest is copied from the book here', async (t) => {
@@ -3745,11 +3807,11 @@ test('one listing per sync over a bucket answers its commits, its blobs and its 
   assert.equal(listings.length, 1, 'a status refresh: one listing, ' + fake.requests.map(({ method, key, query }) => method + ' ' + key + '?' + query).join(', '));
   assert.match(listings[0].query.get('prefix') ?? '', /\/snapshots\/$/, 'of the commits only');
   assert.equal(fake.requests.filter(({ key }) => key.endsWith('/deleted.json') || key.includes('deleted/')).length, 0);
-  // A book that kept no older original reads its state once, not again to look for one.
+  // An unchanged book does not read its state again: the listing still has it, and this Mac has read it before.
   fake.requests.length = 0;
   assert.equal((await on(a, (book) => service.sync({ book }))).action, 'in-sync');
-  assert.equal(fake.requests.filter(({ method, key, query }) => method === 'GET' && !query.has('list-type') && key.includes('/content/')).length, 1,
-    'the state blob is read once: ' + fake.requests.map(({ method, key }) => method + ' ' + key).join(', '));
+  assert.equal(fake.requests.filter(({ method, key, query }) => method === 'GET' && !query.has('list-type') && key.includes('/content/')).length, 0,
+    'the state blob is not read: ' + fake.requests.map(({ method, key }) => method + ' ' + key).join(', '));
   await edit(a, caption('shore', 'A caption'));
   fake.requests.length = 0;
   assert.equal((await on(a, (book) => service.sync({ book, fetchOriginals: true }))).action, 'push');
