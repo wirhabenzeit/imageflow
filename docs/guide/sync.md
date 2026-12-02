@@ -105,6 +105,10 @@ Your sync keeps every version of every book, but not every photo. When you remov
 
 **File → Duplicate…** makes a new book, which syncs as a book of its own. Over a bucket its originals are copied inside the bucket from the book you duplicated, so nothing is uploaded again, also when this Mac keeps only previews or is offline when you duplicate. iCloud cannot copy inside your storage: the duplicate's originals are uploaded again (from this Mac, or downloaded from the book you duplicated first, when this Mac keeps only previews) and count toward your iCloud storage a second time. The question before you duplicate says so.
 
+## When sync is slow
+
+ImageFlow writes how long each sync takes, and where the time goes, to a log on your Mac: **Help → Show Sync Log** shows it in Finder (`~/Library/Logs/ImageFlow/sync.log`). Each sync, status check and upload of originals is one line: the book (the start of its sync ID), how it ended, how long it took, how many requests it made, and how long it waited because the remote asked it to slow down. Betas also list each request. The log holds no content of your books and is never sent anywhere. When you report a slow or failing sync, attach it.
+
 ## Your sync is yours
 
 ImageFlow treats your sync as your own: books you download from it are trusted, and template changes that arrive through it may load the sites their template declares without asking. Keep it that way:

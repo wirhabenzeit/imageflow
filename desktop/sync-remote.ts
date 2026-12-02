@@ -8,6 +8,7 @@ import type { CachedHeader, CommitHeaderCache } from './sync-header-cache';
 import type { KeyIndexCache } from './sync-key-index';
 import { ChangeTokenExpiredError, MemoryStore } from './sync-store';
 import type { PutOptions, StoreEntry, StoreSource, SyncStore, TransferOptions } from './sync-store';
+import { timedStore } from './sync-log';
 
 /** The parts of a book's prefix (ADR 0012, section 4). */
 export type BookFolder = 'snapshots' | 'content' | 'originals' | 'proxies' | 'covers';
@@ -235,9 +236,13 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
    * `headerCache` keeps the commit headers read, per remote and book, so `listCommits` fetches only new ones.
    * `keyIndex` keeps the key index of each book over a store with a change feed, so it outlives the app.
    */
-  constructor(readonly store: Store, private readonly options: { headerCache?: CommitHeaderCache; keyIndex?: KeyIndexCache;
+  constructor(store: Store, private readonly options: { headerCache?: CommitHeaderCache; keyIndex?: KeyIndexCache;
     /** Runs before each commit is stored and refuses it by throwing: the iCloud remote checks that the account is still its own. */
-    beforeCommit?: () => Promise<void> } = {}) {}
+    beforeCommit?: () => Promise<void> } = {}) {
+    // Each request a sync, status read or upload makes counts in the sync log (`desktop/sync-log.ts`).
+    this.store = timedStore(store);
+  }
+  readonly store: Store;
   private identity?: string;
   /** Books this remote deleted: it stores nothing more for them, so nothing under way puts their prefix (an iCloud zone) back. */
   private readonly deleted = new Set<string>();

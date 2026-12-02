@@ -37,6 +37,7 @@ import { abortableRemote, BookDeletedError, remoteCommits } from './sync-remote'
 import type { SyncRemote } from './sync-remote';
 import { StoreAccessError, StoreFullError, uploadClonePrefix } from './sync-store';
 import type { StoreAccessReason } from './sync-store';
+import { syncLogBook, syncPhase, traced } from './sync-log';
 
 /**
  * The Milestone 1 sync engine (ADR 0010): fast-forward or keep both, over any `SyncRemote`.
@@ -191,6 +192,8 @@ async function fileDigest(path: string) {
 const schemas = { project: projectSchema, photos: photoIndexSchema };
 
 type Context = { root: string; remote: SyncRemote; book: OpenProject; stale: boolean; options: SyncOptions;
+  /** When the sync started (`performance.now()`): a snapshot read since then is not read again (`fetchStateBytes`). */
+  started?: number;
   /**
    * Photos this Mac can read now, with the verified digest of what it read: an original's file (`path`) and its
    * digest, or, for a photo without a file (ADR 0011), the digest of the preview stored for the fact its provider
@@ -303,26 +306,32 @@ const photoFacts = (facts: Record<string, AssetFact>, photos: PhotoIndex) => Obj
 const digestsOf = (facts: Record<string, AssetFact>) => Object.fromEntries(Object.entries(facts).map(([id, fact]) => [id, fact.digest]));
 
 /** A state blob from the remote, checked against its digest, its schema and, with a header, its revision. */
-async function fetchState(remote: SyncRemote, bookId: string, stateDigest: string, header?: CommitHeader, options?: { cached?: boolean }): Promise<StateBlob> {
+async function fetchState(remote: SyncRemote, bookId: string, stateDigest: string, header?: CommitHeader, options?: { cached?: boolean; since?: number }): Promise<StateBlob> {
   return (await fetchStateBytes(remote, bookId, stateDigest, header, options)).blob;
 }
 /**
  * State blobs read lately, by digest: they are immutable and checked against their digest, so a status read (every
  * automatic look, #284) does not download the snapshot it read the time before (`cached`). A few, by last use. A sync
- * always reads the remote, so one that lacks a snapshot is still found out.
+ * always reads the remote, so one that lacks a snapshot is still found out, but only once (`since`: read in this sync).
+ * A snapshot this Mac just pushed is kept too (`keepState`), so the status read after the push does not download it.
  */
-const statesRead = new Map<string, Uint8Array>();
+const statesRead = new Map<string, { bytes: Uint8Array; at: number }>();
 const statesKept = 8;
+function keepState(key: string, bytes: Uint8Array) {
+  statesRead.delete(key);
+  statesRead.set(key, { bytes, at: performance.now() });
+  for (const oldest of statesRead.keys()) { if (statesRead.size <= statesKept) break; statesRead.delete(oldest); }
+}
 /** The same, with the bytes as stored, which a pull stages: re-encoding would drop fields a newer version added. */
-async function fetchStateBytes(remote: SyncRemote, bookId: string, stateDigest: string, header?: CommitHeader, { cached = false, signal }: { cached?: boolean; signal?: AbortSignal } = {}) {
+async function fetchStateBytes(remote: SyncRemote, bookId: string, stateDigest: string, header?: CommitHeader,
+  { cached = false, since, signal }: { cached?: boolean; since?: number; signal?: AbortSignal } = {}) {
   const key = contentBlobKey(bookId, stateDigest);
-  const kept = cached ? statesRead.get(key) : undefined;
+  const entry = statesRead.get(key);
+  const kept = entry && (cached || (since !== undefined && entry.at >= since)) ? entry.bytes : undefined;
   const bytes = kept ?? await remote.getBlob(key, { signal });
   if (!bytes) throw new RemoteSyncingError('a snapshot of this book has not arrived yet.');
   if (!kept && sha(bytes) !== stateDigest) throw new RemoteSyncingError('a snapshot of this book is incomplete.');
-  statesRead.delete(key);
-  statesRead.set(key, bytes);
-  for (const oldest of statesRead.keys()) { if (statesRead.size <= statesKept) break; statesRead.delete(oldest); }
+  if (kept) { statesRead.delete(key); statesRead.set(key, entry!); } else keepState(key, bytes);
   let value: unknown;
   try { value = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { throw new RemoteSyncingError('a snapshot of this book is incomplete.'); }
   const parsed = stateBlobSchema.safeParse(value);
@@ -561,11 +570,14 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
   const bytes = encodeStateBlob(blob);
   const stateDigest = sha(bytes);
   if (!await remote.listsBlob(contentBlobKey(bookId, stateDigest))) await remote.putBlob(contentBlobKey(bookId, stateDigest), bytes, { sha256: stateDigest });
+  keepState(contentBlobKey(bookId, stateDigest), bytes);
   const coverDigest = await uploadCover(context, bookId, parentCover);
+  syncPhase('upload');
   const header = commitHeaderSchema.parse({ version: commitHeaderVersion, commitId: randomUUID(), bookId, parents, bookStateRevision: state.revision,
     createdAt: (context.options.now?.() ?? new Date()).toISOString(), title: state.project.title.slice(0, 400), stateDigest, ...(coverDigest ? { coverDigest } : {}) });
   signal?.throwIfAborted();
   await remote.putCommit(header);
+  syncPhase('commit');
   await recordSynced(root, { commitId: header.commitId, bookId, bookStateRevision: header.bookStateRevision, stateDigest, photoDigests: digestsOf(assets),
     // What this Mac has: originals at the snapshot's digest, and older versions a pull kept until their new ones arrive.
     localDigests: Object.fromEntries(Object.entries(context.here).filter(([id, { path, digest }]) => path !== undefined &&
@@ -1442,13 +1454,18 @@ export async function newLineage(folder: string) {
   return bookId;
 }
 
-export async function syncBook(options: SyncOptions): Promise<SyncOutcome> {
+/** What a sync did, for the sync log. */
+const syncLogged = (outcome: SyncOutcome) => outcome.action + (outcome.pushed.length > 1 ? ' (' + outcome.pushed.length + ' commits)' : '') + (outcome.changed ? ', changed the book' : '');
+export function syncBook(options: SyncOptions): Promise<SyncOutcome> {
+  return traced('sync', options.book.project.bookId, () => runSync(options), syncLogged);
+}
+async function runSync(options: SyncOptions): Promise<SyncOutcome> {
   const root = await realpath(options.book.folder);
   if (options.book.readOnly || !await holdsProjectLock(root)) throw new Error('Open the book for editing to sync it.');
   const registered = AssetFacts.registered(root);
   options.signal?.throwIfAborted();
   const remote = abortableRemote(options.remote, options.signal);
-  const context: Context = { root, remote, book: options.book, stale: false, options: { ...options, remote }, here: {}, props: {} };
+  const context: Context = { root, remote, book: options.book, stale: false, options: { ...options, remote }, here: {}, props: {}, started: performance.now() };
   try {
     const decided = await decideAndSync(context);
     // A push that must not change the book downloads and replaces nothing either.
@@ -1506,6 +1523,8 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
   }
   // One listing of the book answers this sync's questions over a bucket: its commits, the content files and previews a
   // push would ask about, and the originals. It ends with the sync (`syncBook`).
+  syncLogBook(bookId);
+  syncPhase('local');
   context.endSync = await options.remote.prepareSync?.(bookId);
   const commits = await remoteCommits(options.remote, bookId);
   // A book deleted from sync is never pushed back, nor pulled (ADR 0012, section 4): the Mac that still has it asks.
@@ -1518,6 +1537,7 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
   const factsChanged = !!synced && (factsAhead(hereDigests(context), synced, hereKeys(context), hereProps(context)) ||
     capturesAhead(facts, await fetchState(options.remote, bookId, synced.stateDigest, undefined, { cached: true }).catch(() => undefined)));
   const decision = decideSync({ pullInProgress: false, tips, commits, lastSynced: synced, localRevision: local.revision, localLegacyRevision: local.legacyRevision, factsChanged });
+  syncPhase('remote');
   // Without changing the book, only a push goes ahead: a pull waits (`deferred`), and a divergence is left as it is.
   if (options.pushOnly && decision.action === 'fast-forward') return deferred;
   if (options.pushOnly && decision.action === 'diverged') return { action: 'diverged', pushed: [], tips: decision.tips, changed };
@@ -1534,7 +1554,8 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       return { action: 'initial-push', pushed: [header.commitId], changed };
     }
     case 'push': {
-      const base = await fetchState(options.remote, bookId, synced!.stateDigest);
+      // Read from the remote once in this sync: just above, unless the facts said enough without it.
+      const base = await fetchState(options.remote, bookId, synced!.stateDigest, undefined, { since: context.started });
       const { header } = await push(context, [decision.tip.commitId], base, facts, synced, decision.tip.coverDigest);
       return { action: 'push', pushed: [header.commitId], changed };
     }
@@ -1942,7 +1963,10 @@ export type UploadOutcome = { uploaded: number; left: number; changed: number; f
  * after the commit never puts other bytes under the digest. A full remote stops the queue at the first original that
  * does not fit (`full`), instead of failing each in turn. `progress` gets the originals uploaded of those pending.
  */
-export async function uploadOriginals({ folder, connect, signal, progress }: { folder: string; connect: () => Promise<UploadConnection>;
+export function uploadOriginals(options: Parameters<typeof runUploadOriginals>[0]): Promise<UploadOutcome> {
+  return traced('originals', undefined, () => runUploadOriginals(options), (outcome) => outcome.uploaded || outcome.left || outcome.stopped ? outcome.uploaded + ' uploaded, ' + outcome.left + ' left' + (outcome.stopped ? ', ' + outcome.stopped : '') : undefined);
+}
+async function runUploadOriginals({ folder, connect, signal, progress }: { folder: string; connect: () => Promise<UploadConnection>;
   signal?: AbortSignal; progress?: (done: number, total: number) => void }): Promise<UploadOutcome> {
   const root = await realpath(folder);
   /** The remote the book syncs with on this Mac, or undefined when it does not sync (any more) or never synced. */
@@ -1958,6 +1982,7 @@ export async function uploadOriginals({ folder, connect, signal, progress }: { f
   // A book deleted from sync uploads nothing: on iCloud an upload would make its zone again.
   const synced = (await readSyncState(root)).lastSynced;
   const lineage = synced && await syncedBookId(root, synced);
+  syncLogBook(lineage || undefined);
   // One listing of the book (over a bucket) answers its commits, its tombstone and what is to upload.
   const end = lineage ? await connection.remote.prepareSync?.(lineage) : undefined;
   let pending: PendingUpload[];
@@ -2173,7 +2198,10 @@ export async function newBookHistory(folder: string, remoteId: string) {
  * tips, this Mac's sync record and the book's revision. Photo facts are left out (a fact this Mac knows better is
  * pushed by the next sync, but does not count as ahead here), and so is anything a sync would find still arriving.
  */
-export async function describeSync(folder: string, remote: SyncRemote): Promise<SyncStatus> {
+export function describeSync(folder: string, remote: SyncRemote): Promise<SyncStatus> {
+  return traced('status', undefined, () => readSyncStatus(folder, remote), (status) => status.state);
+}
+async function readSyncStatus(folder: string, remote: SyncRemote): Promise<SyncStatus> {
   try {
     const root = await realpath(folder);
     const state = await readSyncState(root);
@@ -2184,6 +2212,7 @@ export async function describeSync(folder: string, remote: SyncRemote): Promise<
     if (state.abandoned) return { ...base, state: 'abandoned', detail: state.abandoned.error };
     const local = await captureBookState(root);
     const bookId = local.project.bookId;
+    syncLogBook(bookId);
     if (!bookId) return { ...base, state: 'ahead' };
     const commits = await remoteCommits(remote, bookId);
     // Deleted from sync on another Mac: the book asks to be kept here only or synced again, and pushes nothing. As cheap

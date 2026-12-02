@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ChangeTokenExpiredError, childPrefix, requireStoreKey, requireStorePrefix, StoreAccessError, StoreFullError, uploadClonePrefix } from './sync-store';
 import type { PutOptions, StoreAccessReason, StoreChanges, StoreEntry, StoreSource, SyncStore, TransferOptions } from './sync-store';
+import { syncRetry } from './sync-log';
 
 /*
  * The iCloud sync store (ADR 0012 as amended after the CloudKit spike; #292): the object store of `SyncStore` over the
@@ -270,6 +271,7 @@ export class CloudKitStore implements SyncStore {
         if (!retryable.has(error.code) || attempt >= this.attempts) throw error;
         const seconds = error.retryAfter ?? this.backoff(attempt);
         this.onRetry?.(error, seconds);
+        syncRetry(seconds);
         await pause(seconds, signal);
       }
     }

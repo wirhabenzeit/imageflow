@@ -115,6 +115,7 @@ import { photosLocators, requireAccess } from './photos-drop';
 import { backgroundPreviews } from './provided-photos';
 import type { WantedPreview } from './provided-photos';
 import { registerProvider } from './providers';
+import { configureSyncLog, syncLogFile } from './sync-log';
 
 const presentationWindows = new PresentationWindows({
   hidden: () => hidden,
@@ -1888,10 +1889,18 @@ function installMenu() {
       { id: 'help-shortcuts', label: 'Keyboard Shortcuts', click: () => void shell.openExternal(site + 'guide/workspace') },
       { id: 'help-templates', label: 'Template Authoring Guide', click: () => void shell.openExternal(site + 'templates/') },
       { id: 'help-issue', label: 'Report an Issue…', click: () => void shell.openExternal('https://github.com/wirhabenzeit/imageflow/issues/new') },
+      { id: 'help-sync-log', label: 'Show Sync Log', click: () => void showSyncLog() },
       { type: 'separator' }, { label: 'Connect an Agent…', click: () => showSettings('agents') },
       { id: 'acknowledgements', label: 'Acknowledgements', click: () => void showAcknowledgements() },
     ] },
   ]));
+}
+/** Shows the sync log in Finder (`desktop/sync-log.ts`), or its folder before anything was logged. */
+async function showSyncLog() {
+  const file = syncLogFile();
+  if (!file) return;
+  if (await stat(file).catch(() => undefined)) shell.showItemInFolder(file);
+  else { await mkdir(dirname(file), { recursive: true }).catch(() => {}); await shell.openPath(dirname(file)); }
 }
 function updateMenus() {
   const document = focusedDocument();
@@ -2324,6 +2333,11 @@ void app.whenReady().then(async () => {
   configureSyncSetup(() => (settings.value.sync ? settings.value.syncSetup : undefined));
   // Sync proxies of photos whose originals are not on this Mac (ADR 0010); kept with the other caches, never in books.
   void configureProxyStore(join(app.getPath('userData'), 'Cache', 'proxies')).catch((error) => console.warn('ImageFlow could not open the sync proxy cache', error));
+  // How long syncs take and where the time goes (~/Library/Logs/ImageFlow/sync.log): a line per sync in every version, and
+  // a line per request in betas, or with IMAGEFLOW_SYNC_TRACE=1. A development build logs inside its profile, so a test
+  // run with a profile of its own leaves nothing in the user's Library.
+  configureSyncLog({ folder: app.isPackaged ? app.getPath('logs') : join(app.getPath('userData'), 'Logs'),
+    detailed: app.getVersion().includes('-beta') || process.env.IMAGEFLOW_SYNC_TRACE === '1' });
   // Photos of a Lightroom Classic catalog are read through the plugin; until it connects they are offline.
   lightroom = new LightroomBridge({ file: join(app.getPath('userData'), 'lightroom-bridge.json'), version: app.getVersion() });
   registerProvider(lightroomProvider(lightroom));
