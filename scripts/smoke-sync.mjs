@@ -263,7 +263,10 @@ try {
   await choosePaths({ save: desktopBook });
   assert.match((await download()).error ?? '', /“Sync Book\.imageflow” already exists there/);
   assert.equal(await readFile(join(desktopBook, 'project.json'), 'utf8'), project, 'the book there is not replaced');
-  assert.deepEqual(app.windows().filter((page) => !beforeLaptop.has(page)).map((page) => page.url()), [], 'nothing opened');
+  // A cover the desktop book captures after its edits renders in a window of its own (imageflow://render), whenever its
+  // timer fires: not a book that opened.
+  assert.deepEqual(app.windows().filter((page) => !beforeLaptop.has(page) && !page.url().startsWith('imageflow://render/'))
+    .map((page) => page.url()), [], 'nothing opened');
   // A name without the extension still makes a book.
   await choosePaths({ save: join(work, 'Laptop', 'Laptop Book') });
   assert.deepEqual(await download(), { value: null });
