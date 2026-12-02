@@ -20,6 +20,12 @@ let source = await readFile(templateFile, 'utf8');
 const heading = '<ctx.Text presentation="inline" parameter="heading" as="h1" rect={at.page(margin, 120, page - 2 * margin, 110)} />';
 assert.ok(source.includes(heading));
 source = source.replace(heading, heading + '\n<ctx.Text presentation="inline" parameter="heading" as="h2" rect={at.page(margin, 270, page - 2 * margin, 40)} />');
+// An empty inline span, as a header line shows its credit: the frame hides everything around it.
+const titleParameters = "parameters: { heading, subtitle: p.string({ label: 'Subtitle', default: 'A book made in ImageFlow' }) },\n      render: (ctx) => {\n        const at = ctx.geometry.design(canvas);\n        return <PagePaper context={ctx}>";
+assert.ok(source.includes(titleParameters));
+source = source.replace(titleParameters, titleParameters.replace(") },", "), credit: p.string({ label: 'Authors', default: '', markdown: 'inline' }) },") +
+  '\n<div style={{ ...ctx.geometry.css(at.page(margin, 20, page - 2 * margin, 60)), display: "flex", whiteSpace: "nowrap", fontSize: "60pt" }}>' +
+  '<span style={{ minWidth: 0, overflow: "hidden" }}><ctx.Text presentation="inline" parameter="credit" as="span" /></span></div>');
 await writeFile(templateFile, source);
 const projectFile = join(book, 'project.json');
 const initial = JSON.parse(await readFile(projectFile, 'utf8'));
@@ -86,9 +92,9 @@ try {
   assert.equal(await occurrence(0).getAttribute('data-if-editing'), null);
   await occurrence(1).evaluate((node) => { if (!node.hasAttribute('data-if-editing')) throw new Error('Only activated occurrence hides'); });
   const styles = (node) => node.evaluate((node) => {
-    const css = getComputedStyle(node); return [css.fontFamily, css.fontSize, css.lineHeight, css.letterSpacing, css.width, css.whiteSpace];
+    const css = getComputedStyle(node); return [css.fontFamily, css.fontSize, css.lineHeight, css.letterSpacing, css.width, css.textWrapMode];
   });
-  assert.deepEqual(await styles(input()), await styles(occurrence(1)), 'same typography and width');
+  assert.deepEqual(await styles(input()), await styles(occurrence(1)), 'same typography, width and line wrapping');
   await input().fill('Pending heading');
   assert.equal(await saved(), baseline, 'typing stays pending');
   if (process.env.INLINE_TEXT_SCREENSHOT) await w.screenshot({ path: process.env.INLINE_TEXT_SCREENSHOT });
@@ -187,15 +193,23 @@ try {
   }
   console.log('agent save beside an open text editor passed');
 
-  // Whitespace rules come from the template, including the starter's pre-line class, without changing saved spaces.
+  // Line wrapping comes from the template, including the starter's pre-line class. While editing, every typed space
+  // shows (a trailing one too, so the caret moves); the saved text keeps them and the artwork collapses them again.
   await open();
-  assert.equal(await input().evaluate((node) => getComputedStyle(node).whiteSpace), 'pre-line');
+  assert.deepEqual(await input().evaluate((node) => [getComputedStyle(node).whiteSpaceCollapse, getComputedStyle(node).textWrapMode]), ['break-spaces', 'wrap']);
+  await input().fill('Ana');
+  await input().press('End');
+  const caretX = () => input().evaluate(() => { const rect = getSelection().getRangeAt(0).getClientRects()[0] ?? getSelection().getRangeAt(0).getBoundingClientRect(); return rect.right; });
+  const beforeSpace = await caretX();
+  await input().pressSequentially(' ');
+  assert.ok(await caretX() > beforeSpace + 2, 'a typed trailing space moves the caret');
   await input().fill('');
   await input().pressSequentially('  Two  spaces  ');
-  const shownSpacing = await input().innerText();
+  assert.equal(await input().innerText(), '  Two  spaces  ', 'typed spaces show while editing');
   await done();
   assert.equal(await saved(), '  Two  spaces  ');
-  assert.equal(await occurrence().innerText(), shownSpacing, 'restored artwork uses the same whitespace');
+  assert.equal(await occurrence().evaluate((node) => getComputedStyle(node).whiteSpace), 'pre-line');
+  assert.equal(await occurrence().innerText(), 'Two spaces', 'the artwork collapses them as the template does');
   console.log('authored whitespace and literal saved spaces passed');
 
 
@@ -301,6 +315,59 @@ try {
   assert.equal(await saved(), '');
   await occurrence().locator('.if-text-placeholder').waitFor();
   console.log('empty heading passed');
+
+  // An empty `as="span"` field takes typed keys, not only fill(): Chromium had no caret position in it.
+  // Empty, it has no width, which Playwright counts as hidden: wait for the editor instead of the textbox.
+  {
+    await w.locator(ready).waitFor();
+    await occurrence(0, 'credit').scrollIntoViewIfNeeded();
+    const box = await occurrence(0, 'credit').boundingBox();
+    await clickPage(w, box.x + box.width * .5, box.y + box.height * .5);
+    await w.locator('.inline-text-editor.showing').waitFor();
+  }
+  assert.equal(await input().getAttribute('contenteditable'), 'true');
+  // Typed right away, with no click in the editor first.
+  await w.keyboard.type('Ana');
+  assert.equal(await input().innerText(), 'Ana');
+  // With text it is inline again, wrapping as on the page; cleared, it holds the caret again.
+  assert.equal(await input().evaluate((node) => getComputedStyle(node).display), 'inline');
+  for (let i = 0; i < 3; i++) await w.keyboard.press('Backspace');
+  assert.equal(await input().evaluate((node) => getComputedStyle(node).display), 'inline-block');
+  // A click in the editor beside the (empty) text keeps the field: it lands on the hidden sheet around it.
+  const besideBox = await w.locator('.inline-text-editor').boundingBox();
+  await w.mouse.click(besideBox.x + besideBox.width * .9, besideBox.y + besideBox.height * .5);
+  await w.keyboard.type('Ana');
+  assert.equal(await input().innerText(), 'Ana');
+  await done();
+  assert.equal(await saved('credit'), 'Ana');
+  console.log('empty inline span passed');
+
+  // Shortened, the text leaves room in the editor beside it: a click there keeps the caret, at the end.
+  {
+    const box = await occurrence(0, 'credit').boundingBox();
+    await clickPage(w, box.x + box.width * .5, box.y + box.height * .5);
+    await w.locator('.inline-text-editor.showing').waitFor();
+    await w.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  await w.keyboard.press('End');
+  await w.keyboard.press('Backspace');
+  await w.keyboard.press('Backspace');
+  {
+    // In the frame's own coordinates: the editor scales the frame, which the boxes Playwright reports inside it miss.
+    const { right, middle, width } = await input().evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      return { right: rect.right, middle: rect.top + rect.height / 2, width: innerWidth };
+    });
+    const frame = await w.locator('.inline-text-editor').boundingBox();
+    const scale = frame.width / width;
+    assert.ok(width - right > 20, 'room beside the text to click');
+    await w.mouse.click(frame.x + (right + width) / 2 * scale, frame.y + middle * scale);
+  }
+  await w.keyboard.type('le');
+  assert.equal(await input().innerText(), 'Ale');
+  await done();
+  assert.equal(await saved('credit'), 'Ale');
+  console.log('click beside the text passed');
 
   await open();
   await input().fill('Native');

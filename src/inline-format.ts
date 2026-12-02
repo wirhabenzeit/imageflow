@@ -167,16 +167,7 @@ export function formattedEditing(node: HTMLElement, value: string, changed: () =
     const current = getSelection();
     const { chars, offsets } = readRich(node, [[current?.anchorNode ?? null, current?.anchorOffset ?? 0], [current?.focusNode ?? null, current?.focusOffset ?? 0]], paragraphs);
     const inside = !!current?.anchorNode && node.contains(current.anchorNode);
-    let [a, b] = inside ? offsets : [chars.length, chars.length];
-    // Where the page collapses spaces (pre-line headings), the browser reports a caret after trailing spaces as
-    // before them, and typing there still lands after them. Do the same, so formatted typing keeps its space.
-    if (a === b && /^(normal|nowrap|pre-line)$/.test(getComputedStyle(node).whiteSpace)) {
-      // At the end of the text that includes trailing line breaks: typing after Enter lands on the new last line.
-      let end = a;
-      while (end < chars.length && /\s/.test(chars[end].ch) && chars[end].ch !== PARA) end++;
-      if (end !== chars.length) for (end = a; end < chars.length && chars[end].ch !== '\n' && chars[end].ch !== PARA && /\s/.test(chars[end].ch);) end++;
-      if (end > a && (end === chars.length || chars[end].ch === '\n' || chars[end].ch === PARA)) a = b = end;
-    }
+    const [a, b] = inside ? offsets : [chars.length, chars.length];
     return { chars, start: Math.min(a, b), end: Math.max(a, b) };
   };
   const select = (start: number, end = start) => {

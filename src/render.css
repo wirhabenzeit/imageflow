@@ -177,6 +177,11 @@ html:has(.if-inline-text-frame) { color-scheme: light dark; }
 html:has(.if-inline-text-frame), html:has(.if-inline-text-frame) body { overflow: hidden; background: transparent; }
 .if-inline-text-frame .if-sheet { visibility: hidden; }
 .if-inline-text-frame [data-text-editor] { visibility: visible; outline: none; cursor: text; }
+/* Every typed space shows while editing, a trailing one too, so the caret moves as it is typed. The template still
+   decides where lines wrap; Done shows its own spacing again. Typing itself briefly uses pre-wrap (inline-text-frame). */
+.if-inline-text-frame :is([data-text-editor], [data-text-editor] *) { white-space-collapse: break-spaces !important; }
+/* An empty inline field holds the caret as an inline-block (inline-text-frame); with text it wraps inline again. */
+.if-inline-text-frame [data-text-editor][data-inline-display]:empty { display: inline-block; }
 .if-text-inherited { text-decoration: underline dotted; text-underline-offset: .18em; }
 
 /* ImageFlow's own controls inside a custom editor (`Control`), in the editor's appearance. Scoped to .if-control so
