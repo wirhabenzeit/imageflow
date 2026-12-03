@@ -1,6 +1,6 @@
 # 0015: External text sources: a mirror in the book, text providers and Markdown dialects
 
-Status: proposed, 2026-12-03. Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0010](0010-sync-revisions-and-cloud-assets.md) (sync snapshots and the portable book-state revision), [0011](0011-lightroom-classic.md) (source providers) and [0012](0012-sync-backend-and-library.md) (sync by reach). Motivated by the review of PR #399 (Obsidian notes as linked texts).
+Status: accepted, 2026-12-04; step 1 (the Obsidian module, #399) and the local half of step 2 (the mirror in the package, see [Implementation](#implementation)) implemented. Proposed 2026-12-03 (#400). Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0010](0010-sync-revisions-and-cloud-assets.md) (sync snapshots and the portable book-state revision), [0011](0011-lightroom-classic.md) (source providers) and [0012](0012-sync-backend-and-library.md) (sync by reach). Motivated by the review of PR #399 (Obsidian notes as linked texts).
 
 ## Problem
 
@@ -137,6 +137,19 @@ All of it lands before 1.0, in two steps. Both touch what 1.0 fixes: the CSS con
 2. **The mirror.** Section 1: the package folder, the `StateBlob` field, print from the mirror, `away` notices for texts and files, and Locate Folder… for them.
 
 The first step does not depend on the second.
+
+## Implementation
+
+- **Step 1** is PR #399: `src/text-dialect.ts`, `src/dialects/`, `desktop/providers/file-apps/`, `SourceStatus.openIn`, the `dialect` key and book format 6. The file code is not behind `TextProvider` yet.
+- **Step 2, in the package:** `src/mirror.ts` (the format of `mirror.json` and the file names) and `desktop/mirror.ts` (reading, checking and writing). A writable load mirrors what it read of each linked text and file and drops the mirror of a source that is no longer linked (`readContent` in `desktop/project.ts`). A load that cannot read an original takes the mirror, with `SourceStatus.away` `mirror` and the time the copy was read. What it settled beyond the text above:
+  - `mirror.json` keys its entries by source key (`markdown:<id>`, `file:<id>`), since a text and a file may share an ID.
+  - The mirror is written only while this process holds the book's writer lock, as `assets-meta.json` is, and never over a `mirror.json` of another version.
+  - A book from before the mirror, opened without an original, is mirrored from what the per-Mac source cache still holds of it.
+  - The mirror is read whether or not the original's location is approved on this Mac: it is the book's own content. The location stays unread.
+  - In the app's Book check the finding is a note, like originals that are elsewhere, and counts neither as an error nor as a warning; `check_book` reports it as one warning (`source-mirrored`).
+  - The Markdown editor does not open a mirrored text read-only: opening one explains why and offers **Copy into Book**.
+  - Linking has no dialog, so what linking places in the package is said in the user guide.
+- **Step 2, in sync** is not implemented: the `StateBlob` field, the blobs, the merge rule and **Locate Folder…** for texts and files.
 
 ## Direction (not decided here)
 

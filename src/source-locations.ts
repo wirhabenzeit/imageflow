@@ -60,8 +60,10 @@ export type SourceState = 'available' | 'missing' | 'unreadable' | 'denied' | 'u
 /**
  * Where an original is that is not on this Mac and need not be (#308, `awayOriginal`): on the Mac the photo was linked
  * on, in a Lightroom catalog that cannot be reached now, in the sync remote, or still uploading from another Mac.
+ * `mirror` is a linked text or parameter file whose original cannot be read here: it is shown and printed from its
+ * copy in the book (ADR 0015), which is all of it, so print needs nothing more.
  */
-export type SourceAway = 'other-mac' | 'catalog' | 'photos' | 'not-downloaded' | 'uploading';
+export type SourceAway = 'other-mac' | 'catalog' | 'photos' | 'not-downloaded' | 'uploading' | 'mirror';
 /** What can be offered for a source that cannot be read, as its provider answers (`SourceProvider.repairs`). */
 export type SourceRepair = 'locate' | 'locate-folder' | 'launch' | 'sign-in' | 'allow';
 export type SourceStatus = SourceEntry & { state: SourceState; problem?: string; cached?: boolean; digest?: string;
@@ -69,6 +71,8 @@ export type SourceStatus = SourceEntry & { state: SourceState; problem?: string;
   repairs?: SourceRepair[];
   /** The original is elsewhere and the photo drawn from its preview: normal while editing, needed for print. `state` stays what reading it ran into. */
   away?: SourceAway;
+  /** For `away: 'mirror'`: when the copy in the book was read from the original, as an ISO instant. */
+  mirrored?: string;
   /**
    * An export prints only the provider's preview of this photo (ADR 0011): its provider could not produce the
    * full-resolution original when the export asked for it, so the page is a proof. Set only in an export's load.
@@ -108,6 +112,8 @@ export const outOfDateNote = (source?: { kind?: string; locator?: { provider: st
  */
 export function printProblem(status: SourceStatus | undefined): string | undefined {
   if (!status) return undefined;
+  // A text's or file's copy in the book is the whole of it (ADR 0015): print uses it, and Book check says so.
+  if (status.away === 'mirror') return undefined;
   if (status.state !== 'available' && status.cached) return status.problem ?? 'Original unavailable';
   if (status.previewOnly) return 'Only a preview of this photo is on this Mac';
   return undefined;

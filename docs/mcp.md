@@ -406,6 +406,7 @@ Layout findings use one envelope: `code`, `severity`, `stage`, `message`, an opt
 | `cover-layout-unavailable` | The cover, when the format has an exterior cover and no cover layout is chosen for it. |
 | `cover-text-near-fold` | Box or element on the cover whose text crosses a fold avoidance area of the cover format. |
 | `source-reshaped` | Photo box and source, for a photo from a provider (Lightroom Classic, Apple Photos) that has another aspect ratio there than when it was placed. A warning: check its crop. |
+| `source-mirrored` | Linked texts and parameter files whose original cannot be read on this Mac: one warning for all of them, with its `occurrences` where a text is placed and `details.texts`, `details.files` and `details.oldest` (when the oldest copy was read). They are shown and printed from their copies in the book, which are whole, so nothing needs to be done unless the original may have changed since. |
 | `source-out-of-date` | Photo box and source, for a provider's photo shown from a preview older than its latest edit. A warning; export prints the photo as it is now. |
 | `pdf-file-size` | The exported PDF is larger than the format's `maxFileSize` (the cover format's, for a cover). An export finding. |
 | `pdf-resource` | The exported PDF holds something print does not take, such as a Type 3 font or a font outside the template bundle. An export finding; the message names it. |

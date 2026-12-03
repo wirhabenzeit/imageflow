@@ -65,7 +65,21 @@ export class MarkdownWindows {
       if (existing) { this.options.focus(existing.window); return; }
       const source = document.book.project.texts[id];
       if (!source) throw new Error('This text is no longer in the book.');
-      if (sourceLinked(source)) {
+      // A text shown from its copy in the book is read-only until its original is located here or it is copied into the
+      // book (ADR 0015): there is no original to write to.
+      const away = sourceLinked(source) && document.book.sources?.['markdown:' + id]?.away === 'mirror';
+      if (away) {
+        const choice = await dialog.showMessageBox(document.window, { type: 'question', message: 'The original of this text is not on this Mac.',
+          detail: sourcePath(source) + '\n\nThe book shows and prints its copy of the text, which can’t be edited. Copy into Book makes that copy a text of this book that you can edit here; it is then no longer linked to the original. To keep the link, close this and choose Locate… for the text.',
+          buttons: ['Copy into Book', 'Cancel'], defaultId: 1, cancelId: 1 });
+        if (choice.response === 1) return;
+        if (located(document.book.project.texts[id]) !== located(source)) throw new Error('This text changed while the dialog was open. Choose Edit again.');
+        await this.editBook(document, async () => {
+          const next = await relocateSource(document.book, 'markdown:' + id, undefined, true);
+          document.projectSession.record(next, 'Copy text into book', false);
+          document.notify({ value: document.activate(next) });
+        });
+      } else if (sourceLinked(source)) {
         const choice = await dialog.showMessageBox(document.window, { type: 'question', message: 'Edit this external Markdown file?',
           detail: sourcePath(source) + '\n\nEdit external writes directly to the original to preserve its tags, permissions and file links. An interrupted write may leave incomplete text. Copy first edits a copy inside this book and keeps all existing placements.',
           buttons: ['Edit external', 'Copy first', 'Abort'], defaultId: 1, cancelId: 2 });

@@ -64,7 +64,9 @@ export function assetMenu(summary: ProjectSummary, keys: string[], place = false
     ...(missing && !offers('locate') && !offers('locate-folder') ? [{ command: 'asset-retry' as const }] : []),
     ...(chosen.length === 1 && offers('locate') ? [{ command: 'asset-locate' as const }] : []),
     ...(offers('locate-folder') ? [{ command: 'asset-locate-folder' as const }] : []),
-    ...(linked ? [{ command: 'asset-copy' as const, label: linked > 1 ? 'Copy ' + linked + ' into Book…' : undefined, enabled: !missing }] : []),
+    // A text or file drawn from its copy in the book is copied from that copy, wherever its original is (ADR 0015).
+    ...(linked ? [{ command: 'asset-copy' as const, label: linked > 1 ? 'Copy ' + linked + ' into Book…' : undefined,
+      enabled: chosen.every(({ key }) => { const status = summary.sources?.[key]; return status?.state === 'available' || status?.away === 'mirror'; }) }] : []),
     { type: 'separator' }, { command: 'asset-remove', label: chosen.length > 1 ? 'Remove ' + chosen.length + ' Assets from Book' : undefined },
   ];
 }

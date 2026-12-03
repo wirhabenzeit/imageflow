@@ -21,6 +21,7 @@ import { CommittedProjectSaveError } from './persistence';
 import type { SaveCheckpoint } from './persistence';
 import { captureProjectInputs } from './revisions';
 import { digestBytes, originalPath, SourceStore, within } from './source-store';
+import { mirrored, readMirror } from './mirror';
 import { approveSource, approvedExtensions, transferSourceAccess, transferBookTrust } from './source-access';
 import { carrySyncChoice, recordCopySource } from './sync-pull';
 
@@ -34,7 +35,7 @@ function reference(files: ProjectFiles, source: SourceEntry, path: string, linke
     registry[source.id] = relocatedReference(registry[source.id], path, linked);
   }
 }
-async function managedCopy(folder: string, source: FileSource, snapshot: string, copied: string[]) {
+async function managedCopy(folder: string, source: FileSource, snapshot: string | Buffer, copied: string[]) {
   const directory = join(folder, sourceFolder(source.kind));
   await mkdir(directory, { recursive: true });
   if (await realpath(directory) !== directory) throw new Error('Asset folder must be inside the book.');
@@ -42,9 +43,20 @@ async function managedCopy(folder: string, source: FileSource, snapshot: string,
   const relativeFolder = sourceFolder(source.kind) + '/' + source.id + '-' + randomUUID().slice(0, 8);
   await mkdir(join(folder, relativeFolder));
   const path = relativeFolder + '/' + name.replace(storedPrefix, '');
-  await copyFile(snapshot, join(folder, path), constants.COPYFILE_EXCL);
+  if (typeof snapshot === 'string') await copyFile(snapshot, join(folder, path), constants.COPYFILE_EXCL);
+  else await writeFile(join(folder, path), snapshot, { flag: 'wx' });
   copied.push(join(folder, path));
   return path;
+}
+/**
+ * What a linked source is copied into a book from: the snapshot of what was just read of it, or, for a text or file
+ * whose original cannot be read here, the bytes of its mirror in the book (ADR 0015), which are all of it. Undefined
+ * when neither is at hand.
+ */
+async function copyContent(book: Pick<OpenProject, 'folder'>, source: SourceEntry, { status, stored }: Awaited<ReturnType<SourceStore['resolve']>>): Promise<string | Buffer | undefined> {
+  if (status.state === 'available') return stored?.snapshot;
+  if (source.kind === 'photo' || !source.linked) return undefined;
+  return (await mirrored(book.folder, await readMirror(book.folder), source.key))?.bytes;
 }
 
 // Imported copies are stored as "<id>-<name>", or as "<id>-<random>/<name>" when collected into the book.
@@ -166,12 +178,14 @@ export async function relocateSource(book: OpenProject, key: string, selection?:
   if (selection) await approveSource(book.folder, file, accept ?? await approvedExtensions(book.folder, key));
   const store = await SourceStore.forBook(book.folder, book.cache);
   const resolved = await store.resolve(book.folder, chosen);
-  if (resolved.status.state !== 'available' || !resolved.stored) throw new Error(resolved.status.problem ?? 'The selected source is unavailable.');
+  // Copy into Book works from the mirror where the original is away; locating needs the file that was chosen.
+  const content = copy && !selection ? await copyContent(book, chosen, resolved) : resolved.status.state === 'available' ? resolved.stored?.snapshot : undefined;
+  if (content === undefined) throw new Error(resolved.status.problem ?? 'The selected source is unavailable.');
   const files = filesOf(book);
   const copied: string[] = [];
   try {
     const linked = !copy && file.linked;
-    const path = linked ? file.path : await managedCopy(book.folder, file, resolved.stored.snapshot, copied);
+    const path = linked ? file.path : await managedCopy(book.folder, file, content, copied);
     reference(files, source, path, linked);
     const next = await updateProject(book, files, true, { origin: 'app', label: 'Locate source' });
     await store.settled();
@@ -192,15 +206,19 @@ export async function collectSources(book: OpenProject, keys?: readonly string[]
   const store = await SourceStore.forBook(book.folder, book.cache);
   const chosen = sourceEntries(book).filter(({ key }) => !keys || keys.includes(key));
   const provided = await observeProvided(book, chosen.filter(isProvided));
-  const originals = await Promise.all(chosen.filter((source) => !isProvided(source)).map(async (source) => ({ source, resolved: await store.resolve(book.folder, source) })));
-  const missing = [...originals.filter(({ resolved }) => resolved.status.state !== 'available').map(({ source }) => source), ...provided.unavailable];
+  const originals = await Promise.all(chosen.filter((source) => !isProvided(source)).map(async (source) => {
+    const resolved = await store.resolve(book.folder, source);
+    return { source, resolved, content: await copyContent(book, source, resolved) };
+  }));
+  // A linked text or file whose original is away is copied from its mirror in the book (ADR 0015).
+  const missing = [...originals.filter(({ resolved, content }) => resolved.status.state !== 'available' && content === undefined).map(({ source }) => source), ...provided.unavailable];
   if (missing.length) throw new Error('Cannot include all assets. Locate or restore: ' + missing.map((source) => source.name).join(', ') + '.');
   const files = filesOf(book);
   const copied: string[] = [];
   try {
-    for (const { source, resolved } of originals) {
+    for (const { source, content } of originals) {
       const file = fileSourceOf(source);
-      if (file?.linked) reference(files, source, await managedCopy(book.folder, file, resolved.stored!.snapshot, copied), false);
+      if (file?.linked) reference(files, source, await managedCopy(book.folder, file, content!, copied), false);
     }
     if (await copyProvided(book, book.folder, files, provided.available, copied, options)) {
       await Promise.all(copied.map((path) => rm(path, { force: true })));
@@ -299,11 +317,12 @@ export async function saveDocumentCopy(source: OpenProject, destination: string,
       // Cancel stops between files too, not only between the originals a source renders.
       if (options.signal?.aborted) throw new CopyCancelled();
       if (provided && isProvided(entry)) continue;
-      const { status, stored } = await store.resolve(book.folder, entry);
-      if (includeAssets && status.state !== 'available') throw new Error('Cannot include all assets. Locate or restore ' + entry.name + '.');
+      const resolved = await store.resolve(book.folder, entry);
+      const content = includeAssets ? await copyContent(book, entry, resolved) : undefined;
+      if (includeAssets && resolved.status.state !== 'available' && content === undefined) throw new Error('Cannot include all assets. Locate or restore ' + entry.name + '.');
       const file = fileSourceOf(entry);
-      if (includeAssets && file?.linked && stored) {
-        reference(files, entry, await managedCopy(stage, file, stored.snapshot, []), false);
+      if (includeAssets && file?.linked && content !== undefined) {
+        reference(files, entry, await managedCopy(stage, file, content, []), false);
       }
     }
     // A cancelled copy is never published: createDocument removes its stage.

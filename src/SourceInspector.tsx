@@ -1,3 +1,4 @@
+import { mirrorNote } from './away-originals';
 import { openInLabel, outOfDateNote, photoName, photoSourceName, sourceFile, sourcePath, textDialectId, withTextDialect } from './source-locations';
 import { SourceBadge, sourceOrigin } from './SourceBadge';
 import { asidePlace, usageLabel } from './asset-usage';
@@ -129,7 +130,13 @@ export function SourceInspector({ summary, source, template, render, usage, writ
       <p className="eyebrow">Text</p>
       <h2 title={fileName(path)}>{sourceTitle(summary, 'text', source.id)}</h2>
       <p className="muted si-source">{(() => { const origin = sourceOrigin(summary.sources?.['markdown:' + source.id]); return origin && <SourceBadge origin={origin} labelled />; })()}<span>{sourcePath(path)}</span></p>
-      {summary.sources?.['markdown:' + source.id]?.problem && <p className="error-text">{summary.sources['markdown:' + source.id].problem}{summary.sources['markdown:' + source.id].cached ? ' · Showing cached text' : ''}</p>}
+      {(() => {
+        const status = summary.sources?.['markdown:' + source.id];
+        if (!status?.problem) return null;
+        // A text drawn from its copy in the book is whole, and prints: said quietly, not as an error (ADR 0015).
+        return status.away === 'mirror' ? <p className="muted">{status.problem.replace(/\.+$/, '')}. {mirrorNote(status.mirrored)}</p>
+          : <p className="error-text">{status.problem}{status.cached ? ' · Showing cached text' : ''}</p>;
+      })()}
     </div>
     {text === undefined ? <p className="error-text">The Markdown file is missing or unreadable.</p> : <dl className="si-facts">
       <dt>Length</dt><dd>{words(text, dialect)} words · {text.length} characters</dd>
