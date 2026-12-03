@@ -648,10 +648,12 @@ export async function uploadAhead({ remote: unbounded, book, ahead, signal, prog
       const local = await proxyStore();
       const kept = await keptOriginals(root);
       const jobs: { run: () => Promise<void>; count: number }[] = [];
-      const putBlobs = remote.putBlobs?.bind(remote);
+      // Only a store that writes several objects in one request gains from batches: elsewhere a batch is put one by one,
+      // in turn, which is slower than the individual puts a few at a time.
+      const putBlobs = remote.storesWithCommit?.() ? remote.putBlobs?.bind(remote) : undefined;
       if (putBlobs) {
         // A starter has over a hundred tiny template files. Read at most about a megabyte for one job, which the iCloud
-        // store can split further if a record or request is too large; other stores fall back to the individual puts.
+        // store can split further if a record or request is too large.
         type Pending = { path: string; digest: string; key: string };
         let batch: Pending[] = [];
         let batchBytes = 0;
