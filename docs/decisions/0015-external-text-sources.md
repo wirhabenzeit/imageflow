@@ -123,7 +123,7 @@ export interface AppIntegration {
 
 A linked text or file that is missing at its path is looked for once in its own folder, by inode and extension, and followed when exactly one file matches. A rename that changes only the name's case is followed too. This is a property of the `linked` provider and the same for every app; it covers the common case, a note renamed with its title.
 
-A note moved to another folder keeps rendering from the mirror and asks for **Locate…**. See open question 1 for following moves inside a vault.
+A note moved to another folder is not followed: it keeps rendering from the mirror and asks for **Locate…**. Nothing is searched beyond the file's own folder, so no approval reaches further than the folder of a file the user chose.
 
 ### 6. Wording fixed before the contract-1 freeze
 
@@ -142,7 +142,7 @@ PR #399 has the right behaviour and the wrong places. Reworked onto this ADR:
 | `SourceStatus.obsidian`, `asset-open-obsidian`, `open-obsidian` | `SourceStatus.openIn`, `asset-open-app`, `open-app`. |
 | `desktop/obsidian.ts`, imported by `main.ts`, `project.ts` and `renamed-originals.ts` | `desktop/integrations/obsidian.ts` behind `AppIntegration`; the three callers ask the registry. |
 | Every linked `.md` in a vault prints Obsidian syntax | Linking or importing a claimed file stores `dialect: 'obsidian'` (book format 6); the Inspector's **Syntax** control. |
-| `renamedOriginal` walks the whole vault | The same-folder and case-only parts stay, without any knowledge of Obsidian. The vault walk follows open question 1. |
+| `renamedOriginal` walks the whole vault | The same-folder and case-only parts stay, without any knowledge of Obsidian. The vault walk is removed. |
 | The revision of ADR 0005 names Obsidian | States the generic rule of section 5 and the allowance of section 4. |
 | CSS contract: "from texts written in Obsidian" | "from texts in the Obsidian dialect". |
 | A text's `title` used in the Inspector, Book check and drag messages | Unchanged. |
@@ -173,11 +173,11 @@ These were worked through to check that the seams hold. None is planned.
 4. **Copying linked texts into `texts/`.** Rejected: it mixes copies of external files with owned ones, counts them in `bookStateRevision` and Undo, and makes them editable in place.
 5. **The mirror counts as "unavailable for print", as a photo's preview does.** Rejected: the mirror is the complete text, and blocking print on a Mac that has all of it protects nothing.
 6. **The dialect detected at render time.** Rejected by principle 3.
-7. **Reusing the photo `SourceProvider` for texts.** Rejected: it is shaped around dimensions, previews and full-resolution files. The pattern is shared, the interface is not.
+7. **Following a note moved inside its vault** (PR #399 walks up to 20,000 vault entries for the file with the original's inode). Rejected for 1.0: with the mirror a missed move costs one Locate, and the walk was the only approval that reached beyond the file's own folder. It could return behind an optional `container(file)` of `AppIntegration` that bounds the search.
+8. **Reusing the photo `SourceProvider` for texts.** Rejected: it is shaped around dimensions, previews and full-resolution files. The pattern is shared, the interface is not.
 
 ## Open questions
 
-1. **Following a note moved inside its vault.** PR #399 walks the vault (up to 20,000 entries, names only) for the file with the original's inode. Kept, it goes behind `AppIntegration` as an optional `container(file)` that bounds the search, and [0005](0005-linked-sources.md) allows listing names inside that folder. Recommended: leave it out of 1.0. With the mirror a missed move costs one Locate, and the walk is the only approval that reaches beyond the file's own folder.
-2. **Where the mirror's `{ digest, observed }` is recorded.** In `assets-meta.json`, generalised from photos to every source and merged by the same rule, or in a file of its own beside it.
-3. **The `mirror/` folder name and layout.** By source ID as proposed, which is readable in Finder, or by digest, which never rewrites a file in place.
-4. **Whether a parameter file gets a dialect or integration.** Not proposed: the seams of sections 3 and 4 are for texts, and section 1 covers files.
+1. **Where the mirror's `{ digest, observed }` is recorded.** In `assets-meta.json`, generalised from photos to every source and merged by the same rule, or in a file of its own beside it.
+2. **The `mirror/` folder name and layout.** By source ID as proposed, which is readable in Finder, or by digest, which never rewrites a file in place.
+3. **Whether a parameter file gets a dialect or integration.** Not proposed: the seams of sections 3 and 4 are for texts, and section 1 covers files.
