@@ -89,6 +89,8 @@ export interface SyncRemote {
   listsBlob(key: string): Promise<boolean>;
   /** Stores a blob under a key of `blobKeyPattern`, from bytes or a local file. An existing blob is kept (`existed`). */
   putBlob(key: string, source: StoreSource, options?: PutOptions): Promise<{ existed: boolean }>;
+  /** Stores small blobs together where the store can, and one by one elsewhere or where one was there already. */
+  putBlobs?(entries: { key: string; bytes: Uint8Array; sha256?: string }[], options?: TransferOptions): Promise<void>;
   /** A whole blob, or undefined when the remote does not have it (yet). For small blobs. */
   getBlob(key: string, options?: TransferOptions): Promise<Uint8Array | undefined>;
   /** Writes a blob to a new local file at `destination`; false when the remote does not have it (yet). For large blobs. */
@@ -186,6 +188,7 @@ export function abortableRemote(remote: SyncRemote, signal?: AbortSignal): SyncR
         signal.throwIfAborted();
         // Uploads and downloads stop with the signal themselves, and so does the snapshot a commit uploads first.
         if (name === 'putBlob' || name === 'downloadBlob') args[2] = { ...(args[2] as object | undefined), signal };
+        if (name === 'putBlobs') args[1] = { ...(args[1] as object | undefined), signal };
         if (name === 'putCommit') args[1] = { ...(args[1] as object | undefined), signal };
         const result = (value as (...values: unknown[]) => unknown).apply(target, args);
         // A commit that was sent is waited for, and the sync records it: one left to land unrecorded while the user
@@ -454,6 +457,33 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
     const { existed } = await this.store.putIfAbsent(requireBlobKey(key), source, { ...options, onProgress: (done, total) => { size = total ?? done; options?.onProgress?.(done, total); } });
     this.noteStored(key, size);
     return { existed };
+  }
+  async putBlobs(entries: { key: string; bytes: Uint8Array; sha256?: string }[], { signal }: TransferOptions = {}): Promise<void> {
+    if (!entries.length) return;
+    for (const { key, bytes, sha256 } of entries) {
+      this.refuseDeleted(requireBlobKey(key));
+      if (sha256 !== undefined && sha(bytes) !== sha256) throw new Error('An object does not have the SHA-256 it was stored with: ' + key);
+    }
+    const separately = async () => {
+      for (const { key, bytes, sha256 } of entries) await this.putBlob(key, bytes, { sha256, signal });
+    };
+    if (!this.store.putAllIfAbsent) return separately();
+    const together = await this.store.putAllIfAbsent(entries, { signal });
+    if (together?.created) {
+      for (const { key, bytes } of entries) this.noteStored(key, bytes.length);
+      return;
+    }
+    // A store can decline a batch for its size or record count without asking anything. Split it to find batches it
+    // takes, instead of giving up on every small object because one large one is with them.
+    if (together === undefined && entries.length > 1) {
+      const middle = Math.ceil(entries.length / 2);
+      await this.putBlobs(entries.slice(0, middle), { signal });
+      await this.putBlobs(entries.slice(middle), { signal });
+      return;
+    }
+    // Atomic batch writes store none when one key was there already. Content-addressed blobs are immutable, so putting
+    // each conditionally keeps that object and fills in the rest, including when another Mac raced this upload.
+    await separately();
   }
   async getBlob(key: string, options?: TransferOptions) { return this.store.get(requireBlobKey(key), options); }
   async subscribe() {
