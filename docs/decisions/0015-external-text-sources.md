@@ -84,11 +84,13 @@ export interface TextDialect {
   label: string;
   /** Blanks or replaces syntax before parsing, without moving any offset: the flow and the editors count from the file. */
   prepare?(body: string): string;
-  /** Reads the dialect's inline syntax in the text of a parsed node. */
-  inline?(children: readonly RootContent[]): Inline[];
-  /** Renders a block the dialect gives a meaning of its own, such as a callout; undefined for any other. */
-  block?(node: RootContent): DialectBlock | undefined;
-  /** A source line as it prints, for excerpts and word counts. */
+  /** The value of a parsed text node or URL as it prints: what `prepare` replaced, put back. */
+  text?(value: string): string;
+  /** The children of one node with the dialect's inline syntax resolved. */
+  inline?(children: readonly RootContent[]): DialectInline[];
+  /** A blockquote the dialect gives a meaning of its own, such as a callout; undefined for any other. */
+  quote?(node: Blockquote): DialectQuote | undefined;
+  /** A source text as it prints, for excerpts and word counts, which do not parse it. */
   printed?(text: string): string;
 }
 ```
@@ -111,6 +113,8 @@ export interface AppIntegration {
   label: string;
   /** The dialect a text of this app is written in. */
   dialect?: string;
+  /** The file extensions the app's files have. A file with another is never asked about. */
+  extensions: readonly string[];
   /** Whether a file is one of this app's, such as a note in a vault. */
   claims(file: string): Promise<boolean>;
   /** Opens the file in the app. */
@@ -140,7 +144,7 @@ PR #399 has the right behaviour and the wrong places. Reworked onto this ADR:
 
 | In #399 | Becomes |
 | --- | --- |
-| Obsidian syntax in `src/markdown.ts`, applied to every text | `src/dialects/obsidian.ts` behind `TextDialect`, applied to texts that name the dialect. Its `prepare`, `inline` and `calloutOf` are the three hooks. |
+| Obsidian syntax in `src/markdown.ts`, applied to every text | `src/dialects/obsidian.ts` behind `TextDialect`, applied to texts that name the dialect. Its `prepare`, `restore`, `inline` and `calloutOf` are the hooks `prepare`, `text`, `inline` and `quote`. |
 | `printed()` in `src/source-items.ts` repeats the syntax rules | Calls the text's dialect (`printed`). |
 | `SourceStatus.obsidian`, `asset-open-obsidian`, `open-obsidian` | `SourceStatus.openIn`, `asset-open-app`, `open-app`. |
 | `desktop/obsidian.ts`, imported by `main.ts`, `project.ts` and `renamed-originals.ts` | `desktop/integrations/obsidian.ts` behind `AppIntegration`; the three callers ask the registry. |
@@ -156,7 +160,7 @@ Texts that are plain Markdown print as they do on `main`, so #399 no longer chan
 
 All of it lands before 1.0, in two steps. Both touch what 1.0 fixes: the CSS contract and book format 6 in the first, the sync snapshot and the package layout in the second.
 
-1. **Seams and the Obsidian module (PR #399 reworked).** `TextProvider` with `package` and `linked`, `TextDialect`, `AppIntegration`, `openIn`, the `dialect` key and format 6, section 5 and section 6.
+1. **Seams and the Obsidian module (PR #399 reworked).** `TextDialect`, `AppIntegration`, `openIn`, the `dialect` key and format 6, section 5 and section 6. Moving the file-reading code behind `TextProvider` (`package` and `linked`) is a refactor that touches no Obsidian code and is a pull request of its own within this step.
 2. **The mirror.** Section 1: the package folder, the `StateBlob` field, print from the mirror, `away` notices for texts and files, and Locate Folder… for them.
 
 The first step does not depend on the second.
