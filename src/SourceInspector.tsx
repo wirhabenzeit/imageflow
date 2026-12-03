@@ -157,14 +157,14 @@ export function SourceInspector({ summary, source, template, render, usage, writ
     <details open><summary>Placed on</summary>
       <Placements summary={summary} template={template} usage={usage} render={render} source={source} select={select} />
     </details>
-    {writable && <button type="button" onClick={() => {
-      setOpenError('');
-      void window.imageflow?.documentAction('text', source.id).then((result) => { if ('error' in result) setOpenError(result.error); });
-    }}>{commandLabel('asset-open')}</button>}
-    {writable && summary.sources?.['markdown:' + source.id]?.openIn && <button type="button" onClick={() => {
+    {/* One way to open a text: in the app that owns it, such as Obsidian, or else in the default app. */}
+    {writable && (summary.sources?.['markdown:' + source.id]?.openIn ? <button type="button" onClick={() => {
       setOpenError('');
       void window.imageflow?.sourceAction({ action: 'open-app', key: 'markdown:' + source.id }).then((result) => { if (result && 'error' in result) setOpenError(result.error); });
-    }}>{openInLabel(summary.sources['markdown:' + source.id].openIn!)}</button>}
+    }}>{openInLabel(summary.sources['markdown:' + source.id].openIn!)}</button> : <button type="button" onClick={() => {
+      setOpenError('');
+      void window.imageflow?.documentAction('text', source.id).then((result) => { if ('error' in result) setOpenError(result.error); });
+    }}>{commandLabel('asset-open')}</button>)}
     {openError && <p role="alert" className="error-text">{openError}</p>}
     {html !== undefined && <details open><summary>Preview</summary>
       <button type="button" className="si-text-preview" title="Quick Look (Space)" onClick={quickLook}>

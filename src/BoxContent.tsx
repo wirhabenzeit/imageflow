@@ -216,9 +216,9 @@ export function TextContent({ summary, spread, box, label, change, importText, i
       {linked && <>
         <hr />
         <button disabled={!readable || !quickLook} onClick={() => assigned && quickLook?.({ kind: 'text', id: assigned })}>{commandLabel('asset-preview')}</button>
-        <button disabled={!readable} onClick={() => assigned && void fileAction('open', assigned)}>{commandLabel('asset-open')}</button>
-        {summary.sources?.['markdown:' + assigned]?.openIn && <button disabled={!present}
-          onClick={() => assigned && void fileAction('open-app', assigned)}>{openInLabel(summary.sources['markdown:' + assigned].openIn!)}</button>}
+        {summary.sources?.['markdown:' + assigned]?.openIn ? <button disabled={!present}
+          onClick={() => assigned && void fileAction('open-app', assigned)}>{openInLabel(summary.sources['markdown:' + assigned].openIn!)}</button>
+          : <button disabled={!readable} onClick={() => assigned && void fileAction('open', assigned)}>{commandLabel('asset-open')}</button>}
       </>}
       {/* Not for a text whose file is missing, as in an asset's menu. */}
       <button disabled={!present} onClick={() => assigned && void fileAction('reveal', assigned)}>{commandLabel('asset-reveal')}</button>

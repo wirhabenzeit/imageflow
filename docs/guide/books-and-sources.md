@@ -108,7 +108,7 @@ A note imported from a vault is marked as written in Obsidian's syntax: the Insp
 
 - **Header:** a note's properties are its YAML header. Its `title` heads the text's tile in the Texts tab and names it in menus, its `date` tells days apart in menus, and templates read the fields they understand (see [Text metadata](../template-api/boxes-and-elements.md#text-metadata)). A property that holds a list of objects, such as the starter's `places`, shows as raw JSON in Obsidian's Properties view and can be edited in source mode; ImageFlow reads it either way.
 - **What prints**, for a text in Obsidian's syntax: a link `[[Sagres]]` prints as *Sagres*, and `[[Sagres|the cape]]` as *the cape*. Embeds such as `![[IMG_1234.jpg]]` and comments `%%…%%` are left out, so a comment is a good place for notes to yourself. A highlight `==…==` prints marked, and a callout `> [!note] Title` as a quote with its title, without the marker. How marks and callouts look is up to the template.
-- **Open in Obsidian:** a linked text inside a vault offers **Open in Obsidian** in its menu, the Inspector and its box's menus. It opens the note in Obsidian, which needs to know the vault: open it there once first.
+- **Open in Obsidian:** a linked text inside a vault offers **Open in Obsidian** in its menu, the Inspector and its box's menus. It opens the note in Obsidian, which needs to know the vault: open it there once first. It takes the place of **Edit in Default App** for that text.
 - **Renaming:** renaming a note keeps it in the book (above). After moving a note to another folder of the vault, choose **Locate…** for it.
 
 ## Sync between Macs
