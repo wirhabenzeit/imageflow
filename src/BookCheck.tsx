@@ -209,7 +209,7 @@ export function BookCheckIndicator({ summary, check, checking, spread, select, r
       aria-current={currentRow ? 'true' : undefined}>
       {opens ? <button type="button" className="bc-head" aria-expanded={shown} aria-controls={shown ? body : undefined} aria-label={spoken} onClick={() => toggleRow(row.key)}>{head}</button>
         : <div className="bc-head" tabIndex={0}><span className="visually-hidden">{spoken}</span><span className="bc-head-text" aria-hidden="true">{head}</span></div>}
-      {row.note?.away === 'other-mac' && locateFolder && <button type="button" className="bc-action" onClick={locateFolder}>Locate Folder…</button>}
+      {(row.note?.away === 'other-mac' || row.note?.away === 'mirror') && locateFolder && <button type="button" className="bc-action" onClick={locateFolder}>Locate Folder…</button>}
       {!shown && !info && places(row)}
       {shown && <div className="bc-body" id={body}>
         {(reason || sentence) && <p>{[reason, sentence].filter(Boolean).join(' ')}</p>}

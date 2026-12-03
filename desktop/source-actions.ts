@@ -242,6 +242,7 @@ export async function relinkFolder(book: OpenProject, directory: string, keys?: 
   const candidates = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
   const store = await SourceStore.forBook(book.folder, book.cache);
   const facts = readAssetFacts(book.folder);
+  const mirror = readMirror(book.folder);
   let next = book;
   const ambiguous: string[] = [];
   let repaired = 0;
@@ -259,7 +260,8 @@ export async function relinkFolder(book: OpenProject, directory: string, keys?: 
       continue;
     }
     // A linked photo that arrived from another Mac has no record here yet; its synced fact names its content (ADR 0010).
-    const digest = state.status.digest ?? state.stored?.digest ?? (source.kind === 'photo' ? (await facts)[source.id]?.digest : undefined);
+    // So has a linked text or file: its mirror in the book, which sync brings, names it (ADR 0015).
+    const digest = state.status.digest ?? state.stored?.digest ?? (source.kind === 'photo' ? (await facts)[source.id]?.digest : (await mirror).entries[source.key]?.digest);
     if (!digest) continue;
     const matches: string[] = [];
     for (const path of candidates) {
@@ -268,7 +270,10 @@ export async function relinkFolder(book: OpenProject, directory: string, keys?: 
       if (!within(root, actual) || (await stat(actual)).size > 50 * 1024 * 1024) continue;
       if (digestBytes(await readFile(actual)) === digest) matches.push(actual);
     }
-    if (matches.length === 1) { next = await relocateSource(next, source.key, matches[0]); repaired++; }
+    // A parameter file found by its content has the bytes the book already uses under the same name: on a Mac that
+    // never approved it, such as one the book reached through sync, its own extension is what is accepted.
+    const accept = source.kind === 'file' && !await approvedExtensions(next.folder, source.key) ? [extname(file.path).toLowerCase()] : undefined;
+    if (matches.length === 1) { next = await relocateSource(next, source.key, matches[0], false, accept); repaired++; }
     else if (matches.length > 1) ambiguous.push(source.key);
   }
   return { book: next, repaired, ambiguous };

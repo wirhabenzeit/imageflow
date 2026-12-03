@@ -77,7 +77,9 @@ export async function mirrored(folder: string, mirror: Mirror, key: string): Pro
 }
 
 /** What was read of a linked source: the file that holds its bytes (a snapshot in the source cache) and their digest. */
-export type MirrorSource = { key: string; ext: string; digest: string; snapshot: string };
+export type MirrorSource = { key: string; ext: string; digest: string; snapshot: string;
+  /** When these bytes were read from the original, where that was not now: of what the source cache kept. */
+  observed?: string };
 
 const writes = new Map<string, Promise<void>>();
 /**
@@ -99,7 +101,7 @@ export function updateMirror(folder: string, read: readonly MirrorSource[], link
       if (relative && await ownFolder(folder, relative, false)) await rm(join(folder, relative), { force: true });
       delete entries[key]; changed = true;
     }
-    for (const { key, ext, digest, snapshot } of read) {
+    for (const { key, ext, digest, snapshot, observed } of read) {
       const relative = linked.has(key) ? mirrorPath(key, ext) : undefined;
       if (!relative) continue;
       const previous = entries[key];
@@ -119,7 +121,7 @@ export function updateMirror(folder: string, read: readonly MirrorSource[], link
       const old = previous && previous.ext !== ext ? mirrorPath(key, previous.ext) : undefined;
       if (old) await rm(join(folder, old), { force: true });
       // Keys of the entry this version does not know describe the bytes that were there before.
-      entries[key] = { digest, ext, observed: new Date().toISOString() };
+      entries[key] = { digest, ext, observed: observed ?? new Date().toISOString() };
       changed = true;
     }
     if (!changed) return;
@@ -132,5 +134,40 @@ export function updateMirror(folder: string, read: readonly MirrorSource[], link
   writes.set(folder, task);
   void task.finally(() => { if (writes.get(folder) === task) writes.delete(folder); });
   return task;
+}
+
+/**
+ * Writes the mirrors a sync took from a snapshot (`bytes` checked against each entry's digest by the caller), with
+ * the snapshot's own entries, keys this version does not know included. The sync holds the book, so this writes
+ * whoever asks, as `AssetFacts.adoptSynced` does. Returns the keys written.
+ */
+export function adoptMirrorEntries(folder: string, adopted: readonly { key: string; entry: MirrorEntry; bytes: Uint8Array }[]): Promise<string[]> {
+  const written: string[] = [];
+  const task = (writes.get(folder) ?? Promise.resolve()).then(async () => {
+    const mirror = await readMirror(folder);
+    if (mirror.newer || !adopted.length) return;
+    const entries = { ...mirror.entries };
+    for (const { key, entry, bytes } of adopted) {
+      const relative = mirrorPath(key, entry.ext);
+      if (!relative || digestOf(bytes) !== entry.digest || !await ownFolder(folder, relative, true)) continue;
+      const target = join(folder, relative);
+      const staging = join(dirname(target), '.imageflow-write-' + randomUUID() + '.tmp');
+      try { await writeFile(staging, bytes, { flag: 'wx', mode: 0o644 }); await rename(staging, target); }
+      finally { await rm(staging, { force: true }); }
+      const old = entries[key] && entries[key].ext !== entry.ext ? mirrorPath(key, entries[key].ext) : undefined;
+      if (old) await rm(join(folder, old), { force: true });
+      entries[key] = entry; written.push(key);
+    }
+    if (!written.length) return;
+    const staging = join(folder, '.imageflow-write-' + randomUUID() + '.tmp');
+    try {
+      await writeFile(staging, canonicalJsonIndented({ ...mirror.rest, version: mirrorVersion, sources: entries }) + '\n', { flag: 'wx', mode: 0o644 });
+      await rename(staging, join(folder, mirrorFile));
+    } finally { await rm(staging, { force: true }); }
+  });
+  const settled = task.catch(() => {});
+  writes.set(folder, settled);
+  void settled.finally(() => { if (writes.get(folder) === settled) writes.delete(folder); });
+  return task.then(() => written);
 }
 export { mirrorFolder };

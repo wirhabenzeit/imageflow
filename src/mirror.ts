@@ -50,3 +50,38 @@ export function mirrorPath(key: SourceKey | string, ext: string): string | undef
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 /** The day a copy was read from its original, as a sentence names it: "2 December 2026". Empty for no valid time. */
 export const mirrorDay = (iso: string | undefined) => iso && !Number.isNaN(new Date(iso).getTime()) ? dayOf(iso) : '';
+
+/**
+ * How the mirror of one source resolves between this Mac and a snapshot (ADR 0015, Who updates it). Per source, and
+ * never a divergence of the book:
+ * - the same bytes on both sides: nothing to do;
+ * - only one side has a mirror: that one;
+ * - other bytes: the reading made later (`observed`), and the snapshot's on a tie.
+ *
+ * A Mac reads a changed original at a later time than any snapshot made before the change, so its reading goes up. A
+ * Mac that only ever took its mirror from a snapshot has that snapshot's time and never pushes it back. Two Macs whose
+ * originals differ each keep their own reading (a Mac that reads its original never takes the snapshot's, see
+ * `adoptMirror`), and the snapshot holds the one read last, without the two pushing in turn.
+ */
+export function mirrorWinner(local: MirrorEntry | undefined, remote: MirrorEntry | undefined): 'local' | 'remote' | undefined {
+  if (!local || !remote) return local ? 'local' : remote ? 'remote' : undefined;
+  if (local.digest === remote.digest) return undefined;
+  return Date.parse(local.observed) > Date.parse(remote.observed) ? 'local' : 'remote';
+}
+/** The key of a mirrored source: a text or a file, by its ID. */
+export const mirrorKey = /^(?:markdown|file):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** Whether this Mac's mirror has a reading the snapshot lacks or that is later than the snapshot's: a reason to push. */
+export const mirrorAhead = (local: Readonly<Record<string, MirrorEntry>>, remote: Readonly<Record<string, MirrorEntry>> | undefined) =>
+  Object.entries(local).some(([key, entry]) => mirrorWinner(entry, remote?.[key]) === 'local');
+/**
+ * The mirror map a snapshot carries: for each of the book's linked texts and files (`keys`), this Mac's reading where
+ * it wins, else what the snapshot before had (`base`). Undefined for a book without any, so its snapshot stays
+ * readable by a build from before the mirror.
+ */
+export function snapshotMirror(keys: Iterable<string>, local: Readonly<Record<string, MirrorEntry>>, base: Readonly<Record<string, MirrorEntry>> | undefined): Record<string, MirrorEntry> | undefined {
+  const entries = Object.fromEntries([...keys].flatMap((key): [string, MirrorEntry][] => {
+    const entry = mirrorWinner(local[key], base?.[key]) === 'local' ? local[key] : base?.[key] ?? local[key];
+    return entry ? [[key, entry]] : [];
+  }));
+  return Object.keys(entries).length ? entries : undefined;
+}
