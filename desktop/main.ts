@@ -68,7 +68,7 @@ import { configureMacHeader, setToolbarDragRegions } from './mac-header';
 import { showSavePanel } from './save-panel';
 import type { RenderSessions } from './document-session';
 import { AssetFacts } from './asset-facts';
-import { createDocument, documentIdentity, documentPath, isDocument, RecentDocuments } from './documents';
+import { createDocument, documentIdentity, documentPath, isDocument, maximumRecents, RecentDocuments } from './documents';
 import { SettingsStore } from './settings';
 import { FileCredentialStore, MemoryCredentialStore } from './sync-credentials';
 import type { CredentialStore } from './sync-credentials';
@@ -524,7 +524,29 @@ function publishAssets(document: DocumentSession) {
 }
 /** The windows that list the library, as far as they are open. */
 function libraryWindows() { return [startWindow, syncWindow].filter((window): window is BrowserWindow => !!window && !window.isDestroyed()); }
-function publishRecents() { for (const window of libraryWindows()) window.webContents.send(channels.recentsChanged); }
+function publishRecents() {
+  for (const window of libraryWindows()) window.webContents.send(channels.recentsChanged);
+  void syncSystemRecents();
+}
+// The system Open Recent menu mirrors ImageFlow's most recent books. macOS keeps each entry as a bookmark that follows
+// its file, so after a rename the old entry resolves to the new path and adding the new path would list the book twice.
+// Electron cannot remove one entry, so rebuild the whole list, and only when the listed paths change
+// (Clear Menu then stays cleared until the list changes).
+let systemRecents = Promise.resolve();
+let systemRecentsKey: string | undefined;
+function syncSystemRecents() {
+  systemRecents = systemRecents.then(async () => {
+    // The books tracked only because they sync are not recent ones: the menu shows a handful.
+    const paths = (await recents.list()).filter((entry) => entry.available).slice(0, maximumRecents).map((entry) => entry.path);
+    const key = JSON.stringify(paths);
+    if (key === systemRecentsKey) return;
+    systemRecentsKey = key;
+    app.clearRecentDocuments();
+    // The newest addition goes on top.
+    for (const path of paths.reverse()) app.addRecentDocument(path);
+  }).catch((error) => console.warn('ImageFlow could not update the Open Recent menu', error));
+  return systemRecents;
+}
 /** What sync does with the books changed: told to the Sync window a few times a second at most. */
 let syncBooksTimer: ReturnType<typeof setTimeout> | undefined;
 function publishSyncBooks() {
@@ -619,7 +641,6 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       if ('error' in relocated) throw new Error(relocated.error);
     }
     await recents.remember(folder, existing.book.project.title);
-    app.addRecentDocument(folder);
     publishRecents();
     await saveDevState();
     focus(existing.window);
@@ -776,7 +797,6 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       });
       await recents.remember(folder, book.project.title);
       if (editor.isDestroyed()) return;
-      app.addRecentDocument(folder);
       publishRecents();
       scheduleCover(current, book);
       startWindow?.hide();
@@ -1218,7 +1238,7 @@ async function moveBook(document: DocumentSession, renameOnly: boolean) {
     for (const [key, value] of identities) if (value === document) identities.delete(key);
     identities.set(identity.identity, document);
     await recents.remember(document.book.folder, bookName(document.book.folder), oldRecent?.id);
-    app.addRecentDocument(document.book.folder); publishRecents(); await saveDevState();
+    publishRecents(); await saveDevState();
   });
   if ('error' in result) throw new Error(result.error);
 }
@@ -2364,6 +2384,8 @@ void app.whenReady().then(async () => {
   // Whether this build may use iCloud (signed with its entitlements and provisioning profile), asked once: without
   // them iCloud is not offered, and a setting that names it leaves sync off.
   setICloudEntitled(!!(await Promise.resolve().then(() => cloudKit()?.status()).catch(() => undefined))?.entitled);
+  // Also drops duplicates an earlier version left in the Open Recent menu.
+  void syncSystemRecents();
   configureSourceStore(join(app.getPath('userData'), 'source-cache'));
   configureSourceAccess(join(app.getPath('userData'), 'source-access'));
   configurePersistence(join(app.getPath('userData'), 'persistence'));
