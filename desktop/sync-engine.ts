@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import sharp from 'sharp';
 import type { AssetFact } from '../src/asset-facts';
@@ -622,78 +622,118 @@ const contentFiles = ({ contentDigests }: Pick<Awaited<ReturnType<typeof capture
  */
 export async function uploadAhead({ remote: unbounded, book, ahead, signal, progress }: { remote: SyncRemote; book: OpenProject; ahead: UploadedPreviews;
   signal?: AbortSignal; progress?: (done: number, total: number) => void }) {
-  signal?.throwIfAborted();
-  const root = await realpath(book.folder);
-  const remote = abortableRemote(unbounded, signal);
-  const record = await readSyncState(root);
-  if (record.pull) return;
-  // The book is not held: a save under way may be seen half-way. Read again then, and left to the push if that fails too.
-  const state = await captureBookState(root).catch(() => new Promise((resolve) => setTimeout(resolve, 500)).then(() => captureBookState(root))).catch(() => undefined);
-  const bookId = state?.project.bookId;
-  if (!state || !bookId) return;
-  const endSync = await remote.prepareSync?.(bookId);
-  try {
-    const commits = await remoteCommits(remote, bookId);
-    // A book deleted from sync gets nothing stored again; the sync itself says so.
-    if (await deletedFromSync(remote, bookId, commits.length)) return;
-    const decision = decideSync({ pullInProgress: false, tips: deriveTips(commits), commits, lastSynced: record.lastSynced, localRevision: state.revision, localLegacyRevision: state.legacyRevision, factsChanged: false });
-    if (decision.action !== 'initial-push' && decision.action !== 'push') return;
-    const facts = photoFacts((await AssetFacts.forBook(root)).all(), state.photos);
-    const base = record.lastSynced && decision.action === 'push' ? (await fetchState(remote, bookId, record.lastSynced.stateDigest, undefined, { cached: true })).proxies : {};
-    const store = await SourceStore.forBook(root, book.cache);
-    const local = await proxyStore();
-    const kept = await keptOriginals(root);
-    const jobs: (() => Promise<void>)[] = [];
-    for (const [path, digest] of contentFiles(state)) {
-      const key = contentBlobKey(bookId, digest);
-      if (await remote.listsBlob(key)) continue;
-      jobs.push(async () => {
-        const bytes = await readFile(state.files[path]).catch(() => undefined);
-        if (bytes && sha(bytes) === digest) await remote.putBlob(key, bytes, { sha256: digest });
-      });
-    }
-    const started = new Set<string>();
-    const sendPreview = async (digest: string, path: string) => {
-      const bytes = await readFile(path).catch(() => undefined);
-      if (!bytes) return;
-      const ext = extname(path).toLowerCase() === '.png' ? '.png' : '.jpg';
-      const { sha256 } = await uploadProxy(remote, bookId, digest, bytes, ext);
-      ahead.set(aheadKey(bookId, digest), { sha256, ext });
-    };
-    for (const source of sourceEntries({ project: book.project, photoIndex: state.photos })) {
-      if (source.kind !== 'photo' || kept.has(source.id)) continue;
-      const known = facts[source.id]?.digest;
-      if (known !== undefined && (ahead.has(aheadKey(bookId, known)) || base[known])) continue;
-      jobs.push(async () => {
-        let digest: string | undefined = known;
-        let path = digest === undefined ? undefined : await local?.path(digest);
-        if (!path && isFileLocator(source.locator)) {
-          // The preview of a file is made only from the very snapshot its digest was read from.
-          // A file moved or written meanwhile is left to the push, which looks at it under the hold.
-          const look = () => store.resolve(root, source).catch(() => undefined);
-          let resolved = await look();
-          if (resolved?.status.state === 'available' && !resolved.status.digest) { await store.digested(); resolved = await look(); }
-          const photo = book.photos.get(source.id);
-          if (resolved?.status.state !== 'available' || !photo || resolved.stored?.snapshot !== photo.original) return;
-          digest = resolved.status.digest;
-          path = digest === undefined ? undefined : await photoFile(photo, 'preview').catch(() => undefined);
-          // Kept for the sync that follows, as a push keeps it.
-          if (digest && path) await local?.put(digest, path).catch((error) => console.warn('ImageFlow could not keep a sync proxy', error));
+  return traced('sending', book.project.bookId, async () => {
+    signal?.throwIfAborted();
+    const root = await realpath(book.folder);
+    const remote = abortableRemote(unbounded, signal);
+    const record = await readSyncState(root);
+    if (record.pull) return;
+    // The book is not held: a save under way may be seen half-way. Read again then, and left to the push if that fails too.
+    const state = await captureBookState(root).catch(() => new Promise((resolve) => setTimeout(resolve, 500)).then(() => captureBookState(root))).catch(() => undefined);
+    const bookId = state?.project.bookId;
+    syncLogBook(bookId);
+    syncPhase('capture');
+    if (!state || !bookId) return;
+    const endSync = await remote.prepareSync?.(bookId);
+    try {
+      const commits = await remoteCommits(remote, bookId);
+      // A book deleted from sync gets nothing stored again; the sync itself says so.
+      if (await deletedFromSync(remote, bookId, commits.length)) return;
+      const decision = decideSync({ pullInProgress: false, tips: deriveTips(commits), commits, lastSynced: record.lastSynced, localRevision: state.revision, localLegacyRevision: state.legacyRevision, factsChanged: false });
+      if (decision.action !== 'initial-push' && decision.action !== 'push') return;
+      syncPhase('decide');
+      const facts = photoFacts((await AssetFacts.forBook(root)).all(), state.photos);
+      const base = record.lastSynced && decision.action === 'push' ? (await fetchState(remote, bookId, record.lastSynced.stateDigest, undefined, { cached: true })).proxies : {};
+      const store = await SourceStore.forBook(root, book.cache);
+      const local = await proxyStore();
+      const kept = await keptOriginals(root);
+      const jobs: { run: () => Promise<void>; count: number }[] = [];
+      const putBlobs = remote.putBlobs?.bind(remote);
+      if (putBlobs) {
+        // A starter has over a hundred tiny template files. Read at most about a megabyte for one job, which the iCloud
+        // store can split further if a record or request is too large; other stores fall back to the individual puts.
+        type Pending = { path: string; digest: string; key: string };
+        let batch: Pending[] = [];
+        let batchBytes = 0;
+        const flush = () => {
+          const pending = batch;
+          if (!pending.length) return;
+          jobs.push({ count: pending.length, run: async () => {
+            const uploads: { key: string; bytes: Uint8Array; sha256: string }[] = [];
+            for (const { path, digest, key } of pending) {
+              const bytes = await readFile(state.files[path]).catch(() => undefined);
+              if (bytes && sha(bytes) === digest) uploads.push({ key, bytes, sha256: digest });
+            }
+            if (uploads.length) await putBlobs(uploads, { signal });
+          } });
+          batch = [];
+          batchBytes = 0;
+        };
+        for (const [path, digest] of contentFiles(state)) {
+          const key = contentBlobKey(bookId, digest);
+          if (await remote.listsBlob(key)) continue;
+          const size = await stat(state.files[path]).then(({ size }) => size).catch(() => 0);
+          if (batchBytes + size > 1024 * 1024) flush();
+          batch.push({ path, digest, key });
+          batchBytes += size;
         }
-        // Two photos of one digest share a preview.
-        if (!digest || !path || started.has(digest) || ahead.has(aheadKey(bookId, digest)) || base[digest]) return;
-        started.add(digest);
-        await sendPreview(digest, path);
+        flush();
+      } else {
+        for (const [path, digest] of contentFiles(state)) {
+          const key = contentBlobKey(bookId, digest);
+          if (await remote.listsBlob(key)) continue;
+          jobs.push({ count: 1, run: async () => {
+            const bytes = await readFile(state.files[path]).catch(() => undefined);
+            if (bytes && sha(bytes) === digest) await remote.putBlob(key, bytes, { sha256: digest });
+          } });
+        }
+      }
+      const started = new Set<string>();
+      const sendPreview = async (digest: string, path: string) => {
+        const bytes = await readFile(path).catch(() => undefined);
+        if (!bytes) return;
+        const ext = extname(path).toLowerCase() === '.png' ? '.png' : '.jpg';
+        const { sha256 } = await uploadProxy(remote, bookId, digest, bytes, ext);
+        ahead.set(aheadKey(bookId, digest), { sha256, ext });
+      };
+      for (const source of sourceEntries({ project: book.project, photoIndex: state.photos })) {
+        if (source.kind !== 'photo' || kept.has(source.id)) continue;
+        const known = facts[source.id]?.digest;
+        if (known !== undefined && (ahead.has(aheadKey(bookId, known)) || base[known])) continue;
+        jobs.push({ count: 1, run: async () => {
+          let digest: string | undefined = known;
+          let path = digest === undefined ? undefined : await local?.path(digest);
+          if (!path && isFileLocator(source.locator)) {
+            // The preview of a file is made only from the very snapshot its digest was read from.
+            // A file moved or written meanwhile is left to the push, which looks at it under the hold.
+            const look = () => store.resolve(root, source).catch(() => undefined);
+            let resolved = await look();
+            if (resolved?.status.state === 'available' && !resolved.status.digest) { await store.digested(); resolved = await look(); }
+            const photo = book.photos.get(source.id);
+            if (resolved?.status.state !== 'available' || !photo || resolved.stored?.snapshot !== photo.original) return;
+            digest = resolved.status.digest;
+            path = digest === undefined ? undefined : await photoFile(photo, 'preview').catch(() => undefined);
+            // Kept for the sync that follows, as a push keeps it.
+            if (digest && path) await local?.put(digest, path).catch((error) => console.warn('ImageFlow could not keep a sync proxy', error));
+          }
+          // Two photos of one digest share a preview.
+          if (!digest || !path || started.has(digest) || ahead.has(aheadKey(bookId, digest)) || base[digest]) return;
+          started.add(digest);
+          await sendPreview(digest, path);
+        } });
+      }
+      syncPhase('prepare');
+      let done = 0;
+      const total = jobs.reduce((sum, { count }) => sum + count, 0);
+      if (total) progress?.(0, total);
+      await eachAtOnce(jobs, async (job) => {
+        signal?.throwIfAborted();
+        await job.run();
+        // Progress still counts files, not requests: a batch finishing advances it by every file that job carried.
+        for (let count = 0; count < job.count; count++) progress?.(++done, total);
       });
-    }
-    let done = 0;
-    if (jobs.length) progress?.(0, jobs.length);
-    await eachAtOnce(jobs, async (job) => {
-      signal?.throwIfAborted();
-      await job();
-      progress?.(++done, jobs.length);
-    });
-  } finally { endSync?.(); }
+    } finally { endSync?.(); }
+  });
 }
 
 /**

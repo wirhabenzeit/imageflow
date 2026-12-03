@@ -66,7 +66,7 @@ export function describeFailure(error: unknown) {
 }
 
 /**
- * Runs `run` as one entry of the log (`kind`: sync, status, originals, download), for the book `book` names (now, or
+ * Runs `run` as one entry of the log (`kind`: sync, sending, status, originals, download), for the book `book` names (now, or
  * later with `syncLogBook`). `outcome` says how it ended; a failure says itself. Inside another entry it is a phase of it.
  * An entry whose `outcome` is undefined and that asked nothing of the store is not written (an upload of originals with none to send).
  */

@@ -380,6 +380,23 @@ test('cloudkit store: a commit goes up with its snapshot in one request, all or 
   await assert.rejects(remote.putCommit(header('8c3b4d5e-6f70-4b81-9c92-bd4e5f607182'), { state: { key: contentBlobKey(book, 'c'.repeat(64)), bytes: state, sha256: 'c'.repeat(64) } }), /SHA-256/);
 });
 
+test('cloudkit remote: a batch with an object already there falls back without losing the others', async () => {
+  const { native, store } = make();
+  const remote = new StoreRemote(store);
+  const first = bytes('first');
+  const second = bytes('second');
+  const firstKey = contentBlobKey(book, createHash('sha256').update(first).digest('hex'));
+  const secondKey = contentBlobKey(book, createHash('sha256').update(second).digest('hex'));
+  await remote.putBlob(firstKey, first);
+  await remote.listBook(book); // Start the key index, which successful batch writes must keep up to date.
+  native.calls.length = 0;
+  await remote.putBlobs([{ key: firstKey, bytes: first }, { key: secondKey, bytes: second }]);
+  assert.deepEqual(native.calls.filter((call) => call.startsWith('put')), ['putAllIfAbsent', 'putIfAbsent', 'putIfAbsent']);
+  assert.deepEqual(await store.get(firstKey), first);
+  assert.deepEqual(await store.get(secondKey), second);
+  assert.equal(await remote.listsBlob(secondKey), true, 'the batch is noted in the key index');
+});
+
 test('cloudkit store: objects are stored together only in one book and small enough; a zone deleted meanwhile is made again', async () => {
   const { native, store } = make();
   assert.equal(await store.putAllIfAbsent([{ key: 'books/' + book + '/content/a', bytes: bytes('a') }, { key: 'books/' + other + '/content/b', bytes: bytes('b') }]), undefined);
