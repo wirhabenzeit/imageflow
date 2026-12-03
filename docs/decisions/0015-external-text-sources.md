@@ -1,139 +1,183 @@
-# 0015: External text sources, synced cached content and text providers
+# 0015: External text sources: a mirror in the book, text providers and dialects
 
-Status: proposed, 2026-12-02. Builds on [0005](0005-linked-sources.md) (linked sources), [0010](0010-sync-revisions-and-cloud-assets.md) (sync snapshots, named local roots and portable book-state revisions), [0011](0011-lightroom-classic.md) (source providers) and [0012](0012-sync-backend-and-library.md) (sync by reach). Motivated by the review of PR #399 (Obsidian Markdown notes as linked texts).
+Status: proposed, 2026-12-03. Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0010](0010-sync-revisions-and-cloud-assets.md) (sync snapshots and the portable book-state revision), [0011](0011-lightroom-classic.md) (source providers) and [0012](0012-sync-backend-and-library.md) (sync by reach). Motivated by the review of PR #399 (Obsidian notes as linked texts).
 
 ## Problem
 
-Authors frequently write book prose outside ImageFlow — in Obsidian vaults, Markdown editors (iA Writer, Bear, Ulysses), Apple Notes, Notion or Google Docs — and want edits made there to flow into a book without manual copy-paste.
+Authors write book prose outside ImageFlow, most often as Markdown notes in an Obsidian vault, and want edits made there to reach the book. Today such a text can only be a linked file (`{ path, linked: true }` in `project.json`). Supporting even one such app well exposes three gaps.
 
-Today, [0011](0011-lightroom-classic.md) covers photos only (*"Texts and files stay files"*). External texts can only be linked as plain files (`{ path, linked: true }` in `project.json`). Looking closely at what it takes to support even a file-based app like Obsidian well exposes three structural gaps:
+1. **A linked text or parameter file exists only where its original is.**
+   - `captureBookState` (`desktop/revisions.ts`) skips linked texts and files, so sync uploads neither their bytes nor a digest.
+   - `portableManifests` (`src/sync-snapshot.ts`) reduces a linked path to its file name, and a pull writes an unlocated placeholder.
+   - On a second Mac the text boxes are empty, Book check reports each text as an error, and **Locate Folder…** skips them, because `relinkFolder` knows synced digests for photos only.
+   - The same happens on one Mac when the original's drive is unplugged or the package is moved by hand: the only copy of the content is the per-Mac source cache in the app data folder, which does not travel with the book.
 
-1. **Linked texts and parameter files do not survive multi-Mac sync.**
-   Under [0010](0010-sync-revisions-and-cloud-assets.md), linked photos and provider photos (Lightroom Classic, Apple Photos) sync their `assets-meta.json` facts (including `digest`) and a 1400 px screen preview in `ProxyStore`. A second Mac without the originals can still lay out, crop and inspect the entire book; missing originals are grouped into a single quiet `away` note ("Needed for printing"), and **Locate Folder…** can batch-relink moved files by filename and synced digest.
+2. **App specifics have no place to live.** PR #399 puts Obsidian's syntax into `src/markdown.ts`, an `obsidian` flag on `SourceStatus`, an `open-obsidian` action through seven renderer and IPC files, and a vault walk into the code that reads linked files. A second app would repeat all of it.
 
-   Linked texts and parameter files have none of this:
-   - `captureBookState` (`desktop/revisions.ts`) skips every linked text and file, so no bytes and no digest are uploaded to the sync remote.
-   - `portableManifests` (`src/sync-snapshot.ts`) strips each linked path down to its filename, and a pull on a second Mac writes `/imageflow-unlocated/<name>` (`state: 'unapproved'`).
-   - On the second Mac, placed text boxes render **empty**, Book check flags each linked text as an error rather than a quiet `away` note (`src/away-originals.ts` handles photos only), and **Locate Folder…** skips them completely because `relinkFolder` (`desktop/source-actions.ts`) only reads synced digests for photos. Every synced linked text must be located one by one before the book even renders.
+3. **Texts are outside the provider contract.** [0011](0011-lightroom-classic.md) covers photos only ("texts and files stay files"), so there is nothing to build a later text source on.
 
-2. **Per-file approvals clash with apps that rename and move notes.**
-   Under [0005](0005-linked-sources.md), a linked approval binds one canonical absolute path. Apps such as Obsidian rename a note's file whenever its title changes and move notes across folders inside a vault. Keeping notes linked without a vault-level approval forces either manual **Locate…** on every rename or carving out an exception in ADR 0005 to walk an unapproved ancestor directory tree and auto-approve moved paths.
+## Principles
 
-3. **No provider or external-app seam for texts.**
-   Wiring app-specific flags and actions (`SourceStatus.obsidian`, `open-obsidian`) across renderer menus, `BoxContent`, `SourceInspector`, `desktop.ts` and `desktop/project.ts` does not scale to a second text app (iA Writer, Bear, Logseq, Apple Notes, Notion, Google Docs) and leaves no place for truly non-file text sources that have stable non-path IDs, authentication, async fetching, HTML/block-to-Markdown conversion or `offline`/`needs-sign-in`/`denied` states.
-
-## Principle
-
-1. **Every source syncs enough state to render everywhere.**
-   Extend ADR 0010's photo-preview contract to every source kind: a photo, Markdown text or parameter file — regardless of provider — syncs enough derived/cached state (outside the `.imageflow` working tree's owned `texts/` and `files/` folders) to render spreads, flow text, compute headings/excerpts and evaluate layouts on any Mac or web view. The live original remains authoritative on Macs that can reach it and remains required for final print.
-
-2. **Markdown dialect belongs in the renderer, not in a provider.**
-   Obsidian Markdown extensions (`[[wikilinks]]`, `%%comments%%`, `==highlights==`, callouts) are properties of the text syntax, not of a live link to a vault. Rendering them globally in `src/markdown.ts` ensures that **Copy into Book** or importing a standalone `.md` exported from Obsidian, Logseq or Bear continues to print identically instead of reverting to raw brackets when detached from its source app.
-
-3. **Keep file-based roots and non-file providers under one lightweight contract, separate from photo rendering.**
-   Photo providers (`desktop/source-provider.ts`) exist around pixels: dimensions, EXIF, 1400 px `ProxyStore` previews and on-demand full-resolution `materialize`. Texts have none of that. A text provider contract should be small, pure UTF-8 Markdown + metadata, and validated on paper against truly non-file apps (Apple Notes, Notion) before locking it in — not designed solely around Obsidian's filesystem quirks.
+1. **The book holds a complete copy of every text and parameter file it uses.** For a photo, sync carries a 1400 px preview and print needs the original. A text is different: its copy is the whole source, only possibly older. So the model for texts and files is *mirror and upstream*, not *preview and original*. A book renders and prints from its mirror; the link is how the mirror is kept up to date.
+2. **Three small seams, and the core owns everything between them.** Where a text's bytes come from (a *text provider*), how its syntax reads (a *dialect*), and which app it can be opened in (an *app integration*) are independent. Everything an app needs sits in one module that implements one or more of them.
+3. **What decides rendering is stored in the book.** A text must print the same on a Mac that has no vault and after **Copy into Book**. Nothing about rendering is detected from the surroundings of a file at render time.
+4. **Templates see blocks and metadata, never a source format.** This is already so: a composition receives `{ blocks, meta }` (`TextComposition`). The seams sit below that boundary, and the contract-1 block vocabulary stays closed.
 
 ## Decision
 
-### 1. Synced read-only cached snapshots for non-package texts and parameter files
+### 1. A mirror of every linked text and parameter file, in the package and in sync
 
-Consistent with [0010](0010-sync-revisions-and-cloud-assets.md), linked and provider-backed texts are **never** copied into the `.imageflow` package's `texts/` or `files/` directories. Those directories remain exclusively for document-owned, locally editable files counted in `bookStateRevision`.
+- **In the package.** When a Mac reads a linked text or parameter file, it writes the bytes to `mirror/texts/<id><ext>` or `mirror/files/<id><ext>` in the `.imageflow` package and records `{ digest, observed }` for the source. `texts/` and `files/` stay what they are: document-owned, editable and counted in `bookStateRevision`. The mirror is derived state like `assets-meta.json`: outside the save journal, outside Undo and outside `bookStateRevision`.
+- **In sync.** `StateBlob` gains an optional map from source ID to `{ digest, ext, observed }`, and the bytes are content-addressed blobs under the book's existing `content/` prefix. The field is written only for a book that has linked texts or files, so other books stay readable by builds that do not know it. Because `stateBlobSchema` is strict, such a build refuses the snapshot with `NewerSyncFormatError` instead of dropping the mirror.
+- **Who updates it.** A Mac that reads the live original uses its own reading and pushes it; a change in the original alone is pushed as changed photo facts are today. A Mac without the original takes the mirror of the snapshot it pulls. The mirror resolves per source and never makes a book diverge.
+- **Versions.** Every snapshot carries the mirror map of its time. A named version restored on a Mac without the original shows the text as it was then; a Mac with the original shows the text as it is now, as today.
+- **A source that is not on this Mac, or has moved:**
+  - Spreads render and print from the mirror. This revises [0005](0005-linked-sources.md) for texts and parameter files: their mirror satisfies print. Book check reports one warning per reason, such as "3 texts are printed from their copy of 2 December; the source is not on this Mac", through `src/away-originals.ts`, which so far handles photos only.
+  - The text is read-only in ImageFlow's Markdown editor until it is located here or copied into the book.
+  - **Copy into Book** works from the mirror, on any Mac.
+  - **Locate Folder…** relinks texts and files by file name and synced digest, as it does photos.
+- **What this means for linking.** Linking a text now places its whole content in the package and, for a synced book, in the sync remote. The link dialog and the user guide say so. Only texts and files the book uses are mirrored, never a folder.
+- **Limits.** The existing caps apply: 5 MB for a text and 20 MB for a parameter file.
 
-Instead, ImageFlow syncs a derived read-only cached snapshot for every non-package text and parameter file, paralleling photo proxies:
+### 2. The text provider contract
 
-- **Derived metadata and content-addressed blobs.** When a Mac reads an available linked or provider-backed text or parameter file, it records its content SHA-256 `digest` (and, where applicable, provider `revision` and observation time) in derived metadata outside the two-manifest save journal and outside `bookStateRevision`. Sync uploads the UTF-8 bytes once as a content-addressed preview blob under the book's remote prefix (distinct from owned `content/` blobs, or referenced by a dedicated `cachedSources` / `textPreviews` map on `StateBlob`).
-- **Per-source auto-resolve.** Like `assets-meta.json` for photos, cached text snapshots never cause book-level merge conflicts: a Mac with an available live original updates the snapshot on its next sync.
-- **Behaviour on a Mac without the original:**
-  - Spreads render from the cached snapshot — text flow, pagination, frontmatter `meta`, headings, excerpts, word counts and file-parameter inputs (such as GPX tracks) all work without the original on disk.
-  - Availability remains honest: the source is still unavailable for print, and `src/away-originals.ts` extends its single-line `away` grouping beyond photos (`other-mac`, `vault`, `offline`, etc.) so a laptop without the external text source sees one quiet note rather than per-box errors.
-  - **Strictly read-only while away.** ImageFlow's Markdown editor refuses edits to a cached-only text until the original is located on this Mac or copied into the book (**Copy into Book**), preventing silent edit forks against an external source.
-  - **Locate Folder… works for synced texts and files.** Because the synced digest is now known on Mac B, `relinkFolder` (`desktop/source-actions.ts`) can batch-relink moved or synced linked texts and parameter files just as it does for linked photos.
-- **Size and schema compatibility.** Existing UTF-8 and size caps apply (5 MB for Markdown, 20 MB for parameter files). Because `stateBlobSchema` (`src/sync-snapshot.ts`) is `.strict()`, adding an optional field for cached source snapshots cleanly triggers `NewerSyncFormatError` on older builds rather than silently dropping data.
+Mirroring [0011](0011-lightroom-classic.md), in two halves.
 
-### 2. Why Obsidian is a named local root, not a Lightroom-style rendering provider
+- **Pure half (`src/`).** A text or file reference is read through a locator kind, with the `LocatorKind` shape of `src/source-locator.ts`. Two kinds exist: `package` (a relative path) and `linked` (`{ path, linked: true }`). They read the reference shapes books have today, so this half changes no file.
+- **Main-process half (`desktop/`).** Today's file code (`desktop/providers/files.ts`) moves behind this interface:
 
-Comparing the four classes of external sources clarifies why Obsidian should neither be forced into the photo `SourceProvider` interface nor left as an ad-hoc flag on `linked` files:
+  ```ts
+  export type TextObserved =
+    | { state: 'available'; revision: string; modified?: string;
+        /** Set by a provider whose texts are files: the host reads it in place. */
+        file?: string }
+    | { state: Unavailable; problem: string };
 
-| Dimension | Plain `linked` file | Obsidian / named local root | Non-file text app (Apple Notes, Notion, Bear, Google Docs) | Photo provider (Lightroom, Apple Photos) |
-| --- | --- | --- | --- | --- |
-| Storage on disk | Arbitrary single file | Plain `.md` files inside an approved folder/vault | Database, native API or cloud service | Parametric RAW catalog / PhotoKit library |
-| Stable ID across renames | None (path + local inode) | None built-in (vault-relative path + local inode) | Native UUID / page ID / `x-coredata://` ID | Catalog UUID / `PHCloudIdentifier` |
-| Render / materialization | None (direct UTF-8 read) | None (direct UTF-8 read) | API/DB fetch + HTML/block → Markdown | 1400 px preview + on-demand full-res render |
-| Works while app is closed | Yes | Yes | Depends (cloud API yes; AppleScript/local IPC no) | No (Lightroom) / Yes (PhotoKit) |
-| Multi-Mac identity | Filename only (`/imageflow-unlocated/`) | Vault/root name + **vault-relative path** | Portable provider ID | Portable catalog UUID / cloud ID |
-| Trust boundary | Per-file approval ([0005](0005-linked-sources.md)) | Explicit per-Mac root/vault approval ([0010](0010-sync-revisions-and-cloud-assets.md)) | App permission or OAuth account | Loopback token / PhotoKit entitlement |
+  export type TextRead =
+    | { id: string; revision: string; format: 'markdown'; body: string; name?: string; meta?: TextMeta }
+    | { id: string; state: Unavailable; problem: string };
 
-Obsidian has no built-in note UUID (even `obsidian://open` addresses notes by path or `vault` + `file`) and needs no plugin or rendering engine. What it *does* have is a **shared vault folder** whose **vault-relative paths** (`Portugal/03.11. Odeceixe.md`) stay identical across Macs synced via Obsidian Sync, iCloud Drive, Dropbox, Syncthing or Git.
+  export interface TextProvider<L extends Locator> {
+    provider: L['provider'];
+    /** Cheap: state and revision of each text, no content. */
+    observe(book: string, refs: readonly SourceRef<L>[], options?: { signal?: AbortSignal }): Promise<TextObserved[]>;
+    /** Content, asked for only when the revision differs from the known one. Left out by a provider of files. */
+    read?(book: string, refs: readonly SourceRef<L>[], options: { signal: AbortSignal }): AsyncIterable<TextRead>;
+    watch(book: string, refs: readonly SourceRef<L>[], changed: (ids: string[]) => void): () => void;
+    repairs(state: Unavailable): readonly Repair[];
+  }
+  ```
 
-Modelling Obsidian vaults as **named local roots** (the `local-root` direction already sketched in [0010](0010-sync-revisions-and-cloud-assets.md), section 4):
+- **The host owns** text IDs, the source cache, the mirror and its digests, source status, `away` notices, rendering, Book check and Copy into Book.
+- **`read` has no implementation in 1.0.** It is in the contract so that checking and reading are separate from the start, which a source that is not a file needs (see [Direction](#direction-not-decided-here)).
 
-- **Portable locator:** stores the root/vault identity and the root-relative path (e.g. `Portugal/03.11. Odeceixe.md`), never a machine-local absolute path.
-- **Explicit per-Mac approval:** each Mac approves the local folder for a vault/root once in **Settings → Sources** (or via a one-time **Locate Vault…** prompt on a synced book). On macOS, `~/Library/Application Support/obsidian/obsidian.json` may be inspected to *suggest* matching vaults in that picker, but never to grant read access silently (two Macs can easily have unrelated vaults both named `Notes`).
-- **Clean ADR 0005 boundary:** reading, watching and following in-vault renames/moves stay strictly confined within the user-approved root (`realpath` containment, no symlink traversal out, runtime `dev` + `ino` match). No unapproved ancestor-directory walk is required.
-- **Cross-Mac renames:** when Mac A follows a local rename inside the vault and updates the vault-relative path in `project.json`, syncing carries the new relative path to Mac B automatically. (Renames arriving from another device via Obsidian Sync, iCloud Drive or Git create a new inode on disk and remain outside inode tracking.)
+### 3. Dialects
 
-### 3. A lightweight `TextLocatorKind` and `TextProvider` contract
+A dialect is the syntax an app adds to Markdown. It is pure, lives in `src/dialects/<id>.ts`, and is the only place that knows the syntax.
 
-Mirroring the pure/main-process split of [0011](0011-lightroom-classic.md):
+```ts
+export interface TextDialect {
+  id: string;
+  label: string;
+  /** Blanks or replaces syntax before parsing, without moving any offset: the flow and the editors count from the file. */
+  prepare?(body: string): string;
+  /** Reads the dialect's inline syntax in the text of a parsed node. */
+  inline?(children: readonly RootContent[]): Inline[];
+  /** Renders a block the dialect gives a meaning of its own, such as a callout; undefined for any other. */
+  block?(node: RootContent): DialectBlock | undefined;
+  /** A source line as it prints, for excerpts and word counts. */
+  printed?(text: string): string;
+}
+```
 
-1. **Pure half (`src/`):** `TextLocatorKind<L>` with the same shape as `LocatorKind` (`provider`, `reach`, `fields`, `read`, `write`, `portable`, `shared`, `adopt`, `key`, `name`), covering `package` (owned `texts/*.md`), `linked` (single approved path), named roots / `obsidian`, and future non-file providers. Non-file locators in `project.texts` gate on a book format bump (format 6 in `src/project.ts`, mirroring format 4 for non-file photos).
-2. **Main-process half (`desktop/`):** `TextProvider<L>` — intentionally smaller than photo `SourceProvider`:
-   - `observe(book, refs, options)` → `available` with `{ revision, modified?, file }` (read in place by the host) or `{ revision, modified?, text }` (UTF-8 Markdown produced by the provider), or `Unavailable` (`missing`, `unreadable`, `denied`, `unapproved`, `offline`, `needs-sign-in`).
-   - `watch(book, refs, changed)` → returns unsubscribe function.
-   - `repairs(state)` → subset of `locate`, `locate-folder`, `locate-root`, `launch`, `sign-in`, `allow`.
-   - `open?(book, ref)` → opens the note in its native app or browser (`obsidian://open?…`, `notion://…`, `bear://…`, Notes).
-3. **Provider-agnostic UI seam (`SourceStatus.openIn`):**
-   Rather than adding per-app booleans (`SourceStatus.obsidian`) and per-app actions (`open-obsidian`, `asset-open-obsidian`) across renderer files, `SourceStatus` (`src/source-locations.ts`) carries a generic optional descriptor:
+- **Output stays inside the contract.** A dialect produces the five block types of `TextBlock` and the elements the CSS contract lists. The Obsidian dialect adds `mark` and `blockquote[data-callout]` with `p[data-callout-title]` to that list, before the contract-1 baseline is fixed ([0008](0008-baseline-freeze-at-release.md)).
+- **The dialect is stored with the text.** A text reference may name one: `{ path, linked: true, dialect: 'obsidian' }` for a linked text, `{ path, dialect: 'obsidian' }` for one in the book. A text without the key is plain Markdown and prints exactly as today.
+  - This is **book format 6**, written only for a book that has such a text.
+  - The dialect is book state: it counts in `bookStateRevision`, syncs, and setting it is one Undo step.
+  - It is set when a text is linked or imported from a file an app integration claims (section 4), and kept by Copy into Book.
+  - The Text Inspector shows it as **Syntax** and lets the user change it, for a note exported from its app or a vault the integration does not recognise.
+- **Not supported.** Embeds (`![[note]]`) are the one dialect feature that needs other files. They print nothing, as do images, and Book check says how many a text leaves out.
 
-   ```ts
-   /** External app that owns or edits this source and can open it directly (e.g. Obsidian, Bear, Notion). */
-   openIn?: { id: string; label: string };
-   ```
+### 4. App integrations
 
-   One generic command (`'asset-open-app'`) and IPC action (`action: 'open-app'`) use `showContextMenu`'s existing dynamic label override (`src/App.tsx`). Menus, `BoxContent` and `SourceInspector` render the button whenever `status.openIn` is present and contain zero provider-specific branches.
+An integration is what ImageFlow knows about an app that owns files: `desktop/integrations/<id>.ts`.
 
-4. **Host responsibilities:** stable `tx-…` IDs, `SourceStore` snapshots, synced read-only cached snapshots, `away` notices, **Copy into Book** (converts any text provider to `package`), Markdown rendering (including Obsidian syntax) and print checks. Templates never see providers — only Markdown text and `meta`.
+```ts
+export interface AppIntegration {
+  id: string;
+  label: string;
+  /** The dialect a text of this app is written in. */
+  dialect?: string;
+  /** Whether a file is one of this app's, such as a note in a vault. */
+  claims(file: string): Promise<boolean>;
+  /** Opens the file in the app. */
+  open(file: string): Promise<void>;
+}
+```
 
-### 4. Fit check against non-file text providers (on paper)
+- **One generic seam in the UI.** `SourceStatus` carries `openIn?: { id: string; label: string }`. One command (`asset-open-app`) and one action (`open-app`) use the label; menus, `BoxContent` and `SourceInspector` have no branch per app.
+- **What `claims` may look at.** This is a narrow addition to [0005](0005-linked-sources.md): for a linked file the user approved, an integration may test whether one fixed name exists in the folders above it (`.obsidian` for Obsidian). It never lists or reads those folders.
+- **The Obsidian integration** is `claims` (a folder above the file holds `.obsidian`), `open` (`obsidian://open?path=…`) and `dialect: 'obsidian'`. Together with `src/dialects/obsidian.ts` it is all of Obsidian in the app.
 
-Before committing to `TextProvider`, check that genuinely non-file apps fit without host changes (just as [0011](0011-lightroom-classic.md) checked Immich on paper before building Lightroom):
+### 5. Renamed originals
 
-- **Apple Notes:** locator `{ notes: { id, name? } }` (CoreData/Note identifier); `reach: 'mac'` (resolves on Macs sharing the same iCloud Notes account); `observe` reads via macOS Automation or a native helper and converts note HTML to Markdown; failure states map to `denied` (`allow`), `missing` and `offline`; `open` reveals the note in Notes.
-- **Notion / Google Docs:** locator `{ notion: { pageId, name? } }` or `{ gdocs: { fileId, name? } }`; `reach: 'online'` (any signed-in Mac can refresh and print); `observe` fetches via authenticated REST API using local credentials and converts blocks/HTML to Markdown, keying `revision` on the API's last-edited timestamp or ETag; failure states map to `needs-sign-in` (`sign-in`), `offline` and `missing`; `open` opens the document URL.
-- **Bear / Ulysses:** locator with stable note/sheet UUID; `reach: 'mac'`; `open` uses `bear://` / `ulysses://` URLs.
+A linked text or file that is missing at its path is looked for once in its own folder, by inode and extension, and followed when exactly one file matches. A rename that changes only the name's case is followed too. This is a property of the `linked` provider and the same for every app; it covers the common case, a note renamed with its title.
 
-All three fit `TextProvider` + synced cached snapshots cleanly without adding pixel/proxy concepts or leaking provider logic into `src/` UI components.
+A note moved to another folder keeps rendering from the mirror and asks for **Locate…**. See open question 1 for following moves inside a vault.
 
-## Phasing and relationship to PR #399 and 1.0
+### 6. Wording fixed before the contract-1 freeze
 
-Because the 1.0 template and MCP contracts were just frozen (#397), format-level changes (`StateBlob` and book format 6) should be landed deliberately rather than rushed behind a single-app feature:
+- `BookText.title` is documented as the text's name, not its file name.
+- `TextMeta` is documented as the text's metadata, which a Markdown text takes from its YAML header.
+- `TextBlock.type` is a closed union in contract 1. Content a later source format has no block for is left out and reported, never passed through.
 
-- **Phase 0 (now, zero format changes):**
-  - Land provider-independent **Obsidian Markdown printing** (`[[wikilinks]]`, `%%comments%%`, `==highlights==`, callouts) and consistent heading/`title` naming across the UI (including `SourceInspector`).
-  - If lightweight **Open in Obsidian** for linked `.md` files ships ahead of full text providers, wire it through the generic `SourceStatus.openIn` + `open-app` seam and a small main-process `desktop/` integration registry rather than hardcoding `obsidian` across the renderer.
-- **Phase 1 (Synced cached snapshots for linked texts & parameter files):**
-  - Add read-only cached snapshots and synced digests for non-package texts and parameter files to `StateBlob`, extend `away` notices beyond photos, enforce read-only behaviour on cached-only texts, and enable **Locate Folder…** for synced texts/files. This fixes multi-Mac sync for *all* linked texts and parameter files without changing `project.json`'s book format.
-- **Phase 2 (`TextLocatorKind`, `TextProvider` and named local roots / Obsidian vaults):**
-  - Introduce book format 6 for provider-tagged text locators, **Settings → Sources** vault/root approval and mapping, and root-scoped rename/move following.
-- **Phase 3 (First non-file text provider, e.g. Apple Notes or Notion):**
-  - Exercise async fetch, auth/`offline`/`denied` states and HTML/block-to-Markdown conversion against the `TextProvider` contract.
+## What changes in PR #399
+
+PR #399 has the right behaviour and the wrong places. Reworked onto this ADR:
+
+| In #399 | Becomes |
+| --- | --- |
+| Obsidian syntax in `src/markdown.ts`, applied to every text | `src/dialects/obsidian.ts` behind `TextDialect`, applied to texts that name the dialect. Its `prepare`, `inline` and `calloutOf` are the three hooks. |
+| `printed()` in `src/source-items.ts` repeats the syntax rules | Calls the text's dialect (`printed`). |
+| `SourceStatus.obsidian`, `asset-open-obsidian`, `open-obsidian` | `SourceStatus.openIn`, `asset-open-app`, `open-app`. |
+| `desktop/obsidian.ts`, imported by `main.ts`, `project.ts` and `renamed-originals.ts` | `desktop/integrations/obsidian.ts` behind `AppIntegration`; the three callers ask the registry. |
+| Every linked `.md` in a vault prints Obsidian syntax | Linking or importing a claimed file stores `dialect: 'obsidian'` (book format 6); the Inspector's **Syntax** control. |
+| `renamedOriginal` walks the whole vault | The same-folder and case-only parts stay, without any knowledge of Obsidian. The vault walk follows open question 1. |
+| The revision of ADR 0005 names Obsidian | States the generic rule of section 5 and the allowance of section 4. |
+| CSS contract: "from texts written in Obsidian" | "from texts in the Obsidian dialect". |
+| A text's `title` used in the Inspector, Book check and drag messages | Unchanged. |
+
+Texts that are plain Markdown print as they do on `main`, so #399 no longer changes the output of existing books.
+
+## Phasing
+
+All of it lands before 1.0, in two steps. Both touch what 1.0 fixes: the CSS contract and book format 6 in the first, the sync snapshot and the package layout in the second.
+
+1. **Seams and the Obsidian module (PR #399 reworked).** `TextProvider` with `package` and `linked`, `TextDialect`, `AppIntegration`, `openIn`, the `dialect` key and format 6, section 5 and section 6.
+2. **The mirror.** Section 1: the package folder, the `StateBlob` field, print from the mirror, `away` notices for texts and files, and Locate Folder… for them.
+
+The first step does not depend on the second.
+
+## Direction (not decided here)
+
+These were worked through to check that the seams hold. None is planned.
+
+- **A named folder as a provider** (an Obsidian vault, an iA Writer library): a locator of a root name and a path relative to it, with each Mac mapping the root to a folder once. It would follow moves inside the root and resolve on a second Mac without Locate Folder…. It needs a new locator and broadens approval from a file to a folder ([0010](0010-sync-revisions-and-cloud-assets.md), named local roots). iA Writer fits it without code of its own, which is why Obsidian is not a provider itself.
+- **A source that is not a file** (Bear, Apple Notes, Notion): a provider with `read`, a locator with the app's note ID, and for Notion a second `format` (`html`) that the host reduces to the block vocabulary. `meta` then comes from the provider, and `read` reports what it left out.
 
 ## Alternatives considered
 
-1. **Keep Obsidian as plain `linked` files with ad-hoc hooks (PR #399 as drafted).**
-   Fastest path for single-Mac Obsidian use and requires no format bump or Settings setup, but leaves multi-Mac sync broken for linked texts (blank spreads and broken `Locate Folder…`), carves out an unapproved vault-walk exception in ADR 0005, and hardcodes `obsidian` across seven renderer/IPC files.
-2. **Copy linked texts into the `.imageflow` package's `texts/` folder as a fallback.**
-   Rejected. Mixing cached snapshots of external files into `texts/` blurs ownership, pollutes `bookStateRevision` and Undo, risks accidental edits to a linked note inside ImageFlow's Markdown editor, and contradicts ADR 0010's separation of working-tree book state from derived sync caches.
-3. **Reuse photo `SourceProvider` directly for texts.**
-   Rejected. Photo `SourceProvider` is shaped around dimensions, EXIF, 1400 px `ProxyStore` renditions and batched full-resolution `materialize`. Sharing the *pattern* (`LocatorKind`, `reach`, `Unavailable`, `repairs`, `SourceStatus.openIn`) while keeping `TextProvider` focused on UTF-8 text avoids dead abstractions.
+1. **Obsidian as plain linked files with its specifics in the core (PR #399 as drafted).** Rejected for gap 2, and because syntax applied to every text changes how existing books print.
+2. **Obsidian as a provider with a vault locator.** Rejected for 1.0. Obsidian has no note ID and no rename record, so the provider would add only a folder mapping, which brings a per-Mac setup step and the question of identifying a note that was renamed and edited elsewhere. The mirror makes a lost link harmless, which removes the reason to solve that now.
+3. **The mirror only in the sync remote** (the first draft of this ADR). Rejected: a book moved by hand, or opened while the original's drive is away, would still be empty.
+4. **Copying linked texts into `texts/`.** Rejected: it mixes copies of external files with owned ones, counts them in `bookStateRevision` and Undo, and makes them editable in place.
+5. **The mirror counts as "unavailable for print", as a photo's preview does.** Rejected: the mirror is the complete text, and blocking print on a Mac that has all of it protects nothing.
+6. **The dialect detected at render time.** Rejected by principle 3.
+7. **Reusing the photo `SourceProvider` for texts.** Rejected: it is shaped around dimensions, previews and full-resolution files. The pattern is shared, the interface is not.
 
 ## Open questions
 
-To settle before moving this ADR from `proposed` to `accepted`:
-
-1. **Synced cached snapshot placement:** Should cached non-package text/file digests live in a generalized `assets-meta.json` (currently photo-only) or in a sibling metadata map on `StateBlob` (e.g. `cachedTexts` / `cachedFiles`)?
-2. **Obsidian vault locator vs. generic `local-root`:** Should Obsidian have its own locator tag (`{ obsidian: { vault, path } }`) with its own `SourceBadge` icon and Settings card, or use a generic named `local-root` (`{ root: { id, path } }`) that detects `.obsidian` for `openIn` and vault-wide rename following?
-3. **Auto-promotion on drop/import:** When a user drops or imports a `.md` file from inside an already-approved Obsidian vault, should ImageFlow automatically store a vault locator (as Apple Photos intercepts drops from `.photoslibrary`, [0013](0013-apple-photos.md)), or require an explicit **Import from Obsidian…** action?
-4. **In-vault rename tracking across synced devices:** Local `rename()` preserves the inode, but renames synced via Obsidian Sync, iCloud Drive or Git create a new inode. Inside an approved vault, should ImageFlow remain strictly inode-based (falling back to explicit Locate), or optionally support a user-supplied frontmatter ID?
-5. **Parameter files (`project.files`):** Should Phase 1 (synced cached snapshots) cover linked parameter files (GPX, JSON, CSV) alongside linked Markdown texts, and should Phase 2's named `local-root` locator apply to parameter files too?
-6. **Release timing relative to 1.0:** Ship Phase 0 before 1.0 and hold Phases 1–2 for 1.1, or include Phase 1 (synced cached snapshots for linked texts/files) before 1.0 so linked texts work cleanly with sync at launch?
+1. **Following a note moved inside its vault.** PR #399 walks the vault (up to 20,000 entries, names only) for the file with the original's inode. Kept, it goes behind `AppIntegration` as an optional `container(file)` that bounds the search, and [0005](0005-linked-sources.md) allows listing names inside that folder. Recommended: leave it out of 1.0. With the mirror a missed move costs one Locate, and the walk is the only approval that reaches beyond the file's own folder.
+2. **Where the mirror's `{ digest, observed }` is recorded.** In `assets-meta.json`, generalised from photos to every source and merged by the same rule, or in a file of its own beside it.
+3. **The `mirror/` folder name and layout.** By source ID as proposed, which is readable in Finder, or by digest, which never rewrites a file in place.
+4. **Whether a parameter file gets a dialect or integration.** Not proposed: the seams of sections 3 and 4 are for texts, and section 1 covers files.
