@@ -32,7 +32,7 @@ import { coverPhotos, materializePhotos, placedPhotos } from './materialized-pho
 import type { MaterializeOptions } from './materialized-photos';
 import type { ProvidedOutcome } from './provided-photos';
 import { digestBytes, SourceStore } from './source-store';
-import { obsidianVault } from './obsidian';
+import { integrationFor } from './integrations';
 import type { ResolvedSource, StoredSource } from './source-store';
 import { AssetFacts } from './asset-facts';
 import { proxyStore } from './proxy-store';
@@ -346,7 +346,9 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
         if (loaded?.fact) unavailablePhotos[source.id] = loaded.fact;
       } else if (source.kind === 'markdown') {
         if (stored) texts[source.id] = await readFile(stored.snapshot, 'utf8');
-        if (source.linked && status.state === 'available' && await obsidianVault(source.path)) sources[source.key] = { ...status, obsidian: true };
+        // The app that owns a linked text offers to open it (ADR 0015). The text's dialect is the book's, not asked for here.
+        const app = source.linked && status.state === 'available' ? await integrationFor(source.path) : undefined;
+        if (app) sources[source.key] = { ...status, openIn: { id: app.id, label: app.label } };
       } else {
         files[source.id] = { name: fileName(source.path), extension: extname(source.path).toLowerCase(),
           ...(stored ? { text: await readFile(stored.snapshot, 'utf8') } : {}), ...(status.problem ? { problem: status.problem } : {}) };
@@ -720,7 +722,12 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
         // Keep the original's modification time: photo views estimate an undated photo's capture time from it.
         await utimes(path, info.atime, info.mtime).catch(() => {}); }
       if (kind === 'photo') photoIndex[id] = { path: linked ? original : relativePath, ...(linked ? { linked: true } : {}), title: basename(file, extname(file)) };
-      else registry[id] = linked ? { path: original, linked: true } : relativePath;
+      else {
+        // A text from an app with a syntax of its own is stored with that dialect, linked or copied (ADR 0015). A file
+        // already in the book, as an agent's in inbox/, is no app's, wherever the book itself is kept.
+        const dialect = kind === 'markdown' && !isInside(book.folder, original) ? (await integrationFor(original))?.dialect : undefined;
+        registry[id] = linked ? { path: original, linked: true, ...(dialect ? { dialect } : {}) } : dialect ? { path: relativePath, dialect } : relativePath;
+      }
       if (kind === 'photo') counts.photos++; else if (kind === 'markdown') counts.texts++; else counts.files++;
       imported.push(id);
       held.push({ kind, id, linked, path: linked ? original : path });

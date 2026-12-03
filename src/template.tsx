@@ -23,6 +23,7 @@ import { splitFrontmatter } from './frontmatter';
 import type { TextMeta } from './frontmatter';
 import { markdownBlocks } from './markdown';
 import type { MarkdownBlock } from './markdown';
+import type { TextDialect } from './text-dialect';
 import { getCrop, orientationOf, orientedSize, orientedSource, placementIn } from './spread';
 import type { Crop, Placement as CropPlacement } from './spread';
 import { declarationConflicts, familyProblems } from './layouts';
@@ -1099,10 +1100,10 @@ function ComposeCall({ compose, text, spread, page }: { compose: TextCompose; te
  * (`composeHtml` puts them back). It reads the text and the document only, never a spread, so the result is the same
  * wherever the text is placed.
  */
-export function textComposition(template: Template, book: RenderProject, name: string, source: string, spread: string, page?: PageSide) {
+export function textComposition(template: Template, book: RenderProject, name: string, source: string, spread: string, page?: PageSide, dialect?: TextDialect) {
   const compose = template.compositions?.[name];
   if (!compose) throw new Error('The template declares no composition ' + name + '.');
-  const blocks = markdownBlocks(source);
+  const blocks = markdownBlocks(source, dialect);
   // Frozen by hand: the blocks hold React elements, which are not ours to freeze through.
   const text: TextComposition = Object.freeze({
     meta: deepFreeze(structuredClone(splitFrontmatter(source).meta ?? {})),

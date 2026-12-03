@@ -1,6 +1,6 @@
 {
   "bookFormat": {
-    "schemaVersion": 5,
+    "schemaVersion": 6,
     "project.json": {
       "type": "object",
       "properties": {
@@ -11,7 +11,8 @@
             2,
             3,
             4,
-            5
+            5,
+            6
           ]
         },
         "title": {
@@ -124,11 +125,34 @@
                   "linked": {
                     "type": "boolean",
                     "const": true
+                  },
+                  "dialect": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
                   }
                 },
                 "required": [
                   "path",
                   "linked"
+                ],
+                "additionalProperties": {}
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "dialect": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "path",
+                  "dialect"
                 ],
                 "additionalProperties": {}
               }

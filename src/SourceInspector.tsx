@@ -1,4 +1,4 @@
-import { outOfDateNote, photoName, photoSourceName, sourceFile, sourcePath } from './source-locations';
+import { openInLabel, outOfDateNote, photoName, photoSourceName, sourceFile, sourcePath, textDialectId, withTextDialect } from './source-locations';
 import { SourceBadge, sourceOrigin } from './SourceBadge';
 import { asidePlace, usageLabel } from './asset-usage';
 import { Fragment, useMemo, useState } from 'react';
@@ -10,6 +10,7 @@ import { sheetLayoutLabel } from './layouts';
 import { Field } from './Fields';
 import type { Edit } from './Inspector';
 import { markdownToHtml } from './markdown';
+import { dialectOf, dialects, textDialect } from './dialects';
 import { fileName, metaText, sourceTitle, words } from './source-items';
 import { splitFrontmatter } from './frontmatter';
 import type { SourceRef } from './source-items';
@@ -54,7 +55,8 @@ export function SourceInspector({ summary, source, template, render, usage, writ
 }) {
   const [openError, setOpenError] = useState('');
   const text = source.kind === 'text' ? summary.texts[source.id] : undefined;
-  const html = useMemo(() => text === undefined ? undefined : markdownToHtml(text), [text]);
+  const dialect = source.kind === 'text' ? textDialect(summary.project.texts, source.id) : undefined;
+  const html = useMemo(() => text === undefined ? undefined : markdownToHtml(text, dialect), [text, dialect]);
   const header = useMemo(() => text === undefined ? undefined : splitFrontmatter(text), [text]);
 
   if (source.kind === 'photo') {
@@ -118,6 +120,7 @@ export function SourceInspector({ summary, source, template, render, usage, writ
 
   const path = summary.project.texts[source.id];
   if (!path) return <p className="muted">This text is no longer in the book.</p>;
+  const syntax = textDialectId(path);
   const headings = header?.body.split('\n').filter((line) => /^#{1,6}\s/.test(line)).length ?? 0;
   // A header's fields, as the template reads them (text.meta); the text itself leaves them out.
   const fields = Object.entries(header?.meta ?? {});
@@ -129,9 +132,22 @@ export function SourceInspector({ summary, source, template, render, usage, writ
       {summary.sources?.['markdown:' + source.id]?.problem && <p className="error-text">{summary.sources['markdown:' + source.id].problem}{summary.sources['markdown:' + source.id].cached ? ' · Showing cached text' : ''}</p>}
     </div>
     {text === undefined ? <p className="error-text">The Markdown file is missing or unreadable.</p> : <dl className="si-facts">
-      <dt>Length</dt><dd>{words(text)} words · {text.length} characters</dd>
+      <dt>Length</dt><dd>{words(text, dialect)} words · {text.length} characters</dd>
       {headings > 0 && <><dt>Headings</dt><dd>{headings}</dd></>}
     </dl>}
+    {/* The syntax the text is written in beyond Markdown (ADR 0015): set when a note is imported from its app, and here. */}
+    <dl className="si-facts"><dt><label htmlFor="si-syntax">Syntax</label></dt><dd>
+      <select id="si-syntax" value={syntax ?? ''} disabled={!writable} title="How this text's syntax beyond Markdown is printed"
+        onChange={(event) => {
+          const next = event.target.value || undefined;
+          edit(({ project }) => { if (project.texts[source.id]) project.texts[source.id] = withTextDialect(project.texts[source.id], next); }, 'Syntax changed');
+        }}>
+        <option value="">Markdown</option>
+        {dialects.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        {/* One a newer version of ImageFlow set: it prints as plain Markdown here and is kept. */}
+        {syntax && !dialectOf(syntax) && <option value={syntax}>{syntax} (not known to this version)</option>}
+      </select>
+    </dd></dl>
     {header?.error && <p className="error-text">Header, line {header.error.line}: {header.error.message}</p>}
     {fields.length > 0 && <details open><summary>Header</summary>
       <dl className="si-facts si-header">{fields.map(([key, value]) => <Fragment key={key}>
@@ -145,10 +161,10 @@ export function SourceInspector({ summary, source, template, render, usage, writ
       setOpenError('');
       void window.imageflow?.documentAction('text', source.id).then((result) => { if ('error' in result) setOpenError(result.error); });
     }}>{commandLabel('asset-open')}</button>}
-    {writable && summary.sources?.['markdown:' + source.id]?.obsidian && <button type="button" onClick={() => {
+    {writable && summary.sources?.['markdown:' + source.id]?.openIn && <button type="button" onClick={() => {
       setOpenError('');
-      void window.imageflow?.sourceAction({ action: 'open-obsidian', key: 'markdown:' + source.id }).then((result) => { if (result && 'error' in result) setOpenError(result.error); });
-    }}>{commandLabel('asset-open-obsidian')}</button>}
+      void window.imageflow?.sourceAction({ action: 'open-app', key: 'markdown:' + source.id }).then((result) => { if (result && 'error' in result) setOpenError(result.error); });
+    }}>{openInLabel(summary.sources['markdown:' + source.id].openIn!)}</button>}
     {openError && <p role="alert" className="error-text">{openError}</p>}
     {html !== undefined && <details open><summary>Preview</summary>
       <button type="button" className="si-text-preview" title="Quick Look (Space)" onClick={quickLook}>

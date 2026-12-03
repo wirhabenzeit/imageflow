@@ -1,6 +1,6 @@
 import type { BookMenuState, ContextMenuItem, ProjectSummary } from './desktop';
 import { emptyMenuState } from './commands';
-import { sourceEntries, sourceFile, sourceProvider, sourceReach } from './source-locations';
+import { openInLabel, sourceEntries, sourceFile, sourceProvider, sourceReach } from './source-locations';
 import type { SourceEntry, SourceRepair } from './source-locations';
 import { assetPageLabels, assetUsage, shownAssetUsage, usageLabel } from './asset-usage';
 import type { SourceUsage } from './editing';
@@ -51,8 +51,8 @@ export function assetMenu(summary: ProjectSummary, keys: string[], place = false
     ...(chosen.some((entry) => sourceProvider(entry) === 'photos') ? [{ command: 'asset-show-photos' as const,
       enabled: chosen.some((entry) => showsInPhotos(summary, entry)) }] : []),
     ...(chosen.length === 1 && chosen[0].kind === 'markdown' ? [{ command: 'asset-open' as const, enabled: !missing }] : []),
-    // A linked text in an Obsidian vault opens there too, in the vault it belongs to.
-    ...(chosen.length === 1 && summary.sources?.[chosen[0].key]?.obsidian ? [{ command: 'asset-open-obsidian' as const, enabled: !missing }] : []),
+    // A linked text that an app owns opens there too, as a note does in its Obsidian vault.
+    ...(chosen.length === 1 && summary.sources?.[chosen[0].key]?.openIn ? [{ command: 'asset-open-app' as const, label: openInLabel(summary.sources[chosen[0].key].openIn!), enabled: !missing }] : []),
     // Locate Folder… finds every missing asset in the folder chosen, whatever is selected (F-045).
     // Retry reads them again; it is the one repair for a photo whose app or server is not reachable now.
     // A Lightroom photo's preview is the one Lightroom keeps: this renders it anew, for one out of date or not quite right.
@@ -72,4 +72,4 @@ export function assetMenuState(busy: boolean): BookMenuState {
   return { ...emptyMenuState, document: true, writable: true, busy };
 }
 export const assetActions = { 'asset-reveal': 'reveal', 'asset-copy': 'copy', 'asset-remove': 'remove', 'asset-locate': 'locate',
-  'asset-locate-folder': 'locate-folder', 'asset-open': 'open', 'asset-open-obsidian': 'open-obsidian', 'asset-place': 'place', 'asset-retry': 'retry', 'asset-refresh': 'refresh', 'asset-show-lightroom': 'show-lightroom', 'asset-show-photos': 'show-photos', 'asset-launch': 'launch', 'asset-allow': 'allow' } as const;
+  'asset-locate-folder': 'locate-folder', 'asset-open': 'open', 'asset-open-app': 'open-app', 'asset-place': 'place', 'asset-retry': 'retry', 'asset-refresh': 'refresh', 'asset-show-lightroom': 'show-lightroom', 'asset-show-photos': 'show-photos', 'asset-launch': 'launch', 'asset-allow': 'allow' } as const;

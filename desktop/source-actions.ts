@@ -5,7 +5,7 @@ import { basename, dirname, extname, join, posix } from 'node:path';
 import { coverInstance, storedBoxes, withBookFormat } from '../src/project';
 import type { ProjectFiles } from '../src/project';
 import { clearFileAssignments, fileAssigned } from '../src/asset-usage';
-import { fileSourceOf, sourceEntries, sourceFolder, storedFileName } from '../src/source-locations';
+import { fileSourceOf, relocatedReference, sourceEntries, sourceFolder, storedFileName } from '../src/source-locations';
 import type { FileSource, ImportMode, PhotoSourceEntry, SourceEntry } from '../src/source-locations';
 import { fileNameOf, isFileLocator, locatorName, relocatedEntry } from '../src/source-locator';
 import type { FileLocator } from '../src/source-locator';
@@ -28,7 +28,11 @@ const filesOf = (book: OpenProject): ProjectFiles => structuredClone({ project: 
 function reference(files: ProjectFiles, source: SourceEntry, path: string, linked: boolean) {
   if (source.kind === 'photo') {
     files.photoIndex[source.id] = relocatedEntry(files.photoIndex[source.id], { provider: linked ? 'linked' : 'package', path } as FileLocator);
-  } else files.project[source.kind === 'markdown' ? 'texts' : 'files'][source.id] = linked ? { path, linked: true } : path;
+  } else {
+    // A text keeps the dialect it is written in wherever its file goes (ADR 0015).
+    const registry = files.project[source.kind === 'markdown' ? 'texts' : 'files'] as Record<string, unknown>;
+    registry[source.id] = relocatedReference(registry[source.id], path, linked);
+  }
 }
 async function managedCopy(folder: string, source: FileSource, snapshot: string, copied: string[]) {
   const directory = join(folder, sourceFolder(source.kind));

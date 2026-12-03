@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { markdownBlocks, markdownToHtml } from '../src/markdown';
+import { markdownBlocks as parse, markdownToHtml } from '../src/markdown';
+import { obsidian } from '../src/dialects/obsidian';
+import { dialectOf } from '../src/dialects';
+
+// Every text here is written in Obsidian's dialect, as one linked from a vault is stored (ADR 0015).
+const markdownBlocks = (source: string) => parse(source, obsidian);
 
 // The offsets the flow keys elements by are left out: these tests are about what prints.
-const html = (source: string) => markdownToHtml(source).replace(/ data-[se]="\d+"/g, '');
+const html = (source: string) => markdownToHtml(source, obsidian).replace(/ data-[se]="\d+"/g, '');
 
 test('a wikilink prints as its text, an alias as the alias', () => {
   assert.equal(html('We drove to [[Sagres]] and on to [[Cabo de São Vicente|the cape]].'),
@@ -79,4 +84,17 @@ test('a callout title ending in a hard break keeps the body apart', () => {
 test('a quote, list item or heading of only an embed or comment prints nothing', () => {
   assert.equal(html('One.\n\n> ![[IMG_1.jpg]]\n\n- ![[IMG_1.jpg]]\n- Kept.\n\n# %%hidden%%\n\nTwo.'), '<p>One.</p><ul><li>Kept.</li></ul><p>Two.</p>');
   assert.equal(markdownBlocks('- ![[IMG_1.jpg]]\n\n# %%hidden%%').length, 0);
+});
+
+test('a text that names no dialect prints Obsidian syntax as it is typed, as plain Markdown does', () => {
+  const plain = (source: string) => markdownToHtml(source).replace(/ data-[se]="\d+"/g, '');
+  assert.equal(plain('To [[Sagres|the cape]], ==twice== %%check%%.'), '<p>To [[Sagres|the cape]], ==twice== %%check%%.</p>');
+  assert.equal(plain('> [!tip] Lunch\n> Fish.'), '<blockquote><p>[!tip] Lunch\nFish.</p></blockquote>');
+  assert.equal(parse('To [[Sagres|the cape]].')[0].text, 'To [[Sagres|the cape]].');
+});
+
+test('a dialect is found by the ID a text reference names; one this build does not know is plain Markdown', () => {
+  assert.equal(dialectOf('obsidian'), obsidian);
+  assert.equal(dialectOf(undefined), undefined);
+  assert.equal(dialectOf('from-a-newer-version'), undefined);
 });

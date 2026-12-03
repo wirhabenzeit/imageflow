@@ -114,14 +114,17 @@ test('a missing photo offers Locate… and Locate Folder…, which finds every m
   assert.ok(commands(['photo:a', 'photo:b']).includes('asset-locate-folder'));
 });
 
-test('a linked text in an Obsidian vault offers Open in Obsidian beside Edit in Default App', () => {
+test('a linked text that an app owns offers Open in that app beside Edit in Default App', () => {
   const summary: ProjectSummary = { id: 'book', folder: 'Book', photos: {}, photoSizes: {}, photoIndex: {}, texts: { day: 'Text.', plain: 'Text.' },
-    sources: { 'markdown:day': { state: 'available', obsidian: true }, 'markdown:plain': { state: 'available' } },
+    sources: { 'markdown:day': { state: 'available', openIn: { id: 'obsidian', label: 'Obsidian' } }, 'markdown:plain': { state: 'available' } },
     project: projectSchema.parse({ schemaVersion: 1, title: 'Book', template: { id: 't', version: '1' }, spreads: [],
       texts: { day: { path: '/Vault/Portugal/Day.md', linked: true }, plain: { path: '/Notes/Plain.md', linked: true } } }) } as unknown as ProjectSummary;
   const commands = (keys: string[]) => assetMenu(summary, keys).flatMap((item) => typeof item === 'object' && 'command' in item ? [item.command] : []);
   const day = commands(['markdown:day']);
-  assert.equal(day.indexOf('asset-open-obsidian'), day.indexOf('asset-open') + 1);
-  assert.ok(!commands(['markdown:plain']).includes('asset-open-obsidian'));
-  assert.ok(!commands(['markdown:day', 'markdown:plain']).includes('asset-open-obsidian'));
+  assert.equal(day.indexOf('asset-open-app'), day.indexOf('asset-open') + 1);
+  // The menu names the app; nothing else in the renderer does.
+  const item = assetMenu(summary, ['markdown:day']).find((entry) => typeof entry === 'object' && 'command' in entry && entry.command === 'asset-open-app');
+  assert.equal(item && typeof item === 'object' && 'label' in item ? item.label : undefined, 'Open in Obsidian');
+  assert.ok(!commands(['markdown:plain']).includes('asset-open-app'));
+  assert.ok(!commands(['markdown:day', 'markdown:plain']).includes('asset-open-app'));
 });

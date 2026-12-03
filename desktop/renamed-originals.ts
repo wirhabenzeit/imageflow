@@ -1,16 +1,13 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
-import { obsidianVault } from './obsidian';
-
-// Entries looked at in a vault at most: one far larger is not searched through for a note.
-const vaultLimit = 20_000;
 
 /**
- * Where a linked original that is missing at its path went, if it was renamed or moved by an app such as Obsidian
- * (ADR 0005, revised): the one file with the same inode and extension, in its folder or, for a file in an Obsidian
- * vault, anywhere in the vault. A rename keeps a file's inode, and APFS does not give a number to another file again.
- * A rename that changes only the name's case, which a case-insensitive volume still finds at the old path, is the
- * file's real path. Only files on the volume of the folder looked in count, as inodes are numbered per volume.
+ * Where a linked original that is missing at its path went, if an app renamed it, as Obsidian renames a note's file
+ * with its title (ADR 0005, revised): the one file with the same inode and extension in its folder. A rename keeps a
+ * file's inode, and APFS does not give a number to another file again. A rename that changes only the name's case,
+ * which a case-insensitive volume still finds at the old path, is the file's real path. Only files on the volume of
+ * the folder count, as inodes are numbered per volume. The same for every linked file, whatever app it is from; one
+ * moved to another folder is not followed (ADR 0015) and is located by hand.
  * `observation` is the stamp last read from the original (desktop/file-stamp.ts), which starts with its inode.
  * `caseOnly`: only such a rename is followed, for an original that is not approved at its path (as one renamed so is
  * not): one never approved is not found anywhere else. Undefined where there is none, or more than one.
@@ -37,26 +34,6 @@ export async function renamedOriginal(path: string, observation: string | undefi
   const near = await readdir(folder).catch(() => [] as string[]);
   const here = [];
   for (const name of near) if (await matches(join(folder, name))) here.push(join(folder, name));
-  if (here.length) return here.length === 1 ? here[0] : undefined;
-  // Moved to another folder of its vault. The vault is found from the folder, which an Obsidian move leaves in place.
-  const vault = await obsidianVault(path);
-  if (!vault) return;
-  device = await stat(vault, { bigint: true }).then((info) => info.dev, () => undefined);
-  if (device === undefined) return;
-  const found: string[] = [];
-  let looked = 0;
-  const walk = async (directory: string): Promise<void> => {
-    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (++looked > vaultLimit || found.length > 1) return;
-      // Obsidian's own folders, its trash among them, and other hidden ones hold no notes of the vault.
-      if (entry.name.startsWith('.')) continue;
-      const candidate = join(directory, entry.name);
-      if (entry.isDirectory()) await walk(candidate);
-      // The original's own folder was looked through already.
-      else if (directory !== folder && entry.isFile() && await matches(candidate)) found.push(candidate);
-    }
-  };
-  await walk(vault);
-  return found.length === 1 && looked <= vaultLimit ? found[0] : undefined;
+  // A file moved to another folder is not looked for: nothing is searched beyond the folder of a file the user chose.
+  return here.length === 1 ? here[0] : undefined;
 }

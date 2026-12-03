@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { DesktopApi, MarkdownAction, MarkdownState } from './desktop';
 import { markdownToHtml } from './markdown';
+import { dialectOf } from './dialects';
 import { metaText, words } from './source-items';
 import { splitFrontmatter } from './frontmatter';
 import { FindableTextarea, isFindCommand } from './MarkdownFind';
@@ -15,7 +16,8 @@ export function MarkdownWindow({ api }: { api?: DesktopApi }) {
   const latestText = useRef('');
   const find = useRef<FindHandle>(null);
   const deferred = useDeferredValue(text);
-  const html = useMemo(() => markdownToHtml(deferred), [deferred]);
+  const dialect = dialectOf(state?.dialect);
+  const html = useMemo(() => markdownToHtml(deferred, dialect), [deferred, dialect]);
   // The YAML header is data for the template, not story text: the preview lists its fields above the text.
   const header = useMemo(() => splitFrontmatter(deferred), [deferred]);
   const adopt = (next: MarkdownState) => {
@@ -78,6 +80,6 @@ export function MarkdownWindow({ api }: { api?: DesktopApi }) {
         </dl>}
         <article className="ql-markdown" dangerouslySetInnerHTML={{ __html: html }} /></div></section>
     </div>
-    <footer className="markdown-footer muted">{words(text)} words · Markdown preview · Check page layout in the book window</footer>
+    <footer className="markdown-footer muted">{words(text, dialect)} words · {dialect ? dialect.label + ' Markdown' : 'Markdown'} preview · Check page layout in the book window</footer>
   </main>;
 }

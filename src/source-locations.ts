@@ -10,12 +10,38 @@ export const importModeSchema = z.enum(['copy', 'link']);
 export type ImportMode = z.infer<typeof importModeSchema>;
 // A relative string is document-owned. A linked reference names one explicitly selected external file.
 export const sourceReferenceSchema = z.union([z.string(), looseObject({ path: z.string(), linked: z.literal(true) })]);
+/**
+ * A text's reference: a file's, and for a text in the book also `{ path, dialect }`. `dialect` names the syntax the text
+ * is written in beyond Markdown (ADR 0015, src/text-dialect.ts), on either kind of reference; without it the text is plain
+ * Markdown. A reference that names one makes the book format 6 (`bookFormatOf`).
+ */
+export const textReferenceSchema = z.union([z.string(), looseObject({ path: z.string(), linked: z.literal(true), dialect: z.string().min(1).max(64).optional() }),
+  looseObject({ path: z.string(), dialect: z.string().min(1).max(64) })]);
+export type TextReference = z.infer<typeof textReferenceSchema>;
 export type SourceReference = z.infer<typeof sourceReferenceSchema>;
+/** The dialect a text reference names, also of one read from a snapshot that was not validated. */
+export const textDialectId = (reference: unknown) => {
+  const dialect = reference && typeof reference === 'object' ? (reference as { dialect?: unknown }).dialect : undefined;
+  return typeof dialect === 'string' && dialect ? dialect : undefined;
+};
+/** A text reference in another dialect, or in plain Markdown: its file and whether it is linked stay, and so do keys this build does not know. */
+export function withTextDialect(reference: TextReference, dialect: string | undefined): TextReference {
+  if (typeof reference === 'string') return dialect ? { path: reference, dialect } : reference;
+  const { dialect: _, ...rest } = reference;
+  if (dialect) return { ...rest, dialect } as TextReference;
+  // A text in the book without a dialect and without unknown keys is a path again, as every build writes it.
+  return !sourceLinked(rest as TextReference) && Object.keys(rest).length === 1 ? rest.path : rest as TextReference;
+}
+/** A reference to another file: a linked one or one in the book, which keeps the dialect and the unknown keys of the reference it replaces. */
+export function relocatedReference(previous: unknown, path: string, linked: boolean): TextReference {
+  const { path: _path, linked: _linked, ...kept } = previous && typeof previous === 'object' ? previous as Record<string, unknown> : {};
+  return (linked ? { ...kept, path, linked: true } : Object.keys(kept).length ? { ...kept, path } : path) as TextReference;
+}
 export type SourceKind = 'photo' | 'markdown' | 'file';
 export type SourceKey = `${SourceKind}:${string}`;
-export const sourcePath = (source: SourceReference | { path: string }) => typeof source === 'string' ? source : source.path;
-export const sourceFileName = (source: SourceReference | { path: string }) => readableFileName(sourcePath(source));
-export const sourceLinked = (source: SourceReference | { path: string; linked?: boolean }) => typeof source !== 'string' && 'linked' in source && source.linked === true;
+export const sourcePath = (source: SourceReference | TextReference | { path: string }) => typeof source === 'string' ? source : source.path;
+export const sourceFileName = (source: SourceReference | TextReference | { path: string }) => readableFileName(sourcePath(source));
+export const sourceLinked = (source: SourceReference | TextReference | { path: string; linked?: boolean }) => typeof source !== 'string' && 'linked' in source && source.linked === true;
 /** Where a file source is: relative to the book, or `linked`, an absolute path elsewhere on this Mac. */
 export type SourceFile = { path: string; linked: boolean };
 type SourceBase<K extends SourceKind> = { key: `${K}:${string}`; kind: K; id: string;
@@ -57,8 +83,13 @@ export type SourceStatus = SourceEntry & { state: SourceState; problem?: string;
   pending?: boolean;
   /** The photo's aspect ratio changed in its source after it was placed: a crop may frame another part of it. */
   reshaped?: boolean;
-  /** A linked text in an Obsidian vault (a folder above it holds `.obsidian`): it can be opened there. */
-  obsidian?: true };
+  /**
+   * The app that owns the file and can open it, such as Obsidian for a note in a vault (ADR 0015, App integrations).
+   * Menus and the Inspector offer Open in `label`; nothing in the renderer knows which app it is.
+   */
+  openIn?: { id: string; label: string } };
+/** What a menu or button that opens a source in its app says. */
+export const openInLabel = (app: { label: string }) => 'Open in ' + app.label;
 /** What a Book check error for an unavailable original adds after its cause; the export summary strips it again. */
 export const cachedPreviewNote = '. Showing a cached preview; the original is required for print.';
 /** A Book check error's text for an unavailable original, on a spread or the cover: its cause, which may end with a full stop of its own, and the note. */

@@ -1,15 +1,20 @@
 import { stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import type { AppIntegration } from './integration';
 
 /**
  * Obsidian keeps its notes as Markdown files in a folder, its vault, recognised by the `.obsidian` folder of settings at
- * its top. A linked text inside one is offered Open in Obsidian, which hands its path to Obsidian's own URL scheme.
+ * its top. A note in one is written in Obsidian's dialect (src/dialects/obsidian.ts) and is offered Open in Obsidian,
+ * which hands its path to Obsidian's own URL scheme. This file and the dialect are all the app knows of Obsidian.
  */
 const remembered = new Map<string, { vault: string | undefined; until: number }>();
 // A folder that becomes a vault, or stops being one, is noticed again after this long.
 const remember = 60_000;
 
-/** The vault folder a file is in, or undefined. Looks at each folder above the file, nearest first. */
+/**
+ * The vault folder a file is in, or undefined. Tests whether `.obsidian` exists in each folder above the file, nearest
+ * first, and nothing else: no folder is listed and no file read (ADR 0005, revised for ADR 0015).
+ */
 export async function obsidianVault(file: string, now = Date.now()): Promise<string | undefined> {
   const looked: string[] = [];
   let vault: string | undefined;
@@ -30,3 +35,16 @@ export const obsidianURL = (file: string) => 'obsidian://open?path=' + encodeURI
 
 /** Forgets what was found: for tests. */
 export function forgetObsidianVaults() { remembered.clear(); }
+
+export const obsidian: AppIntegration = {
+  id: 'obsidian',
+  label: 'Obsidian',
+  dialect: 'obsidian',
+  extensions: ['.md', '.markdown'],
+  claims: async (file) => await obsidianVault(file) !== undefined,
+  async open(file) {
+    // Electron is loaded here so that the rest of this file runs without it, as in the unit tests.
+    try { await (await import('electron')).shell.openExternal(obsidianURL(file)); }
+    catch { throw new Error('Obsidian could not be opened. Is it installed?'); }
+  },
+};

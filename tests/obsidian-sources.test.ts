@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileStamp } from '../desktop/file-stamp';
-import { forgetObsidianVaults, obsidianURL, obsidianVault } from '../desktop/obsidian';
+import { forgetObsidianVaults, obsidianURL, obsidianVault } from '../desktop/integrations/obsidian';
+import { integrationFor } from '../desktop/integrations';
 import { renamedOriginal } from '../desktop/renamed-originals';
 
 async function vault() {
@@ -52,15 +53,14 @@ test('a renamed note is found in its folder by its file, not its name', async (t
   assert.equal(await renamedOriginal(before, stamp), after);
 });
 
-test('a note moved to another folder of its vault is found there; one outside a vault only in its folder', async (t) => {
+test('a note moved to another folder is not followed, in a vault or outside one', async (t) => {
   const root = await vault();
   t.after(() => rm(root, { recursive: true, force: true }));
   const before = join(root, 'Vault', 'Portugal', 'Day.md');
   await writeFile(before, 'Text.');
   const stamp = await observation(before);
-  const after = join(root, 'Vault', 'Archive', '2026', 'Day.md');
-  await rename(before, after);
-  assert.equal(await renamedOriginal(before, stamp), after);
+  await rename(before, join(root, 'Vault', 'Archive', '2026', 'Day.md'));
+  assert.equal(await renamedOriginal(before, stamp), undefined);
 
   const plain = join(root, 'Plain', 'Notes.md');
   await writeFile(plain, 'Text.');
@@ -68,6 +68,16 @@ test('a note moved to another folder of its vault is found there; one outside a 
   await mkdir(join(root, 'Plain', 'Sub'));
   await rename(plain, join(root, 'Plain', 'Sub', 'Notes.md'));
   assert.equal(await renamedOriginal(plain, plainStamp), undefined);
+});
+
+test('a Markdown file in a vault is Obsidian\'s, with its dialect; any other file is no app\'s', async (t) => {
+  const root = await vault();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = await integrationFor(join(root, 'Vault', 'Portugal', 'Day.md'));
+  assert.deepEqual(app && [app.id, app.label, app.dialect], ['obsidian', 'Obsidian', 'obsidian']);
+  assert.equal(await integrationFor(join(root, 'Plain', 'Notes.md')), undefined);
+  // A track kept in a vault is a file of the vault, not a note.
+  assert.equal(await integrationFor(join(root, 'Vault', 'Portugal', 'Route.gpx')), undefined);
 });
 
 test('a file in the trash, another extension or another file with the name is not taken for the original', async (t) => {
@@ -104,5 +114,5 @@ test('a note renamed only in case is found by its real name, which an unapproved
   const movedStamp = await observation(moved);
   await rename(moved, join(root, 'Vault', 'Archive', '2026', 'Day.md'));
   assert.equal(await renamedOriginal(moved, movedStamp, true), undefined);
-  assert.equal(await renamedOriginal(moved, movedStamp), join(root, 'Vault', 'Archive', '2026', 'Day.md'));
+  assert.equal(await renamedOriginal(moved, movedStamp), undefined);
 });

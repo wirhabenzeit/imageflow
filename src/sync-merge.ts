@@ -3,7 +3,7 @@ import { parameterValues } from './asset-usage';
 import { canonicalJson } from './canonical-json';
 import { photoIndexSchema, projectSchema, storedBoxes, withBookFormat } from './project';
 import type { BoxState, PhotoIndex, Project, SpreadState } from './project';
-import { sourceLinked, sourcePath } from './source-locations';
+import { sourceLinked, sourcePath, textDialectId } from './source-locations';
 import type { SourceReference } from './source-locations';
 import { locatorKindOf, portableEntry, readLocator } from './source-locator';
 import type { CommitHeader } from './sync-snapshot';
@@ -1023,7 +1023,10 @@ function mergeSpread(
 
 /** Portable form of a text/file source reference so linked paths never falsely collide across Macs. */
 const portableSourceRef = (ref: unknown) =>
-  isPlainObject(ref) && ref.linked === true ? { linked: true } : ref;
+  isPlainObject(ref) && ref.linked === true ? { linked: true, ...(textDialectId(ref) ? { dialect: textDialectId(ref) } : {}) } : ref;
+
+// The path of a reference to a file in the book, which a text in a dialect names in an object.
+const ownedPath = (ref: unknown) => typeof ref === 'string' ? ref : isPlainObject(ref) && ref.linked !== true && typeof ref.path === 'string' ? ref.path : undefined;
 
 function mergeSourceRefMap(
   ctx: MergeCtx,
@@ -1065,8 +1068,8 @@ function mergeSourceRefMap(
     }
     const winner = chooseSide(ctx, kind, [section, id]);
     recordConflict(ctx, kind, [section, id], `${noun} “${id}” source`, {
-      localSummary: summarizeValue(typeof l === 'string' ? l : undefined, 'Linked on this Mac'),
-      remoteSummary: summarizeValue(typeof r === 'string' ? r : undefined, 'Linked on other Mac'),
+      localSummary: summarizeValue(ownedPath(l), 'Linked on this Mac'),
+      remoteSummary: summarizeValue(ownedPath(r), 'Linked on other Mac'),
       winner,
     });
     result[id] = winner === 'local' ? l : r;

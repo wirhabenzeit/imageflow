@@ -2,6 +2,7 @@ import { canonicalJson } from './canonical-json';
 import { bookFormatOf, withBookFormat } from './project';
 import type { PhotoIndex, Project } from './project';
 import { portableEntry } from './source-locator';
+import { textDialectId } from './source-locations';
 
 /**
  * The portable book-state revision (ADR 0010, Guardrail 5): a hash of what the user authored, identical on every Mac
@@ -23,9 +24,10 @@ export type BookStateInputs = {
 
 const revisionVersion = 'imageflow-book-state-1';
 
-// A linked reference keeps `linked: true` and loses its machine-local path.
+// A linked reference keeps `linked: true` and loses its machine-local path. The dialect a text is written in is book
+// state on every Mac (ADR 0015), so it stays.
 const portableReference = (reference: unknown) => reference !== null && typeof reference === 'object' && (reference as { linked?: unknown }).linked === true
-  ? { linked: true } : reference;
+  ? { linked: true, ...(textDialectId(reference) ? { dialect: textDialectId(reference) } : {}) } : reference;
 const portableReferences = (references: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(references).map(([id, reference]) => [id, portableReference(reference)]));
 

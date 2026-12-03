@@ -1,5 +1,6 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import type { Blockquote, Definition, Paragraph, PhrasingContent, RootContent, Root } from 'mdast';
+import type { Definition, RootContent, Root } from 'mdast';
+import type { DialectInline, TextDialect } from './text-dialect';
 import { splitFrontmatter } from './frontmatter';
 
 function escape(text: string) {
@@ -20,195 +21,73 @@ export type MarkdownBlock = {
 
 const blockTypes = { paragraph: 'paragraph', heading: 'heading', blockquote: 'blockquote', list: 'list', thematicBreak: 'rule' } as const;
 
-/*
- * Obsidian's additions to Markdown (docs/guide/books-and-sources.md#texts-from-obsidian), as a book prints them: a wikilink
- * `[[Note]]` or `[[Note|shown]]` is its text, an embed `![[photo.jpg]]` and a comment `%%…%%` are left out, a
- * highlight `==…==` is a `<mark>`, and a callout `> [!note] Title` is a blockquote marked `data-callout="note"` whose
- * title, if it has one, is a paragraph marked `data-callout-title` that stays with what follows it. The file is never changed.
- */
-const obsidianTokens = /%%|==|(!?)\[\[([^[\]\n|]*)(?:\|([^[\]\n]*))?\]\]/g;
+const attributesOf = (attributes: Record<string, string> | undefined) =>
+  Object.entries(attributes ?? {}).map(([name, value]) => ' ' + name + '="' + escape(value) + '"').join('');
 
-/** What a wikilink shows: its alias, or its target as Obsidian's reading view writes it (`Note > Heading`). */
-export function wikilinkText(target: string, alias: string | undefined) {
-  if (alias?.trim()) return alias.trim();
-  const [note, ...headings] = target.split('#').map((part) => part.trim());
-  return [note, ...headings.filter((heading) => heading && !heading.startsWith('^'))].filter(Boolean).join(' > ');
-}
-
-type Piece = { node: RootContent } | { text: string } | { delimiter: '%%' | '==' };
-type Inline = { node: RootContent } | { text: string } | { mark: 'open' | 'close' };
-
-/**
- * The children of one node with Obsidian's inline syntax resolved. Delimiters pair in order among the node's own
- * children, so a highlight may span emphasis inside it; one without a partner stays as it was typed.
- */
-function inline(children: readonly RootContent[]): Inline[] {
-  const pieces: Piece[] = [];
-  for (const node of children) {
-    if (node.type !== 'text') { pieces.push({ node }); continue; }
-    let last = 0;
-    for (const match of node.value.matchAll(obsidianTokens)) {
-      if (match.index > last) pieces.push({ text: restore(node.value.slice(last, match.index)) });
-      last = match.index + match[0].length;
-      if (match[0] === '%%' || match[0] === '==') pieces.push({ delimiter: match[0] });
-      else if (!match[1]) pieces.push({ text: wikilinkText(restore(match[2]), match[3] === undefined ? undefined : restore(match[3])) });
-    }
-    if (last < node.value.length) pieces.push({ text: restore(node.value.slice(last)) });
-  }
-  const paired = (delimiter: '%%' | '==', list: Piece[]) => {
-    const at = list.flatMap((piece, i) => 'delimiter' in piece && piece.delimiter === delimiter ? [i] : []);
-    return { at, unpaired: at.length % 2 ? at[at.length - 1] : -1 };
-  };
-  // Comments first: what they hold is gone, highlight delimiters too.
-  const comments = paired('%%', pieces);
-  const kept: Piece[] = [];
-  let inComment = false;
-  pieces.forEach((piece, i) => {
-    if (comments.at.includes(i) && i !== comments.unpaired) { inComment = !inComment; return; }
-    if (inComment) return;
-    kept.push(i === comments.unpaired ? { text: '%%' } : piece);
-  });
-  const marks = paired('==', kept);
-  let open = false;
-  return kept.map((piece, i): Inline => {
-    if (!('delimiter' in piece)) return piece;
-    if (piece.delimiter === '%%' || i === marks.unpaired) return { text: piece.delimiter };
-    open = !open;
-    return { mark: open ? 'open' : 'close' };
-  });
-}
-
-/*
- * Characters of the source that Markdown would read otherwise than Obsidian does stand in for themselves as
- * placeholders while it is parsed, one UTF-16 unit each, so offsets still count from the start of the file: an
- * escaped `\%%` or `\==` is no delimiter, and `*` or `_` in a wikilink is no emphasis. Text is restored as it prints.
- */
-const placeholders: Record<string, string> = { '\uE000': '%', '\uE001': '=', '\uE002': '*', '\uE003': '_', '\uE004': '' };
-const restore = (text: string) => text.replace(/[\uE000-\uE004]/g, (char) => placeholders[char]);
-
-/**
- * The source as it is parsed. Code is left as written. A comment that spans lines may hold whole blocks, so it is
- * blanked before parsing, the way the header is; one within a line is resolved with the line's text.
- */
-function prepare(body: string) {
-  if (!/%%|\\[%=]|\[\[/.test(body)) return body;
-  const code: [number, number][] = [];
-  const collect = (node: Root | RootContent) => {
-    if ((node.type === 'code' || node.type === 'inlineCode') && node.position) code.push([node.position.start.offset!, node.position.end.offset!]);
-    else if ('children' in node) node.children.forEach(collect);
-  };
-  collect(fromMarkdown(body));
-  const inCode = (at: number) => code.some(([start, end]) => at >= start && at < end);
-  const chars = body.split('');
-  for (const match of body.matchAll(/\\+(?=%%|==)/g)) {
-    // An odd run of backslashes escapes the delimiter after it; an even one escapes itself.
-    const at = match.index + match[0].length - 1;
-    if (match[0].length % 2 && !inCode(at)) { chars[at] = '\uE004'; chars[at + 1] = chars[at + 1] === '%' ? '\uE000' : '\uE001'; }
-  }
-  for (const match of chars.join('').matchAll(/!?\[\[[^[\]\n]*\]\]/g)) {
-    for (let at = match.index; at < match.index + match[0].length; at++) {
-      if ((chars[at] === '*' || chars[at] === '_') && !inCode(at)) chars[at] = chars[at] === '*' ? '\uE002' : '\uE003';
-    }
-  }
-  const at = [...chars.join('').matchAll(/%%/g)].map((match) => match.index).filter((index) => !inCode(index));
-  for (let i = 0; i + 1 < at.length; i += 2) {
-    const [start, end] = [at[i], at[i + 1] + 2];
-    if (chars.slice(start, end).includes('\n')) for (let k = start; k < end; k++) if (chars[k] !== '\n' && chars[k] !== '\r') chars[k] = ' ';
-  }
-  return chars.join('');
-}
-
-const calloutMarker = /^\[!([^\]\s]+)\][+-]?[ \t]*/;
-type Callout = { type: string; title?: Paragraph; body?: Paragraph };
-/** A blockquote that is an Obsidian callout: its type, its title line and the rest of its first paragraph. */
-function calloutOf(node: Blockquote): Callout | undefined {
-  const first = node.children[0];
-  const lead = first?.type === 'paragraph' ? first.children[0] : undefined;
-  const marker = lead?.type === 'text' ? calloutMarker.exec(lead.value) : null;
-  if (!marker || first?.type !== 'paragraph' || lead?.type !== 'text') return;
-  const children: PhrasingContent[] = [{ ...lead, value: lead.value.slice(marker[0].length) }, ...first.children.slice(1)];
-  // The title is the rest of the marker's line, which may end in a hard break; the paragraph's next lines are the
-  // callout's first paragraph.
-  const split = children.findIndex((child) => child.type === 'break' || child.type === 'text' && child.value.includes('\n'));
-  let title = children, body: PhrasingContent[] = [];
-  if (split >= 0 && children[split].type === 'break') {
-    title = children.slice(0, split);
-    body = children.slice(split + 1);
-    if (body[0]?.type === 'text') body[0] = { ...body[0], value: body[0].value.replace(/^\n/, '') };
-  } else if (split >= 0) {
-    const text = children[split] as Extract<PhrasingContent, { type: 'text' }>;
-    const cut = text.value.indexOf('\n');
-    title = [...children.slice(0, split), { type: 'text', value: text.value.slice(0, cut) }];
-    body = [{ type: 'text', value: text.value.slice(cut + 1) }, ...children.slice(split + 1)];
-  }
-  const filled = (list: PhrasingContent[]) => list.some((child) => child.type !== 'text' || child.value.trim());
-  // The title paragraph takes the blockquote's own offset: the flow tells elements apart by tag and offset.
-  return { type: marker[1].toLowerCase(),
-    ...(filled(title) ? { title: { type: 'paragraph', children: title, ...(node.position ? { position: node.position } : {}) } } : {}),
-    ...(filled(body) ? { body: { ...first, children: body } } : {}) };
-}
-const calloutChildren = (node: Blockquote, callout: Callout) =>
-  [...(callout.title ? [callout.title] : []), ...(callout.body ? [callout.body] : []), ...node.children.slice(1)];
-
-function plain(node: Root | RootContent): string {
-  if (node.type === 'text') return restore(node.value);
-  if (node.type === 'inlineCode') return node.value;
-  if (node.type === 'break') return ' ';
-  if (!('children' in node)) return '';
-  const block = node.type === 'root' || node.type === 'blockquote' || node.type === 'list' || node.type === 'listItem';
-  const callout = node.type === 'blockquote' ? calloutOf(node) : undefined;
-  const children = callout ? calloutChildren(node as Blockquote, callout).map(plain)
-    : inline(node.children).map((part) => 'node' in part ? plain(part.node) : 'text' in part ? part.text : '');
-  return children.filter((text) => !block || text).join(block ? '\n' : '');
-}
-
-export function markdownToHtml(source: string) {
-  return markdownBlocks(source).map(({ html }) => html).join('');
+/** A text as HTML. `dialect` is the syntax the text is written in beyond Markdown (src/text-dialect.ts), if any. */
+export function markdownToHtml(source: string, dialect?: TextDialect) {
+  return markdownBlocks(source, dialect).map(({ html }) => html).join('');
 }
 
 // Keep source offsets for the continuation engine from the text-flow spike. A YAML header is not part of the text;
-// it is blanked in place, so offsets still count from the start of the file.
-export function markdownBlocks(source: string): MarkdownBlock[] {
-  const root = fromMarkdown(prepare(splitFrontmatter(source).body));
+// it is blanked in place, so offsets still count from the start of the file. A dialect is asked at four points, and
+// nothing here knows what it adds: before parsing, for the text of a node, for a node's inline content and for a blockquote.
+export function markdownBlocks(source: string, dialect?: TextDialect): MarkdownBlock[] {
+  const body = splitFrontmatter(source).body;
+  const root = fromMarkdown(dialect?.prepare?.(body) ?? body);
   const definitions = new Map<string, Definition>();
   function collect(node: Root | RootContent) {
     if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
     if ('children' in node) node.children.forEach(collect);
   }
   collect(root);
-  const titles = new WeakSet<Paragraph>();
+  const shown = (value: string) => dialect?.text?.(value) ?? value;
+  const parts = (children: readonly RootContent[]): DialectInline[] => dialect?.inline?.(children) ?? children.map((node) => ({ node }));
+  const quoted = (node: RootContent) => node.type === 'blockquote' ? dialect?.quote?.(node) : undefined;
 
-  function render(node: Root | RootContent, tight = false, inner = false): string {
+  function plain(node: Root | RootContent): string {
+    if (node.type === 'text') return shown(node.value);
+    if (node.type === 'inlineCode') return node.value;
+    if (node.type === 'break') return ' ';
+    if (!('children' in node)) return '';
+    const block = node.type === 'root' || node.type === 'blockquote' || node.type === 'list' || node.type === 'listItem';
+    const quote = node.type === 'root' ? undefined : quoted(node);
+    const children = quote ? quote.children.map((child) => plain(child.node))
+      : parts(node.children).map((part) => 'node' in part ? plain(part.node) : 'text' in part ? part.text : '');
+    return children.filter((text) => !block || text).join(block ? '\n' : '');
+  }
+
+  function render(node: Root | RootContent, tight = false, inner = false, attributes = ''): string {
     const range = node.position ? ' data-s="' + node.position.start.offset + '" data-e="' + node.position.end.offset + '"' : '';
-    const children = () => 'children' in node ? inline(node.children)
-      .map((part) => 'node' in part ? render(part.node) : 'text' in part ? escape(part.text) : part.mark === 'open' ? '<mark>' : '</mark>').join('') : '';
+    const children = () => 'children' in node ? parts(node.children)
+      .map((part) => 'node' in part ? render(part.node) : 'text' in part ? escape(part.text) : 'open' in part ? '<' + part.open + '>' : '</' + part.close + '>').join('') : '';
     const wrap = (tag: string, html = children(), attrs = '') => inner ? html : '<' + tag + range + attrs + '>' + html + '</' + tag + '>';
     switch (node.type) {
       case 'root': return children();
       case 'paragraph': {
-        // A paragraph that held only an embed or a comment prints nothing.
+        // A paragraph that holds nothing that prints, such as only an image or what a dialect leaves out, prints nothing.
         const html = children();
         if (!html.trim()) return '';
-        return tight ? html : wrap('p', html, titles.has(node) ? ' data-callout-title="" data-keep-next=""' : '');
+        return tight ? html : wrap('p', html, attributes);
       }
-      // A heading, quote or list item that held only an embed or a comment prints nothing either.
+      // A heading, quote or list item that holds nothing that prints is left out too.
       case 'heading': { const html = children(); return html.trim() ? wrap('h' + node.depth, html) : ''; }
-      case 'text': return escape(restore(node.value));
+      case 'text': return escape(shown(node.value));
       case 'emphasis': return wrap('em');
       case 'strong': return wrap('strong');
       case 'link':
       case 'linkReference': {
         const found = node.type === 'link' ? node.url : definitions.get(node.identifier)?.url;
-        const url = found && restore(found);
+        const url = found && shown(found);
         return url && /^(https?:|mailto:)/i.test(url) ? wrap('a', children(), ' href="' + escape(url) + '"') : children();
       }
       case 'inlineCode': return wrap('code', escape(node.value));
       case 'break': return '<br>';
       case 'blockquote': {
-        const callout = calloutOf(node);
-        if (!callout) { const html = children(); return html.trim() ? wrap('blockquote', html) : ''; }
-        if (callout.title) titles.add(callout.title);
-        return wrap('blockquote', calloutChildren(node, callout).map((child) => render(child)).join(''), ' data-callout="' + escape(callout.type) + '"');
+        const quote = quoted(node);
+        if (!quote) { const html = children(); return html.trim() ? wrap('blockquote', html) : ''; }
+        // What the dialect made of it is rendered as it handed it over, and kept even when empty: its attributes say something.
+        return wrap('blockquote', quote.children.map((child) => render(child.node, false, false, attributesOf(child.attributes))).join(''), attributesOf(quote.attributes));
       }
       case 'list': {
         const start = node.ordered && node.start != null ? ' start="' + node.start + '"' : '';

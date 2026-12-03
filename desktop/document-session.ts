@@ -1558,8 +1558,8 @@ export class DocumentSession {
   private followingRenames = false;
   private followRenamesAgain = false;
   /**
-   * Linked texts and files that an app renamed or moved, such as Obsidian when a note's title changes, are found again
-   * by their file and located there (ADR 0005, revised): the book refers to the new path, approved like the old one.
+   * Linked texts and files that an app renamed in their folder, such as Obsidian when a note's title changes, are found
+   * again by their file and located there (ADR 0005, revised): the book refers to the new path, approved like the old one.
    * A file is looked for once a while after it went missing, so editing a book with a missing original costs nothing.
    * One whose name changed only in case is at its path still for a case-insensitive volume, but no longer approved there.
    */

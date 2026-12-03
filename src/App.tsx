@@ -28,7 +28,7 @@ import { commandState } from './commands';
 import type { ActiveBookEditor, BookMenuState, TaskProgress } from './desktop';
 import { TaskStatus, taskProgress } from './TaskStatus';
 import { bookName } from './book-name';
-import { sourceEntries, sourceProvider } from './source-locations';
+import { openInLabel, sourceEntries, sourceProvider } from './source-locations';
 import type { ImportMode } from './source-locations';
 import { showsInLightroom, showsInPhotos } from './asset-menu';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -1478,8 +1478,9 @@ export function App() {
     if (source) items.push({ type: 'separator' }, 'asset-preview', 'box-show-assets',
       ...(entry && sourceProvider(entry) === 'lightroom' ? [{ command: 'asset-show-lightroom' as const, enabled: showsInLightroom(summary, entry) }] : []),
       ...(entry && sourceProvider(entry) === 'photos' ? [{ command: 'asset-show-photos' as const, enabled: showsInPhotos(summary, entry) }] : []),
-      // A text linked from an Obsidian vault opens there, as from its menu in Assets.
-      ...(source?.kind === 'text' && summary.sources?.['markdown:' + source.id]?.obsidian ? ['asset-open-obsidian' as const] : []),
+      // A text linked from an app's own folder, such as an Obsidian vault, opens there, as from its menu in Assets.
+      ...(source?.kind === 'text' && summary.sources?.['markdown:' + source.id]?.openIn
+        ? [{ command: 'asset-open-app' as const, label: openInLabel(summary.sources['markdown:' + source.id].openIn!) }] : []),
       // Alone at the end, as Remove from Book is in an asset's menu.
       { type: 'separator' }, photo ? 'box-remove-photo' : 'box-remove-text');
     const result = await api.showContextMenu(items, { ...menuState, editing: false });
@@ -1500,7 +1501,7 @@ export function App() {
       case 'asset-preview': if (source) setQuick(source); break;
       case 'asset-show-lightroom': if (entry) void runSourceAction({ action: 'show-lightroom', keys: [entry.key] }); break;
       case 'asset-show-photos': if (entry) void runSourceAction({ action: 'show-photos', keys: [entry.key] }); break;
-      case 'asset-open-obsidian': if (source?.kind === 'text') void runSourceAction({ action: 'open-obsidian', keys: ['markdown:' + source.id] }); break;
+      case 'asset-open-app': if (source?.kind === 'text') void runSourceAction({ action: 'open-app', keys: ['markdown:' + source.id] }); break;
       case 'box-show-assets': if (source) showInAssets(source); break;
       case 'box-remove-photo': case 'box-remove-text': {
         const update = (spread: SpreadState) => { spread.boxes[top.id] = boxBase(spread.boxes[top.id]); };

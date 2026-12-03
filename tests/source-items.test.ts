@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { excerpt, sourceTitle, textChoices, textMenuChoices, words } from '../src/source-items';
+import { obsidian } from '../src/dialects/obsidian';
 import { projectSchema } from '../src/project';
 import { sourceFileName, storedFileName } from '../src/source-locations';
 
@@ -61,9 +62,11 @@ test('the text box menu names texts by heading and date, not by file name (F-043
 
 test('a text from Obsidian counts and shows as it prints: links by their text, without embeds and comments', () => {
   const note = '---\ntitle: Odeceixe – Monchique\n---\n\n> [!tip] Lunch\n> Fish in [[Monchique|town]] ==twice== %%check the price%% then ![[IMG_1.jpg]] [[Sagres#Cape]].\n';
-  assert.equal(excerpt(note).body, 'Lunch Fish in town twice then Sagres > Cape.');
-  assert.equal(words(note), 8);
-  assert.equal(excerpt('A == b and [[Sagres#Cape| ]].').body, 'A == b and Sagres > Cape.');
+  assert.equal(excerpt(note, obsidian).body, 'Lunch Fish in town twice then Sagres > Cape.');
+  assert.equal(words(note, obsidian), 8);
+  assert.equal(excerpt('A == b and [[Sagres#Cape| ]].', obsidian).body, 'A == b and Sagres > Cape.');
+  // As plain Markdown, which is what a text without a dialect is, the markers count as words do.
+  assert.equal(words('To [[Sagres|the cape]] %%check the price%%.'), 6);
 });
 
 test('a text is named by its heading or header title wherever it is named, else by its file', () => {
