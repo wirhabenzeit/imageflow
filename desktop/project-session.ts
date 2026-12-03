@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { ProjectFiles } from '../src/project';
+import type { Project, ProjectFiles } from '../src/project';
+import { textDialectId, withTextDialect } from '../src/source-locations';
 import { locatorOf, relocatedEntry } from '../src/source-locator';
 import type { HistoryState } from '../src/desktop';
 import { updateProject } from './project';
@@ -7,6 +8,13 @@ import type { SaveCheckpoint } from './persistence';
 import type { OpenProject } from './project';
 import { ProjectInputIndex } from './revisions';
 import { CheckRenditionCache } from './check-cache';
+
+/**
+ * The texts of an earlier state with the references the book has now: where a text is, is never undone (a location
+ * repair survives), but the dialect it is written in is book state like any setting (ADR 0015) and goes back.
+ */
+export const textsAt = (then: Project['texts'], now: Project['texts']): Project['texts'] => ({ ...then,
+  ...Object.fromEntries(Object.entries(now).map(([id, reference]) => [id, Object.hasOwn(then, id) ? withTextDialect(reference, textDialectId(then[id])) : reference])) });
 
 type Membership = { photos: string[]; texts: string[]; files: string[] };
 type Entry = { files: ProjectFiles; label: string; membership?: Membership };
@@ -98,7 +106,7 @@ export class ProjectSession {
 
   async revertOpened() {
     const files = filesOf(this.opened);
-    files.project.texts = { ...files.project.texts, ...this.book.project.texts };
+    files.project.texts = textsAt(files.project.texts, this.book.project.texts);
     files.project.files = { ...files.project.files, ...this.book.project.files };
     files.photoIndex = { ...this.book.photoIndex, ...files.photoIndex };
     for (const [id, current] of Object.entries(this.book.photoIndex)) {
@@ -116,7 +124,7 @@ export class ProjectSession {
     if (!entry) return this.book;
     const files = filesOf(entry.files);
     // Keep registered sources, including file parameters, available to retained state and future Redo.
-    files.project.texts = { ...files.project.texts, ...this.book.project.texts };
+    files.project.texts = textsAt(files.project.texts, this.book.project.texts);
     files.project.files = { ...files.project.files, ...this.book.project.files };
     files.photoIndex = { ...this.book.photoIndex, ...files.photoIndex };
     for (const [id, current] of Object.entries(this.book.photoIndex)) {

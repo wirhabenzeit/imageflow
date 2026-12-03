@@ -98,6 +98,19 @@ Apple Photos needs macOS 15.2 or later. Only still photos can be linked. A synce
 
 ImageFlow reloads photos, Markdown and template files after changes on disk. **Edit in Default App** in the text Inspector opens a text's Markdown file in your default editor. External file edits are separate from the book's Undo history.
 
+A linked text or file that is renamed where it is, as Obsidian does when you rename a note, is followed to its new name: the book links the new file, and nothing needs to be located. ImageFlow looks for the file itself in the same folder, not for another file with the same name. A file moved to another folder, deleted, or replaced by a copy stays missing; locate it as usual.
+
+## Texts from Obsidian
+
+An Obsidian vault is a folder of Markdown files, so its notes are linked like any text: uncheck **Assets → Copy Imported Files into Book** and import them, or drop them on a text box. Edits in Obsidian show in the book as you save them.
+
+A note imported from a vault is marked as written in Obsidian's syntax: the Inspector shows **Syntax: Obsidian**. That stays with the text when you copy it into the book or open the book on another Mac, so it prints the same everywhere. Any other text is plain Markdown, where `[[…]]`, `==…==` and `%%…%%` print as typed. Change **Syntax** in the Inspector for a note you exported from Obsidian before importing it, or to turn the syntax off.
+
+- **Header:** a note's properties are its YAML header. Its `title` heads the text's tile in the Texts tab and names it in menus, its `date` tells days apart in menus, and templates read the fields they understand (see [Text metadata](../template-api/boxes-and-elements.md#text-metadata)). A property that holds a list of objects, such as the starter's `places`, shows as raw JSON in Obsidian's Properties view and can be edited in source mode; ImageFlow reads it either way.
+- **What prints**, for a text in Obsidian's syntax: a link `[[Sagres]]` prints as *Sagres*, and `[[Sagres|the cape]]` as *the cape*. Embeds such as `![[IMG_1234.jpg]]` and comments `%%…%%` are left out, so a comment is a good place for notes to yourself. A highlight `==…==` prints marked, and a callout `> [!note] Title` as a quote with its title, without the marker. How marks and callouts look is up to the template.
+- **Open in Obsidian:** a linked text inside a vault offers **Open in Obsidian** in its menu, the Inspector and its box's menus. It opens the note in Obsidian, which needs to know the vault: open it there once first. It takes the place of **Edit in Default App** for that text.
+- **Renaming:** renaming a note keeps it in the book (above). After moving a note to another folder of the vault, choose **Locate…** for it.
+
 ## Sync between Macs
 
 Books sync between your Macs through an S3-compatible bucket or iCloud, set up once per Mac in **Settings → Sync**. See [Syncing books between Macs](sync.md).

@@ -1,6 +1,6 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import type { SourceReference } from '../src/source-locations';
+import type { TextReference } from '../src/source-locations';
 import { sourceLinked, sourcePath } from '../src/source-locations';
 import { originalPath } from './source-store';
 
@@ -12,7 +12,7 @@ export async function editableMarkdown(path: string) {
   return actual;
 }
 
-export async function textSourcePath(folder: string, source: SourceReference, id = 'editor') {
+export async function textSourcePath(folder: string, source: TextReference, id = 'editor') {
   return editableMarkdown(await originalPath(folder, { key: 'markdown:' + id, kind: 'markdown', path: sourcePath(source), linked: sourceLinked(source) }));
 }
 

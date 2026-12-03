@@ -30,6 +30,7 @@ import { coverInstance, coverSheet, frameView, scopeSpread, scopeState, sheetIn 
 import { sheetTemplate } from './cover-sheet';
 import type { FixtureMarking, PageSide, RenderProject, SpreadState, Values } from './project';
 import { composeHtml, markdownToHtml } from './markdown';
+import { textDialect } from './dialects';
 import { splitFrontmatter } from './frontmatter';
 import { languageHint, languageTag } from './language';
 import { isParameterValue, parameterWarnings, resolveParams, resolveValue } from './parameters';
@@ -1497,8 +1498,8 @@ function decodable(root: ParentNode): HTMLImageElement[] {
 // The HTML a text flows as: its Markdown, or what the composition named by the box it starts in makes of its blocks.
 // The composition renders off the page, once per text, before the flow.
 function textHtml(template: Template, book: RenderProject, source: string, composition: string | undefined, spread: string, page?: PageSide) {
-  if (!composition) return markdownToHtml(book.texts[source]);
-  const { element, blocks } = textComposition(template, book, composition, book.texts[source], spread, page);
+  if (!composition) return markdownToHtml(book.texts[source], textDialect(book.project.texts, source));
+  const { element, blocks } = textComposition(template, book, composition, book.texts[source], spread, page, textDialect(book.project.texts, source));
   const host = document.createElement('div');
   let failure: { error: unknown } | undefined;
   const fail = (error: unknown) => { failure ??= { error }; };
@@ -1596,7 +1597,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
     for (const [source, { targets, groups, composition }] of sources) {
       let html: string;
       // A preview has nowhere to report a failing composition; the book's own render does.
-      try { html = textHtml(template, book, source, composition, spreads[index].id); } catch { html = markdownToHtml(book.texts[source]); }
+      try { html = textHtml(template, book, source, composition, spreads[index].id); } catch { html = markdownToHtml(book.texts[source], textDialect(book.project.texts, source)); }
       flow.run(html, targets, 'columns', groups);
     }
     if (crop) {
@@ -2861,7 +2862,7 @@ export async function startRender(root: HTMLElement) {
         errors.push({ ...located(first.spread, 'Composition ' + first.composition + ' could not compose ' + path + ': ' + (error instanceof Error ? error.message : String(error))),
           code: 'text-composition-failed', ...onPage(first.page), box: first.box, source, details: { composition: first.composition ?? '', path },
           suggestion: 'Fix the composition ' + first.composition + ' in the template. Until then the text flows as plain Markdown.' });
-        html = markdownToHtml(book.texts[source]);
+        html = markdownToHtml(book.texts[source], textDialect(book.project.texts, source));
       }
       const result = flow.run(html, boxes, 'columns', stages.map(({ group }) => group));
       // With alignHeads a rectangle can be too short for the room the opening head takes: it holds no text, and the flow

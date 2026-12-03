@@ -14,7 +14,7 @@ export class MarkdownBuffer {
   private timer?: ReturnType<typeof setTimeout>;
   private tail = Promise.resolve();
   private disposed = false;
-  constructor(private identity: Pick<MarkdownState, 'id' | 'name' | 'path' | 'external'>, initial: string,
+  constructor(private identity: Pick<MarkdownState, 'id' | 'name' | 'path' | 'external' | 'dialect'>, initial: string,
     private io: { read(): Promise<string>; write(expected: string, text: string): Promise<void> },
     private changed: (state: MarkdownState) => void, private delay = 650) {
     this.text = this.saved = initial;

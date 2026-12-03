@@ -1,9 +1,11 @@
 import { orderedPhotos, photoGroups, defaultPhotoView } from './photo-view';
 import type { PhotoView } from './photo-view';
 import { photoName, sourceFileName, sourcePath } from './source-locations';
-import type { SourceReference } from './source-locations';
+import type { SourceReference, TextReference } from './source-locations';
 import type { ProjectSummary } from './desktop';
 import { splitFrontmatter } from './frontmatter';
+import { textDialect } from './dialects';
+import type { TextDialect } from './text-dialect';
 import type { TextMetaValue } from './frontmatter';
 
 // Source helpers live outside Sources.tsx so React fast refresh can treat that file as components only.
@@ -23,22 +25,26 @@ export type SourceRef = { kind: SourceKind; id: string };
 export type SourcesTab = SourceKind | 'assets';
 
 // Imported files are stored as "<id>-<name>"; show the original name.
-export const fileName = (path: SourceReference) => sourceFileName(path);
-// A YAML header is not part of the text (src/frontmatter.ts): words, excerpts and previews leave it out.
-export const words = (source: string) => splitFrontmatter(source).body.split(/\s+/).filter(Boolean).length;
+export const fileName = (path: SourceReference | TextReference) => sourceFileName(path);
+// A YAML header is not part of the text (src/frontmatter.ts): words, excerpts and previews leave it out, and what a
+// text's dialect adds to Markdown counts as the page prints it (src/text-dialect.ts).
+const printed = (text: string, dialect: TextDialect | undefined) => dialect?.printed?.(text) ?? text;
+// A word has a letter or digit: a quote's `>` or a list's `-` is none.
+export const words = (source: string, dialect?: TextDialect) => printed(splitFrontmatter(source).body, dialect).split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 
 /** A text's first heading, or its header's title, and the start of its text, for a tile; with the header's fields. */
-export function excerpt(source: string) {
-  const { body: text, meta } = splitFrontmatter(source);
-  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+export function excerpt(source: string, dialect?: TextDialect) {
+  const { body, meta } = splitFrontmatter(source);
+  const lines = printed(body, dialect).split('\n').map((line) => line.trim()).filter(Boolean);
   const title = typeof meta?.title === 'string' && meta.title.trim() ? meta.title.trim() : undefined;
   // The text's own heading when it starts with one, else its header's title. A heading further down names a later
   // section, such as a second day in a diary, not the text.
   const leading = /^#{1,6}\s/.test(lines[0] ?? '') ? lines[0].replace(/^#+\s*/, '') : undefined;
   const heading = leading ?? title;
-  const body = (leading === undefined ? lines : lines.slice(1)).map((line) => line.replace(/^#{1,6}\s+/, '')).join(' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`>#]|^[-+]\s/g, '').slice(0, 4096);
-  return { heading, body, meta };
+  // A quote's `>` goes, not one in the text, such as a link's `Note > Heading`.
+  const start = (leading === undefined ? lines : lines.slice(1)).map((line) => line.replace(/^#{1,6}\s+/, '').replace(/^(?:>\s*)+/, '')).join(' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#]|^[-+]\s/g, '').replace(/\s+/g, ' ').trim().slice(0, 4096);
+  return { heading, body: start, meta };
 }
 
 export function sourceList(summary: ProjectSummary, kind: SourceKind, view?: PhotoView) {
@@ -83,7 +89,7 @@ export function textMenuChoices(summary: Pick<ProjectSummary, 'project' | 'texts
   const files = new Map(textChoices(summary));
   const entries = Object.keys(summary.project.texts).map((id) => {
     const source = summary.texts[id];
-    const { heading, meta } = source === undefined ? { heading: undefined, meta: null } : excerpt(source);
+    const { heading, meta } = source === undefined ? { heading: undefined, meta: null } : excerpt(source, textDialect(summary.project.texts, id));
     const date = typeof meta?.date === 'string' ? dayLabel(meta.date) : undefined;
     const file = files.get(id) ?? id;
     return { id, file, title: heading ? heading + (date ? ' · ' + date : '') : file };
@@ -92,10 +98,11 @@ export function textMenuChoices(summary: Pick<ProjectSummary, 'project' | 'texts
     ? { ...entry, title: entry.title + ' — ' + entry.file } : entry);
 }
 
-// The name shown for a photo or Markdown source.
+// The name shown for a photo or Markdown source: a text's heading or header title, as its tile shows it, else its file's.
 export function sourceTitle(summary: ProjectSummary, kind: SourceKind, id: string) {
   if (kind === 'photo') return photoName(summary, id);
-  return summary.project.texts[id] ? fileName(summary.project.texts[id]) : id;
+  const source = summary.texts[id];
+  return (source !== undefined ? excerpt(source, textDialect(summary.project.texts, id)).heading : undefined) ?? (summary.project.texts[id] ? fileName(summary.project.texts[id]) : id);
 }
 
 // A header value in one line: lists joined, fields of an object named.

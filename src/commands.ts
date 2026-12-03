@@ -85,6 +85,8 @@ export const commandRegistry = {
   'asset-jump': { label: 'Go to Spread', enabled: book },
   'asset-reveal': { label: 'Show in Finder', enabled: book },
   'asset-open': { label: 'Edit in Default App', enabled: book },
+  // Open in the app that owns a linked text (`SourceStatus.openIn`): a menu names the app in the item's label.
+  'asset-open-app': { label: 'Open in App', enabled: book },
   'asset-copy': { label: 'Copy into Book…', enabled: writable },
   'asset-remove': { label: 'Remove from Book', enabled: writable },
   'asset-locate': { label: 'Locate…', enabled: writable },

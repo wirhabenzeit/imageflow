@@ -297,7 +297,7 @@ export type SyncBook = { id: string; open?: true; view: SyncView | null };
  */
 export type LibraryAction = { action: 'download' | 'cancel-download' | 'delete' | 'update'; bookId: string } | { action: 'start' | 'stop' | 'keep-here' | 'sync-again' | 'delete'; id: string };
 
-export type SourceAction = { action: 'retry' | 'refresh' | 'show-lightroom' | 'show-photos' | 'launch' | 'allow' | 'locate' | 'replace' | 'reveal' | 'copy' | 'collect' | 'locate-folder' | 'remove' | 'preview' | 'open' | 'place' | 'jump' | 'import' | 'rename' | 'reveal-leftovers' | 'trash-leftovers'; spread?: string; key?: string; keys?: string[]; accept?: string[]; paths?: string[]; name?: string };
+export type SourceAction = { action: 'retry' | 'refresh' | 'show-lightroom' | 'show-photos' | 'launch' | 'allow' | 'locate' | 'replace' | 'reveal' | 'copy' | 'collect' | 'locate-folder' | 'remove' | 'preview' | 'open' | 'open-app' | 'place' | 'jump' | 'import' | 'rename' | 'reveal-leftovers' | 'trash-leftovers'; spread?: string; key?: string; keys?: string[]; accept?: string[]; paths?: string[]; name?: string };
 
 /** A file in the package that the book no longer uses: its path in the package. */
 export type LeftoverFile = { path: string; size: number; modified: number };
@@ -310,6 +310,8 @@ export type PopupItem = { id?: string; label?: string; type?: 'separator'; enabl
 export const popupShortcuts = new Set(['Backspace', 'Delete', '[', ']']);
 export type MarkdownState = {
   id: string; name: string; path: string; external: boolean; text: string; version: number; basis: number;
+  /** The dialect the text was written in when its editor opened (src/text-dialect.ts), for the preview. */
+  dialect?: string;
   dirty: boolean; saving: boolean; closing?: boolean; error?: string; conflict?: string;
 };
 export type MarkdownAction = { action: 'state' | 'save' } | { action: 'change' | 'closing'; text: string; version: number; basis: number }

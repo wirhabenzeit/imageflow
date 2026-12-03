@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { importModeSchema, sourceReferenceSchema } from './source-locations';
+import { importModeSchema, sourceReferenceSchema, textDialectId, textReferenceSchema } from './source-locations';
 import type { SourceStatus } from './source-locations';
 import type { Dimensions } from './spread';
 import { captureFields } from './photo-metadata';
@@ -59,8 +59,9 @@ const box = object({
 // entry without a `path`, read through a source provider. A book is written in the lowest format that holds all its
 // data, so the format follows `photos.json` as well as `project.json`. Format 5 adds photos turned or mirrored in
 // their box (`rotation`, `mirror`): a build that predates them would show and print such a photo as imported, with a
-// crop that was made for the turned one.
-export const bookFormatVersion = 5;
+// crop that was made for the turned one. Format 6 adds texts written in a dialect of Markdown (ADR 0015): a text
+// reference with `dialect`, which a build that predates it would print as plain Markdown, markers and all.
+export const bookFormatVersion = 6;
 export const newerBookMessage = (version: number) => 'This book was saved by a newer version of ImageFlow (book format ' +
   version + '; this version reads formats up to ' + bookFormatVersion + '). Update ImageFlow to open it. The book was not changed.';
 // Release gates (ADR 0009). Format 2 is defined before this version can handle what it stores, so a book that uses
@@ -84,7 +85,7 @@ export function unsupportedBookMessage(value: unknown): string | undefined {
   if (Array.isArray(spreads) && spreads.some((spread) => gated(spread as GatedSpread | null))) return pagesUnsupportedMessage;
   return undefined;
 }
-const schemaVersion = z.literal([1, 2, 3, 4, bookFormatVersion], {
+const schemaVersion = z.literal([1, 2, 3, 4, 5, bookFormatVersion], {
   error: ({ input }) => typeof input === 'number' && Number.isInteger(input) && input > bookFormatVersion ? newerBookMessage(input) : undefined,
 });
 
@@ -120,17 +121,18 @@ export const spreadSchema = object({
   })).optional(),
 }).refine(({ pages, split }) => !split || !!(pages?.left || pages?.right), { message: 'A spread shown as pages needs the state of at least one page.', path: ['split'] });
 
-export type BookFormat = 1 | 2 | 3 | 4 | 5;
+export type BookFormat = 1 | 2 | 3 | 4 | 5 | 6;
 /**
  * The lowest book format that holds a project and, when given, its photo index. `projectSchema` sees `project.json`
  * alone and gives its lower bound; whatever writes a book passes the photo index too (`withBookFormat`), so a book
  * holding a photo that is not a file is format 4 and refused by every build that cannot read such an entry.
  */
-export function bookFormatOf(project: { cover?: unknown; spreads: readonly { pages?: unknown; split?: unknown; displaced?: unknown }[] },
+export function bookFormatOf(project: { cover?: unknown; texts?: Readonly<Record<string, unknown>>; spreads: readonly { pages?: unknown; split?: unknown; displaced?: unknown }[] },
   photoIndex?: Readonly<Record<string, Readonly<Record<string, unknown>>>>): BookFormat {
   type Stored = { boxes?: Record<string, { rotation?: unknown; mirror?: unknown } | undefined> };
   const turned = (state: unknown) => Object.values((state as Stored | undefined)?.boxes ?? {}).some((box) => !!box && (box.rotation !== undefined || box.mirror !== undefined));
   type Page = Record<string, unknown> | undefined;
+  if (Object.values(project.texts ?? {}).some((reference) => textDialectId(reference) !== undefined)) return 6;
   if (turned(project.cover) || project.spreads.some((spread) => turned(spread) || Object.values((spread.pages ?? {}) as Record<string, Page>).some(turned) ||
       (Array.isArray(spread.displaced) && spread.displaced.some((item: { state?: { rotation?: unknown; mirror?: unknown } }) => item?.state?.rotation !== undefined || item?.state?.mirror !== undefined)))) return 5;
   if (photoIndex && Object.values(photoIndex).some((entry) => !namesFile(entry))) return 4;
@@ -157,7 +159,7 @@ export const projectSchema = guarded(object({
   // The template format chosen in template controls; templates with one format ignore it.
   format: identifier.optional(),
   params: values,
-  texts: z.record(identifier, sourceReferenceSchema).default({}),
+  texts: z.record(identifier, textReferenceSchema).default({}),
   // File parameter sources (such as GPX tracks), by ID: owned relative paths or explicit external links.
   files: z.record(identifier, sourceReferenceSchema).default({}),
   cover: coverState.optional(),

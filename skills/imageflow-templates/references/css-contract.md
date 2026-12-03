@@ -46,7 +46,12 @@ The spread's content box is the two trims side by side (`2 × --trim-width` by `
 
 ## Markdown
 
-Template CSS styles the elements inside a `MarkdownBox`: `p`, `h1`–`h6`, `em`, `strong`, `a`, `ul`, `ol`, `li`, `blockquote`. The platform adds and owns:
+Template CSS styles the elements inside a `MarkdownBox`: `p`, `h1`–`h6`, `em`, `strong`, `a`, `ul`, `ol`, `li`, `blockquote`, `code`, `hr`, and two elements a text may contain where its syntax has them:
+
+- `mark` for a highlight. The platform shows it like the text around it (no background, the same color), so a highlight is only seen where the template styles it, for example `mark { background: #f3e7b3; }`.
+- `blockquote[data-callout]` for a callout, with its type in lower case (`data-callout="warning"`), and the title, when it has one, as its first paragraph, `p[data-callout-title]`. The title stays with the paragraph after it, as a heading does.
+
+Plain Markdown has neither. A text gets them from its dialect, the syntax it is written in beyond Markdown (its **Syntax** in the Inspector, stored with the text): in Obsidian's, `==…==` is a highlight and `> [!note] Title` a callout, wikilinks print as their text, and embeds and comments are left out. The platform adds and owns:
 
 - `overflow-wrap: break-word` and `hyphens: manual` on Markdown boxes (set `hyphens: auto` to hyphenate in the book's language, see [Language and hyphenation](#language-and-hyphenation)).
 - Multi-column and fragmentation properties on Markdown boxes (`column-*`, `break-*` are set by the platform; `orphans`, `widows` may be set by templates).

@@ -86,7 +86,7 @@ test('a book state has one revision on every path a sync takes it along, for eve
         assert.equal(await verifiedStateRevision(blob, { bookStateRevision: revision }, schemas), revision, 'push: ' + name);
         // Pull on another Mac, whose linked text lives elsewhere.
         const there = { project: { ...here.project, texts: Object.fromEntries(Object.entries(here.project.texts).map(([id, reference]) =>
-          [id, typeof reference === 'object' && reference.linked ? { ...reference, path: '/Elsewhere/' + id } : reference])) }, photos: here.photos } as typeof here;
+          [id, typeof reference === 'object' && 'linked' in reference ? { ...reference, path: '/Elsewhere/' + id } : reference])) }, photos: here.photos } as typeof here;
         const pulled = written(blob, there);
         assert.equal(await revisionOf(pulled.project, pulled.photos), revision, 'pull: ' + name);
 

@@ -5,6 +5,11 @@ import { MarkdownBuffer } from './markdown-buffer';
 import { readMarkdownFile, writeMarkdownFile } from './markdown-file';
 import { createMarkdownSource, relocateSource } from './source-actions';
 import { textSourcePath } from './document-actions';
+import { sourceLinked, sourcePath, textDialectId } from '../src/source-locations';
+import type { TextReference } from '../src/source-locations';
+
+// Where a text is: its file and whether it is linked. The dialect it is written in may change while its editor is open.
+const located = (reference: TextReference | undefined) => reference === undefined ? '' : JSON.stringify([sourcePath(reference), sourceLinked(reference)]);
 import { channels, markdownURL } from '../src/desktop';
 import type { MarkdownAction, MarkdownState } from '../src/desktop';
 import type { DocumentSession } from './document-session';
@@ -60,13 +65,13 @@ export class MarkdownWindows {
       if (existing) { this.options.focus(existing.window); return; }
       const source = document.book.project.texts[id];
       if (!source) throw new Error('This text is no longer in the book.');
-      if (typeof source !== 'string' && source.linked) {
+      if (sourceLinked(source)) {
         const choice = await dialog.showMessageBox(document.window, { type: 'question', message: 'Edit this external Markdown file?',
-          detail: source.path + '\n\nEdit external writes directly to the original to preserve its tags, permissions and file links. An interrupted write may leave incomplete text. Copy first edits a copy inside this book and keeps all existing placements.',
+          detail: sourcePath(source) + '\n\nEdit external writes directly to the original to preserve its tags, permissions and file links. An interrupted write may leave incomplete text. Copy first edits a copy inside this book and keeps all existing placements.',
           buttons: ['Edit external', 'Copy first', 'Abort'], defaultId: 1, cancelId: 2 });
         if (choice.response === 2) return;
         const checkSource = () => {
-          if (JSON.stringify(document.book.project.texts[id]) !== JSON.stringify(source)) throw new Error('This text changed while the dialog was open. Choose Edit again.');
+          if (located(document.book.project.texts[id]) !== located(source)) throw new Error('This text changed while the dialog was open. Choose Edit again.');
         };
         checkSource();
         if (choice.response === 1) await this.editBook(document, async () => {
@@ -84,25 +89,25 @@ export class MarkdownWindows {
         return created.id;
       });
     }
-    const reference = JSON.stringify(document.book.project.texts[id]);
+    const reference = located(document.book.project.texts[id]);
     const folder = document.book.folder;
     const validate = async () => {
       if (document.closing || document.book.readOnly) throw new Error('This book is no longer editable.');
       const source = document.book.project.texts[id];
-      if (!source || document.book.folder !== folder || JSON.stringify(source) !== reference) throw new Error('This text was removed or moved. Keep what you typed here and reopen the text before editing it further.');
+      if (!source || document.book.folder !== folder || located(source) !== reference) throw new Error('This text was removed or moved. Keep what you typed here and reopen the text before editing it further.');
       return textSourcePath(folder, source, id);
     };
     const path = await validate();
     const initial = await readMarkdownFile(path);
     if (document.closing || document.window.isDestroyed()) throw new Error('This book closed before its editor opened.');
-    const external = typeof document.book.project.texts[id] !== 'string';
+    const external = sourceLinked(document.book.project.texts[id]);
     const window = new BrowserWindow({ ...this.options.window(), title: basename(path) + ' — Markdown',
       width: 1060, height: 720, minWidth: 680, minHeight: 420, show: false });
     this.options.secure(window);
     window.webContents.on('will-frame-navigate', (event) => event.preventDefault());
     const entry: Entry = { document, id, window, closing: false, poll: undefined!, buffer: undefined! };
     entry.buffer = new MarkdownBuffer({ id, name: basename(path).replace(/^tx-[a-f0-9-]{12}-/, ''), path,
-      external }, initial, {
+      external, dialect: textDialectId(document.book.project.texts[id]) }, initial, {
       read: async () => {
         if (await validate() !== path) throw new Error('The source location changed. Reopen its editor.');
         return readMarkdownFile(path);

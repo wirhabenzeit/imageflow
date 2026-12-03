@@ -559,9 +559,9 @@ export type BookTextPlacement = {
 export type BookText = {
   /** The text's ID in the project, as a source parameter or a spread's box assignment names it. */
   readonly id: string;
-  /** The file name, as `text.title`. */
+  /** The text's name, as `text.title`: for a text that is a file, the file's name. */
   readonly title?: string;
-  /** The fields of the source's YAML header, `{}` without one, as `text.meta`. */
+  /** The text's metadata, as `text.meta`: for a Markdown text the fields of its YAML header, `{}` without one. */
   readonly meta: Readonly<TextMeta>;
   /** The boxes the text flows through, in flow order; at least one. */
   readonly boxes: readonly BookTextPlacement[];
@@ -634,7 +634,7 @@ export type Photo = {
 };
 /** A value from a Markdown source's YAML header: what JSON can hold. */
 export type TextMetaValue = string | number | boolean | null | TextMetaValue[] | { [key: string]: TextMetaValue };
-/** The fields of a Markdown source's YAML header, `{}` when it has none. The template checks their shape. */
+/** A text's metadata: for a Markdown text the fields of its YAML header, `{}` when it has none. The template checks their shape. */
 export type TextMeta = { [key: string]: TextMetaValue };
 /**
  * Where a Markdown box sits in the chain of boxes that share its text, and the text's header fields (`meta`), the
@@ -1194,7 +1194,7 @@ export type TextBlock = {
  */
 export type TextComposition<D extends Parameters = Parameters> = {
   readonly blocks: readonly TextBlock[];
-  /** The fields of the source's YAML header, `{}` without one. */
+  /** The text's metadata: for a Markdown text the fields of its YAML header, `{}` without one. */
   readonly meta: Readonly<TextMeta>;
   /** The document settings, as `ctx.document`. */
   readonly document: Readonly<ParameterValues<D>>;

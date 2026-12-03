@@ -21,6 +21,7 @@ import { renderOrigin } from './desktop';
 import type { ProjectSummary, SourceAction } from './desktop';
 import type { SourcePlace, SourceUsage } from './editing';
 import { markdownToHtml } from './markdown';
+import { textDialect } from './dialects';
 import { excerpt, fileName, photosMime, photoMime, sourceList, textMime, words } from './source-items';
 import type { SourceKind, SourceRef, SourcesTab } from './source-items';
 import { RenameField, SourceManager } from './SourceManager';
@@ -214,7 +215,8 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
       </div>;
     }
     const source = summary.texts[id];
-    const { heading, body } = source === undefined ? { heading: undefined, body: '' } : excerpt(source);
+    const dialect = textDialect(summary.project.texts, id);
+    const { heading, body } = source === undefined ? { heading: undefined, body: '' } : excerpt(source, dialect);
     return <div key={id} className="source-item source-text" {...common}>
       <span className="source-title">{origin && <SourceBadge origin={origin} />}{renaming === id
         ? <RenameField name={title} done={(name) => {
@@ -227,7 +229,7 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
         {heading && <strong>{heading} </strong>}{body}
       </span>}
       {sourceLabel && <small className="source-storage">{sourceLabel}</small>}
-      <span className="source-meta">{source !== undefined && words(source) + ' words · '}{pagesText(placed, usage.aside?.[tab][id])}</span>
+      <span className="source-meta">{source !== undefined && words(source, dialect) + ' words · '}{pagesText(placed, usage.aside?.[tab][id])}</span>
     </div>;
   }
   const tiles = new Map(items.map((item) => [item.id, renderItem(item)]));
@@ -297,7 +299,7 @@ export function QuickLook({ view, summary, source, usage, navigate, close, jump,
   }, [close]);
   const html = useMemo(() => {
     const text = source.kind === 'text' ? summary.texts[source.id] : undefined;
-    return text === undefined ? undefined : markdownToHtml(text);
+    return text === undefined ? undefined : markdownToHtml(text, textDialect(summary.project.texts, source.id));
   }, [summary, source]);
   if (!item) return null;
   const photo = source.kind === 'photo' ? summary.photoIndex[source.id] : undefined;
@@ -308,7 +310,7 @@ export function QuickLook({ view, summary, source, usage, navigate, close, jump,
   const marks = photo ? bookPhotoMarks(summary, source.id) : [];
   const details = (photo
     ? [photoSourceName(summary, source.id), date && date.label + ' ' + date.value, size && size.width + ' × ' + size.height + ' px', photo.caption, photo.credit && '© ' + photo.credit]
-    : [fileName(item.path), text !== undefined && words(text) + ' words']).filter(Boolean).join(' · ');
+    : [fileName(item.path), text !== undefined && words(text, textDialect(summary.project.texts, source.id)) + ' words']).filter(Boolean).join(' · ');
 
   return <dialog ref={dialog} className={'quicklook quicklook-' + source.kind} aria-label={'Quick Look · ' + item.title}
     onClose={close} onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}
