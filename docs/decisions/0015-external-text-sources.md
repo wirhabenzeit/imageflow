@@ -27,8 +27,10 @@ Authors write book prose outside ImageFlow, most often as Markdown notes in an O
 
 ### 1. A mirror of every linked text and parameter file, in the package and in sync
 
-- **In the package.** When a Mac reads a linked text or parameter file, it writes the bytes to `mirror/texts/<id><ext>` or `mirror/files/<id><ext>` in the `.imageflow` package and records `{ digest, observed }` for the source. `texts/` and `files/` stay what they are: document-owned, editable and counted in `bookStateRevision`. The mirror is derived state like `assets-meta.json`: outside the save journal, outside Undo and outside `bookStateRevision`.
-- **In sync.** `StateBlob` gains an optional map from source ID to `{ digest, ext, observed }`, and the bytes are content-addressed blobs under the book's existing `content/` prefix. The field is written only for a book that has linked texts or files, so other books stay readable by builds that do not know it. Because `stateBlobSchema` is strict, such a build refuses the snapshot with `NewerSyncFormatError` instead of dropping the mirror.
+- **In the package.** When a Mac reads a linked text or parameter file, it writes the bytes to `mirror/texts/<id><ext>` or `mirror/files/<id><ext>` in the `.imageflow` package, named by source ID so that there is one file per source and the package stays readable by hand. It records `{ digest, ext, observed }` for the source in `mirror.json` (`{ version, sources }`). `texts/` and `files/` stay what they are: document-owned, editable and counted in `bookStateRevision`. The mirror is derived state like `assets-meta.json`: outside the save journal, outside Undo and outside `bookStateRevision`.
+- **Written whole, checked on read.** A mirror file is written to a temporary file and renamed into place. Its bytes are checked against the digest in `mirror.json`; a file that does not match is treated as absent and read from the original or fetched from sync again.
+- **Not a cache to clear.** A Mac that has the originals rebuilds `mirror/` and `mirror.json` on its next read. A Mac without them has the text nowhere else until its next pull.
+- **In sync.** `StateBlob` gains the `sources` map of `mirror.json` as an optional field, and the bytes are content-addressed blobs under the book's existing `content/` prefix. The field is written only for a book that has linked texts or files, so other books stay readable by builds that do not know it. Because `stateBlobSchema` is strict, such a build refuses the snapshot with `NewerSyncFormatError` instead of dropping the mirror.
 - **Who updates it.** A Mac that reads the live original uses its own reading and pushes it; a change in the original alone is pushed as changed photo facts are today. A Mac without the original takes the mirror of the snapshot it pulls. The mirror resolves per source and never makes a book diverge.
 - **Versions.** Every snapshot carries the mirror map of its time. A named version restored on a Mac without the original shows the text as it was then; a Mac with the original shows the text as it is now, as today.
 - **A source that is not on this Mac, or has moved:**
@@ -38,6 +40,7 @@ Authors write book prose outside ImageFlow, most often as Markdown notes in an O
   - **Locate Folder…** relinks texts and files by file name and synced digest, as it does photos.
 - **What this means for linking.** Linking a text now places its whole content in the package and, for a synced book, in the sync remote. The link dialog and the user guide say so. Only texts and files the book uses are mirrored, never a folder.
 - **Limits.** The existing caps apply: 5 MB for a text and 20 MB for a parameter file.
+- **Parameter files get the mirror and nothing else.** They have no syntax for a dialect, and **Edit in Default App** opens them. Sections 3 and 4 are for texts.
 
 ### 2. The text provider contract
 
@@ -174,10 +177,6 @@ These were worked through to check that the seams hold. None is planned.
 5. **The mirror counts as "unavailable for print", as a photo's preview does.** Rejected: the mirror is the complete text, and blocking print on a Mac that has all of it protects nothing.
 6. **The dialect detected at render time.** Rejected by principle 3.
 7. **Following a note moved inside its vault** (PR #399 walks up to 20,000 vault entries for the file with the original's inode). Rejected for 1.0: with the mirror a missed move costs one Locate, and the walk was the only approval that reached beyond the file's own folder. It could return behind an optional `container(file)` of `AppIntegration` that bounds the search.
-8. **Reusing the photo `SourceProvider` for texts.** Rejected: it is shaped around dimensions, previews and full-resolution files. The pattern is shared, the interface is not.
-
-## Open questions
-
-1. **Where the mirror's `{ digest, observed }` is recorded.** In `assets-meta.json`, generalised from photos to every source and merged by the same rule, or in a file of its own beside it.
-2. **The `mirror/` folder name and layout.** By source ID as proposed, which is readable in Finder, or by digest, which never rewrites a file in place.
-3. **Whether a parameter file gets a dialect or integration.** Not proposed: the seams of sections 3 and 4 are for texts, and section 1 covers files.
+8. **The mirror's digests in `assets-meta.json`.** Rejected: its facts are photo-shaped (`width` and `height` are required) and sync reads every entry through the photo index. A file of its own leaves that schema and its consumers alone.
+9. **Mirror files named by digest.** Rejected: files that never change in place suit a package kept in a file-sync folder slightly better, but they need garbage collection and cannot be read by hand. The per-Mac source cache already gives rendering its immutable snapshots.
+10. **Reusing the photo `SourceProvider` for texts.** Rejected: it is shaped around dimensions, previews and full-resolution files. The pattern is shared, the interface is not.
