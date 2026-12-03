@@ -4945,16 +4945,22 @@ async function manyPhotos(mac: Mac, count: number) {
 }
 /** What a store is asked: how many puts run at once at most, and the keys it is asked for that it lacks. */
 function recordTraffic(remote: Remote, delay = 5) {
-  const traffic = { most: 0, missed: [] as string[], read: [] as string[], put: [] as string[] };
+  const traffic = { most: 0, missed: [] as string[], read: [] as string[], put: [] as string[], batches: [] as number[] };
   let running = 0;
   const { store } = remote;
   const put = store.putIfAbsent.bind(store);
+  const putAll = store.putAllIfAbsent?.bind(store);
   const head = store.head.bind(store);
   const get = store.get.bind(store);
   store.putIfAbsent = async (key, source, options) => {
     traffic.put.push(key);
     traffic.most = Math.max(traffic.most, ++running);
     try { await new Promise((done) => setTimeout(done, delay)); return await put(key, source, options); } finally { running--; }
+  };
+  if (putAll) store.putAllIfAbsent = async (entries, options) => {
+    const result = await putAll(entries, options);
+    if (result) traffic.batches.push(entries.length);
+    return result;
   };
   store.head = async (key) => { const found = await head(key); if (!found && /\/(content|proxies)\//.test(key)) traffic.missed.push(key); return found; };
   store.get = async (key) => { traffic.read.push(key); return get(key); };
@@ -4972,6 +4978,25 @@ coreEach('a push uploads a few blobs at once, and asks for none that is not ther
   if (store === 'memory' || store === 'cloudkit') assert.deepEqual(traffic.missed, []);
   const state = await stateOf(remote, (await tips(remote, a))[0]);
   for (const { digest } of Object.values(state.assetsMeta.assets)) assert.ok(state.proxies[digest], 'every photo has its preview');
+});
+
+coreEach('a template-heavy new book sends its small content files in batches ahead of the sync', async (t) => {
+  const { a, remote } = await world(t);
+  // The starter without its sample content: the same hundred or so template files as New Book, and no photo previews.
+  await edit(a, (files) => { files.project.texts = {}; files.project.files = {}; files.project.spreads = []; files.photoIndex = {}; });
+  await on(a, () => ensureBookId(a.folder));
+  const traffic = recordTraffic(remote);
+  let total = 0;
+  const seen: number[] = [];
+  await on(a, (book) => uploadAhead({ remote, book, ahead: new Map(), progress: (done, all) => { total = all; seen.push(done); } }));
+  const contents = await remote.listBook(await bookId(a), 'content');
+  assert.ok(contents.length >= 100, contents.length + ' content files');
+  assert.equal(total, contents.length, 'the counter still counts files, not batch requests');
+  assert.equal(seen.at(-1), total);
+  if (store === 'cloudkit') {
+    const requests = traffic.put.filter((key) => key.includes('/content/')).length + traffic.batches.length;
+    assert.ok(requests < contents.length / 4, requests + ' write requests for ' + contents.length + ' files');
+  }
 });
 
 coreEach('what goes up ahead of a sync changes nothing in the book, and the sync then sends little and reads no preview back', async (t) => {
