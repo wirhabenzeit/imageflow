@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { AppIntegration } from './integration';
+import type { FileApp } from './file-app';
 
 /**
  * Obsidian keeps its notes as Markdown files in a folder, its vault, recognised by the `.obsidian` folder of settings at
@@ -36,7 +36,7 @@ export const obsidianURL = (file: string) => 'obsidian://open?path=' + encodeURI
 /** Forgets what was found: for tests. */
 export function forgetObsidianVaults() { remembered.clear(); }
 
-export const obsidian: AppIntegration = {
+export const obsidian: FileApp = {
   id: 'obsidian',
   label: 'Obsidian',
   dialect: 'obsidian',

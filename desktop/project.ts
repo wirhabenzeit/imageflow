@@ -32,7 +32,7 @@ import { coverPhotos, materializePhotos, placedPhotos } from './materialized-pho
 import type { MaterializeOptions } from './materialized-photos';
 import type { ProvidedOutcome } from './provided-photos';
 import { digestBytes, SourceStore } from './source-store';
-import { integrationFor } from './integrations';
+import { fileAppFor } from './providers/file-apps';
 import type { ResolvedSource, StoredSource } from './source-store';
 import { AssetFacts } from './asset-facts';
 import { proxyStore } from './proxy-store';
@@ -347,7 +347,7 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
       } else if (source.kind === 'markdown') {
         if (stored) texts[source.id] = await readFile(stored.snapshot, 'utf8');
         // The app that owns a linked text offers to open it (ADR 0015). The text's dialect is the book's, not asked for here.
-        const app = source.linked && status.state === 'available' ? await integrationFor(source.path) : undefined;
+        const app = source.linked && status.state === 'available' ? await fileAppFor(source.path) : undefined;
         if (app) sources[source.key] = { ...status, openIn: { id: app.id, label: app.label } };
       } else {
         files[source.id] = { name: fileName(source.path), extension: extname(source.path).toLowerCase(),
@@ -725,7 +725,7 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
       else {
         // A text from an app with a syntax of its own is stored with that dialect, linked or copied (ADR 0015). A file
         // already in the book, as an agent's in inbox/, is no app's, wherever the book itself is kept.
-        const dialect = kind === 'markdown' && !isInside(book.folder, original) ? (await integrationFor(original))?.dialect : undefined;
+        const dialect = kind === 'markdown' && !isInside(book.folder, original) ? (await fileAppFor(original))?.dialect : undefined;
         registry[id] = linked ? { path: original, linked: true, ...(dialect ? { dialect } : {}) } : dialect ? { path: relativePath, dialect } : relativePath;
       }
       if (kind === 'photo') counts.photos++; else if (kind === 'markdown') counts.texts++; else counts.files++;

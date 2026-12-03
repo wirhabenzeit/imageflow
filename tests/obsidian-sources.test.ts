@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileStamp } from '../desktop/file-stamp';
-import { forgetObsidianVaults, obsidianURL, obsidianVault } from '../desktop/integrations/obsidian';
-import { integrationFor } from '../desktop/integrations';
+import { forgetObsidianVaults, obsidianURL, obsidianVault } from '../desktop/providers/file-apps/obsidian';
+import { fileAppFor } from '../desktop/providers/file-apps';
 import { renamedOriginal } from '../desktop/renamed-originals';
 
 async function vault() {
@@ -73,11 +73,11 @@ test('a note moved to another folder is not followed, in a vault or outside one'
 test('a Markdown file in a vault is Obsidian\'s, with its dialect; any other file is no app\'s', async (t) => {
   const root = await vault();
   t.after(() => rm(root, { recursive: true, force: true }));
-  const app = await integrationFor(join(root, 'Vault', 'Portugal', 'Day.md'));
+  const app = await fileAppFor(join(root, 'Vault', 'Portugal', 'Day.md'));
   assert.deepEqual(app && [app.id, app.label, app.dialect], ['obsidian', 'Obsidian', 'obsidian']);
-  assert.equal(await integrationFor(join(root, 'Plain', 'Notes.md')), undefined);
+  assert.equal(await fileAppFor(join(root, 'Plain', 'Notes.md')), undefined);
   // A track kept in a vault is a file of the vault, not a note.
-  assert.equal(await integrationFor(join(root, 'Vault', 'Portugal', 'Route.gpx')), undefined);
+  assert.equal(await fileAppFor(join(root, 'Vault', 'Portugal', 'Route.gpx')), undefined);
 });
 
 test('a file in the trash, another extension or another file with the name is not taken for the original', async (t) => {

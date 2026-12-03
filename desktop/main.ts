@@ -16,7 +16,7 @@ import { lightroomUpdateLabel, propertyCommand } from '../src/photo-view';
 import { sourceProperties } from '../src/source-properties';
 import { bookName } from '../src/book-name';
 import { collectSources, CopyCancelled, relocateSource, relinkFolder, saveDocumentCopy, removeSources, renameSource } from './source-actions';
-import { integrationById, integrationFor } from './integrations';
+import { fileAppById, fileAppFor } from './providers/file-apps';
 import { originalPath } from './source-store';
 // The file a source is: Show in Finder, Edit in Default App, Quick Look and dragging out need one, so a photo that is
 // not a file has none of them (ADR 0011).
@@ -2896,11 +2896,11 @@ void app.whenReady().then(async () => {
     if (request.action === 'open-app') {
       // Offered for a linked text that an app claimed when the book loaded (ADR 0015); asked again, since its path is handed on.
       const offered = source && source.kind === 'markdown' ? document.book.sources?.[source.key]?.openIn : undefined;
-      const integration = offered && integrationById(offered.id);
-      if (!source || !integration) throw new Error('This text has no app to open it in.');
+      const app = offered && fileAppById(offered.id);
+      if (!source || !app) throw new Error('This text has no app to open it in.');
       const path = await sourceOriginal(document.book.folder, source);
-      if ((await integrationFor(path))?.id !== integration.id) throw new Error(source.name + ' can no longer be opened in ' + integration.label + '.');
-      await integration.open(path);
+      if ((await fileAppFor(path))?.id !== app.id) throw new Error(source.name + ' can no longer be opened in ' + app.label + '.');
+      await app.open(path);
       return { summary: document.summary };
     }
     if (request.action === 'reveal' || request.action === 'open' || request.action === 'preview') {

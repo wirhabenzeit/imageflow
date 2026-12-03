@@ -84,7 +84,7 @@ export type SourceStatus = SourceEntry & { state: SourceState; problem?: string;
   /** The photo's aspect ratio changed in its source after it was placed: a crop may frame another part of it. */
   reshaped?: boolean;
   /**
-   * The app that owns the file and can open it, such as Obsidian for a note in a vault (ADR 0015, App integrations).
+   * The app that owns the file and can open it, such as Obsidian for a note in a vault (ADR 0015, The text provider contract).
    * Menus and the Inspector offer Open in `label`; nothing in the renderer knows which app it is.
    */
   openIn?: { id: string; label: string } };

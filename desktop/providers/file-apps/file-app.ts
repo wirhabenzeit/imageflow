@@ -1,9 +1,9 @@
 /**
- * What ImageFlow knows about an app that owns files a book links or imports (ADR 0015, App integrations): whether a
+ * What ImageFlow knows about an app that owns files a book links or imports (ADR 0015, The text provider contract): whether a
  * file is one of the app's, which dialect such a text is written in, and how to open it there. One file per app in
  * this folder, registered in ./index.ts. The host asks through that registry and names no app anywhere else.
  */
-export interface AppIntegration {
+export interface FileApp {
   /** As `SourceStatus.openIn` and the `open-app` action name it. */
   id: string;
   /** The app's name, as in Open in `label`. */
