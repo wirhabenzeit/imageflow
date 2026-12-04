@@ -27,7 +27,7 @@ export function dropModeText(shown: Shown) {
  * Feedback for files dragged in from Finder: whether they will be linked or copied (Option held does the other, for
  * that drop only). `over` goes in a drop zone's dragover, and sets the drag cursor where the source allows that effect,
  * the alias arrow for link and the plus for copy; a source that allows only one keeps its own cursor, so its drop is not
- * refused. `hint` is a label beside the pointer that says the same, until dragover stops coming, as it does when the
+ * refused. `hint` is a label above the pointer that says the same, until dragover stops coming, as it does when the
  * drag leaves or ends.
  */
 export function useFileDropMode(policy: ImportMode | undefined) {
@@ -35,14 +35,15 @@ export function useFileDropMode(policy: ImportMode | undefined) {
   const timer = useRef<number>(undefined);
   const label = useRef<HTMLDivElement>(null);
   const pointer = useRef({ x: 0, y: 0 });
-  // Below and right of the pointer, clear of the drag image, and kept inside the window.
+  // Above the pointer and inside the window. macOS draws what is dragged below and to the right of the pointer, a list
+  // as long as the files dragged, and over the window: a label there is covered.
   const place = () => {
     const element = label.current;
     if (!element) return;
-    const x = Math.max(8, Math.min(pointer.current.x + 18, window.innerWidth - element.offsetWidth - 8));
-    const below = pointer.current.y + 22;
-    const y = below + element.offsetHeight + 8 > window.innerHeight ? pointer.current.y - element.offsetHeight - 14 : below;
-    element.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(Math.max(8, y)) + 'px)';
+    const x = Math.max(8, Math.min(pointer.current.x - element.offsetWidth / 2, window.innerWidth - element.offsetWidth - 8));
+    const above = pointer.current.y - element.offsetHeight - 18;
+    const y = above < 8 ? Math.min(pointer.current.y + 28, window.innerHeight - element.offsetHeight - 8) : above;
+    element.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
   };
   useLayoutEffect(place);
   const done = useRef(() => { window.clearTimeout(timer.current); setShown(undefined); }).current;
