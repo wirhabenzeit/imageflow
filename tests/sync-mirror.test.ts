@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
-import { configureSourceAccess } from '../desktop/source-access';
+import { chosenFolders, configureSourceAccess } from '../desktop/source-access';
 import { configureRenditionCache } from '../desktop/rendition-cache';
 import { configureProxyStore } from '../desktop/proxy-store';
 import { AssetFacts } from '../desktop/asset-facts';
 import { acquireProjectLock } from '../desktop/persistence';
 import { importIntoProject, loadProject } from '../desktop/project';
 import type { OpenProject } from '../desktop/project';
-import { collectSources, relinkFolder } from '../desktop/source-actions';
+import { collectSources, locateInChosenFolders, relinkFolder } from '../desktop/source-actions';
 import { captureBookStateRevision } from '../desktop/revisions';
 import { cloneFromRemote, describeLocalChange, describeSync, mirrorEditedSinceSync, syncBook, uploadOriginals } from '../desktop/sync-engine';
 import { memoryRemote, remoteTips } from '../desktop/sync-remote';
@@ -217,6 +217,113 @@ test('Locate Folder approves a synced parameter file that is at its recorded pla
     assert.equal(book.sources![w.keys.file].state, 'unapproved');
     const located = await relinkFolder(book, w.a.external);
     assert.deepEqual([w.keys.text, w.keys.file].map((key) => located.book.sources![key].state), ['available', 'available']);
+  });
+});
+
+/** Mac A links one more text from its folder, and syncs. */
+async function linkMore(w: Awaited<ReturnType<typeof linkedOnTwoMacs>>, name: string, content: string) {
+  const path = join(w.a.external, name);
+  await writeFile(path, content);
+  const key = await on(w.a, async (book) => {
+    const before = new Set(sourceEntries(book).map(({ key }) => key));
+    const next = (await importIntoProject(book, { kind: 'markdown', mode: 'link' }, [path])).book;
+    return sourceEntries(next).find(({ key }) => !before.has(key))!.key;
+  });
+  assert.equal((await sync(w.a, w.remote)).pushed.length, 1);
+  return key;
+}
+
+test('a text linked later from a folder chosen with Locate Folder links by itself after sync, and neither Mac pushes for it', async (t) => {
+  const w = await linkedOnTwoMacs(t);
+  // Mac B's vault holds the note and file the book links and, already, the second note Mac A links later.
+  const vault = join(w.b.external, 'vault');
+  await mkdir(join(vault, 'drafts'), { recursive: true });
+  await writeFile(join(vault, 'story.md'), '# Story\n\nFirst edition.');
+  await writeFile(join(vault, 'route.gpx'), '<gpx><trk/></gpx>');
+  await writeFile(join(vault, 'drafts', 'second.md'), '# Second\n\nA later note.');
+  await on(w.b, async (book) => { assert.equal((await relinkFolder(book, vault)).repaired, 2); });
+  assert.deepEqual(await (async () => { await use(w.b); return chosenFolders(w.b.folder); })(), [vault]);
+  assert.deepEqual((await sync(w.b, w.remote)).pushed, []);
+  const second = await linkMore(w, 'second.md', '# Second\n\nA later note.');
+  const pulled = await sync(w.b, w.remote);
+  assert.deepEqual([pulled.changed, pulled.pushed], [true, []]);
+  const revision = await captureBookStateRevision(w.b.folder);
+  await on(w.b, async (book) => {
+    // As the pull left it: shown from the book's copy, and not readable at a path here.
+    assert.deepEqual({ away: book.sources![second].away, state: book.sources![second].state }, { away: 'mirror', state: 'unapproved' });
+    const found = await locateInChosenFolders(book);
+    assert.deepEqual([found.located, found.looked, found.searched], [[second], [], [vault]]);
+    assert.equal(found.book.sources![second].state, 'available');
+    assert.deepEqual(found.book.project.texts[second.slice('markdown:'.length)], { path: join(vault, 'drafts', 'second.md'), linked: true });
+    // Nothing more to look for: a second look searches nothing.
+    assert.deepEqual((await locateInChosenFolders(found.book)).searched, []);
+  });
+  // Locating changed where this Mac reads the text, not the book: no commit and no push, however often both sync.
+  assert.equal(await captureBookStateRevision(w.b.folder), revision);
+  await use(w.b);
+  assert.equal(await mirrorEditedSinceSync(w.b.folder), false);
+  const count = await commits(w.remote);
+  for (const mac of [w.b, w.a, w.b, w.a]) assert.deepEqual((await sync(mac, w.remote)).pushed, []);
+  assert.equal(await commits(w.remote), count);
+  // An edit in the vault now reaches Mac A, as the reading of a located text does.
+  await writeFile(join(vault, 'drafts', 'second.md'), '# Second\n\nEdited in the vault.');
+  assert.equal((await sync(w.b, w.remote)).pushed.length, 1);
+  assert.equal((await stateOf(w.remote, w.a)).mirror![second].digest, sha('# Second\n\nEdited in the vault.'));
+});
+
+test('a chosen folder links no file of other content, none of two matches, and a folder that is gone is skipped and kept', async (t) => {
+  const w = await linkedOnTwoMacs(t);
+  const vault = join(w.b.external, 'vault'), gone = join(w.b.external, 'drive');
+  await mkdir(join(vault, 'a'), { recursive: true }); await mkdir(join(vault, 'b')); await mkdir(gone);
+  await writeFile(join(vault, 'other.md'), '# Not the same note');
+  await writeFile(join(vault, 'a', 'twin.md'), '# Twin'); await writeFile(join(vault, 'b', 'twin.md'), '# Twin');
+  // A folder inside that cannot be read is passed over, and does not end the search of the rest.
+  await mkdir(join(vault, 'locked'));
+  await chmod(join(vault, 'locked'), 0o000);
+  t.after(() => chmod(join(vault, 'locked'), 0o700).catch(() => {}));
+  await on(w.b, async (book) => {
+    assert.equal((await relinkFolder(book, vault)).repaired, 0);
+    assert.equal((await relinkFolder(book, gone)).repaired, 0);
+  });
+  await rm(gone, { recursive: true });
+  const other = await linkMore(w, 'other.md', '# Other');
+  const twin = await linkMore(w, 'twin.md', '# Twin');
+  await sync(w.b, w.remote);
+  const looked = await on(w.b, async (book) => {
+    const found = await locateInChosenFolders(book);
+    assert.deepEqual(found.located, []);
+    assert.deepEqual(found.searched, [vault]);
+    for (const key of [other, twin]) {
+      assert.ok(found.looked.includes(key));
+      assert.equal(found.book.sources![key].state, 'unapproved');
+    }
+    // The caller remembers what it looked for: the same sources again search nothing.
+    assert.deepEqual((await locateInChosenFolders(book, new Set(found.looked), found.present)).searched, []);
+    // The drive is back with the note on it: every source still away is looked for again, and that one is found.
+    await mkdir(gone);
+    await writeFile(join(gone, 'other.md'), '# Other');
+    const back = await locateInChosenFolders(book, new Set(found.looked), found.present);
+    assert.deepEqual([back.located, back.book.sources![other].state], [[other], 'available']);
+    assert.ok(back.looked.includes(twin) && !back.looked.includes(other));
+    return found.looked;
+  });
+  assert.ok(looked.length >= 2);
+  await use(w.b);
+  assert.deepEqual((await chosenFolders(w.b.folder)).sort(), [gone, vault].sort());
+  // A folder chosen again counts as chosen now: it is the last to be forgotten.
+  await on(w.b, async (book) => { await relinkFolder(book, vault); });
+  await use(w.b);
+  assert.equal((await chosenFolders(w.b.folder)).at(-1), vault);
+});
+
+test('a book whose linked sources are all available searches no chosen folder', async (t) => {
+  const w = await linkedOnTwoMacs(t);
+  await on(w.a, async (book) => {
+    await relinkFolder(book, w.a.external);
+    assert.deepEqual(await chosenFolders(book.folder), [w.a.external]);
+    const found = await locateInChosenFolders(book);
+    assert.deepEqual([found.located, found.looked, found.searched], [[], [], []]);
+    assert.equal(found.book, book);
   });
 });
 

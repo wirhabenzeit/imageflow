@@ -83,7 +83,39 @@ export async function transferSourceAccess(from: string, to: string, entries: So
     });
     book.writes = task.catch(() => {}); await task;
   }
+  // The folders chosen for this book carry over with its links: the copy links the same originals in them.
+  const folders = await chosenFolders(from);
+  if (folders.length) await changeGrants(to, (grants) => ({ ...grants, ...Object.fromEntries(folders.map((path) => [folderKey(path), { path }])) }));
 }
+
+// Folders the user chose with Locate Folder… for this book on this Mac (ADR 0005, revised 2026-12-04). A linked source
+// that arrives later, from sync, and is not available here is looked for in them: as the one file of the same name with
+// the content the book knows, never for a path the book names alone. Kept with the
+// grants: app-owned, outside the book, never synced, bound to the book's filesystem identity.
+const folderKey = (path: string) => 'folder:' + path;
+export async function chosenFolders(folder: string) {
+  const { book } = await accessFor(folder);
+  return Object.entries(book.grants).filter(([key]) => key.startsWith('folder:')).map(([, grant]) => grant.path);
+}
+/** Called only after the user chose this folder with Locate Folder… for this book. `path` is its real path. */
+export async function rememberChosenFolder(folder: string, path: string) {
+  // Already the latest one: nothing to write.
+  if (Object.keys((await accessFor(folder)).book.grants).filter((key) => key.startsWith('folder:')).at(-1) === folderKey(path)) return;
+  // The latest few: each is listed when a source is looked for. One chosen long ago is forgotten first, and one chosen
+  // again counts as chosen now.
+  await changeGrants(folder, (grants) => {
+    delete grants[folderKey(path)];
+    const older = Object.keys(grants).filter((key) => key.startsWith('folder:'));
+    for (const key of older.slice(0, Math.max(0, older.length - chosenFoldersKept + 1))) delete grants[key];
+    return { ...grants, [folderKey(path)]: { path } };
+  });
+}
+/** Forgets a chosen folder, such as one found too large to search through by itself. */
+export async function forgetChosenFolder(folder: string, path: string) {
+  if (!(await accessFor(folder)).book.grants[folderKey(path)]) return;
+  await changeGrants(folder, (grants) => { delete grants[folderKey(path)]; return grants; });
+}
+const chosenFoldersKept = 8;
 
 // Network origins the user allowed this book's template to reach (ADR 0006), kept with the source grants: app-owned,
 // outside the book and bound to the book's filesystem identity. They belong to the book, not to one version of its
