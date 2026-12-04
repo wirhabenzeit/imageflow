@@ -149,7 +149,8 @@ export function adoptMirrorEntries(folder: string, adopted: readonly { key: stri
     const entries = { ...mirror.entries };
     for (const { key, entry, bytes } of adopted) {
       const relative = mirrorPath(key, entry.ext);
-      if (!relative || digestOf(bytes) !== entry.digest || !await ownFolder(folder, relative, true)) continue;
+      // More than a mirror file may hold would never be read back (`readBytes`), and so be taken at every sync.
+      if (!relative || bytes.byteLength > maximumFileBytes || digestOf(bytes) !== entry.digest || !await ownFolder(folder, relative, true)) continue;
       const target = join(folder, relative);
       const staging = join(dirname(target), '.imageflow-write-' + randomUUID() + '.tmp');
       try { await writeFile(staging, bytes, { flag: 'wx', mode: 0o644 }); await rename(staging, target); }

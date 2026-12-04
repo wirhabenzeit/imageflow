@@ -12,15 +12,15 @@ import { AssetFacts } from '../desktop/asset-facts';
 import { acquireProjectLock } from '../desktop/persistence';
 import { importIntoProject, loadProject } from '../desktop/project';
 import type { OpenProject } from '../desktop/project';
-import { relinkFolder } from '../desktop/source-actions';
+import { collectSources, relinkFolder } from '../desktop/source-actions';
 import { captureBookStateRevision } from '../desktop/revisions';
-import { cloneFromRemote, describeSync, syncBook, uploadOriginals } from '../desktop/sync-engine';
+import { cloneFromRemote, describeLocalChange, describeSync, mirrorEditedSinceSync, syncBook, uploadOriginals } from '../desktop/sync-engine';
 import { memoryRemote, remoteTips } from '../desktop/sync-remote';
 import type { StoreRemote } from '../desktop/sync-remote';
 import { updateSyncState } from '../desktop/sync-pull';
 import { contentBlobKey, newerStateBlob, stateBlobSchema } from '../src/sync-snapshot';
 import type { StateBlob } from '../src/sync-snapshot';
-import { mirrorAhead, mirrorWinner, snapshotMirror } from '../src/mirror';
+import { mirrorAhead, mirrorKey, mirrorWinner, snapshotMirror } from '../src/mirror';
 import { printProblem, sourceEntries, sourceLinked } from '../src/source-locations';
 import { copySample } from '../desktop/sample-book.mjs';
 import './persistence-root';
@@ -117,15 +117,25 @@ test('a snapshot carries the mirror of linked texts and files, and a Mac that do
 test('an edit of a linked original goes up by itself and reaches a Mac without it, with no commit after', async (t) => {
   const w = await linkedOnTwoMacs(t);
   const revision = await captureBookStateRevision(w.a.folder);
+  await use(w.a);
+  const before = await describeSync(w.a.folder, w.remote);
+  assert.deepEqual([before.state, await mirrorEditedSinceSync(w.a.folder)], ['in-sync', false]);
   await writeFile(w.text, '# Story\n\nSecond edition.');
-  // The book is loaded again when its linked text changes, which mirrors it; the status then counts it as ahead, so
-  // the book pushes by itself.
+  // The book is loaded again when its linked text changes, which mirrors it. From the book alone that counts as edited
+  // since the sync, which is what the push after an idle wait and the one at close ask, and what the status shows
+  // without reading the remote; the status read from the remote says the same.
   await on(w.a, async () => {});
   await use(w.a);
+  assert.equal(await mirrorEditedSinceSync(w.a.folder), true);
+  assert.equal((await describeLocalChange(w.a.folder, before)).state, 'ahead');
+  // A remote that moved meanwhile is pulled first: a reading to send never makes the book diverge.
+  assert.equal((await describeLocalChange(w.a.folder, { ...before, remote: 'moved' })).state, 'behind');
   assert.equal((await describeSync(w.a.folder, w.remote)).state, 'ahead');
   const pushed = await sync(w.a, w.remote);
   assert.deepEqual([pushed.action, pushed.pushed.length], ['push', 1]);
   assert.equal((await describeSync(w.a.folder, w.remote)).state, 'in-sync');
+  assert.equal(await mirrorEditedSinceSync(w.a.folder), false);
+  assert.equal((await describeLocalChange(w.a.folder, before)).state, 'in-sync');
   // The book state did not change: only the mirror did.
   assert.equal(await captureBookStateRevision(w.a.folder), revision);
   assert.equal((await tip(w.remote, w.a)).bookStateRevision, revision);
@@ -165,6 +175,51 @@ test('Locate Folder finds a synced text and file by name and mirrored content, a
   assert.equal(await readFile(join(w.a.folder, 'mirror/texts', w.textId + '.md'), 'utf8'), '# Story\n\nFirst edition.');
 });
 
+test('a Mac that lost its original takes a later reading and keeps it over what its own cache holds', async (t) => {
+  const w = await linkedOnTwoMacs(t);
+  // Mac B has the same note in its own folder, reads it, and then loses it: its source cache holds the first edition.
+  const own = join(w.b.external, 'story.md');
+  await writeFile(own, '# Story\n\nFirst edition.');
+  await writeFile(join(w.b.external, 'route.gpx'), '<gpx><trk/></gpx>');
+  await on(w.b, async (book) => { assert.equal((await relinkFolder(book, w.b.external)).repaired, 2); });
+  await sync(w.b, w.remote);
+  await rm(own);
+  await writeFile(w.text, '# Story\n\nSecond edition.');
+  assert.equal((await sync(w.a, w.remote)).pushed.length, 1);
+  assert.equal((await sync(w.b, w.remote)).changed, true);
+  // Loading the book again does not put the cached first edition back, so the next syncs find nothing to do.
+  await on(w.b, async (book) => { assert.equal(book.texts[w.textId], '# Story\n\nSecond edition.'); });
+  const count = await commits(w.remote);
+  for (let i = 0; i < 2; i++) {
+    const again = await sync(w.b, w.remote);
+    assert.deepEqual([again.changed, again.pushed], [false, []]);
+    await on(w.b, async (book) => { assert.equal(book.texts[w.textId], '# Story\n\nSecond edition.'); });
+  }
+  assert.equal(await commits(w.remote), count);
+});
+
+test('a pulled book that no longer links a text sends nothing for it', async (t) => {
+  const w = await linkedOnTwoMacs(t);
+  // Mac B copies the text into the book, from its mirror, and syncs; Mac A still reads the original.
+  await on(w.b, async (book) => { await collectSources(book, [w.keys.text]); });
+  assert.equal((await sync(w.b, w.remote)).pushed.length, 1);
+  const count = await commits(w.remote);
+  const pulled = await sync(w.a, w.remote);
+  assert.deepEqual([pulled.action, pulled.pushed], ['fast-forward', []]);
+  assert.equal(await commits(w.remote), count);
+  assert.deepEqual(Object.keys((await stateOf(w.remote, w.a)).mirror!), [w.keys.file]);
+});
+
+test('Locate Folder approves a synced parameter file that is at its recorded place on this Mac', async (t) => {
+  const w = await linkedOnTwoMacs(t);
+  // The laptop was never asked about the file, and has it where the book says: the folder is chosen, nothing is searched.
+  await on(w.b, async (book) => {
+    assert.equal(book.sources![w.keys.file].state, 'unapproved');
+    const located = await relinkFolder(book, w.a.external);
+    assert.deepEqual([w.keys.text, w.keys.file].map((key) => located.book.sources![key].state), ['available', 'available']);
+  });
+});
+
 test('a book without linked texts or files syncs without a mirror, as a build from before it reads', async (t) => {
   const w = await world(t);
   await sync(w.a, w.remote);
@@ -182,6 +237,10 @@ test('the mirror of one source resolves by the later reading, the snapshot’s o
   assert.equal(mirrorWinner(undefined, older), 'remote');
   assert.ok(mirrorAhead({ 'markdown:a': later }, { 'markdown:a': older }) && mirrorAhead({ 'markdown:a': older }, undefined));
   assert.ok(!mirrorAhead({ 'markdown:a': older }, { 'markdown:a': later }) && !mirrorAhead({}, { 'markdown:a': later }));
+  // A reading of a source the compared book no longer links is not ahead.
+  assert.ok(mirrorAhead({ 'markdown:a': later }, undefined, ['markdown:a']) && !mirrorAhead({ 'markdown:a': later }, undefined, ['file:b']));
+  // A snapshot names only sources that have a mirror file: the key of an ID that is no file name is refused.
+  assert.ok(mirrorKey.test('markdown:tx-1.a') && mirrorKey.test('file:a') && !mirrorKey.test('markdown:a.') && !mirrorKey.test('photo:a') && !mirrorKey.test('file:' + 'a'.repeat(129)));
   // A snapshot keeps the entry of a source this Mac has no reading of, and drops that of one that is no longer linked.
   assert.deepEqual(snapshotMirror(['markdown:a', 'file:b'], { 'markdown:a': later }, { 'markdown:a': older, 'file:b': older, 'file:gone': older }), { 'markdown:a': later, 'file:b': older });
   assert.equal(snapshotMirror([], { 'markdown:a': later }, { 'markdown:a': older }), undefined);

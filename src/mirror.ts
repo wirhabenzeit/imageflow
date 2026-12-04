@@ -69,10 +69,16 @@ export function mirrorWinner(local: MirrorEntry | undefined, remote: MirrorEntry
   return Date.parse(local.observed) > Date.parse(remote.observed) ? 'local' : 'remote';
 }
 /** The key of a mirrored source: a text or a file, by its ID. */
-export const mirrorKey = /^(?:markdown|file):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-/** Whether this Mac's mirror has a reading the snapshot lacks or that is later than the snapshot's: a reason to push. */
-export const mirrorAhead = (local: Readonly<Record<string, MirrorEntry>>, remote: Readonly<Record<string, MirrorEntry>> | undefined) =>
-  Object.entries(local).some(([key, entry]) => mirrorWinner(entry, remote?.[key]) === 'local');
+export const mirrorKey = /^(?:markdown|file):[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/;
+/**
+ * Whether this Mac's mirror has a reading the snapshot lacks or that is later than the snapshot's: a reason to push.
+ * `keys` are the linked texts and files of the book the snapshot is compared as, where that is not the book the mirror
+ * was read for (one just pulled or merged): a source it no longer links has nothing to push.
+ */
+export const mirrorAhead = (local: Readonly<Record<string, MirrorEntry>>, remote: Readonly<Record<string, MirrorEntry>> | undefined, keys?: Iterable<string>) => {
+  const linked = keys && new Set(keys);
+  return Object.entries(local).some(([key, entry]) => (!linked || linked.has(key)) && mirrorWinner(entry, remote?.[key]) === 'local');
+};
 /**
  * The mirror map a snapshot carries: for each of the book's linked texts and files (`keys`), this Mac's reading where
  * it wins, else what the snapshot before had (`base`). Undefined for a book without any, so its snapshot stays

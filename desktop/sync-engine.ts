@@ -585,7 +585,7 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
   signal?.throwIfAborted();
   // The mirror of linked texts and files: this Mac's reading where it is the later one, else the snapshot's before.
   const mirror = snapshotMirror(mirrorKeys(state.project), context.mirror, base?.mirror);
-  if (mirror) await uploadMirror(remote, bookId, root, mirror, signal);
+  if (mirror && (await uploadMirror(remote, bookId, root, mirror, context.mirror, signal)).length) throw new BookChangedDuringSyncError();
   const blob: StateBlob = { version: 1, project: portable.project, photos: portable.photos, assetsMeta: { version: 1, assets },
     content: state.contentDigests, originals, ...(Object.keys(named).length ? { named } : {}), proxies, ...(mirror ? { mirror } : {}) };
   const bytes = encodeStateBlob(blob);
@@ -1313,7 +1313,7 @@ async function mergeAndSync(
     capturedAhead(fact, remoteBlob.assetsMeta.assets[id]) ||
     localMarked.has(id)) ||
     Object.keys(originals).some((id) => !remoteBlob.originals[id]) ||
-    mirrorAhead(context.mirror, remoteBlob.mirror);
+    mirrorAhead(context.mirror, remoteBlob.mirror, mirrorKeys(merged.project));
 
   if (mergedRevision === remoteRevision && !hasFactsToPush) {
     const { marker } = await stagePull(context, tip);
@@ -1408,7 +1408,7 @@ async function mergeAndSync(
   // Assemble, stage and upload the merged state blob.
   const mergedPortable = portableManifests(merged.project, merged.photos);
   const mergedMirror = snapshotMirror(mirrorKeys(merged.project), context.mirror, remoteBlob.mirror);
-  if (mergedMirror) await uploadMirror(remote, bookId, root, mergedMirror, signal);
+  if (mergedMirror && (await uploadMirror(remote, bookId, root, mergedMirror, context.mirror, signal)).length) throw new BookChangedDuringSyncError();
   const mergedBlob: StateBlob = {
     version: 1,
     project: mergedPortable.project,
@@ -1710,7 +1710,9 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       // The merge kept the facts of originals that changed here, and capture times known better here; they go back,
       // never stale ones.
       const merged = await readAssetFacts(root);
-      if (factsAhead(hereDigests(context), now, hereKeys(context), hereProps(context)) || capturesAhead(merged, blob) || await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror)) {
+      if (factsAhead(hereDigests(context), now, hereKeys(context), hereProps(context)) || capturesAhead(merged, blob) || await unnamedOriginals(context, blob) ||
+          // The book is the pulled one now: a text or file it no longer links has no reading to send.
+          mirrorAhead(context.mirror, blob.mirror, mirrorKeys(await diskProject(root)))) {
         const { header } = await push(context, [decision.tip.commitId], blob, merged, now, decision.tip.coverDigest);
         return { action: 'fast-forward', pushed: [header.commitId], pulled: decision.tip.commitId, changed: true };
       }
@@ -1741,9 +1743,41 @@ async function adoptSyncedMirror(root: string, remote: SyncRemote, signal?: Abor
   if (!synced) return false;
   const bookId = await syncedBookId(root, synced);
   const blob = await fetchState(remote, bookId, synced.stateDigest, undefined, { cached: true });
+  syncedMirrors.set(root, { stateDigest: synced.stateDigest, mirror: blob.mirror });
   if (!blob.mirror) return false;
-  const project = projectSchema.parse(JSON.parse(await readFile(join(root, 'project.json'), 'utf8')));
-  return adoptMirror(root, remote, bookId, project, blob.mirror, { signal });
+  return adoptMirror(root, remote, bookId, await diskProject(root), blob.mirror, { signal });
+}
+const diskProject = async (root: string) => projectSchema.parse(JSON.parse(await readFile(join(root, 'project.json'), 'utf8')));
+/**
+ * What the snapshot each book last synced mirrors, as this process last read it: a look at the book alone, without the
+ * remote, then tells a reading made here since (`mirrorEditedSinceSync`). Not kept across launches: the first status
+ * read of a book fills it.
+ */
+const syncedMirrors = new Map<string, { stateDigest: string; mirror: Readonly<Record<string, MirrorEntry>> | undefined }>();
+/**
+ * Whether this Mac's mirror has a reading, whole in its file, that wins over the snapshot's (`mirrorWinner`): a linked
+ * text or file was read here later than any Mac that synced had it. Only a whole one goes up (`localMirror`), so any
+ * other would read as ahead for good.
+ */
+async function mirrorReadingAhead(root: string, project: Project, snapshot: Readonly<Record<string, MirrorEntry>> | undefined) {
+  const keys = mirrorKeys(project);
+  if (!keys.length) return false;
+  const index = await readMirror(root);
+  for (const key of keys) if (index.entries[key] && mirrorWinner(index.entries[key], snapshot?.[key]) === 'local' && await mirrored(root, index, key)) return true;
+  return false;
+}
+/**
+ * Whether a linked text or file was read here since the book last synced, from the package and what this process knows
+ * of that snapshot: an edit of a note in its own app counts as an edit of the book for the push after an idle wait,
+ * the push at close and the status (ADR 0015). False where the snapshot was not read yet in this launch.
+ */
+export async function mirrorEditedSinceSync(root: string): Promise<boolean> {
+  try {
+    const synced = (await readSyncState(root)).lastSynced;
+    const known = syncedMirrors.get(root);
+    if (!synced || known?.stateDigest !== synced.stateDigest) return false;
+    return await mirrorReadingAhead(root, await diskProject(root), known.mirror);
+  } catch { return false; }
 }
 
 /**
@@ -2366,15 +2400,9 @@ async function readSyncStatus(folder: string, remote: SyncRemote): Promise<SyncS
     // as ahead: an edit of a note in its own app then reaches the other Macs by itself. Told from mirror.json as the
     // last load of the book left it, and the snapshot this Mac last synced, which is kept from then.
     if (decision.action === 'in-sync' && synced) {
-      const keys = new Set<string>(mirrorKeys(local.project));
-      const index = keys.size ? await readMirror(root) : undefined;
-      const mirror = index ? Object.fromEntries(Object.entries(index.entries).filter(([key]) => keys.has(key))) : {};
-      const last = Object.keys(mirror).length ? await fetchState(remote, bookId, synced.stateDigest, undefined, { cached: true }).catch(() => undefined) : undefined;
-      // Only a reading whose file is whole goes up (`localMirror`): any other would read as ahead for good.
-      const ahead = last ? Object.keys(mirror).filter((key) => mirrorWinner(mirror[key], last.mirror?.[key]) === 'local') : [];
-      let whole = false;
-      for (const key of ahead) if (await mirrored(root, index!, key)) { whole = true; break; }
-      if (whole) return { ...base, state: 'ahead', ...(tips.length === 1 ? { tipId: tips[0].commitId } : {}), remote: 'same' };
+      const last = mirrorKeys(local.project).length ? await fetchState(remote, bookId, synced.stateDigest, undefined, { cached: true }).catch(() => undefined) : undefined;
+      if (last) syncedMirrors.set(root, { stateDigest: synced.stateDigest, mirror: last.mirror });
+      if (last && await mirrorReadingAhead(root, local.project, last.mirror)) return { ...base, state: 'ahead', ...(tips.length === 1 ? { tipId: tips[0].commitId } : {}), remote: 'same' };
     }
     const remoteState = !synced || state.pull || decision.action === 'remote-behind' ? undefined
       : tips.length > 1 ? 'forked' as const : tips[0]?.commitId === synced.commitId ? 'same' as const : 'moved' as const;
@@ -2407,7 +2435,9 @@ export async function describeLocalChange(folder: string, previous: SyncStatus):
   const state = await readSyncState(folder);
   if (!state.lastSynced || state.abandoned || state.pull) return previous;
   const edited = await captureBookStateRevision(folder) !== state.lastSynced.bookStateRevision;
-  const next: SyncStatus['state'] = previous.remote === 'forked' ? 'diverged' : previous.remote === 'moved' ? (edited ? 'diverged' : 'behind') : edited ? 'ahead' : 'in-sync';
+  // A linked text or file read here since goes up without ever making the book diverge (ADR 0015).
+  const next: SyncStatus['state'] = previous.remote === 'forked' ? 'diverged' : previous.remote === 'moved' ? (edited ? 'diverged' : 'behind')
+    : edited || await mirrorEditedSinceSync(folder) ? 'ahead' : 'in-sync';
   const { tips: _, ...rest } = previous;
   return { ...rest, state: next, ...(next === 'diverged' && previous.tips ? { tips: previous.tips } : {}) };
 }

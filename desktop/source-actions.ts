@@ -257,7 +257,9 @@ export async function relinkFolder(book: OpenProject, directory: string, keys?: 
     // A same-named file elsewhere still requires a known digest; never guess by filename.
     if (state.status.state === 'unapproved' && file.linked && within(root, file.path) && candidates.includes(file.path) &&
         await realpath(file.path).then((actual) => actual === file.path, () => false)) {
-      next = await relocateSource(next, source.key, file.path); repaired++;
+      // A parameter file this Mac never approved, such as one of a synced or copied book, is accepted with its own extension.
+      const own = source.kind === 'file' && !await approvedExtensions(next.folder, source.key) ? [extname(file.path).toLowerCase()] : undefined;
+      next = await relocateSource(next, source.key, file.path, false, own); repaired++;
       continue;
     }
     // A linked photo that arrived from another Mac has no record here yet; its synced fact names its content (ADR 0010).

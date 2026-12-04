@@ -52,17 +52,23 @@ export async function localMirror(root: string, cache: string, project: Project)
 
 /**
  * Sends the mirrored bytes a snapshot names that the remote lacks and this Mac has. An entry carried forward from the
- * snapshot before, whose bytes are not here, is on the remote already.
+ * snapshot before, whose bytes are not here, is on the remote already. Returns the keys of this Mac's own readings
+ * (`local`, what `localMirror` returned) whose bytes are neither on the remote nor here any more: the mirror changed
+ * during the sync, and a snapshot must not name them.
  */
-export async function uploadMirror(remote: SyncRemote, bookId: string, root: string, entries: Readonly<Record<string, MirrorEntry>>, signal?: AbortSignal) {
+export async function uploadMirror(remote: SyncRemote, bookId: string, root: string, entries: Readonly<Record<string, MirrorEntry>>,
+  local: Readonly<Record<string, MirrorEntry>>, signal?: AbortSignal): Promise<string[]> {
   const mirror = await readMirror(root);
+  const lost: string[] = [];
   for (const [key, entry] of Object.entries(entries)) {
     signal?.throwIfAborted();
     const blob = contentBlobKey(bookId, entry.digest);
     if (await remote.listsBlob(blob)) continue;
     const copy = await mirrored(root, mirror, key);
     if (copy && copy.entry.digest === entry.digest) await remote.putBlob(blob, copy.bytes, { sha256: entry.digest });
+    else if (local[key]?.digest === entry.digest) lost.push(key);
   }
+  return lost;
 }
 
 /**
