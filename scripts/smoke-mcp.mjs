@@ -344,8 +344,14 @@ try {
   await window.evaluate(() => { window.releaseRenderStatus(); });
   await ready();
   assert.equal((await window.evaluate(() => window.imageflow.currentProject())).value.project.spreads.find((s)=>s.id===applied.references.chapter).params.heading,'Saved during a reload');
+  // The reload this causes starts when the file watcher reports it, which may be after the book looks ready: an edit
+  // typed into a book that is then reloaded is dropped, so the steps below wait for the reloaded book itself.
+  const shownBeforeRestore=await window.evaluate(()=>document.querySelector('iframe.book-frame-book[data-current]')?.dataset.revision);
   await writeFile(entry,current);
-  await ready();
+  await window.waitForFunction((shown)=>{
+    const frame=document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    return frame && frame.dataset.revision!==shown && !document.querySelector('.preview-state');
+  },shownBeforeRestore);
   revision=(await good('list_books')).projects[0].revision;
   await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'after-reload-restore',label:'Restore chapter',
     operations:[{op:'set_parameter',scope:'spread',spread:applied.references.chapter,key:'heading',value:'A new chapter'}]});

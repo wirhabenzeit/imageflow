@@ -22,7 +22,7 @@ import { CommittedProjectSaveError, persistProjectManifests, recoverProjectSave 
 import type { SaveCheckpoint } from './persistence';
 import { fileSourceOf, sourceEntries, sourcePath, sourceLinked, storedFileName } from '../src/source-locations';
 import type { PhotoSourceEntry, SourceEntry, SourceStatus } from '../src/source-locations';
-import { isFileLocator, locatorKindOf, readLocator } from '../src/source-locator';
+import { isFileLocator, locatorKindOf, readableFileName, readLocator } from '../src/source-locator';
 import { declaredExtra } from '../src/source-properties';
 import type { Locator, PhotoLocator } from '../src/source-locator';
 import { providerOf } from './providers';
@@ -702,6 +702,9 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
   // What the book holds already (F-044): a file it links, or whose copy it stores, by path, or with the same bytes
   // elsewhere, is reported as already in the book rather than added again. Under the book's import policy that holds
   // whether the source is linked or copied; a copy or link asked for explicitly may add the other kind of source.
+  // Equal bytes say a photo is the same photo. A text or other file is one the user writes: two of them may start out
+  // the same, as notes made from one template do, and grow apart. So one is the same only as the book's own copy of a
+  // file of that name, an original that has moved; a linked one is the file at its path and nothing else.
   type Held = { kind: 'photo' | 'markdown' | 'file'; id: string; path: string; linked: boolean };
   const held: Held[] = [
     // Only a photo that is a file can be held by path or bytes; one from another provider is imported through it.
@@ -720,7 +723,10 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
     const same = held.filter((entry) => entry.kind === kind && (!request.mode || entry.linked === (mode === 'link') || isInside(book.folder, file)));
     const byPath = same.find(({ path }) => path === file || path === original);
     if (byPath) return byPath.id;
+    // The copy's own name, without the ID an import puts in front of it; Copy into Book keeps the name as it is.
+    const copyName = storedFileName(basename(file));
     for (const entry of same) {
+      if (kind !== 'photo' && (entry.linked || readableFileName(entry.path) !== copyName)) continue;
       if (await sizeOf(entry.path) !== size) continue;
       const digest = await digestOf(original);
       if (digest && await digestOf(entry.path) === digest) return entry.id;

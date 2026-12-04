@@ -202,10 +202,94 @@ export const mcpToolName = (name: string) => Object.hasOwn(mcpFormerToolNames, n
 /** The JSON Schemas a tool advertises. Schemas used more than once, such as the command union that check_book drafts and
  * apply_book_changes share, are emitted once under $defs. MCP requires an object at the input root, including
  * tools with discriminated argument unions. */
+/**
+ * A JSON Schema with every definition that is referenced once, or that is shorter written out than named, put back
+ * where it is used, and one that nothing references dropped. Zod names a definition for each schema object used in several tools, also where one tool uses it
+ * once: there a reference only adds bytes to the tool list every agent reads. A definition used several times, or one
+ * that refers to itself, stays. Keys beside a `$ref` (a description, a default) win over the definition's own.
+ */
+export function inlineSingleReferences<T extends Record<string, unknown>>(schema: T): T {
+  const defs = schema.$defs as Record<string, Record<string, unknown>> | undefined;
+  if (!defs) return schema;
+  const prefix = '#/$defs/';
+  const count = (value: unknown, counts: Record<string, number>) => {
+    if (Array.isArray(value)) for (const item of value) count(item, counts);
+    else if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) {
+      if (key === '$ref' && typeof item === 'string' && item.startsWith(prefix)) counts[item.slice(prefix.length)] = (counts[item.slice(prefix.length)] ?? 0) + 1;
+      else count(item, counts);
+    }
+    return counts;
+  };
+  const replace = (value: unknown, name: string, definition: Record<string, unknown>): unknown => {
+    if (Array.isArray(value)) return value.map((item) => replace(item, name, definition));
+    if (!value || typeof value !== 'object') return value;
+    const { $ref, ...rest } = value as Record<string, unknown>;
+    const entries = Object.fromEntries(Object.entries(rest).map(([key, item]) => [key, replace(item, name, definition)]));
+    return $ref === prefix + name ? { ...definition, ...entries } : $ref === undefined ? entries : { ...entries, $ref };
+  };
+  let { $defs: _defs, ...root } = schema as Record<string, unknown>;
+  let kept = { ...defs };
+  for (;;) {
+    const counts = count({ root, kept }, {});
+    // Also one that is used more often, where naming it costs more bytes than writing it out each time.
+    const shorter = (key: string) => { const size = JSON.stringify(kept[key]).length, uses = counts[key] ?? 0;
+      return uses * size <= size + key.length + 4 + uses * (prefix.length + key.length + 9); };
+    // And one that only names another definition.
+    const alias = (key: string) => Object.keys(kept[key]).length === 1 && typeof kept[key].$ref === 'string';
+    const name = Object.keys(kept).find((key) => ((counts[key] ?? 0) <= 1 || shorter(key) || alias(key)) && !count(kept[key], {})[key]);
+    if (name === undefined) break;
+    const { [name]: definition, ...others } = kept;
+    root = replace(root, name, definition) as Record<string, unknown>;
+    kept = replace(others, name, definition) as typeof kept;
+  }
+  // What a definition says, with what it refers to in turn; a keyword beside a `$ref` that only repeats it goes.
+  const resolved = (name: string, visiting: string[] = []): Record<string, unknown> => {
+    const { $ref, ...own } = kept[name] ?? {};
+    const inner = typeof $ref === 'string' && $ref.startsWith(prefix) && !visiting.includes(name) ? resolved($ref.slice(prefix.length), [...visiting, name]) : {};
+    return { ...inner, ...own };
+  };
+  const unrepeated = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(unrepeated);
+    if (!value || typeof value !== 'object') return value;
+    const node = value as Record<string, unknown>;
+    const said = typeof node.$ref === 'string' && node.$ref.startsWith(prefix) ? resolved(node.$ref.slice(prefix.length)) : undefined;
+    return Object.fromEntries(Object.entries(node).filter(([key, item]) => !said || key === '$ref' || JSON.stringify(said[key]) !== JSON.stringify(item))
+      .map(([key, item]) => [key, unrepeated(item)]));
+  };
+  // Definitions are numbered from 0 in each schema, in the order they are first used.
+  const text = JSON.stringify({ root, kept });
+  const order = [...new Set([...text.matchAll(/"\$ref":"#\/\$defs\/([^"]+)"/g)].map(([, name]) => name))].filter((name) => name in kept);
+  const names = new Map(order.map((name, index) => [name, '__schema' + index]));
+  const renamed = (value: unknown): unknown => Array.isArray(value) ? value.map(renamed) : !value || typeof value !== 'object' ? value
+    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === '$ref' && typeof item === 'string' && names.has(item.slice(prefix.length))
+      ? prefix + names.get(item.slice(prefix.length)) : renamed(item)]));
+  const defined = Object.fromEntries(order.map((name) => [names.get(name)!, renamed(unrepeated(kept[name]))]));
+  return { ...(renamed(unrepeated(root)) as Record<string, unknown>), ...(order.length ? { $defs: defined } : {}) } as T;
+}
+
+/**
+ * The spellings agents have been served so far, kept where a newer Zod writes the same thing another way: a union as
+ * `anyOf` (not `oneOf`, also where a key tells the options apart), and a value of several plain types as `anyOf` of
+ * them (not a `type` list). Some clients read only the former. A `format` that only names the Zod check a `pattern`
+ * already states is left out: it is no format of JSON Schema, and a strict client refuses one it does not know.
+ */
+const ownFormats = new Set(['starts_with', 'ends_with', 'includes', 'regex', 'lowercase', 'uppercase']);
+function servedSpelling(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(servedSpelling);
+  if (!value || typeof value !== 'object') return value;
+  const entries = Object.entries(value).filter(([key, item]) => !(key === 'format' && typeof item === 'string' && ownFormats.has(item) && 'pattern' in value))
+    .map(([key, item]): [string, unknown] => [key === 'oneOf' && !('anyOf' in value) ? 'anyOf' : key, servedSpelling(item)]);
+  const types = (value as { type?: unknown }).type;
+  const annotations = new Set(['type', 'description', 'title', 'default']);
+  if (!Array.isArray(types) || !entries.every(([key]) => annotations.has(key))) return Object.fromEntries(entries);
+  return Object.fromEntries(entries.map(([key, item]): [string, unknown] => key === 'type' ? ['anyOf', types.map((type) => ({ type }))] : [key, item]));
+}
+
 export function advertisedSchemas(name: McpToolName) {
+  const served = (schema: Record<string, unknown>) => servedSpelling(inlineSingleReferences(schema)) as Record<string, unknown>;
   return {
-    input: { ...z.toJSONSchema(mcpToolSchemas[name], { io: 'input', reused: 'ref' }), type: 'object' as const },
-    output: z.toJSONSchema(mcpOutputSchemas[name], { io: 'output', reused: 'ref' }),
+    input: { ...served(z.toJSONSchema(mcpToolSchemas[name], { io: 'input', reused: 'ref' })), type: 'object' as const },
+    output: served(z.toJSONSchema(mcpOutputSchemas[name], { io: 'output', reused: 'ref' })),
   };
 }
 
@@ -227,16 +311,46 @@ export function mcpCatalog(former = false): McpCatalogTool[] {
   })];
 }
 
+// The schema a path of keys leads to, through optional, default and piped wrappers; undefined where it leads nowhere.
+function schemaAt(schema: z.core.$ZodType, path: readonly PropertyKey[]): z.core.$ZodType | undefined {
+  const unwrap = (inner: z.core.$ZodType): z.core.$ZodType => {
+    const def = inner._zod.def as { type: string; innerType?: z.core.$ZodType; in?: z.core.$ZodType };
+    return def.innerType ? unwrap(def.innerType) : def.type === 'pipe' && def.in ? unwrap(def.in) : inner;
+  };
+  let current: z.core.$ZodType | undefined = schema;
+  for (const key of path) {
+    if (!current) return undefined;
+    const def = unwrap(current)._zod.def as { type: string; shape?: Record<PropertyKey, z.core.$ZodType>; element?: z.core.$ZodType };
+    current = def.type === 'object' ? def.shape?.[key] : def.type === 'array' ? def.element : undefined;
+  }
+  return current && unwrap(current);
+}
+
 // A preview target that fits no shape is answered with the list of shapes. When one shape fits its keys, that shape's
 // own issues (an invalid spread ID, an unknown page side) are what the agent has to fix, so those are reported instead.
-function previewTargetIssues(issue: z.core.$ZodIssue, args: unknown): z.core.$ZodIssue[] {
-  if (issue.code !== 'invalid_union' || issue.path.at(-2) !== 'preview' || issue.path.at(-1) !== 'target') return [issue];
-  const target = issue.path.reduce<unknown>((value, key) =>
+// Zod reports a union that failed either as one issue with every shape's issues, or, when it took one shape for the
+// meant one, as that shape's issues alone, which may be another than the one whose keys fit. Every shape is therefore
+// asked here, once for each target (`seen`).
+function previewTargetIssues(issue: z.core.$ZodIssue, args: unknown, schema: z.core.$ZodType, seen: Set<string>): z.core.$ZodIssue[] {
+  const end = issue.path.findIndex((key, index) => key === 'target' && issue.path[index - 1] === 'preview');
+  if (end < 0) return [issue];
+  const path = issue.path.slice(0, end + 1);
+  const union = schemaAt(schema, path);
+  const options = union && (union._zod.def as { type: string; options?: z.core.$ZodType[] }).options;
+  if (!options) return [issue];
+  const target = path.reduce<unknown>((value, key) =>
     typeof value === 'object' && value !== null ? (value as Record<PropertyKey, unknown>)[key] : undefined, args);
+  // No target was given: the issue is another rule's, reported at this path.
+  if (target === undefined) return [issue];
   const present = (key: PropertyKey) => typeof target === 'object' && target !== null && Object.hasOwn(target, key);
-  const fitting = issue.errors.find((branch) => branch.every((inner) =>
+  const branches = options.map((option) => z.safeParse(option, target).error?.issues ?? []);
+  // The target fits a shape: the issue is another rule's about it, such as a batch reference outside a draft.
+  if (branches.some((branch) => !branch.length)) return [issue];
+  if (seen.has(path.join('/'))) return [];
+  seen.add(path.join('/'));
+  const fitting = branches.find((branch) => branch.length > 0 && branch.every((inner) =>
     inner.code !== 'unrecognized_keys' && (!inner.path.length || present(inner.path[0]))));
-  return fitting ? fitting.map((inner) => ({ ...inner, path: [...issue.path, ...inner.path] })) : [{ ...issue, message: previewTargets }];
+  return fitting ? fitting.map((inner) => ({ ...inner, path: [...path, ...inner.path] })) : [{ ...issue, path, message: previewTargets }];
 }
 
 // Keys of a preview target an agent may put beside it, in `preview` itself (27 Nov: `preview.columns`): the message says
@@ -255,7 +369,8 @@ export function parseMcpArguments(called: string, args: unknown): { name: McpToo
   const tool = name as McpToolName;
   const parsed = mcpToolSchemas[tool].safeParse(args);
   if (!parsed.success) {
-    const issues = parsed.error.issues.flatMap((issue) => previewTargetIssues(issue, args));
+    const seen = new Set<string>();
+    const issues = parsed.error.issues.flatMap((issue) => previewTargetIssues(issue, args, mcpToolSchemas[tool], seen));
     const messages = issues.slice(0, 4).map((issue) => {
       const path = issue.path.map((part, index) =>
         typeof part === 'number' ? '[' + part + ']' : (index ? '.' : '') + String(part).slice(0, 80)).join('');

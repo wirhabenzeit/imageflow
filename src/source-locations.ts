@@ -8,6 +8,9 @@ import type { Locator, Reach } from './source-locator';
 const looseObject = <S extends z.ZodRawShape>(shape: S) => z.looseObject(shape) as unknown as z.ZodObject<S, z.core.$strip>;
 export const importModeSchema = z.enum(['copy', 'link']);
 export type ImportMode = z.infer<typeof importModeSchema>;
+/** Files dropped with Option held: linked where the book copies, copied where it links, for that drop only. */
+export const optionDropMode = (event: { altKey: boolean }, policy: ImportMode | undefined): ImportMode | undefined =>
+  event.altKey ? policy === 'link' ? 'copy' : 'link' : undefined;
 // A relative string is document-owned. A linked reference names one explicitly selected external file.
 export const sourceReferenceSchema = z.union([z.string(), looseObject({ path: z.string(), linked: z.literal(true) })]);
 /**

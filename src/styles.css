@@ -391,6 +391,14 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .si-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 6px 0; font-size: 12px; }
 .si-facts dt { color: var(--muted); }
 .si-facts dd { margin: 0; }
+/* The syntax of a text is chosen with the segmented control the settings use, on one line with its name. Only that
+   row is centred: a Length that wraps keeps its name at the top. The control is as wide as its options, in a place as
+   wide as the column, so options too long for it become a menu and come back when there is room. */
+.si-syntax dd { min-width: 0; }
+.si-syntax dt:has(+ dd .pc-choice), .si-syntax dd:has(.pc-choice) { align-self: center; }
+.si-syntax dd:has(.pc-choice) { margin: 3px 0 0; }
+.si-syntax fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.si-syntax .pc-segmented { width: fit-content; max-width: 100%; }
 /* Edit Text… and Locate… of a text shown from its copy share a row, as the two ways on from there. */
 .si-actions { display: flex; gap: 4px; }
 .si-actions > button { flex: 1; min-width: 0; }
@@ -1420,3 +1428,8 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .thumb-page-swap { display: grid; place-items: center; color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px;
   background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .thumb-page-swap svg { padding: 3px; border-radius: 50%; background: var(--sidebar-surface); }
+
+/* What a drop of files from Finder does: link or copy, and what Option changes (src/drop-mode.tsx). */
+.drop-mode-hint { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 1000; pointer-events: none;
+  padding: 6px 12px; border-radius: 8px; background: var(--panel-surface); color: var(--text); border: 1px solid var(--edge);
+  box-shadow: 0 4px 16px #0003; font: 12px/1.4 var(--ui-font); white-space: nowrap; }
