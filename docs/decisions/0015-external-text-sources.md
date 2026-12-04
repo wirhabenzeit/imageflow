@@ -1,6 +1,6 @@
 # 0015: External text sources: a mirror in the book, text providers and Markdown dialects
 
-Status: accepted, 2026-12-04; step 1 (the Obsidian module, #399) and the local half of step 2 (the mirror in the package, see [Implementation](#implementation)) implemented. Proposed 2026-12-03 (#400). Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0010](0010-sync-revisions-and-cloud-assets.md) (sync snapshots and the portable book-state revision), [0011](0011-lightroom-classic.md) (source providers) and [0012](0012-sync-backend-and-library.md) (sync by reach). Motivated by the review of PR #399 (Obsidian notes as linked texts).
+Status: accepted, 2026-12-04; both steps implemented (see [Implementation](#implementation)). Proposed 2026-12-03 (#400). Builds on [0004](0004-document-packages.md) (document packages), [0005](0005-linked-sources.md) (linked sources), [0010](0010-sync-revisions-and-cloud-assets.md) (sync snapshots and the portable book-state revision), [0011](0011-lightroom-classic.md) (source providers) and [0012](0012-sync-backend-and-library.md) (sync by reach). Motivated by the review of PR #399 (Obsidian notes as linked texts).
 
 ## Problem
 
@@ -149,7 +149,17 @@ The first step does not depend on the second.
   - In the app's Book check the finding is a note, like originals that are elsewhere, and counts neither as an error nor as a warning; `check_book` reports it as one warning (`source-mirrored`).
   - The Markdown editor does not open a mirrored text read-only: opening one explains why and offers **Copy into Book**.
   - Linking has no dialog, so what linking places in the package is said in the user guide.
-- **Step 2, in sync** is not implemented: the `StateBlob` field, the blobs, the merge rule and **Locate Folder…** for texts and files.
+- **Step 2, in sync:** `StateBlob.mirror` (`src/sync-snapshot.ts`), the rule per source (`mirrorWinner` in `src/mirror.ts`) and `desktop/sync-mirror.ts`, called from the sync engine. What it settled beyond the text above:
+  - **The rule per source.** The same bytes on both sides need nothing. Otherwise the reading made later (`observed`) wins, and the snapshot's on a tie. A sync first mirrors every original this Mac can read now, so a changed original has a later time than any snapshot and goes up. A Mac that only took its mirror from a snapshot has that snapshot's time and never pushes it back. No per-Mac sync record is needed, so `sync.json` is unchanged.
+  - **A Mac that reads an original never takes the snapshot's mirror of it.** Two Macs whose originals differ each show their own; the snapshot holds the reading made last, and neither pushes in turn.
+  - **A later reading counts as ahead** in the sync status, so an edit of a note in its own app syncs by itself, as an edit of the book does. The push has the same book-state revision as its parent, as a push of photo facts has.
+  - **The same holds without the remote.** The push after an idle wait, the push at close and the status after a reload compare `mirror.json` with the mirror of the snapshot the book last synced, which the process remembers from its last read of it. A reading to send makes a book ahead, never diverged.
+  - **A push names only mirrored bytes that are on the remote.** Where a reading of this Mac is gone from the package by the time it uploads, the sync stops as for a book that changed during it.
+  - **A reading is compared for the book as it is after a pull or merge**, so a text that the other Mac copied into the book or removed sends nothing.
+  - **Taking the mirror is a step after the sync**, from the snapshot this Mac is at then, and never fails it. A download of a book takes the mirror of every linked text and file.
+  - **Locate Folder…** finds a text or file by its file name and the mirrored digest. A parameter file found that way is approved with its own extension on a Mac that never approved it.
+  - What the source cache kept of an original that is away is mirrored with the time its snapshot was made, not the time it was mirrored, so it never counts as later than a reading another Mac made since.
+  - Named versions cannot be restored yet, so a snapshot's mirror is only ever taken from the snapshot a Mac is at.
 
 ## Direction (not decided here)
 

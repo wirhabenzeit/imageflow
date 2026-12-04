@@ -33,7 +33,9 @@ Linking a Markdown or parameter file leaves the original where it is, and the bo
 - **Copy into Book** and **File → Duplicate…** with **Include all files** work from the copy when the original is away.
 - **When the original is back**, the book follows it again and brings its copy up to date.
 
-Only texts and files the book uses are copied, never the rest of their folder. The copy is not synced yet: on another Mac that got the book through sync, a linked text or file still needs **Locate…**.
+Only texts and files the book uses are copied, never the rest of their folder.
+
+**The copy syncs with the book.** For a synced book, linking a text therefore also places its content in your sync storage. Another Mac shows and prints the text from the copy without having the original. When you edit the original, the Mac that has it sends the new version by itself, and the other Macs show it after their next sync. If the same files are on the other Mac too, **Locate Folder…** in Book check finds them by name and content, and that Mac then follows its own files.
 
 ## Manage assets
 

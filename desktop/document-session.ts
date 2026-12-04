@@ -67,7 +67,7 @@ import { AssetFacts } from './asset-facts';
 import { StoreFullError } from './sync-store';
 import { formatMergeConflicts } from '../src/sync-merge';
 import type { MergeConflict } from '../src/sync-merge';
-import { BookChangedDuringSyncError, describeLocalChange, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
+import { BookChangedDuringSyncError, describeLocalChange, mirrorEditedSinceSync, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
 import type { SyncOptions, SyncOutcome, UploadedPreviews } from './sync-engine';
 import { BookDeletedError } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
@@ -697,11 +697,13 @@ export class DocumentSession {
     if (state === 'in-sync' && this.autoFailure) return 'push';
     return state === 'behind' ? 'pull' : state === 'ahead' ? 'push' : 'none';
   }
-  /** Whether the book changed since its last sync, from its revision and the sync record alone. */
+  /** Whether the book changed since its last sync, from its revision, its mirror and the sync record alone. */
   private async editedSinceSync() {
     const state = await readSyncState(this.book.folder).catch(() => undefined);
     if (!state?.lastSynced) return true;
-    return await captureBookStateRevision(this.book.folder).catch(() => '') !== state.lastSynced.bookStateRevision;
+    if (await captureBookStateRevision(this.book.folder).catch(() => '') !== state.lastSynced.bookStateRevision) return true;
+    // A linked text or file read here since: an edit of a note in its own app goes up like an edit of the book (ADR 0015).
+    return mirrorEditedSinceSync(this.book.folder);
   }
   /**
    * Whether this book never starts syncing by itself (ADR 0012, section 3): the sample book or a template preview book;
