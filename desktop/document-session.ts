@@ -1983,7 +1983,8 @@ export class DocumentSession {
         title: !request.kind ? 'Import' : photo ? 'Import Photos' : file ? 'Choose File' : 'Import Markdown',
         buttonLabel: file ? 'Choose' : 'Import',
         files: !request.kind || !request.folder, directories: !request.kind || !!request.folder, multiple: !request.kind || (!file && !request.folder),
-        extensions: request.kind ? extensions : undefined,
+        // A panel that chooses only folders filters nothing.
+        extensions: request.kind && !request.folder ? extensions : undefined,
       }, { label: 'Copy into book', value: mode === 'copy', note: 'Unchecked, the book links the files where they are. This import only; the book’s setting stays as it is.' });
       if (!choice) return null;
       paths = choice.filePaths;

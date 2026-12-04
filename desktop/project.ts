@@ -22,7 +22,7 @@ import { CommittedProjectSaveError, persistProjectManifests, recoverProjectSave 
 import type { SaveCheckpoint } from './persistence';
 import { fileSourceOf, sourceEntries, sourcePath, sourceLinked, storedFileName } from '../src/source-locations';
 import type { PhotoSourceEntry, SourceEntry, SourceStatus } from '../src/source-locations';
-import { isFileLocator, locatorKindOf, readLocator } from '../src/source-locator';
+import { isFileLocator, locatorKindOf, readableFileName, readLocator } from '../src/source-locator';
 import { declaredExtra } from '../src/source-properties';
 import type { Locator, PhotoLocator } from '../src/source-locator';
 import { providerOf } from './providers';
@@ -690,9 +690,10 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
     const same = held.filter((entry) => entry.kind === kind && (!request.mode || entry.linked === (mode === 'link') || isInside(book.folder, file)));
     const byPath = same.find(({ path }) => path === file || path === original);
     if (byPath) return byPath.id;
-    const copyName = '-' + storedFileName(basename(file));
+    // The copy's own name, without the ID an import puts in front of it; Copy into Book keeps the name as it is.
+    const copyName = storedFileName(basename(file));
     for (const entry of same) {
-      if (kind !== 'photo' && (entry.linked || !basename(entry.path).endsWith(copyName))) continue;
+      if (kind !== 'photo' && (entry.linked || readableFileName(entry.path) !== copyName)) continue;
       if (await sizeOf(entry.path) !== size) continue;
       const digest = await digestOf(original);
       if (digest && await digestOf(entry.path) === digest) return entry.id;

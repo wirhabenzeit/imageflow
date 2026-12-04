@@ -5,8 +5,10 @@ import type { ImportMode } from './source-locations';
 
 type Shown = { mode: ImportMode; policy: ImportMode; count: number };
 // Effects a drag's source may allow, as `effectAllowed` names them.
-const allows = (allowed: string, effect: 'copy' | 'link') => allowed === 'all' || allowed === effect || allowed === effect + 'Move' ||
-  allowed === 'copyLink';
+const allows = (allowed: string, effect: 'copy' | 'link') => allowed === 'all' || allowed === 'uninitialized' || allowed === effect ||
+  allowed === effect + 'Move' || allowed === 'copyLink';
+// One label at a time: a drag that moves from one drop zone to another hides the label of the one it left.
+let hideShown: (() => void) | undefined;
 
 /** What dropping files does here, as the label says it: the book's policy, or the other mode with Option held. */
 export function dropModeText({ mode, policy, count }: Shown) {
@@ -25,8 +27,8 @@ export function dropModeText({ mode, policy, count }: Shown) {
 export function useFileDropMode(policy: ImportMode | undefined) {
   const [shown, setShown] = useState<Shown>();
   const timer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const done = () => { window.clearTimeout(timer.current); setShown(undefined); };
+  const done = useRef(() => { window.clearTimeout(timer.current); setShown(undefined); }).current;
+  useEffect(() => () => { window.clearTimeout(timer.current); if (hideShown === done) hideShown = undefined; }, [done]);
   const over = (event: DragEvent) => {
     if (!event.dataTransfer.types.includes('Files')) return;
     const base = policy ?? 'copy';
@@ -34,8 +36,9 @@ export function useFileDropMode(policy: ImportMode | undefined) {
     if (allows(event.dataTransfer.effectAllowed, mode)) event.dataTransfer.dropEffect = mode;
     const count = [...event.dataTransfer.items].filter(({ kind }) => kind === 'file').length;
     setShown((current) => current?.mode === mode && current.policy === base && current.count === count ? current : { mode, policy: base, count });
+    if (hideShown !== done) { hideShown?.(); hideShown = done; }
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setShown(undefined), 200);
+    timer.current = window.setTimeout(done, 200);
   };
   // In the body, so no panel's containment or scrolling moves it.
   const hint = shown ? createPortal(<div className="drop-mode-hint" role="status" data-mode={shown.mode}>{dropModeText(shown)}</div>, document.body) : null;
