@@ -125,6 +125,30 @@ try {
     await statusIs(desktop, 'in-sync');
   }
 
+  // A text imported just before a sync pauses the watcher is still the app's own write once it watches again: no
+  // reload follows as if its files had changed outside ImageFlow, and the import stays one Undo step.
+  for (let round = 0; round < 3; round++) {
+    const note = join(work, 'Imported ' + round + '.md');
+    await writeFile(note, '# Imported ' + round + '\n\nRight before a sync.\n');
+    const imported = await desktop.evaluate(async (path) => {
+      const { value } = await window.imageflow.currentProject();
+      return window.imageflow.importFiles(value.id, { kind: 'markdown', mode: 'copy', paths: [path] });
+    }, note);
+    assert.ok(imported.value, 'the import: ' + JSON.stringify(imported.error));
+    const undo = (await current(desktop)).history?.undo;
+    assert.ok(undo, 'the import is an Undo step');
+    const revision = () => desktop.evaluate(() => document.querySelector('iframe.book-frame-book[data-current]')?.dataset.revision);
+    await until(async () => !!await revision(), 'the import is shown');
+    const shownRevision = await revision();
+    void desktop.evaluate(() => window.imageflow.syncAction('sync')).catch(() => {});
+    await statusIs(desktop, 'syncing').catch(() => {});
+    await statusIs(desktop, 'in-sync');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const after = (await current(desktop)).history;
+    assert.equal(after?.undo, undo, 'round ' + round + ': Undo still has the import: ' + JSON.stringify(after));
+    assert.equal(await revision(), shownRevision, 'round ' + round + ': nothing was reloaded after the sync');
+  }
+
   // The laptop downloads the book from the Start window, which asks where.
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, join(work, 'Laptop', 'Laptop Book.imageflow'));
   const start = app.windows().find((page) => page.url() === 'imageflow://editor/start');

@@ -394,7 +394,7 @@ export class DocumentSession {
     this.projectSession.relocate(folder);
     this.projectSession.book = { ...this.book, folder };
     this.previewSource(await realpath(folder));
-    const next = await loadProject(folder, this.cache);
+    const next = await this.loadedInPause(folder);
     this.notify({ value: this.activate(next, true) });
     this.watchProject(next);
   }
@@ -417,6 +417,8 @@ export class DocumentSession {
         this.previewSource(await realpath(copied));
         const next = await loadProject(copied, this.cache, false);
         this.stopWatch();
+        // The copy is the book now: what the watcher saw in the original is in it, or gone with it.
+        this.observedChanges.clear();
         await shell.trashItem(original);
         await this.unlockProject?.();
         this.unlockProject = release; release = undefined;
@@ -476,7 +478,7 @@ export class DocumentSession {
           resolveConflicts: options.resolveConflicts ?? (options.fastForwardOnly || options.pushOnly || options.interactive === false ? undefined : (prompt) => this.askSyncConflicts(prompt, options.signal)),
           cover: this.cover, device: macName(),
           fastForwardOnly: options.fastForwardOnly, pushOnly: options.pushOnly, signal: options.signal, ahead: options.ahead, beforeApply: options.beforeApply });
-        if (outcome.changed) this.notify({ value: this.activate(await loadProject(this.book.folder, this.cache), 'sync-pull') });
+        if (outcome.changed) this.notify({ value: this.activate(await this.loadedInPause(), 'sync-pull') });
         return outcome;
       } catch (error) {
         if (error instanceof StoreFullError) options.full?.(error);
@@ -485,7 +487,7 @@ export class DocumentSession {
         // commit means a pull happened; an external edit during sync reloads as an ordinary outside change.
         const after = await mark();
         if (after.revision !== before.revision || after.commit !== before.commit) {
-          const next = await loadProject(this.book.folder, this.cache).catch(() => undefined);
+          const next = await this.loadedInPause().catch(() => undefined);
           if (next) this.notify({ value: this.activate(next, after.commit !== before.commit ? 'sync-pull' : true) });
         }
         throw error;
@@ -991,7 +993,7 @@ export class DocumentSession {
         if (!this.book.project.bookId && !automatic?.pushOnly) {
           await this.hold(async () => {
             this.stopWatch();
-            try { if (await ensureBookId(this.book.folder)) this.notify({ value: this.activate(await loadProject(this.book.folder, this.cache), true) }); }
+            try { if (await ensureBookId(this.book.folder)) this.notify({ value: this.activate(await this.loadedInPause(), true) }); }
             finally { this.watchProject(this.book); }
           });
         }
@@ -1194,7 +1196,7 @@ export class DocumentSession {
       this.stopWatch();
       try {
         const result = await service.syncAgain(this.book.folder, options);
-        this.notify({ value: this.activate(await loadProject(this.book.folder, this.cache), true) });
+        this.notify({ value: this.activate(await this.loadedInPause(), true) });
         return result;
       } finally { this.watchProject(this.book); }
     });
@@ -1214,7 +1216,7 @@ export class DocumentSession {
       this.stopWatch();
       try {
         await newLineage(this.book.folder);
-        this.notify({ value: this.activate(await loadProject(this.book.folder, this.cache), true) });
+        this.notify({ value: this.activate(await this.loadedInPause(), true) });
       } finally { this.watchProject(this.book); }
     });
     await this.refreshSync();
@@ -1280,7 +1282,7 @@ export class DocumentSession {
           this.stopWatch();
           try {
             const ids = await placeOriginals(this.book.folder, staged);
-            if (ids.length) this.notify({ value: this.activate(await loadProject(this.book.folder, this.cache), true) });
+            if (ids.length) this.notify({ value: this.activate(await this.loadedInPause(), true) });
             return ids;
           } finally { this.watchProject(this.book); }
         };
@@ -1409,6 +1411,8 @@ export class DocumentSession {
     this.closing = true;
     for (const viewer of this.viewers) if (!viewer.isDestroyed()) viewer.close();
     this.stopWatch();
+    this.observedChanges.clear();
+    this.importedWrites.clear();
     clearTimeout(this.linkedRetry);
     clearTimeout(this.syncTimer);
     this.firstSync.stop();
@@ -1888,15 +1892,24 @@ export class DocumentSession {
   }
 
   /**
-   * Stops the folder watcher. What it saw and no reload has read yet is kept, as is a reload the editor waits for:
-   * the next `watchProject`, after a pause such as a sync's, reads them (#414). Changes made during the pause itself
-   * are not seen.
+   * Stops the folder watcher. What it saw and no reload has read yet is kept, with the receipts of the app's own
+   * imports among it, as is a reload the editor waits for: the next `watchProject`, after a pause such as a sync's,
+   * reads them (#414). A book loaded during the pause takes them in (`loadedInPause`). Changes made during the pause
+   * itself are not seen.
    */
   stopWatch() {
     clearTimeout(this.reloadTimer);
     this.watcher?.close();
     this.watcher = undefined;
-    this.importedWrites.clear();
+  }
+  /**
+   * The book as it is on disk now, loaded while the watcher is paused: every change it saw before the pause is in
+   * it, so none is read again once it watches again.
+   */
+  private async loadedInPause(folder = this.book.folder) {
+    const book = await loadProject(folder, this.cache);
+    this.observedChanges.clear();
+    return book;
   }
 
   watchProject(book: OpenProject) {
