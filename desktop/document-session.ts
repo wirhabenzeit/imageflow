@@ -58,7 +58,7 @@ import type { McpClientSession } from './mcp-connection';
 import { AuthoringQueue } from './authoring-queue';
 import { authoringErrorResult } from './authoring-errors';
 import { ImportReceipts } from './import-receipts';
-import { relocateSource, renameSource, saveDocumentCopy } from './source-actions';
+import { locateInChosenFolders, relocateSource, renameSource, saveDocumentCopy } from './source-actions';
 import { renamedOriginal } from './renamed-originals';
 import type { CopyOptions } from './source-actions';
 import { rebuildTemplateDependencies } from './dependency-install';
@@ -311,7 +311,8 @@ export class DocumentSession {
   /** Publishes the first revision once the editor can receive it; reloads seen before then wait for it. */
   start() {
     this.activate(this.book);
-    void this.refreshSync().then(() => this.syncOnOpen()).catch((error) => console.warn('ImageFlow could not sync the book it opened', error));
+    void this.refreshSync().then(() => this.syncOnOpen()).catch((error) => console.warn('ImageFlow could not sync the book it opened', error))
+      .finally(() => this.locateInChosen());
   }
   private guardNavigation(window: BrowserWindow) {
     window.webContents.on('will-frame-navigate', (event) => {
@@ -441,6 +442,12 @@ export class DocumentSession {
     full?: (error: StoreFullError) => void;
     /** Whether sync was turned off since the sync began (`startSyncing`). */
     unless?: (state: SyncState) => boolean } = {}) {
+    const outcome = await this.syncHeld(remote, options);
+    // A pull or a mirror taken can bring linked sources another Mac linked: they may be in a folder chosen for the book.
+    if (outcome.changed) this.locateInChosen();
+    return outcome;
+  }
+  private syncHeld(remote: SyncRemote, options: Parameters<DocumentSession['sync']>[1] & {}) {
     return this.hold(async () => {
       // The book may have been sending for minutes: an untrusted one never syncs. Withdrawing the trust needs the hold.
       if (options.unless && !await bookTrusted(this.book.folder)) throw new SyncStoppedError();
@@ -1614,6 +1621,57 @@ export class DocumentSession {
         this.followRenamed(this.book);
       });
   }
+  /** Linked sources looked for in the folders chosen for this book and not found there, in this session. */
+  private chosenLooked = new Set<string>();
+  private lookingInChosen = false;
+  private lookInChosenAgain = false;
+  private chosenTries = 0;
+  /**
+   * Links the book's linked sources that are not available here where they are in a folder the user chose for the book
+   * with Locate Folder… (`locateInChosenFolders`, ADR 0005 revised 2026-12-04), as the book opens and after a sync
+   * changed it. A source looked for once is not looked for again in this session until another arrives, so a book with
+   * a source that is away costs one search, and one whose sources are all available none. Locating changes where this
+   * Mac reads a source, not the book: it is recorded as Locate Folder… is, without an Undo step.
+   */
+  private locateInChosen() {
+    if (this.book.readOnly || this.closing) return;
+    if (this.lookingInChosen) { this.lookInChosenAgain = true; return; }
+    this.lookingInChosen = true;
+    void (async () => {
+      let located: string[] = [];
+      let names = new Map<string, string>();
+      try {
+        // `hold`, not `run`: this never stops an automatic sync. A busy book is tried again a little later.
+        located = await this.hold(async () => {
+          const found = await locateInChosenFolders(this.book, this.chosenLooked);
+          this.chosenLooked = new Set(found.looked);
+          if (!found.located.length) return [];
+          names = new Map(sourceEntries(found.book).map((entry) => [entry.key as string, entry.name]));
+          this.projectSession.record(found.book, 'Asset location changed', false);
+          this.notify({ value: this.activate(found.book) });
+          return found.located;
+        });
+        this.chosenTries = 0;
+      } catch (error) {
+        if (!(error instanceof BookBusyError) || this.closing || ++this.chosenTries > 5) { this.chosenTries = 0; throw error; }
+        setTimeout(() => this.locateInChosen(), 2000);
+      }
+      if (located.length) this.noticeLocated(located.length === 1 ? (names.get(located[0]) ?? 'An asset') + ' was located' : located.length + ' assets were located');
+    })().catch((error) => console.warn('ImageFlow could not look in the folders chosen for this book:', error))
+      .finally(() => {
+        this.lookingInChosen = false;
+        if (!this.lookInChosenAgain) return;
+        this.lookInChosenAgain = false;
+        this.locateInChosen();
+      });
+  }
+  private locatedWaiting?: string;
+  /** Says once, quietly, that sources were linked by themselves, and where: the user may not expect it. */
+  private noticeLocated(what: string) {
+    const notice = what + ' in a folder you chose earlier for this book.';
+    if (!this.listening) { this.locatedWaiting = notice; return; }
+    if (!this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, notice);
+  }
   // The facts of the open book: the session's own, or a read-only set for a book this session only reads.
   private factsOf(book: OpenProject) { return book.readOnly ? AssetFacts.readOnly(book.folder) : AssetFacts.forBook(book.folder); }
   /** Photos of Apple Photos this Mac cannot read that a notice named already in this session (UI-018). */
@@ -1627,6 +1685,9 @@ export class DocumentSession {
     const waiting = this.unreadableWaiting;
     this.unreadableWaiting = undefined;
     if (waiting) this.noticeUnreadable(waiting);
+    const located = this.locatedWaiting;
+    this.locatedWaiting = undefined;
+    if (located && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, located);
   }
   /**
    * A quiet notice when the book, as it opened or a reload or a sync changed it, has photos of Apple Photos that this

@@ -158,6 +158,7 @@ The first step does not depend on the second.
   - **A reading is compared for the book as it is after a pull or merge**, so a text that the other Mac copied into the book or removed sends nothing.
   - **Taking the mirror is a step after the sync**, from the snapshot this Mac is at then, and never fails it. A download of a book takes the mirror of every linked text and file.
   - **Locate Folder…** finds a text or file by its file name and the mirrored digest. A parameter file found that way is approved with its own extension on a Mac that never approved it.
+  - **A folder chosen with Locate Folder… is remembered** for the book on that Mac, and a linked text or file that arrives later through sync is located in it by itself, by the same rule (`locateInChosenFolders` in `desktop/source-actions.ts`, called by the document session after opening and after a sync that changed the book). This widens [0005](0005-linked-sources.md) (revised 2026-12-04): a Mac reads a file in such a folder that matches the book's record of it, and only files of a name looked for are read, to compare digests.
   - What the source cache kept of an original that is away is mirrored with the time its snapshot was made, not the time it was mirrored, so it never counts as later than a reading another Mac made since.
   - Named versions cannot be restored yet, so a snapshot's mirror is only ever taken from the snapshot a Mac is at.
 
