@@ -191,6 +191,9 @@ test('one text is copied into the book from its mirror, and Save a Copy with all
   await saveDocumentCopy(away, copy, true);
   const copied = await loadProject(copy, f.cache, true);
   assert.equal(copied.texts[f.textId], '# External story\n\nFirst edition.');
+  // Nothing is linked in that copy, so it carries no mirror.
+  await assert.rejects(stat(join(copy, 'mirror.json')), { code: 'ENOENT' });
+  await assert.rejects(stat(join(copy, 'mirror')), { code: 'ENOENT' });
   assert.ok(!sourceLinked(copied.project.texts[f.textId]) && !sourceLinked(copied.project.files[f.fileId]));
   const owned = await relocateSource(away, f.textKey, undefined, true);
   assert.ok(!sourceLinked(owned.project.texts[f.textId]));
@@ -210,6 +213,25 @@ test('a text the source cache still holds is mirrored when its book is first ope
   assert.equal(opened.texts[f.textId], '# External story\n\nFirst edition.');
   assert.equal(opened.sources![f.textKey].away, 'mirror');
   assert.equal(await readFile(join(f.folder, 'mirror/texts', f.textId + '.md'), 'utf8'), '# External story\n\nFirst edition.');
+});
+
+test('the book’s copy of an away original stands over an older reading in this Mac’s source cache', async (t) => {
+  const f = await fixture(t);
+  await loadProject(f.folder, f.cache);
+  // Another Mac read a later edition and mirrored it; the package comes back here, where the original is away and the
+  // source cache still holds the first edition.
+  const later = '# External story\n\nSecond edition.';
+  const before = await index(f.folder);
+  await writeFile(join(f.folder, 'mirror/texts', f.textId + '.md'), later);
+  await writeFile(join(f.folder, 'mirror.json'), JSON.stringify({ ...before, sources: { ...before.sources, [f.textKey]: { digest: sha(later), ext: '.md', observed: '2030-01-01T00:00:00.000Z' } } }));
+  await rm(f.text);
+  for (let i = 0; i < 2; i++) {
+    const opened = await loadProject(f.folder, f.cache);
+    assert.equal(opened.texts[f.textId], later);
+    assert.equal(opened.sources![f.textKey].away, 'mirror');
+  }
+  assert.equal(await readFile(join(f.folder, 'mirror/texts', f.textId + '.md'), 'utf8'), later);
+  assert.equal((await index(f.folder)).sources[f.textKey].digest, sha(later));
 });
 
 test('mirror files are named by a plain source ID and extension only', () => {
@@ -253,5 +275,10 @@ test('Copy into Book is offered for a text drawn from its copy, and not for one 
   const copyEnabled = (sources: ProjectSummary['sources']) => assetMenu({ ...summary, sources }, [f.textKey])
     .flatMap((item) => typeof item !== 'string' && 'command' in item && item.command === 'asset-copy' ? [item.enabled] : [])[0];
   assert.equal(copyEnabled(summary.sources), true);
+  // Its content is here, so Quick Look reads it; a text that is simply missing has nothing to show.
+  const previewEnabled = (sources: ProjectSummary['sources']) => assetMenu({ ...summary, sources }, [f.textKey])
+    .flatMap((item) => typeof item !== 'string' && 'command' in item && item.command === 'asset-preview' ? [item.enabled] : [])[0];
+  assert.equal(previewEnabled(summary.sources), true);
+  assert.equal(previewEnabled({ ...summary.sources, [f.textKey]: { ...summary.sources![f.textKey], away: undefined } }), false);
   assert.equal(copyEnabled({ ...summary.sources, [f.textKey]: { ...summary.sources![f.textKey], away: undefined } }), false);
 });

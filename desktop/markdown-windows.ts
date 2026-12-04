@@ -6,6 +6,7 @@ import { readMarkdownFile, writeMarkdownFile } from './markdown-file';
 import { createMarkdownSource, relocateSource } from './source-actions';
 import { textSourcePath } from './document-actions';
 import { sourceLinked, sourcePath, textDialectId } from '../src/source-locations';
+import { fileNameOf, isUnlocatedPath } from '../src/source-locator';
 import type { TextReference } from '../src/source-locations';
 
 // Where a text is: its file and whether it is linked. The dialect it is written in may change while its editor is open.
@@ -70,11 +71,15 @@ export class MarkdownWindows {
       const away = sourceLinked(source) && document.book.sources?.['markdown:' + id]?.away === 'mirror';
       if (away) {
         const choice = await dialog.showMessageBox(document.window, { type: 'question', message: 'The original of this text is not on this Mac.',
-          detail: sourcePath(source) + '\n\nThe book shows and prints its copy of the text, which can’t be edited. Copy into Book makes that copy a text of this book that you can edit here; it is then no longer linked to the original. To keep the link, close this and choose Locate… for the text.',
+          detail: (isUnlocatedPath(sourcePath(source)) ? fileNameOf(sourcePath(source)) : sourcePath(source)) + '\n\nThe book shows and prints its copy of the text, which can’t be edited. Copy into Book makes that copy a text of this book that you can edit here; it is then no longer linked to the original. To keep the link, close this and choose Locate… for the text.',
           buttons: ['Copy into Book', 'Cancel'], defaultId: 1, cancelId: 1 });
         if (choice.response === 1) return;
-        if (located(document.book.project.texts[id]) !== located(source)) throw new Error('This text changed while the dialog was open. Choose Edit again.');
+        const checkSource = () => {
+          if (located(document.book.project.texts[id]) !== located(source)) throw new Error('This text changed while the dialog was open. Choose Edit again.');
+        };
+        checkSource();
         await this.editBook(document, async () => {
+          checkSource();
           const next = await relocateSource(document.book, 'markdown:' + id, undefined, true);
           document.projectSession.record(next, 'Copy text into book', false);
           document.notify({ value: document.activate(next) });

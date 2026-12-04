@@ -354,11 +354,13 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
         // A linked text or file is mirrored in the book as it was just read; one that cannot be read here is shown and
         // printed from that mirror (ADR 0015). What the source cache still holds of it, for a book from before the
         // mirror, is mirrored too.
+        // The book's copy of an original that is away stands: the source cache of this Mac may hold an older reading
+        // than the one a later Mac put in the package.
         const ext = source.linked ? mirrorExtension(source.kind, source.path) : undefined;
-        // What the cache kept of an original that is away was read when its snapshot was made, at the latest.
-        const kept = stored && status.state !== 'available' ? await stat(stored.snapshot).then((info) => info.mtime.toISOString(), () => undefined) : undefined;
-        if (ext !== undefined && stored?.digest && (status.state === 'available' || kept)) mirrorRead.push({ key: source.key, ext, digest: stored.digest, snapshot: stored.snapshot, ...(kept ? { observed: kept } : {}) });
         const copy = source.linked && status.state !== 'available' ? await mirrored(book.folder, mirror, source.key) : undefined;
+        // What the cache kept of an original that is away was read when its snapshot was made, at the latest.
+        const kept = stored && status.state !== 'available' && !copy ? await stat(stored.snapshot).then((info) => info.mtime.toISOString(), () => undefined) : undefined;
+        if (ext !== undefined && stored?.digest && !copy && (status.state === 'available' || kept)) mirrorRead.push({ key: source.key, ext, digest: stored.digest, snapshot: stored.snapshot, ...(kept ? { observed: kept } : {}) });
         if (copy) sources[source.key] = { ...status, cached: true, away: 'mirror', mirrored: copy.entry.observed };
         const text = copy ? copy.bytes.toString('utf8') : stored ? await readFile(stored.snapshot, 'utf8') : undefined;
         if (source.kind === 'markdown') {
