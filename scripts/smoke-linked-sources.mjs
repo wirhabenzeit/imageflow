@@ -224,6 +224,23 @@ try {
   assert.ok(fromMirror.value, JSON.stringify(fromMirror));
   assert.deepEqual(fromMirror.value.errors, [], 'Texts and files printed from their mirror are no export errors');
   assert.doesNotMatch(execFileSync('pdftotext', [mirrorPrint, '-']).toString(), /ORIGINAL UNAVAILABLE/);
+  // The Inspector of a text shown from its copy offers Locate… beside Edit Text…, which keeps the link on this Mac.
+  const found = join(external, 'Found.md');
+  await writeFile(found, textBytes);
+  await app.evaluate(({ dialog }, filePath) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] }); }, found);
+  await page.getByRole('tab', { name: /^Texts/ }).click();
+  await page.locator('.source-text[data-id="' + imported.markdown + '"]').click();
+  const textInspector = page.locator('.source-inspector');
+  await textInspector.getByRole('button', { name: 'Edit Text…' }).waitFor();
+  const locate = textInspector.getByRole('button', { name: 'Locate…' });
+  assert.ok(await locate.isEnabled(), 'Locate… is offered for a text shown from its copy');
+  await locate.click();
+  await waitForPage(page, async (id) => {
+    const { value } = await window.imageflow.currentProject();
+    return value.sources['markdown:' + id].state === 'available' && value.project.texts[id].path.endsWith('/Found.md');
+  }, imported.markdown);
+  await locate.waitFor({ state: 'detached' });
+  assert.equal(await textInspector.getByRole('alert').count(), 0);
   await Promise.all([writeFile(text, textBytes), writeFile(file, fileBytes)]);
   await waitForPage(page, async () => Object.values((await window.imageflow.currentProject()).value.sources).every((source) => source.state === 'available'));
   await ready(page);

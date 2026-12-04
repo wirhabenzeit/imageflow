@@ -13,6 +13,7 @@ import { bookPhotoMarks, bookPhotoProviders } from './source-properties';
 import { TaskStatus, taskProgress } from './TaskStatus';
 import type { TaskProgress } from './desktop';
 import { sourceList } from './source-items';
+import { sourceAction } from './source-action';
 import { outOfDateNote, sourceEntries, sourceFile, sourceFolderName, sourceProvider, sourceReach } from './source-locations';
 import { useListSelection } from './list-selection';
 import { fileExtensionMime, fileMime, photoMime, textMime } from './source-items';
@@ -86,13 +87,8 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
   async function act(request: SourceAction) {
     setBusy(true); busyRef.current = true; setProgress(undefined); setError(undefined); setNotice('');
     try {
-      let result = await api.sourceAction(request);
-      // Background book checks can briefly own the document. A busy response has not started the action.
-      for (let attempt = 0; 'error' in result && result.code === 'BOOK_BUSY' && attempt < 30; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        if (!mounted.current) return;
-        result = await api.sourceAction(request);
-      }
+      const result = await sourceAction(api, request, () => mounted.current);
+      if (!result) return;
       if ('error' in result) setError({ message: result.error, code: result.code });
       else { adopt(result.value.summary); setNotice(result.value.message ?? ''); }
     } catch (error) { setError({ message: error instanceof Error ? error.message : 'Could not update assets.' }); }

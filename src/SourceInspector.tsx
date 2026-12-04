@@ -1,4 +1,5 @@
 import { mirrorNote } from './away-originals';
+import { sourceAction } from './source-action';
 import { openInLabel, outOfDateNote, photoName, photoSourceName, sourceFile, sourcePath, textDialectId, withTextDialect } from './source-locations';
 import { SourceBadge, sourceOrigin } from './SourceBadge';
 import { asidePlace, usageLabel } from './asset-usage';
@@ -51,11 +52,13 @@ function Placements({ summary, template, usage, render, source, select }: {
 }
 
 // The Inspector for a photo or Markdown source selected in the source strip.
-export function SourceInspector({ summary, source, template, render, usage, writable, edit, select, quickLook }: {
+export function SourceInspector({ summary, source, template, render, usage, writable, edit, select, quickLook, adopt }: {
   summary: ProjectSummary; source: SourceRef; template?: TemplateInfo; render?: RenderStatus; usage: SourceUsage;
   writable: boolean; edit: (change: Edit, notice?: string) => void; select: (spread: string) => void; quickLook: () => void;
+  adopt?: (next: ProjectSummary) => void;
 }) {
   const [openError, setOpenError] = useState('');
+  const [locating, setLocating] = useState(false);
   const text = source.kind === 'text' ? summary.texts[source.id] : undefined;
   const dialect = source.kind === 'text' ? textDialect(summary.project.texts, source.id) : undefined;
   const html = useMemo(() => text === undefined ? undefined : markdownToHtml(text, dialect), [text, dialect]);
@@ -126,6 +129,10 @@ export function SourceInspector({ summary, source, template, render, usage, writ
   const headings = header?.body.split('\n').filter((line) => /^#{1,6}\s/.test(line)).length ?? 0;
   // A header's fields, as the template reads them (text.meta); the text itself leaves them out.
   const fields = Object.entries(header?.meta ?? {});
+  const key = 'markdown:' + source.id;
+  const mirrored = summary.sources?.[key]?.away === 'mirror';
+  // Locate… is offered where the text's provider offers it, as in the asset menu.
+  const locatable = mirrored && (summary.sources![key].repairs ?? ['locate', 'locate-folder']).includes('locate');
   return <div className="source-inspector">
     <div className="si-head">
       <p className="eyebrow">Text</p>
@@ -166,11 +173,23 @@ export function SourceInspector({ summary, source, template, render, usage, writ
       <Placements summary={summary} template={template} usage={usage} render={render} source={source} select={select} />
     </details>
     {/* One way to open a text: in the app that owns it, such as Obsidian, or else in the default app. A text shown
-        from its copy in the book has no file to open on this Mac: editing it asks to copy it into the book (ADR 0015). */}
-    {writable && (summary.sources?.['markdown:' + source.id]?.away === 'mirror' ? <button type="button" title="The original is not on this Mac" onClick={() => {
-      setOpenError('');
-      if (window.imageflow) void openMarkdown(window.imageflow, { id: source.id }).then((result) => { if ('error' in result) setOpenError(result.error); }, () => setOpenError('Could not open the Markdown editor.'));
-    }}>Edit Text…</button> : summary.sources?.['markdown:' + source.id]?.openIn ? <button type="button" onClick={() => {
+        from its copy in the book has no file to open on this Mac: editing it asks to copy it into the book, which gives
+        up the link, so Locate… stands beside it to keep the link on this Mac (ADR 0015). */}
+    {writable && (mirrored ? <div className="si-actions">
+      <button type="button" title="The original is not on this Mac" onClick={() => {
+        setOpenError('');
+        if (window.imageflow) void openMarkdown(window.imageflow, { id: source.id }).then((result) => { if ('error' in result) setOpenError(result.error); }, () => setOpenError('Could not open the Markdown editor.'));
+      }}>Edit Text…</button>
+      {locatable && <button type="button" disabled={locating} title="Choose where the original is on this Mac" onClick={() => {
+        const api = window.imageflow;
+        if (!api) return;
+        setOpenError(''); setLocating(true);
+        void sourceAction(api, { action: 'locate', key }).then((result) => {
+          if (result && 'error' in result) setOpenError(result.error);
+          else if (result) adopt?.(result.value.summary);
+        }, () => setOpenError('Could not locate the original.')).finally(() => setLocating(false));
+      }}>{commandLabel('asset-locate')}</button>}
+    </div> : summary.sources?.['markdown:' + source.id]?.openIn ? <button type="button" onClick={() => {
       setOpenError('');
       void window.imageflow?.sourceAction({ action: 'open-app', key: 'markdown:' + source.id }).then((result) => { if (result && 'error' in result) setOpenError(result.error); });
     }}>{openInLabel(summary.sources['markdown:' + source.id].openIn!)}</button> : <button type="button" onClick={() => {
