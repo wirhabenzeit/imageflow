@@ -7,6 +7,7 @@ import { exportErrorList } from '../src/export-errors';
 import { sourceEntries } from '../src/source-locations';
 import type { FileSourceEntry, PhotoSourceEntry, SourceEntry } from '../src/source-locations';
 import { isFileLocator } from '../src/source-locator';
+import { placedPhotos } from './materialized-photos';
 import type { Locator, PhotoLocator } from '../src/source-locator';
 import { providerOf } from './providers';
 import { backgroundPreviews, providedChanges } from './provided-photos';
@@ -1793,13 +1794,43 @@ export class DocumentSession {
   /** Retry asks again for previews that failed before. */
   retryPreviews() { this.previewRequests.clear(); }
 
+  // Photos from Lightroom Classic edited in Develop keep their older picture, out of date, until Lightroom has their
+  // preview again, which may be only once the user is back in Library (ADR 0011). When the book's window comes to the
+  // front, where the user looks at them, they are rendered now instead: placed ones first, at most `focusRenders` at a
+  // time, and each at most once in `focusRetryMs`, so a Lightroom that cannot render is not asked at every focus.
+  private static focusRenders = 20;
+  private static focusRetryMs = 30_000;
+  private focusRendered = new Map<string, number>();
+  private focusRendering = false;
+  /** Renders the out-of-date photos from Lightroom Classic as the window comes to the front. Returns how many. */
+  focusedPreviews() {
+    if (this.closing || this.focusRendering) return 0;
+    const now = Date.now();
+    for (const [id, at] of this.focusRendered) if (now - at >= DocumentSession.focusRetryMs) this.focusRendered.delete(id);
+    const placed = placedPhotos(this.book);
+    const stale = sourceEntries(this.book).filter((entry): entry is PhotoSourceEntry => entry.kind === 'photo' &&
+      !isFileLocator(entry.locator) && entry.locator.provider === 'lightroom' && !!this.book.sources?.[entry.key]?.outOfDate &&
+      !this.focusRendered.has(entry.id));
+    const ids = stale.sort((a, b) => Number(placed.has(b.id)) - Number(placed.has(a.id))).slice(0, DocumentSession.focusRenders).map(({ id }) => id);
+    if (!ids.length) return 0;
+    for (const id of ids) this.focusRendered.set(id, now);
+    this.focusRendering = true;
+    void (async () => {
+      const facts = await this.factsOf(this.book);
+      // Quietly: a photo that cannot be rendered now keeps its picture, marked out of date, as it was.
+      for (const [provider, refs] of this.providedRefs(ids)) await this.providedChanged(provider, refs, facts, { again: true, quiet: true, total: refs.length });
+    })().catch(() => {}).finally(() => { this.focusRendering = false; });
+    return ids.length;
+  }
+
   // Reloads as previews come: soon for the first ones, then less often, since each reload renders the book again. Not
   // while a text is being edited, which a reload would end.
   private static previewReloadMs = [1500, 5000, 10_000];
   // A provider reported photos without a file as changed, or a load wants their previews: their facts and previews are
   // brought up to date, and the book reloads only for what it shows differently. `again` makes every preview anew.
   // `total`: how many previews are asked for, where that is known already.
-  private async providedChanged(provider: SourceProvider<Locator>, refs: SourceRef<Locator>[], facts: AssetFacts, { again = false, total: asked }: { again?: boolean; total?: number } = {}) {
+  private async providedChanged(provider: SourceProvider<Locator>, refs: SourceRef<Locator>[], facts: AssetFacts,
+    { again = false, quiet = false, total: asked }: { again?: boolean; quiet?: boolean; total?: number } = {}) {
     if (this.closing || !refs.length) return;
     const ids = refs.map(({ id }) => id);
     const noticed = new Set<string>();
@@ -1823,11 +1854,11 @@ export class DocumentSession {
       this.previewRequests.finish(ids, (id) => changes.problems?.get(id));
       if (this.closing) return;
       this.showProvided(changes, noticed);
-      if (again && changes.problems?.size && !this.window.isDestroyed()) {
+      if (again && !quiet && changes.problems?.size && !this.window.isDestroyed()) {
         const [{ problem }] = changes.problems.values();
         this.window.webContents.send(channels.appNotice, (changes.problems.size === 1 ? 'One preview could not be refreshed. ' : changes.problems.size + ' previews could not be refreshed. ') + problem);
       }
-    } catch (error) { this.previewsFailed(ids, error); }
+    } catch (error) { if (!quiet) this.previewsFailed(ids, error); }
     finally { fetch.end(); }
   }
   // `noticed`: the photos a notice of this refresh named already, as it shows what has come so far.

@@ -117,6 +117,29 @@ try {
   await until(async () => !(await status()).outOfDate, 'refreshed');
   assert.deepEqual(plugin.jobs.filter(({ type }) => type === 'render').map(({ uuids }) => uuids), [[edited]]);
 
+  // Edited in Develop once more: when ImageFlow comes to the front, where the user looks at it, it is rendered at once
+  // instead of waiting for Library. A second look right after asks for nothing.
+  plugin.edit(edited, { develop: { Exposure2012: 3 }, color: '#2020f0' });
+  await plugin.changes([edited]);
+  await until(async () => (await status()).outOfDate, 'out of date in Develop');
+  const outdated = await picture();
+  // Hidden windows never take the focus natively: the window's focus event is sent as macOS would send it.
+  const focus = () => app.browserWindow(page).then((window) => window.evaluate((window) => window.emit('focus')));
+  await focus();
+  await until(async () => !(await status()).outOfDate && await picture() !== outdated, 'rendered as ImageFlow came to the front');
+  assert.deepEqual(plugin.jobs.filter(({ type }) => type === 'render').map(({ uuids }) => uuids), [[edited], [edited]]);
+  plugin.edit(edited, { develop: { Exposure2012: 4 }, color: '#f0f020' });
+  await plugin.changes([edited]);
+  await until(async () => (await status()).outOfDate, 'out of date again in Develop');
+  await focus();
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  assert.equal(plugin.jobs.filter(({ type }) => type === 'render').length, 2, 'not rendered again within half a minute');
+  assert.ok((await status()).outOfDate);
+  plugin.refused.delete(edited);
+  await plugin.changes([edited]);
+  await until(async () => !(await status()).outOfDate, 'back in Library');
+  plugin.refused.add(edited);
+
   // Show in Lightroom Classic reaches the plugin's version. A success would bring this Mac's Lightroom to the front, so
   // the unit tests cover it.
   const show = await page.evaluate((key) => window.imageflow.sourceAction({ action: 'show-lightroom', keys: [key] }), 'photo:' + photo);
@@ -127,7 +150,7 @@ try {
   plugin.refused.add(uuid(count + 1));
   await menuAction(app, 'Import Selected from Lightroom Classic…');
   await until(async () => { const all = await statuses(); return all.length === count + 1 && all.every(({ state }) => state === 'available'); }, 'the refused photo has a picture');
-  assert.equal(plugin.jobs.filter(({ type }) => type === 'render').length, 2);
+  assert.equal(plugin.jobs.filter(({ type }) => type === 'render').length, 3);
 
   // An import undone while its preview is on the way, and done again: the photo is not left loading.
   plugin.selection = [plugin.add(count + 2, { color: '#408080' })];
@@ -154,7 +177,7 @@ try {
   assert.ok(retried.value, JSON.stringify(retried));
   await until(async () => (await statuses()).every(({ state }) => state === 'available'), 'Retry fetched it');
   assert.deepEqual(errors, []);
-  console.log('Lightroom: import without waiting, out of date in Develop, updated in Library, refreshed on request.');
+  console.log('Lightroom: import without waiting, out of date in Develop, rendered when ImageFlow comes to the front, updated in Library, refreshed on request.');
 } finally {
   await plugin.quit(true).catch(() => {});
   await closeApp(app);
