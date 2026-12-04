@@ -1420,3 +1420,8 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .thumb-page-swap { display: grid; place-items: center; color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px;
   background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .thumb-page-swap svg { padding: 3px; border-radius: 50%; background: var(--sidebar-surface); }
+
+/* What a drop of files from Finder does: link or copy, and what Option changes (src/drop-mode.tsx). */
+.drop-mode-hint { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 1000; pointer-events: none;
+  padding: 6px 12px; border-radius: 8px; background: var(--panel-surface); color: var(--text); border: 1px solid var(--edge);
+  box-shadow: 0 4px 16px #0003; font: 12px/1.4 var(--ui-font); white-space: nowrap; }

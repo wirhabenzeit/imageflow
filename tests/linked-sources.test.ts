@@ -707,6 +707,39 @@ test('importing photos the book already holds, linked or copied, adds nothing un
   assert.equal(Object.keys(mixed.book.photoIndex).length, Object.keys(copied.book.photoIndex).length + 1);
 });
 
+test('texts that start out the same are each imported; a moved copy is recognised by its name and bytes (F-044)', async (t) => {
+  const f = await fixture(t);
+  // Notes made from one template: the same bytes under different names, linked as an Obsidian vault's are.
+  const names = ['1105 Sagres - Silves.md', '1106 Silves - Tunes.md', '1107 Lisboa.md'];
+  for (const name of names) await writeFile(join(f.external, name), '# Day\n\nTo write.');
+  const first = await importIntoProject(f.book, { kind: 'markdown', mode: 'link' }, [join(f.external, names[0])]);
+  const rest = await importIntoProject(first.book, { kind: 'markdown', mode: 'link' }, names.slice(1).map((name) => join(f.external, name)));
+  assert.equal(rest.counts.texts, 2);
+  assert.equal(rest.counts.existing, undefined);
+  assert.equal(new Set([...first.imported, ...rest.imported]).size, 3);
+  // A linked text at its own path is the text the book holds.
+  const relinked = await importIntoProject(rest.book, { kind: 'markdown', mode: 'link' }, [join(f.external, names[2])]);
+  assert.deepEqual(relinked.imported, [rest.imported[1]]);
+  // Copy into Book keeps the name without an ID in front of it: the original is still the text the book holds.
+  const collected = await collectSources(relinked.book, ['markdown:' + first.imported[0]]);
+  const collectedAgain = await importIntoProject(collected, { kind: 'markdown' }, [join(f.external, names[0])]);
+  assert.deepEqual(collectedAgain.imported, [first.imported[0]]);
+  // Copied together, each is a text of its own too; the original of a copy, moved elsewhere, is the text the book holds.
+  const g = await fixture(t);
+  for (const name of names) await writeFile(join(g.external, name), '# Day\n\nTo write.');
+  const copied = await importIntoProject(g.book, { kind: 'markdown', mode: 'copy' }, names.map((name) => join(g.external, name)));
+  assert.equal(copied.counts.texts, 3);
+  const moved = join(g.external, 'moved'); await mkdir(moved);
+  await cp(join(g.external, names[0]), join(moved, names[0]));
+  const again = await importIntoProject(copied.book, { kind: 'markdown' }, [join(moved, names[0])]);
+  assert.equal(again.counts.existing, 1);
+  assert.deepEqual(again.imported, [copied.imported[0]]);
+  // A name that only ends like a copy's is another text.
+  await writeFile(join(moved, 'Lisboa.md'), '# Day\n\nTo write.');
+  const suffix = await importIntoProject(again.book, { kind: 'markdown' }, [join(moved, 'Lisboa.md')]);
+  assert.equal(suffix.counts.texts, 1);
+});
+
 test('an import is one Undo step that removes the sources it added (F-044)', async (t) => {
   const f = await fixture(t);
   const session = new ProjectSession(f.book);

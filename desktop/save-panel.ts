@@ -34,3 +34,32 @@ export async function showSavePanel<V extends readonly (boolean | number)[]>(own
   return { filePath: answer.filePath, values: list.map((control, index) =>
     control.choices ? control.choices[answer.values[index]].value : !!answer.values[index]) as unknown as V };
 }
+
+/** An open panel's choices: files, folders or both, one or several, of the listed extensions (with the dot) if any. */
+export type OpenPanelOptions = { title: string; buttonLabel?: string; files: boolean; directories: boolean; multiple: boolean; extensions?: string[]; note?: string };
+
+/**
+ * An open sheet with options in it, or undefined when cancelled, with each option's value in order. As with
+ * `showSavePanel`, hidden mode and other platforms go through `dialog.showOpenDialog`, with the options as `controls`;
+ * a test answers with `values`, and an option it leaves out keeps its value.
+ */
+export async function showOpenPanel<V extends readonly (boolean | number)[]>(owner: BrowserWindow, options: OpenPanelOptions,
+  ...controls: Controls<V>): Promise<{ filePaths: string[]; values: V } | undefined> {
+  const { title, buttonLabel, files, directories, multiple, extensions, note } = options;
+  const list = controls as readonly SavePanelControl<boolean | number>[];
+  if (hidden || process.platform !== 'darwin') {
+    const properties = [...(files ? ['openFile' as const] : []), ...(directories ? ['openDirectory' as const] : []), ...(multiple ? ['multiSelections' as const] : [])];
+    const answer: { canceled: boolean; filePaths: string[]; values?: (boolean | number)[] } = await dialog.showOpenDialog(owner, { title, buttonLabel, properties,
+      filters: extensions ? [{ name: title, extensions: extensions.map((ext) => ext.replace(/^\./, '')) }] : undefined, ...{ controls: list, note } });
+    if (answer.canceled || !answer.filePaths.length) return undefined;
+    const given = answer.values ?? [];
+    return { filePaths: answer.filePaths, values: list.map((control, index) => given[index] ?? control.value) as unknown as V };
+  }
+  const answer = await macHeader().openPanel(owner.getNativeWindowHandle(), { title, buttonLabel, files, directories, multiple, note,
+    extensions: extensions?.map((ext) => ext.replace(/^\./, '')),
+    controls: list.map((control) => ({ label: control.label, note: control.note, options: control.choices?.map(({ label }) => label),
+      value: control.choices ? control.choices.findIndex(({ value }) => value === control.value) : Number(control.value) })) });
+  if (!answer?.filePaths.length) return undefined;
+  return { filePaths: answer.filePaths, values: list.map((control, index) =>
+    control.choices ? control.choices[answer.values[index]].value : !!answer.values[index]) as unknown as V };
+}
