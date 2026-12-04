@@ -102,7 +102,7 @@ test('a definition referenced once is put back where it is used, and the served 
     assert.doesNotMatch(text, /"oneOf"|"type":\[|"format":"(?!uuid|date|date-time|email|uri)/, name);
     const defs = Object.keys((part as { $defs?: object }).$defs ?? {});
     for (const [, reference] of text.matchAll(/"\$ref":"#\/\$defs\/([^"]+)"/g)) assert.ok(defs.includes(reference), name + ' ' + reference);
-    for (const definition of defs) assert.ok(text.split('"#/$defs/' + definition + '"').length > 2 || text.includes('"#/$defs/' + definition + '"'), name + ' ' + definition);
+    for (const definition of defs) assert.ok(text.includes('"#/$defs/' + definition + '"'), name + ' ' + definition);
   }
 });
 
