@@ -541,6 +541,9 @@ export function createAuthoringService(hooks: Hooks) {
     };
     const result = await checked(session, signal, { expectedRevision, ...(cover ? { cover } : {}),
       ...(typescript && !base.typecheck ? { typescript } : {}) }, true, draft);
+    // The draft's preview is not in the request, so the check compared the book alone: by page number, the draft must
+    // have been made from the exact revision. A text saved while it rendered is not in it, and is no conflict.
+    if (exact && result.revision && result.revision !== expectedRevision) throw revisionConflict(session, expectedRevision, result.revision);
     // Draft commands change project data, never template code. Reuse this request's type results only after
     // the draft check verifies the same revision; changed inputs must discard them just as in checkProject.
     if (base.typecheck && sameBook(base.revision, result.revision) &&
@@ -836,7 +839,7 @@ export function createAuthoringService(hooks: Hooks) {
           const result = await draftCheck(session, signal, moved?.current ?? args.expectedRevision, args.draft.operations, args.preview, args.inspect, args.typescript, args.cover);
           // Saved again between the look and the check: planned at the revision it has now.
           if (!pageTarget && attempt < 3 && result.diagnostics.some(({ code }) => code === 'revision-conflict')) continue;
-          return moved && result.revision === moved.current ? { ...result, ...moved.reply } : result;
+          return moved && sameBook(moved.current, result.revision) ? { ...result, ...moved.reply } : result;
         }
       };
       const report = completed(session, args.fixtures
@@ -1065,8 +1068,10 @@ export function createAuthoringService(hooks: Hooks) {
       }
       const documentsAfter = await readDocuments();
       const after = await contextInputs(session.inputs, signal);
+      // The book and the files it reads, not linked texts: those are not read here, and one typed in meanwhile (#414)
+      // changes nothing this returns. The manifests' bytes are compared above.
       if (!sameDocuments(documents, documentsAfter) || before.failure !== after.failure ||
-          before.inputs?.content !== after.inputs?.content) {
+          before.inputs?.book !== after.inputs?.book || before.inputs?.files !== after.inputs?.files) {
         throw new AuthoringError('SOURCE_CHANGED', 'Inputs changed while inspecting. Retry for current context.');
       }
       get(session.handle);

@@ -149,3 +149,41 @@ test('checks and commands go on while a linked text is typed in another app (#41
   await assert.rejects(call('check_book', { expectedRevision: paged, draft: { operations: [{ op: 'set_title', title: 'Drafted' }] },
     preview: { target: { page: 1 } } }), (error) => error instanceof AuthoringError && error.code === 'REVISION_CONFLICT');
 });
+
+test('a text typed in while a book is inspected does not fail the inspection (#414)', async (t) => {
+  const { session, hooks, call, type } = await fixture(t);
+  // The note is saved at every capture once the check is done: between the inspection's look before and after it.
+  const check = hooks.check;
+  let checked = false;
+  hooks.check = async (...args) => { const result = await check(...args); checked = true; return result; };
+  const capture = session.inputs.capture.bind(session.inputs);
+  session.inputs.capture = async (options) => { if (checked) await type(); return capture(options); };
+  for (const view of ['summary', 'sources']) {
+    checked = false;
+    const read = await call('inspect_book', { view });
+    assert.equal(read.title, 'Linked text book', view);
+  }
+  checked = false;
+  const context = await call('get_authoring_context');
+  assert.ok(context.template, 'the context has the declarations');
+});
+
+test('a draft previewed by page number is made from the exact revision (#414)', async (t) => {
+  const { cache, hooks, call, revision, type } = await fixture(t);
+  // The note is saved while the saved book is checked for the draft: the check of that book stands for the revision,
+  // but the draft would be made from the text after it, and pages follow the text.
+  let renders = 0;
+  hooks.check = (book, request, signal, index, draft) => checkProject(book, cache, request, async () => {
+    if (renders++ === 0) await type();
+    return { status };
+  }, signal, index, undefined, draft);
+  const expectedRevision = await revision();
+  await assert.rejects(call('check_book', { expectedRevision, draft: { operations: [{ op: 'set_title', title: 'Drafted' }] },
+    preview: { target: { page: 1 } } }), (error) => error instanceof AuthoringError && error.code === 'REVISION_CONFLICT');
+  // By spread, the same draft goes on.
+  renders = 0;
+  const spread = await revision();
+  const drafted = await call('check_book', { expectedRevision: spread, draft: { operations: [{ op: 'set_title', title: 'Drafted' }] },
+    inspect: { spread: 'one' } }) as AuthoringCheckResult;
+  assert.equal(drafted.draft?.applied, true, JSON.stringify(drafted.diagnostics));
+});
