@@ -99,13 +99,21 @@ export async function chosenFolders(folder: string) {
 }
 /** Called only after the user chose this folder with Locate Folder… for this book. `path` is its real path. */
 export async function rememberChosenFolder(folder: string, path: string) {
-  if ((await accessFor(folder)).book.grants[folderKey(path)]) return;
-  // The latest few: each is listed when a source is looked for. One chosen long ago is forgotten first.
+  // Already the latest one: nothing to write.
+  if (Object.keys((await accessFor(folder)).book.grants).filter((key) => key.startsWith('folder:')).at(-1) === folderKey(path)) return;
+  // The latest few: each is listed when a source is looked for. One chosen long ago is forgotten first, and one chosen
+  // again counts as chosen now.
   await changeGrants(folder, (grants) => {
+    delete grants[folderKey(path)];
     const older = Object.keys(grants).filter((key) => key.startsWith('folder:'));
     for (const key of older.slice(0, Math.max(0, older.length - chosenFoldersKept + 1))) delete grants[key];
     return { ...grants, [folderKey(path)]: { path } };
   });
+}
+/** Forgets a chosen folder, such as one found too large to search through by itself. */
+export async function forgetChosenFolder(folder: string, path: string) {
+  if (!(await accessFor(folder)).book.grants[folderKey(path)]) return;
+  await changeGrants(folder, (grants) => { delete grants[folderKey(path)]; return grants; });
 }
 const chosenFoldersKept = 8;
 

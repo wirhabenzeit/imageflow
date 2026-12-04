@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
@@ -277,6 +277,10 @@ test('a chosen folder links no file of other content, none of two matches, and a
   await mkdir(join(vault, 'a'), { recursive: true }); await mkdir(join(vault, 'b')); await mkdir(gone);
   await writeFile(join(vault, 'other.md'), '# Not the same note');
   await writeFile(join(vault, 'a', 'twin.md'), '# Twin'); await writeFile(join(vault, 'b', 'twin.md'), '# Twin');
+  // A folder inside that cannot be read is passed over, and does not end the search of the rest.
+  await mkdir(join(vault, 'locked'));
+  await chmod(join(vault, 'locked'), 0o000);
+  t.after(() => chmod(join(vault, 'locked'), 0o700).catch(() => {}));
   await on(w.b, async (book) => {
     assert.equal((await relinkFolder(book, vault)).repaired, 0);
     assert.equal((await relinkFolder(book, gone)).repaired, 0);
@@ -294,12 +298,22 @@ test('a chosen folder links no file of other content, none of two matches, and a
       assert.equal(found.book.sources![key].state, 'unapproved');
     }
     // The caller remembers what it looked for: the same sources again search nothing.
-    assert.deepEqual((await locateInChosenFolders(book, new Set(found.looked))).searched, []);
+    assert.deepEqual((await locateInChosenFolders(book, new Set(found.looked), found.present)).searched, []);
+    // The drive is back with the note on it: every source still away is looked for again, and that one is found.
+    await mkdir(gone);
+    await writeFile(join(gone, 'other.md'), '# Other');
+    const back = await locateInChosenFolders(book, new Set(found.looked), found.present);
+    assert.deepEqual([back.located, back.book.sources![other].state], [[other], 'available']);
+    assert.ok(back.looked.includes(twin) && !back.looked.includes(other));
     return found.looked;
   });
   assert.ok(looked.length >= 2);
   await use(w.b);
   assert.deepEqual((await chosenFolders(w.b.folder)).sort(), [gone, vault].sort());
+  // A folder chosen again counts as chosen now: it is the last to be forgotten.
+  await on(w.b, async (book) => { await relinkFolder(book, vault); });
+  await use(w.b);
+  assert.equal((await chosenFolders(w.b.folder)).at(-1), vault);
 });
 
 test('a book whose linked sources are all available searches no chosen folder', async (t) => {

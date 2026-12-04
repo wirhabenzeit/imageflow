@@ -23,7 +23,7 @@ import { captureProjectInputs } from './revisions';
 import { digestBytes, originalPath, SourceStore, within } from './source-store';
 import { mirrored, readMirror } from './mirror';
 import { mirrorFile, mirrorFolder } from '../src/mirror';
-import { approveSource, approvedExtensions, chosenFolders, rememberChosenFolder, transferSourceAccess, transferBookTrust } from './source-access';
+import { approveSource, approvedExtensions, chosenFolders, forgetChosenFolder, rememberChosenFolder, transferSourceAccess, transferBookTrust } from './source-access';
 import { carrySyncChoice, recordCopySource } from './sync-pull';
 
 const filesOf = (book: OpenProject): ProjectFiles => structuredClone({ project: book.project, photoIndex: book.photoIndex });
@@ -237,14 +237,21 @@ export async function collectSources(book: OpenProject, keys?: readonly string[]
 
 /**
  * The regular files under `root` named one of `names`, without following links. With `limit`, undefined when the folder
- * holds more entries than that: a search cut short cannot tell that a match is the only one.
+ * holds more entries than that: a search cut short cannot tell that a match is the only one. A folder inside that
+ * cannot be read (one of the system's on a drive, one without permission) is passed over: nothing in it could be linked.
  */
 async function filesNamed(root: string, names: ReadonlySet<string>, limit = Infinity) {
   const found: string[] = [];
   let seen = 0;
-  for await (const entry of await opendir(root, { recursive: true })) {
-    if (++seen > limit) return undefined;
-    if (entry.isFile() && names.has(entry.name)) found.push(join(entry.parentPath, entry.name));
+  for (const folders = [root]; folders.length;) {
+    const folder = folders.pop()!;
+    try {
+      for await (const entry of await opendir(folder)) {
+        if (++seen > limit) return undefined;
+        if (entry.isDirectory()) folders.push(join(folder, entry.name));
+        else if (entry.isFile() && names.has(entry.name)) found.push(join(folder, entry.name));
+      }
+    } catch { /* unreadable, or gone while it was listed */ }
   }
   return found;
 }
@@ -272,6 +279,9 @@ export async function relinkFolder(book: OpenProject, directory: string | readon
   // Only files with the name of a source looked for are candidates, so a large folder costs one listing and no reads.
   const names = new Set(wanted.map(({ file }) => basename(file.path)));
   const found = await Promise.all(roots.map((root) => filesNamed(root, names, automatic ? chosenFolderEntries : undefined)));
+  // A chosen folder too large to search through is forgotten, so it does not stand in the way of the others for good;
+  // this look finds nothing by content, and the next one searches the folders that are left.
+  if (automatic) for (const [index, files] of found.entries()) if (!files) await forgetChosenFolder(book.folder, roots[index]);
   const candidates = found.every((files) => files) ? found.flatMap((files) => files!) : undefined;
   const inside = (path: string) => roots.some((root) => within(root, path));
   const facts = readAssetFacts(book.folder);
@@ -301,8 +311,10 @@ export async function relinkFolder(book: OpenProject, directory: string | readon
     for (const path of candidates) {
       if (basename(path) !== basename(file.path)) continue;
       const actual = await realpath(path).catch(() => undefined);
-      if (!actual || matches.has(actual) || !inside(actual) || (await stat(actual)).size > 50 * 1024 * 1024) continue;
-      if (digestBytes(await readFile(actual)) === digest) matches.add(actual);
+      // A candidate that went away or cannot be read is no match, and does not end the search for the others.
+      const bytes = !actual || matches.has(actual) || !inside(actual) ? undefined
+        : await stat(actual).then((info) => info.size > 50 * 1024 * 1024 ? undefined : readFile(actual)).catch(() => undefined);
+      if (actual && bytes && digestBytes(bytes) === digest) matches.add(actual);
     }
     // A parameter file found by its content has the bytes the book already uses under the same name: on a Mac that
     // never approved it, such as one the book reached through sync, its own extension is what is accepted.
@@ -322,23 +334,28 @@ export const chosenFolderEntries = 200_000;
  * by the rule of Locate Folder…, never by name alone and never one of several matches. Looks at nothing while every
  * linked source is available, or when no folder was chosen. A folder that is not there now (a drive away) is skipped and
  * kept. `skip`: keys looked for already, as the caller remembers them (`looked`); nothing is searched for those alone.
- * `searched`: the folders searched.
+ * `searched`: the folders searched in this call. `present`: the chosen folders that are there, which the caller hands
+ * back as `searchedBefore`: one that is there now and was not then (a drive plugged in) is searched for every source.
  */
-export async function locateInChosenFolders(book: OpenProject, skip: ReadonlySet<string> = new Set()) {
+export async function locateInChosenFolders(book: OpenProject, skip: ReadonlySet<string> = new Set(), searchedBefore: readonly string[] = []) {
   // Missing here, or never approved here (as one sync brought). One that is there but unreadable is not looked for elsewhere.
   const missing = (current: OpenProject) => sourceEntries(current).filter((source) => fileSourceOf(source)?.linked &&
     (current.sources?.[source.key]?.state === 'missing' || current.sources?.[source.key]?.state === 'unapproved')).map(({ key }) => key);
   const looked = missing(book);
-  const none = { book, located: [] as string[], looked, searched: [] as string[] };
-  if (book.readOnly || !looked.some((key) => !skip.has(key))) return none;
+  // Nothing searched: only what was looked for before still counts as looked for, in the folders searched then.
+  const none = { book, located: [] as string[], looked: looked.filter((key) => skip.has(key)), searched: [] as string[], present: [...searchedBefore] };
+  if (book.readOnly || !looked.length) return none;
   const folders = await chosenFolders(book.folder);
   if (!folders.length) return none;
   const there = (await Promise.all(folders.map(async (folder) => await stat(folder).then((info) => info.isDirectory(), () => false) ? folder : undefined)))
     .filter((folder): folder is string => !!folder);
-  if (!there.length) return none;
+  if (!there.length) return { ...none, present: there };
+  // A folder that is there now and was not at the search before (a drive plugged in) is searched for every source.
+  const same = there.length === searchedBefore.length && there.every((folder) => searchedBefore.includes(folder));
+  if (same && !looked.some((key) => !skip.has(key))) return { ...none, looked };
   const next = (await relinkFolder(book, there, looked, { automatic: true })).book;
   const left = new Set(missing(next));
-  return { book: next, located: looked.filter((key) => !left.has(key)), looked: [...left], searched: there };
+  return { book: next, located: looked.filter((key) => !left.has(key)), looked: [...left], searched: there, present: there };
 }
 
 export const fileIsAssigned = (book: OpenProject, id: string) => fileAssigned(book.project, id);

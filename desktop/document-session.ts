@@ -1623,6 +1623,8 @@ export class DocumentSession {
   }
   /** Linked sources looked for in the folders chosen for this book and not found there, in this session. */
   private chosenLooked = new Set<string>();
+  /** The chosen folders that search went through: one that appears later (a drive plugged in) is searched for all. */
+  private chosenSearched: string[] = [];
   private lookingInChosen = false;
   private lookInChosenAgain = false;
   private chosenTries = 0;
@@ -1643,8 +1645,9 @@ export class DocumentSession {
       try {
         // `hold`, not `run`: this never stops an automatic sync. A busy book is tried again a little later.
         located = await this.hold(async () => {
-          const found = await locateInChosenFolders(this.book, this.chosenLooked);
+          const found = await locateInChosenFolders(this.book, this.chosenLooked, this.chosenSearched);
           this.chosenLooked = new Set(found.looked);
+          this.chosenSearched = found.present;
           if (!found.located.length) return [];
           names = new Map(sourceEntries(found.book).map((entry) => [entry.key as string, entry.name]));
           this.projectSession.record(found.book, 'Asset location changed', false);
