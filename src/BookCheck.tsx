@@ -6,7 +6,7 @@ import { issueText } from './desktop';
 import type { Issue, ProjectSummary } from './desktop';
 import { checkRows, issueKeys, namedMessage, occurrenceText, rowMessages } from './issue-groups';
 import type { CheckRow } from './issue-groups';
-import { awayText } from './away-originals';
+import { awayText, mirrorCopies } from './away-originals';
 import { revealIn } from './reveal';
 import { fileName, sourceTitle } from './source-items';
 import { sourcePath } from './source-locations';
@@ -72,7 +72,7 @@ export function BookCheckIndicator({ summary, check, checking, spread, select, r
   const rows = useMemo(() => !scope ? all : all.flatMap((row) => {
     const items = row.items.filter((issue) => issueTarget(issue) === scope);
     // Of originals that are elsewhere, those of this spread only.
-    const title = row.note ? awayText({ away: row.note.away, sources: [...new Set(items.flatMap(({ source }) => source ?? []))] }) : row.title;
+    const title = row.note ? awayText({ away: row.note.away, sources: [...new Set(items.flatMap(({ source }) => source ?? []))], ...(row.note.away === 'mirror' ? { copies: mirrorCopies(items) } : {}) }) : row.title;
     return items.length ? [{ ...row, title, items }] : [];
   }), [all, scope]);
   const keys = useMemo(() => issueKeys(all), [all]);
