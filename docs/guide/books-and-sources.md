@@ -29,7 +29,7 @@ Linked files refresh after external saves, so a photo you re-export from Lightro
 Linking a Markdown or parameter file leaves the original where it is, and the book follows your edits to it. The book also keeps a copy of each linked text and file as it last read it, in `mirror/` inside the package. So linking a text places its whole content in the book: whoever gets the package can read it.
 
 - **When the original is away**, for example on a drive that is not connected or after the package was moved to another Mac, the book shows and prints the copy. Nothing is marked in the PDF and export asks nothing, because the copy is the whole text or file. Book check says how many texts and files are drawn from their copies and when the oldest was read; Assets marks them **Copy in book**.
-- **The copy can't be edited.** Opening such a text offers **Copy into Book**, which makes the copy a text of the book and ends the link. To keep the link, reconnect the original's location or choose **Locate…**.
+- **The copy can't be edited.** Opening such a text offers **Copy into Book**, which makes the copy a text of the book and ends the link. To keep the link, reconnect the original's location or choose **Locate…**: for a text it stands beside **Edit Text…** in the Inspector, and for a text or file it is in the asset's context menu in **Assets → Manage Assets…**.
 - **Copy into Book** and **File → Duplicate…** with **Include all files** work from the copy when the original is away.
 - **When the original is back**, the book follows it again and brings its copy up to date.
 
