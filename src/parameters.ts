@@ -32,7 +32,8 @@ const scalarParameterOptions = [
   // assigned, which is always allowed. `accept` lists the extensions offered when choosing a file.
   z.object({ ...common, type: z.literal('file'), default: z.literal(''), accept: z.array(extension).min(1) }),
 ] as const;
-const validDefault = (param: Parameter) => isParameterValue(param, param.default);
+// Typed loosely: the parameter types are inferred from the schemas this refines, and may not refer back to them.
+const validDefault = (param: unknown): boolean => isParameterValue(param as Parameter, (param as Parameter).default);
 const defaultMessage = 'Default must satisfy the parameter constraints.';
 // The fields of a list item: scalar parameters, keyed like parameters. `id` is the item's own stable ID.
 export const scalarParameterSchema = z.discriminatedUnion('type', scalarParameterOptions).refine(validDefault, defaultMessage);

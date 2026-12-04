@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { advertisedSchemas, mcpCatalog, mcpErrorCode, mcpFormerToolNames, mcpOutputSchemas, mcpToolName, mcpToolSchemas, mcpTools, parseMcpArguments } from '../src/mcp-contract';
+import { advertisedSchemas, inlineSingleReferences, mcpCatalog, mcpErrorCode, mcpFormerToolNames, mcpOutputSchemas, mcpToolName, mcpToolSchemas, mcpTools, parseMcpArguments } from '../src/mcp-contract';
 import { parseActiveEditor } from '../src/mcp-results';
 import { projectOperationNames, projectOperationSchema } from '../src/project-commands';
 
@@ -81,6 +81,29 @@ test('the advertised tool list stays within its size budget', () => {
   const descriptions = mcpTools.reduce((sum, { title, description }) => sum + title.length + description.length, 0);
   assert.ok(bytes('input') + descriptions <= 55_000, 'Input schemas and descriptions use ' + (bytes('input') + descriptions) + ' bytes.');
   assert.ok(bytes('output') <= 35_500, 'Output schemas use ' + bytes('output') + ' bytes.');
+});
+
+test('a definition referenced once is put back where it is used, and the served spellings stay', () => {
+  const long = { type: 'string', description: 'A definition long enough that naming it is shorter than writing it out three times.' };
+  const schema = { type: 'object', properties: { a: { $ref: '#/$defs/once', description: 'A' }, b: { $ref: '#/$defs/twice' }, c: { $ref: '#/$defs/twice' }, d: { $ref: '#/$defs/tree' },
+    e: { $ref: '#/$defs/long' }, f: { $ref: '#/$defs/long' }, g: { type: 'string', title: 'G', $ref: '#/$defs/long' } },
+    $defs: { once: { type: 'string', description: 'own', minLength: 1 }, twice: { $ref: '#/$defs/inner' }, inner: { type: 'integer' }, unused: { type: 'null' }, long,
+      tree: { type: 'object', properties: { child: { $ref: '#/$defs/tree' } } } } };
+  // Used once, short, or only another name: written out. Used often and long, or referring to itself: named, from 0.
+  // A keyword beside a reference that the definition already states is left out.
+  assert.deepEqual(inlineSingleReferences(schema), { type: 'object',
+    properties: { a: { type: 'string', description: 'A', minLength: 1 }, b: { type: 'integer' }, c: { type: 'integer' }, d: { $ref: '#/$defs/__schema0' },
+      e: { $ref: '#/$defs/__schema1' }, f: { $ref: '#/$defs/__schema1' }, g: { title: 'G', $ref: '#/$defs/__schema1' } },
+    $defs: { __schema0: { type: 'object', properties: { child: { $ref: '#/$defs/__schema0' } } }, __schema1: long } });
+  assert.deepEqual(inlineSingleReferences({ type: 'string' }), { type: 'string' });
+  // No tool is advertised with a spelling some clients do not read, or a reference to a definition it lacks.
+  for (const { name } of mcpTools) for (const part of Object.values(advertisedSchemas(name))) {
+    const text = JSON.stringify(part);
+    assert.doesNotMatch(text, /"oneOf"|"type":\[|"format":"(?!uuid|date|date-time|email|uri)/, name);
+    const defs = Object.keys((part as { $defs?: object }).$defs ?? {});
+    for (const [, reference] of text.matchAll(/"\$ref":"#\/\$defs\/([^"]+)"/g)) assert.ok(defs.includes(reference), name + ' ' + reference);
+    for (const definition of defs) assert.ok(text.includes('"#/$defs/' + definition + '"'), name + ' ' + definition);
+  }
 });
 
 test('a preview target that fits one shape reports that shape\'s issue, otherwise the list of shapes', () => {
