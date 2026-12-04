@@ -9,6 +9,7 @@ import { renderOrigin } from './desktop';
 import type { ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
 import type { SourceUsage } from './editing';
 import { sheetLayoutLabel } from './layouts';
+import { Choice } from './choice';
 import { Field } from './Fields';
 import { openMarkdown } from './markdown-open';
 import type { Edit } from './Inspector';
@@ -146,22 +147,21 @@ export function SourceInspector({ summary, source, template, render, usage, writ
           : <p className="error-text">{status.problem}{status.cached ? ' · Showing cached text' : ''}</p>;
       })()}
     </div>
-    {text === undefined ? <p className="error-text">The Markdown file is missing or unreadable.</p> : <dl className="si-facts">
-      <dt>Length</dt><dd>{words(text, dialect)} words · {text.length} characters</dd>
-      {headings > 0 && <><dt>Headings</dt><dd>{headings}</dd></>}
-    </dl>}
-    {/* The syntax the text is written in beyond Markdown (ADR 0015): set when a note is imported from its app, and here. */}
-    <dl className="si-facts"><dt><label htmlFor="si-syntax">Syntax</label></dt><dd>
-      <select id="si-syntax" value={syntax ?? ''} disabled={!writable} title="How this text's syntax beyond Markdown is printed"
-        onChange={(event) => {
-          const next = event.target.value || undefined;
+    {text === undefined && <p className="error-text">The Markdown file is missing or unreadable.</p>}
+    <dl className="si-facts si-syntax">
+      {text !== undefined && <><dt>Length</dt><dd>{words(text, dialect)} words · {text.length} characters</dd></>}
+      {text !== undefined && headings > 0 && <><dt>Headings</dt><dd>{headings}</dd></>}
+      {/* The syntax the text is written in beyond Markdown (ADR 0015): set when a note is imported from its app, and here. */}
+      <dt>Syntax</dt><dd title="How this text's syntax beyond Markdown is printed">
+      <Choice label="Syntax" hideLabel disabled={!writable} value={syntax ?? ''}
+        options={[{ value: '', label: 'Markdown' }, ...dialects.map(({ id, label }) => ({ value: id, label })),
+          // One a newer version of ImageFlow set: it prints as plain Markdown here and is kept.
+          ...(syntax && !dialectOf(syntax) ? [{ value: syntax, label: syntax + ' (not known to this version)' }] : [])]}
+        onChange={(value) => {
+          const next = value || undefined;
+          if (next === syntax) return;
           edit(({ project }) => { if (project.texts[source.id]) project.texts[source.id] = withTextDialect(project.texts[source.id], next); }, 'Syntax changed');
-        }}>
-        <option value="">Markdown</option>
-        {dialects.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-        {/* One a newer version of ImageFlow set: it prints as plain Markdown here and is kept. */}
-        {syntax && !dialectOf(syntax) && <option value={syntax}>{syntax} (not known to this version)</option>}
-      </select>
+        }} />
     </dd></dl>
     {header?.error && <p className="error-text">Header, line {header.error.line}: {header.error.message}</p>}
     {fields.length > 0 && <details open><summary>Header</summary>
