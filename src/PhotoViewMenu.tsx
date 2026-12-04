@@ -93,7 +93,13 @@ export function PhotoViewMenu({ view, update, custom, photos = true, providers =
       <hr />
       <button aria-checked={view.showTime} onClick={() => update({ showTime: !view.showTime })}>{commandLabel('photos-show-time')}</button>
     </>}
-    {!photos && <hr />}
+    {!photos && <>
+      <Submenu label="Sort Texts By">
+        <button aria-checked={view.textSort === 'name'} onClick={() => update({ textSort: 'name' })}>Name</button>
+        <button aria-checked={view.textSort === 'import'} onClick={() => update({ textSort: 'import' })}>Import Order</button>
+      </Submenu>
+      <hr />
+    </>}
     <button aria-checked={view.showSource} onClick={() => update({ showSource: !view.showSource })}>{commandLabel('photos-show-source')}</button>
     {photos && activeProvidersOf(providers).map(({ provider, label, properties }) => <Submenu key={provider} label={label}>
       {properties.map((spec) => <button key={spec.id} aria-checked={showsProperty(view, spec)} onClick={() => update(toggleProperty(view, spec))}>{spec.viewLabel}</button>)}

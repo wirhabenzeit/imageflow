@@ -7,8 +7,9 @@ import type { ProjectSummary } from './desktop';
 // `sourceProps`: which marks of a provider's library show on the thumbnails (ADR 0014), by spec ID; a property not in
 // it shows as its spec's `defaultVisible` says, so a view saved before a property existed takes the property's default.
 export type PhotoView = { sort: 'capture' | 'name' | 'import'; group: 'none' | 'day' | 'gap'; gapMinutes: number; showTime: boolean; showSource: boolean;
-  sourceProps?: Record<string, boolean> };
-export const defaultPhotoView: PhotoView = { sort: 'capture', group: 'none', gapMinutes: 120, showTime: false, showSource: true };
+  /** The order of the Texts list: by file name, or as imported. */
+  textSort: 'name' | 'import'; sourceProps?: Record<string, boolean> };
+export const defaultPhotoView: PhotoView = { sort: 'capture', group: 'none', gapMinutes: 120, showTime: false, showSource: true, textSort: 'import' };
 // One toggle per declared property, named after its spec ID (`lightroom:rating` → `photos-show-lightroom-rating`).
 // Listed by hand so the command type stays a union of literals; a test holds it to `sourceProperties`.
 export const propertyCommands = ['photos-show-lightroom-rating', 'photos-show-lightroom-flag', 'photos-show-lightroom-color', 'photos-show-photos-favorite'] as const;
@@ -34,7 +35,7 @@ export function validPhotoView(value: unknown): PhotoView {
   return { sort: ['capture', 'name', 'import'].includes(saved?.sort ?? '') ? saved!.sort! : defaultPhotoView.sort,
     group: ['none', 'day', 'gap'].includes(saved?.group ?? '') ? saved!.group! : 'none',
     gapMinutes: Number.isFinite(saved?.gapMinutes) && saved!.gapMinutes! >= 1 && saved!.gapMinutes! <= 10080 ? saved!.gapMinutes! : 120,
-    showTime: saved?.showTime === true, showSource: saved?.showSource !== false, ...(Object.keys(sourceProps).length ? { sourceProps } : {}) };
+    showTime: saved?.showTime === true, showSource: saved?.showSource !== false, textSort: saved?.textSort === 'name' ? 'name' : 'import', ...(Object.keys(sourceProps).length ? { sourceProps } : {}) };
 }
 /** The change that toggles one property's marks; the others keep what the user chose. */
 export const toggleProperty = (current: PhotoView, spec: SourcePropertySpec): Partial<PhotoView> =>

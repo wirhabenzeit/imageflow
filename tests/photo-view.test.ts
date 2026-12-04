@@ -15,6 +15,14 @@ test('capture sorting uses camera wall time, stable undated import order, and na
   assert.ok(orderedPhotos(summary, { ...defaultPhotoView, sort: 'name' }).indexOf('a') < orderedPhotos(summary, { ...defaultPhotoView, sort: 'name' }).indexOf('b'));
   assert.deepEqual(orderedPhotos({ ...summary, photoIndex: { x: { path: 'x' }, y: { path: 'y' } }, photoDates: {} }), ['x', 'y']);
 });
+test('texts are listed as imported, or by name with numbers by value', () => {
+  const texts = { ...summary, project: { ...summary.project, texts: { c: 'markdown/1107 Lisboa.md', a: 'markdown/1031 Zürich.md', d: 'markdown/2 Notes.md', b: 'markdown/1101 barreiro.md' } } };
+  assert.deepEqual(sourceList(texts, 'text', defaultPhotoView).map(({ id }) => id), ['c', 'a', 'd', 'b']);
+  assert.deepEqual(sourceList(texts, 'text').map(({ id }) => id), ['c', 'a', 'd', 'b']);
+  assert.deepEqual(sourceList(texts, 'text', { ...defaultPhotoView, textSort: 'name' }).map(({ id }) => id), ['d', 'a', 'b', 'c']);
+  assert.equal(validPhotoView({ textSort: 'name' }).textSort, 'name');
+  assert.equal(validPhotoView({ textSort: 'size' }).textSort, 'import');
+});
 test('mixed camera offsets, unknown offsets, and estimated mtimes use consistent local dates and gaps', () => {
   const previous = process.env.TZ;
   process.env.TZ = 'Europe/Zurich';

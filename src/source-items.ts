@@ -50,7 +50,11 @@ export function excerpt(source: string, dialect?: TextDialect) {
 export function sourceList(summary: ProjectSummary, kind: SourceKind, view?: PhotoView) {
   return kind === 'photo'
     ? photoGroups(summary, orderedPhotos(summary, view), view ?? defaultPhotoView).flatMap((group) => group.ids).map((id) => ({ id, title: photoName(summary, id), path: summary.photoIndex[id].path ?? '' }))
-    : Object.entries(summary.project.texts).map(([id, path]) => ({ id, title: fileName(path), path: sourcePath(path) }));
+    : orderedTexts(Object.entries(summary.project.texts).map(([id, path]) => ({ id, title: fileName(path), path: sourcePath(path) })), view);
+}
+// By file name as Finder orders names, numbers by value; texts with the same name keep their import order.
+function orderedTexts<T extends { title: string }>(texts: T[], view?: PhotoView) {
+  return view?.textSort === 'name' ? texts.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })) : texts;
 }
 
 
