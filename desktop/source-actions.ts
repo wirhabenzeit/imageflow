@@ -252,8 +252,9 @@ async function filesNamed(root: string, names: ReadonlySet<string>, limit = Infi
 /**
  * Recover exact registered originals in a selected folder, or byte-identical relocated candidates. Chosen by the user
  * (Locate Folder…), the folder is remembered for this book on this Mac (`rememberChosenFolder`). `automatic` is a look
- * in the folders chosen earlier, by `locateInChosenFolders`: it remembers nothing, a match must be the only one in all
- * of them, and a folder of more than `chosenFolderEntries` entries allows no match by content.
+ * in the folders chosen earlier, by `locateInChosenFolders`: it remembers nothing, takes a file only by its content (never
+ * for its recorded path alone), a match must be the only one in all of them, and a folder of more than
+ * `chosenFolderEntries` entries allows none.
  */
 export async function relinkFolder(book: OpenProject, directory: string | readonly string[], keys?: readonly string[], { automatic = false } = {}) {
   const roots = [...new Set(await Promise.all((typeof directory === 'string' ? [directory] : directory).map((path) => realpath(path))))];
@@ -281,7 +282,9 @@ export async function relinkFolder(book: OpenProject, directory: string | readon
   for (const { source, file, state } of wanted) {
     // Explicit folder selection can reapprove the registered original even when its cache was lost.
     // A same-named file elsewhere still requires a known digest; never guess by filename.
-    if (state.status.state === 'unapproved' && file.linked && inside(file.path) &&
+    // Not by itself: there a file is taken for its content alone, so a book never has this Mac read, and then mirror
+    // and sync, a file of a chosen folder merely by naming its path.
+    if (!automatic && state.status.state === 'unapproved' && file.linked && inside(file.path) &&
         await lstat(file.path).then((info) => info.isFile(), () => false) && await realpath(file.path).then((actual) => actual === file.path, () => false)) {
       // A parameter file this Mac never approved, such as one of a synced or copied book, is accepted with its own extension.
       const own = source.kind === 'file' && !await approvedExtensions(next.folder, source.key) ? [extname(file.path).toLowerCase()] : undefined;

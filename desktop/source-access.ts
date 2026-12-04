@@ -89,8 +89,8 @@ export async function transferSourceAccess(from: string, to: string, entries: So
 }
 
 // Folders the user chose with Locate Folder… for this book on this Mac (ADR 0005, revised 2026-12-04). A linked source
-// that arrives later, from sync, and is not available here is looked for in them by the rule of `relinkFolder`: at its
-// recorded path inside the folder, or as the one file of the same name with the content the book knows. Kept with the
+// that arrives later, from sync, and is not available here is looked for in them: as the one file of the same name with
+// the content the book knows, never for a path the book names alone. Kept with the
 // grants: app-owned, outside the book, never synced, bound to the book's filesystem identity.
 const folderKey = (path: string) => 'folder:' + path;
 export async function chosenFolders(folder: string) {
