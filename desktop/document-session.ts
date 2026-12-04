@@ -1987,7 +1987,7 @@ export class DocumentSession {
         files: !request.kind || !request.folder, directories: !request.kind || !!request.folder, multiple: !request.kind || (!file && !request.folder),
         // A panel that chooses only folders filters nothing.
         extensions: request.kind && !request.folder ? extensions : undefined,
-      }, { label: 'Copy into book', value: mode === 'copy', note: 'Unchecked, the book links the files where they are. This import only; the book’s setting stays as it is.' });
+      }, { label: 'Copy into book', value: mode === 'copy' });
       if (!choice) return null;
       paths = choice.filePaths;
       const chosen = choice.values[0] ? 'copy' : 'link';
