@@ -34,7 +34,8 @@ export function assetMenu(summary: ProjectSummary, keys: string[], place = false
   const jumps = [...placements.map((place) => ({ ...place, label: usageLabel(place.pages) })), ...aside.map((place) => ({ ...place, label: usageLabel(place.pages) + ' (Set Aside)' }))]
     .filter(({ spread }) => spread);
   return [
-    { command: 'asset-preview', enabled: chosen.length === 1 && !missing },
+    // A text shown from its copy in the book is all here to read (ADR 0015); a file's Quick Look needs its original.
+    { command: 'asset-preview', enabled: chosen.length === 1 && (!missing || (chosen[0].kind === 'markdown' && summary.sources?.[chosen[0].key]?.away === 'mirror')) },
     // A file, such as a GPX, is chosen in a layout's file setting, not placed in a box: the menu says so.
     chosen.some(({ kind }) => kind === 'file') ? { command: 'asset-place-file', enabled: false }
       : { command: 'asset-place', enabled: place && summary.project.spreads.length > 0, label: chosen.length > 1 ? 'Place ' + chosen.length + ' Assets on Current Spread' : undefined },
@@ -64,7 +65,9 @@ export function assetMenu(summary: ProjectSummary, keys: string[], place = false
     ...(missing && !offers('locate') && !offers('locate-folder') ? [{ command: 'asset-retry' as const }] : []),
     ...(chosen.length === 1 && offers('locate') ? [{ command: 'asset-locate' as const }] : []),
     ...(offers('locate-folder') ? [{ command: 'asset-locate-folder' as const }] : []),
-    ...(linked ? [{ command: 'asset-copy' as const, label: linked > 1 ? 'Copy ' + linked + ' into Book…' : undefined, enabled: !missing }] : []),
+    // A text or file drawn from its copy in the book is copied from that copy, wherever its original is (ADR 0015).
+    ...(linked ? [{ command: 'asset-copy' as const, label: linked > 1 ? 'Copy ' + linked + ' into Book…' : undefined,
+      enabled: chosen.every(({ key }) => { const status = summary.sources?.[key]; return status?.state === 'available' || status?.away === 'mirror'; }) }] : []),
     { type: 'separator' }, { command: 'asset-remove', label: chosen.length > 1 ? 'Remove ' + chosen.length + ' Assets from Book' : undefined },
   ];
 }

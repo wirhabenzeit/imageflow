@@ -32,6 +32,9 @@ import { coverPhotos, materializePhotos, placedPhotos } from './materialized-pho
 import type { MaterializeOptions } from './materialized-photos';
 import type { ProvidedOutcome } from './provided-photos';
 import { digestBytes, SourceStore } from './source-store';
+import { mirrored, readMirror, updateMirror } from './mirror';
+import type { MirrorSource } from './mirror';
+import { mirrorExtension } from '../src/mirror';
 import { fileAppFor } from './providers/file-apps';
 import type { ResolvedSource, StoredSource } from './source-store';
 import { AssetFacts } from './asset-facts';
@@ -292,11 +295,14 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
   const writable = !book.readOnly && !pinSources;
   const facts = writable ? await AssetFacts.forBook(book.folder) : await AssetFacts.readOnly(book.folder);
   if (!entries.length) {
-    // The last source was removed: its facts go too.
+    // The last source was removed: its facts go too, and so does what was mirrored.
     if (writable) facts.prune([]);
+    if (writable) await updateMirror(book.folder, [], new Set());
     return { ...book, photos, texts, files, sources };
   }
   const store = await SourceStore.forBook(book.folder, book.cache);
+  const mirror = await readMirror(book.folder);
+  const mirrorRead: MirrorSource[] = [];
   // Derived facts follow photos the editor reads in place; a private export read changes nothing.
   if (writable) store.onDigest = (key, observation, digest) => { if (key.startsWith('photo:')) facts.digest(key.slice('photo:'.length), observation, digest); };
   const unavailablePhotos: Record<string, AssetFact> = {};
@@ -344,14 +350,26 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
         // Shown like a cached preview: the source keeps its honest state, and print marks and blocks it.
         if (loaded?.standIn) sources[source.key] = { ...status, cached: true };
         if (loaded?.fact) unavailablePhotos[source.id] = loaded.fact;
-      } else if (source.kind === 'markdown') {
-        if (stored) texts[source.id] = await readFile(stored.snapshot, 'utf8');
-        // The app that owns a linked text offers to open it (ADR 0015). The text's dialect is the book's, not asked for here.
-        const app = source.linked && status.state === 'available' ? await fileAppFor(source.path) : undefined;
-        if (app) sources[source.key] = { ...status, openIn: { id: app.id, label: app.label } };
       } else {
-        files[source.id] = { name: fileName(source.path), extension: extname(source.path).toLowerCase(),
-          ...(stored ? { text: await readFile(stored.snapshot, 'utf8') } : {}), ...(status.problem ? { problem: status.problem } : {}) };
+        // A linked text or file is mirrored in the book as it was just read; one that cannot be read here is shown and
+        // printed from that mirror (ADR 0015). What the source cache still holds of it, for a book from before the
+        // mirror, is mirrored too.
+        // The book's copy of an original that is away stands: the source cache of this Mac may hold an older reading
+        // than the one a later Mac put in the package.
+        const ext = source.linked ? mirrorExtension(source.kind, source.path) : undefined;
+        const copy = source.linked && status.state !== 'available' ? await mirrored(book.folder, mirror, source.key) : undefined;
+        if (ext !== undefined && stored?.digest && !copy) mirrorRead.push({ key: source.key, ext, digest: stored.digest, snapshot: stored.snapshot });
+        if (copy) sources[source.key] = { ...status, cached: true, away: 'mirror', mirrored: copy.entry.observed };
+        const text = copy ? copy.bytes.toString('utf8') : stored ? await readFile(stored.snapshot, 'utf8') : undefined;
+        if (source.kind === 'markdown') {
+          if (text !== undefined) texts[source.id] = text;
+          // The app that owns a linked text offers to open it (ADR 0015). The text's dialect is the book's, not asked for here.
+          const app = source.linked && status.state === 'available' ? await fileAppFor(source.path) : undefined;
+          if (app) sources[source.key] = { ...status, openIn: { id: app.id, label: app.label } };
+        } else {
+          files[source.id] = { name: fileName(source.path), extension: extname(source.path).toLowerCase(),
+            ...(text !== undefined ? { text } : {}), ...(status.problem && !copy ? { problem: status.problem } : {}) };
+        }
       }
     }));
   }
@@ -363,6 +381,19 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
   }
   await store.settled();
   if (writable) facts.prune(Object.keys(book.photoIndex));
+  if (writable) {
+    await updateMirror(book.folder, mirrorRead, new Set(entries.flatMap((source) => source.kind !== 'photo' && source.linked ? [source.key] : [])));
+    // What the source cache held of an original that is away is mirrored now, and is the book's copy from this load on.
+    const seeded = mirrorRead.filter(({ key }) => sources[key]?.state !== 'available' && !sources[key]?.away);
+    const now = seeded.length ? await readMirror(book.folder) : undefined;
+    for (const { key } of seeded) {
+      const copy = await mirrored(book.folder, now!, key);
+      if (!copy) continue;
+      sources[key] = { ...sources[key], cached: true, away: 'mirror', mirrored: copy.entry.observed };
+      const id = sources[key].id;
+      if (sources[key].kind === 'file' && files[id]) { const { problem: _problem, ...file } = files[id]; files[id] = file; }
+    }
+  }
   return { ...book, photos, texts, files, sources, ...(Object.keys(unavailablePhotos).length ? { unavailablePhotos } : {}),
     ...(originals.size ? { materialized: Object.fromEntries([...originals].map(([id, { revision }]) => [id, revision])) } : {}) };
 }

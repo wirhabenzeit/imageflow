@@ -34,7 +34,8 @@ export function foundText(result: { errors: Issue[]; warnings: Issue[] }, kind: 
   const { errors, warnings, notes } = takeAway({ ...result, warnings: result.warnings.filter(({ code }) => code !== proofCoverUnavailable) });
   const counted = (n: number, word: string) => n ? n + ' ' + word + (n === 1 ? '' : 's') : '';
   const found = [counted(errors.length, 'error'), counted(warnings.length, 'warning')].filter(Boolean).join(', ');
-  const previews = new Set(notes.flatMap(({ placed }) => placed.map(({ source }) => source))).size;
+  // Texts and files printed from their copy in the book are whole: no page of theirs is marked.
+  const previews = new Set(notes.filter(({ away }) => away !== 'mirror').flatMap(({ placed }) => placed.map(({ source }) => source))).size;
   return (found ? ' ' + found + ' in Book check' + (kind === 'proof' ? '; problem spreads are marked in the proof.' : '.') : '') +
     (previews ? ' ' + counted(previews, 'photo') + (previews === 1 ? ' prints from a preview, on a marked page.' : ' print from previews, on marked pages.') : '') +
     omitted.map(({ message }) => ' ' + message.replace(/\.?$/, '.')).join('');

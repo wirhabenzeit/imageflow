@@ -13,6 +13,7 @@ import { bookPhotoMarks, bookPhotoProviders } from './source-properties';
 import { TaskStatus, taskProgress } from './TaskStatus';
 import type { TaskProgress } from './desktop';
 import { sourceList } from './source-items';
+import { sourceAction } from './source-action';
 import { outOfDateNote, sourceEntries, sourceFile, sourceFolderName, sourceProvider, sourceReach } from './source-locations';
 import { useListSelection } from './list-selection';
 import { fileExtensionMime, fileMime, photoMime, textMime } from './source-items';
@@ -86,13 +87,8 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
   async function act(request: SourceAction) {
     setBusy(true); busyRef.current = true; setProgress(undefined); setError(undefined); setNotice('');
     try {
-      let result = await api.sourceAction(request);
-      // Background book checks can briefly own the document. A busy response has not started the action.
-      for (let attempt = 0; 'error' in result && result.code === 'BOOK_BUSY' && attempt < 30; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        if (!mounted.current) return;
-        result = await api.sourceAction(request);
-      }
+      const result = await sourceAction(api, request, () => mounted.current);
+      if (!result) return;
       if ('error' in result) setError({ message: result.error, code: result.code });
       else { adopt(result.value.summary); setNotice(result.value.message ?? ''); }
     } catch (error) { setError({ message: error instanceof Error ? error.message : 'Could not update assets.' }); }
@@ -203,6 +199,9 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
       {shown.map((entry) => {
         const status = summary.sources?.[entry.key];
         const problem = unavailable(entry.key);
+        // A text or file shown from its copy in the book has its content here: it is placed, read and, for a text, asked
+        // to be edited (which offers Copy into Book), though there is no original to show in Finder (ADR 0015).
+        const absent = problem && status?.away !== 'mirror';
         const badge = status?.pending ? 'Loading preview' : problem ? status?.away ? awayBadge[status.away] : status?.state === 'unapproved' ? 'Locate to approve' : status?.state === 'missing' ? 'Missing'
           : status?.state === 'denied' ? 'Access denied' : status?.state === 'offline' ? 'Offline' : status?.state === 'needs-sign-in' ? 'Sign in needed' : 'Unavailable' : status?.outOfDate ? 'Out of date' : undefined;
         const file = sourceFile(entry);
@@ -211,7 +210,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
           {group && <button className="asset-group-heading" onClick={() => list.setSelection(group.ids.map((id) => 'photo:' + id))}>
             {group.label} · {group.ids.length === group.total ? group.total : group.ids.length + ' of ' + group.total}</button>}
           <div role="option" aria-selected={list.selected.includes(entry.key)} key={entry.key} data-source={entry.key} data-list-id={entry.key}
-          className="asset-row" tabIndex={(list.focused ?? shown[0]?.key) === entry.key ? 0 : -1} draggable={!locked && !problem && renaming !== entry.key && (!embedded || entry.kind === 'file')}
+          className="asset-row" tabIndex={(list.focused ?? shown[0]?.key) === entry.key ? 0 : -1} draggable={!locked && !absent && renaming !== entry.key && (!embedded || entry.kind === 'file')}
           onClick={(event) => list.choose(entry.key, event)}
           onContextMenu={(event) => void menu(list.context(entry.key, event))}
           onDragStart={(event) => {
@@ -229,7 +228,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
             event.preventDefault(); void api.dragSources(keys);
           }}
           onDoubleClick={() => {
-            if (embedded) { if (!locked && !problem) preview(); return; }
+            if (embedded) { if (!locked && !(entry.kind === 'file' ? problem : absent)) preview(); return; }
             if (!locked && !problem) void act({ action: 'reveal', keys: list.selected.includes(entry.key) ? list.selected : [entry.key] });
           }}>
           <span className={'asset-icon' + (embedded ? ' asset-icon-document' : '')}>{embedded ? <DocumentIcon src={documentIcon(fileExtension(entry.name))} kind={entry.kind} />
@@ -241,7 +240,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
               }} />
             : <strong>{entry.name}</strong>}
             {(file?.linked || problem) && sourceFolderName(entry) && <span className="muted">{sourceFolderName(entry)}</span>}</span></span>
-          <span className="asset-status">{entry.kind === 'markdown' && <EditMarkdown api={api} id={entry.id} name={entry.name} disabled={locked || problem} failure={(message) => setError({ message })} />}{entry.kind === 'photo' && view.value.showTime && <span className="muted" title={photoDate(summary, entry.id)?.capturedEstimated ? 'Estimated from file modification time' : undefined}>{captureLabel(photoDate(summary, entry.id)?.captured, photoDate(summary, entry.id)?.capturedEstimated)}{photoDate(summary, entry.id)?.capturedEstimated ? ' ≈' : ''}</span>}{entry.kind === 'photo' && <SourceMarks marks={shownMarks(view.value, bookPhotoMarks(summary, entry.id))} />}<span className="muted" title={placements(entry).length ? undefined : aside(entry)}>{placements(entry).length ? placements(entry).length + '×' : aside(entry) ? 'Set aside' : 'Not used'}</span>{badge && <span className={'source-badge' + (status?.pending || status?.away ? '' : ' warning')} title={status?.outOfDate ? outOfDateNote(status) : [status?.problem, unreadableHelp(status)].filter(Boolean).join(' ')}>{badge}</span>}
+          <span className="asset-status">{entry.kind === 'markdown' && <EditMarkdown api={api} id={entry.id} name={entry.name} disabled={locked || absent} failure={(message) => setError({ message })} />}{entry.kind === 'photo' && view.value.showTime && <span className="muted" title={photoDate(summary, entry.id)?.capturedEstimated ? 'Estimated from file modification time' : undefined}>{captureLabel(photoDate(summary, entry.id)?.captured, photoDate(summary, entry.id)?.capturedEstimated)}{photoDate(summary, entry.id)?.capturedEstimated ? ' ≈' : ''}</span>}{entry.kind === 'photo' && <SourceMarks marks={shownMarks(view.value, bookPhotoMarks(summary, entry.id))} />}<span className="muted" title={placements(entry).length ? undefined : aside(entry)}>{placements(entry).length ? placements(entry).length + '×' : aside(entry) ? 'Set aside' : 'Not used'}</span>{badge && <span className={'source-badge' + (status?.pending || status?.away ? '' : ' warning')} title={status?.outOfDate ? outOfDateNote(status) : [status?.problem, unreadableHelp(status)].filter(Boolean).join(' ')}>{badge}</span>}
             {view.value.showSource ? <SourceBadge origin={sourceOrigin(entry)!} className="asset-origin" />
               : file?.linked && <span className="asset-linked" role="img" aria-label="Linked to original file" title="Linked to original file"><Icon name="link" size={16} /></span>}
           </span>
