@@ -1544,12 +1544,16 @@ export class DocumentSession {
       const signature = JSON.stringify([refs, files]);
       if (this.closing || generation !== this.linkedGeneration || signature === this.linkedWatch?.signature) return;
       this.linkedWatch?.stop();
-      const changed = () => {
-        this.projectSession.inputs.invalidate();
+      // Each changed source by its input path (`@markdown/<id>`, `@photo/<id>`): a text typed in another app then
+      // leaves the book's own revision as it is, and a call that gives up names it (#414).
+      const changedAt = (paths: string[]) => {
+        for (const path of paths) this.projectSession.inputs.invalidate(path);
+        if (!paths.length) this.projectSession.inputs.invalidate();
         this.linkedReloadPending = 'files';
         void this.reloadLinked();
       };
-      const stops = [watchLinkedFiles(book.folder, files, changed),
+      const changed = (ids: string[]) => changedAt(ids.map((id) => '@photo/' + id));
+      const stops = [watchLinkedFiles(book.folder, files, (keys) => changedAt(keys.map((key) => '@' + key.replace(':', '/')))),
         ...[...new Set(refs.map(({ locator }) => locator.provider))].map((name) => {
           const own = refs.filter(({ locator }) => locator.provider === name).map(({ id, locator, known }) => ({ id, locator, ...(known ? { known } : {}) }));
           const provider = providerOf(own[0].locator);

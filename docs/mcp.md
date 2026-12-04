@@ -75,6 +75,8 @@ A finding usually has one `location`. Originals that are elsewhere are one findi
 
 Every inspection/check result identifies an input revision. Pass that revision as `expectedRevision` when applying commands or importing files. Obtain a fresh revision after a change. A `REVISION_CONFLICT` error requires another inspection or check before preparing the next edit.
 
+The revision covers what the book shows, the content of its linked texts, files and photos included, but `expectedRevision` is compared with the book itself. A linked text saved in another app, as Obsidian does every few seconds while someone types, gives the book a new revision without making an earlier one a conflict: commands, imports and checks at that earlier revision go on. A check whose linked text was saved while it rendered stands for the text as it was read, with `superseded` naming the revision of now. Only a preview by page number needs the exact revision, since the text's flow may move pages.
+
 ## Tools
 
 | Tool | Arguments and result |

@@ -22,11 +22,19 @@ const isExisting = (state: InputState): state is ExistingInput => state.kind ===
 type Entry = { input: Input; state: InputState; digest?: string; children?: string[] };
 type CaptureOptions = { signal?: AbortSignal; attempts?: 1 | 2 | 3 };
 export type ProjectInputCapture = { revision: ProjectRevision; observation: string; metadataObservation: string;
+  /**
+   * The book itself: the revision without the content of its linked texts, files and photos (#414). A linked text
+   * typed in another app moves `revision`, as what the book shows changed, but not this: the book did not.
+   */
+  book: string;
+  /** `observation` without the linked texts and files, which a loaded book holds as it read them. */
+  ownObservation: string;
   /** Everything but the revisions of photos without a file: equal while nothing but those moved. */
   content: string;
   /**
-   * The files a loaded book still reads or depends on: everything but the two manifests and the photos without a file.
-   * While it is equal, a book loaded before is drawn as it was loaded, whatever was saved to its manifests since.
+   * The files a loaded book still reads or depends on: everything but the two manifests, the photos without a file and
+   * the linked texts and files, which are read once when the book loads. While it is equal, a book loaded before is
+   * drawn as it was loaded, whatever was saved to its manifests or typed in a linked text since.
    */
   files: string;
   /** Each input path with the digest of what the revision counts of it: which inputs differ between two revisions. */
@@ -34,7 +42,8 @@ export type ProjectInputCapture = { revision: ProjectRevision; observation: stri
 export type InputIndexMetrics = { captures: number; filesHashed: number; bytesHashed: number; cacheHits: number;
   photoFilesHashed: number; photoBytesHashed: number };
 type IndexedDigest = { state: ExistingInput; digest: string };
-type Generations = { all: number; content: number; files: number };
+// `own` and `files` do not move for a linked text or file (`@markdown/…`, `@file/…`), which a loaded book holds.
+type Generations = { all: number; content: number; files: number; own: number };
 type IndexState = { entries: Map<string, IndexedDigest>; generation: Generations; closed: boolean; metrics: InputIndexMetrics };
 const maximumIndexedFiles = 8192;
 
@@ -46,6 +55,20 @@ export const ignoredName = (name: string) => name === '.DS_Store' || name === '.
   name === 'node_modules' ||
   name.startsWith('.imageflow-write-') || /(?:\.sw[opx]|\.tmp|~)$/.test(name);
 const portable = (path: string) => path.split(sep).join('/');
+// The input path of a linked text or file, as a capture names it and the watcher of linked sources reports it.
+const linkedTextPath = (path: string) => path.startsWith('@markdown/') || path.startsWith('@file/');
+
+// The book revision of each input revision captured lately, so an expectedRevision whose book is the current one is
+// told from one the book moved on from. A revision determines its book revision, so the map holds no stale pairs.
+const books = new Map<string, string>();
+const rememberedBooks = 4096;
+/** Whether two input revisions are of the same book, differing at most in the content of linked sources (#414). */
+export function sameBook(a: unknown, b: string | null | undefined) {
+  if (typeof a !== 'string' || !b) return false;
+  if (a === b) return true;
+  const book = books.get(a);
+  return book !== undefined && book === books.get(b);
+}
 
 export function isProjectInputPath(path: string) {
   if (path === 'project.json' || path === 'photos.json') return true;
@@ -265,7 +288,9 @@ async function capture(folder: string, signal?: AbortSignal, index?: IndexState)
   await walkTemplate('template');
 
   const hash = createHash('sha256').update('imageflow-project-revision-1\n');
+  const book = createHash('sha256').update('imageflow-book-revision-1\n');
   const observation = createHash('sha256').update('imageflow-project-observation-1\n');
+  const own = createHash('sha256').update('imageflow-project-observation-1\n');
   const content = createHash('sha256'), files = createHash('sha256');
   const parts = new Map<string, string>();
   for (const { input, state, digest, children } of [...entries.values()].sort((a, b) => a.input.path < b.input.path ? -1 : 1)) {
@@ -279,17 +304,21 @@ async function capture(folder: string, signal?: AbortSignal, index?: IndexState)
     const actual = isExisting(state) ? portable(relative(root, state.actual)) : null;
     const line = JSON.stringify([portable(path), input.external ?? null, state.kind, actual, state.kind === 'provided' ? state.token : digest ?? null]) + '\n';
     hash.update(line);
+    // Linked content is what the book shows, not what it is: a linked text, file or photo, or a photo without a file.
+    if (input.external === undefined && input.token === undefined) book.update(line);
+    const linkedText = input.external !== undefined && (input.folder === 'texts' || input.folder === 'files');
     parts.set(portable(path), createHash('sha256').update(line).digest('hex').slice(0, 16));
     let stamp: string | null = null;
     if (isExisting(current)) {
       const { dev, ino, size, mtimeNs, ctimeNs } = current.info;
       stamp = [dev, ino, size, mtimeNs, ctimeNs].join(':');
       observation.update(JSON.stringify([portable(path), stamp]) + '\n');
+      if (!linkedText) own.update(JSON.stringify([portable(path), stamp]) + '\n');
     }
     const provided = input.token !== undefined;
     const record = JSON.stringify([portable(path), input.external ?? null, provided ? null : state.kind, actual, digest ?? null, stamp]) + '\n';
     content.update(record);
-    if (!provided && input.folder) files.update(record);
+    if (!provided && input.folder && !linkedText) files.update(record);
   }
   if (await realpath(folder).catch(() => undefined) !== root) throw new ProjectRevisionError('source-changed');
   signal?.throwIfAborted();
@@ -298,17 +327,23 @@ async function capture(folder: string, signal?: AbortSignal, index?: IndexState)
     if (index.closed || index.generation.content !== generation!.content) throw new ProjectRevisionError('source-changed');
     // Even a reverted edit observed by the watcher invalidates an in-flight result.
     observation.update('generation:' + generation!.all);
+    own.update('generation:' + generation!.own);
     content.update('generation:' + generation!.content);
     files.update('generation:' + generation!.files);
     for (const path of index.entries.keys()) if (!entries.has(path)) index.entries.delete(path);
   }
-  return { revision: hash.digest('hex'), observation: observation.digest('hex'), metadataObservation, content: content.digest('hex'), files: files.digest('hex'), parts };
+  const revision = hash.digest('hex'), bookRevision = book.digest('hex');
+  books.delete(revision);
+  books.set(revision, bookRevision);
+  while (books.size > rememberedBooks) books.delete(books.keys().next().value!);
+  return { revision, book: bookRevision, observation: observation.digest('hex'), ownObservation: own.digest('hex'), metadataObservation,
+    content: content.digest('hex'), files: files.digest('hex'), parts };
 }
 
 /** One bounded digest index per open project. Watchers invalidate it immediately, while every capture
  * also reconciles metadata and directory membership so missed events cannot silently reuse changed files. */
 export class ProjectInputIndex {
-  private readonly state: IndexState = { entries: new Map(), generation: { all: 0, content: 0, files: 0 }, closed: false,
+  private readonly state: IndexState = { entries: new Map(), generation: { all: 0, content: 0, files: 0, own: 0 }, closed: false,
     metrics: { captures: 0, filesHashed: 0, bytesHashed: 0, cacheHits: 0, photoFilesHashed: 0, photoBytesHashed: 0 } };
   private pending: Promise<unknown> = Promise.resolve();
   // Recent watcher events, newest last, so a check that gave up can say what kept changing (API-007).
@@ -319,13 +354,19 @@ export class ProjectInputIndex {
 
   get metrics(): InputIndexMetrics { return { ...this.state.metrics }; }
 
+  /**
+   * A change of an input: a path in the book folder, a linked source by its input path (`@markdown/<id>`, `@file/<id>`,
+   * `@photo/<id>`), or, without a path, anything.
+   */
   invalidate(path?: string) {
-    if (this.state.closed || (path !== undefined && !isProjectInputPath(path))) return;
+    if (this.state.closed || (path !== undefined && !path.startsWith('@') && !isProjectInputPath(path))) return;
     this.changes.push({ at: Date.now(), path: path === undefined ? undefined : portable(path) });
     if (this.changes.length > 64) this.changes.splice(0, this.changes.length - 64);
     this.state.generation.all++;
     this.state.generation.content++;
-    if (!manifests.some((name) => name === path)) this.state.generation.files++;
+    const linkedText = path !== undefined && linkedTextPath(path);
+    if (!linkedText) this.state.generation.own++;
+    if (!linkedText && !manifests.some((name) => name === path)) this.state.generation.files++;
     for (const name of this.state.entries.keys()) {
       if (path === undefined || name === path || name.startsWith(path + sep)) this.state.entries.delete(name);
     }
@@ -337,6 +378,7 @@ export class ProjectInputIndex {
     this.changes.push({ at: Date.now(), path: '(photos from Lightroom Classic or Apple Photos)' });
     if (this.changes.length > 64) this.changes.splice(0, this.changes.length - 64);
     this.state.generation.all++;
+    this.state.generation.own++;
   }
 
   capture({ signal, attempts = 2 }: CaptureOptions = {}): Promise<ProjectInputCapture> {

@@ -16,7 +16,7 @@ import { applyProjectCommands, ProjectCommandError } from '../src/project-comman
 import { pageLabel, pageSequence } from '../src/format';
 import { keptOutside } from '../src/layouts';
 import { sourceUsage } from '../src/editing';
-import { ProjectRevisionError } from './revisions';
+import { ProjectRevisionError, sameBook } from './revisions';
 import type { ProjectInputCapture, ProjectInputIndex } from './revisions';
 import { loadProject, readProjectDocument, withProjectFiles } from './project';
 import type { CheckDraft } from './check';
@@ -459,9 +459,11 @@ export function createAuthoringService(hooks: Hooks) {
     return new AuthoringError('REVISION_CONFLICT', (changed?.length ? 'Changed since that revision: ' + changedList(changed) + '.' : 'Inputs changed.') +
       ' Inspect or check the book again before editing.', { currentRevision: current, ...(changed?.length ? { changed: changed.slice(0, 50) } : {}) });
   };
+  // The book at expectedRevision still: a linked text typed in another app since changes what the book shows, not the
+  // book, so it is no conflict (#414).
   const revision = async (session: ProjectSession, expected: unknown, signal: AbortSignal) => {
     const current = await session.inputs.capture({ signal });
-    if (current.revision !== expected) throw revisionConflict(session, expected, current.revision);
+    if (!sameBook(expected, current.revision)) throw revisionConflict(session, expected, current.revision);
     return current;
   };
   // A check's report as a tool result: one that could not be made as asked is thrown as the call's error (checkFailures).
@@ -487,7 +489,8 @@ export function createAuthoringService(hooks: Hooks) {
       if (!template) throw unplannable(report);
       const fresh = await loadProject(session.book.folder, hooks.cache, session.book.readOnly);
       const loaded = await revision(session, expected, signal);
-      if (loaded.observation === inputs.observation) return { inputs, report, fresh, template };
+      // A linked text typed in meanwhile is in `fresh` as it was read; a command never writes or plans from it (#414).
+      if (loaded.observation === inputs.observation || loaded.ownObservation === inputs.ownObservation) return { inputs, report, fresh, template };
       if (attempt === 0 && loaded.revision === inputs.revision && loaded.metadataObservation === inputs.metadataObservation) {
         signal.throwIfAborted();
         cachedCheck = undefined;
@@ -501,8 +504,14 @@ export function createAuthoringService(hooks: Hooks) {
   const draftCheck = async (session: ProjectSession, signal: AbortSignal, expectedRevision: string, operations: unknown,
     preview: PreviewRequest | undefined, inspect?: InspectionRequest, typescript?: boolean, cover?: true) => {
     const base = await checked(session, signal, { expectedRevision, ...(typescript ? { typescript } : {}) }, false, undefined, 'draft-base');
-    // A draft may repair a saved book whose render fails, as long as its template loaded at this revision.
-    const template = base.revision === expectedRevision ? base.render?.template ?? base.template : undefined;
+    // A draft may repair a saved book whose render fails, as long as its template loaded at this revision. Of the book,
+    // that is, unless pages are counted: a linked text typed in meanwhile may move them.
+    const target = preview?.target;
+    const exact = !!target && 'page' in target && !('spread' in target);
+    if (exact && base.revision && base.revision !== expectedRevision && sameBook(expectedRevision, base.revision)) {
+      throw revisionConflict(session, expectedRevision, base.revision);
+    }
+    const template = sameBook(expectedRevision, base.revision) ? base.render?.template ?? base.template : undefined;
     if (!template) return { ...base, draft: { applied: false, committed: false } };
     const draft: CheckDraft = (book) => {
       let planned;
@@ -534,7 +543,7 @@ export function createAuthoringService(hooks: Hooks) {
       ...(typescript && !base.typecheck ? { typescript } : {}) }, true, draft);
     // Draft commands change project data, never template code. Reuse this request's type results only after
     // the draft check verifies the same revision; changed inputs must discard them just as in checkProject.
-    if (base.typecheck && result.revision === base.revision &&
+    if (base.typecheck && sameBook(base.revision, result.revision) &&
         !result.diagnostics.some(({ code }) => code === 'source-changed' || code === 'revision-conflict')) {
       result.typecheck = base.typecheck;
       result.checks.typescript = base.checks.typescript;
@@ -573,7 +582,7 @@ export function createAuthoringService(hooks: Hooks) {
         }
         const result = await checked(session, signal, { expectedRevision: base.revision }, true,
           fixtureDraft(template, format, [cell], assets, undefined, cover.pages, values));
-        if (result.revision !== base.revision || result.diagnostics.some(({ code }) => code === 'source-changed' || code === 'revision-conflict')) {
+        if (!sameBook(base.revision, result.revision) || result.diagnostics.some(({ code }) => code === 'source-changed' || code === 'revision-conflict')) {
           throw new AuthoringError('SOURCE_CHANGED', 'Inputs changed while rendering fixtures. Check again.');
         }
         const own = result.diagnostics.filter((finding) => finding.code !== 'photo-resolution-low').map((finding) => ({
@@ -640,7 +649,7 @@ export function createAuthoringService(hooks: Hooks) {
         }
         const result = await checked(session, signal, { expectedRevision: base.revision! }, true,
           fixtureDraft(template, format, cells, assets, previewRequest(shown ?? []), undefined, plan.values));
-        if (result.revision !== base.revision || result.diagnostics.some(({ code }) => code === 'revision-conflict' || code === 'source-changed')) {
+        if (!sameBook(base.revision, result.revision) || result.diagnostics.some(({ code }) => code === 'revision-conflict' || code === 'source-changed')) {
           throw new AuthoringError('SOURCE_CHANGED', 'Inputs changed while rendering fixtures. Check again.');
         }
         if (result.state === 'ready') {
@@ -681,7 +690,7 @@ export function createAuthoringService(hooks: Hooks) {
       if (preview && !image && shown?.length && Date.now() - started < fixtureBudgetMs) {
         const result = await checked(session, signal, { expectedRevision: base.revision }, true,
           fixtureDraft(template, format, shown, assets, previewRequest(shown), undefined, plan.values));
-        if (result.revision !== base.revision) throw new AuthoringError('SOURCE_CHANGED', 'Inputs changed while rendering fixtures. Check again.');
+        if (!sameBook(base.revision, result.revision)) throw new AuthoringError('SOURCE_CHANGED', 'Inputs changed while rendering fixtures. Check again.');
         if (result.state === 'ready' && result.image) image = result.image;
       }
       reports.push(...fitting.map((cell) => outcome.get(cell.spread)!));
@@ -775,6 +784,8 @@ export function createAuthoringService(hooks: Hooks) {
       throw error;
     }
     if (current === expected) return undefined;
+    // Only a linked text typed in since: the book is the one expected, and nothing needs saying.
+    if (sameBook(expected, current)) return { current, reply: {} };
     return { current, reply: { revisionMoved: { expectedRevision: expected, revision: current },
       notice: 'The book changed after expectedRevision, for example through an edit in ImageFlow, so this was planned at the current revision. ' +
         'Review the result; to save, pass revision as expectedRevision.' } };
