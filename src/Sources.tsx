@@ -25,7 +25,9 @@ import { textDialect } from './dialects';
 import { excerpt, fileName, photosMime, photoMime, sourceList, textMime, words } from './source-items';
 import type { SourceKind, SourceRef, SourcesTab } from './source-items';
 import { RenameField, SourceManager } from './SourceManager';
-import { outOfDateNote, photoSourceName, sourceEntries, sourceFile } from './source-locations';
+import { optionDropMode, outOfDateNote, photoSourceName, sourceEntries, sourceFile } from './source-locations';
+import type { ImportMode } from './source-locations';
+import { useFileDropMode } from './drop-mode';
 import { asideText } from './asset-usage';
 
 // Content that a layout change set aside is not placed, but has a place to go back to (UI-016).
@@ -42,12 +44,12 @@ type SourcesProps = {
   view: PhotoViewControl; summary: ProjectSummary; tab: SourcesTab; setTab: (tab: SourcesTab) => void;
   selected: Partial<Record<SourceKind, string>>; choose: (source: SourceRef) => void; usage: SourceUsage;
   writable: boolean; busy: boolean; importSources: (command: 'import') => void;
-  importPaths: (files: File[]) => void; quickLook: (source: SourceRef) => void;
+  importPaths: (files: File[], mode?: ImportMode) => void; quickLook: (source: SourceRef) => void;
   failure: (message: string) => void; changed: (summary: ProjectSummary) => void;
   // Runs an asset action as a task of the book window, with its progress in the status bar.
   sourceAction: (request: SourceAction) => Promise<void>;
   // The extensions the template's file parameters accept, and the import that takes them as files (dropped files, or a chooser).
-  fileTypes: string[]; importFileRequest: (files?: File[]) => void;
+  fileTypes: string[]; importFileRequest: (files?: File[], mode?: ImportMode) => void;
   // The strip's filter of each tab (ADR 0014, section 5), kept by the book window so its Quick Look steps through the
   // same list. It lasts as long as the book is open.
   filters: StripFilters; setFilter: (kind: SourceKind, filter: PhotoFilter) => void;
@@ -87,7 +89,7 @@ export function Sources(props: SourcesProps) {
   const tabs = <SourceTabs summary={summary} tab={tab} setTab={setTab} assets filtered={filteredCounts(summary, filters, usage)} />;
   if (!api) return <section className="sources" aria-label="Assets"><div className="sources-bar">{tabs}</div></section>;
   return <SourceManager embedded view={view} api={api} summary={summary} adopt={changed} disabled={busy} quickLook={quickLook} tabs={tabs}
-    fileTypes={fileTypes} importFiles={(files) => { if (writable && !busy) importFileRequest(files); }} readOnly={!writable} />;
+    fileTypes={fileTypes} importFiles={(files, mode) => { if (writable && !busy) importFileRequest(files, mode); }} readOnly={!writable} />;
 }
 
 function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writable, busy, importSources, importPaths, quickLook, failure, sourceAction, assets, filters, setFilter }: SourcesProps & { tab: SourceKind; assets: boolean }) {
@@ -234,15 +236,18 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
   }
   const tiles = new Map(items.map((item) => [item.id, renderItem(item)]));
   const noun = tab === 'photo' ? 'photos' : 'texts';
+  const fileDrop = useFileDropMode(summary.project.importMode);
   const change = (next: PhotoFilter) => setFilter(tab, next);
   const providers = useMemo(() => bookPhotoProviders(summary), [summary]);
 
   return <section className="sources" aria-label="Assets" onDragOver={(event) => {
-    if (writable && event.dataTransfer.types.includes('Files')) event.preventDefault();
+    if (writable && event.dataTransfer.types.includes('Files')) { event.preventDefault(); fileDrop.over(event); }
   }} onDrop={(event) => {
     event.preventDefault();
-    if (writable && !busy) importPaths([...event.dataTransfer.files]);
+    fileDrop.done();
+    if (writable && !busy) importPaths([...event.dataTransfer.files], optionDropMode(event, summary.project.importMode));
   }}>
+    {fileDrop.hint}
     <div className="sources-bar">
       <SourceTabs summary={summary} tab={tab} setTab={setTab} assets={assets} filtered={counts} />
       {/* The chips of what is filtered sit in the space between the tabs and the buttons, and scroll there if they must. */}

@@ -86,6 +86,22 @@ try {
   const heicId = heicImport.value.imported[0];
   await reload(page);
   assert.deepEqual((await current(page)).photoIndex[heicId].path, heic);
+  // Import… asks whether to copy, checked as the book's policy says; checking it copies this import only.
+  const asked = join(external, 'Copied once.md');
+  await writeFile(asked, '# Copied once\n\nThis import only.\n');
+  await app.evaluate(({ dialog }, filePath) => { dialog.showOpenDialog = async (_owner, options) => {
+    globalThis.importControls = options.controls.map(({ label, value }) => ({ label, value }));
+    return { canceled: false, filePaths: [filePath], values: [true] };
+  }; }, asked);
+  const panelImport = await page.evaluate(async () => {
+    const { value } = await window.imageflow.currentProject();
+    return window.imageflow.importFiles(value.id, { kind: 'markdown' });
+  });
+  assert.equal(panelImport.value?.counts.texts, 1, JSON.stringify(panelImport));
+  assert.deepEqual(await app.evaluate(() => globalThis.importControls), [{ label: 'Copy into book', value: false }]);
+  const panelText = (await current(page)).project;
+  assert.equal(typeof panelText.texts[panelImport.value.imported[0]], 'string', 'copied into the book');
+  assert.equal(panelText.importMode, 'link', 'the book still links');
   // Asked for as the book view asks for a placed photo's, by the URL of one it shows, with the HEIC's id.
   const bookFrame = page.frames().find((frame) => frame.url().includes('/view/') || frame.url().startsWith('imageflow://render')) ?? page.frames()[1];
   const heicThumb = await bookFrame.evaluate(async (id) => {

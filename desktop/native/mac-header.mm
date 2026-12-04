@@ -390,6 +390,120 @@ static napi_value savePanel(napi_env env, napi_callback_info info) {
   return promise;
 }
 
+struct OpenPanelAnswer {
+  napi_deferred deferred;
+  bool accepted = false;
+  std::vector<std::string> paths;
+  std::vector<int32_t> values;
+};
+
+static void settleOpenPanel(napi_env env, napi_value, void *, void *data) {
+  OpenPanelAnswer *answer = static_cast<OpenPanelAnswer *>(data);
+  if (env) {
+    napi_value result, value;
+    if (answer->accepted) {
+      napi_create_object(env, &result);
+      napi_value paths, values;
+      napi_create_array_with_length(env, answer->paths.size(), &paths);
+      for (size_t index = 0; index < answer->paths.size(); ++index) {
+        napi_create_string_utf8(env, answer->paths[index].data(), answer->paths[index].size(), &value);
+        napi_set_element(env, paths, static_cast<uint32_t>(index), value);
+      }
+      napi_set_named_property(env, result, "filePaths", paths);
+      napi_create_array_with_length(env, answer->values.size(), &values);
+      for (size_t index = 0; index < answer->values.size(); ++index) {
+        napi_create_int32(env, answer->values[index], &value);
+        napi_set_element(env, values, static_cast<uint32_t>(index), value);
+      }
+      napi_set_named_property(env, result, "values", values);
+    } else napi_get_null(env, &result);
+    napi_resolve_deferred(env, answer->deferred, result);
+  }
+  delete answer;
+}
+
+static bool boolProperty(napi_env env, napi_value object, const char *key) {
+  bool flag = false;
+  napi_get_value_bool(env, property(env, object, key), &flag);
+  return flag;
+}
+
+// The standard open sheet with options in it, which Electron's open dialog cannot show: Import… asks there whether to
+// copy the files into the book. Resolves with the chosen paths and each control's value, in order, or null when cancelled.
+static napi_value openPanel(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  NSWindow *window = windowArgument(env, info);
+  if (!window) return nullptr;
+  napi_valuetype type = napi_undefined;
+  if (argc != 2 || napi_typeof(env, args[1], &type) != napi_ok || type != napi_object) {
+    napi_throw_type_error(env, nullptr, "Expected a description of the open panel.");
+    return nullptr;
+  }
+  napi_value spec = args[1];
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  NSString *title = stringValue(env, property(env, spec, "title"));
+  NSString *button = stringValue(env, property(env, spec, "buttonLabel"));
+  if (title.length) panel.message = title;
+  if (button.length) panel.prompt = button;
+  panel.canChooseFiles = boolProperty(env, spec, "files");
+  panel.canChooseDirectories = boolProperty(env, spec, "directories");
+  panel.allowsMultipleSelection = boolProperty(env, spec, "multiple");
+  panel.canCreateDirectories = NO;
+  napi_value extensions = property(env, spec, "extensions");
+  bool listed = false;
+  napi_is_array(env, extensions, &listed);
+  if (listed) {
+    uint32_t count = 0;
+    napi_get_array_length(env, extensions, &count);
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    for (uint32_t index = 0; index < count; ++index) {
+      napi_value element;
+      napi_get_element(env, extensions, index, &element);
+      NSString *extension = stringValue(env, element);
+      if (!extension.length) continue;
+      NSArray<UTType *> *found = [UTType typesWithTag:extension tagClass:UTTagClassFilenameExtension conformingToType:nil];
+      if (found.count) [types addObjectsFromArray:found];
+      else if (UTType *unregistered = [UTType typeWithFilenameExtension:extension]) [types addObject:unregistered];
+    }
+    if (types.count) panel.allowedContentTypes = types;
+  }
+  napi_value list = property(env, spec, "controls");
+  listed = false;
+  napi_is_array(env, list, &listed);
+  if (!listed) {
+    napi_throw_type_error(env, nullptr, "An open panel needs a list of controls.");
+    return nullptr;
+  }
+  NSView *accessory;
+  NSArray<NSControl *> *controls = savePanelControls(env, list, stringValue(env, property(env, spec, "note")), &accessory);
+  panel.accessoryView = accessory;
+  // An open panel hides its accessory view behind Show Options; the option is the point of this panel.
+  panel.accessoryViewDisclosed = YES;
+
+  napi_value promise, name;
+  napi_threadsafe_function settle;
+  OpenPanelAnswer *answer = new OpenPanelAnswer();
+  napi_create_string_utf8(env, "ImageFlowOpenPanel", NAPI_AUTO_LENGTH, &name);
+  if (napi_create_threadsafe_function(env, nullptr, nullptr, name, 0, 1, nullptr, nullptr, nullptr, settleOpenPanel, &settle) != napi_ok) {
+    delete answer;
+    napi_throw_error(env, nullptr, "The open panel could not be shown.");
+    return nullptr;
+  }
+  napi_create_promise(env, &answer->deferred, &promise);
+  [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+    answer->accepted = response == NSModalResponseOK;
+    if (answer->accepted) for (NSURL *url in panel.URLs) if (const char *path = url.path.UTF8String) answer->paths.push_back(path);
+    for (NSControl *control in controls) answer->values.push_back([control isKindOfClass:NSPopUpButton.class]
+      ? static_cast<int32_t>(static_cast<NSPopUpButton *>(control).indexOfSelectedItem)
+      : static_cast<NSButton *>(control).state == NSControlStateValueOn);
+    if (napi_call_threadsafe_function(settle, answer, napi_tsfn_nonblocking) != napi_ok) delete answer;
+    napi_release_threadsafe_function(settle, napi_tsfn_release);
+  }];
+  return promise;
+}
+
 static napi_value initialize(napi_env env, napi_value exports) {
   napi_value function;
   napi_create_function(env, "configure", NAPI_AUTO_LENGTH, configure, nullptr, &function);
@@ -398,6 +512,8 @@ static napi_value initialize(napi_env env, napi_value exports) {
   napi_set_named_property(env, exports, "setDragRegions", function);
   napi_create_function(env, "savePanel", NAPI_AUTO_LENGTH, savePanel, nullptr, &function);
   napi_set_named_property(env, exports, "savePanel", function);
+  napi_create_function(env, "openPanel", NAPI_AUTO_LENGTH, openPanel, nullptr, &function);
+  napi_set_named_property(env, exports, "openPanel", function);
   return exports;
 }
 

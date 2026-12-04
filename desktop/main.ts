@@ -2985,7 +2985,8 @@ void app.whenReady().then(async () => {
     else if (request.action === 'import') {
       // Photos, Markdown and files the template's file parameters accept; the Assets window supplies its own accept list.
       if (request.paths !== undefined && (!Array.isArray(request.paths) || request.paths.length > 1000 || !request.paths.every((path) => typeof path === 'string'))) throw new Error('Invalid import.');
-      const result = await document.importFiles(owner, document.active.id, { paths: request.paths, accept: request.accept });
+      if (request.mode !== undefined && request.mode !== 'copy' && request.mode !== 'link') throw new Error('Invalid import.');
+      const result = await document.importFiles(owner, document.active.id, { paths: request.paths, accept: request.accept, mode: request.mode });
       if (!result) return { summary: document.summary };
       return { summary: activate(result.summary), message: importFeedback(result.imported.length, result.counts) };
     }

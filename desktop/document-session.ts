@@ -31,7 +31,7 @@ import { coverInstance, identifier, sheetIdentifier } from '../src/project';
 import { parseActiveEditor } from '../src/mcp-results';
 import type { RenderProject } from '../src/project';
 import { printBook, printProof, savePdf } from './export';
-import { showSavePanel } from './save-panel';
+import { showOpenPanel, showSavePanel } from './save-panel';
 import { proofDensities } from '../src/proof-sheet';
 import type { ProofDensity } from '../src/proof-sheet';
 import { approveNetwork, approvedNetwork, approvedSource, bookTrusted, distrustBook, trustBook } from './source-access';
@@ -1976,13 +1976,19 @@ export class DocumentSession {
       const photo = request.kind === 'photo';
       const file = request.kind === 'file';
       const extensions = photo ? [...importablePhotoExtensions(photoExtensions)] : file ? request.accept! : ['.md'];
-      const choice = await dialog.showOpenDialog(owner, {
+      // The panel asks whether to copy these files into the book, checked as the book's policy says (or as the caller
+      // asked); changing it there applies to this import only, and leaves the book's policy as it is.
+      const mode = request.mode ?? book.project.importMode ?? 'copy';
+      const choice = await showOpenPanel<[boolean]>(owner, {
         title: !request.kind ? 'Import' : photo ? 'Import Photos' : file ? 'Choose File' : 'Import Markdown',
-        properties: !request.kind ? ['openFile', 'openDirectory', 'multiSelections'] : request.folder ? ['openDirectory'] : file ? ['openFile'] : ['openFile', 'multiSelections'],
-        filters: !request.kind ? undefined : [{ name: photo ? 'Photos' : file ? request.accept!.join(', ') : 'Markdown', extensions: extensions.map((ext) => ext.slice(1)) }],
-      });
-      if (choice.canceled) return null;
+        buttonLabel: file ? 'Choose' : 'Import',
+        files: !request.kind || !request.folder, directories: !request.kind || !!request.folder, multiple: !request.kind || (!file && !request.folder),
+        extensions: request.kind ? extensions : undefined,
+      }, { label: 'Copy into book', value: mode === 'copy', note: 'Unchecked, the book links the files where they are. This import only; the book’s setting stays as it is.' });
+      if (!choice) return null;
       paths = choice.filePaths;
+      const chosen = choice.values[0] ? 'copy' : 'link';
+      if (chosen !== mode) request = { ...request, mode: chosen };
     }
     // Photos dragged from Apple Photos arrive as small copies inside its library: they are linked through the Apple
     // Photos provider instead (ADR 0013), together with the other files, in one save. Only photos can be.

@@ -13,11 +13,12 @@ import { bookPhotoMarks, bookPhotoProviders } from './source-properties';
 import { TaskStatus, taskProgress } from './TaskStatus';
 import type { TaskProgress } from './desktop';
 import { sourceList } from './source-items';
-import { outOfDateNote, sourceEntries, sourceFile, sourceFolderName, sourceProvider, sourceReach } from './source-locations';
+import { optionDropMode, outOfDateNote, sourceEntries, sourceFile, sourceFolderName, sourceProvider, sourceReach } from './source-locations';
 import { useListSelection } from './list-selection';
 import { fileExtensionMime, fileMime, photoMime, textMime } from './source-items';
 import type { SourceRef } from './source-items';
-import type { SourceKind, SourceRepair } from './source-locations';
+import type { ImportMode, SourceKind, SourceRepair } from './source-locations';
+import { useFileDropMode } from './drop-mode';
 import { assetMenu, assetMenuState, assetActions } from './asset-menu';
 import { asideText, assetPageLabels, assetUsage, shownAssetUsage } from './asset-usage';
 import { Choice, FilterChips, FilterPopover, chipItems } from './PhotoFilter';
@@ -38,8 +39,9 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
   view: PhotoViewControl; api: DesktopApi; summary: ProjectSummary; adopt: (summary: ProjectSummary) => void; disabled?: boolean; quickLook?: (source: SourceRef, shown?: readonly string[]) => void;
   embedded?: boolean; tabs?: ReactNode;
   // Imports dropped files, or asks for files to import when none are given. The book window routes this through its own
-  // import queue; the Assets window leaves it unset and imports through the asset actions.
-  importFiles?: (files?: File[]) => void;
+  // import queue; the Assets window leaves it unset and imports through the asset actions. Files dropped with Option
+  // held come with the other mode than the book's.
+  importFiles?: (files?: File[], mode?: ImportMode) => void;
   // Embedded in a book window the list holds only files, and importing takes these extensions.
   fileTypes?: string[];
   // A book window that cannot change its book: nothing can be imported, as in its Photos and Texts tabs.
@@ -112,9 +114,10 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
   }, [api, embedded, busy, summary.id]);
   const leaving = leftovers.filter(({ path }) => !kept.includes(path));
   const bytes = (files: LeftoverFile[]) => formatStorage(files.reduce((sum, { size }) => sum + size, 0));
-  const bring = (files?: File[]) => {
-    if (importFiles) importFiles(files);
-    else void act({ action: 'import', paths: files && api.pathsForFiles(files) });
+  const fileDrop = useFileDropMode(summary.project.importMode);
+  const bring = (files?: File[], mode?: ImportMode) => {
+    if (importFiles) importFiles(files, mode);
+    else void act({ action: 'import', paths: files && api.pathsForFiles(files), mode });
   };
   // Quick Look steps through the list as it is filtered here: the IDs of the shown assets of the opened one's kind.
   const look = (item: { kind: string; id: string }) => quickLook?.({ kind: item.kind === 'photo' ? 'photo' : 'text', id: item.id },
@@ -173,8 +176,9 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
     else if (item) look(item);
   };
   return <section className={embedded ? 'sources source-manager source-manager-embedded' : 'source-manager'} aria-label="Assets" aria-busy={busy || disabled}
-    onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
-    onDrop={(event) => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); if (!locked) bring([...event.dataTransfer.files]); }}>
+    onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); if (!locked) fileDrop.over(event); } }}
+    onDrop={(event) => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); fileDrop.done(); if (!locked) bring([...event.dataTransfer.files], optionDropMode(event, summary.project.importMode)); }}>
+    {fileDrop.hint}
     <header className={embedded ? 'sources-bar asset-toolbar' : 'asset-toolbar'}>
       {tabs}
       <input type="search" aria-label="Search assets" placeholder="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} />

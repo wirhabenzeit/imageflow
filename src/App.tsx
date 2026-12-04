@@ -28,7 +28,8 @@ import { commandState } from './commands';
 import type { ActiveBookEditor, BookMenuState, TaskProgress } from './desktop';
 import { TaskStatus, taskProgress } from './TaskStatus';
 import { bookName } from './book-name';
-import { openInLabel, sourceEntries, sourceProvider } from './source-locations';
+import { useFileDropMode } from './drop-mode';
+import { openInLabel, optionDropMode, sourceEntries, sourceProvider } from './source-locations';
 import type { ImportMode } from './source-locations';
 import { showsInLightroom, showsInPhotos } from './asset-menu';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -289,6 +290,8 @@ export function App() {
   const [showGuides, setShowGuides] = useState(false);
   const [highlight, setHighlight] = useState<string>();
   const [dropTarget, setDropTarget] = useState<string>();
+  // Files dragged in from Finder: the label and cursor say whether they will be linked or copied, and what Option changes.
+  const fileDrop = useFileDropMode(summary?.project.importMode);
   const [sourceTab, setSourceTab] = useState<SourcesTab>('photo');
   // The strip's filters (ADR 0014, section 5): window state, cleared when another book opens and never saved.
   const [stripFilterState, setStripFilters] = useState<StripFilters>(noStripFilters);
@@ -2038,6 +2041,7 @@ export function App() {
   function drop(event: DragEvent<HTMLElement>) {
     event.preventDefault();
     setDropTarget(undefined);
+    fileDrop.done();
     if (event.dataTransfer.types.includes(spreadMime)) return;
     if (!api || !writable || busy || !summary || readyId.current !== summary.id) return;
     if (event.dataTransfer.types.includes(layoutMime)) {
@@ -2078,7 +2082,8 @@ export function App() {
     if (!paths.length) return;
     const kind = box?.type === 'markdown' ? 'markdown' : box?.type === 'photo' ? 'photo' : undefined;
     if (box) select(box.spread, false, box.page);
-    importFiles({ kind, paths, target: box && box.type !== 'element' ? { spread: box.spread, box: box.id, page: box.page } : undefined }, summary.id);
+    importFiles({ kind, paths, target: box && box.type !== 'element' ? { spread: box.spread, box: box.id, page: box.page } : undefined,
+      mode: optionDropMode(event, summary.project.importMode) }, summary.id);
   }
 
   // Clicking a box shows its source in the source inspector; double-clicking opens Quick Look.
@@ -2339,16 +2344,16 @@ export function App() {
     } finally { if (copy) setCopying(false); resolve(); }
   })));
   const importSources = useLiveCallback(act);
-  const importSourcePaths = useLiveCallback((files: File[]) => {
+  const importSourcePaths = useLiveCallback((files: File[], mode?: ImportMode) => {
     const paths = api?.pathsForFiles(files) ?? [];
-    if (paths.length) importFiles({ paths });
+    if (paths.length) importFiles({ paths, mode });
   });
   // The Assets tab lists the files of the template's file parameters, and imports only files of those types.
   const fileTypes = useMemo(() => fileExtensions(template), [template]);
-  const importFileRequest = useLiveCallback((files?: File[]) => {
+  const importFileRequest = useLiveCallback((files?: File[], mode?: ImportMode) => {
     const paths = files && api?.pathsForFiles(files);
     if (files && !paths?.length) return;
-    importFiles({ kind: 'file', accept: fileTypes, ...(paths ? { paths } : {}) });
+    importFiles({ kind: 'file', accept: fileTypes, mode, ...(paths ? { paths } : {}) });
   });
   const updatePhotoView = useLiveCallback(photoView.update);
   const commandPhotoView = useLiveCallback(photoView.command);
@@ -2572,6 +2577,7 @@ export function App() {
             onDragOver={(event) => {
               if (!writable || !canvasReady || !event.dataTransfer.types.some((type) => type === 'Files' || type === photoMime || type === textMime || type === layoutMime)) return;
               event.preventDefault();
+              fileDrop.over(event);
               const { box } = locate(event, event.dataTransfer.types);
               setDropTarget(box ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
             }} onDragLeave={() => setDropTarget(undefined)} onDrop={drop}>
@@ -2772,5 +2778,6 @@ export function App() {
         locateFolder={writable && !busy ? () => void runSourceAction({ action: 'locate-folder' }) : undefined} />}
     </footer>
     </div>
+    {fileDrop.hint}
   </div></ProjectFilesContext.Provider>;
 }
