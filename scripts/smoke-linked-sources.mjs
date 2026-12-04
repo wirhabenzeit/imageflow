@@ -388,10 +388,17 @@ try {
   await writeFile(note, 'To [[Sagres|the cape]], ==twice==. %%check the price%%');
   const loose = join(work, 'Loose.md');
   await writeFile(loose, 'To [[Sagres|the cape]].');
-  const notes = await page.evaluate(async (paths) => {
-    const { value } = await window.imageflow.currentProject();
-    return window.imageflow.importFiles(value.id, { kind: 'markdown', paths, mode: 'link' });
-  }, [note, loose]);
+  // The book may still be finishing a reload of the sources above, on a slow runner for seconds: a busy answer has not
+  // started the import, so it is asked again.
+  let notes;
+  for (const deadline = Date.now() + 30000;;) {
+    notes = await page.evaluate(async (paths) => {
+      const { value } = await window.imageflow.currentProject();
+      return window.imageflow.importFiles(value.id, { kind: 'markdown', paths, mode: 'link' });
+    }, [note, loose]);
+    if (notes.code !== 'BOOK_BUSY' || Date.now() > deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   assert.ok(notes.value, JSON.stringify(notes));
   const [noteId, looseId] = notes.value.imported;
   const withNotes = await current(page);
