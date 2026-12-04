@@ -2,7 +2,7 @@ import { textAssignments } from './text-assignments';
 import { layoutFootprint, shownLayoutStates, planLayoutChange, sheetLayoutLabel } from './layouts';
 import type { PresentationView } from './presentation-model';
 import { presentationPhotoSource } from './presentation-model';
-import { awaySuggestion, sourceWarnings, withoutReported } from './away-originals';
+import { awaySuggestion, mirrorNote, sourceWarnings, withoutReported } from './away-originals';
 import { cachedPreviewText, printProblem, sourceFileName, sourcePath } from './source-locations';
 import { renameIds } from './svg-ids';
 import { bundlesFamily, familiesOf, missingCharacters, setTemplateFonts } from './fonts';
@@ -330,6 +330,10 @@ function layoutStateFindings(book: RenderProject, definition: Template['spreads'
       code: 'source-unavailable', box, source: id || undefined, sourceKind: kind, state: source?.state, problem: unavailable,
       ...(source?.away ? { away: source.away } : {}), suggestion: unavailableSuggestion(source),
     });
+    // A text drawn from its copy in the book prints as it is shown: a note where it is placed, never an error (ADR 0015).
+    if (source?.away === 'mirror') warnings.push({ ...at, message: (source.problem ?? 'Original unavailable').replace(/\.+$/, '') + '. ' + mirrorNote(source.mirrored),
+      code: 'source-mirrored', box, source: id || undefined, sourceKind: kind, state: source.state, problem: source.problem, away: 'mirror',
+      ...(source.mirrored ? { details: { mirrored: source.mirrored } } : {}), suggestion: awaySuggestion('mirror') });
     if (source?.reshaped) warnings.push({ ...at, message: 'The photo changed its aspect ratio in its source after it was placed. Check how it is cropped.',
       code: 'source-reshaped', box, source: id || undefined });
     if (source?.outOfDate) warnings.push({ ...at, message: 'The photo is shown as it was before its latest edit in its source. Export prints it as it is now.',

@@ -183,10 +183,15 @@ try {
     state = await current(page);
     return page.evaluate((id) => window.imageflow.checkBook(id, {}), state.id);
   }, () => ready(page));
-  for (const source of [imported.photo, imported.markdown]) {
-    assert.ok(checked.value?.diagnostics.some((finding) => finding.code === 'source-unavailable' && finding.location?.source === source),
-      'A placed linked source is reported unavailable: ' + source + '\n' + JSON.stringify(checked));
-  }
+  assert.ok(checked.value?.diagnostics.some((finding) => finding.code === 'source-unavailable' && finding.location?.source === imported.photo),
+    'A placed linked photo is reported unavailable: ' + imported.photo + '\n' + JSON.stringify(checked));
+  // The text and the file are whole in the book's mirror (ADR 0015): one warning for both, and no error of theirs.
+  const mirroredFinding = checked.value?.diagnostics.filter((finding) => finding.code === 'source-mirrored');
+  assert.equal(mirroredFinding?.length, 1, JSON.stringify(checked));
+  assert.deepEqual([mirroredFinding[0].severity, mirroredFinding[0].details.texts, mirroredFinding[0].details.files], ['warning', 1, 1], JSON.stringify(mirroredFinding));
+  assert.ok(mirroredFinding[0].occurrences?.some((place) => place.source === imported.markdown), JSON.stringify(mirroredFinding));
+  assert.ok(!checked.value.diagnostics.some((finding) => finding.severity === 'error' && [finding.location?.source, finding.location?.parameter].includes(imported.markdown)), JSON.stringify(checked));
+  assert.equal(await readFile(join(folder, 'mirror/texts', imported.markdown + '.md'), 'utf8'), String(textBytes));
   const print = join(work, 'Missing-print.pdf');
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
@@ -205,7 +210,38 @@ try {
   assert.ok(warned.value.errors.some((finding) => finding.code === 'source-unavailable'));
   await stat(proof);
   assert.match(execFileSync('pdftotext', [proof, '-']).toString(), /ORIGINAL UNAVAILABLE/);
-  await Promise.all([writeFile(photo, photoBytes), writeFile(text, textBytes), writeFile(file, fileBytes), writeFile(heic, heicBytes)]);
+  // With the photos back, the text and the file that are still away print from their mirror: nothing is asked, no
+  // error is found and no page is marked.
+  await Promise.all([writeFile(photo, photoBytes), writeFile(heic, heicBytes)]);
+  await waitForPage(page, async () => Object.values((await window.imageflow.currentProject()).value.sources).every((source) => source.kind === 'photo' ? source.state === 'available' : !source.linked || source.away === 'mirror'));
+  await ready(page);
+  const mirrorPrint = join(work, 'Mirror-print.pdf');
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    dialog.showMessageBox = async (...args) => { throw new Error('An export from the mirror asked: ' + JSON.stringify(args.at(-1))); };
+  }, mirrorPrint);
+  const fromMirror = await retryBookRefresh(async () => page.evaluate(async () => window.imageflow.exportBook((await window.imageflow.currentProject()).value.id)), () => ready(page));
+  assert.ok(fromMirror.value, JSON.stringify(fromMirror));
+  assert.deepEqual(fromMirror.value.errors, [], 'Texts and files printed from their mirror are no export errors');
+  assert.doesNotMatch(execFileSync('pdftotext', [mirrorPrint, '-']).toString(), /ORIGINAL UNAVAILABLE/);
+  // The Inspector of a text shown from its copy offers Locate… beside Edit Text…, which keeps the link on this Mac.
+  const found = join(external, 'Found.md');
+  await writeFile(found, textBytes);
+  await app.evaluate(({ dialog }, filePath) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] }); }, found);
+  await page.getByRole('tab', { name: /^Texts/ }).click();
+  await page.locator('.source-text[data-id="' + imported.markdown + '"]').click();
+  const textInspector = page.locator('.source-inspector');
+  await textInspector.getByRole('button', { name: 'Edit Text…' }).waitFor();
+  const locate = textInspector.getByRole('button', { name: 'Locate…' });
+  assert.ok(await locate.isEnabled(), 'Locate… is offered for a text shown from its copy');
+  await locate.click();
+  await waitForPage(page, async (id) => {
+    const { value } = await window.imageflow.currentProject();
+    return value.sources['markdown:' + id].state === 'available' && value.project.texts[id].path.endsWith('/Found.md');
+  }, imported.markdown);
+  await locate.waitFor({ state: 'detached' });
+  assert.equal(await textInspector.getByRole('alert').count(), 0);
+  await Promise.all([writeFile(text, textBytes), writeFile(file, fileBytes)]);
   await waitForPage(page, async () => Object.values((await window.imageflow.currentProject()).value.sources).every((source) => source.state === 'available'));
   await ready(page);
   await reload(page);
