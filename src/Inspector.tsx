@@ -185,7 +185,7 @@ function settingsOnPage(targets: readonly Pick<InspectorTarget, 'owner' | 'edits
 }
 
 export function Inspector({ summary, spread, source, template, render, usage, edit, highlight,
-  select, quickLook, focus, targets = [], open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, targetsStale, showSource, editCaption }: {
+  select, quickLook, focus, targets = [], open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, targetsStale, showSource, editCaption, adopt }: {
   summary: ProjectSummary; writable: boolean; spread: SpreadState; page?: PageSide; source?: SourceRef; template?: TemplateInfo; render?: RenderStatus; usage: SourceUsage;
   edit: (change: Edit, notice?: string | (() => string)) => void;
   highlight: (id?: string) => void; select: (spread: string) => void;
@@ -204,6 +204,8 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   showSource?: (source: SourceRef, action: 'preview' | 'assets') => void;
   // Opens the caption of a box's photo, where the box is edited (UI-014).
   editCaption?: (box: string) => void;
+  // Takes the book as an asset action in a source's inspector left it, such as Locate… of a text away from this Mac.
+  adopt?: (next: ProjectSummary) => void;
 }) {
   const items = useRef(new Map<string, HTMLElement>());
   const heldSettings = useRef<{ key: string; section: ReactNode }>(undefined);
@@ -288,7 +290,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
     return <aside className="inspector" aria-label="Inspector">
       {header}
       <SourceInspector summary={summary} source={source} template={template} render={render} usage={usage} writable={writable}
-        edit={edit} select={select} quickLook={quickLook} />
+        edit={edit} select={select} quickLook={quickLook} adopt={adopt} />
     </aside>;
   }
   const fields = template && definition && settingIds.length > 0 ? <>

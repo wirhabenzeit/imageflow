@@ -24,7 +24,18 @@ Changes save automatically. **Undo** and **Redo** cover edits made in ImageFlow 
 
 To do otherwise for one import only, without changing the book's setting, uncheck or check **Copy into book** under the file list of **Import…**, or hold Option as you drop files: an Option-drop links where the book copies, and copies where it links. While you drag files over the book or its assets, a label at the bottom of the window says which it will do, and changes as you press or release Option; the pointer shows the alias arrow for a link and a plus for a copy.
 
-Linked files refresh after external saves, so a photo you re-export from Lightroom to the same file shows its new version. If an original goes missing, its last preview (for a photo) or a cached copy (for a text or file) may remain visible with a warning. PDF export asks for confirmation when used originals are unavailable and marks affected pages. Copying linked files into the book requires the originals.
+Linked files refresh after external saves, so a photo you re-export from Lightroom to the same file shows its new version. If a photo's original goes missing, its last preview may remain visible with a warning. PDF export asks for confirmation when used photo originals are unavailable and marks affected pages. Copying linked photos into the book requires the originals.
+
+### The book keeps a copy of linked texts and files
+
+Linking a Markdown or parameter file leaves the original where it is, and the book follows your edits to it. The book also keeps a copy of each linked text and file as it last read it, in `mirror/` inside the package. So linking a text places its whole content in the book: whoever gets the package can read it.
+
+- **When the original is away**, for example on a drive that is not connected or after the package was moved to another Mac, the book shows and prints the copy. Nothing is marked in the PDF and export asks nothing, because the copy is the whole text or file. Book check says how many texts and files are drawn from their copies and when the oldest was read; Assets marks them **Copy in book**.
+- **The copy can't be edited.** Opening such a text offers **Copy into Book**, which makes the copy a text of the book and ends the link. To keep the link, reconnect the original's location or choose **Locate…**: for a text it stands beside **Edit Text…** in the Inspector, and for a text or file it is in the asset's context menu in **Assets → Manage Assets…**.
+- **Copy into Book** and **File → Duplicate…** with **Include all files** work from the copy when the original is away.
+- **When the original is back**, the book follows it again and brings its copy up to date.
+
+Only texts and files the book uses are copied, never the rest of their folder. The copy is not synced yet: on another Mac that got the book through sync, a linked text or file still needs **Locate…**.
 
 ## Manage assets
 
