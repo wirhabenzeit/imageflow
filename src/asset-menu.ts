@@ -34,7 +34,8 @@ export function assetMenu(summary: ProjectSummary, keys: string[], place = false
   const jumps = [...placements.map((place) => ({ ...place, label: usageLabel(place.pages) })), ...aside.map((place) => ({ ...place, label: usageLabel(place.pages) + ' (Set Aside)' }))]
     .filter(({ spread }) => spread);
   return [
-    { command: 'asset-preview', enabled: chosen.length === 1 && !missing },
+    // A text shown from its copy in the book is all here to read (ADR 0015); a file's Quick Look needs its original.
+    { command: 'asset-preview', enabled: chosen.length === 1 && (!missing || (chosen[0].kind === 'markdown' && summary.sources?.[chosen[0].key]?.away === 'mirror')) },
     // A file, such as a GPX, is chosen in a layout's file setting, not placed in a box: the menu says so.
     chosen.some(({ kind }) => kind === 'file') ? { command: 'asset-place-file', enabled: false }
       : { command: 'asset-place', enabled: place && summary.project.spreads.length > 0, label: chosen.length > 1 ? 'Place ' + chosen.length + ' Assets on Current Spread' : undefined },

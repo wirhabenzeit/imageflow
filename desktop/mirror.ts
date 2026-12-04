@@ -105,7 +105,7 @@ export function updateMirror(folder: string, read: readonly MirrorSource[], link
       const previous = entries[key];
       const target = join(folder, relative);
       // Unchanged since it was mirrored: the file is checked when it is read, not at every open.
-      if (previous?.digest === digest && previous.ext === ext && await lstat(target).then((info) => info.isFile(), () => false)) continue;
+      if (previous?.digest === digest && previous.ext === ext && await ownFolder(folder, relative, false) && await lstat(target).then((info) => info.isFile(), () => false)) continue;
       if (!await ownFolder(folder, relative, true)) continue;
       const staging = join(dirname(target), '.imageflow-write-' + randomUUID() + '.tmp');
       try {

@@ -354,9 +354,11 @@ async function readContent(book: Omit<OpenProject, 'photos' | 'texts' | 'files'>
         // A linked text or file is mirrored in the book as it was just read; one that cannot be read here is shown and
         // printed from that mirror (ADR 0015). What the source cache still holds of it, for a book from before the
         // mirror, is mirrored too.
+        // The book's copy of an original that is away stands: the source cache of this Mac may hold an older reading
+        // than the one a later Mac put in the package.
         const ext = source.linked ? mirrorExtension(source.kind, source.path) : undefined;
-        if (ext !== undefined && stored?.digest) mirrorRead.push({ key: source.key, ext, digest: stored.digest, snapshot: stored.snapshot });
         const copy = source.linked && status.state !== 'available' ? await mirrored(book.folder, mirror, source.key) : undefined;
+        if (ext !== undefined && stored?.digest && !copy) mirrorRead.push({ key: source.key, ext, digest: stored.digest, snapshot: stored.snapshot });
         if (copy) sources[source.key] = { ...status, cached: true, away: 'mirror', mirrored: copy.entry.observed };
         const text = copy ? copy.bytes.toString('utf8') : stored ? await readFile(stored.snapshot, 'utf8') : undefined;
         if (source.kind === 'markdown') {
