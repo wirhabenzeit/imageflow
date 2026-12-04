@@ -209,7 +209,10 @@ export class DocumentSession {
   private linkedReloading = false;
   private linkedRetry?: ReturnType<typeof setTimeout>;
   private reloadTimer?: ReturnType<typeof setTimeout>;
+  // Changes the folder watcher saw that no reload has read yet. They outlast a pause of the watcher, such as a sync's.
   private observedChanges = new Set<string>();
+  // The editor was told that the book is building after its files changed, and waits for that reload's book or error.
+  private reloadAnnounced = false;
   private importedWrites = new ImportReceipts();
   private agentLeases = new Map<string, (reply: AgentLeaseReply) => void>();
   private conflictPrompts = new Map<string, (reply: SyncConflictResolution | undefined) => void>();
@@ -1491,6 +1494,8 @@ export class DocumentSession {
     const previous = this.active;
     const id = randomUUID();
     this.active = { id, book };
+    // Any book published ends the reload the editor was told of: it adopts this one.
+    this.reloadAnnounced = false;
     // The editor keeps its last ready frames while newer candidates render. Those frames still request lazy photos.
     const retained = new Set([id, previous?.id]);
     for (const window of [this.window, ...this.viewers]) {
@@ -1882,11 +1887,15 @@ export class DocumentSession {
     return trashed;
   }
 
+  /**
+   * Stops the folder watcher. What it saw and no reload has read yet is kept, as is a reload the editor waits for:
+   * the next `watchProject`, after a pause such as a sync's, reads them (#414). Changes made during the pause itself
+   * are not seen.
+   */
   stopWatch() {
     clearTimeout(this.reloadTimer);
     this.watcher?.close();
     this.watcher = undefined;
-    this.observedChanges.clear();
     this.importedWrites.clear();
   }
 
@@ -1909,7 +1918,7 @@ export class DocumentSession {
       }
       const current = this.active;
       const owner = this.window;
-      if (current?.book.folder !== folder || !owner || !this.observedChanges.size) return;
+      if (current?.book.folder !== folder || !owner || (!this.observedChanges.size && !this.reloadAnnounced)) return;
       if (this.busy || checkingChanges) {
         scheduleReload(250);
         return;
@@ -1932,7 +1941,8 @@ export class DocumentSession {
           const imported = this.importedWrites.get(file);
           return !imported || await fingerprint(join(folder, file)) !== imported;
         }));
-        if (!watching()) return;
+        // The watcher was paused meanwhile, as by a sync: the one after it reads these files.
+        if (!watching()) { for (const file of files) this.observedChanges.add(file); return; }
         // Comparing receipts must not block edits. Recheck the events if an edit started or changed the active book.
         if (this.busy || this.active !== current) {
           for (const file of files) this.observedChanges.add(file);
@@ -1948,12 +1958,14 @@ export class DocumentSession {
             }
           }
         }
-        if (!external.some(Boolean) && !reloadFailed) return;
+        // A reload the editor was told of ends with a book, even when what is on disk now is what it shows.
+        if (!external.some(Boolean) && !reloadFailed && !this.reloadAnnounced) return;
         this.busy = true;
         try {
           notify({ building: true });
+          this.reloadAnnounced = true;
           const next = await loadProject(folder, this.cache).then((book) => ({ book }), (error: unknown) => ({ error: errorMessage(error) }));
-          if (!watching()) return;
+          if (!watching()) { for (const [i, file] of files.entries()) if (external[i]) this.observedChanges.add(file); return; }
           // The editor was told the book is building, so the build must end with a revision or an error. A revision
           // published meanwhile (for example once network access was updated) did not see these files: read them again.
           if (this.active !== current || this.observedChanges.size) {
@@ -1964,11 +1976,13 @@ export class DocumentSession {
           }
           for (const [i, file] of files.entries()) if (external[i]) this.importedWrites.delete(file);
           reloadFailed = 'error' in next;
+          if ('error' in next) this.reloadAnnounced = false;
           notify('error' in next ? { error: next.error } : { value: this.activate(next.book, true) });
         } finally {
           this.busy = false;
         }
       })().catch((error: unknown) => {
+        this.reloadAnnounced = false;
         notify({ error: errorMessage(error) });
       }).finally(() => { checkingChanges = false; });
     }
@@ -1988,6 +2002,8 @@ export class DocumentSession {
         scheduleReload();
       });
       this.watcher = installed;
+      // What the watcher before this one saw and no reload read, or a reload the editor still waits for (#414).
+      if (this.observedChanges.size || this.reloadAnnounced) scheduleReload();
       installed.on('error', (error) => {
         if (this.watcher !== installed) return;
         inputs?.invalidate();
