@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { assetsMetaSchema } from './asset-facts';
+import { mirrorEntrySchema, mirrorKey } from './mirror';
 import { canonicalJson } from './canonical-json';
 import { computeBookStateRevision, computeLegacyMergeRevision } from './book-revision';
 import type { PhotoIndex, Project } from './project';
@@ -121,6 +122,11 @@ export const stateBlobSchema = z.object({
   named: z.record(z.string(), z.object({ digest: sha256, at: z.iso.datetime(), by: z.string().max(100).optional() }).strict()).optional(),
   // Screen proxies by the original's digest: `books/<bookId>/proxies/<originalDigest>-preview-v1<ext>`, with the proxy's own SHA-256.
   proxies: z.record(sha256, z.object({ sha256, ext: z.enum(['.jpg', '.png']) }).strict()),
+  // The mirror of the book's linked texts and parameter files (ADR 0015): the `sources` of `mirror.json`, by source
+  // key, whose bytes are content blobs (`books/<bookId>/content/<digest>`). Written only for a book that has any, so
+  // other books stay readable by a build from before it; such a build refuses a snapshot with it (`NewerSyncFormatError`)
+  // instead of dropping the mirror. Not part of the book-state revision: a mirror alone never makes a book diverge.
+  mirror: z.record(z.string().regex(mirrorKey), mirrorEntrySchema).optional(),
 }).strict();
 export type StateBlob = z.infer<typeof stateBlobSchema>;
 /** Whether a complete state blob that this version cannot read was written by a newer version. */
