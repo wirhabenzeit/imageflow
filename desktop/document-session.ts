@@ -1795,32 +1795,41 @@ export class DocumentSession {
   retryPreviews() { this.previewRequests.clear(); }
 
   // Photos from Lightroom Classic edited in Develop keep their older picture, out of date, until Lightroom has their
-  // preview again, which may be only once the user is back in Library (ADR 0011). When the book's window comes to the
-  // front, where the user looks at them, they are rendered now instead: placed ones first, at most `focusRenders` at a
-  // time, and each at most once in `focusRetryMs`, so a Lightroom that cannot render is not asked at every focus.
+  // preview again, which may be only once the user is back in Library (ADR 0011). Where the user looks at them, they
+  // are rendered now instead: when the book's window comes to the front, and when one goes out of date while it is in
+  // front already, as after a quick switch from Develop. Placed ones go first, at most `focusRenders` at a time. Each
+  // revision of a photo is asked for at most once in `focusRetryMs`: a new edit is rendered at the next look, while a
+  // Lightroom that cannot render one is not asked at every focus.
   private static focusRenders = 20;
   private static focusRetryMs = 30_000;
+  // When each photo's revision (`<id>\n<revision>`) was last asked for here.
   private focusRendered = new Map<string, number>();
   private focusRendering = false;
-  /** Renders the out-of-date photos from Lightroom Classic as the window comes to the front. Returns how many. */
+  /** Renders the out-of-date photos from Lightroom Classic, as the window comes to the front or while it is there. */
   focusedPreviews() {
-    if (this.closing || this.focusRendering) return 0;
-    const now = Date.now();
-    for (const [id, at] of this.focusRendered) if (now - at >= DocumentSession.focusRetryMs) this.focusRendered.delete(id);
+    if (this.closing || this.focusRendering) return;
     const placed = placedPhotos(this.book);
     const stale = sourceEntries(this.book).filter((entry): entry is PhotoSourceEntry => entry.kind === 'photo' &&
-      !isFileLocator(entry.locator) && entry.locator.provider === 'lightroom' && !!this.book.sources?.[entry.key]?.outOfDate &&
-      !this.focusRendered.has(entry.id));
-    const ids = stale.sort((a, b) => Number(placed.has(b.id)) - Number(placed.has(a.id))).slice(0, DocumentSession.focusRenders).map(({ id }) => id);
-    if (!ids.length) return 0;
-    for (const id of ids) this.focusRendered.set(id, now);
+      !isFileLocator(entry.locator) && entry.locator.provider === 'lightroom' && !!this.book.sources?.[entry.key]?.outOfDate)
+      .sort((a, b) => Number(placed.has(b.id)) - Number(placed.has(a.id)));
+    if (!stale.length) return;
     this.focusRendering = true;
     void (async () => {
       const facts = await this.factsOf(this.book);
+      const now = Date.now();
+      for (const [key, at] of this.focusRendered) if (now - at >= DocumentSession.focusRetryMs) this.focusRendered.delete(key);
+      const ids: string[] = [];
+      for (const { id } of stale) {
+        // The fact of an out-of-date photo records the revision it is at now.
+        const key = id + '\n' + (facts.get(id)?.revisions?.revision ?? '');
+        if (this.focusRendered.has(key)) continue;
+        this.focusRendered.set(key, now);
+        ids.push(id);
+        if (ids.length >= DocumentSession.focusRenders) break;
+      }
       // Quietly: a photo that cannot be rendered now keeps its picture, marked out of date, as it was.
       for (const [provider, refs] of this.providedRefs(ids)) await this.providedChanged(provider, refs, facts, { again: true, quiet: true, total: refs.length });
     })().catch(() => {}).finally(() => { this.focusRendering = false; });
-    return ids.length;
   }
 
   // Reloads as previews come: soon for the first ones, then less often, since each reload renders the book again. Not
@@ -1858,6 +1867,9 @@ export class DocumentSession {
         const [{ problem }] = changes.problems.values();
         this.window.webContents.send(channels.appNotice, (changes.problems.size === 1 ? 'One preview could not be refreshed. ' : changes.problems.size + ' previews could not be refreshed. ') + problem);
       }
+      // A photo out of date already that changed again shows no differently, so no reload follows to render it: with
+      // ImageFlow in front, it is rendered now. One that just went out of date is rendered once the reload shows it so.
+      if (!again && !this.window.isDestroyed() && this.window.isFocused()) this.focusedPreviews();
     } catch (error) { if (!quiet) this.previewsFailed(ids, error); }
     finally { fetch.end(); }
   }
@@ -1893,6 +1905,8 @@ export class DocumentSession {
           try { this.notify({ value: await this.reload() }); }
           catch (error) { reported = true; this.notify({ error: error instanceof Error ? error.message : String(error) }); throw error; }
         });
+        // A photo that went out of date while ImageFlow is in front is rendered now, not at the next switch to it.
+        if (!this.window.isDestroyed() && this.window.isFocused()) this.focusedPreviews();
       } catch (error) { if (!reported) this.notify({ error: String(error) }); }
     } catch (error) { this.notify({ error: String(error) }); }
     finally { this.linkedReloading = false; }
