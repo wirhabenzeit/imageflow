@@ -9,6 +9,7 @@ import type { ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
 import type { SourceUsage } from './editing';
 import { sheetLayoutLabel } from './layouts';
 import { Field } from './Fields';
+import { openMarkdown } from './markdown-open';
 import type { Edit } from './Inspector';
 import { markdownToHtml } from './markdown';
 import { dialectOf, dialects, textDialect } from './dialects';
@@ -164,8 +165,12 @@ export function SourceInspector({ summary, source, template, render, usage, writ
     <details open><summary>Placed on</summary>
       <Placements summary={summary} template={template} usage={usage} render={render} source={source} select={select} />
     </details>
-    {/* One way to open a text: in the app that owns it, such as Obsidian, or else in the default app. */}
-    {writable && (summary.sources?.['markdown:' + source.id]?.openIn ? <button type="button" onClick={() => {
+    {/* One way to open a text: in the app that owns it, such as Obsidian, or else in the default app. A text shown
+        from its copy in the book has no file to open on this Mac: editing it asks to copy it into the book (ADR 0015). */}
+    {writable && (summary.sources?.['markdown:' + source.id]?.away === 'mirror' ? <button type="button" title="The original is not on this Mac" onClick={() => {
+      setOpenError('');
+      if (window.imageflow) void openMarkdown(window.imageflow, { id: source.id }).then((result) => { if ('error' in result) setOpenError(result.error); }, () => setOpenError('Could not open the Markdown editor.'));
+    }}>Edit Text…</button> : summary.sources?.['markdown:' + source.id]?.openIn ? <button type="button" onClick={() => {
       setOpenError('');
       void window.imageflow?.sourceAction({ action: 'open-app', key: 'markdown:' + source.id }).then((result) => { if (result && 'error' in result) setOpenError(result.error); });
     }}>{openInLabel(summary.sources['markdown:' + source.id].openIn!)}</button> : <button type="button" onClick={() => {
