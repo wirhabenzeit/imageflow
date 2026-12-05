@@ -26,7 +26,8 @@ const packaged = process.argv.includes('--packaged');
 const work = await mkdtemp(join(build, 'compat-books-'));
 
 // `assets-meta.json` is derived: opening a book writes it in the background, outside the save journal (ADR 0010), so
-// it is not part of "unchanged". `contents` leaves it out; `derivedFacts` checks that, if present, it is valid.
+// it is not part of "unchanged". `contents` leaves it out, and the `.imageflow-write-<uuid>.tmp` it is staged in before its
+// rename, which a snapshot can catch in flight; `derivedFacts` checks that, if present, it is valid.
 const derivedFile = 'assets-meta.json';
 async function derivedFacts(folder) {
   let text;
@@ -41,7 +42,7 @@ async function contents(folder) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) { if (path !== join(folder, '.imageflow')) await walk(path); }
-      else if (path !== join(folder, derivedFile)) files[relative(folder, path).split(sep).join('/')] = createHash('sha256').update(await readFile(path)).digest('hex');
+      else if (path !== join(folder, derivedFile) && !/^\.imageflow-write-[^/]*\.tmp$/.test(entry.name)) files[relative(folder, path).split(sep).join('/')] = createHash('sha256').update(await readFile(path)).digest('hex');
     }
   };
   await walk(folder);
