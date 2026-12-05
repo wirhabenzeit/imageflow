@@ -757,7 +757,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       });
       identities.set(identity, document);
       lastDocument = document;
-      editor.on('focus', () => { lastDocument = current; updateMenus(); refreshSyncOnFocus(current); });
+      editor.on('focus', () => { lastDocument = current; updateMenus(); refreshSyncOnFocus(current); current.focusedPreviews(); });
       editor.on('blur', () => { if (covers.get(current)?.dirty) scheduleCover(current, current.book); });
       let closingTextEditors = false;
       editor.on('close', (event) => {

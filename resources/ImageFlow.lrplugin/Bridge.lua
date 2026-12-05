@@ -163,8 +163,10 @@ local function inLibrary()
   return ok and name == 'library'
 end
 
--- A photo reported this often is left alone until the user comes back to Library again.
+-- A photo reported this often is then reported only every `lingering` seconds, while it is still refused and the
+-- user stays in Library: Lightroom may build its preview only later, as when the photo is not on screen.
 local reports = 5
+local lingering = 30
 -- For a second or two after the user leaves Develop, Lightroom may answer for the photo edited there with a
 -- provisional picture instead of its preview (F-057), so the first report waits this long.
 local settle = 3
@@ -182,8 +184,9 @@ local function reportRefused()
     if refusal then
       -- Due `settle` seconds from now: the wait for a first report is 2 ^ 0 = 1 s.
       if arrived then refusal.tries = 0; refusal.at = at + settle - 1 end
-      -- Then 2, 4, 8 and 16 s later.
-      if refusal.tries < reports and at - refusal.at >= 2 ^ refusal.tries then
+      -- Then 2, 4, 8 and 16 s later, and every `lingering` seconds after that.
+      local wait = refusal.tries < reports and 2 ^ refusal.tries or lingering
+      if at - refusal.at >= wait then
         refusal.at = at
         refusal.tries = refusal.tries + 1
         uuids[#uuids + 1] = uuid

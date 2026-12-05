@@ -7,6 +7,7 @@ import { exportErrorList } from '../src/export-errors';
 import { sourceEntries } from '../src/source-locations';
 import type { FileSourceEntry, PhotoSourceEntry, SourceEntry } from '../src/source-locations';
 import { isFileLocator } from '../src/source-locator';
+import { placedPhotos } from './materialized-photos';
 import type { Locator, PhotoLocator } from '../src/source-locator';
 import { providerOf } from './providers';
 import { backgroundPreviews, providedChanges } from './provided-photos';
@@ -1793,13 +1794,52 @@ export class DocumentSession {
   /** Retry asks again for previews that failed before. */
   retryPreviews() { this.previewRequests.clear(); }
 
+  // Photos from Lightroom Classic edited in Develop keep their older picture, out of date, until Lightroom has their
+  // preview again, which may be only once the user is back in Library (ADR 0011). Where the user looks at them, they
+  // are rendered now instead: when the book's window comes to the front, and when one goes out of date while it is in
+  // front already, as after a quick switch from Develop. Placed ones go first, at most `focusRenders` at a time. Each
+  // revision of a photo is asked for at most once in `focusRetryMs`: a new edit is rendered at the next look, while a
+  // Lightroom that cannot render one is not asked at every focus.
+  private static focusRenders = 20;
+  private static focusRetryMs = 30_000;
+  // When each photo's revision (`<id>\n<revision>`) was last asked for here.
+  private focusRendered = new Map<string, number>();
+  private focusRendering = false;
+  /** Renders the out-of-date photos from Lightroom Classic, as the window comes to the front or while it is there. */
+  focusedPreviews() {
+    if (this.closing || this.focusRendering) return;
+    const placed = placedPhotos(this.book);
+    const stale = sourceEntries(this.book).filter((entry): entry is PhotoSourceEntry => entry.kind === 'photo' &&
+      !isFileLocator(entry.locator) && entry.locator.provider === 'lightroom' && !!this.book.sources?.[entry.key]?.outOfDate)
+      .sort((a, b) => Number(placed.has(b.id)) - Number(placed.has(a.id)));
+    if (!stale.length) return;
+    this.focusRendering = true;
+    void (async () => {
+      const facts = await this.factsOf(this.book);
+      const now = Date.now();
+      for (const [key, at] of this.focusRendered) if (now - at >= DocumentSession.focusRetryMs) this.focusRendered.delete(key);
+      const ids: string[] = [];
+      for (const { id } of stale) {
+        // The fact of an out-of-date photo records the revision it is at now.
+        const key = id + '\n' + (facts.get(id)?.revisions?.revision ?? '');
+        if (this.focusRendered.has(key)) continue;
+        this.focusRendered.set(key, now);
+        ids.push(id);
+        if (ids.length >= DocumentSession.focusRenders) break;
+      }
+      // Quietly: a photo that cannot be rendered now keeps its picture, marked out of date, as it was.
+      for (const [provider, refs] of this.providedRefs(ids)) await this.providedChanged(provider, refs, facts, { again: true, quiet: true, total: refs.length });
+    })().catch(() => {}).finally(() => { this.focusRendering = false; });
+  }
+
   // Reloads as previews come: soon for the first ones, then less often, since each reload renders the book again. Not
   // while a text is being edited, which a reload would end.
   private static previewReloadMs = [1500, 5000, 10_000];
   // A provider reported photos without a file as changed, or a load wants their previews: their facts and previews are
   // brought up to date, and the book reloads only for what it shows differently. `again` makes every preview anew.
   // `total`: how many previews are asked for, where that is known already.
-  private async providedChanged(provider: SourceProvider<Locator>, refs: SourceRef<Locator>[], facts: AssetFacts, { again = false, total: asked }: { again?: boolean; total?: number } = {}) {
+  private async providedChanged(provider: SourceProvider<Locator>, refs: SourceRef<Locator>[], facts: AssetFacts,
+    { again = false, quiet = false, total: asked }: { again?: boolean; quiet?: boolean; total?: number } = {}) {
     if (this.closing || !refs.length) return;
     const ids = refs.map(({ id }) => id);
     const noticed = new Set<string>();
@@ -1823,11 +1863,14 @@ export class DocumentSession {
       this.previewRequests.finish(ids, (id) => changes.problems?.get(id));
       if (this.closing) return;
       this.showProvided(changes, noticed);
-      if (again && changes.problems?.size && !this.window.isDestroyed()) {
+      if (again && !quiet && changes.problems?.size && !this.window.isDestroyed()) {
         const [{ problem }] = changes.problems.values();
         this.window.webContents.send(channels.appNotice, (changes.problems.size === 1 ? 'One preview could not be refreshed. ' : changes.problems.size + ' previews could not be refreshed. ') + problem);
       }
-    } catch (error) { this.previewsFailed(ids, error); }
+      // A photo out of date already that changed again shows no differently, so no reload follows to render it: with
+      // ImageFlow in front, it is rendered now. One that just went out of date is rendered once the reload shows it so.
+      if (!again && !this.window.isDestroyed() && this.window.isFocused()) this.focusedPreviews();
+    } catch (error) { if (!quiet) this.previewsFailed(ids, error); }
     finally { fetch.end(); }
   }
   // `noticed`: the photos a notice of this refresh named already, as it shows what has come so far.
@@ -1862,6 +1905,8 @@ export class DocumentSession {
           try { this.notify({ value: await this.reload() }); }
           catch (error) { reported = true; this.notify({ error: error instanceof Error ? error.message : String(error) }); throw error; }
         });
+        // A photo that went out of date while ImageFlow is in front is rendered now, not at the next switch to it.
+        if (!this.window.isDestroyed() && this.window.isFocused()) this.focusedPreviews();
       } catch (error) { if (!reported) this.notify({ error: String(error) }); }
     } catch (error) { this.notify({ error: String(error) }); }
     finally { this.linkedReloading = false; }
