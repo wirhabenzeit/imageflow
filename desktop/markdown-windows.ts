@@ -133,8 +133,9 @@ export class MarkdownWindows {
       },
       write: async (expected, text) => {
         await this.editBook(document, async () => writeMarkdownFile(path, expected, text, validate, external));
-        // Both in-book and linked-source watchers already coalesce changes and refresh the book.
-        document.projectSession.inputs.invalidate();
+        // Both in-book and linked-source watchers already coalesce changes and refresh the book. A linked text is
+        // named, so typing it leaves the book's own revision alone (#414).
+        document.projectSession.inputs.invalidate(external ? '@markdown/' + id : undefined);
       },
     }, (state) => this.publish(entry, state));
     entry.poll = setInterval(() => { if (!entry.closing) void entry.buffer.refresh(); }, 1000);

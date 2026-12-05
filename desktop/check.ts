@@ -7,7 +7,7 @@ import type { AuthoringDiagnostic } from '../src/authoring';
 import type { Issue, RenderStatus } from '../src/desktop';
 import type { PreviewRequest } from '../src/preview';
 import { PreviewError, spreadByPrefix } from '../src/preview';
-import { captureProjectInputs, ProjectRevisionError } from './revisions';
+import { captureProjectInputs, ProjectRevisionError, sameBook } from './revisions';
 import type { ProjectInputIndex } from './revisions';
 import type { CheckRenditionCache } from './check-cache';
 import { placedPhotos } from './materialized-photos';
@@ -75,8 +75,8 @@ function loadingPreviews(book: OpenProject): AuthoringDiagnostic[] {
 /** Read-only authoring check. The app supplies a private, temporary render session.
  * A check never adopts its disk reload into the editor or changes its Undo history.
  * Inputs are checked again after rendering; changed files invalidate the entire result. A save of the manifests meanwhile
- * does not, nor do photos that change in their source: the book is drawn as it was loaded, and the result says that the
- * revision it is of has been superseded (API-007).
+ * does not, nor do photos that change in their source or linked texts and files typed in another app (#414): the book is
+ * drawn as it was loaded, and the result says that the revision it is of has been superseded (API-007).
  */
 export async function checkProject(
   source: OpenProject, fallbackCache: string, request: unknown, render: RenderCheck, signal: AbortSignal, index?: ProjectInputIndex,
@@ -117,7 +117,13 @@ export async function checkProject(
     signal.throwIfAborted();
     inputs = await capture();
     result.revision = inputs.revision;
-    if (parsed.data.expectedRevision && parsed.data.expectedRevision !== result.revision) {
+    // An exact revision is of the book: a linked text typed in another app since does not move it (#414). Page numbers
+    // follow the text's flow, so a preview by page number needs the inputs exactly as they were.
+    const expected = parsed.data.expectedRevision;
+    const target = parsed.data.preview?.target;
+    const exact = !!target && 'page' in target && !('spread' in target);
+    const expectedBook = (revision: string) => !expected || (exact ? expected === revision : sameBook(expected, revision));
+    if (!expectedBook(result.revision)) {
       result.diagnostics.push({ code: 'revision-conflict', stage: 'project', severity: 'error',
         message: 'The book inputs changed. Inspect the current revision before requesting an exact-revision check.' });
       return result;
@@ -142,8 +148,11 @@ export async function checkProject(
       book = await loadProject(source.folder, privateCache, true, false, { previews: 'none', signal });
       const current = await capture();
       if (current.content === inputs.content) break;
-      // A save of the manifests during the load: the book is loaded as it is now, unless an exact revision was asked for.
-      if (attempt === loadAttempts || parsed.data.expectedRevision || current.files !== inputs.files) throw new ProjectRevisionError('source-changed');
+      // A save of the manifests, or a linked text typed in, during the load: the book is loaded as it is now, unless an
+      // exact revision was asked for that it no longer is.
+      if (attempt === loadAttempts || !expectedBook(current.revision) || (expected && exact) || current.files !== inputs.files) {
+        throw new ProjectRevisionError('source-changed');
+      }
       inputs = current;
       result.revision = current.revision;
     }
