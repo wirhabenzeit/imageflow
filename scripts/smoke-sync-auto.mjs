@@ -87,6 +87,68 @@ try {
   await statusIs(desktop, 'in-sync');
   const bookId = (await current(desktop)).project.bookId;
 
+  // Two quick template writes while syncs come and go (#414): a sync pauses the folder watcher, and the pause must
+  // neither drop the second write nor leave the editor on "Updating the book after its files changed…". Before, a
+  // Sync Now that took the book between a reload and its re-run did both (6 of 8 rounds), and an automatic sync after
+  // the first write dropped the second (3 of 12).
+  {
+    const template = await readFile(index, 'utf8');
+    const variant = (name) => template + '\n// Variant ' + name + '.\n';
+    const shown = async () => (await current(desktop))?.templateHash;
+    const updating = () => desktop.evaluate(() => /Updating/.test(document.querySelector('.status-bar .status')?.textContent ?? ''));
+    const settledOn = async (hash, label) => until(async () => await shown() === hash && !await updating() &&
+      await desktop.evaluate(() => !!document.querySelector('iframe.book-frame-book[data-current][data-ready]')), label, 30000);
+    // The hash of each variant, as the app loads it on its own.
+    const hashes = {};
+    for (const name of ['X', 'Y', 'Z']) {
+      const before = await shown();
+      await writeFile(index, variant(name));
+      await until(async () => await shown() !== before && !await updating(), 'the editor loads template variant ' + name);
+      hashes[name] = await shown();
+    }
+    let showing = 'Z';
+    for (let round = 0; round < 8; round++) {
+      // The two variants not on show, so the round ends on another template than it began with.
+      const [first, last] = ['X', 'Y', 'Z'].filter((name) => name !== showing);
+      await settledOn(hashes[showing], 'the book is quiet before round ' + round);
+      await writeFile(index, variant(first));
+      // The second write while the first one's reload builds (the editor drops its current frame), or soon after.
+      for (let i = 0; i < 100 && await desktop.evaluate(() => !!document.querySelector('iframe.book-frame-book[data-current]')); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, (round % 4) * 40));
+      await writeFile(index, variant(last));
+      if (round % 4 !== 3) void desktop.evaluate(() => window.imageflow.syncAction('sync')).catch(() => {});
+      await settledOn(hashes[last], 'round ' + round + ': the editor shows the last template write');
+      showing = last;
+    }
+    await writeFile(index, template);
+    await until(async () => !await updating() && !Object.values(hashes).includes(await shown()), 'the template is back');
+    await statusIs(desktop, 'in-sync');
+  }
+
+  // A text imported just before a sync pauses the watcher is still the app's own write once it watches again: no
+  // reload follows as if its files had changed outside ImageFlow, and the import stays one Undo step.
+  for (let round = 0; round < 3; round++) {
+    const note = join(work, 'Imported ' + round + '.md');
+    await writeFile(note, '# Imported ' + round + '\n\nRight before a sync.\n');
+    const imported = await desktop.evaluate(async (path) => {
+      const { value } = await window.imageflow.currentProject();
+      return window.imageflow.importFiles(value.id, { kind: 'markdown', mode: 'copy', paths: [path] });
+    }, note);
+    assert.ok(imported.value, 'the import: ' + JSON.stringify(imported.error));
+    const undo = (await current(desktop)).history?.undo;
+    assert.ok(undo, 'the import is an Undo step');
+    const revision = () => desktop.evaluate(() => document.querySelector('iframe.book-frame-book[data-current]')?.dataset.revision);
+    await until(async () => !!await revision(), 'the import is shown');
+    const shownRevision = await revision();
+    void desktop.evaluate(() => window.imageflow.syncAction('sync')).catch(() => {});
+    await statusIs(desktop, 'syncing').catch(() => {});
+    await statusIs(desktop, 'in-sync');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const after = (await current(desktop)).history;
+    assert.equal(after?.undo, undo, 'round ' + round + ': Undo still has the import: ' + JSON.stringify(after));
+    assert.equal(await revision(), shownRevision, 'round ' + round + ': nothing was reloaded after the sync');
+  }
+
   // The laptop downloads the book from the Start window, which asks where.
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, join(work, 'Laptop', 'Laptop Book.imageflow'));
   const start = app.windows().find((page) => page.url() === 'imageflow://editor/start');
