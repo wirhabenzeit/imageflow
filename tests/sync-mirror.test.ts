@@ -198,6 +198,31 @@ test('a Mac that lost its original takes a later reading and keeps it over what 
   assert.equal(await commits(w.remote), count);
 });
 
+test('Locate Folder finds a moved text by the later reading its mirror holds, over an older one this Mac cached', async (t) => {
+  const w = await linkedOnTwoMacs(t);
+  // Mac B reads the note in its own folder: its source cache holds the first edition.
+  const own = join(w.b.external, 'story.md');
+  await writeFile(own, '# Story\n\nFirst edition.');
+  await writeFile(join(w.b.external, 'route.gpx'), '<gpx><trk/></gpx>');
+  await on(w.b, async (book) => { assert.equal((await relinkFolder(book, w.b.external)).repaired, 2); });
+  await sync(w.b, w.remote);
+  // The note moves to another folder and is edited there; the edit reaches Mac B's mirror through Mac A.
+  const moved = join(w.b.external, 'vault');
+  await mkdir(moved);
+  await rm(own);
+  await writeFile(join(moved, 'story.md'), '# Story\n\nSecond edition.');
+  await writeFile(w.text, '# Story\n\nSecond edition.');
+  assert.equal((await sync(w.a, w.remote)).pushed.length, 1);
+  assert.equal((await sync(w.b, w.remote)).changed, true);
+  await on(w.b, async (book) => {
+    assert.notEqual(book.sources![w.keys.text].state, 'available');
+    const located = await relinkFolder(book, moved);
+    assert.deepEqual([located.repaired, located.ambiguous], [1, []]);
+    assert.equal(located.book.sources![w.keys.text].state, 'available');
+    assert.deepEqual(located.book.project.texts[w.textId], { path: join(moved, 'story.md'), linked: true });
+  });
+});
+
 test('a pulled book that no longer links a text sends nothing for it', async (t) => {
   const w = await linkedOnTwoMacs(t);
   // Mac B copies the text into the book, from its mirror, and syncs; Mac A still reads the original.
