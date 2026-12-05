@@ -23,6 +23,10 @@ export function configureSourceStore(root: string) { persistentRoot = root; stor
 export const digestBytes = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 export { fileStamp as stamp } from './file-stamp';
 import { fileStamp as stamp } from './file-stamp';
+
+/** A source whose file changed while it was being read; read again a few times before it counts as unreadable. */
+class SourceChanged extends Error { constructor() { super('Source changed while being read.'); } }
+const changedRetries = 3;
 export { originalPath, within } from './providers/files';
 
 // A photo is read through its provider (ADR 0011); a text or a file is a file and nothing else. This store keeps files
@@ -127,7 +131,7 @@ export class SourceStore {
    * Reads a source as the editor (in place) or an export (a private copy) needs it. `observed` is the state its provider
    * already reported for it in a batch (`readContent`), so a book's photos are observed once per provider.
    */
-  async resolve(folder: string, source: SourceEntry, options: { pin?: boolean; cache?: string; observed?: Observed } = {}): Promise<ResolvedSource> {
+  async resolve(folder: string, source: SourceEntry, options: { pin?: boolean; cache?: string; observed?: Observed; attempt?: number } = {}): Promise<ResolvedSource> {
     const file = fileOf(source);
     try {
       const observed = options.observed ? asObservedSource(options.observed) : await observeSource(folder, source);
@@ -147,7 +151,7 @@ export class SourceStore {
         if (!('revisions' in current) || current.revisions.revision !== revision) {
           // Changed since the book's batch looked at it: read as it is now.
           if (options.observed) return await this.resolve(folder, source, { ...options, observed: undefined });
-          throw new Error('Source changed while being read.');
+          throw new SourceChanged();
         }
         const cache = renditionCacheFor(options.cache ?? '');
         const extension = details.alpha ? '.png' : '.jpg';
@@ -182,7 +186,7 @@ export class SourceStore {
       try {
         if (copy.before.revision !== revision || copy.after.revision !== revision) {
           if (options.observed && copy.before.revision === copy.after.revision) return await this.resolve(folder, source, { ...options, observed: undefined });
-          throw new Error('Source changed while being read.');
+          throw new SourceChanged();
         }
         const digest = await hashFile(temporary);
         let dimensions: { width?: number; height?: number; modified?: string } = {};
@@ -204,6 +208,13 @@ export class SourceStore {
         return { status: { ...source, state: 'available', digest }, stored };
       } finally { await rm(temporary, { force: true }); }
     } catch (error) {
+      // A file its app saves while it is read, such as a note being typed in Obsidian, is read again once it holds
+      // still: shown as unreadable meanwhile, it would flash its copy in the book on every save.
+      const attempt = options.attempt ?? 0;
+      if (error instanceof SourceChanged && attempt < changedRetries) {
+        await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+        return this.resolve(folder, source, { ...options, observed: undefined, attempt: attempt + 1 });
+      }
       return this.unavailable(source, fileFailure(error, file), options);
     }
   }

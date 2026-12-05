@@ -406,11 +406,15 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .si-placements { list-style: none; padding: 0; margin: 6px 0; font-size: 12px; display: grid; gap: 3px; }
 .si-placements button.link, .box-actions + p button.link { all: unset; cursor: default; text-decoration: none; color: var(--accent); font-weight: 600; }
 .si-placements button.link:focus-visible { outline: 2px solid var(--accent); }
-.studio .si-text-preview { display: block; width: 100%; max-height: 280px; overflow: hidden; padding: 10px 12px; margin: 6px 0; text-align: left;
-  border: 1px solid var(--control-border); border-radius: 6px; background: var(--field-surface); cursor: zoom-in; font-weight: 400;
-  -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
-.si-text-preview .ql-markdown { font-size: 12px; line-height: 1.5; max-width: none; }
+.studio .si-text-preview { display: block; width: 100%; padding: 10px 12px; margin: 6px 0; text-align: left;
+  border: 1px solid var(--control-border); border-radius: 6px; background: var(--field-surface); cursor: zoom-in; font-weight: 400; }
+.si-text-preview .ql-markdown { font-size: 12px; line-height: 1.5; max-width: none; max-height: 258px; overflow: hidden; }
+.si-text-preview .ql-markdown > :first-child { margin-top: 0; }
+.si-text-preview .ql-markdown > :last-child { margin-bottom: 0; }
+/* Only a text that goes on past the box fades, and only its lines: the box and its border stay whole. */
+.si-text-preview.clipped .ql-markdown { -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent); mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
 .si-text-preview .ql-markdown :is(h1, h2, h3) { font-size: 14px; }
+.si-text-preview .ql-markdown :is(ul, ol) { padding-left: 1.3em; }
 .box-actions { display: flex; gap: 4px; flex-wrap: wrap; }
 .inspector details.flash { animation: section-flash .9s ease-out; }
 @keyframes section-flash { 0%, 40% { background: var(--flash-surface); } 100% { background: transparent; } }

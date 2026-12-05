@@ -1,9 +1,8 @@
-import { mirrorNote } from './away-originals';
 import { sourceAction } from './source-action';
 import { openInLabel, outOfDateNote, photoName, photoSourceName, sourceFile, sourcePath, textDialectId, withTextDialect } from './source-locations';
 import { SourceBadge, sourceOrigin } from './SourceBadge';
 import { asidePlace, usageLabel } from './asset-usage';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { commandLabel } from './commands';
 import { renderOrigin } from './desktop';
 import type { ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
@@ -141,10 +140,10 @@ export function SourceInspector({ summary, source, template, render, usage, writ
       <p className="muted si-source">{(() => { const origin = sourceOrigin(summary.sources?.['markdown:' + source.id]); return origin && <SourceBadge origin={origin} labelled />; })()}<span>{sourcePath(path)}</span></p>
       {(() => {
         const status = summary.sources?.['markdown:' + source.id];
-        if (!status?.problem) return null;
-        // A text drawn from its copy in the book is whole, and prints: said quietly, not as an error (ADR 0015).
-        return status.away === 'mirror' ? <p className="muted">{status.problem.replace(/\.+$/, '')}. {mirrorNote(status.mirrored)}</p>
-          : <p className="error-text">{status.problem}{status.cached ? ' · Showing cached text' : ''}</p>;
+        // A text drawn from its copy in the book is whole, and prints (ADR 0015): its card's badge says so, and the
+        // inspector offers Edit Text… and Locate… in place of opening the original. Nothing to warn of here.
+        if (!status?.problem || status.away === 'mirror') return null;
+        return <p className="error-text">{status.problem}{status.cached ? ' · Showing cached text' : ''}</p>;
       })()}
     </div>
     {text === undefined && <p className="error-text">The Markdown file is missing or unreadable.</p>}
@@ -198,10 +197,25 @@ export function SourceInspector({ summary, source, template, render, usage, writ
     }}>{commandLabel('asset-open')}</button>)}
     {openError && <p role="alert" className="error-text">{openError}</p>}
     {html !== undefined && <details open><summary>Preview</summary>
-      <button type="button" className="si-text-preview" title="Quick Look (Space)" onClick={quickLook}>
-        <div className="ql-markdown" dangerouslySetInnerHTML={{ __html: html }} />
-      </button>
+      <TextPreview html={html} quickLook={quickLook} />
     </details>}
   </div>;
 }
 
+/** A text's first lines, faded out at the foot only where it goes on beyond what the preview shows. */
+function TextPreview({ html, quickLook }: { html: string; quickLook: () => void }) {
+  const lines = useRef<HTMLDivElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const element = lines.current;
+    if (!element) return;
+    const measure = () => setClipped(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [html]);
+  return <button type="button" className={'si-text-preview' + (clipped ? ' clipped' : '')} title="Quick Look (Space)" onClick={quickLook}>
+    <div ref={lines} className="ql-markdown" dangerouslySetInnerHTML={{ __html: html }} />
+  </button>;
+}
