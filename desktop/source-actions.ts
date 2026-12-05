@@ -303,9 +303,12 @@ export async function relinkFolder(book: OpenProject, directory: string | readon
     }
     if (!candidates) continue;
     // A linked photo that arrived from another Mac has no record here yet; its synced fact names its content (ADR 0010).
-    // So has a linked text or file: its mirror in the book, which sync brings, names it (ADR 0015).
-    const digest = state.status.digest ?? state.stored?.digest ?? (source.kind === 'photo' ? (await facts)[source.id]?.digest : (await mirror).entries[source.key]?.digest);
-    if (!digest) continue;
+    // So has a linked text or file: its mirror in the book, which sync brings, names it (ADR 0015). Every one of these
+    // is a content the original had: this Mac's last reading can be older than the mirror (a note edited after it
+    // moved, and the edit synced), so a file with any of them is a match, not only one with the first known.
+    const digests = new Set([state.status.digest, state.stored?.digest,
+      source.kind === 'photo' ? (await facts)[source.id]?.digest : (await mirror).entries[source.key]?.digest].filter((digest): digest is string => !!digest));
+    if (!digests.size) continue;
     // Nested folders list a file twice: it is one match.
     const matches = new Set<string>();
     for (const path of candidates) {
@@ -314,7 +317,7 @@ export async function relinkFolder(book: OpenProject, directory: string | readon
       // A candidate that went away or cannot be read is no match, and does not end the search for the others.
       const bytes = !actual || matches.has(actual) || !inside(actual) ? undefined
         : await stat(actual).then((info) => info.size > 50 * 1024 * 1024 ? undefined : readFile(actual)).catch(() => undefined);
-      if (actual && bytes && digestBytes(bytes) === digest) matches.add(actual);
+      if (actual && bytes && digests.has(digestBytes(bytes))) matches.add(actual);
     }
     // A parameter file found by its content has the bytes the book already uses under the same name: on a Mac that
     // never approved it, such as one the book reached through sync, its own extension is what is accepted.
