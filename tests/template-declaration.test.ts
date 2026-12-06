@@ -454,3 +454,16 @@ test('lang on platform components overrides the book language for a part (API-02
   assert.throws(() => renderSpread((ctx) => createElement(runtime.Spread, null, createElement(ctx.Text, { parameter: 'heading', lang: 'de_DE' })), 'export'),
     /Text heading lang "de_DE" is not a language tag/);
 });
+
+test('an unknown property of a photo box, a Markdown box or a photo set is reported, in its parameters too', () => {
+  // A box's `type` picks its schema: an enum for photo and Markdown boxes, a literal for a photo set (issue 423).
+  const parameters = { caption: { type: 'string', label: 'Caption', default: '', defualt: '' } };
+  const declared = { id: 'boxes', version: '1', contract: 1, format, spreads: { main: { label: 'Main', render: () => null, boxes: {
+    hero: { type: 'photo', label: 'Photo', parameters, lable: 'Photo' },
+    body: { type: 'markdown', label: 'Story', parameters: {}, flowOder: 1 },
+    phones: { type: 'photoSet', label: 'Phone photos', parameters, maxx: 3 },
+  } } } };
+  const unknown = declarationWarnings(declared).filter(({ code }) => code === 'declaration-unknown-property').map(({ path }) => path);
+  assert.deepEqual(unknown.sort(), ['spreads.main.boxes.body.flowOder', 'spreads.main.boxes.hero.lable', 'spreads.main.boxes.hero.parameters.caption.defualt',
+    'spreads.main.boxes.phones.maxx', 'spreads.main.boxes.phones.parameters.caption.defualt']);
+});

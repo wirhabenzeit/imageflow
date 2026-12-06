@@ -595,7 +595,7 @@ export const templateSchema = z.preprocess(withSpans, z.object({
 }).superRefine(({ spreads, compositions }, context) => {
   for (const [layout, { boxes }] of Object.entries(spreads)) for (const [id, box] of Object.entries(boxes)) {
     const composition = box.type === 'photoSet' ? undefined : box.composition;
-    if (composition &&!Object.hasOwn(compositions ?? {}, composition)) {
+    if (composition && !Object.hasOwn(compositions ?? {}, composition)) {
       context.addIssue({ code: 'custom', path: ['spreads', layout, 'boxes', id, 'composition'],
         message: 'Box ' + id + ' names composition ' + composition + ', which the template\'s compositions do not declare.' });
     }

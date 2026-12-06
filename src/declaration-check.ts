@@ -100,7 +100,7 @@ export function loadIssues(retired: { path: string; message: string }[], schemaI
 // objects, records, discriminated unions (parameters by `type`) and optional or default wrappers.
 type Def = {
   type: string; shape?: Record<string, Schema>; valueType?: Schema; innerType?: Schema; in?: Schema; out?: Schema;
-  options?: Schema[]; discriminator?: string; values?: unknown[];
+  options?: Schema[]; discriminator?: string; values?: unknown[]; entries?: Record<string, unknown>;
 };
 export type Schema = { _zod: { def: Def } };
 // A schema that picks its shape from the value it validates, such as a print format by `facingPages`, names the
@@ -123,7 +123,9 @@ function unwrap(schema: Schema, value?: unknown): Def {
 function member(def: Def, value: Record<string, unknown>) {
   const key = def.discriminator;
   if (!key) return undefined;
-  return def.options?.map(unwrap).find((option) => option.shape?.[key] && unwrap(option.shape[key]).values?.includes(value[key]));
+  // A literal lists its `values`; an enum, such as a box's `type` of photo or markdown, keeps them in `entries`.
+  const allowed = (field: Def) => field.values ?? (field.entries ? Object.values(field.entries) : []);
+  return def.options?.map(unwrap).find((option) => option.shape?.[key] && allowed(unwrap(option.shape[key])).includes(value[key]));
 }
 
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
