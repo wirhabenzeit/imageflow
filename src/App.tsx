@@ -39,7 +39,7 @@ import { bookLayout, gridColumns, isRenderOrigin, renderOrigin, spreadCommands, 
 import { resolveTarget, targetAnchor, targetKey } from './edit-targets';
 import type { TargetAnchor } from './edit-targets';
 import type { BookGeometry, CanvasLayout, Command, ImportRequest, Issue, PreviewProgress, ProjectChange, ProjectSummary, Rect, RenderStatus, SourceAction, TemplateInfo } from './desktop';
-import { PanelDivider, useCanvasLayout, useCoverShown, usePanels, useSectionOpen } from './panels';
+import { editorMinimumSize, PanelDivider, useCanvasLayout, useCoverShown, usePanels, useSectionOpen } from './panels';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
 import { ActionMenu } from './ActionMenu';
@@ -442,6 +442,13 @@ export function App() {
   const quitAttempt = useRef(0);
   const [saving, setSaving] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
+  // The window's minimum size follows the shown panels, so collapsing them lets the window get narrower. The toolbar and
+  // status bar are what the window holds around the workspace.
+  useEffect(() => {
+    if (!api?.setMinimumContentSize) return;
+    const shown = workspace.current?.getBoundingClientRect().height;
+    void api.setMinimumContentSize(editorMinimumSize(panels, shown ? innerHeight - shown : 72));
+  }, [panels.leftHidden, panels.rightHidden, panels.bottomHidden, panels.left, panels.right]);
   const [layout, setLayout] = useCanvasLayout(summary?.folder);
   // By the book's own key, as its photo view is: the folder's name alone is shared by books of the same name.
   const [coverShown, setCoverShown] = useCoverShown(summary?.viewKey ?? summary?.folder);

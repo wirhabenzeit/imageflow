@@ -7,6 +7,22 @@ import type { PointerEvent } from 'react';
 type Side = 'left' | 'right' | 'bottom' | 'settings';
 const defaults = { left: 232, right: 276, bottom: 170, settings: 260 };
 const limits = { left: [220, 420], right: [260, 520], bottom: [170, 600], settings: [80, 1200] };
+// What the editor window's minimum size keeps room for: the canvas column at least `canvas` wide, or with Assets shown
+// the width of the Assets bar, which does not wrap; the toolbar's buttons; and the canvas at least `canvasHeight` tall
+// above the Assets panel at its smallest. Below `narrow` (the media query in styles.css) the side panels show at most
+// `shrink` of the window's width each.
+const minimum = { canvas: 240, assetsBar: 440, toolbar: 300, canvasHeight: 200, divider: 6, narrow: 1100, shrink: { left: 0.24, right: 0.29 } };
+/** The smallest content size, in CSS px, at which the editor's shown panels fit. `chrome` is the height of the toolbar
+ *  and status bar. Collapsed panels need no room, so collapsing them lets the window get smaller. */
+export function editorMinimumSize(panels: typeof initial, chrome: number) {
+  const center = panels.bottomHidden ? minimum.canvas : minimum.assetsBar;
+  const side = (key: 'left' | 'right', width: number) => panels[key + 'Hidden' as 'leftHidden' | 'rightHidden'] ? 0
+    : (width > minimum.narrow ? panels[key] : Math.min(panels[key], minimum.shrink[key] * width)) + minimum.divider;
+  // Every width from `narrow` down to the first that does not fit fits too: past it, the panels only grow.
+  let width = minimum.narrow;
+  while (width > minimum.toolbar && width - 1 - side('left', width - 1) - side('right', width - 1) >= center) width--;
+  return { width, height: Math.ceil(chrome) + minimum.canvasHeight + (panels.bottomHidden ? 0 : limits.bottom[0] + minimum.divider) };
+}
 // Which way a drag or arrow key grows a panel: the side panels and Book settings grow away from their edge, Sources
 // grows upwards.
 const growth = { left: 1, right: -1, bottom: -1, settings: 1 };

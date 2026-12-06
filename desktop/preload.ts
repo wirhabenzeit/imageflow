@@ -33,6 +33,7 @@ const api: DesktopApi = {
   onPresentationClosed: (listener) => listen(channels.presentationClosed, listener),
   documentProxy: (action) => ipcRenderer.invoke(channels.documentProxy, action),
   setToolbarDragRegions: (regions) => ipcRenderer.invoke(channels.toolbarDragRegions, regions),
+  setMinimumContentSize: (size) => ipcRenderer.invoke(channels.minimumSize, size),
   dragSources: (keys) => ipcRenderer.invoke(channels.dragSources, keys),
   fileIcons: (extensions) => ipcRenderer.invoke(channels.fileIcons, extensions),
   showAssets: (accept) => ipcRenderer.invoke(channels.showAssets, accept),
