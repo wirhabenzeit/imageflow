@@ -118,7 +118,8 @@ import { photosLocators, requireAccess } from './photos-drop';
 import { backgroundPreviews } from './provided-photos';
 import type { WantedPreview } from './provided-photos';
 import { registerProvider } from './providers';
-import { configureSyncLog, syncLogFile } from './sync-log';
+import { configureSyncLog, describeFailure, syncLogFile } from './sync-log';
+import { appLog, appLogWritten, configureAppLog, loggedStep } from './app-log';
 
 const presentationWindows = new PresentationWindows({
   hidden: () => hidden,
@@ -627,8 +628,14 @@ async function saveDevState() {
   if (devState && !quitting && !preparingQuit) await writeFile(devState, JSON.stringify([...documents.values()].filter((document) => !document.closing)
     .map((document) => ({ folder: document.book.folder })))).catch(() => {});
 }
+/** Refuses what would start new work while the app quits, and logs it: a quit that never ends shows as these refusals. */
+function refuseWhileQuitting(what: string, message = 'ImageFlow is closing.') {
+  if (!quitting && !preparingQuit) return;
+  appLog('refused ' + what + ' while ' + (quitting ? 'quitting' : 'preparing to quit'));
+  throw new Error(message);
+}
 async function openDocument(path: string): Promise<DocumentSession | undefined> {
-  if (quitting || preparingQuit) throw new Error('ImageFlow is closing.');
+  refuseWhileQuitting('opening a book');
   if (!isDocument(path)) throw new Error('Choose an .imageflow document.');
   const { folder, identity } = await documentIdentity(path);
   const existing = identities.get(identity);
@@ -839,7 +846,10 @@ async function openFromSystem(path: string) {
   try { await openDocument(path); }
   catch (error) { report(startWindow ?? lastDocument?.window, error); }
 }
+const quittingNewBook = 'ImageFlow is quitting, so it cannot make a new book now. If it does not quit, quit it again and reopen it.';
+/** Opens New Book. Throws while ImageFlow quits: the book would be written, then refused. */
 function chooseStarter() {
+  refuseWhileQuitting('New Book', quittingNewBook);
   const existing = pickers.get(0);
   if (existing && !existing.window.isDestroyed()) { focus(existing.window); return; }
   const size = settings.value.newBookSize ?? { width: 720, height: 560 };
@@ -861,11 +871,14 @@ function chooseStarter() {
   void picker.loadURL(starterURL).catch((error) => report(picker, error));
 }
 async function createNewBook(owner: BrowserWindow, selected: NewBookChoice, closeOwner = true) {
+  refuseWhileQuitting('New Book', quittingNewBook);
   const template = await library.resolve(selected.id);
   const choice = await dialog.showSaveDialog(owner, { title: 'New Book', buttonLabel: 'Create',
     defaultPath: join(app.getPath('documents'), (template.defaultName ?? 'Untitled ' + template.entry.label) + '.imageflow'),
     filters: [{ name: 'ImageFlow Book', extensions: ['imageflow'] }] });
   if (choice.canceled || !choice.filePath || owner.isDestroyed()) return false;
+  // Quit may have been asked while the save panel was open: nothing is written then.
+  refuseWhileQuitting('New Book', quittingNewBook);
   const folder = await createDocument(documentPath(choice.filePath),
     (stage) => library.withTemplate(selected.id, (current) => createBook(stage, current, selected.start)));
   // A book made here is the user's own, and its template may reach its sites without asking, now and after edits
@@ -1876,7 +1889,9 @@ function installMenu() {
       { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
     ] },
     { label: 'File', submenu: [
-      { label: 'New Book…', accelerator: 'CmdOrCtrl+N', click: () => chooseStarter() },
+      { label: 'New Book…', accelerator: 'CmdOrCtrl+N', click: () => {
+        try { chooseStarter(); } catch (error) { report(BrowserWindow.getFocusedWindow() ?? startWindow, error); }
+      } },
       { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: (_item, owner) => {
         const window = owner ? BrowserWindow.fromId(owner.id) : startWindow;
         if (window) void openProject(window, 'open').catch((error) => report(window, error)); else showStart();
@@ -2433,6 +2448,9 @@ void app.whenReady().then(async () => {
   // run with a profile of its own leaves nothing in the user's Library.
   configureSyncLog({ folder: app.isPackaged ? app.getPath('logs') : join(app.getPath('userData'), 'Logs'),
     detailed: app.getVersion().includes('-beta') || process.env.IMAGEFLOW_SYNC_TRACE === '1' });
+  // How quitting and restarting for an update go, step by step (desktop/app-log.ts), beside the sync log.
+  configureAppLog(app.isPackaged ? app.getPath('logs') : join(app.getPath('userData'), 'Logs'));
+  appLog('ImageFlow ' + app.getVersion() + ' started (pid ' + process.pid + ')');
   // Photos of a Lightroom Classic catalog are read through the plugin; until it connects they are offline.
   lightroom = new LightroomBridge({ file: join(app.getPath('userData'), 'lightroom-bridge.json'), version: app.getVersion() });
   registerProvider(lightroomProvider(lightroom));
@@ -2451,7 +2469,17 @@ void app.whenReady().then(async () => {
       // Every check reads the selected channel and sets the feed, so the first check needs no separate setup.
       initialize: () => checkFeed(),
       check: () => checkFeed(),
-      install: () => autoUpdater.quitAndInstall(),
+      // The log is written before the updater ends the process.
+      install: () => {
+        appLog('update: installing ' + (updates.state.status === 'ready' && updates.state.release || 'the update'));
+        void appLogWritten().then(() => autoUpdater.quitAndInstall()).catch((error) => {
+          // As before the log came first: a failed install still quits, and the update installs at the next quit.
+          console.error('ImageFlow could not install the update', error);
+          appLog('update: install ' + describeFailure(error));
+          updates.cancelRestart();
+          app.quit();
+        });
+      },
     },
     changed: (state) => {
       publishUpdates();
@@ -2460,10 +2488,10 @@ void app.whenReady().then(async () => {
     },
     quit: () => app.quit(),
   });
-  autoUpdater.on('error', (error) => updates.failed(error));
+  autoUpdater.on('error', (error) => { appLog('update: ' + describeFailure(error)); updates.failed(error); });
   autoUpdater.on('update-available', () => updates.available());
   autoUpdater.on('update-not-available', () => updates.current());
-  autoUpdater.on('update-downloaded', (_event, _notes, name) => updates.downloaded(name));
+  autoUpdater.on('update-downloaded', (_event, _notes, name) => { appLog('update: downloaded ' + (name || 'an update')); updates.downloaded(name); });
   cache = await mkdtemp(join(app.getPath('temp'), 'imageflow-cache-'));
   // IMAGEFLOW_TEMPLATES points tests and development at another library folder.
   library = new TemplateLibrary(process.env.IMAGEFLOW_TEMPLATES || join(app.getPath('userData'), 'Templates'),
@@ -2516,18 +2544,20 @@ void app.whenReady().then(async () => {
     event.preventDefault();
     if (preparingQuit) return;
     preparingQuit = true;
+    appLog('quit: asked' + (updates.state.status === 'ready' ? ' (an update is ready)' : '') + ', ' + documents.size + ' open book(s), ' + opening.size + ' opening');
+    const stopped = (reason: string) => appLog('quit: stopped, ' + reason);
     const locked: DocumentSession[] = [];
     const prepared: DocumentSession[] = [];
     const forceClose = new Set<DocumentSession>();
     void (async () => {
       // Source editors flush pending keystrokes and retain their existing cancel/failure prompts.
-      for (const document of documents.values()) if (!await markdownWindows.closeFor(document)) return;
+      for (const document of documents.values()) if (!await markdownWindows.closeFor(document)) { stopped('a text editor stayed open'); return; }
       // Quitting while originals upload is allowed: the books have synced, and what is left resumes when they open again.
       const uploading = pendingUploadsText(syncService.pendingUploads(), bookName);
       if (uploading) {
         const { response } = await dialog.showMessageBox({ type: 'question', buttons: ['Quit', 'Keep Uploading'], defaultId: 0, cancelId: 1,
           message: 'Originals are still uploading.', detail: uploading });
-        if (response !== 0) return;
+        if (response !== 0) { stopped('originals keep uploading'); return; }
       }
       // A download that is cancelled starts again from nothing.
       const downloading = downloads.list().length;
@@ -2535,9 +2565,12 @@ void app.whenReady().then(async () => {
         const { response } = await dialog.showMessageBox({ type: 'question', buttons: ['Quit', 'Keep Downloading'], defaultId: 0, cancelId: 1,
           message: downloading === 1 ? 'A book is still downloading.' : downloading + ' books are still downloading.',
           detail: 'Quitting cancels the download. Nothing of it stays on this Mac.' });
-        if (response !== 0) return;
+        if (response !== 0) { stopped('books keep downloading'); return; }
       }
-      await Promise.allSettled([...opening.values()]);
+      // Always awaited, also with no book opening: app.quit() below must run after this before-quit event, or Electron
+      // drops it as a quit already under way, and ImageFlow goes on running, refusing to open books.
+      if (opening.size) await loggedStep('quit', 'waiting for ' + opening.size + ' book(s) to open', () => Promise.allSettled([...opening.values()]));
+      else await Promise.resolve();
       for (const document of documents.values()) {
         if (document.closing || document.window.isDestroyed()) continue;
         const deadline = Date.now() + 30_000;
@@ -2574,7 +2607,7 @@ void app.whenReady().then(async () => {
             message: 'This book window is not responding.',
             detail: 'Quit anyway? Unsaved changes in this window may be lost. Saved book changes will be kept.',
             buttons: ['Keep Open', 'Quit Anyway'], defaultId: 0, cancelId: 0 });
-          if (response !== 1) return;
+          if (response !== 1) { stopped('a book window that did not respond stays open'); return; }
           forceClose.add(document);
           continue;
         }
@@ -2588,12 +2621,16 @@ void app.whenReady().then(async () => {
       }
       quitApproved = true;
       quitting = true;
+      appLog('quit: approved, closing windows');
       // Native close callbacks settle writers and release book locks in the ordinary will-quit cleanup.
       // Their busy guard must be released now that renderer input is frozen.
       for (const document of locked) document.busy = false;
       for (const document of forceClose) if (!document.window.isDestroyed()) document.window.destroy();
+      // Closing windows ends in will-quit. When that does not come (a window refuses to close), the app goes on running,
+      // quitting, and refuses to open books; the log says so.
+      setTimeout(() => { if (!quitCleanup) appLog('quit: still not ready to clean up after 10 s; ' + BrowserWindow.getAllWindows().length + ' window(s) open'); }, 10_000).unref();
       app.quit();
-    })().catch((error) => report(lastDocument?.window, error)).finally(() => {
+    })().catch((error) => { stopped(describeFailure(error)); report(lastDocument?.window, error); }).finally(() => {
       preparingQuit = false;
       if (!quitApproved) {
         updates.cancelRestart();
@@ -2616,33 +2653,37 @@ void app.whenReady().then(async () => {
     if (quitReady) return;
     event.preventDefault();
     quitCleanup ??= (async () => {
+      appLog('quit: windows closed, cleaning up');
       // Uploads of originals stop cleanly: what is half-sent is never stored, and the next open resumes them. None starts
       // after this, also not for a book whose bounded push on closing (below) names new originals.
-      await syncService.shutdown();
+      await loggedStep('quit', 'stopping sync', () => syncService.shutdown());
       // A download under way leaves nothing behind.
-      await downloads.shutdown();
-      await closedSyncs.shutdown();
-      await connectionSettingsQueue;
-      await disableMcp();
+      await loggedStep('quit', 'cancelling downloads', () => downloads.shutdown());
+      await loggedStep('quit', 'stopping syncs of closed books', () => closedSyncs.shutdown());
+      await loggedStep('quit', 'saving connection settings', () => connectionSettingsQueue);
+      await loggedStep('quit', 'closing the agent connection', () => disableMcp());
       // The plugin sees the bridge file go and waits for the next run of ImageFlow.
-      await lightroom?.stop().catch(() => {});
-      await Promise.allSettled([...opening.values()]);
-      await Promise.allSettled([...closing]);
-      await Promise.all([settings.settled(), recents.settled()]);
-      await maintainSources();
+      await loggedStep('quit', 'stopping the Lightroom bridge', () => lightroom?.stop().catch(() => {}));
+      await loggedStep('quit', 'waiting for books still opening', () => Promise.allSettled([...opening.values()]));
+      await loggedStep('quit', 'closing books', () => Promise.allSettled([...closing]));
+      await loggedStep('quit', 'saving settings and recent books', () => Promise.all([settings.settled(), recents.settled()]));
+      await loggedStep('quit', 'releasing photo sources', () => maintainSources());
       for (const job of previewJobs.values()) job.abort();
-      await previewQueue;
-      await rm(cache, { recursive: true, force: true });
-      await pruneRenditions(renditions).catch((error) => console.warn('ImageFlow could not prune image previews', error));
-      await pruneProxies();
-    })().then(() => {
+      await loggedStep('quit', 'finishing previews', () => previewQueue);
+      await loggedStep('quit', 'removing the cache', () => rm(cache, { recursive: true, force: true }));
+      await loggedStep('quit', 'pruning image previews', () => pruneRenditions(renditions).catch((error) => console.warn('ImageFlow could not prune image previews', error)));
+      await loggedStep('quit', 'pruning sync proxies', () => pruneProxies());
+    })().then(async () => {
+      appLog('quit: cleaned up');
       quitReady = true;
       // Never call quitAndInstall until ordinary window close, saves and MCP/lock cleanup finish.
-      if (!updates.finishQuit()) app.quit();
-    }).catch((error) => {
+      if (!updates.finishQuit()) { await appLogWritten(); app.quit(); }
+    }).catch(async (error) => {
       console.error('ImageFlow could not finish cleanup', error);
+      appLog('quit: cleanup ' + describeFailure(error));
       updates.cancelRestart();
       quitReady = true;
+      await appLogWritten();
       app.quit();
     });
   });

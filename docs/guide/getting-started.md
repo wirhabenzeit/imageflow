@@ -14,6 +14,8 @@ Choose **Stable** for regular releases or **Beta** to include early versions. Sw
 
 Available updates download in the background. When ready, choose **Restart to Update**, or **Later** to keep working. You can restart from Settings when convenient. **Later** dismisses the notice; a downloaded update also installs when you quit normally and is ready the next time you open ImageFlow. ImageFlow finishes saving open books before installing; resolve any save errors or unfinished text edits if they prevent closing.
 
+ImageFlow notes how each quit and restart went, step by step, in `~/Library/Logs/ImageFlow/app.log`, next to the sync log (**Help → Show Sync Log** shows the folder in Finder). It holds no content of your books and is never sent anywhere. If ImageFlow does not quit, or says “ImageFlow is closing.” while it is still open, quit it again and attach that log when you report it.
+
 Updates require a Developer ID signed release in a writable location. Move ImageFlow to **Applications**, eject the disk image and reopen the app before checking. Development and ad-hoc-signed builds cannot use automatic updates.
 
 ## Your first book
