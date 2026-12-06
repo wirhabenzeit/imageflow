@@ -84,9 +84,10 @@ type GatedSpread = { pages?: unknown; displaced?: unknown; split?: unknown; sets
 // Whether this version refuses a spread because of what it stores.
 const gated = (spread: GatedSpread | null | undefined) => !!spread && ((!pageStatesSupported && (spread.pages !== undefined || spread.displaced !== undefined)) ||
   (!pageLayoutsShown && spread.split !== undefined));
-// Whether this version refuses a spread because one of its states stores photo sets.
+// Whether this version refuses a spread because one of its states stores photo sets. An empty `sets` stores none: the
+// schema accepts it and it leaves the book's format alone (`bookFormatOf`), so it is not refused either.
 const setsGated = (spread: GatedSpread | null | undefined) => !photoSetsSupported && !!spread &&
-  [spread, ...pageSides.map((side) => (spread.pages as Record<string, GatedSpread | null> | null | undefined)?.[side])].some((state) => !!state && state.sets !== undefined);
+  [spread, ...pageSides.map((side) => (spread.pages as Record<string, GatedSpread | null> | null | undefined)?.[side])].some((state) => !!state && !!state.sets && typeof state.sets === 'object' && Object.keys(state.sets).length > 0);
 /** Why this app cannot open a `project.json` at all, before validation, so the message is only the request to update. */
 export function unsupportedBookMessage(value: unknown): string | undefined {
   if (!value || typeof value !== 'object') return undefined;

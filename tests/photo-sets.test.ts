@@ -68,6 +68,9 @@ test('until photo sets are supported, a book that stores one is refused with a r
   assert.equal(unsupportedBookMessage(book([spread()])), photoSetsUnsupportedMessage);
   assert.equal(unsupportedBookMessage(book([{ ...spread({ sets: undefined }), pages: { left: { sets: { phones: ['phones-a'] } } } }])), photoSetsUnsupportedMessage);
   assert.equal(unsupportedBookMessage(book([spread({ sets: undefined })])), undefined);
+  // An empty `sets` stores no set: the schema accepts it, the format ignores it, and so does the gate.
+  assert.equal(unsupportedBookMessage(book([spread({ sets: {} })])), undefined);
+  assert.equal(projectSchema.safeParse(book([spread({ sets: {} })])).success, true);
   assert.match(photoSetsUnsupportedMessage, /Update ImageFlow to open it\. The book was not changed\./);
   const result = projectSchema.safeParse(book([spread()]));
   assert.equal(result.success, false);
