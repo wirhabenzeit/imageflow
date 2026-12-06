@@ -112,6 +112,21 @@ test('dragging an item onto another of its set swaps their places; box states st
   valid(state);
 });
 
+test('a drag within a set of a page reorders it, also through two views of that page', () => {
+  // The editor reads a page through scopeSpread, a copy made anew each time that shares the page's boxes and sets.
+  const spread = spreadSchema.parse({ id: 'one', definition: 'plain', params: {}, elements: {}, boxes: {}, split: true, pages: { left: { definition: 'dayPage', params: {}, elements: {},
+    boxes: { 'phones-a': { ...item('a', { caption: 'A' }), crops: { dayPage: { centerX: .2, centerY: .3, zoom: 2 } } }, 'phones-b': item('b') }, sets: { phones: ['phones-a', 'phones-b'] } } } });
+  const page = () => scopeSpread(spread, 'left')!;
+  const before = structuredClone(spread.pages!.left!.boxes);
+  assert.deepEqual(dragContent(page(), 'phones-a', page(), { box: 'phones-b' }, dayPage, layouts, spread), {});
+  assert.deepEqual(spread.pages!.left!.sets, { phones: ['phones-b', 'phones-a'] });
+  assert.deepEqual(spread.pages!.left!.boxes, before, 'each item keeps its parameters and crops');
+  assert.deepEqual(dragContent(page(), 'phones-b', page(), { set: 'phones' }, dayPage, layouts, spread), {});
+  assert.deepEqual(spread.pages!.left!.sets, { phones: ['phones-a', 'phones-b'] });
+  assert.deepEqual(spread.pages!.left!.boxes, before);
+  valid(spread);
+});
+
 test('an item and a fixed box: swap with a filled box, move into an empty one, append from a fixed box', () => {
   const filled = sheet();
   filled.boxes['phones-a'].focus = { centerX: .2, centerY: .3 };

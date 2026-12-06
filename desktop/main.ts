@@ -3347,7 +3347,9 @@ void app.whenReady().then(async () => {
     editorOwner(event)?.resolveSyncConflicts(id, { byId: clean, ...(fallback ? { defaultSide: fallback } : {}), keepBackup });
   });
   ipcMain.handle(channels.import, (event, id: string, request: ImportRequest) => fromEditor(event, async (document) => {
-    if (request.target && request.paths?.length) {
+    // One file that is in the book already is placed without importing it again. Several, as onto a photo set, go the
+    // usual way, so the others are not left out.
+    if (request.target && request.paths?.length === 1) {
       document.currentBook(id);
       for (const source of sourceEntries(document.book).filter(({ kind }) => kind === request.kind)) {
         const path = await sourceOriginal(document.book.folder, source).catch(() => undefined);

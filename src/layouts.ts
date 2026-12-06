@@ -677,7 +677,8 @@ export function dragContent(from: LayoutState, fromBox: string, to: LayoutState,
   layouts: KeyLayouts, toSpread: KeySpread): DragResult {
   const fromSet = itemSet(from, fromBox);
   const toSet = 'set' in target ? target.set : itemSet(to, target.box);
-  if (from === to && fromSet !== undefined && fromSet === toSet) {
+  // One state also as two views of one page (scopeSpread copies the page's state, but shares its boxes).
+  if ((from === to || from.boxes === to.boxes) && fromSet !== undefined && fromSet === toSet) {
     if ('box' in target) swapSetItems(to, fromBox, target.box);
     // Onto its own set's target: to the end of the order.
     else to.sets![toSet] = [...to.sets![toSet].filter((key) => key !== fromBox), fromBox];

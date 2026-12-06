@@ -196,7 +196,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     const owner = visible.map(({ target }) => target).find(({ scope }) => scope === 'element' || scope === 'box');
     const layout = template.spreads[spread.definition];
     if (!owner || !layout) return undefined;
-    return (owner.scope === 'element' ? layout.elements : layout.boxes)[owner.owner!]?.label;
+    // A set item is titled as its set names it, such as "Phone photos 3" (boxDeclaration).
+    return owner.scope === 'element' ? layout.elements[owner.owner!]?.label : boxDeclaration(layout, spread, owner.owner!, { beyondMax: true })?.label;
   }
   if (!host || (!visible.length && !actions && !children)) return null;
   const [only] = visible;
