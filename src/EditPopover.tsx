@@ -10,6 +10,7 @@ import type { Edit } from './Inspector';
 import { CompactRow, Field, ParamControl } from './Fields';
 import { isParameterValue, resolveParams, sameValue } from './parameters';
 import { scopeSpread } from './project';
+import { boxDeclaration } from './photo-sets';
 import type { PageSide, Project, SpreadState, Values } from './project';
 import { controlLayout } from './controls';
 import type { ControlNode } from './controls';
@@ -32,7 +33,8 @@ function arrange(targets: EditTarget[], template: TemplateInfo, spread: SpreadSt
   const done = new Set<string>();
   for (const target of targets) {
     if (done.has(target.path)) continue;
-    const declaration = target.scope === 'box' ? layout?.boxes[target.owner!] : target.scope === 'element' ? layout?.elements[target.owner!] : undefined;
+    // A set item's parameters are its set's (boxDeclaration).
+    const declaration = target.scope === 'box' ? boxDeclaration(layout, spread, target.owner!, { beyondMax: true }) : target.scope === 'element' ? layout?.elements[target.owner!] : undefined;
     if (!declaration) {
       done.add(target.path);
       shown.push({ kind: 'field', target, label: target.param.label });

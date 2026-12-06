@@ -654,8 +654,9 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
       let sheet: HTMLElement;
       if (added?.copy) {
         sheet = model.sheet.cloneNode(true) as HTMLElement;
-        for (const node of sheet.querySelectorAll('[data-edit], [data-box], [data-element]')) {
+        for (const node of sheet.querySelectorAll('[data-edit], [data-box], [data-element], [data-set-target], [data-set]')) {
           node.removeAttribute('data-edit'); node.removeAttribute('data-box'); node.removeAttribute('data-element');
+          node.removeAttribute('data-set-target'); node.removeAttribute('data-set');
         }
       } else {
         sheet = document.createElement('div');
@@ -813,6 +814,10 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
         ...ownTarget(node),
       })))),
     };
+    // Where photo sets take dropped photos (PhotoSetTarget): drop targets only, no box to select or crop.
+    const setTargets = sheets.flatMap(({ spread, sheet }) => [...sheet.querySelectorAll<HTMLElement>('[data-set-target]')]
+      .map((node) => ({ spread, set: node.dataset.setTarget!, ...onPage(pageOf(node)), ...relative(node) })));
+    if (setTargets.length) geometry.setTargets = setTargets;
     reported = geometry;
     post(moved ? { ...geometry, motion: performance.timeOrigin + performance.now() } : geometry);
   }

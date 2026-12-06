@@ -837,6 +837,8 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 
 /* The spread's boxes and elements in the sidebar. Each opens its editor on the page. */
 .spread-contents .content-list { margin-top: 2px; }
+/* A photo set's items, under its row. */
+.content-list .set-items { padding-left: 18px; }
 .content-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .studio .content-item { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 9px;
   align-items: center; padding: 4px 6px; border-radius: 6px; cursor: default; }

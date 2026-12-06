@@ -9,6 +9,7 @@ import { Field } from './Fields';
 import type { ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
 import { boxBase } from './project';
+import { takePhotoOut } from './photo-sets';
 import type { SpreadState } from './project';
 import { textChoices, textMenuChoices } from './source-items';
 import { openInLabel, photoName, sourceEntries } from './source-locations';
@@ -55,9 +56,8 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
   }
   function removePhoto() {
     reassigned?.();
-    change((item) => {
-      if (item.boxes[box]) item.boxes[box] = boxBase(item.boxes[box]);
-    }, 'Photo removed from ' + label);
+    // A set item goes with its photo; a fixed box is emptied.
+    change((item) => takePhotoOut(item, box), 'Photo removed from ' + label);
   }
   const pick = <select className="box-photo-pick" aria-label={(assigned ? 'Replace photo in ' : 'Choose photo for ') + label} value=""
     onChange={(event) => choosePhoto(event.target.value)}>

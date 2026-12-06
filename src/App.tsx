@@ -2,9 +2,10 @@ import { useCanvasGestures } from './useCanvasGestures';
 import { unlabeledControl } from './editor-label';
 import { useDelayed } from './useDelayed';
 import { pageSelectionRect, pageSelectionSide, pageSideAt, stepPageSelection } from './page-selection';
-import { canSwapPages, editableSpread, keptItems, layoutMime, placeKeptContent, shownContentTargets } from './page-editor';
+import { canSwapPages, editableSpread, keepSets, keptItems, layoutMime, placeKeptContent, shownContentTargets } from './page-editor';
 import type { ContentTarget, KeptItem } from './page-editor';
-import { boxBase, coverInstance, coverSheet, emptyCoverSheet, scopeSpread, sheetIn } from './project';
+import { boxBase, coverInstance, coverSheet, emptyCoverSheet, photoSetsEditMessage, scopeSpread, sheetIn, storesGatedSets } from './project';
+import { boxDeclaration, takePhotoOut } from './photo-sets';
 import { leavesEditorAlone } from './agent-footprint';
 import type { AgentFootprint } from './agent-footprint';
 import { coverLayoutsFor, resolveCover } from './cover';
@@ -22,7 +23,7 @@ import { bookPhotoProviders } from './source-properties';
 import { captureViewAnchor, restoreViewAnchor, scaleBookGeometry } from './view-anchor';
 import type { ViewAnchor } from './view-anchor';
 import { assetUsage, fileExtensions } from './asset-usage';
-import { sourcePlacements } from './source-placement';
+import { applySourcePlan, dropSet, placementNotice, plannedCount, sourcePlan } from './source-placement';
 import { importFeedback } from './import-feedback';
 import { commandState } from './commands';
 import type { ActiveBookEditor, BookMenuState, TaskProgress } from './desktop';
@@ -63,7 +64,7 @@ import { ProjectFilesContext } from './Fields';
 import { centered, getCrop, orientationKey, orientationOf, orientedSize, orientedSource, placementIn, placementOf, setPlacement, turn, turnNotice } from './spread';
 import type { Placement, Turn } from './spread';
 import { continuedSpread, editorLayoutsAt, firstEditorLayouts, newEditorSpread, openingSpreadStates, readEdit, resolveEditPath } from './editing';
-import { describeLayoutChange, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, pickerFamily, swapContent, sheetLayoutLabel, swapPages, switchLayout } from './layouts';
+import { describeLayoutChange, dragContent, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, pickerFamily, stateLayout, swapContent, sheetLayoutLabel, swapPages, switchLayout } from './layouts';
 import { Fields } from './Fields';
 import { Inspector } from './Inspector';
 import type { Edit } from './Inspector';
@@ -92,6 +93,8 @@ import { isTextField } from './text-focus';
 type Owner = { page?: PageSide; type: 'photo' | 'markdown' | 'element'; id: string };
 // `hidden`: the box or element is declared but not on the page, so the editor opens at the spread's corner.
 type Target = BookGeometry['targets'][number] & { hidden?: boolean };
+// The drop target key of a photo set's target, beside the boxes' `spread:page:box`.
+const setTargetKey = (rect: { spread: string; page?: PageSide; set: string }) => rect.spread + ':' + (rect.page ? rect.page + ':' : '') + 'set:' + rect.set;
 type InlineContext = {
   project: ProjectFiles['project']; spread: SpreadState; template: TemplateInfo; target: Target;
 };
@@ -687,6 +690,9 @@ export function App() {
           (canvasId && (before.id !== canvasId || readyId.current !== canvasId))) return;
       const files = structuredClone({ project: before.project, photoIndex: before.photoIndex });
       if (change(files) === false) return;
+      // While photo sets are gated (src/project.ts), an edit that would store one is refused here, with a notice of its
+      // own, rather than by the save's validation, whose message asks to update ImageFlow to open the book.
+      if (storesGatedSets(files.project) && !storesGatedSets(before.project)) throw new Error(photoSetsEditMessage);
       if (template) files.project.template.version = template.version;
       if (JSON.stringify(files.project) === JSON.stringify(before.project) &&
           JSON.stringify(files.photoIndex) === JSON.stringify(before.photoIndex)) { applied = true; return; }
@@ -1018,14 +1024,18 @@ export function App() {
       const [kind, id] = key.split(':');
       return kind === 'photo' && summary.photoIndex[id] ? [{ kind: 'photo' as const, id }] : kind === 'markdown' && summary.project.texts[id] ? [{ kind: 'text' as const, id }] : [];
     });
-    const assignments = sourcePlacements(definition.boxes, state.boxes, sources, firstBox);
-    if (!assignments.length) { setNotice('There are no empty matching boxes ' + (target === coverInstance ? 'on the cover.' : 'in the spread.')); return; }
+    // A drop on a photo set (an item or its target, `firstBox`) appends to it; leftover photos go to the first set with room.
+    const plan = sourcePlan(definition, state, sources, firstBox);
+    if (!plannedCount(plan)) { setNotice(placementNotice(plan, sources.length, target === coverInstance)); return; }
     select(target, false, page);
+    const layouts = sheetTemplate(template, target).spreads;
     edit(({ project }) => {
-      const artwork = editableSpread(sheetIn(project, target), page);
+      const sheet = sheetIn(project, target);
+      const artwork = editableSpread(sheet, page);
       if (artwork?.definition !== state.definition) return false;
-      for (const { box, source } of assignments) artwork.boxes[box] = { ...boxBase(artwork.boxes[box]), ...(source.kind === 'photo' ? { photo: source.id } : { text: source.id }) };
-    }, 'Placed ' + assignments.length + ' of ' + sources.length + ' assets');
+      applySourcePlan(artwork, plan, layouts, sheet!);
+      keepSets(sheet, page, artwork);
+    }, placementNotice(plan, sources.length, target === coverInstance));
   }
   const onSourceCommand = useEffectEvent((request: import('./desktop').SourceCommand) => {
     if (request.action === 'jump') select(request.spread);
@@ -1507,7 +1517,8 @@ export function App() {
       case 'asset-open-app': if (source?.kind === 'text') void runSourceAction({ action: 'open-app', keys: ['markdown:' + source.id] }); break;
       case 'box-show-assets': if (source) showInAssets(source); break;
       case 'box-remove-photo': case 'box-remove-text': {
-        const update = (spread: SpreadState) => { spread.boxes[top.id] = boxBase(spread.boxes[top.id]); };
+        // A set item goes with its photo (takePhotoOut); a fixed box is emptied.
+        const update = (spread: SpreadState) => { if (photo) takePhotoOut(spread, top.id); else spread.boxes[top.id] = boxBase(spread.boxes[top.id]); };
         const notice = (photo ? 'Photo removed from ' : 'Text removed from ') + ownerLabel(sheetById(sheet)!, { type: photo ? 'photo' : 'markdown', id: top.id, page: top.page });
         if (photo) removePhotoAt(sheet, top.id, top.page, update, notice);
         else changeSpreadAt(sheet, update, notice, top.page);
@@ -1636,8 +1647,25 @@ export function App() {
     // The box or element drawn on top: geometry lists them in document order, so a later one covers an earlier
     // one (an inset map over a full-bleed photo). Templates that reorder with z-index are not accounted for.
     const top = wanted ? box : geometry.boxes.findLast((rect) => inside(rect));
-    return { sheet, side, box, element, top, target: target && (!box || area(target) <= area(box)) ? target : undefined };
+    // A photo set's drop target (PhotoSetTarget), for photos only: a smaller box drawn over it still wins.
+    const shelf = wanted !== 'markdown' ? geometry.setTargets?.findLast((rect) => inside(rect)) : undefined;
+    const setTarget = shelf && (!box || area(shelf) <= area(box)) ? shelf : undefined;
+    return { sheet, side, box: setTarget ? undefined : box, setTarget, element, top, target: target && (!box || area(target) <= area(box)) ? target : undefined };
   }
+  // A photo set: its label in the layout a state shows, and the notice for a drop it had no room for.
+  function setDeclaration(spread: string, page: PageSide | undefined, set: string) {
+    const declared = templateOf(spread)?.spreads[scopeSpread(sheetById(spread), page)?.definition ?? '']?.boxes[set];
+    return declared?.type === 'photoSet' ? declared : undefined;
+  }
+  const setLabel = (spread: string, page: PageSide | undefined, set: string) => setDeclaration(spread, page, set)?.label ?? set;
+  // The photo set of the layout a state shows that box key `box` is an item of, as a drop target.
+  function setOf(spread: string, page: PageSide | undefined, box: string) {
+    const state = scopeSpread(sheetById(spread), page);
+    const set = state && dropSet(templateOf(spread)?.spreads[state.definition] ?? { boxes: {} }, state, box);
+    return set === undefined || set === box ? undefined : { spread, page, set };
+  }
+  const setFullNotice = (spread: string, page: PageSide | undefined, set: string) =>
+    placementNotice({ boxes: [], full: { set, label: setLabel(spread, page, set), max: setDeclaration(spread, page, set)?.max ?? 0 } }, 1, false);
   const closeEditor = useCallback(() => setEditing(undefined), []);
   // Tab moves between the edit targets of a spread in reading order.
   function stepEditor(direction: 1 | -1) {
@@ -1661,7 +1689,7 @@ export function App() {
     if (rect) return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, spread, page: owner.page, edits: [], occurrence: 0, owner: { type, id: owner.id } };
     const sheet = geometry?.sheets.find((item) => item.spread === spread);
     const layout = templateOf(spread)?.spreads[scopeSpread(sheetById(spread), owner.page)?.definition ?? ''];
-    const declared = type === 'element' ? layout?.elements[owner.id] : layout?.boxes[owner.id];
+    const declared = type === 'element' ? layout?.elements[owner.id] : boxDeclaration(layout, scopeSpread(sheetById(spread), owner.page), owner.id, { beyondMax: true });
     if (!sheet || !declared) return undefined;
     return { x: sheet.x + 12, y: sheet.y + 12, width: 0, height: 0, spread, page: owner.page, occurrence: 0, owner: { type, id: owner.id }, hidden: true,
       edits: Object.keys(declared.parameters).map((key) => (type === 'element' ? 'elements.' : 'boxes.') + owner.id + '.' + key) };
@@ -1713,8 +1741,9 @@ export function App() {
   // Edits one spread, if it still exists when the edit applies.
   function changeSpreadAt(id: string, update: (spread: SpreadState) => void, notice?: string, page?: PageSide) {
     return edit(({ project }) => {
-      const state = editableSpread(sheetIn(project, id), page);
-      if (state) update(state);
+      const sheet = sheetIn(project, id);
+      const state = editableSpread(sheet, page);
+      if (state) { update(state); keepSets(sheet, page, state); }
     }, notice);
   }
   // Takes the photo out of a box, which the frames on show do at once (`emptiedBox`). If the book did not change after
@@ -1731,13 +1760,15 @@ export function App() {
   // The same for the spread an inline editor is open on, and only while it shows the layout it opened in.
   function changeSpreadInline(update: (spread: SpreadState) => void, notice?: string) {
     editInline(({ project }) => {
-      const state = editableSpread(sheetIn(project, liveInline?.spread.id), liveInline?.target.page);
-      if (state) update(state);
+      const sheet = sheetIn(project, liveInline?.spread.id);
+      const state = editableSpread(sheet, liveInline?.target.page);
+      if (state) { update(state); keepSets(sheet, liveInline?.target.page, state); }
     }, notice);
   }
   function ownerLabel(spread: SpreadState, owner: Owner) {
     const layout = templateOf(spread.id)?.spreads[scopeSpread(spread, owner.page)?.definition ?? ''];
-    return (owner.type === 'element' ? layout?.elements[owner.id]?.label : layout?.boxes[owner.id]?.label) ?? owner.id;
+    // A set item is named by its set and place ("Phone photos 3"), also beyond the set's max.
+    return (owner.type === 'element' ? layout?.elements[owner.id]?.label : boxDeclaration(layout, scopeSpread(spread, owner.page), owner.id, { beyondMax: true })?.label) ?? owner.id;
   }
 
   function editInline(change: Edit, notice?: string) {
@@ -1768,7 +1799,7 @@ export function App() {
   // The sheet as printed, which says how sharp the cropped photo prints: the cover has its own size and output.
   const cropPrint = !cropping ? undefined : cropping.spread === coverInstance ? coverGeometry && { width: coverGeometry.geometry.sheet.width, resolution: coverGeometry.geometry.output.resolution }
     : template && { width: formatOf(template)!.spreadWidth, resolution: template.format.output.resolution };
-  const cropBox = cropping && templateOf(cropping.spread)?.spreads[cropping.layout]?.boxes[cropping.box];
+  const cropBox = cropping ? boxDeclaration(templateOf(cropping.spread)?.spreads[cropping.layout], scopeSpread(sheetById(cropping.spread), cropping.page), cropping.box) : undefined;
   const cropAttached = cropping && template ? attachedEdits(ownerTarget(cropping.spread, { type: 'photo', id: cropping.box, page: cropping.page }), { type: 'photo', id: cropping.box, page: cropping.page }) : [];
   function cropBlocked(spread: string, box: string, page?: PageSide) {
     if (readyId.current !== summary?.id) return 'The book preview is updating.';
@@ -1816,7 +1847,7 @@ export function App() {
   const captionBoxes = useMemo(() => declaresCaptionBoxes(template), [template]);
   const captionPrinted = (layout: string | undefined, box: string, spread: string, page?: PageSide) =>
     geometry?.targets.some((target) => target.caption === box && target.spread === spread && target.page === page)
-      || printsCaption(captionBoxes, layout === undefined ? undefined : templateOf(spread)?.spreads[layout]?.boxes[box]?.parameters);
+      || printsCaption(captionBoxes, layout === undefined ? undefined : boxDeclaration(templateOf(spread)?.spreads[layout], scopeSpread(sheetById(spread), page), box, { beyondMax: true })?.parameters);
   function openCaption(spread: string, box: string, page?: PageSide) {
     const ready = readyId.current === summary?.id;
     openOwner(spread, { type: 'photo', id: box, page });
@@ -1825,7 +1856,7 @@ export function App() {
   // Saves the caption of the photo in a box. `layout` is the one the box was shown in: another has other settings.
   function saveCaption(at: { spread: string; box: string; page?: PageSide; layout: string }, photo: string, caption: string) {
     if (!summary) return;
-    const parameters = templateOf(at.spread)?.spreads[at.layout]?.boxes[at.box]?.parameters;
+    const parameters = boxDeclaration(templateOf(at.spread)?.spreads[at.layout], scopeSpread(sheetById(at.spread), at.page), at.box, { beyondMax: true })?.parameters;
     void edit(captionEdit(summary, photo, caption, parameters && { parameters, find: ({ project }) => {
       const state = editableSpread(sheetIn(project, at.spread), at.page);
       return state?.definition === at.layout ? state.boxes[at.box] : undefined;
@@ -1938,7 +1969,7 @@ export function App() {
     removePhotoAt(spread, box, page, (state) => {
       // As with a crop, the edit may apply after the book changed: only this photo, in this layout, is removed.
       if (state.definition !== layout || state.boxes[box]?.photo !== photo) return;
-      state.boxes[box] = boxBase(state.boxes[box]);
+      takePhotoOut(state, box);
     }, 'Photo removed from ' + (cropBox?.label ?? box));
     setCropping(undefined);
   }
@@ -1964,13 +1995,28 @@ export function App() {
   const pendingMove = useRef<{ page?: PageSide; spread: string; box: string; kind: 'photo' | 'text'; source: string; x: number; y: number }>(undefined);
   const moved = useRef(false);
   const [moving, setMoving] = useState<{ kind: 'photo' | 'text'; source: string; x: number; y: number }>();
+  // A placed photo dropped on a photo set's target joins the set (dragContent).
+  function moveOntoSet(start: NonNullable<typeof pendingMove.current>, at: NonNullable<BookGeometry['setTargets']>[number]) {
+    let full: string | undefined;
+    editCanvas(({ project }) => {
+      const fromSheet = sheetIn(project, start.spread), toSheet = sheetIn(project, at.spread);
+      const from = editableSpread(fromSheet, start.page);
+      const to = editableSpread(toSheet, at.page);
+      if (from?.boxes[start.box]?.photo !== start.source || !to) return;
+      const layouts = templateOf(at.spread)?.spreads ?? {};
+      ({ full } = dragContent(from, start.box, to, { set: at.set }, stateLayout(layouts, to.definition), layouts, toSheet!));
+      keepSets(fromSheet, start.page, from);
+      keepSets(toSheet, at.page, to);
+    }, () => full ? setFullNotice(at.spread, at.page, full) : sourceTitle(summary!, 'photo', start.source) + ' moved to ' + setLabel(at.spread, at.page, at.set));
+    select(at.spread, false, at.page);
+  }
   const moveDrag = useEffectEvent((event: PointerEvent) => {
     const start = pendingMove.current;
     if (!start || readyId.current !== summary?.id) return;
     if (!moving && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
     setMoving({ kind: start.kind, source: start.source, x: event.clientX, y: event.clientY });
-    const { box } = locate(event, [start.kind === 'photo' ? photoMime : textMime]);
-    setDropTarget(box && !(box.spread === start.spread && box.page === start.page && box.id === start.box) ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
+    const { box, setTarget } = locate(event, [start.kind === 'photo' ? photoMime : textMime]);
+    setDropTarget(setTarget ? setTargetKey(setTarget) : box && !(box.spread === start.spread && box.page === start.page && box.id === start.box) ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
     // Near the top or bottom of the canvas, scroll it so another spread can be reached.
     const bounds = canvas.current?.getBoundingClientRect();
     if (bounds) {
@@ -1987,17 +2033,26 @@ export function App() {
     // The click that follows this pointerup is part of the move.
     moved.current = true;
     setTimeout(() => { moved.current = false; });
-    const { box } = locate(event, [start.kind === 'photo' ? photoMime : textMime]);
-    if (!box || box.type !== (start.kind === 'photo' ? 'photo' : 'markdown') || !summary ||
+    const { box, setTarget } = locate(event, [start.kind === 'photo' ? photoMime : textMime]);
+    if (!summary || (start.kind === 'photo' && setTarget)) { if (summary && setTarget) moveOntoSet(start, setTarget); return; }
+    if (!box || box.type !== (start.kind === 'photo' ? 'photo' : 'markdown') ||
         (box.spread === start.spread && box.page === start.page && box.id === start.box)) return;
     const target = { spread: box.spread, box: box.id, page: box.page };
-    const label = templateOf(target.spread)?.spreads[scopeSpread(sheetById(target.spread), target.page)?.definition ?? '']?.boxes[target.box]?.label ?? target.box;
-    let swapped: string | undefined;
+    const toState = scopeSpread(sheetById(target.spread), target.page);
+    const label = boxDeclaration(templateOf(target.spread)?.spreads[toState?.definition ?? ''], toState, target.box)?.label ?? target.box;
+    let swapped: string | undefined, full: string | undefined;
     editCanvas(({ project }) => {
-      const from = editableSpread(sheetIn(project, start.spread), start.page);
-      const to = editableSpread(sheetIn(project, target.spread), target.page);
-      if (from?.boxes[start.box]?.[start.kind] === start.source && to) swapped = swapContent(from, start.box, to, target.box);
-    }, () => sourceTitle(summary, start.kind, start.source) + (swapped ? ' and ' + sourceTitle(summary, start.kind, swapped) + ' swapped' :
+      const fromSheet = sheetIn(project, start.spread), toSheet = sheetIn(project, target.spread);
+      const from = editableSpread(fromSheet, start.page);
+      const to = editableSpread(toSheet, target.page);
+      if (from?.boxes[start.box]?.[start.kind] !== start.source || !to) return;
+      if (start.kind === 'text') { swapped = swapContent(from, start.box, to, target.box); return; }
+      // Photos follow the photo set rules (dragContent); between fixed boxes it is swapContent.
+      const layouts = templateOf(target.spread)?.spreads ?? {};
+      ({ swapped, full } = dragContent(from, start.box, to, { box: target.box }, stateLayout(layouts, to.definition), layouts, toSheet!));
+      keepSets(fromSheet, start.page, from);
+      keepSets(toSheet, target.page, to);
+    }, () => full ? setFullNotice(target.spread, target.page, full) : sourceTitle(summary, start.kind, start.source) + (swapped ? ' and ' + sourceTitle(summary, start.kind, swapped) + ' swapped' :
       ' moved to ' + label));
     select(target.spread, false, target.page);
     setFocusBox({ box: target.box, at: Date.now() });
@@ -2051,15 +2106,19 @@ export function App() {
       return;
     }
     if (event.dataTransfer.types.includes(photosMime)) {
-      const { sheet, box } = locate(event, event.dataTransfer.types);
+      const { sheet, box, setTarget } = locate(event, event.dataTransfer.types);
       try {
         const ids: unknown = JSON.parse(event.dataTransfer.getData(photosMime));
-        if (sheet && Array.isArray(ids) && ids.length <= 1000 && ids.every((id) => typeof id === 'string')) placeSources(ids.map((id) => 'photo:' + id), sheet, box?.id, box?.page);
+        if (sheet && Array.isArray(ids) && ids.length <= 1000 && ids.every((id) => typeof id === 'string')) {
+          placeSources(ids.map((id) => 'photo:' + id), sheet, setTarget?.set ?? box?.id, setTarget ? setTarget.page : box?.page);
+        }
       } catch { setNotice('Could not read the selected photos.'); }
       return;
     }
 
-    const { box } = locate(event);
+    const { box, setTarget } = locate(event);
+    // The photo set a drop lands on, on its target or one of its items: photos dropped there are appended (issue 423).
+    const onSet = setTarget ?? (box?.type === 'photo' ? setOf(box.spread, box.page, box.id) : undefined);
     // Kept content dropped on its own spread moves; dropped on another spread it is another use of its source.
     const kept = event.dataTransfer.getData(keptMime);
     if (kept && box && box.type !== 'element') {
@@ -2073,16 +2132,20 @@ export function App() {
     const photoId = event.dataTransfer.getData(photoMime);
     const textId = event.dataTransfer.getData(textMime);
     if (photoId || textId) {
-      if (photoId && box?.type === 'photo' && summary.photoIndex[photoId]) assign(box.spread, box.id, { kind: 'photo', id: photoId }, box.page);
+      if (photoId && onSet && summary.photoIndex[photoId]) placeSources(['photo:' + photoId], onSet.spread, onSet.set, onSet.page);
+      else if (photoId && box?.type === 'photo' && summary.photoIndex[photoId]) assign(box.spread, box.id, { kind: 'photo', id: photoId }, box.page);
       if (textId && box?.type === 'markdown' && summary.project.texts[textId]) assign(box.spread, box.id, { kind: 'text', id: textId }, box.page);
       if (box) select(box.spread, false, box.page);
       return;
     }
     const paths = api.pathsForFiles([...event.dataTransfer.files]);
     if (!paths.length) return;
-    const kind = box?.type === 'markdown' ? 'markdown' : box?.type === 'photo' ? 'photo' : undefined;
-    if (box) select(box.spread, false, box.page);
-    importFiles({ kind, paths, target: box && box.type !== 'element' ? { spread: box.spread, box: box.id, page: box.page } : undefined,
+    const kind = onSet ? 'photo' : box?.type === 'markdown' ? 'markdown' : box?.type === 'photo' ? 'photo' : undefined;
+    if (onSet) select(onSet.spread, false, onSet.page);
+    else if (box) select(box.spread, false, box.page);
+    // Files dropped on a photo set are imported into the set (its ID as the target box), never over an item.
+    importFiles({ kind, paths, target: onSet ? { spread: onSet.spread, box: onSet.set, ...(onSet.page ? { page: onSet.page } : {}) }
+      : box && box.type !== 'element' ? { spread: box.spread, box: box.id, page: box.page } : undefined,
       mode: optionDropMode(event, summary.project.importMode) }, summary.id);
   }
 
@@ -2230,7 +2293,8 @@ export function App() {
       [box, declared.type === 'photoSet' && declared.max !== undefined ? { type: declared.type, max: declared.max } : { type: declared.type }])) }])), [template?.spreads]);
   // The box a Book check finding is about stays outlined while it is looked at.
   const foundBox = found && found.spread === activeSheet?.id ? geometry?.boxes.find(({ spread: owner, id, page }) => owner === found.spread && id === found.box && page === found.page) : undefined;
-  const activeBox = dropTarget ? geometry?.boxes.find(({ spread, id, page }) => spread + ':' + (page ? page + ':' : '') + id === dropTarget) :
+  const activeBox = dropTarget ? geometry?.boxes.find(({ spread, id, page }) => spread + ':' + (page ? page + ':' : '') + id === dropTarget) ??
+      geometry?.setTargets?.find((rect) => setTargetKey(rect) === dropTarget) :
     highlight ? geometry?.boxes.find(({ spread: owner, id, page }) => owner === activeSheet?.id && id === highlight && page === activePage) : foundBox;
   // The place of a cover without a layout yet, where the canvas offers to choose one.
   const coverPlace = geometry?.sheets.find(({ spread: id }) => id === coverInstance);
@@ -2579,8 +2643,8 @@ export function App() {
               if (!writable || !canvasReady || !event.dataTransfer.types.some((type) => type === 'Files' || type === photoMime || type === textMime || type === layoutMime)) return;
               event.preventDefault();
               fileDrop.over(event);
-              const { box } = locate(event, event.dataTransfer.types);
-              setDropTarget(box ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
+              const { box, setTarget } = locate(event, event.dataTransfer.types);
+              setDropTarget(setTarget ? setTargetKey(setTarget) : box ? box.spread + ':' + (box.page ? box.page + ':' : '') + box.id : undefined);
             }} onDragLeave={() => setDropTarget(undefined)} onDrop={drop}>
             {summary && !spreads.length && <EmptyBook template={template} writable={writable && !busy} start={start} />}
             {summary && <div ref={stage} className="stage"

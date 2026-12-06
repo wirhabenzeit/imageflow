@@ -548,6 +548,8 @@ export type BookGeometry = {
     // True for text in a vertical writing mode, whose lines run down the rectangle.
     vertical?: boolean;
     textFallback?: { parameter: string; text: string; label: string } })[];
+  // Where photo set `set` takes dropped photos (ctx.PhotoSetTarget), on the canvas only; absent without one.
+  setTargets?: (Rect & { spread: string; page?: PageSide; set: string })[];
 };
 // A preflight finding. `spread` is the spread id and `where` its readable location, such as "Pages 6–7 · Photo grid".
 // The optional fields give agents a stable `code`, the box/element/source involved, measured values and a repair hint.

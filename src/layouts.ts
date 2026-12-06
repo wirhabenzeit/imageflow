@@ -3,7 +3,8 @@ import type { Parameter, Parameters } from './parameters';
 import { boxBase, pageSides, scopeSpread, scopeState, storedBoxes } from './project';
 import type { LayoutState, PageSide, PageState, SpreadState, StateLocation, Values } from './project';
 import { hasFacingPages, spanFits, spanRequiredAt } from './format';
-import { boxDeclaration, itemSet } from './photo-sets';
+import { appendSetItems, boxDeclaration, itemSet, newSetItemKey, removeSetItem, setRoom, swapSetItems } from './photo-sets';
+import type { KeyLayouts, KeySpread } from './photo-sets';
 import type { PrintFormat, Span } from './format';
 
 // Switching layouts. A spread keeps one state for all its layouts, keyed by the IDs the template declares: a box,
@@ -316,7 +317,8 @@ export type Counts = Record<Kind, number>;
  * spread shown as pages: its content wins when both pages show a value; without it the left page's does. */
 export type LayoutTarget = { definition?: string; page?: PageSide; side?: PageSide };
 // The values a change moves between states, keyed by the IDs the target layouts declare.
-type Unit = { key: string; kind: 'box' | 'param' | 'element'; id: string; param?: string; label: string };
+// A photo set is a unit of its own (`set`), keyed by its ID like a box: its items travel with it (issue 423).
+type Unit = { key: string; kind: 'box' | 'set' | 'param' | 'element'; id: string; param?: string; label: string };
 export type LayoutChange = {
   // The spread after the change. Planning changes nothing; `switchLayout` applies it.
   spread: SpreadState;
@@ -337,17 +339,20 @@ function declaredUnits(layout: Layout | undefined): Unit[] {
   if (!layout) return [];
   return [
     ...Object.entries(layout.parameters).map(([id, param]): Unit => ({ key: 'param\0' + id, kind: 'param', id, label: param.label })),
-    ...Object.entries(layout.boxes).map(([id, box]): Unit => ({ key: 'box\0' + id, kind: 'box', id, label: box.label })),
+    ...Object.entries(layout.boxes).map(([id, box]): Unit => box.type === 'photoSet' ? { key: 'set\0' + id, kind: 'set', id, label: box.label }
+      : { key: 'box\0' + id, kind: 'box', id, label: box.label }),
     ...Object.entries(layout.elements).flatMap(([id, element]) => Object.entries(element.parameters).map(([param, declared]): Unit =>
       ({ key: 'element\0' + id + '\0' + param, kind: 'element', id, param, label: declared.label }))),
   ];
 }
 const declares = (layout: Layout | undefined, unit: Unit) => !!layout && (unit.kind === 'param' ? !!own(layout.parameters, unit.id)
-  : unit.kind === 'box' ? !!own(layout.boxes, unit.id) : !!own(own(layout.elements, unit.id)?.parameters ?? {}, unit.param!));
+  : unit.kind === 'box' ? !!own(layout.boxes, unit.id) : unit.kind === 'set' ? own(layout.boxes, unit.id)?.type === 'photoSet'
+  : !!own(own(layout.elements, unit.id)?.parameters ?? {}, unit.param!));
 // Whether a state stores a value for the ID: content for a box (an empty box is no value), a saved parameter value.
 function hasValue(state: LayoutState | undefined, unit: Unit) {
   if (!state) return false;
   if (unit.kind === 'box') return !!kindOf(own(state.boxes, unit.id));
+  if (unit.kind === 'set') return !!own(state.sets ?? {}, unit.id)?.length;
   if (unit.kind === 'param') return Object.hasOwn(state.params, unit.id);
   return Object.hasOwn(own(state.elements, unit.id)?.params ?? {}, unit.param!);
 }
@@ -410,6 +415,7 @@ export function planLayoutChange(spread: SpreadState, request: string | LayoutTa
   function move(from: StateLocation, to: StateLocation, unit: Unit) {
     origin.set(to + '\0' + unit.key, before(from));
     if (from === to) return;
+    if (unit.kind === 'set') return moveSet([from], to, unit);
     const source = stateAt(from);
     const destination = ensure(to);
     if (hasValue(source, unit)) moves.push({ label: unit.label, from, to });
@@ -444,6 +450,29 @@ export function planLayoutChange(spread: SpreadState, request: string | LayoutTa
     }
   }
 
+  // A set's items move from each source in turn, in front of the items the target remembers for the set, so nothing
+  // is replaced (and `displaced` stays single-box). An item whose key the target state holds already is re-keyed.
+  function moveSet(froms: StateLocation[], to: StateLocation, unit: Unit) {
+    const destination = ensure(to);
+    const incoming: string[] = [];
+    const held = new Set([...Object.keys(destination.boxes), ...Object.values(destination.sets ?? {}).flat()]);
+    for (const from of froms) {
+      const source = stateAt(from);
+      const keys = source && from !== to ? own(source.sets ?? {}, unit.id) ?? [] : [];
+      if (!keys.length) continue;
+      moves.push({ label: unit.label, from, to });
+      for (const key of keys) {
+        const state = source!.boxes[key];
+        removeSetItem(source!, key);
+        const fresh = held.has(key) ? newSetItemKey(unit.id, layouts, next, [...held, ...incoming]) : key;
+        destination.boxes[fresh] = state;
+        held.add(fresh);
+        incoming.push(fresh);
+      }
+    }
+    if (incoming.length) (destination.sets ??= {})[unit.id] = [...incoming, ...(own(destination.sets ?? {}, unit.id) ?? [])];
+  }
+
   const claimed = new Set<string>();
   for (const { location, layout: shows } of targets) for (const unit of declaredUnits(shows)) {
     // 1. A replaced layout that shows the ID: what it shows is final, including nothing.
@@ -451,6 +480,12 @@ export function planLayoutChange(spread: SpreadState, request: string | LayoutTa
     if (showing.length) {
       claimed.add(unit.key);
       const valued = showing.filter((from) => hasValue(stateAt(from), unit));
+      // Every replaced layout's items of a set go, concatenated, the selected side first.
+      if (unit.kind === 'set') {
+        origin.set(location + '\0' + unit.key, before(valued.find((from) => from === selected) ?? valued[0] ?? showing[0]));
+        moveSet([...valued.filter((from) => from === selected), ...valued.filter((from) => from !== selected)], location, unit);
+        continue;
+      }
       const pool = valued.length ? valued : showing;
       move(pool.find((from) => from === selected) ?? pool[0], location, unit);
       continue;
@@ -488,7 +523,7 @@ export function planLayoutChange(spread: SpreadState, request: string | LayoutTa
     // Content left in a state that no longer shows: named with where it stays, unless that state is a target.
     for (const { location, box: id, state } of storedBoxes(next)) {
       if (state !== box || targetLocations.includes(location)) continue;
-      change.keptIn.push({ label: own(before(location)?.boxes ?? {}, id)?.label ?? id, location });
+      change.keptIn.push({ label: storedLabel(before(location), scopeState(next, location === 'spread' ? undefined : location), id), location });
     }
   }
   change.reflow = [...shownBefore, ...shownAfter].some((box) => kindOf(box) === 'text');
@@ -504,7 +539,10 @@ export function planLayoutChange(spread: SpreadState, request: string | LayoutTa
       change.fallbacks.push(...rejected(own(from('param\0' + id)?.parameters ?? {}, id), own(shows.parameters, id), value));
     }
     for (const [id, box] of Object.entries(state.boxes)) for (const [key, value] of Object.entries(box.params)) {
-      change.fallbacks.push(...rejected(own(own(from('box\0' + id)?.boxes ?? {}, id)?.parameters ?? {}, key), own(own(shows.boxes, id)?.parameters ?? {}, key), value));
+      // A set item's parameters are its set's, declared under the set's ID.
+      const set = itemSet(state, id), was = from(set === undefined ? 'box\0' + id : 'set\0' + set);
+      const declared = (layout: Layout | undefined) => set === undefined ? own(layout?.boxes ?? {}, id) : boxDeclaration(layout, state, id, { beyondMax: true });
+      change.fallbacks.push(...rejected(own(declared(was)?.parameters ?? {}, key), own(declared(shows)?.parameters ?? {}, key), value));
     }
     for (const [id, element] of Object.entries(state.elements)) for (const [key, value] of Object.entries(element.params)) {
       const was = from('element\0' + id + '\0' + key);
@@ -513,6 +551,12 @@ export function planLayoutChange(spread: SpreadState, request: string | LayoutTa
   }
   change.fallbacks = [...new Set(change.fallbacks)];
   return change;
+}
+
+// What a stored box is called in a layout: its label, or for a set item its set's, so a set reads as one; its key else.
+function storedLabel(layout: Layout | undefined, state: Pick<LayoutState, 'sets'> | undefined, id: string) {
+  const set = itemSet(state, id);
+  return own(layout?.boxes ?? {}, set ?? id)?.label ?? set ?? id;
 }
 
 // Whether a value the layout `after` declares is rejected there but was accepted (or not declared) before.
@@ -613,6 +657,51 @@ export function swapContent(from: LayoutState, fromBox: string, to: LayoutState,
   to.boxes[toBox] = { ...boxBase(to.boxes[toBox]), ...moving };
   from.boxes[fromBox] = { ...boxBase(from.boxes[fromBox]), ...displaced };
   return displaced.photo ?? displaced.text;
+}
+
+/** Where dragged content lands: a box key (fixed or a set item) or a photo set's own target, by set ID. */
+export type DragTarget = { box: string } | { set: string };
+/** What a drag of a photo did: `swapped` names the content it exchanged, `full` the set that had no room (nothing moved). */
+export type DragResult = { swapped?: string; full?: string };
+/**
+ * Moves dragged content between boxes with photo sets in mind (issue 423); without set items it is `swapContent`.
+ * `toLayout` is the layout the target state shows, `layouts` and `toSpread` give new item keys.
+ * - Onto another item of the same set (or that set's target): the item changes place in the set's order (onto the
+ *   target: to its end); box states, parameters and crops, stay with their keys.
+ * - An item onto a filled fixed box, or onto an item of another set: the two swap content, as boxes do.
+ * - An item onto an empty fixed box: the box takes its photo, focus and orientation, and the item is removed.
+ * - Onto a set from anywhere else (a fixed box's photo onto an item or the target, an item onto another set's target):
+ *   the photo is appended to the set as a new item and leaves where it was, a move, while the set has room.
+ */
+export function dragContent(from: LayoutState, fromBox: string, to: LayoutState, target: DragTarget, toLayout: LayoutBoxes | undefined,
+  layouts: KeyLayouts, toSpread: KeySpread): DragResult {
+  const fromSet = itemSet(from, fromBox);
+  const toSet = 'set' in target ? target.set : itemSet(to, target.box);
+  if (from === to && fromSet !== undefined && fromSet === toSet) {
+    if ('box' in target) swapSetItems(to, fromBox, target.box);
+    // Onto its own set's target: to the end of the order.
+    else to.sets![toSet] = [...to.sets![toSet].filter((key) => key !== fromBox), fromBox];
+    return {};
+  }
+  if (toSet === undefined && 'box' in target) {
+    const filled = !!content(to.boxes[target.box]).photo;
+    const swapped = swapContent(from, fromBox, to, target.box);
+    if (fromSet !== undefined && !filled) removeSetItem(from, fromBox);
+    return swapped ? { swapped } : {};
+  }
+  // Items of two different sets swap content.
+  if (fromSet !== undefined && 'box' in target) {
+    const swapped = swapContent(from, fromBox, to, target.box);
+    return swapped ? { swapped } : {};
+  }
+  const declared = toLayout && own(toLayout.boxes, toSet!);
+  if (!declared || declared.type !== 'photoSet') throw new Error('The layout shows no photo set ' + toSet + '.');
+  if (!setRoom(declared, to, toSet!)) return { full: toSet };
+  const moving = content(from.boxes[fromBox]);
+  if (!moving.photo) throw new Error('There is no photo in box ' + fromBox + '.');
+  appendSetItems(to, toSet!, [moving as typeof moving & { photo: string }], layouts, toSpread);
+  if (!removeSetItem(from, fromBox)) from.boxes[fromBox] = boxBase(from.boxes[fromBox]);
+  return {};
 }
 
 // Moves kept content into box `to`. Content already there moves to `from`, so nothing is lost: the two swap.

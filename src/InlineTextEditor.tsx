@@ -12,6 +12,7 @@ import { backUpInlineDraft, forgetInlineDraft, inlineDraftField, recoverableInli
 import { captionKey, captionParameter, saveInlineText, textEditorOwner, textProblem } from './inline-text';
 import type { Edit } from './Inspector';
 import { scopeSpread } from './project';
+import { boxDeclaration } from './photo-sets';
 import type { Project, SpreadState } from './project';
 
 // `caption` is what a photo's caption (a target with `caption`, from ctx.Caption) is read and saved with: the photos'
@@ -104,7 +105,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     // A caption saves as Edit Caption… does, switching on Show caption for a photo's first caption (UI-014).
     const captioned = opened.caption?.photo && caption && { ...opened.caption, photo: opened.caption.photo, summary: caption.summary };
     const applied = await edit((files) => (captioned
-      ? saveInlineCaption(files, captioned.summary, captioned.at, template.spreads[captioned.at.layout]?.boxes[captioned.at.box]?.parameters, captioned.photo, opened.before, value)
+      ? saveInlineCaption(files, captioned.summary, captioned.at, boxDeclaration(template.spreads[captioned.at.layout], scopeSpread(spread, target.page), captioned.at.box, { beyondMax: true })?.parameters, captioned.photo, opened.before, value)
       : opened.field && saveInlineText(files.project, template, spread.id, opened.layout, opened.field, opened.before, value)) ? undefined : false,
     opened.param.label + ' updated');
     if (applied) {

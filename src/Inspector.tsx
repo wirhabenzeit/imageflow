@@ -15,7 +15,8 @@ import { revealIn } from './reveal';
 import type { PageSide, ProjectFiles, SpreadState } from './project';
 import { coverInstance, scopeSpread, sheetIn } from './project';
 import { hasFacingPages, spanRequiredAt } from './format';
-import { discardKeptContent, keptItems, layoutMime, locationLabel, shownContentTargets } from './page-editor';
+import { discardKeptContent, keepSets, keptItems, layoutMime, locationLabel, shownContentTargets } from './page-editor';
+import { boxDeclaration, setItemKeys } from './photo-sets';
 import type { ContentTarget, KeptItem } from './page-editor';
 import { boxLabel, describeLayoutChange, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, keptElements, pickerFamily, planLayoutChange, switchLayout } from './layouts';
 import { keptMime, photoMime, sourceTitle, textMime } from './source-items';
@@ -128,10 +129,11 @@ function KeptContent({ summary, spread, template, kept, label, settings, writabl
   return <details open={expanded} className="panel-section kept-content" onToggle={(event) => setExpanded(event.currentTarget.open)}>
     <summary>{replaced ? 'Replaced' : 'Set aside'}{label ? ' · ' + label : ''}</summary>
     <ul className="kept-list">{kept.map((item) => {
-      const name = sourceTitle(summary, item.kind, item.source);
-      const from = boxLabel(template.spreads, item.id);
-      const targets = shownContentTargets(spread, template.spreads, item.kind);
-      return <li key={item.location + ':' + item.id + ':' + (item.displaced ?? '')} className="kept-item" draggable={writable}
+      // A photo set kept as a whole is one entry, named by its set and count; it returns with a layout that has the set.
+      const name = item.items ? item.label + ' · ' + item.items.length : sourceTitle(summary, item.kind, item.source);
+      const from = item.items ? { box: item.items.length === 1 ? '1 photo' : item.items.length + ' photos' } : boxLabel(template.spreads, item.id);
+      const targets = item.items ? [] : shownContentTargets(spread, template.spreads, item.kind);
+      return <li key={item.location + ':' + item.id + ':' + (item.displaced ?? '')} className="kept-item" draggable={writable && !item.items}
         onDragStart={(event) => {
           event.dataTransfer.setData(item.kind === 'photo' ? photoMime : textMime, item.source);
           event.dataTransfer.setData(keptMime, JSON.stringify({ spread: spread.id, box: item.id, ...item }));
@@ -142,7 +144,7 @@ function KeptContent({ summary, spread, template, kept, label, settings, writabl
           <span className="muted">{(from ? from.box : 'Box ' + item.id) + ' · ' + locationLabel(item.location)}</span>
           <div className="kept-actions"><select aria-label={'Place ' + name + ' in'} value="" disabled={!targets.length}
             onChange={(event) => { const target = targets[Number(event.target.value)]; if (event.target.value && target) place(item, target); }}>
-            <option value="">{targets.length ? 'Place in…' : 'No ' + (item.kind === 'photo' ? 'photo' : 'text') + ' box in this layout'}</option>
+            <option value="">{targets.length ? 'Place in…' : item.items ? 'Shows in a layout with this set' : 'No ' + (item.kind === 'photo' ? 'photo' : 'text') + ' box in this layout'}</option>
             {targets.map((target, i) => <option key={(target.page ?? 'spread') + ':' + target.box} value={String(i)}>
               {(target.page ? target.page + ' page · ' : '') + target.label + (target.source ? ' · swap with ' + sourceTitle(summary, item.kind, target.source) : '')}
             </option>)}
@@ -152,6 +154,48 @@ function KeptContent({ summary, spread, template, kept, label, settings, writabl
     })}</ul>
     {settings.length > 0 && <p className="muted">Settings kept for {settings.map(elementName).join(', ')}.</p>}
   </details>;
+}
+
+// A photo set's row in the list of a spread's boxes (issue 423): its label and count, collapsed, and on a click its
+// items in order, each opening its editor as a photo box's row does (Replace Photo…, Remove). Items beyond the set's
+// `max` are listed too, as not shown: the canvas does not draw them, so this is where the over-max warning is fixed.
+function SetRow({ summary, spread, template, definition, set, label, flash, items, highlight, open }: {
+  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; definition: TemplateInfo['spreads'][string]; set: string; label: string; flash?: string;
+  items: Map<string, HTMLElement>; highlight: (id?: string) => void; open: (owner: { type: 'photo'; id: string }) => void;
+}) {
+  const keys = setItemKeys(definition, spread, set, { beyondMax: true });
+  const max = (definition.boxes[set] as { max?: number }).max;
+  const [expanded, setExpanded] = useState(false);
+  const first = keys.length ? spread.boxes[keys[0]]?.photo : undefined;
+  return <li>
+    <button type="button" className="content-item" aria-expanded={expanded} aria-label={label + ', ' + keys.length + (keys.length === 1 ? ' photo' : ' photos')}
+      onClick={() => setExpanded(!expanded)}>
+      {first && summary.photos[first] ? <img className="content-thumb" src={summary.photos[first]} alt="" />
+        : <span className="content-thumb content-kind" aria-hidden="true">Photo</span>}
+      <span className="content-text">
+        <span className="content-label">{label + ' · ' + keys.length}</span>
+        <span className="content-state muted">{keys.length ? (expanded ? 'Hide photos' : 'Show photos') : 'Drop photos on the set to add them'}</span>
+      </span>
+    </button>
+    {expanded && keys.length > 0 && <ul className="content-list set-items">{keys.map((key, index) => {
+      const photo = spread.boxes[key]?.photo;
+      const name = boxDeclaration(definition, spread, key, { beyondMax: true })?.label ?? key;
+      const over = max !== undefined && index >= max;
+      return <li key={key}>
+        <button type="button" className={'content-item' + (flash === key ? ' flash' : '')} aria-label={'Edit ' + name}
+          ref={(element) => { if (element) items.set(key, element); else items.delete(key); }}
+          onMouseEnter={() => highlight(key)} onMouseLeave={() => highlight()} onFocus={() => highlight(key)} onBlur={() => highlight()}
+          onClick={() => open({ type: 'photo', id: key })}>
+          {photo && summary.photos[photo] ? <img className="content-thumb" src={summary.photos[photo]} alt="" />
+            : <span className="content-thumb content-kind" aria-hidden="true">Photo</span>}
+          <span className="content-text">
+            <span className="content-label">{name}</span>
+            <span className="content-state muted">{over ? 'Not shown: over the limit of ' + max : contentState(summary, spread, key, 'photo', template)}</span>
+          </span>
+        </button>
+      </li>;
+    })}</ul>}
+  </li>;
 }
 
 // What a spread shows, for the list of its boxes and elements: a photo's title, a text's file, an element's editor.
@@ -234,7 +278,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       if (!current) return;
       if (!allowPages && (!!current.split !== !!sheet.split || (scopeSpread(current, selectedPage)?.definition ?? '') !== spread.definition)) return;
       const selected = allowPages ? current : current.split ? scopeSpread(current, selectedPage) : current;
-      if (selected) update(selected);
+      if (selected) { update(selected); if (!allowPages) keepSets(current, current.split ? selectedPage : undefined, selected); }
     }, notice);
   }
   const allKept = template ? keptItems(sheet, template.spreads) : [];
@@ -243,7 +287,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   const keptLabel = [
     ['photo', 'photo', 'photos'], ['text', 'text', 'texts'],
   ].map(([kind, one, many]) => {
-    const n = kept.filter((item) => item.kind === kind).length;
+    const n = kept.filter((item) => item.kind === kind).reduce((sum, item) => sum + (item.items?.length ?? 1), 0);
     return n ? n + ' ' + (n === 1 ? one : many) : '';
   }).filter(Boolean).join(', ');
   const keptSettings = template ? keptElements(spread, template.spreads) : [];
@@ -281,8 +325,8 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   // The layout's settings this inspector edits; the rest are edited on the page.
   const settingIds = Object.keys(definition?.parameters ?? {}).filter((id) => !claimed.has(id));
   const contents = definition ? [
-    // A photo set gets one row of its own, listing its items (issue 423, step 3); until then it has none.
-    ...Object.entries(definition.boxes).flatMap(([id, box]) => box.type === 'photoSet' ? [] : [{ id, kind: box.type, label: box.label }]),
+    // A photo set is one row of its own, which lists its items (SetRow).
+    ...Object.entries(definition.boxes).map(([id, box]) => ({ id, kind: box.type, label: box.label })),
     ...Object.entries(definition.elements).map(([id, element]) => ({ id, kind: 'element' as const, label: element.label })),
   ] : [];
   const header = <>
@@ -343,6 +387,8 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
             </button>
           </li>)}
           {contents.map(({ id, kind, label }) => {
+            if (kind === 'photoSet') return <SetRow key={spread.id + ':' + id} summary={summary} spread={spread} template={template} definition={definition!} set={id} label={label}
+              flash={flash} items={items.current} highlight={highlight} open={open} />;
             const photo = kind === 'photo' ? spread.boxes[id]?.photo : undefined;
             return <li key={spread.id + ':' + id}>
               <button type="button" className={'content-item' + (flash === id ? ' flash' : '')} aria-label={'Edit ' + label}
@@ -375,7 +421,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       </PanelSection>}
       {template && (kept.length > 0 || keptSettings.length > 0) && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={keptOpen} setExpanded={setKeptOpen} kept={kept} label={keptLabel} settings={keptSettings} writable={writable} place={place}
-        discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), name + ' removed from ' + (cover ? 'the cover' : 'this spread'), true)} />}
+        discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), (item.items ? item.label : name) + ' removed from ' + (cover ? 'the cover' : 'this spread'), true)} />}
       {template && replaced.length > 0 && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={replacedOpen} setExpanded={setReplacedOpen} kept={replaced} label={String(replaced.length)} settings={[]} writable={writable} place={place} replaced
         discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), name + ' discarded', true)} />}
