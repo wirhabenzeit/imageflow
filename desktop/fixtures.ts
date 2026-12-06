@@ -4,8 +4,6 @@ import sharp from 'sharp';
 import type { AuthoringDiagnostic } from '../src/authoring';
 import type { FixtureCellReport, FixtureReport } from '../src/authoring-check';
 import type { TemplateInfo } from '../src/desktop';
-import { removeSetItem } from '../src/photo-sets';
-import { photoSetsSupported } from '../src/project';
 import { fixtureFiles, fixtureProject, fixtureSpread, valuesLabel } from '../src/fixtures';
 import type { FixtureCell, FixtureSourceIds, FixtureValues } from '../src/fixtures';
 import type { PreviewRequest } from '../src/preview';
@@ -98,13 +96,6 @@ export function fixtureDraft(template: TemplateInfo, format: string, cells: Fixt
     const synthetic = fixtureProject(book.project, template, format, coverPages === undefined ? cells : [], ids, values);
     const { markdown } = synthetic;
     const project: Project = synthetic.project;
-    // While books with photo sets are refused (issue 423, until step 4), a fixture book stores none either: it is parsed
-    // like a saved book below, and a layout that declares a set would fail its fixture check on the refusal alone.
-    if (!photoSetsSupported) for (const spread of project.spreads) {
-      for (const state of [spread, spread.pages?.left, spread.pages?.right]) {
-        for (const key of Object.values(state?.sets ?? {}).flat()) removeSetItem(state!, key);
-      }
-    }
     if (coverPages !== undefined) {
       const cell = cells[0];
       const { id: _id, ...cover } = fixtureSpread(cell, template.coverLayouts![cell.layout], ids, '', values?.params);

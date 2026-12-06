@@ -831,7 +831,7 @@ function mergeBox(
   return result;
 }
 
-const layoutKnownKeys = new Set(['definition', 'params', 'boxes', 'elements']);
+const layoutKnownKeys = new Set(['definition', 'params', 'boxes', 'elements', 'sets']);
 
 function mergeLayoutState(
   ctx: MergeCtx,
@@ -878,6 +878,39 @@ function mergeLayoutState(
     boxes[boxId] = mergeBox(ctx, [...path, 'boxes', boxId], `${scopeLabel} → box “${boxId}”`, bBox, lBox, rBox);
   }
   result.boxes = boxes;
+
+  // Photo sets (issue 423): each set's order of item keys merges as a sequence over the items whose box survived the
+  // merge above (`kept`, as list items and spreads do), so an item is in both `sets` and `boxes` or in neither. One
+  // removed on one Mac and edited on the other stays exactly when its box does, where the Mac that kept it had it.
+  // An item always holds a photo, so one whose merged box has none leaves its set, and its box goes with it; a set
+  // left without items has no entry, and a state without sets no `sets`.
+  const bSets = isPlainObject(base?.sets) ? base!.sets : {};
+  const lSets = isPlainObject(local?.sets) ? local!.sets : {};
+  const rSets = isPlainObject(remote?.sets) ? remote!.sets : {};
+  const members = (sets: Record<string, unknown>, set: string) => Array.isArray(sets[set]) ? (sets[set] as unknown[]).filter((key): key is string => typeof key === 'string') : [];
+  const sets: Record<string, string[]> = {};
+  const placed = new Set<string>();
+  for (const set of unionKeys(bSets, lSets, rSets)) {
+    const b = members(bSets, set), l = members(lSets, set), r = members(rSets, set);
+    for (const key of [...b, ...l, ...r]) {
+      const box = has(boxes, key) && isPlainObject(boxes[key]) ? boxes[key] as Record<string, unknown> : undefined;
+      if (box && (typeof box.photo !== 'string' || !box.photo)) delete boxes[key];
+    }
+    const kept = new Set([...l, ...r].filter((key) => has(boxes, key) && !placed.has(key)));
+    const orderWinner = chooseSide(ctx, fieldKind, [...path, 'sets', set]);
+    const ordered = mergeIdSequence(b, l, r, { kept, prefer: orderWinner });
+    if (ordered.conflicted) {
+      recordConflict(ctx, fieldKind, [...path, 'sets', set], `${scopeLabel} → photo set “${set}” order`, {
+        localSummary: 'This Mac’s order',
+        remoteSummary: 'Other Mac’s order',
+        winner: orderWinner,
+      });
+    }
+    // A key is an item of one set of a state at most once (`kept` leaves out those an earlier set took).
+    for (const key of ordered.ids) placed.add(key);
+    if (ordered.ids.length) sets[set] = ordered.ids;
+  }
+  if (Object.keys(sets).length) result.sets = sets;
 
   // Merge elements by ID.
   const bEls = isPlainObject(base?.elements) ? base!.elements : {};

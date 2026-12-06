@@ -8,7 +8,7 @@ import { bundledFontCoverage } from './fonts';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { BuildFailure, Loader } from 'esbuild';
 import type { AuthoringDiagnostic } from '../src/authoring';
-import { coverInstance, parseDocument, photoIndexSchema, photoSetsEditMessage, photoSetsSupported, projectSchema, unsupportedBookMessage, withBookFormat } from '../src/project';
+import { coverInstance, parseDocument, photoIndexSchema, projectSchema, unsupportedBookMessage, withBookFormat } from '../src/project';
 import { placeImported } from '../src/source-placement';
 import type { FixtureMarking, PhotoIndex, Project, ProjectFile, ProjectFiles, RenderProject } from '../src/project';
 import { renderOrigin } from '../src/desktop';
@@ -826,7 +826,6 @@ async function finishImport(book: OpenProject, { project, photoIndex }: ProjectF
     const sheet = sheetIn(project, request.target.spread);
     const placed = sheet && placeImported(sheet, request.target.page, request.target.box, request.kind, imported, layouts);
     if (!placed) throw new Error(request.target.spread === coverInstance ? 'The cover has no layout to place this in.' : 'The selected spread no longer exists.');
-    if (placed.set !== undefined && !photoSetsSupported) throw new Error(photoSetsEditMessage);
   }
   progress?.({ done: imported.length, total: imported.length, saving: true });
   if (checkpoint.mcp) checkpoint.mcp.sources = [...imported];

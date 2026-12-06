@@ -4,7 +4,7 @@ import { describeLayoutChange, dragContent, keptOutside, planLayoutChange, shown
 import type { Layout, Layouts } from '../src/layouts';
 import { discardKeptContent, keepSets, keptItems } from '../src/page-editor';
 import { swapSetItems, takePhotoOut } from '../src/photo-sets';
-import { scopeSpread, spreadSchema, storesGatedSets } from '../src/project';
+import { scopeSpread, spreadSchema } from '../src/project';
 import type { SpreadState } from '../src/project';
 import { applySourcePlan, placeImported, placementNotice, sourcePlacements, sourcePlan } from '../src/source-placement';
 import type { SourceRef } from '../src/source-items';
@@ -190,8 +190,6 @@ test('an import onto a set appends every photo up to max; onto an item it replac
   assert.equal(spread.pages!.right!.sets!.phones.length, 1);
   valid(spread);
   assert.equal(placeImported(spread, 'left', 'hero', 'photo', ['p'], declared), undefined);
-  // While sets are gated the save refuses such a book, and the editor and import say so first.
-  assert.equal(storesGatedSets({ spreads: [spread] }), true);
 });
 
 test('switching to a layout without the set sets it aside as one entry, and switching back shows it again', () => {
