@@ -220,6 +220,8 @@ try {
     await dropOnCover(photo, hero.x + hero.width / 2, hero.y + hero.height / 2);
   }
   await menuAction(app, 'Show Guides');
+  // The menu command reaches the editor asynchronously, and the drops above may still be redrawing the cover.
+  await window.locator('.cover-guides .gutter-guide').nth(1).waitFor({ state: 'attached' });
   assert.equal(await window.locator('.cover-guides .gutter-guide').count(), 2);
   await menuAction(app, 'Show Guides');
 
