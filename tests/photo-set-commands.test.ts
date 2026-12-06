@@ -77,7 +77,7 @@ test('add_set_items appends new items, or inserts them before an item, and names
 });
 
 test('add_set_items is refused as a whole when the set would hold more than its max', () => {
-  failure([{ op: 'add_set_items', spread: 'one', box: 'phones', sources: ['n1', 'n2'] }], 'SET_FULL', /at most 3 photos and has 2, so only 1 photo more fit/);
+  failure([{ op: 'add_set_items', spread: 'one', box: 'phones', sources: ['n1', 'n2'] }], 'SET_FULL', /at most 3 photos and has 2, so only 1 photo more fits\./);
   // Items beyond max count: a set over its limit takes none.
   failure([{ op: 'add_set_items', spread: 'one', box: 'phones', sources: ['n1'] }], 'SET_FULL', /takes no more/, over());
   failure([{ op: 'add_set_items', spread: 'one', box: 'phones', sources: ['nothing'] }], 'SOURCE_NOT_FOUND');
@@ -202,6 +202,16 @@ test('duplicating, clearing a page of and swapping the pages of a spread carry i
   // The blank page keeps the set for its next layout.
   assert.deepEqual(cleared.pages!.right!.sets, { phones: ['phones-r'] });
   assert.equal(cleared.pages!.right!.definition, undefined);
+  // A set kept on a blank page has no layout to look up, and is still reordered and emptied.
+  const blank = () => files({ split: true, pages: { left: { definition: 'dayPage', boxes: {} },
+    right: { boxes: { 'phones-r': item('a'), 'phones-s': item('b') }, sets: { phones: ['phones-r', 'phones-s'] } } } });
+  assert.deepEqual(apply([{ op: 'move_set_item', spread: 'one', page: 'right', box: 'phones', item: 'phones-r', before: null }], blank()).spread.pages!.right!.sets,
+    { phones: ['phones-s', 'phones-r'] });
+  const emptiedBlank = apply([{ op: 'remove_set_item', spread: 'one', page: 'right', box: 'phones', item: 'phones-r' },
+    { op: 'remove_set_item', spread: 'one', page: 'right', box: 'phones', item: 'phones-s' }], blank()).spread.pages!.right!;
+  assert.equal(emptiedBlank.sets, undefined);
+  assert.deepEqual(emptiedBlank.boxes, {});
+  failure([{ op: 'add_set_items', spread: 'one', page: 'right', box: 'phones', sources: ['n1'] }], 'LAYOUT_NOT_FOUND', undefined, blank());
   // Removing a photo takes its items; replacing it keeps them.
   assert.deepEqual(apply([{ op: 'remove_sources', kind: 'photo', sources: ['a'] }]).spread.sets, { phones: ['phones-b'] });
   const replaced = apply([{ op: 'replace_source', source: 'a', with: 'n1' }]);

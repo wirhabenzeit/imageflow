@@ -1030,7 +1030,7 @@ export function createAuthoringService(hooks: Hooks) {
           page: sequence?.spreads[project.spreads.findIndex(({ id }) => id === spread.id)].page,
           kept: template ? inspectedKept(spread, template.spreads) : [],
           // Photo sets (issue 423), for a spread whose shown layouts declare one: each with its items in order.
-          ...(template && inspectedSets(spread, template.spreads).length ? { photoSets: inspectedSets(spread, template.spreads) } : {}),
+          ...((photoSets) => photoSets.length ? { photoSets } : {})(template ? inspectedSets(spread, template.spreads) : []),
           ...(view === 'parameters' && template ? spread.split ? {
             pageDeclarations: Object.fromEntries(['left', 'right'].map(side => [side,
               template.spreads[spread.pages?.[side as 'left' | 'right']?.definition ?? ''] ?? null])),

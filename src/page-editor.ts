@@ -53,12 +53,12 @@ export function inspectedKept(sheet: SpreadState, layouts: Layouts): KeptItem[] 
  * items in order, each as a box reports it (key, photo, crops, parameters) with whether the layout shows it or it is
  * beyond `max`. Empty sets are listed too; sets no shown layout declares are among the kept content instead. */
 export function inspectedSets(sheet: SpreadState, layouts: Layouts) {
-  return shownLayoutStates(sheet).flatMap(({ page, state }) => Object.entries(stateLayout(layouts, state.definition)?.boxes ?? {}).flatMap(([set, box]) => {
+  return shownLayoutStates(sheet).flatMap(({ page, state }) => { const layout = stateLayout(layouts, state.definition); return Object.entries(layout?.boxes ?? {}).flatMap(([set, box]) => {
     if (box.type !== 'photoSet') return [];
-    const items = setItemKeys({ boxes: { [set]: box } }, state, set, { beyondMax: true });
+    const items = setItemKeys(layout!, state, set, { beyondMax: true });
     return [{ set, ...(page ? { page } : {}), label: box.label, ...(box.min !== undefined ? { min: box.min } : {}), ...(box.max !== undefined ? { max: box.max } : {}),
       items: items.map((key, index) => ({ box: key, ...state.boxes[key], shown: box.max === undefined || index < box.max })) }];
-  }));
+  }); });
 }
 
 // Fixed boxes only: a photo set takes photos by dropping them on it.
