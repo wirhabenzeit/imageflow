@@ -1817,7 +1817,11 @@ export function App() {
       setNotice('The book preview is updating; try again in a moment.');
       return;
     }
-    if (owner.type === 'photo') {
+    // An item beyond its set's `max` is not on the page, so there is no photo to select: its popover opens at once.
+    const state = scopeSpread(sheetById(spread), owner.page);
+    const layout = templateOf(spread)?.spreads[state?.definition ?? ''];
+    const beyondMax = owner.type === 'photo' && !boxDeclaration(layout, state, owner.id) && !!boxDeclaration(layout, state, owner.id, { beyondMax: true });
+    if (owner.type === 'photo' && !beyondMax) {
       const blocked = cropBlocked(spread, owner.id, owner.page);
       if (!blocked) {
         startCrop(spread, owner.id, owner.page);
@@ -2001,12 +2005,14 @@ export function App() {
     editCanvas(({ project }) => {
       const fromSheet = sheetIn(project, start.spread), toSheet = sheetIn(project, at.spread);
       const from = editableSpread(fromSheet, start.page);
-      const to = editableSpread(toSheet, at.page);
+      // One state when the photo stays on its spread or page: a page's view is a copy made anew each time, and two copies
+      // would read as two states, so a move within a set would not reorder it.
+      const to = start.spread === at.spread && start.page === at.page ? from : editableSpread(toSheet, at.page);
       if (from?.boxes[start.box]?.photo !== start.source || !to) return;
       const layouts = templateOf(at.spread)?.spreads ?? {};
       ({ full } = dragContent(from, start.box, to, { set: at.set }, stateLayout(layouts, to.definition), layouts, toSheet!));
       keepSets(fromSheet, start.page, from);
-      keepSets(toSheet, at.page, to);
+      if (to !== from) keepSets(toSheet, at.page, to);
     }, () => full ? setFullNotice(at.spread, at.page, full) : sourceTitle(summary!, 'photo', start.source) + ' moved to ' + setLabel(at.spread, at.page, at.set));
     select(at.spread, false, at.page);
   }
@@ -2044,14 +2050,15 @@ export function App() {
     editCanvas(({ project }) => {
       const fromSheet = sheetIn(project, start.spread), toSheet = sheetIn(project, target.spread);
       const from = editableSpread(fromSheet, start.page);
-      const to = editableSpread(toSheet, target.page);
+      // One state when the content stays on its spread or page (see moveOntoSet).
+      const to = start.spread === target.spread && start.page === target.page ? from : editableSpread(toSheet, target.page);
       if (from?.boxes[start.box]?.[start.kind] !== start.source || !to) return;
       if (start.kind === 'text') { swapped = swapContent(from, start.box, to, target.box); return; }
       // Photos follow the photo set rules (dragContent); between fixed boxes it is swapContent.
       const layouts = templateOf(target.spread)?.spreads ?? {};
       ({ swapped, full } = dragContent(from, start.box, to, { box: target.box }, stateLayout(layouts, to.definition), layouts, toSheet!));
       keepSets(fromSheet, start.page, from);
-      keepSets(toSheet, target.page, to);
+      if (to !== from) keepSets(toSheet, target.page, to);
     }, () => full ? setFullNotice(target.spread, target.page, full) : sourceTitle(summary, start.kind, start.source) + (swapped ? ' and ' + sourceTitle(summary, start.kind, swapped) + ' swapped' :
       ' moved to ' + label));
     select(target.spread, false, target.page);
@@ -2116,11 +2123,18 @@ export function App() {
       return;
     }
 
-    const { box, setTarget } = locate(event);
+    // By what is dragged, as dragover located it: a text over a set's target lands on the Markdown box beneath it.
+    const { box, setTarget } = locate(event, event.dataTransfer.types);
     // The photo set a drop lands on, on its target or one of its items: photos dropped there are appended (issue 423).
     const onSet = setTarget ?? (box?.type === 'photo' ? setOf(box.spread, box.page, box.id) : undefined);
     // Kept content dropped on its own spread moves; dropped on another spread it is another use of its source.
     const kept = event.dataTransfer.getData(keptMime);
+    // Kept content is placed in a fixed box. On a photo set of its own spread, target or item alike, it stays kept: adding
+    // it there would show the photo twice once its layout returns.
+    if (kept && onSet && (JSON.parse(kept) as { spread: string }).spread === onSet.spread) {
+      setNotice('Content set aside goes in a box, not in a photo set.');
+      return;
+    }
     if (kept && box && box.type !== 'element') {
       const origin = JSON.parse(kept) as KeptItem & { spread: string };
       if (origin.spread === box.spread) {
