@@ -127,14 +127,21 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
       items.push(manage);
     }
     if (!book.available && row.onRemote) items.push({ type: 'separator' }, { id: 'download', label: 'Download…' });
-    items.push({ type: 'separator' }, ...(!book.available ? [{ id: 'locate', label: 'Locate…' }] : []),
-      { id: 'remove', label: 'Remove from Recents', enabled: !configured || !(state === 'synced' || state === 'unsynced' || state === 'newer' || state === 'removed') });
+    items.push({ type: 'separator' }, ...(!book.available ? [{ id: 'locate', label: 'Locate…' }] : []), removeItem(row));
     return { items, run: (id) => {
       if (id === 'open' || id === 'reveal' || id === 'remove' || id === 'locate') void act(id, book.id);
       else if (id === 'manage') void api?.showSync();
       else if (id === 'download' && book.bookId) void download(book.bookId);
       else void library({ action: id as 'keep-here' | 'sync-again', id: book.id });
     } };
+  }
+  /**
+   * Remove from Recents, for any book on this Mac. One in sync is deleted from sync too, after the main process asks
+   * (`removeSyncingBook`); a book a newer ImageFlow synced stays, as only that version deletes it.
+   */
+  function removeItem({ book, state }: Extract<LibraryRow, { kind: 'local' }>): PopupItem {
+    if (configured && state === 'newer') return { id: 'remove', label: 'Remove from Recents', enabled: false, toolTip: 'Update ImageFlow to remove this book.' };
+    return { id: 'remove', label: configured && book.available && state === 'synced' ? 'Remove from Recents…' : 'Remove from Recents' };
   }
   async function menu(row: LibraryRow, point?: { x: number; y: number }) {
     if (!api || busy) return;
@@ -152,7 +159,8 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
     const name = bookName(book.path);
     const syncState = configured && book.available && state !== 'not-syncing' ? libraryStateLabels[state] : configured && book.available && listing ? libraryStateLabels['not-syncing'] : undefined;
     const progress = downloading(book.bookId);
-    const removable = !configured || !(state === 'synced' || state === 'unsynced' || state === 'newer' || state === 'removed');
+    const remove = removeItem(row);
+    const removable = remove.enabled !== false;
     return <li key={book.id} className={book.available ? 'library-local library-' + state : 'missing'} data-state={state} data-book={book.bookId} {...menuHandlers(row)}>
       <button className="recent-open" disabled={!!busy} onClick={() => void act(book.available ? 'open' : 'locate', book.id)}>
         <span className="recent-cover">{book.cover ? <img src={book.cover} alt="" /> : <img className="recent-cover-icon" src={bookIcon} alt="" />}</span>
@@ -169,7 +177,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
           <button disabled={!!busy} title="Sync this book again, as a new book." onClick={() => void library({ action: 'sync-again', id: book.id })}>Sync Again</button>
         </>}
         {state === 'newer' && configured && book.bookId && <button disabled={!!busy} onClick={() => void library({ action: 'update', bookId: book.bookId! })}>{updateLabel}</button>}
-        {removable && !progress && <button className="recent-remove" aria-label={'Remove ' + name + ' from Recents'} title="Remove from Recents" disabled={!!busy} onClick={() => void act('remove', book.id)}>×</button>}
+        {removable && !progress && <button className="recent-remove" aria-label={'Remove ' + name + ' from Recents'} title={remove.label} disabled={!!busy} onClick={() => void act('remove', book.id)}>×</button>}
       </div>
     </li>;
   }

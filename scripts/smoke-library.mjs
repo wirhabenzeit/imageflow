@@ -227,8 +227,25 @@ try {
   assert.notEqual(again, bookId);
   assert.deepEqual(await keys(bookId), ['deleted.json'], 'the deleted book stays deleted');
   assert.ok((await keys(again)).includes('snapshots'));
+  // Remove from Recents takes a book in sync off the list by deleting it from sync, after asking; Cancel changes nothing.
+  await editor.close();
+  start = await startWindow(app);
+  const synced = start.locator('li[data-book="' + again + '"]');
+  await waitForPage(start, (id) => document.querySelector('li[data-book="' + id + '"]')?.getAttribute('data-state') === 'synced', again);
+  assert.equal(await synced.locator('.recent-remove').count(), 1, 'a synced book can be removed');
+  const entry = (await start.evaluate(() => window.imageflow.recentDocuments())).value.find((book) => book.bookId === again);
+  const removing = 'Remove “Field Notes” from Recents and delete it from sync?';
+  await answer(app, removing, 'Cancel');
+  assert.deepEqual(await start.evaluate((id) => window.imageflow.recentDocument(id, 'remove'), entry.id), { value: null });
+  assert.ok((await asked(app)).includes(removing));
+  assert.ok((await keys(again)).includes('snapshots'), 'Cancel leaves it in sync');
+  assert.equal(await synced.count(), 1, 'Cancel leaves it listed');
+  await answer(app, removing, 'Delete from Sync and Remove');
+  assert.deepEqual(await start.evaluate((id) => window.imageflow.recentDocument(id, 'remove'), entry.id), { value: null });
+  assert.deepEqual(await keys(again), ['deleted.json']);
+  await waitForPage(start, (id) => !document.querySelector('li[data-book="' + id + '"]'), again);
   await closeApp(app);
   app = undefined;
-  console.log('The library smoke passed: a book only on the remote, Download, Delete from Sync with its question, and Removed from sync with Sync Again.');
+  console.log('The library smoke passed: a book only on the remote, Download, Delete from Sync with its question, Removed from sync with Sync Again, and Remove from Recents on a synced book.');
 } catch (error) { console.error(stderr.join('\n')); throw error; }
 finally { if (app) await closeApp(app); await rm(work, { recursive: true, force: true }); }
