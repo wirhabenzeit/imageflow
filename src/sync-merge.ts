@@ -894,7 +894,7 @@ function mergeLayoutState(
     const b = members(bSets, set), l = members(lSets, set), r = members(rSets, set);
     for (const key of [...b, ...l, ...r]) {
       const box = has(boxes, key) && isPlainObject(boxes[key]) ? boxes[key] as Record<string, unknown> : undefined;
-      if (box && typeof box.photo !== 'string') delete boxes[key];
+      if (box && (typeof box.photo !== 'string' || !box.photo)) delete boxes[key];
     }
     const kept = new Set([...l, ...r].filter((key) => has(boxes, key) && !placed.has(key)));
     const orderWinner = chooseSide(ctx, fieldKind, [...path, 'sets', set]);

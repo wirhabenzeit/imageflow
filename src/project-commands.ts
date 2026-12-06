@@ -282,10 +282,12 @@ export function applyProjectCommands(
   // A photo set the state's layout declares, for the set commands; `stored` also accepts one the state keeps for
   // another layout, which can still be emptied or reordered.
   function findSet(state: LayoutState, set: string, stored = false) {
-    const layout = layoutOf(state);
-    const declared = own(layout.boxes, set);
+    // A stored set outlives its layout: on a page cleared to blank, or once the template drops the layout, there is none
+    // to find, and the set can still be emptied or reordered.
+    const layout = stored ? (state.definition ? own(template.spreads, state.definition) : undefined) : layoutOf(state);
+    const declared = layout && own(layout.boxes, set);
     if (declared && declared.type !== 'photoSet') fail('BOX_TYPE_MISMATCH', 'Box ' + set + ' is not a photo set. Use assign_source.');
-    if (!declared && !(stored && own(state.sets ?? {}, set))) fail('BOX_NOT_FOUND', 'Layout ' + state.definition + ' has no photo set ' + set + '.');
+    if (!declared && !(stored && own(state.sets ?? {}, set))) fail('BOX_NOT_FOUND', (layout ? 'Layout ' + state.definition : 'This state') + ' has no photo set ' + set + '.');
     return declared as { max?: number; label?: string } | undefined;
   }
   function findItem(state: LayoutState, set: string, key: string) {
@@ -793,7 +795,7 @@ export function applyProjectCommands(
         // Two items of one set change places in its order; their box states, parameters and crops stay with their keys.
         const fromSet = itemSet(from, operation.from.box);
         if (from === to && fromSet !== undefined && itemSet(to, operation.to.box) === fromSet) {
-          dragContent(from, operation.from.box, to, { box: operation.to.box }, undefined, template.spreads, to);
+          dragContent(from, operation.from.box, to, { box: operation.to.box }, undefined, template.spreads, toSheet as SpreadState);
           changed('Swapped the places of ' + operation.from.box + ' and ' + operation.to.box + ' in photo set ' + fromSet, [fromSheet.id]);
           break;
         }
@@ -804,7 +806,7 @@ export function applyProjectCommands(
         // An item moves as it is dragged (dragContent): into an empty fixed box it moves out of its set, which loses the
         // item, so no item is ever left without a photo; with a filled box, or an item of another set, it swaps content.
         // A filled fixed box and an item swap content either way round: both hold a photo afterwards.
-        if (fromSet !== undefined) dragContent(from, operation.from.box, to, { box: operation.to.box }, undefined, template.spreads, to);
+        if (fromSet !== undefined) dragContent(from, operation.from.box, to, { box: operation.to.box }, undefined, template.spreads, toSheet as SpreadState);
         else swapContent(from, operation.from.box, to, operation.to.box);
         changed((fromSet !== undefined && !displaced?.photo ? 'Moved item ' + operation.from.box + ' of photo set ' + fromSet + ' to '
           : 'Swapped content between ' + operation.from.box + ' and ') + operation.to.box, [fromSheet.id, toSheet.id], fromType === 'markdown');
@@ -838,7 +840,7 @@ export function applyProjectCommands(
         if (operation.sources.length > room) {
           const count = own(state.sets ?? {}, operation.box)?.length ?? 0, photos = (n: number) => n + (n === 1 ? ' photo' : ' photos');
           fail('SET_FULL', 'Photo set ' + operation.box + ' holds at most ' + photos(declared.max!) + ' and has ' + count + ', so ' +
-            (room ? 'only ' + photos(room) + ' more fit' : 'it takes no more') + '. Add fewer photos, or remove items first (remove_set_item).');
+            (room ? 'only ' + photos(room) + ' more ' + (room === 1 ? 'fits' : 'fit') : 'it takes no more') + '. Add fewer photos, or remove items first (remove_set_item).');
         }
         const keys = appendSetItems(state, operation.box, operation.sources.map((photo) => ({ photo })), template.spreads, spread as SpreadState);
         if (at !== undefined) {
