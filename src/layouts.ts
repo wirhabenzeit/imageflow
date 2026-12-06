@@ -3,7 +3,7 @@ import type { Parameter, Parameters } from './parameters';
 import { boxBase, pageSides, scopeSpread, scopeState, storedBoxes } from './project';
 import type { LayoutState, PageSide, PageState, SpreadState, StateLocation, Values } from './project';
 import { hasFacingPages, spanFits, spanRequiredAt } from './format';
-import { boxDeclaration } from './photo-sets';
+import { boxDeclaration, itemSet } from './photo-sets';
 import type { PrintFormat, Span } from './format';
 
 // Switching layouts. A spread keeps one state for all its layouts, keyed by the IDs the template declares: a box,
@@ -56,7 +56,7 @@ export function declarationConflicts(layouts: Record<string, Pick<Layout, 'label
       const first = boxes.get(id);
       if (!first) boxes.set(id, { type: box.type, layout: label });
       else if (first.type !== box.type) {
-        const name = (type: string) => type === 'photo' ? 'a photo box' : 'a Markdown box';
+        const name = (type: string) => type === 'photo' ? 'a photo box' : type === 'photoSet' ? 'a photo set' : 'a Markdown box';
         problems.push('Box ' + id + ' is ' + name(first.type) + ' in ' + first.layout + ' but ' + name(box.type) + ' in ' + label +
           '. A box keeps its type in every layout; use a different ID for a different box.');
       }
@@ -561,16 +561,19 @@ export function swapPages(spread: SpreadState) {
 }
 
 // Whether any layout of the template declares this box (for its content type), element, or parameter. State the
-// current layout does not show but another declares is kept quietly; state no layout declares is reported.
+// current layout does not show but another declares is kept quietly; state no layout declares is reported. A photo
+// set's item is declared when `state.sets` makes it an item of a set some layout declares, and its parameters are the
+// set's (scope `box <set ID>`), whichever layout the state shows.
 export function declaredInTemplate(layouts: Layouts) {
   const boxes = new Map<string, 'photo' | 'markdown'>();
+  const sets = new Set<string>();
   const params = new Set<string>();
   const elements = new Set<string>();
   for (const layout of Object.values(layouts)) {
     for (const id of Object.keys(layout.parameters)) params.add('\0' + id);
     for (const [id, box] of Object.entries(layout.boxes)) {
-      // A set's items are recognised through `sets` once templates can declare sets (issue 423, step 2).
-      if (box.type !== 'photoSet') boxes.set(id, box.type);
+      if (box.type === 'photoSet') sets.add(id);
+      else boxes.set(id, box.type);
       for (const key of Object.keys(box.parameters)) params.add('box ' + id + '\0' + key);
     }
     for (const [id, element] of Object.entries(layout.elements)) {
@@ -578,8 +581,15 @@ export function declaredInTemplate(layouts: Layouts) {
       for (const key of Object.keys(element.parameters)) params.add('element ' + id + '\0' + key);
     }
   }
+  // The declared set a stored box key is an item of, if any.
+  const set = (id: string, state?: Pick<LayoutState, 'sets'>) => {
+    const found = itemSet(state, id);
+    return found !== undefined && sets.has(found) ? found : undefined;
+  };
   return {
-    box: (id: string, kind: Kind) => boxes.get(id) === (kind === 'photo' ? 'photo' : 'markdown'),
+    box: (id: string, kind: Kind, state?: Pick<LayoutState, 'sets'>) => boxes.get(id) === (kind === 'photo' ? 'photo' : 'markdown') ||
+      (kind === 'photo' && !boxes.has(id) && set(id, state) !== undefined),
+    set,
     element: (id: string) => elements.has(id),
     // Scope '' for spread parameters, 'box <id>' or 'element <id>' otherwise.
     param: (scope: string, id: string) => params.has(scope + '\0' + id),

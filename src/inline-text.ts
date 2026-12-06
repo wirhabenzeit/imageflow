@@ -64,7 +64,7 @@ export function textProblem(param: Parameter, value: string) {
 export function saveInlineText(project: Project, template: Parameters<typeof resolveEditPath>[0], spreadId: string,
   layout: string, field: EditTarget, before: string, value: string) {
   const spread = sheetIn(project, spreadId);
-  const current = resolveEditPath(template, layout, field.path, field.page);
+  const current = resolveEditPath(template, layout, field.path, field.page, spread && scopeSpread(spread, field.page));
   if (!spread || (field.page && !spread.split) || scopeSpread(spread, field.page)?.definition !== layout || !current || JSON.stringify(current) !== JSON.stringify(field) ||
       readEdit(project, spread, current) !== before || textProblem(current.param, value) || textEditorOwner(template, layout, field.path)) return false;
   writeEdit(project, spreadId, current, value);

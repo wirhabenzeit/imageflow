@@ -13,7 +13,7 @@ export function textAssignments(book: RenderProject, template: Template) {
   for (const sheet of book.project.spreads) for (const { page, state: spread } of shownLayoutStates(sheet)) {
     const definition = template.spreads[spread.definition];
     if (!definition) continue;
-    const boxes = Object.entries(definition.boxes).filter(([, box]) => box.type === 'markdown')
+    const boxes = Object.entries(definition.boxes).flatMap(([id, box]) => box.type === 'markdown' ? [[id, box] as const] : [])
       .sort(([, a], [, b]) => (a.flowOrder ?? 1) - (b.flowOrder ?? 1));
     for (const [box, { composition }] of boxes) {
       const source = spread.boxes[box]?.text;

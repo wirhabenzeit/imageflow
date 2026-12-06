@@ -62,7 +62,7 @@ function arrange(targets: EditTarget[], template: TemplateInfo, spread: SpreadSt
 export function MarkedFields({ project, spread, template, edits, edit, compact = false, page }: {
   page?: PageSide; compact?: boolean; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; edit: (change: Edit, notice?: string) => void;
 }) {
-  const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page)).filter((target): target is EditTarget => !!target);
+  const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page, scopeSpread(spread, page))).filter((target): target is EditTarget => !!target);
   const fields = (items: EditTarget[], inline: boolean) => items.map((target) => <Field compact={inline} key={target.path} param={target.param} value={readEdit(project, spread, target)}
     change={(value) => edit(({ project: files }) => writeEdit(files, spread.id, target, value), target.param.label + ' updated')} />);
   if (!compact) return fields(targets, false);
@@ -84,7 +84,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   const [drafts, setDrafts] = useState<Record<string, Value>>({});
   // Parameters owned by a template-supplied element editor are edited there; the popover offers it as an action.
   const editors = template.spreads[scopeSpread(spread, page)?.definition ?? '']?.elements ?? {};
-  const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page)).filter((target): target is EditTarget =>
+  const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page, scopeSpread(spread, page))).filter((target): target is EditTarget =>
     !!target && !(target.scope === 'element' && editors[target.owner!]?.editor?.parameters.includes(target.key)));
   const shown = arrange(targets, template, scopeSpread(spread, page) ?? spread, drafts);
   const visible = shownFields(shown);

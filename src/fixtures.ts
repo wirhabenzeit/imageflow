@@ -141,7 +141,8 @@ function layoutInputs(definition: Pick<SpreadDefinition, 'parameters' | 'boxes' 
     .flatMap((param) => param.type === 'list' ? Object.values(param.item) : [param]);
   const boxes = Object.values(definition.boxes);
   return {
-    photos: boxes.filter(({ type }) => type === 'photo').length, markdown: boxes.filter(({ type }) => type === 'markdown').length,
+    // A photo set takes photos as a photo box does.
+    photos: boxes.filter(({ type }) => type === 'photo' || type === 'photoSet').length, markdown: boxes.filter(({ type }) => type === 'markdown').length,
     strings: parameters.filter(({ type }) => type === 'string').length, files: parameters.filter(({ type }) => type === 'file').length,
     sampleFiles: parameters.filter((param) => param.type === 'file' && sampleExtension(param.accept)).length,
   };
@@ -412,17 +413,23 @@ export function fixtureSpread(cell: FixtureCell, definition: Pick<SpreadDefiniti
   // The values of a request for the settings it names, where they are declared (fixtureValues checked them).
   const filledIn = (parameters: Parameters) => ({ ...sampleValues(parameters, cell.case, ids),
     ...Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(parameters, name))) });
+  // A photo set gets sample items in every filled case: `min` of them, at least three where `max` allows, so a layout
+  // shows the set in use. Each item is a photo box state under a key of its own; the empty case has none, as an empty
+  // set stores no entry.
+  const sets = Object.fromEntries(filled ? Object.entries(definition.boxes).flatMap(([box, declared]) => declared.type !== 'photoSet' ? [] :
+    [[box, Array.from({ length: Math.max(declared.min ?? 0, Math.min(3, declared.max ?? 3)) }, (_, i) => box + '-fixture' + (i + 1))]]) : []);
   return {
     id: cell.spread, definition: cell.layout,
     params: filledIn(definition.parameters),
-    // A photo set is no box state of its own; its sample items come with set fixtures (issue 423, step 2).
-    boxes: Object.fromEntries(Object.entries(definition.boxes).flatMap(([box, declared]) => declared.type === 'photoSet' ? [] : [[box, {
-      params: filledIn(declared.parameters),
-      ...(filled ? declared.type === 'photo' ? { photo } : { text } : {}),
-    }]])),
+    boxes: Object.fromEntries(Object.entries(definition.boxes).flatMap(([box, declared]) => declared.type === 'photoSet'
+      ? (sets[box] ?? []).map((key) => [key, { params: filledIn(declared.parameters), photo }]) : [[box, {
+        params: filledIn(declared.parameters),
+        ...(filled ? declared.type === 'photo' ? { photo } : { text } : {}),
+      }]])),
     elements: Object.fromEntries(Object.entries(definition.elements).map(([element, declared]) => [element, {
       params: filledIn(declared.parameters),
     }])),
+    ...(Object.values(sets).some((items) => items.length) ? { sets: Object.fromEntries(Object.entries(sets).filter(([, items]) => items.length)) } : {}),
   };
 }
 

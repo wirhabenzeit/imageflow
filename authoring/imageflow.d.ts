@@ -278,6 +278,12 @@ export type Controls<K extends string = string> = readonly ControlItem<K>[];
 
 export type BoxDeclaration = { type: 'photo' | 'markdown'; label: string; parameters?: Parameters; flowOrder?: number; composition?: string; controls?: Controls };
 /**
+ * A photo set: an ordered list of photos, for spread and page layouts. Each item has the set's `parameters`. The layout
+ * shows the first `max` items; the Book check warns when the set has fewer than `min` or more than `max`. Declare it
+ * with `box.photoSet`.
+ */
+export type PhotoSetDeclaration = { type: 'photoSet'; label: string; parameters?: Parameters; min?: number; max?: number; controls?: Controls };
+/**
  * Props of a template-supplied element editor. `values` holds all of the element's parameters with the draft
  * applied, including changes in the dialog's generated controls as the user makes them, so the editor can preview
  * the whole element; `set` applies the editor's own parameters. Each change is validated and undoable.
@@ -445,7 +451,7 @@ export type SpreadDeclaration = {
   sides?: readonly ('left' | 'right')[];
   parameters?: Parameters;
   controls?: Controls;
-  boxes?: Record<string, BoxDeclaration>;
+  boxes?: Record<string, BoxDeclaration | PhotoSetDeclaration>;
   elements?: Record<string, ElementDeclaration>;
   /** The layout family this layout is a variant of: a key of the template's `layoutFamilies`. */
   family?: string;
@@ -507,7 +513,7 @@ type ElementsChecked<E, D extends Parameters = Parameters, S extends Parameters 
   editor?: ElementEditor<ParameterKeys<E[K]>, ParametersOf<E[K]>, EditorKeys<E[K]> & keyof ParametersOf<E[K]> & string, D, S, EditorSpreadKeys<E[K]> & keyof S & string> }
   & Exact<E[K], ElementDeclaration> & OwnParametersChecked<E[K]> };
 type BoxesChecked<B> = { [K in keyof B]: { controls?: Controls<ParameterKeys<B[K]>> } & (B[K] extends { type: 'photo' } ? { composition?: never } : unknown)
-  & Exact<B[K], BoxDeclaration> & OwnParametersChecked<B[K]> };
+  & Exact<B[K], B[K] extends { type: 'photoSet' } ? PhotoSetDeclaration : BoxDeclaration> & OwnParametersChecked<B[K]> };
 
 // Anchors
 
@@ -523,7 +529,7 @@ export type Anchor = { id: string; title?: string; spread: string; page: number;
 export type BookPhotoPlacement = {
   /** The shown page this placement belongs to, when the spread is shown as pages. */
   readonly side?: 'left' | 'right';
-  /** The box ID in the spread's current layout. */
+  /** The box ID in the spread's current layout, or a photo set item's key: each shown item is a placement of its own. */
   readonly box: string;
   /** The assigned photo's ID, or `null` for an empty box. The same photo placed twice appears in both placements. */
   readonly photoId: string | null;
@@ -539,7 +545,7 @@ export type BookSpread = {
   readonly pages?: Readonly<Partial<Record<'left' | 'right', { readonly layout?: string; readonly photos: readonly BookPhotoPlacement[] }>>>;
   /** Book page numbers: `left` and `right`, only one of them for a single page at a book end, or `number` without facing pages. */
   readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number }>;
-  /** The current layout's photo boxes in declaration order. Content kept from other layouts is not listed. */
+  /** The current layout's photo boxes in declaration order, a photo set's shown items in its place. Content kept from other layouts is not listed. */
   readonly photos: readonly BookPhotoPlacement[];
 };
 /** A box a text flows through, in `BookText.boxes`. */
@@ -609,7 +615,7 @@ export type Credit = { readonly id: string; readonly text: string; readonly url?
  * What a layout's `credits` sees: the spread's saved values, its boxes' and elements' included, and the document's.
  * A photo box has its photo's metadata, such as `credit`, or null when empty.
  */
-export type CreditContext<P = Values, D = Values, E = Record<string, { params: Values }>, B = Record<string, { params: Values; photo?: Photo | null }>> =
+export type CreditContext<P = Values, D = Values, E = Record<string, { params: Values }>, B = Record<string, { params: Values; photo?: Photo | null; items?: readonly PhotoSetItem[] }>> =
   { params: P; document: D; elements: E; boxes: B };
 
 // Render context
@@ -646,28 +652,42 @@ export type ListItemValues = { id: string; [field: string]: string | number | bo
 export type Values = Record<string, string | number | boolean | ListItemValues[]>;
 
 type ValuesOf<T> = T extends { parameters: infer P } ? ParameterValues<P> : {};
+/**
+ * An item of a photo set, as `ctx.boxes[set].items` lists it in saved order. `id` is the item's key: `item` on
+ * `ctx.PhotoBox` and `ctx.Caption` takes it, and it names the item's parameters in `ctx.edit` and `ctx.Text`, such as
+ * `` `boxes.${item.id}.caption` ``. `params` are the set's parameters with this item's values.
+ */
+export type PhotoSetItem<P = Values> = { readonly id: string; readonly photo: Photo | null; readonly params: P };
 type BoxContext<B> = B extends { type: 'photo' }
   ? { params: ValuesOf<B>; photo: Photo | null }
-  : { params: ValuesOf<B>; text: FlowPosition | null };
+  : B extends { type: 'photoSet' }
+    ? { items: readonly PhotoSetItem<ValuesOf<B>>[] }
+    : { params: ValuesOf<B>; text: FlowPosition | null };
 
-type BoxIds<S extends SpreadDeclaration, T extends 'photo' | 'markdown'> =
+type BoxIds<S extends SpreadDeclaration, T extends 'photo' | 'markdown' | 'photoSet'> =
   { [K in keyof S['boxes'] & string]: NonNullable<S['boxes']>[K] extends { type: T } ? K : never }[keyof S['boxes'] & string];
 /** Column count of a Markdown box, also as a numeric string such as an enum option `'2'`. */
 export type Columns = number | `${number}`;
 
 type ParameterKeys<T> = T extends { parameters?: infer P } ? keyof NonNullable<P> & string : never;
 type NestedPaths<Group extends string, R> = { [K in keyof R & string]: `${Group}.${K}.${ParameterKeys<R[K]>}` }[keyof R & string];
-/** A parameter that `edit` can point at: `heading`, `document.paper`, `elements.grid.firstWeekday`, or `boxes.hero.showCaption`. */
+/** A box's parameter paths; a photo set's items are named by their keys, which only the saved book knows. */
+type BoxPaths<R> = { [K in keyof R & string]: `boxes.${R[K] extends { type: 'photoSet' } ? string : K}.${ParameterKeys<R[K]>}` }[keyof R & string];
+/**
+ * A parameter that `edit` can point at: `heading`, `document.paper`, `elements.grid.firstWeekday`, or `boxes.hero.showCaption`;
+ * for an item of a photo set, `` `boxes.${item.id}.caption` ``.
+ */
 export type EditPath<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> =
   | ParameterKeys<S> | `document.${keyof D & string}`
-  | NestedPaths<'elements', NonNullable<S['elements']>> | NestedPaths<'boxes', NonNullable<S['boxes']>>;
+  | NestedPaths<'elements', NonNullable<S['elements']>> | BoxPaths<NonNullable<S['boxes']>>;
 type StringKeys<P> = { [K in keyof P & string]: P[K] extends { type: 'string' } ? K : never }[keyof P & string];
 type StringParameterKeys<T> = T extends { parameters?: infer P } ? StringKeys<NonNullable<P>> : never;
 type NestedStringPaths<Group extends string, R> = { [K in keyof R & string]: `${Group}.${K}.${StringParameterKeys<R[K]>}` }[keyof R & string];
+type BoxStringPaths<R> = { [K in keyof R & string]: `boxes.${R[K] extends { type: 'photoSet' } ? string : K}.${StringParameterKeys<R[K]>}` }[keyof R & string];
 /** A string parameter that `Text` can show: `heading`, `document.title`, `elements.map.label`, or `boxes.hero.credit`. */
 export type TextPath<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> =
   | StringParameterKeys<S> | `document.${StringKeys<D>}`
-  | NestedStringPaths<'elements', NonNullable<S['elements']>> | NestedStringPaths<'boxes', NonNullable<S['boxes']>>;
+  | NestedStringPaths<'elements', NonNullable<S['elements']>> | BoxStringPaths<NonNullable<S['boxes']>>;
 /** Attributes returned by `edit`. Spread them onto the node that shows the parameters. */
 export type EditMarker = { 'data-edit'?: string };
 /** Attributes returned by `issue`. Spread them onto a native node or any platform component, including `Spread`. */
@@ -714,7 +734,18 @@ export type TextProps<Path extends string = string> = Styling & Placement & Issu
  * thumbnails, previews, checks, presentation and export show an empty node. Line breaks show as typed
  * (`white-space: pre-wrap`); template CSS and `style` take precedence.
  */
-export type CaptionProps<Box extends string = string> = Styling & Placement & IssueMarker & Decorative & Language & { box: Box; as?: TextTag; placeholder?: string };
+export type CaptionProps<Box extends string = string> = Styling & Placement & IssueMarker & Decorative & Language & {
+  box: Box;
+  /** On a photo set, the item whose photo's caption it shows: one of `ctx.boxes[box].items`, by its `id`. Only for a set. */
+  item?: string;
+  as?: TextTag; placeholder?: string;
+};
+/**
+ * Props of `ctx.PhotoSetTarget`: where photo set `id` takes more photos. In the editor it is a place to drop photos, drawn
+ * like an empty photo box; a layout preview shows a photo glyph there. It prints nothing, and thumbnails, the Book check,
+ * presentation and export draw nothing.
+ */
+export type PhotoSetTargetProps<Set extends string = string> = Styling & Placement & { id: Set };
 
 /** In page layouts, page() is local to ctx.side and spread() throws. Otherwise the format is applied: `ctx.geometry.page('left', 'bleed')`. */
 export type BoundGeometry = {
@@ -738,6 +769,7 @@ export type RenderView = 'canvas' | 'thumbnail' | 'layout-preview' | 'export';
 export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = {
   params: ValuesOf<S>;
   document: ParameterValues<D>;
+  /** Each box's values; a photo set's are its `items`, the first `max` in saved order. */
   boxes: { [K in keyof S['boxes']]: BoxContext<S['boxes'][K]> };
   elements: { [K in keyof S['elements']]: { params: ValuesOf<S['elements'][K]> } };
   /** Book page numbers of this spread's pages: `left` and `right`, or `number` for a page without facing pages. */
@@ -780,12 +812,16 @@ export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D ext
   book: BookContext;
   /** The geometry helpers for this spread's format: `<ctx.PhotoBox id="hero" rect={ctx.geometry.page('left', 'bleed')} />`. */
   geometry: BoundGeometry;
-  /** `PhotoBox` limited to this layout's photo box IDs: `<ctx.PhotoBox id="hero" />` fails type checking for unknown IDs. */
-  PhotoBox<I extends BoxIds<S, 'photo'>>(props: Styling & Placement & EditMarker & IssueMarker & Decorative & {
+  /**
+   * `PhotoBox` limited to this layout's photo box IDs: `<ctx.PhotoBox id="hero" />` fails type checking for unknown IDs.
+   * For a photo set, `item` names the item to draw: `<ctx.PhotoBox id="phones" item={item.id} />` for each of
+   * `ctx.boxes.phones.items`. A set needs `item`, and a photo box takes none.
+   */
+  PhotoBox<I extends BoxIds<S, 'photo'> | BoxIds<S, 'photoSet'>>(props: Styling & Placement & EditMarker & IssueMarker & Decorative & {
     id: I;
     /** Renders the photo yourself; `box.params` is typed from this box's declared parameters. See `PhotoRender`. */
-    children?: (photo: PhotoRender, box: PhotoBoxState<I, ValuesOf<S['boxes'][I]>>) => ImageFlowNode;
-  }): ImageFlowElement;
+    children?: (photo: PhotoRender, box: PhotoBoxState<I extends BoxIds<S, 'photoSet'> ? string : I, ValuesOf<S['boxes'][I]>>) => ImageFlowNode;
+  } & (I extends BoxIds<S, 'photoSet'> ? { item: string } : { item?: never })): ImageFlowElement;
   /** `MarkdownBox` limited to this layout's Markdown box IDs. */
   MarkdownBox(props: Styling & Placement & EditMarker & IssueMarker & Decorative & Language & { id: BoxIds<S, 'markdown'>; columns?: Columns; rects?: readonly Rect[]; alignHeads?: boolean }): ImageFlowElement;
   /** `Element` limited to this layout's element IDs. */
@@ -799,14 +835,17 @@ export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D ext
    * Shows the caption of a photo box's photo and makes it editable by clicking it, limited to this layout's photo box
    * IDs: `<ctx.Caption box="hero" as="figcaption" rect={...} />`.
    */
-  Caption(props: CaptionProps<BoxIds<S, 'photo'>>): ImageFlowElement;
+  Caption(props: (CaptionProps<BoxIds<S, 'photo'>> & { item?: never }) | (CaptionProps<BoxIds<S, 'photoSet'>> & { item: string })): ImageFlowElement;
+  /** Where one of this layout's photo sets takes more photos: `<ctx.PhotoSetTarget id="phones" rect={slot} />`. See `PhotoSetTargetProps`. */
+  PhotoSetTarget(props: PhotoSetTargetProps<BoxIds<S, 'photoSet'>>): ImageFlowElement;
 };
 
 /** The render context of a spread declared as a plain object, without the `spread` builder. */
 export type UntypedRenderContext = {
   params: Values;
   document: Values;
-  boxes: Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null }>;
+  /** A photo set has `items` (see `PhotoSetItem`) and no `params` of its own. */
+  boxes: Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null; items?: readonly PhotoSetItem[] }>;
   elements: Record<string, { params: Values }>;
   pageNumbers: { left?: number; right?: number; number?: number };
   side?: 'left' | 'right' | 'page';
@@ -824,6 +863,7 @@ export type UntypedRenderContext = {
   Element: typeof Element;
   Text(props: TextProps): ImageFlowElement;
   Caption(props: CaptionProps): ImageFlowElement;
+  PhotoSetTarget(props: PhotoSetTargetProps): ImageFlowElement;
 };
 
 /**
@@ -834,7 +874,7 @@ export type UntypedRenderContext = {
  * on, as in `render`; `book.texts` lists every text the book places with its header and boxes, so a page without a
  * Markdown box can name its anchor after the text beside it.
  */
-export type AnchorContext<P = Values, D = Values, B = Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null }>> =
+export type AnchorContext<P = Values, D = Values, B = Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null; items?: readonly PhotoSetItem[] }>> =
   { params: P; document: D; boxes: B; spread: string; side?: 'left' | 'right'; book: { readonly texts: readonly BookText[] } };
 
 /** Type-only marker: the document parameters a spread's render context was typed with. Never set it yourself. */
@@ -859,7 +899,7 @@ export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issu
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
   'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' |
   'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' |
-  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers';
+  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets';
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 
@@ -871,7 +911,7 @@ export const capabilities: readonly Capability[];
  * upper-left corner, so `geometry` has only the helpers that need no format. `edit`, `Text` and `Caption` mark nodes
  * for editing on the cover as on a page.
  */
-export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
+export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox' | 'PhotoSetTarget'> & {
   cover: ResolvedCover;
   /** The interior's page count, blank pages included, that the cover's spine is sized for. */
   interiorPageCount: number;
@@ -926,7 +966,7 @@ export type OpeningSpread<L extends string = string> = { layout: L; params?: Val
 /** Declares one spread with a render context typed from its own declarations and the template's document parameters. */
 export type SpreadBuilder<D extends Parameters, IsPage extends boolean = false> = <
   const P extends Parameters = {},
-  const B extends Record<string, BoxDeclaration> = {},
+  const B extends Record<string, BoxDeclaration | PhotoSetDeclaration> = {},
   const E extends Record<string, ElementDeclaration> = {},
   const F extends string = never,
 >(definition: {
@@ -948,7 +988,8 @@ export type SpreadBuilder<D extends Parameters, IsPage extends boolean = false> 
    * book collects them in `ctx.book.credits`.
    */
   credits?(context: CreditContext<ParameterValues<P>, ParameterValues<D>, { [K in keyof E]: { params: ValuesOf<E[K]> } },
-    { [K in keyof B]: B[K] extends { type: 'photo' } ? { params: ValuesOf<B[K]>; photo: Photo | null } : { params: ValuesOf<B[K]> } }>): readonly CreditDeclaration[];
+    { [K in keyof B]: B[K] extends { type: 'photo' } ? { params: ValuesOf<B[K]>; photo: Photo | null }
+      : B[K] extends { type: 'photoSet' } ? { items: readonly PhotoSetItem<ValuesOf<B[K]>>[] } : { params: ValuesOf<B[K]> } }>): readonly CreditDeclaration[];
   /** The layout family this layout is a variant of: a key of the template's `layoutFamilies`. */
   family?: F;
   /** Tags that tell this variant apart from the others in its family, such as `{ size: '3x3' }`. Pickers read them. */
@@ -1166,8 +1207,11 @@ export type PhotoBoxState<I extends string = string, P = Values> = { id: I; uid:
  * `<PhotoBox id="hero">{(photo, box) => <svg>…<image href={photo.src} {...photo.image} preserveAspectRatio="none" /></svg>}</PhotoBox>`.
  * ImageFlow still owns assignment, cropping, rendition choice, resolution checks and image loading; the callback must
  * draw the photo at `photo.image` for the printed crop to match. It is not called for an empty box.
+ *
+ * For a photo set `id`, `item` names the item to draw, one of `ctx.boxes[id].items` by its `id`; the item is drawn, cropped
+ * and edited as a photo box of its own, and a render callback receives its key as `box.id`.
  */
-export function PhotoBox(props: Styling & Placement & EditMarker & IssueMarker & Decorative & { id: string; children?: (photo: PhotoRender, box: PhotoBoxState) => ImageFlowNode }): ImageFlowElement;
+export function PhotoBox(props: Styling & Placement & EditMarker & IssueMarker & Decorative & { id: string; item?: string; children?: (photo: PhotoRender, box: PhotoBoxState) => ImageFlowNode }): ImageFlowElement;
 /** A top-level block of a Markdown text, as a composition receives it. */
 export type TextBlock = {
   /** A thematic break is a `rule`; code blocks and raw HTML are not part of the text. */
@@ -1228,6 +1272,13 @@ export const box: {
    */
   photos<const K extends string, const P extends Parameters = {}>(ids: readonly K[], label: (id: K, index: number) => string, parameters?: P & ParametersChecked<P>):
     { [Id in K]: { type: 'photo'; label: string; parameters: P } };
+  /**
+   * A photo set, for spread and page layouts: an ordered list of photos, each an item with `parameters`, such as
+   * `phones: box.photoSet('Phone photos', { max: 60, parameters: { caption } })`. `min` and `max` are non-negative
+   * integers; the layout shows the first `max` items. Included in the contract-1 baseline (`photo-sets`).
+   */
+  photoSet<const P extends Parameters = {}>(label: string, options?: { min?: number; max?: number; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string> }):
+    { type: 'photoSet'; label: string; parameters: P; min?: number; max?: number; controls?: Controls<keyof P & string> };
 };
 
 // Geometry

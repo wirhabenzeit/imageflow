@@ -27,7 +27,7 @@ import { animateReorder, reorderOffsets } from './reorder-motion';
 import type { ReorderOffset } from './reorder-motion';
 import type { PrintSide, ResolvedFormat } from './format';
 import { coverInstance, coverSheet, frameView, scopeSpread, scopeState, sheetIn } from './project';
-import { expandedBoxes } from './photo-sets';
+import { boxDeclaration, expandedBoxes, setCountFindings } from './photo-sets';
 import { sheetTemplate } from './cover-sheet';
 import type { FixtureMarking, PageSide, RenderProject, SpreadState, Values } from './project';
 import { composeHtml, markdownToHtml } from './markdown';
@@ -39,7 +39,7 @@ import type { ListItem } from './parameters';
 import { fileErrors } from './file-findings';
 import type { Parameters } from './parameters';
 import { flow } from './text-flow';
-import { declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
+import { coverPhotoSets, declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
 import { bookIndex, chooseFormat, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, unsupportedTemplate, textComposition } from './template';
 import type { AnchorLookup, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
@@ -145,7 +145,8 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
   }
   const definition = template.spreads[spread.definition];
   // The sheet draws the spread's own layout, or one layout per page container (ADR 0009). Each drawn layout must
-  // draw each of its boxes exactly once, and nothing it does not declare.
+  // draw each of its boxes exactly once, and nothing it does not declare. A photo set's boxes are the items it shows,
+  // the first `max` (src/photo-sets.ts): each is drawn once, and the set's own ID and its items beyond `max` are not.
   const drawnPages = (['left', 'right'] as const).filter((side) => sheet.querySelector('[' + pageAttribute + '="' + side + '"]'));
   if (drawnPages.length && !spread.split) throw new Error(where + ' draws page containers (' + pageAttribute + '), which only ImageFlow draws for a spread shown as pages.');
   const scopes = new Map((drawnPages.length ? drawnPages : [undefined]).map((page) => {
@@ -153,7 +154,8 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
     const layout = id !== undefined && Object.hasOwn(template.spreads, id) ? template.spreads[id] : undefined;
     const shown: Pick<Template['spreads'][string], 'boxes' | 'elements' | 'parameters'> | undefined = layout ?? (page && id === undefined ? { boxes: {}, elements: {}, parameters: {} } : undefined);
     if (!shown) throw new SpreadError(where + ' draws the ' + page + ' page without a known layout.', spread.id, { page });
-    return [page, { layout: shown, boxes: new Set(Object.keys(shown.boxes)), elements: new Set(Object.keys(shown.elements)) }] as const;
+    const expanded = expandedBoxes(shown, scopeState(spread, page));
+    return [page, { layout: shown, expanded, boxes: new Set(Object.keys(expanded)), elements: new Set(Object.keys(shown.elements)) }] as const;
   }));
   const bounds = sheet.getBoundingClientRect();
   const mmPerPixel = format.spreadWidth / bounds.width;
@@ -172,9 +174,11 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
     warn(parameterWarnings(definition.parameters, undeclared('', definition.parameters, saved.params), 'Layout'),
       { code: 'parameter-invalid', ...onPage(page), suggestion: parameterFix });
     for (const [id, state] of Object.entries(saved.boxes)) {
-      const box = Object.hasOwn(definition.boxes, id) ? definition.boxes[id] : undefined;
+      // A set item, beyond `max` too, is checked against its set's parameters; one of a set this layout lacks keeps
+      // quietly what another layout's set declares.
+      const box = boxDeclaration(definition, saved, id, { beyondMax: true });
       const kind = state.photo ? 'photo' : state.text ? 'text' : undefined;
-      if (kind && !declared.box(id, kind)) {
+      if (kind && !declared.box(id, kind, saved)) {
         warn(['Content saved for box ' + id + ' fits no box of this template.'], { code: 'content-undeclared', ...onPage(page), box: id,
           source: state.photo ?? state.text, suggestion: 'Declare a ' + (kind === 'photo' ? 'photo' : 'markdown') + ' box ' + id +
             ' in a layout, or discard the saved assignment with clear_box (spread ' + spread.id + ', box ' + id + ').' });
@@ -182,7 +186,7 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
       }
       if (box && kind && (kind === 'photo') !== (box.type === 'photo')) continue;
       const parameters = box?.parameters ?? {};
-      warn(parameterWarnings(parameters, undeclared('box ' + id, parameters, state.params), box?.label ?? 'Box ' + id),
+      warn(parameterWarnings(parameters, undeclared('box ' + (declared.set(id, saved) ?? id), parameters, state.params), box?.label ?? 'Box ' + id),
         { code: 'parameter-invalid', ...onPage(page), box: id, suggestion: parameterFix });
     }
     for (const [id, state] of Object.entries(saved.elements)) {
@@ -234,7 +238,7 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
     const page = pageOf(node);
     // On a sheet shown as pages, a mark outside every drawn page belongs to no layout, so none of its paths resolve.
     const definition = scopes.has(page) ? scopeSpread(spread, page)?.definition ?? '' : undefined;
-    const unknown = node.dataset.edit!.split(' ').filter(Boolean).filter((path) => definition === undefined || !resolveEditPath(template, definition, path));
+    const unknown = node.dataset.edit!.split(' ').filter(Boolean).filter((path) => definition === undefined || !resolveEditPath(template, definition, path, undefined, scopeSpread(spread, page)));
     if (unknown.length) unknownAt.set(page, new Set([...unknownAt.get(page) ?? [], ...unknown]));
   }
   for (const [page, unknown] of unknownAt) {
@@ -249,11 +253,11 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
     const name = page ? declaredName(found) : id;
     const at = onPage(page);
     if (!scope) throw new SpreadError(where + ' renders ' + declaredName(found) + ' outside the layouts it draws.', spread.id, { page });
-    const { layout } = scope;
+    const { layout, expanded } = scope;
     if (found.kind === 'element') {
       if (!scope.elements.delete(id)) throw new SpreadError(where + ' renders an unknown or duplicate element: ' + name + '.', spread.id, { page });
     } else {
-      if (!scope.boxes.delete(id) || layout.boxes[id].type !== found.boxType) {
+      if (!scope.boxes.delete(id) || expanded[id].type !== found.boxType) {
         throw new SpreadError(where + ' renders an unknown, duplicate, or incompatible box: ' + name + '.', spread.id, { page });
       }
       if (!box.clientWidth || !box.clientHeight) throw new SpreadError(where + ' · ' + name + ' has no area.', spread.id, { page });
@@ -261,12 +265,12 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
       const assignment = scopeState(spread, page)?.boxes[id];
       // One whose preview is still loading is not missing: its picture comes.
       if (assignment?.photo && box.hasAttribute('data-empty') && !photos?.pending(assignment.photo)) {
-        errors.push(issue(layout.boxes[id].label + ' is missing photo ' + assignment.photo + '.', {
+        errors.push(issue(expanded[id].label + ' is missing photo ' + assignment.photo + '.', {
           code: 'photo-missing', box: id, ...at, source: assignment.photo, sourceKind: 'photo',
           suggestion: 'Restore the original file, import it again with import_sources, or assign another photo to box ' + id + '.',
         }));
       }
-      const finding = photoResolutionIssue(box, resolution?.min, mmPerPixel, layout.boxes[id].label, assignment?.photo);
+      const finding = photoResolutionIssue(box, resolution?.min, mmPerPixel, expanded[id].label, assignment?.photo);
       if (finding) errors.push(issue(finding.message, { ...finding, box: id, ...at }));
       if (assignment?.photo && photos) countResolution(photos.resolution, box.dataset.ppi === undefined ? undefined : Number(box.dataset.ppi),
         { ...(location.cover ? { cover: true } : { spread: spread.id }), ...at, box: id, source: assignment.photo });
@@ -279,7 +283,7 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
     if (rect.left < bounds.left - 1 || rect.top < bounds.top - 1 ||
         rect.right > bounds.right + 1 || rect.bottom > bounds.bottom + 1) {
       const owner = found.kind === 'element' ? { element: id } : { box: id };
-      errors.push(issue((layout.boxes[id]?.label ?? layout.elements[id]?.label ?? id) + ' extends outside the bleed.', {
+      errors.push(issue((expanded[id]?.label ?? layout.elements[id]?.label ?? id) + ' extends outside the bleed.', {
         code: 'outside-bleed', ...owner, ...at,
         details: Object.fromEntries(Object.entries(overshoot).filter(([, value]) => value > 0)),
         suggestion: 'Change the template CSS so this ' + (owner.box ? 'box' : 'element') + ' stays within the sheet, which includes the bleed.',
@@ -342,6 +346,8 @@ function layoutStateFindings(book: RenderProject, definition: Template['spreads'
     if (source?.outOfDate) warnings.push({ ...at, message: 'The photo is shown as it was before its latest edit in its source. Export prints it as it is now.',
       code: 'source-out-of-date', box, source: id || undefined, suggestion: 'Return to Lightroom’s Library, or choose Refresh from Lightroom Classic in the asset’s menu.' });
   }
+  // A photo set is never an empty box: it is checked against its `min` and `max` instead.
+  warnings.push(...setCountFindings(definition, state, place).map((finding) => ({ ...at, ...finding })));
   return { errors, warnings };
 }
 
@@ -1317,9 +1323,11 @@ function inspectElements(sheet: HTMLElement, spread: SpreadState, template: Temp
     // or element shows a declared layout, never the blank page.
     const state = scopeState(spread, page)!;
     const definition = template.spreads[state.definition!];
-    const box = declared === 'box', kind = box ? definition.boxes[id].type : 'element';
+    // A drawn box is a declared box or a shown photo set item (src/photo-sets.ts).
+    const declaredBox = declared === 'box' ? boxDeclaration(definition, state, id)! : undefined;
+    const box = !!declaredBox, kind = declaredBox ? declaredBox.type : 'element';
     const prefix = (box ? 'boxes.' : 'elements.') + id + '.';
-    const parameters = box ? definition.boxes[id].parameters : definition.elements[id].parameters;
+    const parameters = declaredBox ? declaredBox.parameters : definition.elements[id].parameters;
     const source = box ? state.boxes[id]?.photo ?? state.boxes[id]?.text : undefined;
     const photo = box && kind === 'photo' ? state.boxes[id]?.photo : undefined;
     return { spread: spread.id, id, ...onPage(page), kind, boundsMm: measuredBounds(node, sheet, format), upright: upright(node, sheet),
@@ -1592,7 +1600,8 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   const sheets = previews.map(({ definition, spread, crop }, n) => {
     const { sheet, boxes } = validateSpread(containers[n], spread, template, format, definition, [], []);
     const sources = new Map<string, { targets: HTMLElement[]; groups: number[]; next: number; composition?: string }>();
-    const order = Object.entries(template.spreads[definition].boxes).sort(([, a], [, b]) => (a.flowOrder ?? 1) - (b.flowOrder ?? 1));
+    const order = Object.entries(template.spreads[definition].boxes).flatMap(([id, box]) => box.type === 'photoSet' ? [] : [[id, box] as const])
+      .sort(([, a], [, b]) => (a.flowOrder ?? 1) - (b.flowOrder ?? 1));
     for (const [box, { composition }] of order) {
       const source = spread.boxes[box]?.text;
       if (!source || book.texts[source] === undefined || !boxes.has(box)) continue;
@@ -2495,8 +2504,8 @@ export async function startRender(root: HTMLElement) {
     const declaration = declarationWarnings(exported, templateSchema as unknown as Schema);
     const declared = templateSchema.safeParse(exported);
     // A field under its name from before 1.0.0, or a feature removed before it, stops the load with its replacement,
-    // also where the schema would ignore it.
-    const retired = [...renamedFields(exported), ...removedFeatures(exported)];
+    // also where the schema would ignore it; so does a photo set on the cover, with what to declare there instead.
+    const retired = [...renamedFields(exported), ...removedFeatures(exported), ...coverPhotoSets(exported)];
     if (!declared.success || retired.length) {
       // A misspelt property often causes the schema error, such as `lable` leaving `label` missing: name it too.
       const issues = loadIssues(retired,
@@ -2656,7 +2665,7 @@ export async function startRender(root: HTMLElement) {
         inlineTextFrame(root, node, captionParameter, book.photos[photo].caption ?? '', post, editorURL.slice(0, -1), captionKey);
         return;
       }
-      const field = state && resolveEditPath(info!, state.definition, path, side);
+      const field = state && resolveEditPath(info!, state.definition, path, side, state);
       const nodes = [...root.querySelectorAll<HTMLElement>('[data-edit]')].filter((node) => node.dataset.edit === path && pageOf(node) === side);
       const node = nodes[Number(query.get('occurrence')) || 0];
       if (!spread || !node?.hasAttribute('data-inline-text') || field?.param.type !== 'string' || query.has('readonly') || textEditorOwner(info!, state?.definition ?? '', path)) {

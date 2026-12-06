@@ -25,8 +25,10 @@ export function layoutPreviewKey(summary: ProjectSummary, template: TemplateInfo
       // missing blank pages through `split`, and the sheet footprint that determines every later page number.
       return [item.id, !!item.split, layoutFootprint(item, template.spreads), shownLayoutStates(item).map(({ page, state }) => {
         const layout = template.spreads[state.definition];
+        // The order of a photo set's items is the index's order of their photos (`sets`, issue 423); only a state that
+        // has sets adds it, so other keys stay as they were.
         return [page, state.definition, layout?.span, layout?.declaresAnchors || layout?.declaresCredits ? state.params : null,
-          layout?.declaresCredits ? [state.elements, state.boxes] : null];
+          layout?.declaresCredits ? [state.elements, state.boxes] : null, ...(state.sets ? [state.sets] : [])];
       }), placed(item), shownLayoutStates(item).flatMap(({ page, state }) =>
         Object.entries(state.boxes).flatMap(([box, { text }]) => text ? [[page, box, text]] : []))];
     }),

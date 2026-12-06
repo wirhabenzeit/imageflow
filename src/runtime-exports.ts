@@ -72,6 +72,9 @@ export const contract1Capabilities = [
   // `coverFormats` and `coverLayouts`: the book's exterior cover as one sheet, sized by the printer's specification.
   // Until beta.30 an extension that cover templates had to name in `requires`; the name stays accepted there.
   'physical-covers',
+  // `box.photoSet`: an ordered list of photos in a spread or page layout, drawn item by item with `item` on
+  // ctx.PhotoBox and ctx.Caption, with ctx.PhotoSetTarget where the editor takes more (#423).
+  'photo-sets',
 ] as const;
 // All supported features, including the baseline names accepted in older templates' `requires` lists. Until the
 // first public release the baseline stays open and new features join it (ADR 0008); after it, additive extensions

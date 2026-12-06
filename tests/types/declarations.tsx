@@ -582,3 +582,40 @@ defineTemplate({ id: 'ends', version: '1', contract: 1, format, spreads: ({ spre
 }) });
 // @ts-expect-error output.fonts was removed.
 printFormat({ label: 'F', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5), pageCount: { min: 2, max: 20, step: 2 }, output: { fonts: { allowType3: false, allowSystemFonts: false } } });
+
+// Photo sets (#423): a set's items are drawn one by one by their key, `item` only on a set, and its parameters are
+// named by the item's key.
+defineTemplate({ id: 'sets', version: '1', contract: 1, format, spreads: ({ spread, page }) => ({
+  a: spread({ label: 'A', boxes: { hero: box.photo('Hero', caption), phones: box.photoSet('Phone photos', { min: 0, max: 60, parameters: caption }) },
+    credits: (ctx) => ctx.boxes.phones.items.flatMap((item) => item.photo?.credit ? [{ id: item.id, text: item.photo.credit }] : []),
+    render: (ctx) => <Spread>
+      {ctx.boxes.phones.items.map((item) => <div key={item.id} {...ctx.edit(`boxes.${item.id}.caption`)}>
+        <ctx.PhotoBox id="phones" item={item.id}>{(photo, state) => <img src={photo.src} alt={state.id + state.params.caption} />}</ctx.PhotoBox>
+        <ctx.Caption box="phones" item={item.id} />
+        <ctx.Text parameter={`boxes.${item.id}.caption`} />
+        {item.params.caption.toUpperCase()}
+      </div>)}
+      <ctx.PhotoSetTarget id="phones" rect={{ x: 0, y: 0, width: 10, height: 10 }} />
+      <ctx.PhotoBox id="hero" />
+      <ctx.Caption box="hero" />
+      {/* @ts-expect-error A set needs the item to draw. */}
+      <ctx.PhotoBox id="phones" />
+      {/* @ts-expect-error A photo box has no items. */}
+      <ctx.PhotoBox id="hero" item="x" />
+      {/* @ts-expect-error A set needs the item whose caption it shows. */}
+      <ctx.Caption box="phones" />
+      {/* @ts-expect-error Only a set takes photos there. */}
+      <ctx.PhotoSetTarget id="hero" />
+      {/* @ts-expect-error A set has items, not parameters of its own. */}
+      {ctx.boxes.phones.params}
+    </Spread> }),
+  b: page({ label: 'B', boxes: { phones: box.photoSet('Phone photos', { max: 36 }) }, render: () => <Page /> }),
+  // @ts-expect-error A set has no flow order.
+  c: spread({ label: 'C', boxes: { phones: { type: 'photoSet', label: 'Phones', flowOrder: 1 } }, render: () => <Spread /> }),
+  // @ts-expect-error A set's controls name its own parameters.
+  d: spread({ label: 'D', boxes: { phones: box.photoSet('Phones', { parameters: caption, controls: ['captoin'] }) }, render: () => <Spread /> }),
+}) });
+// A cover has no photo sets.
+defineTemplate({ id: 'cover-sets', version: '1', contract: 1, format, parameters: foo, spreads: { a: imported }, coverFormats: {},
+  // @ts-expect-error
+  coverLayouts: { front: { label: 'Front', boxes: { phones: { type: 'photoSet', label: 'Phones' } }, render: () => <div /> } } });

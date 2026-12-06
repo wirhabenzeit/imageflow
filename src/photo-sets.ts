@@ -51,6 +51,15 @@ export function expandedBoxes<D extends Declaration>(definition: Declared<D>, st
   return boxes;
 }
 
+/** The keys of the items of set `setId` a layout shows in a state, in order, as `expandedBoxes` expands them; none when
+ * the layout declares no such set. */
+export function setItemKeys(definition: Declared<Declaration>, state: WithSets | undefined, setId: string, { beyondMax = false }: SetReach = {}): readonly string[] {
+  const declared = own(definition.boxes, setId);
+  if (!declared || !isSet(declared)) return [];
+  const members = own(state?.sets ?? {}, setId) ?? [];
+  return (beyondMax || declared.max === undefined ? members : members.slice(0, declared.max)).filter((key) => !Object.hasOwn(definition.boxes, key));
+}
+
 /** The declaration of one box key in a state: a fixed box, or a set item (`expandedBoxes`, with the same reach). A set's
  * own ID is no box key, so it has none. */
 export function boxDeclaration<D extends Declaration>(layout: Declared<D> | undefined, state: WithSets | undefined, boxId: string,
@@ -101,4 +110,26 @@ export function removeSetItem(state: { boxes: Record<string, unknown>; sets?: Re
   else delete state.sets![set];
   if (!Object.keys(state.sets!).length) delete state.sets;
   return true;
+}
+
+/**
+ * The Book check's findings about the photo sets of a layout in a state: a set with fewer items than its `min`, or more
+ * than its `max`, counting the items beyond `max` that it keeps but does not show (as rejected values are kept). A set
+ * never counts as an empty photo box. A finding names its set as `box`, as an empty photo box's names the box, so two sets
+ * of a spread with the same warning stay apart and a finding can point at the set on the page. `place` names the spread or page in suggestions, as `on <spread>`.
+ */
+export function setCountFindings(definition: Declared<Declaration>, state: WithSets | undefined, place: string) {
+  const findings: { code: 'photo-set-below-min' | 'photo-set-over-max'; box: string; message: string; details: Record<string, string | number>; suggestion: string }[] = [];
+  const photos = (n: number) => n + (n === 1 ? ' photo' : ' photos');
+  for (const [set, declared] of Object.entries(definition.boxes)) {
+    if (!isSet(declared)) continue;
+    const label = declared.label ?? set, count = setItemKeys(definition, state, set, { beyondMax: true }).length;
+    if (declared.min !== undefined && count < declared.min) findings.push({ code: 'photo-set-below-min', box: set,
+      message: 'Photo set ' + label + ' has ' + photos(count) + ', fewer than the ' + declared.min + ' it needs.',
+      details: { set, count, min: declared.min }, suggestion: 'Add ' + photos(declared.min - count) + ' to photo set ' + set + ' ' + place + ', or choose a layout without it.' });
+    if (declared.max !== undefined && count > declared.max) findings.push({ code: 'photo-set-over-max', box: set,
+      message: 'Photo set ' + label + ' has ' + photos(count) + ', but the layout shows only the first ' + declared.max + '.',
+      details: { set, count, max: declared.max }, suggestion: 'Remove ' + photos(count - declared.max) + ' from photo set ' + set + ' ' + place + ', or choose a layout that shows more.' });
+  }
+  return findings;
 }

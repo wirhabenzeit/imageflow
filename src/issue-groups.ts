@@ -26,6 +26,9 @@ const texts: Record<string, CheckText> = {
   'cover-page-sequence': { title: 'Pages don’t fit the cover' },
   'cover-layout-unavailable': { title: 'No cover layout', fix: 'Choose a cover layout in the Inspector.' },
   'photo-box-empty': { title: 'Empty photo box', detail: 'It prints nothing, so the page may print blank where it is.', fix: 'Place a photo, or choose a layout without the box.' },
+  'photo-set-below-min': { title: 'Photo set needs more photos', fix: 'Add photos to the set, or choose a layout without it.' },
+  'photo-set-over-max': { title: 'More photos than the set shows', detail: 'The layout shows the first ones; the others stay in the set but do not print.',
+    fix: 'Remove photos from the set, or choose a layout that shows more.' },
   'photo-resolution-low': { title: 'Low resolution', detail: 'Too few pixels for the size it prints at.', fix: 'Zoom the crop out, use a larger photo, or choose a layout with a smaller box.' },
   'photo-missing': { title: 'Photo missing', detail: 'The photo can’t be found, and nothing stands in for it.', fix: 'Locate the original, or choose another photo.' },
   'text-source-missing': { title: 'Text missing', detail: 'The text’s file can’t be found.', fix: 'Locate it, or choose another text.' },
@@ -140,6 +143,8 @@ export function rowMessages({ level, title, detail, items }: CheckRow, readable:
 export function occurrenceText(row: CheckRow, issue: Issue, readable: (issue: Issue) => string): string | undefined {
   const { code, details } = issue;
   if (code === 'photo-resolution-low' && details?.ppi !== undefined) return details.ppi + ' ppi, needs ' + details.minimumPpi;
+  if (code === 'photo-set-below-min' && details?.min !== undefined) return details.count + ' of ' + details.min + ' photos';
+  if (code === 'photo-set-over-max' && details?.max !== undefined) return details.count + ' photos, shows ' + details.max;
   if (code === 'text-overflow' && details?.overflowCharacters) return details.overflowCharacters + ' characters left over';
   if (code === 'text-too-small' && details?.sizePt !== undefined) return details.sizePt + ' pt, needs ' + details.minimumPt;
   if (code === 'text-outside-safe-area' && details?.overshootMm !== undefined) return details.overshootMm + ' mm outside';

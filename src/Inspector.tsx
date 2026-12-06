@@ -269,7 +269,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
     .filter((target, i, all) => all.findIndex((other) => other.edits.join(' ') === target.edits.join(' ')) === i)
     .sort((a, b) => a.order - b.order)
     .flatMap((target) => {
-      const fields = target.edits.map((path) => resolveEditPath(template, spread.definition, path, selectedPage)).filter((field) => !!field);
+      const fields = target.edits.map((path) => resolveEditPath(template, spread.definition, path, selectedPage, spread)).filter((field) => !!field);
       if (!fields.length) return [];
       const value = readEdit(summary.project, sheet, fields[0]);
       const text = typeof value === 'string' ? value : String(value ?? '');

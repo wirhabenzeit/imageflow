@@ -408,7 +408,7 @@ export function applyProjectCommands(
       if (parameter) target = { scope: 'document', path, key: operation.key, param: parameter };
     } else {
       const scoped = state === project.cover ? { ...template, spreads: coverLayouts() } : template;
-      target = resolveEditPath(scoped, state!.definition ?? '', path, operation.page);
+      target = resolveEditPath(scoped, state!.definition ?? '', path, operation.page, state && 'sets' in state ? state : undefined);
     }
     return { ...location, target: target ?? fail('PARAMETER_NOT_FOUND', 'The current template has no parameter at this location.') };
   }
