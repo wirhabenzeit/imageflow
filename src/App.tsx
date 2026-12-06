@@ -2226,7 +2226,8 @@ export function App() {
   const quickItems = useMemo(() => summary && quick ? quickLookList(summary, quick, photoView.value,
     filteredSourceList(summary, quick.kind, photoView.value, stripFilters[quick.kind], usage)) : [], [summary, quick, photoView.value, stripFilters, usage]);
   const layoutBoxes = useMemo(() => template && Object.fromEntries(Object.entries(template.spreads).map(([id, { boxes }]) =>
-    [id, { boxes: Object.fromEntries(Object.entries(boxes).map(([box, { type }]) => [box, { type }])) }])), [template?.spreads]);
+    [id, { boxes: Object.fromEntries(Object.entries(boxes).map(([box, declared]) =>
+      [box, declared.type === 'photoSet' && declared.max !== undefined ? { type: declared.type, max: declared.max } : { type: declared.type }])) }])), [template?.spreads]);
   // The box a Book check finding is about stays outlined while it is looked at.
   const foundBox = found && found.spread === activeSheet?.id ? geometry?.boxes.find(({ spread: owner, id, page }) => owner === found.spread && id === found.box && page === found.page) : undefined;
   const activeBox = dropTarget ? geometry?.boxes.find(({ spread, id, page }) => spread + ':' + (page ? page + ':' : '') + id === dropTarget) :

@@ -3,6 +3,7 @@ import type { Parameter, Parameters } from './parameters';
 import { boxBase, pageSides, scopeSpread, scopeState, storedBoxes } from './project';
 import type { LayoutState, PageSide, PageState, SpreadState, StateLocation, Values } from './project';
 import { hasFacingPages, spanFits, spanRequiredAt } from './format';
+import { boxDeclaration } from './photo-sets';
 import type { PrintFormat, Span } from './format';
 
 // Switching layouts. A spread keeps one state for all its layouts, keyed by the IDs the template declares: a box,
@@ -14,7 +15,8 @@ export type Layout = {
   span: Span;
   sides?: ('left' | 'right')[];
   parameters: Parameters;
-  boxes: Record<string, { type: 'photo' | 'markdown'; label: string; parameters: Parameters }>;
+  boxes: Record<string, { type: 'photo' | 'markdown'; label: string; parameters: Parameters } |
+    { type: 'photoSet'; label: string; parameters: Parameters; min?: number; max?: number }>;
   elements: Record<string, { label: string; parameters: Parameters }>;
   // The layout family this layout is a variant of, and the template's own tags for it, which a picker reads.
   family?: string;
@@ -260,10 +262,12 @@ export function pickerFamily(layouts: Layouts, id: string, families: LayoutFamil
 type Kind = 'photo' | 'text';
 type BoxState = SpreadState['boxes'][string];
 const kindOf = (box: BoxState | undefined): Kind | undefined => box?.photo ? 'photo' : box?.text ? 'text' : undefined;
-// What a layout says of its boxes, all that deciding whether one shows its content takes.
-export type LayoutBoxes = { boxes: Record<string, { type: 'photo' | 'markdown' }> };
-const boxKind = (layout: LayoutBoxes | undefined, id: string): Kind | undefined => {
-  const box = layout && own(layout.boxes, id);
+// What a layout says of its boxes, all that deciding whether one shows its content takes: a photo set's `max` too, as
+// a layout shows the set's first `max` items only.
+export type LayoutBoxes = { boxes: Record<string, { type: 'photo' | 'markdown' } | { type: 'photoSet'; max?: number }> };
+// The kind of content a box key shows in a state, a set item included (src/photo-sets.ts).
+const boxKind = (layout: LayoutBoxes | undefined, state: Pick<LayoutState, 'sets'> | undefined, id: string): Kind | undefined => {
+  const box = boxDeclaration(layout, state, id);
   return box ? (box.type === 'photo' ? 'photo' : 'text') : undefined;
 };
 
@@ -275,8 +279,8 @@ export const blankPage: Layout = { label: 'Blank page', span: 'page', parameters
 export const stateLayout = (layouts: Layouts, definition: string | undefined) => definition === undefined ? blankPage : own(layouts, definition);
 
 // Box IDs whose content a layout shows.
-export function shownBoxes(state: Pick<LayoutState, 'boxes'>, layout: LayoutBoxes | undefined) {
-  return Object.entries(state.boxes).filter(([id, box]) => kindOf(box) && kindOf(box) === boxKind(layout, id)).map(([id]) => id);
+export function shownBoxes(state: Pick<LayoutState, 'boxes' | 'sets'>, layout: LayoutBoxes | undefined) {
+  return Object.entries(state.boxes).filter(([id, box]) => kindOf(box) && kindOf(box) === boxKind(layout, state, id)).map(([id]) => id);
 }
 
 // The states a spread shows: its pages when it is shown as pages, else its own.
@@ -301,8 +305,8 @@ export function isKeptOutside(spread: SpreadState, layouts: Layouts) {
   return ({ location, box: id, state, displaced }: ReturnType<typeof storedBoxes>[number]) => {
     if (!kindOf(state)) return false;
     if (displaced !== undefined || !shown.includes(location)) return true;
-    const layout = stateLayout(layouts, scopeState(spread, location === 'spread' ? undefined : location)!.definition);
-    return kindOf(state) !== boxKind(layout, id);
+    const stored = scopeState(spread, location === 'spread' ? undefined : location)!;
+    return kindOf(state) !== boxKind(stateLayout(layouts, stored.definition), stored, id);
   };
 }
 
@@ -565,7 +569,8 @@ export function declaredInTemplate(layouts: Layouts) {
   for (const layout of Object.values(layouts)) {
     for (const id of Object.keys(layout.parameters)) params.add('\0' + id);
     for (const [id, box] of Object.entries(layout.boxes)) {
-      boxes.set(id, box.type);
+      // A set's items are recognised through `sets` once templates can declare sets (issue 423, step 2).
+      if (box.type !== 'photoSet') boxes.set(id, box.type);
       for (const key of Object.keys(box.parameters)) params.add('box ' + id + '\0' + key);
     }
     for (const [id, element] of Object.entries(layout.elements)) {

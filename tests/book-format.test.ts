@@ -17,7 +17,7 @@ const left = { definition: 'photoPage', params: { title: 'Left' }, boxes: { hero
 const displaced = [{ from: 'right', box: 'hero', state: { photo: 'b', params: { tilt: 2 }, crops: { photoPage: { centerX: 0.4, centerY: 0.5, zoom: 1.2 } } } }];
 
 test('a book without page states is format 1, whatever it was saved as', () => {
-  assert.equal(bookFormatVersion, 6);
+  assert.equal(bookFormatVersion, 7);
   assert.equal(projectSchema.parse(book([spread])).schemaVersion, 1);
   // A format-2 book whose page states were all removed goes back to format 1, so older apps can open it again.
   assert.equal(projectSchema.parse(book([spread], 2)).schemaVersion, 1);
@@ -56,13 +56,13 @@ test('books with stored page states, replaced content and shown pages open as fo
     assert.equal(projectSchema.parse(book([stored], 1)).schemaVersion, 2);
   }
   assert.equal(unsupportedBookMessage(book([spread], 2)), undefined);
-  assert.match(unsupportedBookMessage(book([spread], 7))!, /book format 7/);
+  assert.match(unsupportedBookMessage(book([spread], 8))!, /book format 8/);
 });
 
-test('a newer format than 6 asks for an update', () => {
-  const result = projectSchema.safeParse(book([spread], 7));
+test('a newer format than 7 asks for an update', () => {
+  const result = projectSchema.safeParse(book([spread], 8));
   assert.equal(result.success, false);
-  assert.match(result.error!.issues[0].message, /book format 7; this version reads formats up to 6/);
+  assert.match(result.error!.issues[0].message, /book format 8; this version reads formats up to 7/);
 });
 
 test('saved cover artwork requires format 3 and stays separate from interior layouts', () => {

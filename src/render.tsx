@@ -27,6 +27,7 @@ import { animateReorder, reorderOffsets } from './reorder-motion';
 import type { ReorderOffset } from './reorder-motion';
 import type { PrintSide, ResolvedFormat } from './format';
 import { coverInstance, coverSheet, frameView, scopeSpread, scopeState, sheetIn } from './project';
+import { expandedBoxes } from './photo-sets';
 import { sheetTemplate } from './cover-sheet';
 import type { FixtureMarking, PageSide, RenderProject, SpreadState, Values } from './project';
 import { composeHtml, markdownToHtml } from './markdown';
@@ -305,18 +306,20 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
  * sources (empty, unavailable, changed in their source). `at` locates the findings on a spread or page, or the cover;
  * `place` names it in suggestions.
  */
-function layoutStateFindings(book: RenderProject, definition: Template['spreads'][string], state: Pick<SpreadState, 'params' | 'boxes' | 'elements'>,
+function layoutStateFindings(book: RenderProject, definition: Template['spreads'][string], state: Pick<SpreadState, 'params' | 'boxes' | 'elements' | 'sets'>,
   at: Omit<Issue, 'message'>, place: string) {
   const errors: Issue[] = [], warnings: Issue[] = [];
+  // The boxes the state shows: a photo set's items count as photo boxes, up to the set's `max`.
+  const boxes = expandedBoxes(definition, state);
   const scoped = [
     ...fileErrors(book, definition.parameters, state.params, 'Layout'),
-    ...Object.entries(definition.boxes).flatMap(([id, box]) =>
+    ...Object.entries(boxes).flatMap(([id, box]) =>
       fileErrors(book, box.parameters, state.boxes[id]?.params ?? {}, box.label).map((finding) => ({ ...finding, box: id }))),
     ...Object.entries(definition.elements).flatMap(([id, element]) =>
       fileErrors(book, element.parameters, state.elements[id]?.params ?? {}, element.label).map((finding) => ({ ...finding, element: id }))),
   ];
   errors.push(...scoped.map((finding) => ({ ...at, ...finding })));
-  for (const [box, declaration] of Object.entries(definition.boxes)) {
+  for (const [box, declaration] of Object.entries(boxes)) {
     const assignment = state.boxes[box];
     const id = declaration.type === 'photo' ? assignment?.photo : assignment?.text;
     const kind = declaration.type === 'photo' ? 'photo' : 'markdown';

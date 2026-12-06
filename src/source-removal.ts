@@ -1,5 +1,6 @@
 import { clearFileAssignments } from './asset-usage';
-import { coverInstance, storedBoxes } from './project';
+import { removeSetItem } from './photo-sets';
+import { coverInstance, storedBoxes, storedStates } from './project';
 import type { ProjectFiles, SpreadState } from './project';
 
 export type RemovedSource = { kind: 'photo' | 'markdown' | 'file'; id: string };
@@ -26,6 +27,10 @@ export function removeFromBook(files: ProjectFiles, sources: readonly RemovedSou
   // Every box the spread stores, on its pages too. A photo's crops, focus and orientation go with it; replaced content that held the
   // source has nothing left to set aside, so its entry goes.
   for (const layout of layouts) {
+    // A photo set's item always holds a photo, so an item whose photo goes is removed from its set, not emptied.
+    for (const { state } of storedStates(layout)) for (const [key, box] of Object.entries(state.boxes)) {
+      if (box.photo && gone.photo.has(box.photo)) removeSetItem(state, key);
+    }
     for (const { state } of storedBoxes(layout)) {
       if (state.photo && gone.photo.has(state.photo)) { delete state.photo; delete state.crops; delete state.focus; delete state.rotation; delete state.mirror; }
       if (state.text && gone.markdown.has(state.text)) delete state.text;

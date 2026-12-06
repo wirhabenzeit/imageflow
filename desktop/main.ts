@@ -43,7 +43,7 @@ import { basename, dirname, extname, join, isAbsolute, parse, sep } from 'node:p
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { channels, popupShortcuts, gridColumns, spreadCommands, desktopScheme, editorURL, renderOrigin, renderOrigins, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
-import type { AgentLeaseReply, BookMenuState, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
+import type { AgentLeaseReply, BookMenuState, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
 import type { ProjectFiles } from '../src/project';
 import { renderPolicy } from './csp';
 import { assetTypes, loadProject, renderData, TemplateCompileError } from './project';
@@ -3394,7 +3394,9 @@ void app.whenReady().then(async () => {
     // The kind of each layout's boxes, as the editor last rendered the template: only what decides whether a box shows its content.
     const layoutBoxes = state.layoutBoxes && typeof state.layoutBoxes === 'object' ? Object.fromEntries(Object.entries(state.layoutBoxes).flatMap(([id, layout]) =>
       layout && typeof layout === 'object' && layout.boxes && typeof layout.boxes === 'object' ? [[id, { boxes: Object.fromEntries(Object.entries(layout.boxes)
-        .flatMap(([box, declared]) => declared?.type === 'photo' || declared?.type === 'markdown' ? [[box, { type: declared.type }]] : [])) }]] : [])) : undefined;
+        .flatMap(([box, declared]): [string, LayoutBoxIds[string]['boxes'][string]][] => declared?.type === 'photo' || declared?.type === 'markdown' ? [[box, { type: declared.type }]]
+          // A photo set shows its first `max` items (src/photo-sets.ts), so its items' photos count as placed.
+          : declared?.type === 'photoSet' ? [[box, { type: declared.type, ...(Number.isInteger(declared.max) && declared.max! >= 0 ? { max: declared.max } : {}) }]] : [])) }]] : [])) : undefined;
     const photoProviders = Array.isArray(state.photoProviders) ? state.photoProviders.filter((provider) => typeof provider === 'string').slice(0, 20) : undefined;
     document.menuState = { ...emptyMenuState, ...state, window: undefined, canPresent: state.canPresent !== false, photoProviders,
       pageLabels, coverBoxIds, layoutBoxes, enabled: Object.fromEntries(spreadCommands.map((id) => [id, state.enabled[id] === true])) as BookMenuState['enabled'] };

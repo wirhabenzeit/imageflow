@@ -7,6 +7,7 @@ import { mm, printFormat } from '../src/format';
 import { p } from '../src/parameters';
 import { projectSchema } from '../src/project';
 import type { RenderProject } from '../src/project';
+import type { BoxDefinition } from '../src/desktop';
 import { box, chooseFormat, normalizeTemplate, Spread, templateInfo, templateSchema, textComposition } from '../src/template';
 import type { TextComposition } from '../src/template';
 import { installPurityGuards } from '../src/purity';
@@ -92,7 +93,7 @@ test('a box names a declared composition, and only a Markdown box does', () => {
   assert.throws(() => templateSchema.parse(declaration({ body: box.markdown('Story') }, { story: 'not a function' })), /Expected a composition function/);
   // The editor's plain declarations keep the name and leave the functions in the render frame.
   const info = templateInfo(template);
-  assert.equal(info.spreads.opener.boxes.body.composition, 'story');
+  assert.equal((info.spreads.opener.boxes.body as BoxDefinition).composition, 'story');
   assert.ok(!('compositions' in info));
 });
 
