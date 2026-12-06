@@ -45,6 +45,13 @@ test('an empty title keeps the label, and an invalid one is an error of its layo
   assert.deepEqual(titles(calendar, calendarLayouts(() => '  '), sheets), {});
   assert.throws(() => titles(calendar, calendarLayouts(() => 7), sheets),
     (error: unknown) => error instanceof SpreadError && error.spread === 'a' && /Month names its page with 7/.test(error.message));
+  // Values JSON cannot show are still reported as the layout's error.
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  for (const [value, shown] of [[10n, '10'], [circular, '[object Object]'], [Symbol('month'), 'Symbol(month)'], [() => 'May', '() =>']] as const) {
+    assert.throws(() => titles(calendar, calendarLayouts(() => value), sheets),
+      (error: unknown) => error instanceof SpreadError && error.message.includes('names its page with ' + shown));
+  }
   assert.throws(() => titles(calendar, calendarLayouts(() => { throw new Error('no month'); }), sheets),
     (error: unknown) => error instanceof SpreadError && error.spread === 'a' && /Month could not name its page: no month/.test(error.message));
 });

@@ -1469,6 +1469,14 @@ export function editorContext(book: RenderProject, template: Template, spreadId:
 }
 
 const pageTitle = z.string().max(200).optional();
+// A returned value as an error message shows it, for any value: JSON.stringify throws on BigInt and circular objects,
+// and gives undefined for functions and symbols.
+const shownValue = (value: unknown) => {
+  let shown: string | undefined;
+  try { shown = JSON.stringify(value); } catch { /* shown as a string below */ }
+  if (shown === undefined) { try { shown = String(value); } catch { shown = typeof value; } }
+  return shown.slice(0, 80);
+};
 /**
  * The names the layouts give their sheets (`title`), such as a calendar page's month, keyed by spread ID, for the
  * spread list, the canvas and the locations of findings. A sheet shown as two pages joins its pages' names as
@@ -1499,7 +1507,7 @@ export function pageTitles(book: RenderProject, template: Template, sequence: { 
       catch (error) { throw new SpreadError(definition.label + ' could not name its page: ' + (error instanceof Error ? error.message : String(error)), spread.id, { cause: error, page: side }); }
       finally { renderingSpread(undefined); }
       const title = pageTitle.safeParse(returned);
-      if (!title.success) throw new SpreadError(definition.label + ' names its page with ' + JSON.stringify(returned)?.slice(0, 80) + ': title must return a string of at most 200 characters, or undefined.', spread.id, { page: side });
+      if (!title.success) throw new SpreadError(definition.label + ' names its page with ' + shownValue(returned) + ': title must return a string of at most 200 characters, or undefined.', spread.id, { page: side });
       const text = title.data?.trim();
       if (!text) return definition.label;
       named = true;
