@@ -88,6 +88,10 @@
     "38831dc459e827a7d5d360518a09941496f844dbe10a2b9b2e2a07bf18080aa0": {
       "template": "starter",
       "app": "1.0.0-beta.40"
+    },
+    "f2425b861d7db43df830c3ef924eace40daf7ead7f6a93cb4e6988bff5415b00": {
+      "template": "calendar",
+      "app": "1.0.0-beta.41"
     }
   }
 }
