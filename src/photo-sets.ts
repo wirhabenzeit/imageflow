@@ -4,6 +4,9 @@
 // replaces each set by one photo box per item, so crops, focus, orientation and sources apply to an item as to a box.
 // Membership comes from `sets` only: an item's key is never parsed.
 
+import { boxBase } from './project';
+import type { BoxState } from './project';
+
 type Declaration = { type: string };
 type SetDeclaration = { type: 'photoSet'; label?: string; min?: number; max?: number };
 type Declared<D> = { boxes: Readonly<Record<string, D>> };
@@ -75,14 +78,16 @@ export function boxDeclaration<D extends Declaration>(layout: Declared<D> | unde
 }
 
 type KeyedState = { boxes: Readonly<Record<string, unknown>> } & WithSets;
+/** The layouts and the spread a new item key must not collide with (`newSetItemKey`). */
+export type KeyLayouts = Readonly<Record<string, { boxes: Readonly<Record<string, unknown>> }>>;
+export type KeySpread = KeyedState & { pages?: { left?: KeyedState; right?: KeyedState }; displaced?: readonly { box: string }[] };
 /**
  * A new item key for set `setId`: the set ID, a hyphen and 8 random base36 characters. It collides with no box ID any
  * layout declares and no key any state of the spread holds (its own and both pages', replaced content included), so
  * two Macs adding items at once do not collide in a sync merge and a merge of two pages can concatenate their sets
  * without re-keying. `taken` adds keys the caller is about to use, such as earlier items of one batch.
  */
-export function newSetItemKey(setId: string, layouts: Readonly<Record<string, { boxes: Readonly<Record<string, unknown>> }>>,
-  spread: KeyedState & { pages?: { left?: KeyedState; right?: KeyedState }; displaced?: readonly { box: string }[] }, taken: Iterable<string> = []): string {
+export function newSetItemKey(setId: string, layouts: KeyLayouts, spread: KeySpread, taken: Iterable<string> = []): string {
   const used = new Set(taken);
   for (const layout of Object.values(layouts)) for (const id of Object.keys(layout.boxes)) used.add(id);
   for (const state of [spread, spread.pages?.left, spread.pages?.right]) if (state) {
@@ -109,6 +114,48 @@ export function removeSetItem(state: { boxes: Record<string, unknown>; sets?: Re
   if (members.length) state.sets![set] = members;
   else delete state.sets![set];
   if (!Object.keys(state.sets!).length) delete state.sets;
+  return true;
+}
+
+type ItemsState = { boxes: Record<string, BoxState>; sets?: Record<string, string[]> };
+
+/** Takes the photo out of box `key` of a state, in place: a set item is removed (an item always holds a photo), a fixed
+ * box keeps its parameters and is left empty, as before sets. Every editor path that removes a photo goes through here. */
+export function takePhotoOut(state: ItemsState, key: string) {
+  if (!removeSetItem(state, key) && state.boxes[key]) state.boxes[key] = boxBase(state.boxes[key]);
+}
+
+/** How many more items set `setId` of a state takes: its `max` less every item it stores, those beyond `max` included,
+ * so a set already over the limit takes none. Unlimited without a `max`. */
+export function setRoom(declared: { max?: number } | undefined, state: WithSets | undefined, setId: string) {
+  return declared?.max === undefined ? Infinity : Math.max(0, declared.max - (own(state?.sets ?? {}, setId)?.length ?? 0));
+}
+
+/**
+ * Appends items to set `setId` of a state, in place, each an ordinary photo box state (`content`: the photo, and the
+ * focus and orientation a moved photo brings), under a new key (`newSetItemKey`, against `layouts` and every state of
+ * `spread`, which holds `state`). Returns the new keys in order. The caller has checked the room (`setRoom`).
+ */
+export function appendSetItems(state: ItemsState, setId: string, content: readonly (Partial<BoxState> & { photo: string })[],
+  layouts: KeyLayouts, spread: KeySpread): string[] {
+  const keys: string[] = [];
+  for (const item of content) {
+    const key = newSetItemKey(setId, layouts, spread, keys);
+    state.boxes[key] = { params: {}, ...item };
+    keys.push(key);
+  }
+  if (keys.length) (state.sets ??= {})[setId] = [...(state.sets[setId] ?? []), ...keys];
+  return keys;
+}
+
+/** Swaps two items of one set in its order, in place; their box states, parameters and crops included, stay with their
+ * keys. Returns false, changing nothing, unless both are items of the same set of the state. */
+export function swapSetItems(state: WithSets & { sets?: Record<string, string[]> }, a: string, b: string) {
+  const set = itemSet(state, a);
+  if (set === undefined || a === b || itemSet(state, b) !== set) return false;
+  const order = [...state.sets![set]], i = order.indexOf(a), j = order.indexOf(b);
+  [order[i], order[j]] = [order[j], order[i]];
+  state.sets![set] = order;
   return true;
 }
 

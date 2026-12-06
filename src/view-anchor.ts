@@ -33,5 +33,5 @@ export function scaleBookGeometry(geometry: BookGeometry, zoom: number): BookGeo
     width: rect.width * zoom, height: rect.height * zoom });
   return { ...geometry, width: geometry.width * zoom, height: geometry.height * zoom,
     sheets: geometry.sheets.map(sheet => ({ ...scale(sheet), zoom: (sheet.zoom ?? 1) * zoom })),
-    boxes: geometry.boxes.map(scale), targets: geometry.targets.map(scale) };
+    boxes: geometry.boxes.map(scale), targets: geometry.targets.map(scale), ...(geometry.setTargets ? { setTargets: geometry.setTargets.map(scale) } : {}) };
 }

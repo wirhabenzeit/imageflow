@@ -80,6 +80,10 @@ export const pagesUnsupportedMessage = 'This book uses page layouts, which this 
 export const photoSetsSupported = false;
 export const photoSetsUnsupportedMessage = 'This book uses photo sets, which this version of ImageFlow does not support yet. ' +
   'Update ImageFlow to open it. The book was not changed.';
+// What an edit that would store a photo set says while they are gated (the editor's set editing is in place already).
+export const photoSetsEditMessage = 'Photo sets cannot be saved in this version of ImageFlow yet. The book was not changed.';
+/** Whether a spread or page state of the project stores a photo set while this version refuses them. */
+export const storesGatedSets = (project: { spreads: readonly unknown[] }) => project.spreads.some((spread) => setsGated(spread as GatedSpread));
 type GatedSpread = { pages?: unknown; displaced?: unknown; split?: unknown; sets?: unknown };
 // Whether this version refuses a spread because of what it stores.
 const gated = (spread: GatedSpread | null | undefined) => !!spread && ((!pageStatesSupported && (spread.pages !== undefined || spread.displaced !== undefined)) ||

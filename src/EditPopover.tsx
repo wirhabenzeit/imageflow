@@ -10,6 +10,7 @@ import type { Edit } from './Inspector';
 import { CompactRow, Field, ParamControl } from './Fields';
 import { isParameterValue, resolveParams, sameValue } from './parameters';
 import { scopeSpread } from './project';
+import { boxDeclaration } from './photo-sets';
 import type { PageSide, Project, SpreadState, Values } from './project';
 import { controlLayout } from './controls';
 import type { ControlNode } from './controls';
@@ -32,7 +33,8 @@ function arrange(targets: EditTarget[], template: TemplateInfo, spread: SpreadSt
   const done = new Set<string>();
   for (const target of targets) {
     if (done.has(target.path)) continue;
-    const declaration = target.scope === 'box' ? layout?.boxes[target.owner!] : target.scope === 'element' ? layout?.elements[target.owner!] : undefined;
+    // A set item's parameters are its set's (boxDeclaration).
+    const declaration = target.scope === 'box' ? boxDeclaration(layout, spread, target.owner!, { beyondMax: true }) : target.scope === 'element' ? layout?.elements[target.owner!] : undefined;
     if (!declaration) {
       done.add(target.path);
       shown.push({ kind: 'field', target, label: target.param.label });
@@ -194,7 +196,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     const owner = visible.map(({ target }) => target).find(({ scope }) => scope === 'element' || scope === 'box');
     const layout = template.spreads[spread.definition];
     if (!owner || !layout) return undefined;
-    return (owner.scope === 'element' ? layout.elements : layout.boxes)[owner.owner!]?.label;
+    // A set item is titled as its set names it, such as "Phone photos 3" (boxDeclaration).
+    return owner.scope === 'element' ? layout.elements[owner.owner!]?.label : boxDeclaration(layout, spread, owner.owner!, { beyondMax: true })?.label;
   }
   if (!host || (!visible.length && !actions && !children)) return null;
   const [only] = visible;

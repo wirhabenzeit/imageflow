@@ -1,4 +1,4 @@
-import { scopeSpread, sheetIn } from '../src/project';
+import { sheetIn } from '../src/project';
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, copyFile, mkdir, readFile, readdir, realpath, rm, rmdir, stat, utimes } from 'node:fs/promises';
@@ -8,10 +8,11 @@ import { bundledFontCoverage } from './fonts';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { BuildFailure, Loader } from 'esbuild';
 import type { AuthoringDiagnostic } from '../src/authoring';
-import { boxBase, coverInstance, parseDocument, photoIndexSchema, projectSchema, unsupportedBookMessage, withBookFormat } from '../src/project';
+import { coverInstance, parseDocument, photoIndexSchema, photoSetsEditMessage, photoSetsSupported, projectSchema, unsupportedBookMessage, withBookFormat } from '../src/project';
+import { placeImported } from '../src/source-placement';
 import type { FixtureMarking, PhotoIndex, Project, ProjectFile, ProjectFiles, RenderProject } from '../src/project';
 import { renderOrigin } from '../src/desktop';
-import type { ImportCounts, ImportRequest, ProjectSummary } from '../src/desktop';
+import type { ImportCounts, ImportRequest, LayoutBoxIds, ProjectSummary } from '../src/desktop';
 import { isHeic } from '../src/import-feedback';
 import { importPhotoDetails, photoDetails, photoExtensions } from './photos';
 import { importablePhotoExtensions } from './photo-decode';
@@ -651,7 +652,7 @@ const importConcurrency = 8;
  * files, ADR 0013), in one save and one undo step. The provided photos come first.
  */
 export async function importIntoProject(book: OpenProject, request: ImportRequest, paths: string[], progress?: (value: ImportProgress) => void,
-  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Import assets' }, provided: readonly PhotoLocator[] = []) {
+  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Import assets' }, provided: readonly PhotoLocator[] = [], layouts?: LayoutBoxIds) {
   const project = structuredClone(book.project);
   const photoIndex: PhotoIndex = structuredClone(book.photoIndex);
   const mode = request.mode ?? book.project.importMode ?? 'copy';
@@ -773,7 +774,7 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
     }
     // Links are approved before the book refers to them, all in one write.
     await approveSources(book.folder, approvals, request.accept);
-    const next = await finishImport(book, { project, photoIndex }, { imported, counts }, request, progress, checkpoint);
+    const next = await finishImport(book, { project, photoIndex }, { imported, counts }, request, progress, checkpoint, layouts);
     return { book: next, imported, copied, createdDirectories, counts };
   } catch (error) {
     // A durable save intent may already refer to these assets, including when it needs recovery on next open.
@@ -816,17 +817,16 @@ const newSourceId = (kind: 'photo' | 'markdown' | 'file') => ({ photo: 'ph-', ma
  * (`observePhotos`, `refreshProvided`). Nothing new and nothing to place leaves the book as it is.
  */
 async function finishImport(book: OpenProject, { project, photoIndex }: ProjectFiles, { imported, counts }: { imported: string[]; counts: ImportCounts },
-  request: Pick<ImportRequest, 'target' | 'kind'>, progress: ((value: ImportProgress) => void) | undefined, checkpoint: SaveCheckpoint) {
+  request: Pick<ImportRequest, 'target' | 'kind'>, progress: ((value: ImportProgress) => void) | undefined, checkpoint: SaveCheckpoint, layouts?: LayoutBoxIds) {
   if (!imported.length || (!request.target && !(counts.photos + counts.texts + counts.files))) return book;
   if (request.target && request.kind && request.kind !== 'file') {
     // The target is a sheet of the book: a spread, or the exterior cover.
-    const spread = scopeSpread(sheetIn(project, request.target.spread), request.target.page);
-    if (!spread) throw new Error(request.target.spread === coverInstance ? 'The cover has no layout to place this in.' : 'The selected spread no longer exists.');
-    const id = request.target.box;
-    spread.boxes[id] = {
-      ...boxBase(spread.boxes[id]),
-      ...(request.kind === 'photo' ? { photo: imported[0] } : { text: imported[0] }),
-    };
+    // The first source replaces the box's content; a photo set of the layout (`layouts`, as the editor last rendered
+    // them) takes every imported photo as new items instead, up to its max (src/source-placement.ts).
+    const sheet = sheetIn(project, request.target.spread);
+    const placed = sheet && placeImported(sheet, request.target.page, request.target.box, request.kind, imported, layouts);
+    if (!placed) throw new Error(request.target.spread === coverInstance ? 'The cover has no layout to place this in.' : 'The selected spread no longer exists.');
+    if (placed.set !== undefined && !photoSetsSupported) throw new Error(photoSetsEditMessage);
   }
   progress?.({ done: imported.length, total: imported.length, saving: true });
   if (checkpoint.mcp) checkpoint.mcp.sources = [...imported];

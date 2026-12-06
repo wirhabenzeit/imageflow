@@ -1,4 +1,5 @@
-import { bookFormatOf, boxBase, coverInstance, scopeSpread, sheetIn } from '../src/project';
+import { bookFormatOf, coverInstance, photoSetsEditMessage, photoSetsSupported, sheetIn } from '../src/project';
+import { placeImported } from '../src/source-placement';
 import { parseOrientation, upright } from '../src/spread';
 import { hidden } from './background-mode';
 import { AppUpdater } from './updates';
@@ -3346,16 +3347,20 @@ void app.whenReady().then(async () => {
     editorOwner(event)?.resolveSyncConflicts(id, { byId: clean, ...(fallback ? { defaultSide: fallback } : {}), keepBackup });
   });
   ipcMain.handle(channels.import, (event, id: string, request: ImportRequest) => fromEditor(event, async (document) => {
-    if (request.target && request.paths?.length) {
+    // One file that is in the book already is placed without importing it again. Several, as onto a photo set, go the
+    // usual way, so the others are not left out.
+    if (request.target && request.paths?.length === 1) {
       document.currentBook(id);
       for (const source of sourceEntries(document.book).filter(({ kind }) => kind === request.kind)) {
         const path = await sourceOriginal(document.book.folder, source).catch(() => undefined);
         if (!path || path !== request.paths[0]) continue;
         const files = structuredClone({ project: document.book.project, photoIndex: document.book.photoIndex });
-        const spread = scopeSpread(sheetIn(files.project, request.target.spread), request.target.page);
-        if (!spread) throw new Error('The spread changed.');
-        spread.boxes[request.target.box] = { ...boxBase(spread.boxes[request.target.box]),
-          ...(request.kind === 'photo' ? { photo: source.id } : { text: source.id }) };
+        const sheet = sheetIn(files.project, request.target.spread);
+        // A target that is a photo set of the layout (as the editor last rendered it) takes the asset as a new item.
+        const placed = sheet && placeImported(sheet, request.target.page, request.target.box, request.kind === 'photo' ? 'photo' : 'markdown', [source.id], document.menuState?.layoutBoxes);
+        if (!placed) throw new Error('The spread changed.');
+        if (placed.set !== undefined && !photoSetsSupported) throw new Error(photoSetsEditMessage);
+        if (!placed.placed) throw new Error('The photo set is full.');
         return { summary: document.activate(await document.projectSession.save(files, 'Place asset')), imported: [source.id] };
       }
     }
