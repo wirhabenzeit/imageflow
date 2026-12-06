@@ -248,10 +248,11 @@ export function App() {
   const shownRevision = useRef<string>(undefined);
   const adoptCanvasLabels = () => setCanvasLabels(Object.fromEntries(spreads.map(({ id }, i) => [id, pagesLabel(i) + ' · ' + label(i)])));
   // A book's first frame usually shows before its template loads. Without this, its labels would keep following the
-  // live book, and the first edit would relabel the old artwork before the new frame shows.
+  // live book, and the first edit would relabel the old artwork before the new frame shows. The frame reports the names
+  // its layouts give their pages (`titles`) once it has rendered, after its geometry: the labels take them then.
   useEffect(() => {
     if (template && summary && shownRevision.current === summary.id) adoptCanvasLabels();
-  }, [template]);
+  }, [template, lastReady]);
   // The spreads of an edit that changes their order while it saves, for the book it was made on (`base`).
   const [pendingSpreads, setPendingSpreads] = useState<{ base: string; spreads: SpreadState[] }>();
   // A photo taken out of its box, while that edit saves and renders: the frames on show empty the box at once (the
@@ -2410,7 +2411,11 @@ export function App() {
   // A template with one fixed format offers no choices and ignores the saved one.
   const missingFormat = !!template && Object.keys(template.formats).length > 0 && !!summary?.project.format &&
     !Object.hasOwn(template.formats, summary.project.format);
-  const label = (i: number) => sheetLayoutLabel(template?.spreads, spreads[i]) ?? 'Spread ' + (i + 1);
+  // A sheet's name: the one its layout gives it (`title`, such as a calendar page's month) in the last finished render,
+  // else its layout's label.
+  const titles = lastReady?.state === 'ready' ? lastReady.titles : undefined;
+  const label = (i: number) => (spreads[i] && titles && Object.hasOwn(titles, spreads[i].id) ? titles[spreads[i].id] : undefined) ??
+    sheetLayoutLabel(template?.spreads, spreads[i]) ?? 'Spread ' + (i + 1);
   const pagesLabel = (i: number) => (pageLabels[i].includes('–') ? 'Pages ' : 'Page ') + pageLabels[i];
 
   useLayoutEffect(() => {

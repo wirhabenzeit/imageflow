@@ -16,7 +16,7 @@
   {"id":"rendered-images","title":"Rendered images","summary":"Async artwork for previews and export."},
   {"id":"svg-maps","title":"SVG maps","summary":"Vector tiles, projection and attribution."},
   {"id":"click-to-edit","title":"Click-to-edit","summary":"Open parameter controls with ctx.edit()."},
-  {"id":"anchors-and-index","title":"Anchors","summary":"Cross-references, pages and credits."},
+  {"id":"anchors-and-index","title":"Anchors","summary":"Cross-references, pages, credits and page titles."},
   {"id":"editing-ui","title":"Editing UI","summary":"Generated controls and custom editors."},
   {"id":"element-editors","title":"Element editors","summary":"React controls and parameter scopes."},
   {"id":"document-editors","title":"Document editors","summary":"Book-wide parameter editors."},
