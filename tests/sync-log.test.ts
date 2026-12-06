@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { configureSyncLog, syncLogBook, syncPhase, syncRetry, timedStore, traced } from '../desktop/sync-log';
+import { configureSyncLog, syncLogBook, syncLogWritten, syncPhase, syncRetry, timedStore, traced } from '../desktop/sync-log';
 
 const store = timedStore({
   async get(key: string) { return key === 'there' ? new Uint8Array(1) : undefined; },
@@ -14,10 +14,9 @@ async function logged(detailed: boolean, run: () => Promise<void>) {
   configureSyncLog({ folder, detailed });
   try {
     await run();
-    // Writing is serialized behind the entries: one more entry waits for those before it.
-    await traced('flush', undefined, async () => {});
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    return (await readFile(join(folder, 'sync.log'), 'utf8')).split('\n').filter((line) => line && !line.includes(' flush '));
+    // Entries are written in the background; wait for the file rather than for a time a slow machine may overrun.
+    await syncLogWritten();
+    return (await readFile(join(folder, 'sync.log'), 'utf8')).split('\n').filter(Boolean);
   } finally { configureSyncLog(undefined); await rm(folder, { recursive: true, force: true }); }
 }
 
