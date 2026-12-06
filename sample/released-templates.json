@@ -84,6 +84,10 @@
     "d9ae489678caf97c88a9c7bd122343f800f3a809ce050e2d2f8c35b0d151c04b": {
       "template": "calendar",
       "app": "1.0.0-beta.35"
+    },
+    "38831dc459e827a7d5d360518a09941496f844dbe10a2b9b2e2a07bf18080aa0": {
+      "template": "starter",
+      "app": "1.0.0-beta.40"
     }
   }
 }
