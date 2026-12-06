@@ -8,7 +8,7 @@ import electron from 'electron';
 import { PDFDocument } from 'pdf-lib';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, menuAction, popupAction, reloadBook, testBook, undoBook } from './ui-actions.mjs';
+import { bookShows, closeApp, describeBookFrames, menuAction, popupAction, reloadBook, testBook, undoBook, waitForProject } from './ui-actions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'cover-'));
@@ -22,7 +22,8 @@ const coverReady = ready;
 const onCover = (frame, selector) => frame.frameLocator(ready).locator('[data-spread=".cover"] ' + selector);
 const coverLabel = (text) => '.sheet-label[data-canvas-spread=".cover"]:has-text("' + text + '")';
 const points = (mm) => Math.round(mm * 72 / 25.4 * 100) / 100;
-let app, client;
+let app, client, window;
+let failed = false;
 
 try {
   await copySample(join(root, 'sample/starter'), folder);
@@ -52,7 +53,7 @@ try {
   await writeFile(templateFile, withBadge);
   app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
-  const window = await testBook(app, folder);
+  window = await testBook(app, folder);
   await window.locator(ready).waitFor();
 
   const connection = await window.evaluate(() => window.imageflow.mcpSettings(true));
@@ -108,6 +109,18 @@ try {
     const box = await iframe.contentFrame().locator('[data-spread=".cover"] ' + selector).evaluate((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height }; });
     const frame = await iframe.evaluate((node) => { const { x, y, width } = node.getBoundingClientRect(); return { x, y, scale: width / node.clientWidth }; });
     return { x: frame.x + box.x * frame.scale, y: frame.y + box.y * frame.scale, width: box.width * frame.scale, height: box.height * frame.scale };
+  };
+  // Coordinates measured before a smooth reveal finishes do not stay over the same element.
+  // The reveal starts a moment after the selection, so the position must hold for longer than that (about 320 ms).
+  const settleCanvasScroll = async () => {
+    let previous, stable = 0;
+    for (let wait = Date.now(); stable < 8;) {
+      const current = await window.locator('.canvas').evaluate((canvas) => ({ top: canvas.scrollTop, left: canvas.scrollLeft }));
+      stable = previous && current.top === previous.top && current.left === previous.left ? stable + 1 : 0;
+      previous = current;
+      if (Date.now() - wait > 10000) throw new Error('The canvas did not stop scrolling.');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
   };
   // The cover's title is typed on the cover, as a page's heading is: the Inspector leaves settings the page edits to it.
   async function typeOnCover(text) {
@@ -188,6 +201,13 @@ try {
   await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
   await window.locator(coverLabel('623 × 316 mm')).waitFor();
   assert.equal(await hiddenCovers(), 0);
+  // Going back to the frame kept beneath must also work during its reorder animation (A → B → A).
+  await menuAction(app, 'Show Cover');
+  await window.locator('.cover-thumb').waitFor({ state: 'detached' });
+  await menuAction(app, 'Show Cover');
+  await window.locator(coverLabel('623 × 316 mm')).waitFor();
+  await window.locator('.cover-thumb').click();
+  await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
   await window.keyboard.press('Escape');
   await window.locator(coverReady).waitFor();
   const photos = JSON.parse(await readFile(join(folder, 'photos.json'), 'utf8'));
@@ -219,6 +239,10 @@ try {
     if (Date.now() - wait > 20000) throw new Error('The second photo dropped on the cover was not placed.');
     await dropOnCover(photo, hero.x + hero.width / 2, hero.y + hero.height / 2);
   }
+  // The manifest reaches disk before the renderer adopts the save and displays its revision. With queued saves, an
+  // intermediate revision is not enough: the current project must hold the restored photo, and its frame must be shown.
+  await waitForProject(window, (current) => current.project.cover?.boxes.hero.photo === photo);
+  await bookShows(window);
   await menuAction(app, 'Show Guides');
   // The menu command reaches the editor asynchronously, and the drops above may still be redrawing the cover.
   await window.locator('.cover-guides .gutter-guide').nth(1).waitFor({ state: 'attached' });
@@ -277,7 +301,8 @@ try {
     if (Date.now() - wait > 20000) throw new Error('The first photo dropped back on the cover was not placed.');
     await dropOnCover(photo, at.x, at.y);
   }
-  await window.locator(coverReady).waitFor();
+  await waitForProject(window, (current) => current.project.cover?.boxes.hero.photo === photo);
+  await bookShows(window);
   // A spread's thumbnail selects the spread, the cover's the cover again: one selected sheet.
   await window.locator('.spread-thumb').first().click();
   await window.locator('.cover-thumb[aria-pressed="false"]').waitFor();
@@ -285,6 +310,7 @@ try {
   await contents.getByRole('button', { name: 'Edit Cover photo', exact: true }).waitFor();
 
   // An element with an editor of its own opens it from the cover, with the cover's context, and saves to the cover.
+  await settleCanvasScroll();
   const badge = await inWindow('[data-element="badge"]');
   await window.mouse.click(badge.x + badge.width / 2, badge.y + badge.height / 2);
   const badgeEditor = window.frameLocator('.element-editor iframe');
@@ -426,8 +452,27 @@ try {
   const unavailable = await call('check_book', { project: calendarProject, preview: { target: { cover: true } } }, true);
   assert.equal(unavailable.data.error.code, 'COVER_UNAVAILABLE', JSON.stringify(unavailable.data));
   console.log('Cover editing, PDF geometry, MCP draft and saved edits, format switching, Undo, and calendar opt-out passed.');
+} catch (error) {
+  failed = true;
+  if (window && !window.isClosed()) {
+    await window.screenshot({ path: join(work, 'failure.png') }).catch(() => {});
+    const state = await Promise.all([
+      describeBookFrames(window).catch((failure) => ({ unavailable: String(failure) })),
+      window.evaluate(async () => ({
+        current: await window.imageflow.currentProject(),
+        coverHidden: localStorage.getItem('imageflow.canvas-cover-hidden.v1'),
+        labels: [...document.querySelectorAll('.sheet-label')].map((node) => ({ spread: node.dataset.canvasSpread, text: node.textContent })),
+        editors: [...document.querySelectorAll('.element-editor, .crop-editor, .edit-popover')].map((node) => ({ className: node.className, text: node.textContent, html: node.outerHTML.slice(0, 2000) })),
+        canvasScroll: { top: document.querySelector('.canvas')?.scrollTop, left: document.querySelector('.canvas')?.scrollLeft },
+        notice: document.querySelector('.status-bar')?.textContent,
+      })).catch((failure) => ({ unavailable: String(failure) })),
+    ]);
+    await writeFile(join(work, 'failure.json'), JSON.stringify({ error: String(error), state }, null, 2));
+  }
+  console.error('Cover smoke failure artifacts:', work);
+  throw error;
 } finally {
   await client?.close();
   if (app) await closeApp(app);
-  await rm(work, { recursive: true, force: true });
+  if (!failed) await rm(work, { recursive: true, force: true });
 }
