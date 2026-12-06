@@ -17,6 +17,12 @@ const profile = join(work, 'profile');
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + profile],
   env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }, timeout: 15000 });
 const appProcess = app.process();
+/** Waits up to 10 s for `check` to pass, then fails with its last error. */
+async function eventually(check) {
+  for (const deadline = Date.now() + 10_000; ; await new Promise((resolve) => setTimeout(resolve, 100))) {
+    try { return await check(); } catch (error) { if (Date.now() > deadline) throw error; }
+  }
+}
 const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.getTitle()));
 const newBook = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap((item) => item.submenu?.items ?? [])
   .find((item) => item.label === 'New Book…').click());
@@ -38,22 +44,18 @@ try {
     BrowserWindow.getAllWindows().find((window) => window.getTitle() === 'New Book').on('close', (event) => event.preventDefault());
     app.quit();
   });
-  await app.evaluate(() => new Promise((resolve) => setTimeout(resolve, 1000)));
-  assert.deepEqual(await windows(), ['New Book']);
+  await eventually(async () => assert.deepEqual(await windows(), ['New Book']));
   await app.evaluate(() => globalThis.answerSave());
   await picker.locator('.starter-notice', { hasText: 'ImageFlow is quitting, so it cannot make a new book now.' }).waitFor({ timeout: 10000 });
   assert.deepEqual(await readdir(out), [], 'no book is made');
 
-  // New Book asked again does not open another window.
+  // New Book asked again (the menu) opens no other window, and the refusal is not an uncaught error.
   await newBook();
-  await app.evaluate(() => new Promise((resolve) => setTimeout(resolve, 500)));
+  const log = () => readFile(join(profile, 'Logs', 'app.log'), 'utf8').catch(() => '');
+  await eventually(async () => assert.equal((await log()).match(/refused New Book while quitting/g)?.length, 2));
   assert.deepEqual(await windows(), ['New Book']);
-
-  const log = await app.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
-    .then(() => readFile(join(profile, 'Logs', 'app.log'), 'utf8'));
-  for (const line of [/ ImageFlow \S+ started \(pid \d+\)$/m, / quit: asked, 0 open book\(s\), 0 opening$/m, / quit: approved, closing windows$/m,
-    / refused New Book while quitting$/m]) assert.match(log, line);
-  assert.equal(log.match(/refused New Book while quitting/g).length, 2);
+  for (const line of [/ ImageFlow \S+ started \(pid \d+\)$/m, / quit: asked, 0 open book\(s\), 0 opening$/m, / quit: approved, closing windows$/m])
+    assert.match(await log(), line);
   console.log('quit new book smoke passed');
 } finally {
   if (appProcess.exitCode === null) { appProcess.kill('SIGKILL'); await once(appProcess, 'exit'); }

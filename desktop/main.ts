@@ -846,9 +846,10 @@ async function openFromSystem(path: string) {
   try { await openDocument(path); }
   catch (error) { report(startWindow ?? lastDocument?.window, error); }
 }
+const quittingNewBook = 'ImageFlow is quitting, so it cannot make a new book now. If it does not quit, quit it again and reopen it.';
+/** Opens New Book. Throws while ImageFlow quits: the book would be written, then refused. */
 function chooseStarter() {
-  // New Book after Quit was asked would make a book that cannot open (the book would be written, then refused).
-  if (quitting || preparingQuit) { appLog('refused New Book while ' + (quitting ? 'quitting' : 'preparing to quit')); return; }
+  refuseWhileQuitting('New Book', quittingNewBook);
   const existing = pickers.get(0);
   if (existing && !existing.window.isDestroyed()) { focus(existing.window); return; }
   const size = settings.value.newBookSize ?? { width: 720, height: 560 };
@@ -869,7 +870,6 @@ function chooseStarter() {
   picker.once('ready-to-show', () => focus(picker));
   void picker.loadURL(starterURL).catch((error) => report(picker, error));
 }
-const quittingNewBook = 'ImageFlow is quitting, so it cannot make a new book now. If it does not quit, quit it again and reopen it.';
 async function createNewBook(owner: BrowserWindow, selected: NewBookChoice, closeOwner = true) {
   refuseWhileQuitting('New Book', quittingNewBook);
   const template = await library.resolve(selected.id);
@@ -1856,7 +1856,9 @@ function installMenu() {
       { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
     ] },
     { label: 'File', submenu: [
-      { label: 'New Book…', accelerator: 'CmdOrCtrl+N', click: () => chooseStarter() },
+      { label: 'New Book…', accelerator: 'CmdOrCtrl+N', click: () => {
+        try { chooseStarter(); } catch (error) { report(BrowserWindow.getFocusedWindow() ?? startWindow, error); }
+      } },
       { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: (_item, owner) => {
         const window = owner ? BrowserWindow.fromId(owner.id) : startWindow;
         if (window) void openProject(window, 'open').catch((error) => report(window, error)); else showStart();
@@ -2437,7 +2439,13 @@ void app.whenReady().then(async () => {
       // The log is written before the updater ends the process.
       install: () => {
         appLog('update: installing ' + (updates.state.status === 'ready' && updates.state.release || 'the update'));
-        void appLogWritten().then(() => autoUpdater.quitAndInstall());
+        void appLogWritten().then(() => autoUpdater.quitAndInstall()).catch((error) => {
+          // As before the log came first: a failed install still quits, and the update installs at the next quit.
+          console.error('ImageFlow could not install the update', error);
+          appLog('update: install ' + describeFailure(error));
+          updates.cancelRestart();
+          app.quit();
+        });
       },
     },
     changed: (state) => {
