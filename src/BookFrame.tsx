@@ -207,8 +207,13 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   // iframe makes Chromium load it again.
   useEffect(() => {
     if (!target || target !== retiring || target === shown) return;
-    const frame = latest.current.get(target);
-    if (frame?.status?.state === 'ready' && frame.geometry) publish(target, frame);
+    const kept = latest.current.get(target);
+    if (kept?.status?.state === 'ready' && kept.geometry) {
+      // The slide it was first shown with started from the frame before it, not from B: it is not played again.
+      const frame: FrameState = { ...kept, reorder: undefined, offsets: undefined, preparedAt: undefined, start: undefined };
+      publish(target, frame);
+      storeFrame(target, frame);
+    }
     setRetiring(undefined);
   }, [target]);
   // The frame itself cannot tell when the window shows its pixels (its animation frames run before), so the previous

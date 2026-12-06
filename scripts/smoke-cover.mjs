@@ -111,9 +111,10 @@ try {
     return { x: frame.x + box.x * frame.scale, y: frame.y + box.y * frame.scale, width: box.width * frame.scale, height: box.height * frame.scale };
   };
   // Coordinates measured before a smooth reveal finishes do not stay over the same element.
+  // The reveal starts a moment after the selection, so the position must hold for longer than that (about 320 ms).
   const settleCanvasScroll = async () => {
     let previous, stable = 0;
-    for (let wait = Date.now(); stable < 3;) {
+    for (let wait = Date.now(); stable < 8;) {
       const current = await window.locator('.canvas').evaluate((canvas) => ({ top: canvas.scrollTop, left: canvas.scrollLeft }));
       stable = previous && current.top === previous.top && current.left === previous.left ? stable + 1 : 0;
       previous = current;
