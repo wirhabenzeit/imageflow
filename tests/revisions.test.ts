@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 import sharp from 'sharp';
 import { photoDetails, photoFile } from '../desktop/photos';
 import { computeBookStateRevision } from '../src/book-revision';
-import { captureBookStateRevision, captureProjectInputs, captureProjectRevision, ProjectInputIndex, ProjectRevisionError } from '../desktop/revisions';
+import { captureBookStateRevision, captureProjectInputs, captureProjectRevision, ProjectInputIndex, ProjectRevisionError, quietReloadPath } from '../desktop/revisions';
 
 const project = {
   schemaVersion: 1,
@@ -441,4 +441,9 @@ test('a capture tells saves of the manifests and photos from a source from chang
   const before = await index.capture();
   await writeFile(join(folder, 'template/new.ts'), '');
   assert.notEqual((await index.capture()).files, before.files);
+});
+
+test('a reload greys out the editor only for the project, its photo index or its template', () => {
+  for (const path of [join('texts', 'day-1.md'), join('photos', 'a.jpg'), join('files', 'route.gpx')]) assert.equal(quietReloadPath(path), true, path);
+  for (const path of ['project.json', 'photos.json', 'template', join('template', 'template.tsx')]) assert.equal(quietReloadPath(path), false, path);
 });

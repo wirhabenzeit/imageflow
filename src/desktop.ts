@@ -234,7 +234,10 @@ export type TaskProgress = { text: string; done?: number; total?: number; cancel
 // `stage` says what a reload the app started is doing, such as rendering previews of imported photos, with its count.
 export type ProjectChange = Result<ProjectSummary> | { building: true; stage?: string; done?: number; total?: number;
   /** Photos changed in their source or their previews came: no file of the book changed. */
-  photos?: true };
+  photos?: true;
+  /** Only texts, photos or files of the book changed, not its project, photo index or template: the editor's controls
+   * stay as they are while it reloads, and what the user does meanwhile waits for the reload. */
+  quiet?: true };
 /** How many of the previews a book asked its sources for have come, over all that are being fetched now. */
 export type PreviewProgress = { done: number; total: number };
 /**

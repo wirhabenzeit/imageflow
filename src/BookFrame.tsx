@@ -218,6 +218,13 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   }, [target]);
   // The frame itself cannot tell when the window shows its pixels (its animation frames run before), so the previous
   // one stays for a fixed time. It is drawn over by the new frame wherever that has artwork.
+  // The frame kept beneath draws no shadows: the new frame on show draws its own, and the two, each partly see-through,
+  // would add up to a darker shadow until it goes. A frame shown again (A → B → A) draws them once more.
+  useLayoutEffect(() => {
+    for (const [id, element] of refs.current) {
+      element.contentWindow?.postMessage({ type: 'retiring', retiring: id === retiring && id !== shown }, origin);
+    }
+  }, [retiring, shown]);
   useEffect(() => {
     if (!retiring) return;
     const timer = setTimeout(() => setRetiring((current) => current === retiring ? undefined : current), 600);

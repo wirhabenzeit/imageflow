@@ -63,6 +63,8 @@ html:has(.if-book), html:has(.if-book) body { overflow: hidden; }
   box-shadow: 0 6px 28px #0004;
 }
 :is(.if-view-thumbs, .if-view-layouts) .if-spread-container { box-shadow: 0 1px 3px #0005; }
+/* The previous revision's frame, kept beneath the new one for a moment: the new frame draws the shadows (BookFrame). */
+html.if-retiring .if-spread-container { box-shadow: none; }
 .if-book .if-sheet {
   position: absolute;
   left: 0;

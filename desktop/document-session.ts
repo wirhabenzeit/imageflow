@@ -45,7 +45,7 @@ import { photosDrop } from './photos-drop';
 import { photosLibrary, photosLibraryOf } from './photos-library';
 import type { PhotosAccess } from './photos-library';
 import { bundledFontNames } from './fonts';
-import { captureBookStateRevision, isProjectInputPath } from './revisions';
+import { captureBookStateRevision, isProjectInputPath, quietReloadPath } from './revisions';
 import type { ProjectInputIndex } from './revisions';
 import { checkProject } from './check';
 import { checkTemplateTypes } from './typecheck';
@@ -2024,7 +2024,10 @@ export class DocumentSession {
         if (!external.some(Boolean) && !reloadFailed && !this.reloadAnnounced) return;
         this.busy = true;
         try {
-          notify({ building: true });
+          // Texts, photos and files changed on their own (a text saved in another editor, say) leave the book's
+          // structure as it was: the editor keeps its controls as they are while it renders them (quiet).
+          const quiet = !reloadFailed && files.every((file, i) => !external[i] || quietReloadPath(file));
+          notify({ building: true, ...(quiet ? { quiet } : {}) });
           this.reloadAnnounced = true;
           const next = await loadProject(folder, this.cache).then((book) => ({ book }), (error: unknown) => ({ error: errorMessage(error) }));
           if (!watching()) { for (const [i, file] of files.entries()) if (external[i]) this.observedChanges.add(file); return; }

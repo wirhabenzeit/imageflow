@@ -2481,6 +2481,7 @@ export async function startRender(root: HTMLElement) {
   // The app shows a progress cursor while it waits for an update, here too, whatever cursor the template sets.
   window.addEventListener('message', (event) => {
     if (event.origin === editorURL.slice(0, -1) && event.data?.type === 'busy') document.documentElement.classList.toggle('if-busy', !!event.data.busy);
+    if (event.origin === editorURL.slice(0, -1) && event.data?.type === 'retiring') document.documentElement.classList.toggle('if-retiring', !!event.data.retiring);
   });
   try {
     const response = await fetch(location.pathname + '/data');
