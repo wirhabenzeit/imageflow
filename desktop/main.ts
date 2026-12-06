@@ -1719,8 +1719,11 @@ async function removeSyncingBook(owner: BrowserWindow, entry: { id: string; titl
   const folder = (await documentIdentity(entry.path)).folder;
   // The listed entry has the lineage read from the book when the entry did not record it.
   const bookId = entry.bookId ?? (await recents.list()).find((book) => book.id === entry.id)?.bookId;
-  const listing = await libraryRemote().catch(() => { throw new Error('ImageFlow cannot read your sync now, so “' + (entry.title || bookName(folder)) + '” stays in the list. Try again later.'); });
-  const there = bookId ? listing?.books.find((book) => book.bookId === bookId) : undefined;
+  const unreadable = () => { throw new Error('ImageFlow cannot read your sync now, so “' + (entry.title || bookName(folder)) + '” stays in the list. Try again later.'); };
+  const find = (listing: LibraryRemote | null) => bookId ? listing?.books.find((book) => book.bookId === bookId) : undefined;
+  // A book the listing read last lacks may have synced since (closed-book sync, or another Mac): the remote is read again,
+  // so a book in sync is never just dropped from the list to come back as one not on this Mac.
+  const there = find(await libraryRemote().catch(unreadable)) ?? (bookId ? find(await libraryRemote(true).catch(unreadable)) : undefined);
   if (there?.newer) throw new Error('“' + (entry.title || bookName(folder)) + '” was synced by a newer ImageFlow. Update ImageFlow to remove it.');
   if (bookId && there && !there.deleted) return deleteFromSync(owner, bookId, entry, true);
   const session = openSession(folder);

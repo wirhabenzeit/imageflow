@@ -159,7 +159,8 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
     const name = bookName(book.path);
     const syncState = configured && book.available && state !== 'not-syncing' ? libraryStateLabels[state] : configured && book.available && listing ? libraryStateLabels['not-syncing'] : undefined;
     const progress = downloading(book.bookId);
-    const removable = removeItem(row).enabled !== false;
+    const remove = removeItem(row);
+    const removable = remove.enabled !== false;
     return <li key={book.id} className={book.available ? 'library-local library-' + state : 'missing'} data-state={state} data-book={book.bookId} {...menuHandlers(row)}>
       <button className="recent-open" disabled={!!busy} onClick={() => void act(book.available ? 'open' : 'locate', book.id)}>
         <span className="recent-cover">{book.cover ? <img src={book.cover} alt="" /> : <img className="recent-cover-icon" src={bookIcon} alt="" />}</span>
@@ -176,7 +177,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
           <button disabled={!!busy} title="Sync this book again, as a new book." onClick={() => void library({ action: 'sync-again', id: book.id })}>Sync Again</button>
         </>}
         {state === 'newer' && configured && book.bookId && <button disabled={!!busy} onClick={() => void library({ action: 'update', bookId: book.bookId! })}>{updateLabel}</button>}
-        {removable && !progress && <button className="recent-remove" aria-label={'Remove ' + name + ' from Recents'} title="Remove from Recents" disabled={!!busy} onClick={() => void act('remove', book.id)}>×</button>}
+        {removable && !progress && <button className="recent-remove" aria-label={'Remove ' + name + ' from Recents'} title={remove.label} disabled={!!busy} onClick={() => void act('remove', book.id)}>×</button>}
       </div>
     </li>;
   }
