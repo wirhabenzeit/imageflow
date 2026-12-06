@@ -1684,6 +1684,53 @@ async function libraryTitle(bookId: string) {
 }
 
 /**
+ * Delete from Sync (#283), asked here every time: the book goes from the remote for every Mac, the copies on this Mac stop
+ * syncing and stay. `removing` asks it as Remove from Recents does. False when the person cancels.
+ */
+async function deleteFromSync(owner: BrowserWindow, bookId: string, entry?: { title?: string; path: string }, removing = false) {
+  const title = entry?.title || (entry && bookName(entry.path)) || await libraryTitle(bookId);
+  const local = (await recents.list()).filter((book) => book.available && book.bookId === bookId).map(({ path }) => path);
+  // What goes with it: for a copy here, its originals that are not on this Mac (counted from its own files).
+  const counts = await Promise.all(local.map((folder) => originalsAway(folder).catch(() => undefined)));
+  const away = !counts.length || counts.some((count) => count === undefined) ? undefined : Math.min(...counts.map(Number));
+  const { response } = await dialog.showMessageBox(owner, { type: 'warning',
+    ...deleteFromSyncQuestion({ title, backend: syncService.name ?? 'sync', here: local.length > 0, away, removing }) });
+  if (response !== 0) return false;
+  const open = [...documents.values()].filter((document) => !document.closing && document.book.project.bookId === bookId);
+  const folders = [...new Set([...local, ...open.map((document) => document.book.folder)])];
+  await Promise.all(folders.map((folder) => closedSyncs.stop(folder)));
+  // Nothing pushes the book by itself while it is deleted, also not when it closes meanwhile.
+  for (const document of open) document.deleting = true;
+  try { await syncService.deleteBook(bookId, { folders, settle: async () => { await Promise.all(open.map((document) => document.settleSync())); } }); }
+  finally { for (const document of open) document.deleting = false; }
+  libraryCache = librarySizes = undefined;
+  for (const folder of folders) await recents.track(folder, false).catch(() => {});
+  for (const document of open) void document.refreshSync().catch((error) => console.warn('ImageFlow could not read the sync status', error));
+  return true;
+}
+
+/**
+ * Remove from Recents on a book that syncs with the configured remote. Off the list it would come back as a book only
+ * on the remote, so one the remote has is deleted from sync, after the warning Delete from Sync gives. One the remote
+ * does not have (not synced yet) or that another Mac deleted from sync just stops syncing here. A book a newer ImageFlow
+ * synced stays: only that version deletes it. False when the person cancels.
+ */
+async function removeSyncingBook(owner: BrowserWindow, entry: { id: string; title?: string; path: string; bookId?: string }) {
+  const folder = (await documentIdentity(entry.path)).folder;
+  // The listed entry has the lineage read from the book when the entry did not record it.
+  const bookId = entry.bookId ?? (await recents.list()).find((book) => book.id === entry.id)?.bookId;
+  const listing = await libraryRemote().catch(() => { throw new Error('ImageFlow cannot read your sync now, so “' + (entry.title || bookName(folder)) + '” stays in the list. Try again later.'); });
+  const there = bookId ? listing?.books.find((book) => book.bookId === bookId) : undefined;
+  if (there?.newer) throw new Error('“' + (entry.title || bookName(folder)) + '” was synced by a newer ImageFlow. Update ImageFlow to remove it.');
+  if (bookId && there && !there.deleted) return deleteFromSync(owner, bookId, entry, true);
+  const session = openSession(folder);
+  if (session) await session.stopSyncing();
+  else { await closedSyncs.stop(folder); await syncService.stop(folder); }
+  await recents.track(folder, false);
+  return true;
+}
+
+/**
  * The library's actions (#283), from the Start window and the Sync window. Delete from Sync is asked here, in the main process, every time:
  * the window names a book, never whether it was confirmed.
  */
@@ -1704,24 +1751,7 @@ async function libraryAction(owner: BrowserWindow, request: LibraryAction) {
   }
   if (request.action === 'delete') {
     if (!bookId) throw new Error('This book has not synced yet, so it is not in sync.');
-    const title = entry?.title || (entry && bookName(entry.path)) || await libraryTitle(bookId);
-    const local = (await recents.list()).filter((book) => book.available && book.bookId === bookId).map(({ path }) => path);
-    // What goes with it: for a copy here, its originals that are not on this Mac (counted from its own files).
-    const counts = await Promise.all(local.map((folder) => originalsAway(folder).catch(() => undefined)));
-    const away = !counts.length || counts.some((count) => count === undefined) ? undefined : Math.min(...counts.map(Number));
-    const { response } = await dialog.showMessageBox(owner, { type: 'warning',
-      ...deleteFromSyncQuestion({ title, backend: syncService.name ?? 'sync', here: local.length > 0, away }) });
-    if (response !== 0) return;
-    const open = [...documents.values()].filter((document) => !document.closing && document.book.project.bookId === bookId);
-    const folders = [...new Set([...local, ...open.map((document) => document.book.folder)])];
-    await Promise.all(folders.map((folder) => closedSyncs.stop(folder)));
-    // Nothing pushes the book by itself while it is deleted, also not when it closes meanwhile.
-    for (const document of open) document.deleting = true;
-    try { await syncService.deleteBook(bookId, { folders, settle: async () => { await Promise.all(open.map((document) => document.settleSync())); } }); }
-    finally { for (const document of open) document.deleting = false; }
-    libraryCache = librarySizes = undefined;
-    for (const folder of folders) await recents.track(folder, false).catch(() => {});
-    for (const document of open) void document.refreshSync().catch((error) => console.warn('ImageFlow could not read the sync status', error));
+    await deleteFromSync(owner, bookId, entry);
     return;
   }
   if (!entry) throw new Error('This recent book is no longer listed.');
@@ -2825,14 +2855,14 @@ void app.whenReady().then(async () => {
       const entry = await recents.get(id);
       if (action === 'reveal') shell.showItemInFolder(entry.path);
       else if (action === 'remove') {
-        // A book that syncs here stays listed, so the library never takes it for a book only on the remote (#283); one
-        // that cannot be found any more can go, and its remote copy is then offered for download.
+        // A book that syncs here leaves sync first (`removeSyncingBook`), so the library never takes it for a book only
+        // on the remote (#283); one that cannot be found any more just goes, and its remote copy is then offered for download.
         if (isDocument(entry.path)) {
           const state = await readSyncState(entry.path).catch(() => undefined);
           const present = await documentIdentity(entry.path).then(() => true, () => false);
           // Only a book that syncs with the configured remote, as far as can be told: one that synced with another
-          // remote, or any book with sync off, can go; with the remote unreadable, removal is not refused on a guess.
-          if (present && syncsWithRemote(state, await configuredRemoteId()) === true) throw new Error('“' + (entry.title || bookName(entry.path)) + '” syncs on this Mac, so it stays in the list. Stop syncing it on this Mac first.');
+          // remote, or any book with sync off, just goes; with the remote unreadable, removal is not refused on a guess.
+          if (present && syncsWithRemote(state, await configuredRemoteId()) === true && !await removeSyncingBook(owner, entry)) return { value: null };
         }
         await recents.remove(id); publishRecents();
       }
@@ -2853,7 +2883,11 @@ void app.whenReady().then(async () => {
         }
       } else throw new Error('Unknown recent-book action.');
       return { value: null };
-    } catch (error) { return { error: errorMessage(error) }; }
+    } catch (error) {
+      // Removing a synced book read a listing the remote no longer agrees with: the library reads the remote again.
+      if (error instanceof BookDeletedError || error instanceof BookNotDeletedError || error instanceof BookDeleteError) { libraryCache = undefined; publishRecents(); }
+      return { error: errorMessage(error) };
+    }
   });
   ipcMain.handle(channels.documentAction, (event, action: 'reveal' | 'template' | 'text', id?: string) => fromEditor(event, async (document) => {
     await openDocumentLocation(document, action, id);

@@ -270,6 +270,12 @@ test('Delete from Sync says what goes: a book only on the remote is deleted for 
   assert.match(deleteFromSyncQuestion({ title: 'Trip', backend: 'books', here: true, away: 12 }).detail, /12 originals of this book are not on this Mac: they are removed with it, unless another Mac has them\.$/);
   assert.match(deleteFromSyncQuestion({ title: 'Trip', backend: 'books', here: true }).detail, /Originals that are not on this Mac are removed with it, unless another Mac has them\.$/);
   for (const here of [true, false]) assert.match(deleteFromSyncQuestion({ title: 'Trip', backend: 'books', here }).detail, /^It is removed from “books”, and every Mac stops syncing it\./);
+  // Remove from Recents on a book in sync asks the same, as removing it.
+  const removing = deleteFromSyncQuestion({ title: 'Trip', backend: 'books', here: true, away: 0, removing: true });
+  assert.equal(removing.message, 'Remove “Trip” from Recents and delete it from sync?');
+  assert.deepEqual(removing.buttons, ['Delete from Sync and Remove', 'Cancel']);
+  assert.equal(removing.cancelId, 1); assert.equal(removing.defaultId, 1);
+  assert.equal(removing.detail, deleteFromSyncQuestion({ title: 'Trip', backend: 'books', here: true, away: 0 }).detail);
 });
 
 test('a copy of a synced book asks whether it continues as the book: iCloud by name, a folder in quotes, and the original named when it is on this Mac', () => {

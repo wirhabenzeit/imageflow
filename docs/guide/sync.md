@@ -87,7 +87,7 @@ Right-click a book (or press Shift-F10) for its actions; **Manage Synced Books�
 - **Delete from Sync…** removes the book from your sync for every Mac, after asking. The copies on your Macs stay where they are, but only with what each Mac has: an original that no Mac downloaded (with **Keep originals** off, or still to download) is lost with the book, and a book that is on no Mac is gone for good. The question says how many originals of this Mac's copy are not on this Mac. Your other Macs show the book as **Removed from sync** and push nothing for it; there, **Keep Here Only** keeps it on that Mac without syncing, and **Sync Again** syncs it as a new book. A book synced by a newer ImageFlow can be deleted only from that version.
 - **Update ImageFlow…** checks for a newer ImageFlow in **Settings → General**. Once an update is downloaded the button reads **Restart to Update**, and restarts into it.
 
-A book that syncs on this Mac stays in the list, however many books you open; to take it off, stop syncing it first. To remove a book from your Mac, move it to the Trash in Finder.
+A book that syncs on this Mac stays in the list, however many books you open. **Remove from Recents** takes any book off it: one that is in your sync is deleted from sync too, after the same question **Delete from Sync…** asks, because it would otherwise come back as a book not on this Mac. One that has not synced yet, or was deleted from sync on another Mac, just stops syncing here. A book synced by a newer ImageFlow can be removed only after updating. To remove a book from your Mac, move it to the Trash in Finder.
 
 ## Storage and Clean Up
 
