@@ -85,6 +85,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `text-paragraphs` | `paragraphs` on `ctx.Text`: one `<p>` per paragraph of a multiline string, spaced by template CSS and typed on the page as paragraphs ([inline-text](inline-text.md)). |
 | `physical-covers` | `coverFormats` and `coverLayouts`: the book's exterior cover as one sheet, sized by the printer's specification ([Exterior covers](print-formats.md#exterior-covers)). |
 | `text-composition` | `compositions`: named functions that compose a text from its blocks, adding, replacing or wrapping them; a Markdown box names one with `composition` ([Composing a text](boxes-and-elements.md#composing-a-text)). |
+| `photo-sets` | `box.photoSet`: a box that holds any number of photos in order, `items` in the render context, `item` on `PhotoBox` and `ctx.Caption`, and `PhotoSetTarget` ([Photo sets](boxes-and-elements.md#photo-sets)); book format 7. |
 
 
 Use `requires` for extensions beyond the contract-1 baseline. Unsupported extensions are rejected when the template loads, with an update hint. Listing baseline features in `requires` is also valid.

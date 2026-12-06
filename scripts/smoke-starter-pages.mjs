@@ -47,7 +47,7 @@ try {
   assert.deepEqual(initial.errors, [], 'The unedited starter has no Book check errors: ' + JSON.stringify(initial.errors));
   assert.equal(initial.pages, 32);
   assert.deepEqual(Object.entries(initial.template.spreads).filter(([, layout]) => layout.span === 'spread').map(([id]) => id).sort(),
-    ['map', 'opener', 'panorama'], 'Only designs that cross the fold remain spread templates');
+    ['dayByDay', 'map', 'opener', 'panorama'], 'Only designs that cross the fold remain spread templates (Day by day sets its days on the same lines across both pages)');
   for (const id of ['contents', 'mapPage', 'credits']) {
     assert.equal(initial.template.spreads[id].span, 'page', id + ' is independently reusable on either page');
   }

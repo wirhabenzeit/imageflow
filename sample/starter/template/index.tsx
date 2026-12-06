@@ -1,5 +1,5 @@
 import { box, defineTemplate, FormattedText, geometry, issue, mm, p, plainText, printFormat, pt, Page, Spread } from 'imageflow';
-import type { BookSpread, FlowPosition, ImageFlowNode, Photo, PhotoBoxState, PhotoRender, Rect, RenderContext, ResolvedFormat } from 'imageflow';
+import type { BookSpread, DesignCanvas, FlowPosition, ImageFlowElement, ImageFlowNode, Photo, PhotoBoxState, PhotoRender, PhotoSetItem, Rect, RenderContext, ResolvedFormat } from 'imageflow';
 import './styles.css';
 import { insetMapParameters, MapEditor, mapEditorParameters, mapOrigin, mapParameters, MapView, placesBeside } from './map';
 import { elevationOrigin, mapCredits } from './map-styles';
@@ -13,6 +13,8 @@ import type { MapEditorProps } from './map';
 const page = 290;
 const canvas = { width: page, height: page };
 const margin = 30;
+// The book's language: pages are rendered with it as `lang`, and dates the layouts print are written in it.
+const language = 'en';
 
 // Landscape is an ImageFlow size rather than a printer's product, so it has no preset and no exterior cover.
 const bookFormat = (label: string, width: number, height: number) => printFormat({
@@ -294,6 +296,118 @@ function MapLayoutEditor(props: MapEditorProps) {
   </MapEditor>;
 }
 
+// Day by day: the photos of a photo set, ordered by when they were taken, one row per day. The page and the spread layout
+// declare the same set, `days`, so switching between them keeps the photos. The page shows the first 36 and the spread
+// the first 60: a spread with more than 36 that switches to the page keeps the others, and the Book check says so until
+// it switches back or some are removed. Dropping photos anywhere on the set adds them.
+const dayTitle = p.string({ label: 'Title', default: '', maxLength: 60, placeholder: 'Day by day', markdown: 'inline' });
+const dayPhotos = (max: number) => box.photoSet('Photos', { max });
+// Design units: the title band, the rows below it with the day's label column at their left, a row's pitch at most
+// (so a few days do not stretch down the page), the space between rows and the line of capture times under the photos.
+// Rows closer than `compact` have no room for the times or a stacked label; closer than `crowded`, the Book check says so.
+const dayGrid = { title: 30, titleHeight: 18, slot: 56, top: 58, bottom: 264, label: 32, labelGap: 6, pitch: 64, rowGap: 9, time: 6, compact: 34, crowded: 14 };
+// The narrowest photo, in millimetres, that still has its time under it: the time is set at a fixed size.
+const dayTimeWidth = 9;
+type Day = { date: string; items: PhotoSetItem[] };
+
+/** The items by the day they were taken, in order of capture time. Photos without one come last, in their saved order, as one day of their own. */
+function photoDays(items: readonly PhotoSetItem[]): Day[] {
+  const time = (item: PhotoSetItem) => item.photo?.captured?.dateTime ?? '';
+  const dated = items.filter((item) => time(item)).sort((a, b) => time(a) < time(b) ? -1 : time(a) > time(b) ? 1 : 0);
+  const days: Day[] = [];
+  for (const item of dated) {
+    const date = time(item).slice(0, 10), last = days.at(-1);
+    if (last?.date === date) last.items.push(item);
+    else days.push({ date, items: [item] });
+  }
+  const undated = items.filter((item) => !time(item));
+  return undated.length ? [...days, { date: '', items: undated }] : days;
+}
+
+/** A day's label in the book's language: the day of the month, set large, its weekday and the month. */
+function dayLabel(date: string) {
+  const [year, month, day] = date.split('-').map(Number);
+  const at = new Date(Date.UTC(year, month - 1, day));
+  if (!date || Number.isNaN(at.getTime())) return { day: '–', weekday: '', short: '', month: '' };
+  // The capture time is the camera's wall clock, so the date is read as it is, in UTC, never shifted to a time zone.
+  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(language, { timeZone: 'UTC', ...options }).format(at);
+  return { day: format({ day: 'numeric' }), weekday: format({ weekday: 'long' }), short: format({ weekday: 'short' }), month: format({ month: 'long', year: 'numeric' }) };
+}
+
+type Place = (x: number, y: number, width: number, height: number) => Rect;
+/**
+ * Where everything of a Day by day layout goes, on one page (`sides`: `[at.page]`) or on two (`[at.left, at.right]`, the
+ * first half of the days on the left page, the rest on the right, on the same lines). Rows are spaced evenly down the
+ * page, no further apart than `dayGrid.pitch`. In a row the photos keep their shape and share one height: the height that
+ * fills the row's width, or the row's own height when that is lower. The drop target takes the space after the last row,
+ * the whole first page while the set is empty, or the slot beside the title when the rows fill the page.
+ *
+ * Any number of days and of photos in a day gets rectangles with an area, as a set holds what is dropped on it: many days
+ * make the rows `compact` (no line of times, the label on one line, less space between rows), and many photos in a day
+ * narrow the gaps between them before the photos, so the gaps never take more than a quarter of a row.
+ */
+function dayLayout(days: Day[], sides: readonly Place[], at: DesignCanvas, gap: number) {
+  const lines = Math.max(1, Math.ceil(days.length / sides.length));
+  const pitch = Math.min(dayGrid.pitch, (dayGrid.bottom - dayGrid.top) / lines);
+  const width = page - 2 * margin, photosX = margin + dayGrid.label + dayGrid.labelGap;
+  const compact = pitch < dayGrid.compact, rowGap = Math.min(dayGrid.rowGap, pitch * .2), time = compact ? 0 : dayGrid.time;
+  const rows = days.map((day, i) => {
+    const side = sides[Math.floor(i / lines)], y = dayGrid.top + (i % lines) * pitch;
+    const area = side(photosX, y, page - margin - photosX, pitch - rowGap - time);
+    const shapes = day.items.map(({ photo }) => photo ? photo.width / photo.height : 1.5);
+    const between = Math.min(gap, area.width * .25 / Math.max(1, shapes.length - 1));
+    const height = Math.min(area.height, (area.width - between * (shapes.length - 1)) / shapes.reduce((sum, shape) => sum + shape, 0));
+    let x = area.x;
+    const photos = day.items.map((item, k) => {
+      const rect = { x, y: area.y, width: height * shapes[k], height };
+      x += rect.width + between;
+      // A time under a photo narrower than the time would run into its neighbour's.
+      return { item, rect, time: time && rect.width >= dayTimeWidth ? { ...rect, y: rect.y + height + at.height(1.5), height: at.height(time - 1.5) } : undefined };
+    });
+    return { day, label: side(margin, y, dayGrid.label, pitch - rowGap), photos };
+  });
+  const last = sides[sides.length - 1], free = dayGrid.top + (days.length - (sides.length - 1) * lines) * pitch;
+  // An empty set's target is the first page's whole area, kept off the fold so its label stays readable.
+  const target = !days.length ? sides[0](margin, dayGrid.top, width, dayGrid.bottom - dayGrid.top)
+    : dayGrid.bottom - free >= 2 * dayGrid.rowGap + dayGrid.time ? last(margin, free, width, Math.min(pitch, dayGrid.bottom - free) - dayGrid.rowGap)
+    : last(page - margin - dayGrid.slot, dayGrid.title, dayGrid.slot, dayGrid.titleHeight);
+  return { rows, target, compact, crowded: pitch < dayGrid.crowded, lines };
+}
+
+/** The rows of a Day by day layout and its drop target; the layout draws its paper and title. */
+function DayRows({ context, sides, at }: {
+  context: Pick<Context, 'document'> & { geometry: Pick<Context['geometry'], 'css'>; boxes: { days: { items: readonly PhotoSetItem[] } };
+    PhotoBox(props: { id: 'days'; item: string; rect: Rect }): ImageFlowElement; PhotoSetTarget(props: { id: 'days'; rect: Rect }): ImageFlowElement };
+  sides: readonly Place[]; at: DesignCanvas;
+}) {
+  const { rows, target, compact, crowded, lines } = dayLayout(photoDays(context.boxes.days.items), sides, at, at.width(gaps[context.document.spacing]));
+  const css = context.geometry.css;
+  return <>
+    {rows.flatMap(({ day, label, photos }) => {
+      const name = dayLabel(day.date);
+      return [
+        <div key={'day:' + day.date} className={compact ? 'day-label compact' : 'day-label'} style={css(label)}>
+          <span className="day-number">{name.day}</span>
+          {name.weekday && <span className="day-weekday">{compact ? name.short : name.weekday}</span>}
+          {!compact && name.month && <span className="day-month">{name.month}</span>}
+        </div>,
+        ...photos.flatMap(({ item, rect, time }) => [
+          <context.PhotoBox key={item.id} id="days" item={item.id} rect={rect} />,
+          // A capture time may be a date alone: then there is no time of day to show.
+          time && item.photo?.captured?.dateTime.slice(11, 16) ? <span key={'time:' + item.id} className="day-time" style={css(time)}>{item.photo.captured.dateTime.slice(11, 16)}</span> : null,
+        ]),
+      ];
+    })}
+    {crowded && <span hidden {...issue({
+      code: 'days-crowded',
+      message: `Day by day shows ${lines} days on a page, so its rows are very small.`,
+      suggestion: 'Move the photos of some days to another Day by day spread.',
+    })} />}
+    {/* Drawn in the editor only: where photos dropped join the set. */}
+    <context.PhotoSetTarget id="days" rect={target} />
+  </>;
+}
+
 const compass = <svg viewBox="0 0 100 100" aria-hidden="true">
   <circle cx="50" cy="50" r="45" fill="none" stroke="currentColor" strokeWidth="3" />
   <path d="M50 16 62 60 50 54 38 60z" fill="currentColor" />
@@ -301,10 +415,11 @@ const compass = <svg viewBox="0 0 100 100" aria-hidden="true">
 
 export default defineTemplate({
   id: 'imageflow-starter',
-  version: '0.14.2',
+  version: '0.15.0',
   label: 'Photobook',
   description: 'A travel journal with full-bleed photographs, stories, grids, maps and a picture list, in a light or a dark theme.',
   preview: './preview.jpg',
+  language,
   contract: 1,
   // The map layouts load OpenFreeMap styles and tiles, and Mapterhorn elevation for contour lines, once the user allows
   // it, in their editor, the page and export.
@@ -609,6 +724,28 @@ export default defineTemplate({
             message: skipped + ' of the places in the header of text ' + source + ' cannot be marked on the map.',
             suggestion: 'In the header of text ' + source + ', list places as `places:` followed by entries like `- { name: Bergün, latitude: 46.63, longitude: 9.75 }`.' })} />}
           <ctx.Text presentation="inline" parameter="mapCaption" className="caption" rect={at.page(margin, page - margin - 12, page - 2 * margin, 10)} />
+        </PagePaper>;
+      },
+    }),
+
+    // A photo set, one row per day (see dayLayout). The two share the set and the title, so switching keeps both.
+    dayByDay: spread({
+      label: 'Day by day', parameters: { dayTitle }, boxes: { days: dayPhotos(60) },
+      render: (ctx) => {
+        const at = ctx.geometry.design(canvas);
+        return <Paper context={ctx}>
+          <ctx.Text presentation="inline" parameter="dayTitle" as="h3" rect={at.left(margin, dayGrid.title, page - 2 * margin, dayGrid.titleHeight)} />
+          <DayRows context={ctx} sides={[at.left, at.right]} at={at} />
+        </Paper>;
+      },
+    }),
+    dayByDayPage: pageLayout({
+      label: 'Days', parameters: { dayTitle }, boxes: { days: dayPhotos(36) },
+      render: (ctx) => {
+        const at = ctx.geometry.design(canvas);
+        return <PagePaper context={ctx}>
+          <ctx.Text presentation="inline" parameter="dayTitle" as="h3" rect={at.page(margin, dayGrid.title, page - 2 * margin - dayGrid.slot - 6, dayGrid.titleHeight)} />
+          <DayRows context={ctx} sides={[at.page]} at={at} />
         </PagePaper>;
       },
     }),

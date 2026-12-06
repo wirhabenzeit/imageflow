@@ -5,6 +5,18 @@ an earlier version can bring over what it wants. A book's template is its own co
 it. Compare the two with the `read_library_template` agent tool, port the parts you want by hand, and then raise
 `basedOn.version` in your template.
 
+## 0.15.0
+
+- New layouts **Day by day** (a spread) and **Days** (a page), the worked example of a photo set (`box.photoSet`): any
+  number of photos, sorted by when they were taken and set one row per day, with the day beside each row and the time
+  under each photo. Both declare the set `days`, so switching between them keeps the photos; the page shows the first
+  36 and the spread the first 60. Dropping photos anywhere on the set adds them. To bring them into a template copied
+  from an earlier starter, copy `dayTitle`, `dayPhotos`, `dayGrid`, `photoDays`, `dayLabel`, `dayLayout` and `DayRows`
+  with the two layouts from `index.tsx`, and the Day by day rules from `styles.css`. They need ImageFlow with photo sets
+  (book format 7).
+- The template declares `language: 'en'`, the language pages were already rendered in; the Day by day layouts write
+  their dates in it. Change it, and the dates follow.
+
 ## 0.14.2
 
 - A format's `output.maxFileSize` is one number of bytes, the limit of its content PDF, as a cover format's always

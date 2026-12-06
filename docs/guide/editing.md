@@ -36,6 +36,18 @@ Single opening and closing pages accept layouts allowed on their side and remain
 
 Escape, Return, **Done** or a click elsewhere deselects the photo. All four keep the crop: each gesture is already saved, so Escape has nothing to discard here. Only a caption being typed in **Caption…** is asked about, as below. Select a photo in the Assets strip to edit its title, caption, credit and alt text in the Inspector. To get there from a placed photo, right-click it on the page, or its row under **On this page** (or **On this spread**) in the Inspector, and choose **Show in Assets**; **Quick Look** is in the same menu. Texts offer both too.
 
+### Photo sets
+
+Some layouts take any number of photos instead of a fixed set of boxes, such as the starter's **Day by day**, which sorts them by when they were taken, one row per day. Such a layout holds a photo set:
+
+- **Add:** drop photos anywhere on the set: on one of its photos, or on the area marked **Drop photos**. Each photo you drop is added; none is replaced. Dropping several at once adds them all. To swap one photo for another, use **Replace Photo…**.
+- **Remove:** select a photo and press Backspace or Delete, or choose **Remove Photo**. The photo leaves the set, and the others close up; it stays in the book, and Undo brings it back.
+- **Reorder:** drag a photo onto another photo of the same set to swap their places. Each keeps its crop. A layout may arrange the photos by an order of its own, as Day by day does by capture time; the order you set then decides only between photos without one.
+- **Move out:** drag a photo of the set onto an empty photo box to move it there, or onto a filled one to swap the two photos. Drag a photo from a box onto the set to add it to the set.
+- **Inspector:** the set is one row, with its name and how many photos it holds, such as *Photos · 12*. Click it to list the photos; click one to edit it, as on the page.
+- **Limit:** a layout may show at most so many photos of a set. A drop that does not fit adds what fits and says the set is full. When a spread switches to a layout that shows fewer, the others are kept, not shown: the Book check warns with *More photos than the set shows*, and the Inspector lists them as **Not shown** with a **Remove** button. Switching back to the larger layout shows them all again.
+- **Switching layouts:** layouts that offer the same set share its photos, such as Day by day on a spread and **Days** on one page. A layout without the set lists it under **Set aside** as one entry, and returns it when you switch back.
+
 ## Text
 
 Drop a Markdown file onto a text box, or click the box to assign or import a text. Assign the same text to several boxes to continue its text through the book.
