@@ -2,6 +2,7 @@ import { parseDocument, stringify } from 'yaml';
 import { parameterValues } from './asset-usage';
 import { canonicalJson } from './canonical-json';
 import { photoIndexSchema, projectSchema, storedBoxes, withBookFormat } from './project';
+import { removeSetItem } from './photo-sets';
 import type { BoxState, PhotoIndex, Project, SpreadState } from './project';
 import { sourceLinked, sourcePath, textDialectId } from './source-locations';
 import type { SourceReference } from './source-locations';
@@ -1196,8 +1197,8 @@ function referencedIds(project: Project, known: { photos: ReadonlySet<string>; t
   return { photos, texts, files };
 }
 
-/** Clears references in `projectRaw` to photos, texts or files the user explicitly chose to remove. */
-function stripDeletedReferences(
+/** Clears references in `projectRaw` to photos, texts or files the user explicitly chose to remove. Exported for tests. */
+export function stripDeletedReferences(
   projectRaw: Record<string, unknown>,
   removed: { photos: ReadonlySet<string>; texts: ReadonlySet<string>; files: ReadonlySet<string> },
 ) {
@@ -1234,6 +1235,10 @@ function stripDeletedReferences(
   const cleanLayout = (layout: Record<string, unknown>) => {
     if (isPlainObject(layout.params)) cleanParams(layout.params);
     if (isPlainObject(layout.boxes)) {
+      // A photo set's item always holds a photo: one whose photo was removed leaves its set rather than staying empty.
+      for (const [key, box] of Object.entries(layout.boxes)) {
+        if (isPlainObject(box) && typeof box.photo === 'string' && removed.photos.has(box.photo)) removeSetItem(layout as Parameters<typeof removeSetItem>[0], key);
+      }
       for (const box of Object.values(layout.boxes)) if (isPlainObject(box)) cleanBox(box);
     }
     if (isPlainObject(layout.elements)) {

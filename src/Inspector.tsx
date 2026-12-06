@@ -281,7 +281,8 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   // The layout's settings this inspector edits; the rest are edited on the page.
   const settingIds = Object.keys(definition?.parameters ?? {}).filter((id) => !claimed.has(id));
   const contents = definition ? [
-    ...Object.entries(definition.boxes).map(([id, box]) => ({ id, kind: box.type, label: box.label })),
+    // A photo set gets one row of its own, listing its items (issue 423, step 3); until then it has none.
+    ...Object.entries(definition.boxes).flatMap(([id, box]) => box.type === 'photoSet' ? [] : [{ id, kind: box.type, label: box.label }]),
     ...Object.entries(definition.elements).map(([id, element]) => ({ id, kind: 'element' as const, label: element.label })),
   ] : [];
   const header = <>

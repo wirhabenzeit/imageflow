@@ -143,7 +143,7 @@ export type ActiveBookEditor = { label: string; spread?: string; page?: PageSide
 // What the editor answers an agent's request to save: yes, the editor the user has open, or what the app is busy with
 // (an import, a reload after files changed, a drag), which ends by itself.
 export type AgentLeaseReply = boolean | ActiveBookEditor | { busy: string };
-export type LayoutBoxIds = Record<string, { boxes: Record<string, { type: 'photo' | 'markdown' }> }>;
+export type LayoutBoxIds = Record<string, { boxes: Record<string, { type: 'photo' | 'markdown' } | { type: 'photoSet'; max?: number }> }>;
 export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, boolean>; editing: boolean; textEditing: boolean;
   writable: boolean; busy: boolean; history?: HistoryState; canExport: boolean;
   // The design proof leaves the cover out: it needs only a rendered book with spreads, in either view.
@@ -469,16 +469,19 @@ export type ElementDefinition = {
   label: string; parameters: Parameters; controls?: ControlItem[]; editor?: { label?: string; parameters: string[]; spread?: string[]; presentation: 'dialog' | 'inline' };
 };
 export type BoxDefinition = { type: 'photo' | 'markdown'; label: string; parameters: Parameters; flowOrder?: number; composition?: string; controls?: ControlItem[] };
+// A photo set (issue 423): an ordered list of photos, each an item with the set's parameters (src/photo-sets.ts reads a
+// layout's sets against a state). Templates cannot declare one yet; covers never do.
+export type PhotoSetDefinition = { type: 'photoSet'; label: string; parameters: Parameters; min?: number; max?: number; controls?: ControlItem[] };
 // `family` names the layout family this layout is a variant of; `variant` holds the template's tags for it.
 export type SpreadDefinition = {
   sides?: PageSide[];
   label: string; span: Span; parameters: Parameters; controls?: ControlItem[];
-  boxes: Record<string, BoxDefinition>; elements: Record<string, ElementDefinition>;
+  boxes: Record<string, BoxDefinition | PhotoSetDefinition>; elements: Record<string, ElementDefinition>;
   declaresAnchors?: boolean;
   declaresCredits?: boolean;
   family?: string; variant?: Record<string, string | number | boolean>;
 };
-export type CoverLayoutInfo = Pick<SpreadDefinition, 'label' | 'parameters' | 'controls' | 'boxes' | 'elements'> & { formats?: string[] };
+export type CoverLayoutInfo = Pick<SpreadDefinition, 'label' | 'parameters' | 'controls' | 'elements'> & { boxes: Record<string, BoxDefinition>; formats?: string[] };
 export type TemplateInfo = {
   // The template's identity and its library metadata; `id` is absent in summaries from apps that predate it.
   id?: string; label?: string; description?: string;

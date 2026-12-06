@@ -415,10 +415,11 @@ export function fixtureSpread(cell: FixtureCell, definition: Pick<SpreadDefiniti
   return {
     id: cell.spread, definition: cell.layout,
     params: filledIn(definition.parameters),
-    boxes: Object.fromEntries(Object.entries(definition.boxes).map(([box, declared]) => [box, {
+    // A photo set is no box state of its own; its sample items come with set fixtures (issue 423, step 2).
+    boxes: Object.fromEntries(Object.entries(definition.boxes).flatMap(([box, declared]) => declared.type === 'photoSet' ? [] : [[box, {
       params: filledIn(declared.parameters),
       ...(filled ? declared.type === 'photo' ? { photo } : { text } : {}),
-    }])),
+    }]])),
     elements: Object.fromEntries(Object.entries(definition.elements).map(([element, declared]) => [element, {
       params: filledIn(declared.parameters),
     }])),
