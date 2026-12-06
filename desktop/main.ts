@@ -2534,7 +2534,10 @@ void app.whenReady().then(async () => {
           detail: 'Quitting cancels the download. Nothing of it stays on this Mac.' });
         if (response !== 0) { stopped('books keep downloading'); return; }
       }
+      // Always awaited, also with no book opening: app.quit() below must run after this before-quit event, or Electron
+      // drops it as a quit already under way, and ImageFlow goes on running, refusing to open books.
       if (opening.size) await loggedStep('quit', 'waiting for ' + opening.size + ' book(s) to open', () => Promise.allSettled([...opening.values()]));
+      else await Promise.resolve();
       for (const document of documents.values()) {
         if (document.closing || document.window.isDestroyed()) continue;
         const deadline = Date.now() + 30_000;
