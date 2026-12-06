@@ -382,7 +382,7 @@ function setMinimumContentSize(owner: BrowserWindow, size: unknown) {
     height: Math.min(area.height - chromeHeight, Math.max(editorFloor.height, Math.ceil(height * zoom))),
   };
   owner.setMinimumSize(minimum.width + chromeWidth, minimum.height + chromeHeight);
-  if (owner.isFullScreen() || (contentWidth >= minimum.width && contentHeight >= minimum.height)) return;
+  if (owner.isFullScreen() || owner.isMinimized() || (contentWidth >= minimum.width && contentHeight >= minimum.height)) return;
   // Showing a panel in a window too small for it grows the window, toward the left where it would leave the screen.
   const bounds = owner.getBounds();
   const grown = { width: Math.max(frameWidth, minimum.width + chromeWidth), height: Math.max(frameHeight, minimum.height + chromeHeight) };

@@ -442,13 +442,14 @@ export function App() {
   const quitAttempt = useRef(0);
   const [saving, setSaving] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
-  // The window's minimum size follows the shown panels, so collapsing them lets the window get narrower. The toolbar and
-  // status bar are what the window holds around the workspace.
+  // The window's minimum size follows the shown panels, so collapsing them lets the window get narrower. It waits for a
+  // divider drag to end: a new minimum may grow the window, which must not move under the pointer.
   useEffect(() => {
-    if (!api?.setMinimumContentSize) return;
-    const shown = workspace.current?.getBoundingClientRect().height;
-    void api.setMinimumContentSize(editorMinimumSize(panels, shown ? innerHeight - shown : 72));
-  }, [panels.leftHidden, panels.rightHidden, panels.bottomHidden, panels.left, panels.right]);
+    if (resizing || !api?.setMinimumContentSize) return;
+    const chrome = (document.querySelector<HTMLElement>('header.toolbar')?.offsetHeight ?? 44)
+      + (document.querySelector<HTMLElement>('footer.status-bar')?.offsetHeight ?? 28);
+    void api.setMinimumContentSize(editorMinimumSize(panels, chrome));
+  }, [resizing, panels.leftHidden, panels.rightHidden, panels.bottomHidden, panels.left, panels.right]);
   const [layout, setLayout] = useCanvasLayout(summary?.folder);
   // By the book's own key, as its photo view is: the folder's name alone is shared by books of the same name.
   const [coverShown, setCoverShown] = useCoverShown(summary?.viewKey ?? summary?.folder);
