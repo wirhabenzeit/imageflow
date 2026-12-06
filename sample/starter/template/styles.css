@@ -211,6 +211,9 @@
 .field-book .day-number { font: var(--heading-weight) 24pt/1.2 var(--heading-font); letter-spacing: var(--heading-tracking); margin-bottom: .6mm; font-variant-numeric: tabular-nums; }
 .field-book .day-weekday { font: 500 8pt/1.2 "Field Sans"; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
 .field-book .day-month { font: 500 8pt/1.2 "Field Sans"; color: var(--muted); }
+/* Many days on a page: the label on one line, the number at the size of its weekday's capitals. */
+.field-book .day-label.compact { flex-direction: row; align-items: baseline; gap: 1.2mm; white-space: nowrap; overflow: hidden; }
+.field-book .day-label.compact .day-number { font-size: 10pt; margin-bottom: 0; }
 .field-book .day-time { font: 500 8pt/1 "Field Sans"; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Map layout: the drawn map fills the spread, with the track over it; its data is credited on the last page. */

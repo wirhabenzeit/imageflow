@@ -34,6 +34,13 @@ try {
       .jpeg().withExif({ IFD2: { DateTimeOriginal: time } }).toFile(join(folder, 'photos', id + '.jpg'));
     index[id] = { path: 'photos/' + id + '.jpg', title: 'Phone ' + id };
   }
+  // One more photo on each of 27 further days, for a spread with more days than it has room for.
+  const crowd = Array.from({ length: 27 }, (_, i) => 'crowd-' + String(i + 1).padStart(2, '0'));
+  for (const [i, id] of crowd.entries()) {
+    await sharp({ create: { width: 300, height: 200, channels: 3, background: { r: 200, g: 60 + i * 5, b: 90 } } })
+      .jpeg().withExif({ IFD2: { DateTimeOriginal: '2026:04:' + String(i + 1).padStart(2, '0') + ' 09:15:00' } }).toFile(join(folder, 'photos', id + '.jpg'));
+    index[id] = { path: 'photos/' + id + '.jpg', title: 'Crowd ' + id };
+  }
   await writeFile(join(folder, 'photos.json'), JSON.stringify(index, null, 2) + '\n');
   const readBook = async () => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
   const sheetOf = (book) => book.spreads.find(({ id }) => id === spreadId);
@@ -190,14 +197,17 @@ try {
   await w.keyboard.press('Escape');
   const order = items(sheetOf(book));
   const [a, b] = [order[0], order[2]];
-  const from = await box('[data-box="' + a + '"]'), to = await box('[data-box="' + b + '"]');
-  await rerendered(async () => {
-    await w.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await w.mouse.down();
-    for (let step = 1; step <= 10; step++) await w.mouse.move(from.x + from.width / 2 + (to.x - from.x) * step / 10, from.y + from.height / 2 + (to.y - from.y) * step / 10);
-    await w.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
-    await w.mouse.up();
-  });
+  const dragItem = async (item, onto) => {
+    const from = await box('[data-box="' + item + '"]'), to = await box('[data-box="' + onto + '"]');
+    await rerendered(async () => {
+      await w.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await w.mouse.down();
+      for (let step = 1; step <= 10; step++) await w.mouse.move(from.x + from.width / 2 + (to.x - from.x) * step / 10, from.y + from.height / 2 + (to.y - from.y) * step / 10);
+      await w.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
+      await w.mouse.up();
+    });
+  };
+  await dragItem(a, b);
   book = await saved((book) => items(sheetOf(book))[0] === b, 'Dragging an item onto another reordered the set');
   assert.deepEqual(items(sheetOf(book)), [b, order[1], a, order[3]]);
   assert.equal(sheetOf(book).boxes[a].photo, sheet.boxes[a].photo);
@@ -218,6 +228,18 @@ try {
   for (const key of kept.order) assert.deepEqual(sheetOf(book).pages.left.boxes[key], kept.boxes[key]);
   assert.equal(await frame.locator('[data-spread="' + spreadId + '"] [data-if-page="left"] [data-set="days"]').count(), 4);
   await clean();
+  // On the page, a drag within the set reorders it too: the editor reads a page as a copy of its state, and two copies
+  // once passed for two states, which swapped the photos instead (#426).
+  await w.keyboard.press('Escape');
+  const [c, d] = [kept.order[1], kept.order[3]];
+  await dragItem(c, d);
+  book = await saved((book) => items(sheetOf(book).pages.left)[1] === d, 'Dragging an item onto another reordered the set on the page');
+  kept.order = [kept.order[0], d, kept.order[2], c];
+  assert.deepEqual(items(sheetOf(book).pages.left), kept.order);
+  for (const key of kept.order) assert.deepEqual(sheetOf(book).pages.left.boxes[key], kept.boxes[key]);
+  await clean();
+  await w.keyboard.press('Escape');
+  await w.mouse.click(sheetRect.x + sheetRect.width * .2, sheetRect.y + 5);
   await pickLayout(w, inspector().getByRole('radio', { name: 'Day by day', exact: true }));
   book = await saved((book) => !sheetOf(book).split && sheetOf(book).definition === 'dayByDay' && items(sheetOf(book)).length === 4, 'The spread switched back to Day by day');
   assert.deepEqual(items(sheetOf(book)), kept.order);
@@ -237,6 +259,39 @@ try {
   assert.equal(await frame.locator('[data-spread="' + spreadId + '"] [data-set="days"]').count(), 4);
   await clean();
   console.log('Switching between the page and spread variants, and to a layout without the set, kept the items.');
+
+  // A full set over more days than a page has room for still draws every photo with an area: 29 days, and one day
+  // with 31 photos. The layout says the rows are very small and raises nothing else, no text over another.
+  // The frame is the app's own document in another origin: its items are counted through the frame, until they are there.
+  const drawn = async (count) => {
+    const shown = () => frame.locator('[data-spread="' + spreadId + '"] [data-set="days"]').count();
+    for (const until = Date.now() + 30000; await shown() !== count; await new Promise((resolve) => setTimeout(resolve, 100))) {
+      if (Date.now() > until) throw new Error('The spread draws ' + await shown() + ' of ' + count + ' items: ' + JSON.stringify(await status()).slice(0, 1500));
+    }
+  };
+  const change = async (key, label, operations) => assert.equal((await call('apply_book_changes', { project,
+    expectedRevision: (await call('get_authoring_context', { project })).revision, idempotencyKey: key, label, operations })).committed, true);
+  // First many photos on one of two days: the row narrows its gaps, and photos too narrow for a time have none under
+  // them, so nothing is reported.
+  await change('dense', 'Fill one day', [{ op: 'add_set_items', spread: spreadId, box: 'days', sources: Array(25).fill('day-a1') }]);
+  await saved((book) => items(sheetOf(book)).length === 29, 'The agent filled one day');
+  await drawn(29);
+  await clean();
+  await change('crowd', 'Crowd the set', [{ op: 'add_set_items', spread: spreadId, box: 'days', sources: [...crowd, ...Array(4).fill('day-a1')] }]);
+  book = await saved((book) => items(sheetOf(book)).length === 60, 'The agent filled the set');
+  await drawn(60);
+  const crowded = await status();
+  assert.equal(crowded.state, 'ready', JSON.stringify(crowded));
+  assert.deepEqual(crowded.errors, []);
+  assert.deepEqual(crowded.warnings.filter(({ spread }) => spread === spreadId).map(({ code }) => code), ['template:days-crowded'], JSON.stringify(crowded.warnings.filter(({ spread }) => spread === spreadId)));
+  const sizes = await frame.locator('[data-spread="' + spreadId + '"] [data-set="days"]').evaluateAll((nodes) => nodes.map((node) => { const { width, height } = node.getBoundingClientRect(); return Math.min(width, height); }));
+  assert.ok(sizes.every((size) => size > 1), JSON.stringify(sizes));
+  await change('uncrowd', 'Remove the crowd', items(sheetOf(book)).filter((key) => !kept.order.includes(key)).map((item) => ({ op: 'remove_set_item', spread: spreadId, box: 'days', item })));
+  book = await saved((book) => items(sheetOf(book)).length === 4, 'The agent removed the crowd');
+  assert.deepEqual(items(sheetOf(book)), kept.order);
+  await drawn(4);
+  await clean();
+  console.log('A crowded set drew every photo and said its rows are very small.');
 
   // Reopened, the book shows the same set; it exports without errors.
   const before = await readFile(join(folder, 'project.json'), 'utf8');
