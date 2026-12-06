@@ -31,7 +31,7 @@ export const isRenderOrigin = (origin: string) => renderOrigins.includes(origin)
 export const channels = {
   updateState: 'app:update-state', updateChanged: 'app:update-changed', checkUpdates: 'app:check-updates', restartUpdate: 'app:restart-update', dismissUpdate: 'app:dismiss-update',
   prepareQuit: 'app:prepare-quit', prepareQuitAck: 'app:prepare-quit-ack', prepareQuitReply: 'app:prepare-quit-reply', cancelQuit: 'app:cancel-quit',
-  contextMenu: 'app:context-menu', popupMenu: 'app:popup-menu', documentProxy: 'document:proxy', toolbarDragRegions: 'document:toolbar-drag-regions', presentation: 'document:presentation', dragSources: 'document:drag-sources', fileIcons: 'document:file-icons',
+  contextMenu: 'app:context-menu', popupMenu: 'app:popup-menu', documentProxy: 'document:proxy', toolbarDragRegions: 'document:toolbar-drag-regions', minimumSize: 'document:minimum-size', presentation: 'document:presentation', dragSources: 'document:drag-sources', fileIcons: 'document:file-icons',
   showMarkdown: 'markdown:open', markdownAction: 'markdown:action', markdownChanged: 'markdown:changed', markdownPrepareClose: 'markdown:prepare-close',
   presentationState: 'presentation:state', presentationSpread: 'presentation:spread', presentationClose: 'presentation:close', presentationClosed: 'presentation:closed',
   showAssets: 'document:show-assets', showTemplates: 'library:show', templatePreview: 'library:preview',
@@ -342,6 +342,8 @@ export type DesktopApi = {
   onPresentationClosed(listener: (spread: string) => void): () => void;
   documentProxy(action: 'path' | 'drag'): Promise<void>;
   setToolbarDragRegions(regions: Rect[]): Promise<void>;
+  // The smallest content size the editor window may be resized to; the window grows to it if it is smaller.
+  setMinimumContentSize(size: { width: number; height: number }): Promise<void>;
   dragSources(keys: string[]): Promise<void>;
   // The system document icon of each file extension, as image data URLs keyed by extension.
   fileIcons(extensions: string[]): Promise<Record<string, string>>;

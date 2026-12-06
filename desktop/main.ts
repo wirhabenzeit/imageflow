@@ -32,7 +32,7 @@ import { assetPageLabels, assetUsage, usageLabel } from '../src/asset-usage';
 import { importFeedback } from '../src/import-feedback';
 import { configureSourceStore, pruneSourceCache, SourceStore } from './source-store';
 import { bookTrusted, configureSourceAccess, trustBook } from './source-access';
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, pushNotifications, safeStorage, session as browserSession, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, pushNotifications, safeStorage, screen, session as browserSession, shell } from 'electron';
 import type { BaseWindow, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { nowhere, probeURL, proxyScript } from './network-gate';
 import { execFile } from 'node:child_process';
@@ -366,6 +366,31 @@ function trusted(event: RendererEvent, owner: BrowserWindow | null | undefined, 
   return !!owner && !owner.isDestroyed() && event.sender === owner.webContents &&
     event.senderFrame === owner.webContents.mainFrame && event.senderFrame.url === url;
 }
+const editorFloor = { width: 300, height: 260 };
+/** Applies the editor's minimum content size, which follows the panels it shows, and grows the window to fit it. */
+function setMinimumContentSize(owner: BrowserWindow, size: unknown) {
+  if (!size || typeof size !== 'object') return;
+  const { width, height } = size as Record<string, unknown>;
+  if (typeof width !== 'number' || typeof height !== 'number' || !Number.isFinite(width) || !Number.isFinite(height)) return;
+  // The renderer measures in CSS pixels; the window in points.
+  const zoom = owner.webContents.getZoomFactor();
+  const area = screen.getDisplayMatching(owner.getBounds()).workArea;
+  const [frameWidth, frameHeight] = owner.getSize(), [contentWidth, contentHeight] = owner.getContentSize();
+  const chromeWidth = frameWidth - contentWidth, chromeHeight = frameHeight - contentHeight;
+  // Never more than the screen holds: on a small display the panels share what there is, as before.
+  const minimum = {
+    width: Math.min(area.width - chromeWidth, Math.max(editorFloor.width, Math.ceil(width * zoom))),
+    height: Math.min(area.height - chromeHeight, Math.max(editorFloor.height, Math.ceil(height * zoom))),
+  };
+  owner.setMinimumSize(minimum.width + chromeWidth, minimum.height + chromeHeight);
+  if (owner.isFullScreen() || owner.isMinimized() || (contentWidth >= minimum.width && contentHeight >= minimum.height)) return;
+  // Showing a panel in a window too small for it grows the window, toward the left where it would leave the screen.
+  const bounds = owner.getBounds();
+  const grown = { width: Math.max(frameWidth, minimum.width + chromeWidth), height: Math.max(frameHeight, minimum.height + chromeHeight) };
+  owner.setBounds({ ...grown,
+    x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - grown.width)),
+    y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - grown.height)) }, process.platform === 'darwin' && owner.isVisible());
+}
 function editorOwner(event: RendererEvent) {
   const document = documents.get(event.sender.id);
   return trusted(event, document?.window, editorURL) ? document : undefined;
@@ -666,7 +691,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
   const previous = pending?.catch(() => undefined);
   const task = (async () => {
     // The window shows before the editor has painted: in the editor's panel color (--panel-surface), not white.
-    const editor = new BrowserWindow({ title: bookName(folder), width: 1520, height: 950, minWidth: 940, minHeight: 650, show: false,
+    const editor = new BrowserWindow({ title: bookName(folder), width: 1520, height: 950, minWidth: editorFloor.width, minHeight: editorFloor.height, show: false,
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#252525' : '#f5f5f5', webPreferences: windowOptions() });
     const webContentsId = editor.webContents.id;
     openingEditors.set(webContentsId, { window: editor, identity });
@@ -2766,6 +2791,12 @@ void app.whenReady().then(async () => {
   ipcMain.handle(channels.toolbarDragRegions, (event, regions: unknown) => {
     const owner = editorOwner(event)?.window;
     if (owner && process.platform === 'darwin') setToolbarDragRegions(owner, regions);
+  });
+  ipcMain.handle(channels.minimumSize, (event, size: unknown) => {
+    // The editor asks as soon as it mounts, which may be before its book is registered.
+    const opening = openingEditors.get(event.sender.id)?.window;
+    const owner = editorOwner(event)?.window ?? (trusted(event, opening, editorURL) ? opening : undefined);
+    if (owner) setMinimumContentSize(owner, size);
   });
   ipcMain.handle(channels.documentProxy, async (event, action: unknown) => {
     const document = editorOwner(event);
