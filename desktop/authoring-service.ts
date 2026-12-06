@@ -14,7 +14,7 @@ import type { AuthoringDiagnostic } from '../src/authoring';
 import type { ActiveBookEditor, ImportRequest } from '../src/desktop';
 import { applyProjectCommands, ProjectCommandError } from '../src/project-commands';
 import { pageLabel, pageSequence } from '../src/format';
-import { keptOutside } from '../src/layouts';
+import { inspectedKept, inspectedSets } from '../src/page-editor';
 import { sourceUsage } from '../src/editing';
 import { ProjectRevisionError, sameBook } from './revisions';
 import type { ProjectInputCapture, ProjectInputIndex } from './revisions';
@@ -1028,7 +1028,9 @@ export function createAuthoringService(hooks: Hooks) {
           // layout a merge restores, so it is not reported as `definition`, which reads as what is shown (F-017).
           ...(spread.split ? { restoreDefinition: spread.definition } : { definition: spread.definition }),
           page: sequence?.spreads[project.spreads.findIndex(({ id }) => id === spread.id)].page,
-          kept: template ? keptOutside(spread, template.spreads) : [],
+          kept: template ? inspectedKept(spread, template.spreads) : [],
+          // Photo sets (issue 423), for a spread whose shown layouts declare one: each with its items in order.
+          ...(template && inspectedSets(spread, template.spreads).length ? { photoSets: inspectedSets(spread, template.spreads) } : {}),
           ...(view === 'parameters' && template ? spread.split ? {
             pageDeclarations: Object.fromEntries(['left', 'right'].map(side => [side,
               template.spreads[spread.pages?.[side as 'left' | 'right']?.definition ?? ''] ?? null])),

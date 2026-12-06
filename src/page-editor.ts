@@ -1,6 +1,6 @@
 import { boxLabel, keptOutside, shownLayoutStates, stateLayout } from './layouts';
 import type { KeptContent, Layouts } from './layouts';
-import { itemSet, removeSetItem } from './photo-sets';
+import { itemSet, removeSetItem, setItemKeys } from './photo-sets';
 import { boxBase, scopeSpread, scopeState, storedBoxes } from './project';
 import type { BoxState, LayoutState, PageSide, SpreadState, StateLocation } from './project';
 
@@ -35,6 +35,30 @@ export function keptItems(sheet: SpreadState, layouts: Layouts): KeptItem[] {
     return [{ id, location, kind: state.photo ? 'photo' as const : 'text' as const,
       source: (state.photo ?? state.text)!, replaced: true as const, displaced }];
   })];
+}
+
+/** What `inspect_book` reports as kept for a spread: `keptOutside`, where the items of a photo set are grouped as
+ * `keptItems` groups them, one entry per set a shown layout does not show (items beyond the `max` of a set it shows are
+ * reported with the set, `inspectedSets`). A spread without sets reports exactly what `keptOutside` does. */
+export function inspectedKept(sheet: SpreadState, layouts: Layouts): KeptItem[] {
+  const wholes = new Map(keptItems(sheet, layouts).flatMap((item) => item.items ? [[item.location + '\0' + item.items[0], item] as const] : []));
+  return keptOutside(sheet, layouts).flatMap((item) => {
+    if (item.replaced || itemSet(scopeState(sheet, item.location === 'spread' ? undefined : item.location), item.id) === undefined) return [item];
+    const whole = wholes.get(item.location + '\0' + item.id);
+    return whole ? [whole] : [];
+  });
+}
+
+/** The photo sets the layouts a spread shows declare, for `inspect_book`: per set its label, `min` and `max`, and its
+ * items in order, each as a box reports it (key, photo, crops, parameters) with whether the layout shows it or it is
+ * beyond `max`. Empty sets are listed too; sets no shown layout declares are among the kept content instead. */
+export function inspectedSets(sheet: SpreadState, layouts: Layouts) {
+  return shownLayoutStates(sheet).flatMap(({ page, state }) => Object.entries(stateLayout(layouts, state.definition)?.boxes ?? {}).flatMap(([set, box]) => {
+    if (box.type !== 'photoSet') return [];
+    const items = setItemKeys({ boxes: { [set]: box } }, state, set, { beyondMax: true });
+    return [{ set, ...(page ? { page } : {}), label: box.label, ...(box.min !== undefined ? { min: box.min } : {}), ...(box.max !== undefined ? { max: box.max } : {}),
+      items: items.map((key, index) => ({ box: key, ...state.boxes[key], shown: box.max === undefined || index < box.max })) }];
+  }));
 }
 
 // Fixed boxes only: a photo set takes photos by dropping them on it.

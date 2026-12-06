@@ -4,11 +4,12 @@ import type { TemplateInfo } from './desktop';
 import type { PrintFormat } from './format';
 import { newSpread, resolveEditPath, writeEdit } from './editing';
 import type { EditTarget } from './editing';
-import { describeLayoutChange, discardContent, editorLayoutChoices, editorLayoutTarget, isKeptOutside, keptOutside, layoutChoices, layoutFootprint, swapContent, swapPages, switchLayout } from './layouts';
+import { describeLayoutChange, discardContent, dragContent, editorLayoutChoices, editorLayoutTarget, isKeptOutside, keptOutside, layoutChoices, layoutFootprint, swapContent, swapPages, switchLayout } from './layouts';
 import { hasFacingPages, pageNumbers, pageSequence, spanAllowedAt, spanFits, spanRequiredAt } from './format';
 import { isParameterValue, listProblems, newItemId, resolveValue, sameValue } from './parameters';
 import type { ListItem, Parameter, Parameters } from './parameters';
 import { boxBase, coverInstance, identifier, scopeState, storedBoxes } from './project';
+import { appendSetItems, boxDeclaration, itemSet, removeSetItem, setRoom } from './photo-sets';
 import { removeFromBook, storedLayouts } from './source-removal';
 import { assetUsage } from './asset-usage';
 import { closestIds } from './closest-ids';
@@ -81,6 +82,10 @@ function validParameterTarget(target: ParameterAddress) {
 
 const targetMessage = 'Use document or cover for layout-wide settings, spread with a spread ID, or box/element with an owner and a spread or cover target.';
 const itemId = id.describe('ID of an existing list item.');
+// Photo sets (issue 423): a set is addressed like a box, by its ID, and each item by its own box key, which the box
+// commands (assign_source, set_crop, clear_box, swap_content) also take.
+const setTarget = { spread: spreadTarget, page, box: boxId };
+const setItem = id.describe('Item key, from inspect_book photoSets.');
 const initialBoxes = z.record(id, initialBox).default({}).describe('Initial box content by ID.');
 const initialElements = z.record(id, z.strictObject({ params: parameterValues.default({}) })).default({}).describe('Initial element parameters by ID.');
 const initialPage = z.strictObject({ definition: definition.optional(), params: parameterValues.default({}),
@@ -144,6 +149,15 @@ export const projectOperationSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('set_crop'), ...boxTarget.shape, ...placement, ...orientation })
     .refine(validAddress, addressMessage)
     .describe('Set the crop of the photo in a box for the spread\'s current layout, measured on the photo as turned. A turn applies in every layout.'),
+  z.strictObject({ op: z.literal('add_set_items'), ...setTarget,
+    sources: z.array(id).min(1).max(100).describe('Photo IDs, each a new item.'),
+    before: setItem.optional().describe('Insert before this item; omitted appends.') })
+    .describe('Add photos to a photo set, within its max.'),
+  z.strictObject({ op: z.literal('remove_set_item'), ...setTarget, item: setItem })
+    .describe('Remove an item from a photo set.'),
+  z.strictObject({ op: z.literal('move_set_item'), ...setTarget, item: setItem,
+    before: setItem.nullable().describe('Move before this item; null moves to the end.') })
+    .describe('Move an item of a photo set.'),
   z.strictObject({ op: z.literal('set_photo_metadata'), photo: id.describe('Photo source ID.'), values: z.strictObject({
     title: z.string().nullable().optional().describe('Short title of the photo.'),
     caption: z.string().nullable().optional().describe('Caption text that templates may print with the photo.'),
@@ -174,7 +188,7 @@ export type ProjectCommandResult = {
 export type ProjectCommandErrorCode = 'INVALID_OPERATION' | 'SPREAD_SHOWN_AS_PAGES' | 'SPREAD_NOT_FOUND' | 'LAYOUT_NOT_FOUND' | 'BOX_NOT_FOUND' |
   'ELEMENT_NOT_FOUND' | 'PARAMETER_NOT_FOUND' | 'INVALID_PARAMETER_VALUE' | 'SOURCE_NOT_FOUND' | 'BOX_TYPE_MISMATCH' | 'INCOMPATIBLE_LAYOUT' |
   'REFERENCE_NOT_FOUND' | 'DUPLICATE_REFERENCE' | 'INVALID_SPREAD_ID' | 'FORMAT_NOT_FOUND' | 'EMPTY_BOX' | 'INVALID_POSITION' |
-  'NOT_A_LIST' | 'ITEM_NOT_FOUND' | 'COVER_UNAVAILABLE' | 'COVER_LAYOUT_REQUIRED';
+  'NOT_A_LIST' | 'ITEM_NOT_FOUND' | 'COVER_UNAVAILABLE' | 'COVER_LAYOUT_REQUIRED' | 'SET_FULL';
 
 export class ProjectCommandError extends Error {
   constructor(readonly code: ProjectCommandErrorCode, message: string, readonly operationIndex?: number) {
@@ -250,10 +264,33 @@ export function applyProjectCommands(
   function coverLayout(definition: string) {
     return own(coverLayouts(), definition) ?? fail('LAYOUT_NOT_FOUND', 'The active format has no cover layout ' + definition + '.' + didYouMean(definition, coverLayouts()));
   }
+  const layoutOf = (state: LayoutState) => state === project.cover ? coverLayout(state.definition ?? '') : findLayout(state.definition ?? '');
+  // The items of a state's sets, closest first, for a key that names none (they are random, so easily mistyped).
+  const closeItems = (state: LayoutState, key: string, among = Object.values(state.sets ?? {}).flat()) => {
+    const close = closestIds(key, among);
+    return close.length ? ' Did you mean ' + close.join(', ') + '?' : '';
+  };
+  // A box key of a state: a fixed box, or an item of one of its sets (also one beyond the set's `max`, so the
+  // commands that fix photo-set-over-max reach it). A set's own ID names no box.
   function findBox(spread: LayoutState, box: string) {
-    const layout = spread === project.cover ? coverLayout(spread.definition ?? '') : findLayout(spread.definition ?? '');
-    return own(layout.boxes, box) ??
-      fail('BOX_NOT_FOUND', 'Layout ' + spread.definition + ' has no box ' + box + '.');
+    const layout = layoutOf(spread);
+    const declared = own(layout.boxes, box);
+    if (declared?.type === 'photoSet') fail('BOX_TYPE_MISMATCH', 'Box ' + box + ' is a photo set. Add photos to it with add_set_items, and address one of its items by its key (inspect_book photoSets).');
+    return declared ?? boxDeclaration(layout, spread, box, { beyondMax: true }) ??
+      fail('BOX_NOT_FOUND', 'Layout ' + spread.definition + ' has no box ' + box + '.' + closeItems(spread, box));
+  }
+  // A photo set the state's layout declares, for the set commands; `stored` also accepts one the state keeps for
+  // another layout, which can still be emptied or reordered.
+  function findSet(state: LayoutState, set: string, stored = false) {
+    const layout = layoutOf(state);
+    const declared = own(layout.boxes, set);
+    if (declared && declared.type !== 'photoSet') fail('BOX_TYPE_MISMATCH', 'Box ' + set + ' is not a photo set. Use assign_source.');
+    if (!declared && !(stored && own(state.sets ?? {}, set))) fail('BOX_NOT_FOUND', 'Layout ' + state.definition + ' has no photo set ' + set + '.');
+    return declared as { max?: number; label?: string } | undefined;
+  }
+  function findItem(state: LayoutState, set: string, key: string) {
+    const items = own(state.sets ?? {}, set) ?? [];
+    return items.includes(key) ? items.indexOf(key) : fail('ITEM_NOT_FOUND', 'Photo set ' + set + ' has no item ' + key + '.' + closeItems(state, key, items));
   }
   function requireSource(kind: 'photo' | 'text', source: string) {
     const registry = kind === 'photo' ? photoIndex : project.texts;
@@ -380,7 +417,8 @@ export function applyProjectCommands(
       const layouts = coverLayouts();
       const state = project.cover;
       if (!state || !Object.hasOwn(layouts, state.definition)) return fail('COVER_LAYOUT_REQUIRED', 'Choose a cover layout first.');
-      return { sheet: { id: coverInstance }, state };
+      // The cover has a layout state's shape, without photo sets.
+      return { sheet: { id: coverInstance }, state: state as LayoutState };
     }
     const sheet = findSpread(spread!);
     if (page && !sheet.split) fail('INVALID_OPERATION', 'Page addressing requires a split sheet. Omit page for an unsplit unit.');
@@ -710,6 +748,21 @@ export function applyProjectCommands(
       }
       case 'clear_box': {
         const { sheet: spread, state } = commandState(operation);
+        // A photo set's ID empties the set: every item goes, those beyond its max too, as Discard does for a set aside.
+        // An item's key removes the item, as an item always holds a photo.
+        if (own(state.sets ?? {}, operation.box) || (!own(state.boxes, operation.box) && own(layoutOf(state).boxes, operation.box)?.type === 'photoSet')) {
+          const items = [...own(state.sets ?? {}, operation.box) ?? []];
+          for (const key of items) removeSetItem(state, key);
+          if (items.length) changed('Cleared photo set ' + operation.box + ' (' + items.length + (items.length === 1 ? ' photo)' : ' photos)'), [spread.id]);
+          break;
+        }
+        const set = itemSet(state, operation.box);
+        if (set !== undefined) {
+          const photo = state.boxes[operation.box]?.photo;
+          removeSetItem(state, operation.box);
+          changed('Removed item ' + operation.box + (photo ? ' (photo ' + photo + ')' : '') + ' from photo set ' + set, [spread.id]);
+          break;
+        }
         const before = own(state.boxes, operation.box);
         // Saved content outside the current layout, including content no layout declares any more, can be cleared too.
         if (!before) findBox(state, operation.box);
@@ -737,12 +790,24 @@ export function applyProjectCommands(
           if ((kind === 'photo' ? 'photo' : 'markdown') !== fromType) fail('BOX_TYPE_MISMATCH', 'Stored box content has the wrong type.');
           requireSource(kind, source);
         }
+        // Two items of one set change places in its order; their box states, parameters and crops stay with their keys.
+        const fromSet = itemSet(from, operation.from.box);
+        if (from === to && fromSet !== undefined && itemSet(to, operation.to.box) === fromSet) {
+          dragContent(from, operation.from.box, to, { box: operation.to.box }, undefined, template.spreads, to);
+          changed('Swapped the places of ' + operation.from.box + ' and ' + operation.to.box + ' in photo set ' + fromSet, [fromSheet.id]);
+          break;
+        }
         if (moving.photo === displaced?.photo && moving.text === displaced?.text && !moving.crops && !displaced?.crops &&
             moving.focus?.centerX === displaced?.focus?.centerX && moving.focus?.centerY === displaced?.focus?.centerY &&
             moving.rotation === displaced?.rotation && moving.mirror === displaced?.mirror) break;
         if (!displaced) to.boxes[operation.to.box] = { params: {} };
-        swapContent(from, operation.from.box, to, operation.to.box);
-        changed('Swapped content between ' + operation.from.box + ' and ' + operation.to.box, [fromSheet.id, toSheet.id], fromType === 'markdown');
+        // An item moves as it is dragged (dragContent): into an empty fixed box it moves out of its set, which loses the
+        // item, so no item is ever left without a photo; with a filled box, or an item of another set, it swaps content.
+        // A filled fixed box and an item swap content either way round: both hold a photo afterwards.
+        if (fromSet !== undefined) dragContent(from, operation.from.box, to, { box: operation.to.box }, undefined, template.spreads, to);
+        else swapContent(from, operation.from.box, to, operation.to.box);
+        changed((fromSet !== undefined && !displaced?.photo ? 'Moved item ' + operation.from.box + ' of photo set ' + fromSet + ' to '
+          : 'Swapped content between ' + operation.from.box + ' and ') + operation.to.box, [fromSheet.id, toSheet.id], fromType === 'markdown');
         break;
       }
       case 'set_crop': {
@@ -759,6 +824,52 @@ export function applyProjectCommands(
         }
         setPlacement(box, state.definition!, { centerX: operation.centerX, centerY: operation.centerY, zoom: operation.zoom });
         if (before !== JSON.stringify(box)) changed('Updated crop of ' + operation.box, [spread.id]);
+        break;
+      }
+      // Item operations on a photo set, as the list item operations are on a list: the set takes no more than its
+      // max, counting the items it keeps beyond it, and a batch is atomic, so a command that would overfill it is
+      // refused as a whole rather than placing what fits.
+      case 'add_set_items': {
+        const { sheet: spread, state } = commandState(operation);
+        const declared = findSet(state, operation.box)!;
+        for (const source of operation.sources) requireSource('photo', source);
+        const at = operation.before === undefined ? undefined : findItem(state, operation.box, operation.before);
+        const room = setRoom(declared, state, operation.box);
+        if (operation.sources.length > room) {
+          const count = own(state.sets ?? {}, operation.box)?.length ?? 0, photos = (n: number) => n + (n === 1 ? ' photo' : ' photos');
+          fail('SET_FULL', 'Photo set ' + operation.box + ' holds at most ' + photos(declared.max!) + ' and has ' + count + ', so ' +
+            (room ? 'only ' + photos(room) + ' more fit' : 'it takes no more') + '. Add fewer photos, or remove items first (remove_set_item).');
+        }
+        const keys = appendSetItems(state, operation.box, operation.sources.map((photo) => ({ photo })), template.spreads, spread as SpreadState);
+        if (at !== undefined) {
+          const order = state.sets![operation.box].filter((key) => !keys.includes(key));
+          state.sets![operation.box] = [...order.slice(0, at), ...keys, ...order.slice(at)];
+        }
+        // The change names each new item's key, which later commands address it by.
+        changed('Added ' + (keys.length === 1 ? 'photo ' + operation.sources[0] + ' to photo set ' + operation.box + ' as ' + keys[0]
+          : keys.length + ' photos to photo set ' + operation.box + ': ' + keys.map((key, i) => key + ' (' + operation.sources[i] + ')').join(', ')), [spread.id]);
+        break;
+      }
+      case 'remove_set_item': {
+        const { sheet: spread, state } = commandState(operation);
+        findSet(state, operation.box, true);
+        findItem(state, operation.box, operation.item);
+        const photo = state.boxes[operation.item]?.photo;
+        removeSetItem(state, operation.item);
+        changed('Removed item ' + operation.item + (photo ? ' (photo ' + photo + ')' : '') + ' from photo set ' + operation.box, [spread.id]);
+        break;
+      }
+      case 'move_set_item': {
+        const { sheet: spread, state } = commandState(operation);
+        findSet(state, operation.box, true);
+        const from = findItem(state, operation.box, operation.item);
+        if (operation.before === operation.item) fail('INVALID_POSITION', 'An item cannot move before itself.');
+        if (operation.before !== null) findItem(state, operation.box, operation.before);
+        const order = state.sets![operation.box].filter((key) => key !== operation.item);
+        order.splice(operation.before === null ? order.length : order.indexOf(operation.before), 0, operation.item);
+        if (order.indexOf(operation.item) === from) break;
+        state.sets![operation.box] = order;
+        changed('Moved item ' + operation.item + ' in photo set ' + operation.box, [spread.id]);
         break;
       }
       case 'set_photo_metadata': {

@@ -145,6 +145,12 @@ See [Parameters](#parameters) and [List parameters](#list-parameters) for value 
 
 `replace_source` changes every box that holds the photo, on spreads, pages and the cover, also content set aside by a layout change, which `assign_source` cannot reach. Crops and focus stay when the two photos have the same shape (within 1%), and are dropped otherwise. The change names each box under `crop kept`, `crop reset` (a centred fill now) or `no crop saved` (marking those set aside), as many names as fit the change line, then `and N more`. A saved caption is copied to a photo that has none; nothing else of the registry entry moves.
 
+| Add photos to a photo set, before an item or at the end | `{"op":"add_set_items","spread":"arrival","box":"phones","sources":["photo-1","photo-2"]}` |
+| Remove an item of a photo set | `{"op":"remove_set_item","spread":"arrival","box":"phones","item":"phones-k3f9a2bq"}` |
+| Move an item of a photo set before another, or to the end with `null` | `{"op":"move_set_item","spread":"arrival","box":"phones","item":"phones-k3f9a2bq","before":null}` |
+
+An item of a photo set is addressed by its key, which `inspect_book` lists under `photoSets`: `assign_source`, `set_crop`, `clear_box` and `swap_content` take it as `box`. `add_set_items` is refused as a whole (`SET_FULL`) when the set would hold more than its `max`.
+
 `remove_sources` takes sources out of the book as **Remove from Book** does: their boxes are cleared, shown or set aside, and files are cleared from the parameters they are assigned to. The change line of a dry run says how many boxes that is. Files in the package and linked originals are not deleted, and one Undo brings everything back.
 
 ### Preview targets

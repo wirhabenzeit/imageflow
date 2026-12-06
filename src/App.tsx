@@ -4,7 +4,7 @@ import { useDelayed } from './useDelayed';
 import { pageSelectionRect, pageSelectionSide, pageSideAt, stepPageSelection } from './page-selection';
 import { canSwapPages, editableSpread, keepSets, keptItems, layoutMime, placeKeptContent, shownContentTargets } from './page-editor';
 import type { ContentTarget, KeptItem } from './page-editor';
-import { boxBase, coverInstance, coverSheet, emptyCoverSheet, photoSetsEditMessage, scopeSpread, sheetIn, storesGatedSets } from './project';
+import { boxBase, coverInstance, coverSheet, emptyCoverSheet, scopeSpread, sheetIn } from './project';
 import { boxDeclaration, takePhotoOut } from './photo-sets';
 import { leavesEditorAlone } from './agent-footprint';
 import type { AgentFootprint } from './agent-footprint';
@@ -690,9 +690,6 @@ export function App() {
           (canvasId && (before.id !== canvasId || readyId.current !== canvasId))) return;
       const files = structuredClone({ project: before.project, photoIndex: before.photoIndex });
       if (change(files) === false) return;
-      // While photo sets are gated (src/project.ts), an edit that would store one is refused here, with a notice of its
-      // own, rather than by the save's validation, whose message asks to update ImageFlow to open the book.
-      if (storesGatedSets(files.project) && !storesGatedSets(before.project)) throw new Error(photoSetsEditMessage);
       if (template) files.project.template.version = template.version;
       if (JSON.stringify(files.project) === JSON.stringify(before.project) &&
           JSON.stringify(files.photoIndex) === JSON.stringify(before.photoIndex)) { applied = true; return; }

@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadProject } from '../desktop/project';
+import { loadProject, updateProject } from '../desktop/project';
 import { keptOutside, shownBoxes } from '../src/layouts';
 import type { Layout, Layouts } from '../src/layouts';
 import { boxDeclaration, expandedBoxes, itemSet, newSetItemKey, removeSetItem } from '../src/photo-sets';
-import { bookFormatOf, photoSetsUnsupportedMessage, projectSchema, spreadSchema, unsupportedBookMessage } from '../src/project';
+import { bookFormatOf, photoSetsSupported, projectSchema, spreadSchema, unsupportedBookMessage } from '../src/project';
 import type { SpreadState } from '../src/project';
 import { removeFromBook } from '../src/source-removal';
 import { stripDeletedReferences } from '../src/sync-merge';
@@ -15,7 +15,8 @@ import './persistence-root';
 
 // Photo sets (issue 423, step 1): a layout's `photoSet` box holds an ordered list of photos. A state keeps each set's
 // items in `sets` and each item as an ordinary box state in `boxes`; an item always holds a photo, and a set without
-// items has no entry. Books that store a set are format 7, which this version refuses until sets are fully supported.
+// items has no entry. Books that store a set are format 7, which this version reads and writes (the gate of steps 1–3
+// is lifted, step 4).
 
 const item = (photo: string) => ({ photo, params: {} });
 const spread = (extra: Record<string, unknown> = {}) => ({ id: 'one', definition: 'days', params: {}, elements: {},
@@ -64,28 +65,32 @@ test('a stored set makes a book format 7; books without sets keep their format',
   assert.equal(projectSchema.parse(book([spread({ sets: undefined, boxes: {} })])).schemaVersion, 1);
 });
 
-test('until photo sets are supported, a book that stores one is refused with a request to update', async () => {
-  assert.equal(unsupportedBookMessage(book([spread()])), photoSetsUnsupportedMessage);
-  assert.equal(unsupportedBookMessage(book([{ ...spread({ sets: undefined }), pages: { left: { sets: { phones: ['phones-a'] } } } }])), photoSetsUnsupportedMessage);
-  assert.equal(unsupportedBookMessage(book([spread({ sets: undefined })])), undefined);
-  // An empty `sets` stores no set: the schema accepts it, the format ignores it, and so does the gate.
-  assert.equal(unsupportedBookMessage(book([spread({ sets: {} })])), undefined);
-  assert.equal(projectSchema.safeParse(book([spread({ sets: {} })])).success, true);
-  assert.match(photoSetsUnsupportedMessage, /Update ImageFlow to open it\. The book was not changed\./);
-  const result = projectSchema.safeParse(book([spread()]));
-  assert.equal(result.success, false);
-  assert.equal(result.error!.issues[0].message, photoSetsUnsupportedMessage);
-  // Opening it fails with the message alone and leaves the book's files as they are.
+test('a book that stores a set opens, saves as format 7 and opens again unchanged: nothing refuses it any more', async () => {
+  assert.equal(photoSetsSupported, true);
+  assert.equal(unsupportedBookMessage(book([spread()])), undefined);
+  assert.equal(unsupportedBookMessage(book([{ ...spread({ sets: undefined }), pages: { left: { sets: { phones: ['phones-a'] } } } }])), undefined);
+  const parsed = projectSchema.parse(book([spread()]));
+  assert.equal(parsed.schemaVersion, 7);
+  assert.deepEqual(projectSchema.parse(JSON.parse(JSON.stringify(parsed))), parsed);
+  // The set rules still hold for a whole book.
+  assert.equal(projectSchema.safeParse(book([spread({ sets: { phones: ['phones-z'] } })])).success, false);
   const root = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-photo-sets-')));
   const folder = join(root, 'Book');
   try {
     await mkdir(join(folder, 'template'), { recursive: true });
     await writeFile(join(folder, 'template/index.tsx'), 'export default {};\n');
     await writeFile(join(folder, 'photos.json'), '{}');
-    const source = JSON.stringify({ ...book([spread()]), schemaVersion: 7 });
-    await writeFile(join(folder, 'project.json'), source);
-    await assert.rejects(loadProject(folder, join(root, 'cache')), (error: Error) => error.message === photoSetsUnsupportedMessage);
-    assert.equal(await readFile(join(folder, 'project.json'), 'utf8'), source);
+    await writeFile(join(folder, 'project.json'), JSON.stringify({ ...book([spread()]), schemaVersion: 7 }));
+    const opened = await loadProject(folder, join(root, 'cache'));
+    assert.deepEqual(opened.project.spreads[0].sets, { phones: ['phones-a', 'phones-b', 'phones-c'] });
+    const saved = await updateProject(opened, { project: { ...opened.project, title: 'Saved' }, photoIndex: opened.photoIndex });
+    assert.equal(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).schemaVersion, 7);
+    assert.deepEqual((await loadProject(folder, join(root, 'cache'))).project, saved.project);
+    // Removing the last item lowers the format again.
+    const emptied = structuredClone(saved.project);
+    delete emptied.spreads[0].sets;
+    await updateProject(saved, { project: emptied, photoIndex: saved.photoIndex });
+    assert.equal(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).schemaVersion, 1);
   } finally { await rm(root, { recursive: true }); }
 });
 

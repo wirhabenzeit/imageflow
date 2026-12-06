@@ -71,19 +71,16 @@ export const newerBookMessage = (version: number) => 'This book was saved by a n
 // - Stored page states and replaced content (`pages`, `displaced`) hold references to photos, texts and files. Every
 //   reference consumer reads them through `storedStates` and `storedBoxes` (phase 2), so this gate is lifted.
 // - Split spreads render as two page layouts in one sheet (phase 3), so this gate is lifted too.
-// Format 7 is gated the same way: photo sets (`sets`) are defined before layout switching, page merges and sync merge
-// carry them, so until they do (issue 423, step 4) a book that stores a set is refused rather than damaged.
+// Format 7 was gated the same way while photo sets (`sets`) were defined before layout switching, page merges, commands
+// and sync merge carried them (issue 423, steps 1–3). They all do now (step 4), so this gate is lifted too; like the
+// two above, it stays in place, set, for a format a later version defines before it can handle it.
 export const pageStatesSupported = true;
 export const pageLayoutsShown = true;
 export const pagesUnsupportedMessage = 'This book uses page layouts, which this version of ImageFlow does not support yet. ' +
   'Update ImageFlow to open it. The book was not changed.';
-export const photoSetsSupported = false;
+export const photoSetsSupported = true;
 export const photoSetsUnsupportedMessage = 'This book uses photo sets, which this version of ImageFlow does not support yet. ' +
   'Update ImageFlow to open it. The book was not changed.';
-// What an edit that would store a photo set says while they are gated (the editor's set editing is in place already).
-export const photoSetsEditMessage = 'Photo sets cannot be saved in this version of ImageFlow yet. The book was not changed.';
-/** Whether a spread or page state of the project stores a photo set while this version refuses them. */
-export const storesGatedSets = (project: { spreads: readonly unknown[] }) => project.spreads.some((spread) => setsGated(spread as GatedSpread));
 type GatedSpread = { pages?: unknown; displaced?: unknown; split?: unknown; sets?: unknown };
 // Whether this version refuses a spread because of what it stores.
 const gated = (spread: GatedSpread | null | undefined) => !!spread && ((!pageStatesSupported && (spread.pages !== undefined || spread.displaced !== undefined)) ||

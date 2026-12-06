@@ -16,7 +16,7 @@ import type { PageSide, ProjectFiles, SpreadState } from './project';
 import { coverInstance, scopeSpread, sheetIn } from './project';
 import { hasFacingPages, spanRequiredAt } from './format';
 import { discardKeptContent, keepSets, keptItems, layoutMime, locationLabel, shownContentTargets } from './page-editor';
-import { boxDeclaration, setItemKeys } from './photo-sets';
+import { boxDeclaration, setItemKeys, takePhotoOut } from './photo-sets';
 import type { ContentTarget, KeptItem } from './page-editor';
 import { boxLabel, describeLayoutChange, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, keptElements, pickerFamily, planLayoutChange, switchLayout } from './layouts';
 import { keptMime, photoMime, sourceTitle, textMime } from './source-items';
@@ -158,10 +158,12 @@ function KeptContent({ summary, spread, template, kept, label, settings, writabl
 
 // A photo set's row in the list of a spread's boxes (issue 423): its label and count, collapsed, and on a click its
 // items in order, each opening its editor as a photo box's row does (Replace Photo…, Remove). Items beyond the set's
-// `max` are listed too, as not shown: the canvas does not draw them, so this is where the over-max warning is fixed.
-function SetRow({ summary, spread, template, definition, set, label, flash, items, highlight, open }: {
+// `max` are listed too, as not shown: the canvas does not draw them, so this is where the over-max warning is fixed,
+// and each has a Remove of its own beside it, as its editor has no place on the page to open from.
+function SetRow({ summary, spread, template, definition, set, label, flash, items, highlight, open, remove }: {
   summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; definition: TemplateInfo['spreads'][string]; set: string; label: string; flash?: string;
   items: Map<string, HTMLElement>; highlight: (id?: string) => void; open: (owner: { type: 'photo'; id: string }) => void;
+  remove: (key: string, name: string) => void;
 }) {
   const keys = setItemKeys(definition, spread, set, { beyondMax: true });
   const max = (definition.boxes[set] as { max?: number }).max;
@@ -181,7 +183,7 @@ function SetRow({ summary, spread, template, definition, set, label, flash, item
       const photo = spread.boxes[key]?.photo;
       const name = boxDeclaration(definition, spread, key, { beyondMax: true })?.label ?? key;
       const over = max !== undefined && index >= max;
-      return <li key={key}>
+      return <li key={key} className={over ? 'set-item-over' : undefined}>
         <button type="button" className={'content-item' + (flash === key ? ' flash' : '')} aria-label={'Edit ' + name}
           ref={(element) => { if (element) items.set(key, element); else items.delete(key); }}
           onMouseEnter={() => highlight(key)} onMouseLeave={() => highlight()} onFocus={() => highlight(key)} onBlur={() => highlight()}
@@ -193,6 +195,7 @@ function SetRow({ summary, spread, template, definition, set, label, flash, item
             <span className="content-state muted">{over ? 'Not shown: over the limit of ' + max : contentState(summary, spread, key, 'photo', template)}</span>
           </span>
         </button>
+        {over && <button type="button" className="link" aria-label={'Remove ' + name} onClick={() => remove(key, name)}>Remove</button>}
       </li>;
     })}</ul>}
   </li>;
@@ -388,7 +391,8 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
           </li>)}
           {contents.map(({ id, kind, label }) => {
             if (kind === 'photoSet') return <SetRow key={spread.id + ':' + id} summary={summary} spread={spread} template={template} definition={definition!} set={id} label={label}
-              flash={flash} items={items.current} highlight={highlight} open={open} />;
+              flash={flash} items={items.current} highlight={highlight} open={open}
+              remove={(key, name) => changeSpread((current) => takePhotoOut(current, key), name + ' removed from ' + label)} />;
             const photo = kind === 'photo' ? spread.boxes[id]?.photo : undefined;
             return <li key={spread.id + ':' + id}>
               <button type="button" className={'content-item' + (flash === id ? ' flash' : '')} aria-label={'Edit ' + label}
