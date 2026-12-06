@@ -31,6 +31,27 @@ A spread shown as two pages stores `split: true` and `pages.left`/`pages.right`,
 
 The same `hero` ID on the left and right is two assignments, addressed by page. A layout switch can move a whole box state, including focus, box parameters and per-layout crops, between these states. See [Switching layouts](switching-layouts.md) for matching, memory and replacement rules.
 
+## Photo sets
+
+A spread or page state that holds items of a [photo set](boxes-and-elements.md#photo-sets) stores their order in `sets`, by set ID, and each item as an ordinary photo box state in `boxes`, under its key:
+
+```json
+{
+  "definition": "dayByDay",
+  "params": {},
+  "sets": { "days": ["days-k3f9a2bq", "days-p0x2c7mw"] },
+  "boxes": {
+    "days-k3f9a2bq": { "photo": "ph-2c91", "params": {}, "crops": { "dayByDay": { "centerX": 0.5, "centerY": 0.4, "zoom": 1.2 } } },
+    "days-p0x2c7mw": { "photo": "ph-81d0", "params": {} }
+  },
+  "elements": {}
+}
+```
+
+- **Membership comes from `sets`.** A box state is an item because a set lists its key, never because of the key's spelling. A key is in at most one set of a state, once.
+- **An item always holds a photo.** Whatever takes an item's photo away (Remove Photo, `clear_box`, removing the photo from the book, a sync that drops it) removes the item from `boxes` and from its set, so there are no empty items. A set without items has no entry, and `sets` without entries is left out.
+- **Format 7.** A book with any `sets` entry, in a spread state or a page state, is saved as book `schemaVersion: 7`; a book without one keeps its lower format. Apps that read only lower formats refuse it rather than dropping the items. The cover has no sets.
+
 `project.json` and `photos.json` keep keys this version does not know when a book is opened and saved, so a field a newer build added without a format bump is not lost. Templates never see such keys, and the keys `__proto__`, `constructor` and `prototype` are refused anywhere in either file.
 
 `project.json` may carry a `bookId` (a UUID) naming the book's lineage across copies. ImageFlow assigns one when a book is created, duplicated or saved as a copy, and to an older book with its first save; ordinary saves, Undo and Redo keep it, and a Finder copy shares it. Templates do not see it; do not edit it.

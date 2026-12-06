@@ -259,6 +259,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `text-paragraphs` | `paragraphs` on `ctx.Text`: one `<p>` per paragraph of a multiline string, spaced by template CSS and typed on the page as paragraphs ([inline-text](#inline-plain-text-inline-text)). |
 | `physical-covers` | `coverFormats` and `coverLayouts`: the book's exterior cover as one sheet, sized by the printer's specification ([Exterior covers](#exterior-covers)). |
 | `text-composition` | `compositions`: named functions that compose a text from its blocks, adding, replacing or wrapping them; a Markdown box names one with `composition` ([Composing a text](#composing-a-text)). |
+| `photo-sets` | `box.photoSet`: a box that holds any number of photos in order, `items` in the render context, `item` on `PhotoBox` and `ctx.Caption`, and `PhotoSetTarget` ([Photo sets](#photo-sets)); book format 7. |
 
 
 Use `requires` for extensions beyond the contract-1 baseline. Unsupported extensions are rejected when the template loads, with an update hint. Listing baseline features in `requires` is also valid.
@@ -510,10 +511,46 @@ The starter's Map layout draws every track of its `tracks` list; *Fit tracks* fr
 
 ## Boxes and elements
 
-- `boxes` declares content boxes. `type: 'photo'` accepts a photo from the photo index; `type: 'markdown'` accepts a Markdown file. Boxes may declare their own `parameters`.
+- `boxes` declares content boxes. `type: 'photo'` accepts a photo from the photo index; `type: 'markdown'` accepts a Markdown file; `type: 'photoSet'` holds any number of photos in order ([Photo sets](#photo-sets)). Boxes may declare their own `parameters`.
 - Markdown boxes on a spread need a unique `flowOrder` when the spread has more than one. Continuation follows project spread order, then `flowOrder`.
 - `elements` declares generated artwork (calendar, ornaments with options) that has parameters but no assigned content.
 - Identifiers are stable keys: renaming one is a breaking change for projects using the template.
+
+### Photo sets
+
+A photo set holds any number of photos, in an order the user chooses. Use it where a layout takes "as many photos as there are", such as one row per day of a trip, instead of a pool of numbered photo boxes. The starter's *Day by day* layouts are the worked example; trimmed:
+
+```tsx
+const dayPhotos = (max: number) => box.photoSet('Photos', { max });
+
+dayByDay: spread({
+  label: 'Day by day', boxes: { days: dayPhotos(60) },
+  render: (ctx) => {
+    const items = ctx.boxes.days.items;          // [{ id, photo, params }], the first 60 in saved order
+    const rows = dayRows(items);                 // the template's own arrangement: by capture time, one row per day
+    return <Spread>
+      {rows.flatMap((row) => row.photos.map(({ item, rect, time }) => [
+        <ctx.PhotoBox key={item.id} id="days" item={item.id} rect={rect} />,
+        item.photo?.captured && <span key={'time:' + item.id} style={ctx.geometry.css(time)}>{item.photo.captured.dateTime.slice(11, 16)}</span>,
+      ]))}
+      <ctx.PhotoSetTarget id="days" rect={rows.free} />
+    </Spread>;
+  },
+}),
+dayByDayPage: page({ label: 'Days', boxes: { days: dayPhotos(36) }, render: … }),
+```
+
+- **Declaration.** `box.photoSet(label, { min, max, parameters, controls })`. `min` and `max` are optional whole numbers, at least 0, and `min` must not exceed `max`. Without `max` the set takes any number of photos.
+- **Items.** `ctx.boxes.days.items` lists the items the layout shows, in their saved order: each has its key `id`, its `photo` (`null` when the photo is missing) and `params`. The order is the user's; sort the items in the render, as the starter sorts by `photo.captured`, when the layout has an order of its own. A set without items has `items: []`.
+- **Drawing.** Draw each item once, with `<ctx.PhotoBox id="days" item={item.id} />`, and its caption with `<ctx.Caption box="days" item={item.id} />`. An item is a photo box in every other way: it is selected, cropped, dragged and checked like one, and its crop belongs to the layout, as a box's does. A set item drawn twice or not at all fails the render, as a box does.
+- **Where photos go in.** `<ctx.PhotoSetTarget id="days" rect={…} />` marks a place where dropped photos join the set. It is drawn on the canvas only, as a drop target with "Drop photos"; layout previews show a photo glyph there, and thumbnails, the Book check and export draw nothing. Give it a place that stays free, such as the space after the last row, so a set always has one, and the whole free area while the set is empty. A drop on any item of the set adds to the set as well, and never replaces the item.
+- **`min` and `max`.** The layout shows the first `max` items. Items beyond `max` stay stored, are not drawn, and the Book check warns with `photo-set-over-max` until some are removed or the spread switches to a layout that shows more. This is the rule for rejected parameter values: nothing is deleted because a layout cannot show it. A set with fewer items than `min` is a `photo-set-below-min` warning. An item never counts as an empty photo box (`photo-box-empty`), and a set with no items prints nothing without a warning unless `min` asks for some.
+- **Item keys.** ImageFlow gives each item a key of its own, the set's ID, a hyphen and eight random letters or digits, such as `days-k3f9a2bq`. The key is the item's identity: its crops, focus and parameters stay with it when the items are reordered, and commands address it by its key (`move_set_item`, `set_crop`; see [Project commands](#project-commands-and-preview-targets)). Never derive meaning from a key or its order; read the order from `items`.
+- **Per-item parameters.** `parameters` on a set are declared once and set per item: `item.params.caption` is this item's value. Their edit paths name the item's key, `` ctx.edit(`boxes.${item.id}.caption`) `` and `` <ctx.Text parameter={`boxes.${item.id}.caption`} /> ``; `PhotoBox` marks an item's parameters itself, as it marks a box's.
+- **What throws.** `PhotoBox` or `Caption` with a set's ID and no `item`, with an `item` the set does not show (an item beyond `max`, or a key of another set), or with `item` on a photo box; and `PhotoSetTarget` with an ID that is not a set of the layout. Each fails the spread's render with a message that names the component and the ID.
+- **Same ID, same type.** A set ID is a box ID: in every layout that declares it, it is a photo set, and layouts that declare it share its items ([Switching layouts](#switching-layouts)). `min`, `max`, the label and the parameters' constraints may differ between them.
+- **Spreads and pages only.** A cover layout that declares a photo set fails to load: declare photo boxes on the cover.
+- **Saved data.** A book that uses a set is saved in book format 7: `sets` holds each set's item keys in order, and `boxes` each item's box state ([Stored project data](#photo-sets)). A set without items has no entry, so a template that declares sets changes nothing for books that never fill one.
 
 ### Text metadata
 
@@ -828,7 +865,7 @@ Within a spread or page state, switching layouts keeps the ID-based state below.
 
 **An ID is the identity.** A box, element or parameter ID means the same thing in every layout that declares it, within its scope: spread parameters, the boxes of a spread and each box's parameters, the elements of a spread and each element's parameters. Each spread or page state keeps values keyed by these IDs; its layout decides which are shown. The same box ID on two facing page states names two independent assignments. Templates need no extra declarations, roles or migration code for this.
 
-- **Same ID, same type.** A box ID has the same box type (photo or Markdown) in every layout, and a parameter ID has the same parameter type in every layout within its scope. A template that breaks this fails to load with an error naming both layouts. Labels, defaults and constraints (`min`/`max`, `step`, `maxLength`, `multiline`, enum `options`, date `precision`, file `accept`) may differ, so a layout can offer fewer columns or a shorter title than another.
+- **Same ID, same type.** A box ID has the same box type (photo, Markdown or photo set) in every layout, and a parameter ID has the same parameter type in every layout within its scope. A template that breaks this fails to load with an error naming both layouts. Labels, defaults and constraints (`min`/`max`, `step`, `maxLength`, `multiline`, enum `options`, date `precision`, file `accept`) may differ, so a layout can offer fewer columns or a shorter title than another.
 - **Different meaning, different ID.** Reusing an ID shares its value. A closing page would declare `closingLine` rather than `heading`, because a closing line is not the spread heading. Differently named boxes are never matched automatically, and box order plays no part: a two-photo layout shows the boxes whose IDs it declares.
 - **Content.** Photo and Markdown assignments show in every layout with a box of that ID. Content a layout has no box for stays in its spread or page state, is listed in the Inspector under *Set aside*, and shows again in any layout that has the box. Switching never deletes content, and sources stay in the project.
 - **Placing kept content.** *Place in…* (or dragging the item onto a box of the same spread) moves kept content into a box of the current layout. If the box shows something, the two swap, so that content is kept instead of lost. A move is not a copy: the item is no longer kept, so it cannot appear twice when you switch back. Its crop focus moves with it; its per-layout crops were made for the old box's frames and do not. Box parameters belong to the box ID and stay. Dragging a kept item onto another spread, or a source from the strip onto any box, places another use of the source instead. *Discard* removes kept content from the spread; the source stays in the project, and Undo brings it back. Element settings kept for other layouts are listed by element name.
@@ -836,6 +873,7 @@ Within a spread or page state, switching layouts keeps the ID-based state below.
 - **Parameters.** Spread, box and element parameter values follow the same rule. A value the current layout does not declare stays stored and returns with a layout that does. Values are stored only once set, so a layout whose parameter was never set shows its own default.
 - **Rejected values.** When a stored value fails the target layout's constraints (for example a 120-character title where the layout allows 60, or a column count it does not offer), the value is kept unchanged, the layout uses its default, the switch says so, and the Book check warns. Setting the field in that layout replaces the value.
 - **Crops.** A crop belongs to the layout it was set in, because frames differ. Returning to a layout restores its crop. A layout without its own crop fills its frame around the centre of the crop set last (the *focus*), clamped to the frame. Assigning another photo to a box starts over: no crop of the previous photo applies to it. Resetting a crop, or setting a centred fill, clears the focus.
+- **Photo sets.** A [photo set](#photo-sets) ID is an identity like a box ID: every layout that declares the set shows the same items, in the same order, each with its own crops and parameters. A layout without the set keeps the items stored and lists the set under *Set aside* as one entry, with its label and count, which returns with any layout that declares the set; *Discard* removes all its items. Sets are never matched to photo boxes, and photo boxes never to sets, whatever their IDs or labels: a layout with a pool of photo boxes and a layout with a set share nothing. A layout with a lower `max` shows the first `max` items and keeps the rest, with a `photo-set-over-max` warning, so switching back to the larger layout shows them all again.
 - **Text flow.** Continuation is recomputed for the whole book after a switch, from the Markdown boxes each spread now shows.
 - **Element editors.** Custom element editors never store their own state; their parameters follow the rules above.
 
@@ -850,6 +888,10 @@ For each ID the new layout declares, the value comes from:
 3. For a page, the spread's stored memory that no shown layout uses.
 
 Moving a box transfers its complete state: assignment, box parameters, focus and per-layout crops. It leaves its source state. Content the target stored for that ID moves to **Replaced**, with its original location, rather than silently returning on a later switch. Parameter values are overwritten like ordinary edits. Cleared boxes and reset/default parameters carry over as empty/default, so an older stored value cannot reappear by switching.
+
+A photo set moves as a whole, with all its items, and replaces nothing. Merging two pages that both hold items of a set concatenates them: the selected page's items first, then the other's, or the left page's first without a selection. Splitting gives the set to the chosen side; when that page remembers items of the same set from an earlier layout, the moved items come first and the remembered ones follow, so nothing goes to **Replaced**. An item whose key the target already holds gets a new key on the way.
+
+Dragging a photo on the page follows the same identities. An item dragged onto another item of its set changes places with it in the set's order; each keeps its crops and parameters. An item dragged onto a filled photo box, or onto an item of another set, swaps photos with it, as two photo boxes do. An item dragged onto an empty photo box moves there with its focus and orientation, and leaves the set. A photo dragged from a box onto a set, on one of its items or on its target, joins the set as a new item and leaves the box, while the set has room.
 
 Content no target takes stays stored where it was. **Set aside** lists it by location: on the spread, on the left page or on the right page. **Replaced** lists overwritten content separately. **Place in…** explicitly returns either kind of content to a compatible shown box, including the facing page; an occupied destination swaps its assignment back. **Discard** removes that item, and Undo restores it.
 
@@ -1475,17 +1517,18 @@ Use `page` and `spread` for physical layouts that keep margins in millimetres on
 | --- | --- |
 | `<Spread>` | Root of a spread layout. Sizes the spread to two trims plus bleed, sets geometry CSS variables, and handles page halves. |
 | `<Page>` | Root of a `page()` layout. Uses page-local coordinates, exposes `data-side`, and supplies mirrored safe/bleed variables; the host composes it with its facing page. See [Page layouts](#page-layouts). |
-| `<PhotoBox id>` | Renders the assigned photo with its crop (the photo always covers the box; the saved crop picks the visible region), using a preview-size image in the editor and a rendition capped at the format maximum resolution in export (300 ppi when omitted). Its element is the box's geometry and drop zone, also for a photo dragged from another photo box, which swaps the two. Users select the photo in the editor and drag and pinch it; templates do not handle the crop. A render callback as its child draws the photo with the template's own markup (see PhotoBox render callbacks). |
+| `<PhotoBox id>` | Renders the assigned photo with its crop (the photo always covers the box; the saved crop picks the visible region), using a preview-size image in the editor and a rendition capped at the format maximum resolution in export (300 ppi when omitted). Its element is the box's geometry and drop zone, also for a photo dragged from another photo box, which swaps the two. Users select the photo in the editor and drag and pinch it; templates do not handle the crop. A render callback as its child draws the photo with the template's own markup (see PhotoBox render callbacks). On a photo set, `item` names the item to draw, one of `ctx.boxes[id].items` ([Photo sets](#photo-sets)). |
 | `<MarkdownBox id>` | Receives the flowed fragment of the assigned Markdown source. Its element is the box's geometry and drop zone: for Markdown files, texts from the strip and a text dragged from another Markdown box, which swaps the two (as `swap_content` does). `rects` draws one box over several rectangles ([One box over several rectangles](#one-box-over-several-rectangles)). |
 | `<Element id>` | Wraps generated artwork so the editor can highlight it, and opens its parameters when clicked; an element can supply its own editor (see Element editors). |
 | `<ctx.Text parameter>` | Shows a string parameter and makes it editable by clicking it (see Click-to-edit). Only on the render context, because it reads the layout's values. |
-| `<ctx.Caption box>` | Shows the caption of a photo box's photo and makes it editable by clicking it, typed on the page and saved with the photo (see [Photo captions on the page](#photo-captions-on-the-page-inline-caption)). Only on the render context. |
+| `<ctx.Caption box>` | Shows the caption of a photo box's photo and makes it editable by clicking it, typed on the page and saved with the photo (see [Photo captions on the page](#photo-captions-on-the-page-inline-caption)). Only on the render context. For an item of a photo set, pass the set's ID as `box` and the item's key as `item`. |
+| `<ctx.PhotoSetTarget id>` | Where a [photo set](#photo-sets) takes more photos: a drop target on the canvas, a photo glyph in layout previews, nothing in thumbnails, the Book check and export. Only on the render context, and not on the cover. |
 | `asset(path)` | Resolves a file in `template/assets/` for use in `src` or CSS. |
 
 Rules:
 
 - Each shown layout renders one root: `<Spread>` for a spread layout, `<Page>` for a page layout.
-- Each declared box is rendered exactly once through its component; each declared element at most once.
+- Each declared box is rendered exactly once through its component; each declared element at most once. A photo set is rendered as its items: each item it shows exactly once, as `<ctx.PhotoBox id={set} item={item.id} />`.
 - Boxes and elements are positioned and sized by template CSS on the component's element (`className`, `style`), or by `rect` (see Geometry helpers).
 - `lang` on `<Spread>`, `<Page>`, `<MarkdownBox>`, `<Element>`, `<ctx.Text>` and `<ctx.Caption>` sets the language of that part, overriding the template's `language`, as a BCP 47 tag (see [Language and hyphenation](#language-and-hyphenation)).
 - `decorative` marks a component's text as ornament, so the Book check does not report it for the safe area, size or overlap (see [CSS contract](#fonts-and-output)).
@@ -1678,6 +1721,27 @@ A spread shown as two pages stores `split: true` and `pages.left`/`pages.right`,
 
 The same `hero` ID on the left and right is two assignments, addressed by page. A layout switch can move a whole box state, including focus, box parameters and per-layout crops, between these states. See [Switching layouts](#switching-layouts) for matching, memory and replacement rules.
 
+### Photo sets
+
+A spread or page state that holds items of a [photo set](#photo-sets) stores their order in `sets`, by set ID, and each item as an ordinary photo box state in `boxes`, under its key:
+
+```json
+{
+  "definition": "dayByDay",
+  "params": {},
+  "sets": { "days": ["days-k3f9a2bq", "days-p0x2c7mw"] },
+  "boxes": {
+    "days-k3f9a2bq": { "photo": "ph-2c91", "params": {}, "crops": { "dayByDay": { "centerX": 0.5, "centerY": 0.4, "zoom": 1.2 } } },
+    "days-p0x2c7mw": { "photo": "ph-81d0", "params": {} }
+  },
+  "elements": {}
+}
+```
+
+- **Membership comes from `sets`.** A box state is an item because a set lists its key, never because of the key's spelling. A key is in at most one set of a state, once.
+- **An item always holds a photo.** Whatever takes an item's photo away (Remove Photo, `clear_box`, removing the photo from the book, a sync that drops it) removes the item from `boxes` and from its set, so there are no empty items. A set without items has no entry, and `sets` without entries is left out.
+- **Format 7.** A book with any `sets` entry, in a spread state or a page state, is saved as book `schemaVersion: 7`; a book without one keeps its lower format. Apps that read only lower formats refuse it rather than dropping the items. The cover has no sets.
+
 `project.json` and `photos.json` keep keys this version does not know when a book is opened and saved, so a field a newer build added without a format bump is not lost. Templates never see such keys, and the keys `__proto__`, `constructor` and `prototype` are refused anywhere in either file.
 
 `project.json` may carry a `bookId` (a UUID) naming the book's lineage across copies. ImageFlow assigns one when a book is created, duplicated or saved as a copy, and to an older book with its first save; ordinary saves, Undo and Redo keep it, and a Finder copy shares it. Templates do not see it; do not edit it.
@@ -1718,7 +1782,7 @@ Identifiers start with a letter or digit, then contain letters, digits, undersco
 
 ### Persistence and evolution
 
-`project.json` has `schemaVersion` (the lowest book format that holds the book's data, currently up to 6: 1 base, 2 page states — [ADR 0009](https://github.com/wirhabenzeit/imageflow/blob/main/docs/decisions/0009-page-templates.md), 3 exterior cover, 4 non-file provider photos — [ADR 0011](https://github.com/wirhabenzeit/imageflow/blob/main/docs/decisions/0011-lightroom-classic.md), 5 rotated or mirrored placed photos, 6 texts written in a dialect of Markdown — [ADR 0015](https://github.com/wirhabenzeit/imageflow/blob/main/docs/decisions/0015-external-text-sources.md)), `title`, optional `bookId`, `importMode`, `format`, `cover`, `template: { id, version, hash? }`, document `params`, `texts` and `files` registries, and ordered `spreads`. Each spread has `id`, `definition` (its current layout), and one `params`, `boxes` and `elements` state shared by all its layouts; see [Switching layouts](#switching-layouts). The example above shows one spread, not a complete project. Photo metadata is keyed by stable photo ID in `photos.json`; dimensions are derived from image files. Crop centers are normalized 0–1; zoom is 1–20. Constraints are checked on rendering; invalid saved values remain stored and render using defaults. Sources remain in the project even when no box uses them.
+`project.json` has `schemaVersion` (the lowest book format that holds the book's data, currently up to 7: 1 base, 2 page states — [ADR 0009](https://github.com/wirhabenzeit/imageflow/blob/main/docs/decisions/0009-page-templates.md), 3 exterior cover, 4 non-file provider photos — [ADR 0011](https://github.com/wirhabenzeit/imageflow/blob/main/docs/decisions/0011-lightroom-classic.md), 5 rotated or mirrored placed photos, 6 texts written in a dialect of Markdown — [ADR 0015](https://github.com/wirhabenzeit/imageflow/blob/main/docs/decisions/0015-external-text-sources.md), 7 photo sets — [issue 423](https://github.com/wirhabenzeit/imageflow/issues/423)), `title`, optional `bookId`, `importMode`, `format`, `cover`, `template: { id, version, hash? }`, document `params`, `texts` and `files` registries, and ordered `spreads`. Each spread has `id`, `definition` (its current layout), and one `params`, `boxes` and `elements` state shared by all its layouts, with `sets`, the order of each photo set's items, when it holds any ([Photo sets](#photo-sets)); see [Switching layouts](#switching-layouts). The example above shows one spread, not a complete project. Photo metadata is keyed by stable photo ID in `photos.json`; dimensions are derived from image files. Crop centers are normalized 0–1; zoom is 1–20. Constraints are checked on rendering; invalid saved values remain stored and render using defaults. Sources remain in the project even when no box uses them.
 
 New projects copy the starter template. Updating the app does not replace existing project templates. Every supported contract-1 runtime provides the baseline above. Extensions after the first public release will use `requires`; keep the app and authoring declarations aligned. Renaming an ID or moving a parameter between scopes requires an explicit project-data migration; there is no automatic migration framework. Photobook starter 0.9.0 replaced the document `paper` and `accent` parameters with `theme`, moved `textSize` from the story and text layouts to the document, replaced the grids' `gutter` with the document `spacing`, removed the calendar layout (the Wall calendar starter has its own) and anchors stories as `section` under `chapter` openers; books made from earlier versions keep their own template and are not migrated.
 

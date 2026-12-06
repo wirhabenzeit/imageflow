@@ -1,9 +1,45 @@
 # Boxes and elements
 
-- `boxes` declares content boxes. `type: 'photo'` accepts a photo from the photo index; `type: 'markdown'` accepts a Markdown file. Boxes may declare their own `parameters`.
+- `boxes` declares content boxes. `type: 'photo'` accepts a photo from the photo index; `type: 'markdown'` accepts a Markdown file; `type: 'photoSet'` holds any number of photos in order ([Photo sets](#photo-sets)). Boxes may declare their own `parameters`.
 - Markdown boxes on a spread need a unique `flowOrder` when the spread has more than one. Continuation follows project spread order, then `flowOrder`.
 - `elements` declares generated artwork (calendar, ornaments with options) that has parameters but no assigned content.
 - Identifiers are stable keys: renaming one is a breaking change for projects using the template.
+
+## Photo sets
+
+A photo set holds any number of photos, in an order the user chooses. Use it where a layout takes "as many photos as there are", such as one row per day of a trip, instead of a pool of numbered photo boxes. The starter's *Day by day* layouts are the worked example; trimmed:
+
+```tsx
+const dayPhotos = (max: number) => box.photoSet('Photos', { max });
+
+dayByDay: spread({
+  label: 'Day by day', boxes: { days: dayPhotos(60) },
+  render: (ctx) => {
+    const items = ctx.boxes.days.items;          // [{ id, photo, params }], the first 60 in saved order
+    const rows = dayRows(items);                 // the template's own arrangement: by capture time, one row per day
+    return <Spread>
+      {rows.flatMap((row) => row.photos.map(({ item, rect, time }) => [
+        <ctx.PhotoBox key={item.id} id="days" item={item.id} rect={rect} />,
+        item.photo?.captured && <span key={'time:' + item.id} style={ctx.geometry.css(time)}>{item.photo.captured.dateTime.slice(11, 16)}</span>,
+      ]))}
+      <ctx.PhotoSetTarget id="days" rect={rows.free} />
+    </Spread>;
+  },
+}),
+dayByDayPage: page({ label: 'Days', boxes: { days: dayPhotos(36) }, render: … }),
+```
+
+- **Declaration.** `box.photoSet(label, { min, max, parameters, controls })`. `min` and `max` are optional whole numbers, at least 0, and `min` must not exceed `max`. Without `max` the set takes any number of photos.
+- **Items.** `ctx.boxes.days.items` lists the items the layout shows, in their saved order: each has its key `id`, its `photo` (`null` when the photo is missing) and `params`. The order is the user's; sort the items in the render, as the starter sorts by `photo.captured`, when the layout has an order of its own. A set without items has `items: []`.
+- **Drawing.** Draw each item once, with `<ctx.PhotoBox id="days" item={item.id} />`, and its caption with `<ctx.Caption box="days" item={item.id} />`. An item is a photo box in every other way: it is selected, cropped, dragged and checked like one, and its crop belongs to the layout, as a box's does. A set item drawn twice or not at all fails the render, as a box does.
+- **Where photos go in.** `<ctx.PhotoSetTarget id="days" rect={…} />` marks a place where dropped photos join the set. It is drawn on the canvas only, as a drop target with "Drop photos"; layout previews show a photo glyph there, and thumbnails, the Book check and export draw nothing. Give it a place that stays free, such as the space after the last row, so a set always has one, and the whole free area while the set is empty. A drop on any item of the set adds to the set as well, and never replaces the item.
+- **`min` and `max`.** The layout shows the first `max` items. Items beyond `max` stay stored, are not drawn, and the Book check warns with `photo-set-over-max` until some are removed or the spread switches to a layout that shows more. This is the rule for rejected parameter values: nothing is deleted because a layout cannot show it. A set with fewer items than `min` is a `photo-set-below-min` warning. An item never counts as an empty photo box (`photo-box-empty`), and a set with no items prints nothing without a warning unless `min` asks for some.
+- **Item keys.** ImageFlow gives each item a key of its own, the set's ID, a hyphen and eight random letters or digits, such as `days-k3f9a2bq`. The key is the item's identity: its crops, focus and parameters stay with it when the items are reordered, and commands address it by its key (`move_set_item`, `set_crop`; see [Project commands](project-commands.md)). Never derive meaning from a key or its order; read the order from `items`.
+- **Per-item parameters.** `parameters` on a set are declared once and set per item: `item.params.caption` is this item's value. Their edit paths name the item's key, `` ctx.edit(`boxes.${item.id}.caption`) `` and `` <ctx.Text parameter={`boxes.${item.id}.caption`} /> ``; `PhotoBox` marks an item's parameters itself, as it marks a box's.
+- **What throws.** `PhotoBox` or `Caption` with a set's ID and no `item`, with an `item` the set does not show (an item beyond `max`, or a key of another set), or with `item` on a photo box; and `PhotoSetTarget` with an ID that is not a set of the layout. Each fails the spread's render with a message that names the component and the ID.
+- **Same ID, same type.** A set ID is a box ID: in every layout that declares it, it is a photo set, and layouts that declare it share its items ([Switching layouts](switching-layouts.md)). `min`, `max`, the label and the parameters' constraints may differ between them.
+- **Spreads and pages only.** A cover layout that declares a photo set fails to load: declare photo boxes on the cover.
+- **Saved data.** A book that uses a set is saved in book format 7: `sets` holds each set's item keys in order, and `boxes` each item's box state ([Stored project data](stored-data.md#photo-sets)). A set without items has no entry, so a template that declares sets changes nothing for books that never fill one.
 
 ## Text metadata
 

@@ -205,6 +205,14 @@
 .field-book .book-credits { margin: 0; font: 500 8pt/1.4 "Field Sans"; color: var(--muted); }
 .field-book .colophon { font: 500 8.5pt/1.45 "Field Sans"; color: var(--muted); white-space: pre-line; }
 
+/* Day by day: a label per day beside its row of photos, and the time each photo was taken under it. */
+.field-book .day-label { display: flex; flex-direction: column; gap: .8mm; }
+/* A line height above 1: the figures' ascent would otherwise reach into the weekday below. */
+.field-book .day-number { font: var(--heading-weight) 24pt/1.2 var(--heading-font); letter-spacing: var(--heading-tracking); margin-bottom: .6mm; font-variant-numeric: tabular-nums; }
+.field-book .day-weekday { font: 500 8pt/1.2 "Field Sans"; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.field-book .day-month { font: 500 8pt/1.2 "Field Sans"; color: var(--muted); }
+.field-book .day-time { font: 500 8pt/1 "Field Sans"; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* Map layout: the drawn map fills the spread, with the track over it; its data is credited on the last page. */
 .map { overflow: hidden; background: #e8ebe4; }
 .map-image, .map-track { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
