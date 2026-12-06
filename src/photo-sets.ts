@@ -162,18 +162,19 @@ export function swapSetItems(state: WithSets & { sets?: Record<string, string[]>
 /**
  * The Book check's findings about the photo sets of a layout in a state: a set with fewer items than its `min`, or more
  * than its `max`, counting the items beyond `max` that it keeps but does not show (as rejected values are kept). A set
- * never counts as an empty photo box. `place` names the spread or page in suggestions, as `on <spread>`.
+ * never counts as an empty photo box. A finding names its set as `box`, as an empty photo box's names the box, so two sets
+ * of a spread with the same warning stay apart and a finding can point at the set on the page. `place` names the spread or page in suggestions, as `on <spread>`.
  */
 export function setCountFindings(definition: Declared<Declaration>, state: WithSets | undefined, place: string) {
-  const findings: { code: 'photo-set-below-min' | 'photo-set-over-max'; message: string; details: Record<string, string | number>; suggestion: string }[] = [];
+  const findings: { code: 'photo-set-below-min' | 'photo-set-over-max'; box: string; message: string; details: Record<string, string | number>; suggestion: string }[] = [];
   const photos = (n: number) => n + (n === 1 ? ' photo' : ' photos');
   for (const [set, declared] of Object.entries(definition.boxes)) {
     if (!isSet(declared)) continue;
     const label = declared.label ?? set, count = setItemKeys(definition, state, set, { beyondMax: true }).length;
-    if (declared.min !== undefined && count < declared.min) findings.push({ code: 'photo-set-below-min',
+    if (declared.min !== undefined && count < declared.min) findings.push({ code: 'photo-set-below-min', box: set,
       message: 'Photo set ' + label + ' has ' + photos(count) + ', fewer than the ' + declared.min + ' it needs.',
       details: { set, count, min: declared.min }, suggestion: 'Add ' + photos(declared.min - count) + ' to photo set ' + set + ' ' + place + ', or choose a layout without it.' });
-    if (declared.max !== undefined && count > declared.max) findings.push({ code: 'photo-set-over-max',
+    if (declared.max !== undefined && count > declared.max) findings.push({ code: 'photo-set-over-max', box: set,
       message: 'Photo set ' + label + ' has ' + photos(count) + ', but the layout shows only the first ' + declared.max + '.',
       details: { set, count, max: declared.max }, suggestion: 'Remove ' + photos(count - declared.max) + ' from photo set ' + set + ' ' + place + ', or choose a layout that shows more.' });
   }

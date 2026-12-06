@@ -213,10 +213,10 @@ test('PhotoSetTarget invites photos on the canvas, shows a glyph in a layout pre
 test('the Book check counts a set’s items against its min and max, items beyond max included', () => {
   const layout = template.spreads.days;
   assert.deepEqual(setCountFindings(layout, days(['phones-a']), 'on s'), []);
-  assert.deepEqual(setCountFindings(layout, days([]), 'on s'), [{ code: 'photo-set-below-min',
+  assert.deepEqual(setCountFindings(layout, days([]), 'on s'), [{ code: 'photo-set-below-min', box: 'phones',
     message: 'Photo set Phone photos has 0 photos, fewer than the 1 it needs.', details: { set: 'phones', count: 0, min: 1 },
     suggestion: 'Add 1 photo to photo set phones on s, or choose a layout without it.' }]);
-  assert.deepEqual(setCountFindings(layout, days(), 'on s'), [{ code: 'photo-set-over-max',
+  assert.deepEqual(setCountFindings(layout, days(), 'on s'), [{ code: 'photo-set-over-max', box: 'phones',
     message: 'Photo set Phone photos has 3 photos, but the layout shows only the first 2.', details: { set: 'phones', count: 3, max: 2 },
     suggestion: 'Remove 1 photo from photo set phones on s, or choose a layout that shows more.' }]);
   assert.deepEqual(setCountFindings(template.spreads.single, days(), 'on s'), [], 'a set without limits is never off');
