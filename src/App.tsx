@@ -197,6 +197,11 @@ export function App() {
   useEffect(() => { if (reload !== 'loading') setReloadStage(undefined); }, [reload]);
   // A reload for photos that changed in Lightroom or whose previews came, and the previews being fetched.
   const [photoReload, setPhotoReload] = useState(false);
+  // A reload for texts, photos or files changed outside the app (ProjectChange.quiet): the controls stay as they are and
+  // what the user does meanwhile waits for it (reloadSettled), so they do not grey out and back with every save.
+  const [quietReload, setQuietReload] = useState(false);
+  const quietReloading = useRef(false);
+  const reloadWaiters = useRef<(() => void)[]>([]);
   const [previewProgress, setPreviewProgress] = useState<PreviewProgress | null>(null);
   const loadingPreviews = useDelayed(!!previewProgress, 500);
   const reloading = useRef(false);
@@ -500,7 +505,8 @@ export function App() {
     (coverGeometry.status === 'provisional' ? ' · draft size for ' + coverGeometry.previewPages + ' pages' : '') : 'Cover';
   const selectionSide = pageSelectionSide(sequence?.spreads[index]?.page ?? {}, selectedSide ?? selectedPage);
   const pageLabels = spreads.map((_, i) => pageLabel(sequence?.spreads[i]?.page ?? {}));
-  const writable = !!summary && !reload && !agentWorking;
+  const reloadBlocks = !!reload && !(quietReload && typeof reload !== 'object');
+  const writable = !!summary && !reloadBlocks && !agentWorking;
   // A change is saved, or saved and not yet shown: on a long book with maps, rendering it again takes a second or two.
   // A reload after the book's files changed, such as a template edit, renders the whole book again and redraws its maps.
   const reloadingFiles = !!summary && (reload === 'loading' || reload === 'rendering');
@@ -581,8 +587,21 @@ export function App() {
     setMoving(undefined);
   }
 
-  function beginReload() {
-    inputGeneration.current++;
+  // Tasks wait for a running reload: one that finishes lets them apply to the reloaded book, one that fails refuses them.
+  const reloadSettled = () => reloading.current && !reloadFailed.current
+    ? new Promise<void>((resolve) => reloadWaiters.current.push(resolve)) : Promise.resolve();
+  function settleReload() {
+    for (const resolve of reloadWaiters.current.splice(0)) resolve();
+  }
+
+  function beginReload(quiet = false) {
+    // A quiet change during a reload that greys out the controls joins that reload: it stays greyed out.
+    quiet &&= !reloading.current || quietReloading.current;
+    quietReloading.current = quiet;
+    setQuietReload(quiet);
+    // What the user does during a quiet reload applies to the reloaded book, as during an agent's save: only a reload
+    // that greys out the controls drops what was asked before it.
+    if (!quiet) inputGeneration.current++;
     reloading.current = true;
     reloadFailed.current = false;
     candidateId.current = undefined;
@@ -603,6 +622,7 @@ export function App() {
   function failReload(message: string) {
     reloadFailed.current = true;
     setReload({ error: message });
+    settleReload();
   }
 
   function adopt(next: ProjectSummary, reset = false, selected?: string) {
@@ -619,6 +639,7 @@ export function App() {
       inputGeneration.current++;
       reloading.current = false;
       reloadFailed.current = false;
+      settleReload();
       setSelectedSide(undefined);
       setTemplate(undefined);
       setCoverPicked(false);
@@ -660,6 +681,7 @@ export function App() {
   function enqueue(task: () => Promise<void>) {
     pendingTasks.current++;
     queue.current = queue.current.then(async () => {
+      await reloadSettled();
       setError('');
       setNotice('');
       try {
@@ -935,7 +957,7 @@ export function App() {
   const onProjectChanged = useEffectEvent((change: ProjectChange) => {
     if ('building' in change) {
       // Later stages of the same reload only say what it is doing now.
-      if (!(change.stage && reloading.current && reload === 'loading')) beginReload();
+      if (!(change.stage && reloading.current && reload === 'loading')) beginReload(!!change.quiet);
       setPhotoReload(!!change.photos);
       setReloadStage(change.stage ? { text: change.stage, ...(change.total ? { done: change.done, total: change.total } : {}) } : undefined);
     }
@@ -1119,6 +1141,7 @@ export function App() {
       reloading.current = false;
       reloadFailed.current = false;
       setReload(undefined);
+      settleReload();
       setLastReady(status);
       setTemplate(status.template);
       void decideNetwork(status.template);
@@ -2353,7 +2376,7 @@ export function App() {
   const menuState: BookMenuState = { importMode: summary?.project.importMode, document: !!summary, enabled: { 'add-spread': !coverActive && canAdd, 'duplicate-spread': !coverActive && canDuplicate,
     'move-spread-up': !coverActive && canMoveUp, 'move-spread-down': !coverActive && canMoveDown, 'delete-spread': !coverActive && canDelete && spreadFocused },
     editing: controlFocused || !!editing || !!cropping || !!elementEditor || !!quick, textEditing,
-    writable, busy: !!busy || exporting || !!reload || !!agentWorking, history: summary?.history,
+    writable, busy: !!busy || exporting || reloadBlocks || !!agentWorking, history: summary?.history,
     canExport, canProof, canSwapPages: !coverActive && !!spread && !!template && hasFacingPages(template.format) && sequence?.spreads[index]?.span === 'spread' && canSwapPages(spread, template.spreads),
     sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value, selectionCount: selectedSpreads.length,
     saving, activeEditor, photoProviders, canPresent: !editing && !cropping && !elementEditor && !quick, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
@@ -2363,8 +2386,8 @@ export function App() {
   // An agent's save beside an open editor leaves the toolbar as it was: Undo, Redo, Export and Book settings wait for
   // it (agentSettled), so they need not grey out and back with every save (F-042). The menus still refuse meanwhile.
   const quietAgent = agentWorking === 'beside' || agentRendering;
-  const settingsWritable = writable || (quietAgent && agentWorking !== 'exclusive' && !!summary && !reload);
-  const toolbarState: BookMenuState = quietAgent ? { ...menuState, writable: settingsWritable, busy: !!busy || exporting || !!reload } : menuState;
+  const settingsWritable = writable || (quietAgent && agentWorking !== 'exclusive' && !!summary && !reloadBlocks);
+  const toolbarState: BookMenuState = quietAgent ? { ...menuState, writable: settingsWritable, busy: !!busy || exporting || reloadBlocks } : menuState;
   const undoCommand = commandState('undo', toolbarState), redoCommand = commandState('redo', toolbarState);
   const pdfCommand = commandState('export', toolbarState);
   const pdfLabel = pdfCommand.label;
@@ -2829,7 +2852,9 @@ export function App() {
       <ElementEditorDialog host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} template={templateOf(elementEditor.spread)!}
         presentation={elementEditor.presentation} placement={placement} click={elementEditor.click} stage={stage.current} shown={setInlineShown}
         spread={sheetById(elementEditor.spread)!} params={summary.project.params} target={elementEditor}
-        blocked={agentWorking === 'exclusive' ? 'Agent is updating the book…' : reloading.current ? 'Editing is paused while the book reloads…' : previewError || undefined}
+        // A quiet reload (texts, photos or files changed outside the app) leaves the editor usable: its saves wait for the
+        // reload (reloadSettled), and a reload that changed its own values shows it as stale.
+        blocked={agentWorking === 'exclusive' ? 'Agent is updating the book…' : reloading.current && reloadBlocks ? 'Editing is paused while the book reloads…' : previewError || undefined}
         canvasReady={canvasReady} geometry={geometry} edit={edit} close={() => {
           if (elementEditor.presentation === 'inline' && inlineShown) setLeavingEditor(elementEditor);
           else setElementEditor((current) => current === elementEditor ? undefined : current);

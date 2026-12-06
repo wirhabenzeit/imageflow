@@ -77,6 +77,14 @@ export function isProjectInputPath(path: string) {
     name !== '.' && name !== '..' && !ignoredName(name));
 }
 
+/**
+ * A changed book input that leaves the book's settings, spreads and template alone (a text, photo or file): the editor
+ * reloads it without greying out its controls. `'template'` also stands for a change the watcher could not name.
+ */
+export function quietReloadPath(path: string) {
+  return path !== 'project.json' && path !== 'photos.json' && path.split(sep)[0] !== 'template';
+}
+
 export class ProjectRevisionError extends Error {
   constructor(readonly code: RevisionDiagnosticCode, readonly path?: string, options?: ErrorOptions) {
     const messages: Record<RevisionDiagnosticCode, string> = {
