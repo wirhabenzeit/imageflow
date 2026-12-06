@@ -200,6 +200,7 @@ export function App() {
   // A reload for texts, photos or files changed outside the app (ProjectChange.quiet): the controls stay as they are and
   // what the user does meanwhile waits for it (reloadSettled), so they do not grey out and back with every save.
   const [quietReload, setQuietReload] = useState(false);
+  const quietReloading = useRef(false);
   const reloadWaiters = useRef<(() => void)[]>([]);
   const [previewProgress, setPreviewProgress] = useState<PreviewProgress | null>(null);
   const loadingPreviews = useDelayed(!!previewProgress, 500);
@@ -594,8 +595,13 @@ export function App() {
   }
 
   function beginReload(quiet = false) {
+    // A quiet change during a reload that greys out the controls joins that reload: it stays greyed out.
+    quiet &&= !reloading.current || quietReloading.current;
+    quietReloading.current = quiet;
     setQuietReload(quiet);
-    inputGeneration.current++;
+    // What the user does during a quiet reload applies to the reloaded book, as during an agent's save: only a reload
+    // that greys out the controls drops what was asked before it.
+    if (!quiet) inputGeneration.current++;
     reloading.current = true;
     reloadFailed.current = false;
     candidateId.current = undefined;
