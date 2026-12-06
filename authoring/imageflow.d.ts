@@ -399,6 +399,14 @@ export type EditorContext<S extends SpreadDeclaration = SpreadDeclaration, D ext
       : { [K in keyof RenderContext<S, D>['elements']]: RenderContext<S, D>['elements'][K] & { rect: Rect | null } };
   };
 /**
+ * What a layout's `title` reads: the values `render` reads that place the page in the book (its parameters, the
+ * document's, boxes with their photos' metadata, page numbers, the book's anchors and spreads (`book`) and the format),
+ * plus the spread's ID and layout, without anything drawn. Pure helpers that take
+ * `Pick<RenderContext, 'pageNumbers' | 'book' | 'document'>` serve `render`, editors and `title` alike.
+ */
+export type TitleContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> =
+  Pick<RenderContext<S, D>, 'params' | 'document' | 'boxes' | 'pageNumbers' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'>;
+/**
  * Props of a document editor. `values` holds only the editor's own document parameters (`K`), with the draft
  * applied, and `set` changes them. Every other setting is read from `context`, the spread the editor was opened
  * from, which follows the book while the editor is open. `format` is `context.format`. Included in the contract-1 baseline.
@@ -888,6 +896,7 @@ export type SpreadDefinition<D extends Parameters = Parameters, F extends string
   render(context: UntypedRenderContext): ImageFlowNode;
   anchors?(context: AnchorContext): readonly AnchorDeclaration[];
   credits?(context: CreditContext): readonly CreditDeclaration[];
+  title?(context: TitleContext): string | undefined;
   readonly [typedDocument]?: D;
   readonly [typedFamily]?: F;
   readonly [typedCompositions]?: C;
@@ -899,7 +908,7 @@ export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issu
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
   'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' |
   'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' |
-  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets';
+  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles';
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 
@@ -990,6 +999,13 @@ export type SpreadBuilder<D extends Parameters, IsPage extends boolean = false> 
   credits?(context: CreditContext<ParameterValues<P>, ParameterValues<D>, { [K in keyof E]: { params: ValuesOf<E[K]> } },
     { [K in keyof B]: B[K] extends { type: 'photo' } ? { params: ValuesOf<B[K]>; photo: Photo | null }
       : B[K] extends { type: 'photoSet' } ? { items: readonly PhotoSetItem<ValuesOf<B[K]>>[] } : { params: ValuesOf<B[K]> } }>): readonly CreditDeclaration[];
+  /**
+   * The name of the page this layout is on, such as a calendar page's month: the spread list, the canvas and the Book
+   * check show it after the page numbers in place of `label`. Return `undefined` or `''` to keep `label`. It reads
+   * what `render` reads, the book's anchors included, so it can depend on where the page is in the book, and must be
+   * a pure function of that context. At most 200 characters. The layout pickers keep showing `label`.
+   */
+  title?(context: TitleContext<{ label: string; parameters: P; boxes: B; elements: E }, D>): string | undefined;
   /** The layout family this layout is a variant of: a key of the template's `layoutFamilies`. */
   family?: F;
   /** Tags that tell this variant apart from the others in its family, such as `{ size: '3x3' }`. Pickers read them. */

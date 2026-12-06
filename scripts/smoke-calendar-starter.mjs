@@ -68,6 +68,11 @@ try {
   assert.deepEqual(status.warnings ?? [], [], JSON.stringify(status.warnings));
   assert.equal(status.pages, 13);
   assert.deepEqual(await months(), ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']);
+  // The month layout names its pages (`title`): the spread list shows the month, not the layout's label.
+  assert.equal(Object.keys(status.titles ?? {}).length, 12, JSON.stringify(status.titles));
+  await w.locator('.spread-thumb[aria-label="Page 2 · January 2027"]').waitFor();
+  await w.locator('.spread-thumb[aria-label="Page 13 · December 2027"]').waitFor();
+  assert.equal(await w.locator('.spread-thumb .name', { hasText: /^Month$/ }).count(), 0);
   // Days follow the month: February 2027 has 28, and 1 February 2027 is a Monday.
   const february = frame.locator('.month').nth(1).locator('.days li');
   assert.equal(await february.count(), 28);
@@ -108,6 +113,7 @@ try {
   const first = w.getByLabel('First month', { exact: true });
   await first.fill('2026-09');
   await frame.locator('.month-name').first().filter({ hasText: 'SEP' }).waitFor();
+  await w.locator('.spread-thumb[aria-label="Page 2 · September 2026"]').waitFor();
   assert.deepEqual((await months()).slice(0, 5), ['SEP', 'OCT', 'NOV', 'DEC', 'JAN']);
   assert.equal(await frame.locator('.cover .year').textContent(), '2027');
   await w.getByRole('button', { name: 'Undo', exact: true }).click();

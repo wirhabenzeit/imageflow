@@ -75,6 +75,9 @@ const clean = (name: string) => name.replace(/\./g, '').trim();
 // "NOV", "MÄR": the short month name, capitalised like the printed strip.
 const monthName = (month: Date, language: Language) =>
   clean(new Intl.DateTimeFormat(language, { timeZone: 'UTC', month: 'short' }).format(month)).slice(0, 3).toLocaleUpperCase(language);
+// "November 2027", "März 2028": the month a page shows, as the editor names the page and the day picker heads it.
+const monthTitle = (month: Date, language: Language) =>
+  new Intl.DateTimeFormat(language, { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(month);
 // "Su", "Mo", "Di": two letters of the short weekday name.
 const weekdayName = (date: Date, language: Language) => {
   const name = clean(new Intl.DateTimeFormat(language, { timeZone: 'UTC', weekday: 'short' }).format(date)).slice(0, 2);
@@ -153,7 +156,7 @@ function DaysOnPage({ values, set, context, readOnly }: DocumentEditorProps<type
     if (yearly) set({ markedDates: changeMark(marked, month, day, { yearly: !mark.yearly }) });
     else if (!mark.yearly) set({ markedDates: changeMark(marked, month, day, { once: !mark.once }) });
   };
-  const monthLabel = new Intl.DateTimeFormat(language, { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(month);
+  const monthLabel = monthTitle(month, language);
   return <div className="wall-calendar days-on-page" style={pageStyle(context.document, context.format)}>
     <ol className="days" aria-label={'Marked days in ' + monthLabel}>
       {Array.from({ length: daysIn(month) }, (_, i) => {
@@ -185,7 +188,7 @@ function MarkedDaysGrid({ values, set, context, readOnly, Control }: DocumentEdi
   const language = context.document.language;
   const marked = values.markedDates;
   const year = month.getUTCFullYear();
-  const monthLabel = new Intl.DateTimeFormat(language, { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(month);
+  const monthLabel = monthTitle(month, language);
   // Weeks start on Monday; 1 January 2024 was a Monday.
   const offset = (month.getUTCDay() + 6) % 7;
   const weekdays = Array.from({ length: 7 }, (_, i) => weekdayName(new Date(Date.UTC(2024, 0, 1 + i)), language));
@@ -218,7 +221,7 @@ function MarkedDaysGrid({ values, set, context, readOnly, Control }: DocumentEdi
 
 export default defineTemplate({
   id: 'imageflow-calendar',
-  version: '1.3.1',
+  version: '1.4.0',
   label: 'Wall calendar',
   description: 'A landscape wall calendar: one full-bleed photo a month, with the place and the days on a dark strip.',
   // New Book shows a month page instead of a render of the cover, the first opening spread.
@@ -259,6 +262,8 @@ export default defineTemplate({
       // Every month page declares an anchor, so a page knows how many months come before it. Adding, removing or
       // moving pages renumbers the months.
       anchors: () => [{ id: 'month' }],
+      // The spread list and the canvas name each page after its month, such as "Page 10 · October 2027".
+      title: (ctx) => monthTitle(monthFor(ctx), ctx.document.language),
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
         const index = Math.max(0, ctx.book.anchors('month').findIndex((anchor) => anchor.page === ctx.pageNumbers.number));

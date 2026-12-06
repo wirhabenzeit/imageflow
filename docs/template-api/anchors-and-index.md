@@ -126,3 +126,28 @@ IDs are whitespace-free tokens; a declaration with spaces in its ID is rejected.
 
 Mark the node that prints credits with `data-credits` and their IDs, space-separated, such as `data-credits={ctx.book.credits.map(({ id }) => id).join(' ')}`. When the whole book renders, the Book check warns `credit-unprinted` for each credit the book uses that no page marks, on the first spread that uses it, so moving credits off the maps onto a credits page never loses them. The starter prints one consolidated map-resource attribution at the foot of its last page, the Picture list, which is the only layout it offers there. It prints each resource text once without page numbers; page usage remains available in the structured index for diagnostics. Terrain attribution is included only when a map style uses it.
 
+
+## Page titles
+
+The spread list, the canvas and the Book check name each sheet by its page numbers and its layout's `label`, such as *Page 10 · Month*. A layout that names its page itself, such as a calendar page after its month, declares `title`: it returns the name, which stands in for `label` there, as in *Page 10 · October 2027*.
+
+```tsx
+month: spread({
+  label: 'Month',
+  anchors: () => [{ id: 'month' }],
+  // Which month a page shows depends on how many month pages come before it.
+  title: (ctx) => {
+    const index = ctx.book.anchors('month').findIndex((anchor) => anchor.page === ctx.pageNumbers.number);
+    return monthName(ctx.document.firstMonth, index);
+  },
+  render: …,
+}),
+```
+
+- **Reads what `render` reads.** `title` receives the spread's `params`, the `document`, its `boxes` as `render` sees them, its `pageNumbers`, `side`, `format`, `spread` and `layout`, and the whole `book`, anchors included (`TitleContext`). So a name can depend on where the page is in the book, and moving or inserting pages renames them. Like `render`, it must be a pure function of its input. Pure helpers that take `Pick<RenderContext, 'pageNumbers' | 'book' | 'document'>` serve `render`, editors and `title` alike.
+- **Optional.** Returning `undefined` or an empty string keeps `label`. A `title` that throws or returns anything but a string of at most 200 characters is a render error naming the layout.
+- **Pages.** On a sheet shown as two pages each page layout names its own page, and the sheet's name joins the two with ` / `, as it joins their labels; a page without a `title` contributes its layout's label.
+- **Only names pages.** The layout pickers, the Inspector and undo keep naming the layout by `label`: they choose or describe a layout, not a page. The cover always goes by its layout's label.
+- **When it shows.** Names come from the book's last finished render, so after an edit that moves a page its old name can show until the book has rendered again.
+
+The Wall calendar starter names its month pages this way.

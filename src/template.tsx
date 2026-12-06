@@ -382,6 +382,8 @@ export type EditorContext = Pick<RenderContext, 'params' | 'document' | 'boxes' 
   // Measured bounds in trim coordinates (mm), null before the current page is ready or when not rendered.
   elements: Record<string, { params: Values; rect: Rect | null }>;
 };
+// What a layout's `title` reads: the values `render` reads that place the page in the book, without anything drawn.
+export type TitleContext = Pick<RenderContext, 'params' | 'document' | 'boxes' | 'pageNumbers' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'>;
 // A document editor edits some of the template's document parameters, opened from any node marked with them, such
 // as a calendar's days. `values` holds every document parameter with the draft applied; `set` changes the editor's own.
 export type DocumentEditorProps = {
@@ -486,6 +488,7 @@ const definition = z.object({
   render: z.custom<(context: RenderContext) => ReactNode>((value) => typeof value === 'function', 'Expected a render function.'),
   anchors: z.custom<(context: AnchorContext) => unknown>((value) => typeof value === 'function', 'Expected an anchors function.').optional(),
   credits: z.custom<(context: CreditContext) => unknown>((value) => typeof value === 'function', 'Expected a credits function.').optional(),
+  title: z.custom<(context: TitleContext) => unknown>((value) => typeof value === 'function', 'Expected a title function.').optional(),
   // The layout family this layout is a variant of, and free-form tags a family's picker reads to tell variants apart.
   family: identifier.optional(),
   variant: z.record(identifier, z.union([z.string().max(200), z.number(), z.boolean()])).optional(),
@@ -729,6 +732,7 @@ type DeclaredSpread = Omit<SpreadDefinition, 'span' | 'parameters' | 'boxes' | '
   render(context: RenderContext): ReactNode;
   anchors?(context: AnchorContext): AnchorDeclaration[];
   credits?(context: CreditContext): CreditDeclaration[];
+  title?(context: TitleContext): string | undefined;
 };
 type DeclaredCover = Omit<CoverLayout, 'parameters' | 'boxes' | 'elements'> & {
   parameters?: Parameters;
@@ -782,7 +786,7 @@ export function templateInfo(template: Template): TemplateInfo {
       label, ...(picker ? { picker: { ...(picker.label ? { label: picker.label } : {}), ...(picker.choice ? { choice: picker.choice } : {}) } } : {}),
     }])),
     // Functions (render, editor components) stay in the render frame; the editor gets plain declarations.
-    spreads: Object.fromEntries(Object.entries(template.spreads).map(([id, { render: _render, anchors: _anchors, credits: _credits, elements, ...info }]) => [id, {
+    spreads: Object.fromEntries(Object.entries(template.spreads).map(([id, { render: _render, anchors: _anchors, credits: _credits, title: _title, elements, ...info }]) => [id, {
       ...info, declaresAnchors: !!_anchors, declaresCredits: !!_credits, elements: elementInfo(elements),
     }])),
   };
@@ -1462,6 +1466,48 @@ export function editorContext(book: RenderProject, template: Template, spreadId:
     book: bookContext(index_, spread.id, side), spread: spread.id, layout: spread.definition,
   };
   return { context, key: JSON.stringify([spread.id, side, spread.definition, page, index_.pages, index_.anchors, index_.credits, index_.spreads, values, template.formatId]) };
+}
+
+const pageTitle = z.string().max(200).optional();
+/**
+ * The names the layouts give their sheets (`title`), such as a calendar page's month, keyed by spread ID, for the
+ * spread list, the canvas and the locations of findings. A sheet shown as two pages joins its pages' names as
+ * `sheetLayoutLabel` does, a page without a title standing in with its layout's label. A sheet none of whose layouts
+ * names it is left out, so its layout's label stays.
+ */
+export function pageTitles(book: RenderProject, template: Template, sequence: { spreads: { page: UnitPages }[] }, index: BookIndex,
+  positions: Record<string, FlowPosition>): Record<string, string> {
+  const format = resolveFormat(template.format);
+  const titles: Record<string, string> = {};
+  book.project.spreads.forEach((sheet, i) => {
+    let named = false;
+    const parts = (sheet.split ? pageSides : [undefined]).map((side) => {
+      const spread = scopeSpread(sheet, side);
+      const definition = spread?.definition && Object.hasOwn(template.spreads, spread.definition) ? template.spreads[spread.definition] : undefined;
+      if (!spread || !definition) return sheet.split ? 'Blank page' : spread?.definition ?? '';
+      if (!definition.title) return definition.label;
+      const allPages = sequence.spreads[i].page;
+      const pageNumbers = side ? { [side]: allPages[side] } : allPages;
+      let returned: unknown;
+      renderingSpread(spread.id, side);
+      try {
+        returned = definition.title({ ...spreadValues(book, template, spread, positions, side), pageNumbers,
+          side: definition.span === 'page' ? side ?? (format.facingPages ? (pageNumbers.left !== undefined ? 'left' : 'right') : 'page') : undefined,
+          format: spanFits(definition.span, template.format) ? format : lenientFormat(format), formatId: template.formatId,
+          book: bookContext(index, spread.id, side), spread: spread.id, layout: spread.definition } as TitleContext);
+      }
+      catch (error) { throw new SpreadError(definition.label + ' could not name its page: ' + (error instanceof Error ? error.message : String(error)), spread.id, { cause: error, page: side }); }
+      finally { renderingSpread(undefined); }
+      const title = pageTitle.safeParse(returned);
+      if (!title.success) throw new SpreadError(definition.label + ' names its page with ' + JSON.stringify(returned)?.slice(0, 80) + ': title must return a string of at most 200 characters, or undefined.', spread.id, { page: side });
+      const text = title.data?.trim();
+      if (!text) return definition.label;
+      named = true;
+      return text;
+    });
+    if (named) titles[sheet.id] = parts.join(' / ');
+  });
+  return titles;
 }
 
 /** The editor context from a newer book, with the format that book chose, as the book render chooses it. */

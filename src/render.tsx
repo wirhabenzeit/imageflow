@@ -41,7 +41,7 @@ import type { Parameters } from './parameters';
 import { flow } from './text-flow';
 import { coverPhotoSets, declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
-import { bookIndex, chooseFormat, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, unsupportedTemplate, textComposition } from './template';
+import { bookIndex, chooseFormat, pageTitles, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, unsupportedTemplate, textComposition } from './template';
 import type { AnchorLookup, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
 import type { FlowPosition, Template } from './template';
 import { resolveEditPath } from './editing';
@@ -2621,12 +2621,14 @@ export async function startRender(root: HTMLElement) {
     const presentationStart = startOf(book);
     const activeChains = [...chains];
     const visible = spreads.map((spread, i) => ({ spread, i })).filter(({ spread }) => !textEditor || spread.id === query.get('spread'));
-    const where = spreads.map((spread, i) => {
-      return pagesText(sequence.spreads[i].page) + ' · ' + (sheetLayoutLabel(template.spreads, spread) ?? spread.definition);
-    });
     if (edit) root.classList.add('if-preview');
     const lookups = new Map<string, AnchorLookup>();
     const index = { ...bookIndex(book, template, sequence), lookups };
+    // The names the layouts give their pages, such as a calendar page's month, else the layouts' labels.
+    const titles = pageTitles(book, template, sequence, index, positions);
+    const where = spreads.map((spread, i) => {
+      return pagesText(sequence.spreads[i].page) + ' · ' + (titles[spread.id] ?? sheetLayoutLabel(template.spreads, spread) ?? spread.definition);
+    });
     // The editor's book view and its thumbnails show the exterior cover as the book's first sheet, drawn and checked as
     // its own render does (renderPhysicalCover), so the canvas edits it with the spreads.
     // A cover hidden from the canvas (View > Show Cover) is still drawn in the book view, out of sight and out of the
@@ -2986,7 +2988,7 @@ export async function startRender(root: HTMLElement) {
     publish({
       state: 'ready', template: info, pages: sequence.count, units, errors, warnings: withoutReported(warnings, errors),
       // The app and agents keep reading `parts`; `partCount` is the template API's name.
-      flow: Object.fromEntries(Object.entries(positions).map(([key, { meta: _meta, partCount, ...position }]) => [key, { ...position, parts: partCount }])), anchors: index.anchors, photoResolution: photos.resolution,
+      flow: Object.fromEntries(Object.entries(positions).map(([key, { meta: _meta, partCount, ...position }]) => [key, { ...position, parts: partCount }])), anchors: index.anchors, titles, photoResolution: photos.resolution,
       ...(inspection ? { inspection } : {}),
     });
     // Then the pictures of the other spreads, out of sight (activeSpreads above).

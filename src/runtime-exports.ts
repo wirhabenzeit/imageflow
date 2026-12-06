@@ -75,6 +75,9 @@ export const contract1Capabilities = [
   // `box.photoSet`: an ordered list of photos in a spread or page layout, drawn item by item with `item` on
   // ctx.PhotoBox and ctx.Caption, with ctx.PhotoSetTarget where the editor takes more (#423).
   'photo-sets',
+  // `title` on layouts: the name of the page a layout is on, such as a calendar page's month, shown in the spread list,
+  // on the canvas and in the Book check in place of the layout's label.
+  'page-titles',
 ] as const;
 // All supported features, including the baseline names accepted in older templates' `requires` lists. Until the
 // first public release the baseline stays open and new features join it (ADR 0008); after it, additive extensions

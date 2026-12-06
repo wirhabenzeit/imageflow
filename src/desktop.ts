@@ -572,6 +572,9 @@ export type RenderStatus = {
   flow: Record<string, { part: number; parts: number; title?: string }>;
   // Anchors the layouts declare, with the page each resolves to, in page order.
   anchors: { id: string; title?: string; spread: string; page: number; side: 'left' | 'right' | 'page' }[];
+  // The names layouts give their sheets (`title`), such as a calendar page's month, by spread ID. A sheet without one
+  // goes by its layout's label.
+  titles?: Record<string, string>;
   inspection?: import('./inspection').ElementInspection;
   cover?: Exclude<CoverResolution, { status: 'unavailable' }>;
   photoResolution?: import('./photo-resolution').PhotoResolution;
