@@ -56,6 +56,8 @@ function write(text: string) {
     await appendFile(file, text);
   }).catch(() => {});
 }
+/** Settles once every entry logged so far is in the file. */
+export const syncLogWritten = () => writing;
 
 const seconds = (ms: number) => (ms / 1000).toFixed(ms < 10_000 ? 2 : 1) + 's';
 /** What an error says in the log: its code or name, and the start of its message. */
