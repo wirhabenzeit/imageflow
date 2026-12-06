@@ -1,8 +1,9 @@
 import { coverInstance, scopeState, sheetIn, storedBoxes } from './project';
-import type { PageSide, Project, SpreadState, Values } from './project';
+import type { LayoutState, PageSide, Project, SpreadState, Values } from './project';
 import { resolveValue } from './parameters';
 import type { Parameter, Parameters } from './parameters';
 import { shownBoxes } from './layouts';
+import { boxDeclaration } from './photo-sets';
 import { hasFacingPages, spanAllowedAt, spanRequiredAt } from './format';
 import type { PrintFormat } from './format';
 import type { LayoutBoxes, Layouts } from './layouts';
@@ -130,13 +131,14 @@ export function sourceUsage(project: Project, pages: string[], layouts?: Record<
 }
 
 // Templates mark rendered nodes with `ctx.edit(path, ...)` so the editor can edit those parameters in place.
-// Paths: `heading` (spread), `document.paper`, `elements.grid.firstWeekday`, `boxes.hero.showCaption`.
+// Paths: `heading` (spread), `document.paper`, `elements.grid.firstWeekday`, `boxes.hero.showCaption`, and for an item
+// of a photo set `boxes.<item key>.caption`: an item is a box under its own key, with the set's parameters.
 type EditableTemplate = {
   parameters: Parameters;
   editors?: Record<string, { parameters: readonly string[] }>;
   spreads: Record<string, {
     parameters: Parameters;
-    boxes: Record<string, { parameters: Parameters }>;
+    boxes: Record<string, { type?: string; parameters: Parameters }>;
     elements: Record<string, { parameters: Parameters; editor?: { parameters: readonly string[]; spread?: readonly string[] } }>;
   }>;
 };
@@ -144,7 +146,10 @@ export type EditTarget = { page?: PageSide; path: string; scope: 'spread' | 'doc
 
 const own = <T,>(record: Record<string, T> | undefined, key: string) => record && Object.hasOwn(record, key) ? record[key] : undefined;
 
-export function resolveEditPath(template: EditableTemplate, definition: string, path: string, page?: PageSide): EditTarget | undefined {
+/** The parameter an edit path names in layout `definition`. A set item's path resolves only with the `state` whose `sets`
+ * hold the item, beyond the set's `max` too, since commands still address those items. */
+export function resolveEditPath(template: EditableTemplate, definition: string, path: string, page?: PageSide,
+  state?: Pick<LayoutState, 'sets'>): EditTarget | undefined {
   const spread = own(template.spreads, definition);
   if (!spread) return;
   const parts = path.split('.');
@@ -157,7 +162,7 @@ export function resolveEditPath(template: EditableTemplate, definition: string, 
     return param && { ...(page ? { page } : {}), path, scope: 'document', key: parts[1], param };
   }
   if (parts.length === 3 && (parts[0] === 'elements' || parts[0] === 'boxes')) {
-    const owner = own<{ parameters: Parameters }>(parts[0] === 'elements' ? spread.elements : spread.boxes, parts[1]);
+    const owner = parts[0] === 'elements' ? own(spread.elements, parts[1]) : boxDeclaration(spread as { boxes: Record<string, { type: string; parameters: Parameters }> }, state, parts[1], { beyondMax: true });
     const param = own(owner?.parameters, parts[2]);
     return param && { ...(page ? { page } : {}), path, scope: parts[0] === 'elements' ? 'element' : 'box', owner: parts[1], key: parts[2], param };
   }

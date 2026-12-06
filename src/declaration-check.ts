@@ -67,21 +67,31 @@ export function removedFeatures(declared: unknown): { path: string; message: str
   return found;
 }
 
+// A photo set declared in a cover layout (issue 423): covers have photo boxes only. The schema rejects it too, but as a
+// box with unknown keys first; reported here, the load names what to do.
+export const coverSetMessage = 'Photo sets are for spread and page layouts; a cover layout cannot declare one. Declare photo boxes on the cover.';
+export function coverPhotoSets(declared: unknown): { path: string; message: string }[] {
+  return Object.entries(record(record(declared).coverLayouts)).flatMap(([id, layout]) => Object.entries(record(record(layout).boxes))
+    .flatMap(([box, value]) => record(value).type === 'photoSet' ? [{ path: 'coverLayouts.' + id + '.boxes.' + box,
+      message: 'Box ' + box + ' is a photo set. ' + coverSetMessage }] : []));
+}
+
 // What a declaration that does not load reports: the renamed fields and removed features, the schema's errors and
-// the unknown properties. A renamed or removed declaration is also unknown or invalid to the schema; it is reported
-// once, with its replacement.
+// the unknown properties. A renamed or removed declaration is also unknown or invalid to the schema, as is what it
+// contains; it is reported once, with its replacement.
 export function loadIssues(retired: { path: string; message: string }[], schemaIssues: { path: string; message: string }[],
   warnings: DeclarationWarning[]): { path: string; message: string }[] {
   const named = new Set(retired.map(({ path }) => path));
+  const covered = (path: string) => named.has(path) || retired.some((issue) => path.startsWith(issue.path + '.'));
   // A strict object reports its unknown keys at its own path: left out when every key it names is a retired one.
   const repeats = ({ path, message }: { path: string; message: string }) => {
     const keys = /^Unrecognized keys?: /.test(message) ? [...message.matchAll(/"([^"]+)"/g)].map(([, key]) => key) : [];
-    return keys.length > 0 && keys.every((key) => named.has(path + '.' + key));
+    return keys.length > 0 && keys.every((key) => covered(path + '.' + key));
   };
   return [
     ...retired,
-    ...schemaIssues.filter((issue) => !named.has(issue.path) && !repeats(issue)),
-    ...warnings.filter(({ code, path }) => code === 'declaration-unknown-property' && !named.has(path))
+    ...schemaIssues.filter((issue) => !covered(issue.path) && !repeats(issue)),
+    ...warnings.filter(({ code, path }) => code === 'declaration-unknown-property' && !covered(path))
       .map(({ path, message, suggestion }) => ({ path, message: message + ' ' + suggestion })),
   ].slice(0, 20);
 }

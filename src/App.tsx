@@ -98,7 +98,7 @@ type InlineContext = {
 
 function inlineValues({ project, spread, template, target }: InlineContext) {
   return JSON.stringify([spread.split, scopeSpread(spread, target.page)?.definition, target.edits.map((path) => {
-    const field = resolveEditPath(template, scopeSpread(spread, target.page)?.definition ?? '', path, target.page);
+    const field = resolveEditPath(template, scopeSpread(spread, target.page)?.definition ?? '', path, target.page, scopeSpread(spread, target.page));
     return [field, field && readEdit(project, spread, field)];
   }), target.caption !== undefined && scopeSpread(spread, target.page)?.boxes[target.caption]?.photo]);
 }

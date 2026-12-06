@@ -38,7 +38,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
       return { key: captionKey, param: captionParameter, layout, caption: { at, photo }, before: photo && caption ? printedCaption(caption.summary, photo) : '',
         backup: inlineDraftField(book, spread.id, target.page, captionKey, target.caption), source: frameSource('&caption=' + encodeURIComponent(target.caption)) };
     }
-    const field = resolveEditPath(template, layout, target.edits[0], target.page)!;
+    const field = resolveEditPath(template, layout, target.edits[0], target.page, scopeSpread(spread, target.page))!;
     return { key: field.path, param: field.param, layout, field, before: String(readEdit(project, spread, field)),
       backup: inlineDraftField(book, spread.id, target.page, field.path), source: frameSource('&parameter=' + encodeURIComponent(field.path)) };
   });
@@ -68,7 +68,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     ? !opened.caption.photo || !caption || captionPhoto(project, opened.caption.at) !== opened.caption.photo ||
       (!saving.current && !saved && printedCaption(caption.summary, opened.caption.photo) !== opened.before)
     : !!textEditorOwner(template, layout, opened.field.path) ||
-      JSON.stringify(resolveEditPath(template, layout, opened.field.path, target.page)) !== JSON.stringify(opened.field) ||
+      JSON.stringify(resolveEditPath(template, layout, opened.field.path, target.page, scopeSpread(spread, target.page))) !== JSON.stringify(opened.field) ||
       (!saving.current && !saved && String(readEdit(project, spread, opened.field)) !== opened.before));
   const disabled = !!blocked || stale || finishing;
   const text = (reported: unknown) => {

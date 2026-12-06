@@ -30,26 +30,30 @@ import { declarationConflicts, familyProblems } from './layouts';
 import type { VariantTags } from './layouts';
 import { captionSwitch, isParameterValue, p, parametersSchema, resolveParams } from './parameters';
 import type { Parameters } from './parameters';
-import type { BoxDefinition, SpreadDefinition, TemplateInfo } from './desktop';
+import type { BoxDefinition, PhotoSetDefinition, SpreadDefinition, TemplateInfo } from './desktop';
 import { boundGeometry, geometry, lenientFormat } from './geometry';
 import type { BoundGeometry, Rect } from './geometry';
-import { rememberDocument } from './declaration-check';
+import { coverSetMessage, rememberDocument } from './declaration-check';
 import { capabilities, runtimeExports } from './runtime-exports';
 import { controlProblems, controlsSchema } from './controls';
 import type { ControlItem } from './controls';
 import { previewPath } from './template-preview';
 import { fonts } from './fonts';
 import { langAttribute, languageHint, languageTag } from './language';
+import { boxDeclaration, expandedBoxes, setItemKeys } from './photo-sets';
 
 export { inch, mm, p, printFormat, pt };
 export type { PrintFormat, ResolvedFormat, Span } from './format';
 export type { Parameter, Parameters } from './parameters';
 export type { TextMeta, TextMetaValue } from './frontmatter';
 
+// An item of a photo set as `render` reads it: its box key, its photo and its parameters, resolved like a box's.
+export type PhotoSetItem = { id: string; photo: Photo | null; params: Values };
 export type RenderContext = {
   params: Values;
   document: Values;
-  boxes: Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null }>;
+  // A photo set has `items` instead: the first `max` in saved order.
+  boxes: Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null; items?: readonly PhotoSetItem[] }>;
   elements: Record<string, { params: Values }>;
   // Page numbers: `left` and `right` on a spread, `number` on a page of a format without facing pages.
   pageNumbers: UnitPages;
@@ -76,11 +80,12 @@ export type RenderContext = {
   Element: typeof Element;
   Text: typeof Text;
   Caption: typeof Caption;
+  PhotoSetTarget: typeof PhotoSetTarget;
 };
 // A cover layout reads what a spread layout reads, the whole book included (`book`), except what places a spread among
 // the pages: its page numbers, side and ID. `format` is the interior's; the cover's own sheet is `cover`, so `geometry`
-// keeps only the helpers that need no format.
-export type CoverRenderContext = Omit<RenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & {
+// keeps only the helpers that need no format. A cover has no photo sets.
+export type CoverRenderContext = Omit<RenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox' | 'PhotoSetTarget'> & {
   cover: ResolvedCover;
   interiorPageCount: number;
   geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
@@ -109,10 +114,10 @@ export type Anchor = { id: string; title?: string; spread: string; page: number;
 // Credits, such as the data behind a map, are declared like anchors from a spread's saved values, its elements'
 // included, and collected for the whole book before any spread renders, so a credits page lists what the book uses.
 // `boxes` has every box of the layout with its parameters, and a photo box's photo metadata (null when empty), so a
-// layout can credit a photographer or what a box shows.
+// layout can credit a photographer or what a box shows; a photo set has its `items`, as `render` reads them.
 export type CreditContext = {
   params: Values; document: Values; elements: Record<string, { params: Values }>;
-  boxes: Record<string, { params: Values; photo?: Photo | null }>;
+  boxes: Record<string, { params: Values; photo?: Photo | null; items?: readonly PhotoSetItem[] }>;
 };
 // `side` credits only that page of a two-page spread, such as an inset map on the right page; without it, both pages.
 // IDs are whitespace-free tokens, as `data-credits` lists them separated by spaces.
@@ -127,6 +132,7 @@ export type CreditConflict = { id: string; spread: string; page?: PageSide; text
 export type BookPhotoPlacement = {
   // The shown page the box is on, when the spread is shown as pages.
   side?: PageSide;
+  // The box ID, or a photo set item's key: a set's items are placements of their own, in the set's place and order.
   box: string;
   // The assigned photo's ID, or null for an empty box.
   photoId: string | null;
@@ -243,14 +249,19 @@ function bookCredits(book: RenderProject, template: Template, sequence: { spread
     if (!definition?.credits) return;
     const elements = Object.fromEntries(Object.entries(definition.elements ?? {}).map(([id, element]) =>
       [id, { params: resolveParams(element.parameters ?? {}, spread.elements?.[id]?.params ?? {}) }]));
-    const boxes = Object.fromEntries(Object.entries(definition.boxes ?? {}).map(([id, box]) => {
-      const params = resolveParams(box.parameters ?? {}, spread.boxes?.[id]?.params ?? {});
-      if (box.type !== 'photo') return [id, { params }];
-      const photoId = spread.boxes?.[id]?.photo;
+    const photoBox = (parameters: Parameters | undefined, key: string) => {
+      const params = resolveParams(parameters ?? {}, spread.boxes?.[key]?.params ?? {});
+      const photoId = spread.boxes?.[key]?.photo;
       const found = photoId && Object.hasOwn(book.photos, photoId) ? book.photos[photoId] : undefined;
-      if (!found) return [id, { params, photo: null }];
-      const { src: _src, ...photo } = structuredClone(orientedSize(found, spread.boxes?.[id]));
-      return [id, { params, photo }];
+      if (!found) return { params, photo: null };
+      const { src: _src, ...photo } = structuredClone(orientedSize(found, spread.boxes?.[key]));
+      return { params, photo };
+    };
+    const boxes = Object.fromEntries(Object.entries(definition.boxes ?? {}).map(([id, box]) => {
+      // A photo set's items as `render` reads them: the first `max`.
+      if (box.type === 'photoSet') return [id, { items: setItemKeys(definition, spread, id).map((key) => ({ id: key, ...photoBox(box.parameters, key) })) }];
+      if (box.type !== 'photo') return [id, { params: resolveParams(box.parameters ?? {}, spread.boxes?.[id]?.params ?? {}) }];
+      return [id, photoBox(box.parameters, id)];
     }));
     let returned: unknown;
     renderingSpread(spread.id, scope);
@@ -293,7 +304,8 @@ export function spreadIndex(book: RenderProject, template: Template, sequence: {
   return deepFreeze(book.project.spreads.map((spread, i): BookSpread => {
     const placements = (spread: SpreadState): BookPhotoPlacement[] => {
       const definition = Object.hasOwn(template.spreads, spread.definition) ? template.spreads[spread.definition] : undefined;
-      return Object.entries(definition?.boxes ?? {}).filter(([, box]) => box.type === 'photo').map(([id]): BookPhotoPlacement => {
+      // A photo set's items count as photo boxes, up to its `max` (src/photo-sets.ts).
+      return Object.entries(definition ? expandedBoxes(definition, spread) : {}).filter(([, box]) => box.type === 'photo').map(([id]): BookPhotoPlacement => {
         const photoId = spread.boxes[id]?.photo ?? null;
         const found = photoId && Object.hasOwn(book.photos, photoId) ? book.photos[photoId] : undefined;
         if (!found) return { box: id, photoId, photo: null };
@@ -438,13 +450,23 @@ const boxSchema = z.object({
   if (composition && type !== 'markdown') context.addIssue({ code: 'custom', path: ['composition'], message: 'Only Markdown boxes name a composition.' });
   checkControls(context, parameters, controls);
 });
+// A photo set (issue 423): an ordered list of photos, each an item with the set's parameters. `max` caps what the layout
+// shows; `min` and `max` are what the Book check holds the set's items to.
+const photoSetSchema = z.object({
+  type: z.literal('photoSet'), label: z.string().min(1), parameters: parametersSchema,
+  min: z.int().nonnegative().optional(), max: z.int().nonnegative().optional(), controls: controlsSchema,
+}).superRefine(({ min, max, parameters, controls }, context) => {
+  if (min !== undefined && max !== undefined && min > max) context.addIssue({ code: 'custom', path: ['min'], message: 'A photo set\'s min must not exceed its max.' });
+  checkControls(context, parameters, controls);
+});
 
 const coverLayout = z.strictObject({
   label: z.string().min(1),
   formats: z.array(identifier).min(1).optional(),
   parameters: parametersSchema,
   controls: controlsSchema,
-  boxes: z.record(identifier, z.strictObject({ type: z.literal('photo'), label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema })
+  boxes: z.record(identifier, z.strictObject({ type: z.literal('photo', { error: ({ input }) => input === 'photoSet' ? coverSetMessage : undefined }),
+    label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema })
     .superRefine(({ parameters, controls }, context) => checkControls(context, parameters, controls))).default({}),
   // Elements as a spread layout declares them, an element editor included.
   elements,
@@ -458,7 +480,7 @@ const definition = z.object({
   span: z.enum(['spread', 'page']).default('spread'),
   sides: z.array(z.enum(['left', 'right'])).min(1).max(2).refine((sides) => new Set(sides).size === sides.length, 'Page sides must be unique.').optional(),
   parameters: parametersSchema,
-  boxes: z.record(identifier, boxSchema).default({}),
+  boxes: z.record(identifier, z.discriminatedUnion('type', [boxSchema, photoSetSchema])).default({}),
   elements,
   controls: controlsSchema,
   render: z.custom<(context: RenderContext) => ReactNode>((value) => typeof value === 'function', 'Expected a render function.'),
@@ -484,7 +506,7 @@ const definition = z.object({
   }
   checkControls(context, parameters, controls, [...owners.keys()]);
 }).refine(({ boxes }) => {
-  const order = Object.values(boxes).filter(({ type }) => type === 'markdown').map(({ flowOrder }) => flowOrder);
+  const order = Object.values(boxes).flatMap((box) => box.type === 'markdown' ? [box.flowOrder] : []);
   return order.length < 2 || (!order.includes(undefined) && new Set(order).size === order.length);
 }, 'Markdown boxes need unique flowOrder values.');
 
@@ -571,8 +593,9 @@ export const templateSchema = z.preprocess(withSpans, z.object({
   // How texts are composed from their blocks, by name; a Markdown box names one with `composition`.
   compositions: z.record(identifier, z.custom<TextCompose>((value) => typeof value === 'function', 'Expected a composition function.')).optional(),
 }).superRefine(({ spreads, compositions }, context) => {
-  for (const [layout, { boxes }] of Object.entries(spreads)) for (const [id, { composition }] of Object.entries(boxes)) {
-    if (composition && !Object.hasOwn(compositions ?? {}, composition)) {
+  for (const [layout, { boxes }] of Object.entries(spreads)) for (const [id, box] of Object.entries(boxes)) {
+    const composition = box.type === 'photoSet' ? undefined : box.composition;
+    if (composition &&!Object.hasOwn(compositions ?? {}, composition)) {
       context.addIssue({ code: 'custom', path: ['spreads', layout, 'boxes', id, 'composition'],
         message: 'Box ' + id + ' names composition ' + composition + ', which the template\'s compositions do not declare.' });
     }
@@ -701,7 +724,7 @@ export function chooseFormat(template: DeclaredTemplate, chosen?: string): Templ
 }
 type DeclaredSpread = Omit<SpreadDefinition, 'span' | 'parameters' | 'boxes' | 'elements'> & {
   span?: Span; parameters?: Parameters;
-  boxes?: Record<string, Omit<BoxDefinition, 'parameters'> & { parameters?: Parameters }>;
+  boxes?: Record<string, (Omit<BoxDefinition, 'parameters'> | Omit<PhotoSetDefinition, 'parameters'>) & { parameters?: Parameters }>;
   elements?: Record<string, { label: string; parameters?: Parameters }>;
   render(context: RenderContext): ReactNode;
   anchors?(context: AnchorContext): AnchorDeclaration[];
@@ -938,12 +961,16 @@ function PhotoRenderCall({ render, photo, state, spread }: { render: PhotoBoxRen
   }
 }
 
-export function PhotoBox({ id, className, style, rect, children, decorative, 'data-edit': marked, ...marker }: Styling & Placement & EditMarker & IssueMarker & DecorativeMarker &
-  { id: string; children?: PhotoBoxRender }) {
-  const { spread, book, format, renderPhotos, definition, lazyPhotos, values, page } = useSpread();
+// On a photo set, `item` names the item to draw (one of `ctx.boxes[id].items`), which is then drawn as a photo box under
+// its own key: everything that addresses a box by key (crops, selection, findings) addresses the item.
+export function PhotoBox({ id: declaredId, item, className, style, rect, children, decorative, 'data-edit': marked, ...marker }: Styling & Placement & EditMarker & IssueMarker & DecorativeMarker &
+  { id: string; item?: string; children?: PhotoBoxRender }) {
+  const data = useSpread();
+  const { spread, book, format, renderPhotos, lazyPhotos, page } = data;
   if (children !== undefined && typeof children !== 'function') {
-    throw new Error('PhotoBox ' + id + ': children must be a render function, such as {(photo, box) => <img src={photo.src} style={photo.style} />}.');
+    throw new Error('PhotoBox ' + declaredId + ': children must be a render function, such as {(photo, box) => <img src={photo.src} style={photo.style} />}.');
   }
+  const { key: id, parameters, resolved } = drawnBox(data, 'PhotoBox', declaredId, item);
   const render = children;
   const box = spread.boxes[id];
   const stored = box?.photo ? book.photos[box.photo] : undefined;
@@ -1008,7 +1035,6 @@ export function PhotoBox({ id, className, style, rect, children, decorative, 'da
     const shown = photoRender(photo, placement, size, '');
     // Export loads a rendition sized for the saved crop at print resolution; the editor its preview or thumbnail.
     shown.src = book.mode === 'edit' ? photo.src : exportSource(photo, size.width / getCrop(photo, saved, size.width / size.height).width, format, book.proofScale);
-    const resolved = values.boxes[id];
     const state = { id, uid: photoBoxUid(spread.id, id, page), params: resolved?.params ?? {}, photo: resolved?.photo ?? null };
     content = <PhotoRenderCall render={render} photo={shown} state={state} spread={spread.id} />;
     // In a deferred editor view, a throw can affect only this box since the frame may already be visible.
@@ -1019,9 +1045,9 @@ export function PhotoBox({ id, className, style, rect, children, decorative, 'da
   }
 
   return (
-    <div ref={frame} data-box={id} data-box-type="photo" data-empty={photo ? undefined : ''}
+    <div ref={frame} data-box={id} data-box-type="photo" data-set={item !== undefined ? declaredId : undefined} data-empty={photo ? undefined : ''}
       data-photo-render={render ? 'custom' : undefined} data-pending={render && photo && renderPhotos && !(size && near) ? '' : undefined}
-      data-edit={editTarget(book, 'boxes.' + id + '.', definition.boxes[id]?.parameters, marked)}
+      data-edit={editTarget(book, 'boxes.' + id + '.', parameters, marked)}
       className={['if-photo', className].filter(Boolean).join(' ')} style={place(rect, style)} {...decorativeOn(decorative)} {...issueOn(marker)}>
       {photo && renderPhotos && !render &&
         <img ref={image} src={book.mode === 'edit' && !lazyPhotos ? photo.src : undefined}
@@ -1044,6 +1070,19 @@ function LayoutGlyph({ kind }: { kind: 'photo' | 'text' }) {
         : <path d="M8 10h32v4H8zM8 19h32v3H8zM8 26h32v3H8zM8 33h20v3H8z" />}
     </svg>
   </span>;
+}
+
+// Where photo set `id` takes more photos. On the editing canvas it is a place to drop them, drawn as an empty photo box
+// and marked with the set's ID (`data-set-target`) for the editor; a layout preview shows the photo glyph there. It is
+// editing scaffolding only, so thumbnails, checks, presentation and export draw nothing.
+export function PhotoSetTarget({ id, className, style, rect }: Styling & Placement & { id: string }) {
+  const { book, definition } = useSpread();
+  if (own(definition.boxes, id)?.type !== 'photoSet') throw new Error('PhotoSetTarget ' + id + ': this layout declares no photo set ' + id + '.');
+  const view = renderView(book);
+  if (view !== 'canvas' && view !== 'layout-preview') return null;
+  return <div data-set-target={id} data-empty="" className={['if-photo', 'if-set-target', className].filter(Boolean).join(' ')} style={place(rect, style)}>
+    {view === 'canvas' ? <span className="if-placeholder">Drop photos</span> : <LayoutGlyph kind="photo" />}
+  </div>;
 }
 
 // `columns` splits the box into that many columns; text flows down each column before moving to the next box.
@@ -1129,17 +1168,46 @@ export type TextTag = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'p' | 'span' | '
 export type ParagraphContainerTag = 'div' | 'blockquote' | 'figcaption';
 const textTags = new Set<string>(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'div', 'blockquote', 'figcaption']);
 const paragraphContainerTags = new Set<string>(['div', 'blockquote', 'figcaption']);
-// The declaration and resolved value a parameter path names: `heading`, `document.title`, `boxes.hero.credit`.
-function parameterAt({ definition, documentParameters, values }: Pick<NonNullable<ReturnType<typeof useSpread>>, 'definition' | 'documentParameters' | 'values'>,
-  path: string) {
-  const own = <T,>(record: Record<string, T> | undefined, key: string) => record && Object.hasOwn(record, key) ? record[key] : undefined;
+const own = <T,>(record: Record<string, T> | undefined, key: string) => record && Object.hasOwn(record, key) ? record[key] : undefined;
+type SpreadScope = Pick<NonNullable<ReturnType<typeof useSpread>>, 'definition' | 'values' | 'spread'>;
+// A box key's declaration and the values `render` reads for it: a fixed box's, or a shown photo set item's, which
+// `ctx.boxes[set].items` holds under the set. A set's own ID is no box key, so it has neither.
+function boxAt({ definition, values, spread }: SpreadScope, key: string) {
+  const declared = boxDeclaration(definition, spread, key);
+  if (!declared) return undefined;
+  const resolved = 'set' in declared ? own(values.boxes, declared.set)?.items?.find((item) => item.id === key) : own(values.boxes, key);
+  return { declared, resolved };
+}
+// The box a platform component draws for `id` and, on a photo set, `item`: the item, which must be one the set shows
+// (`ctx.boxes[id].items`). A set takes `item` and a fixed box does not, so neither is drawn for the other by mistake.
+// A fixed box is returned as it was before sets, declared or not: the Book check reports one the layout does not declare.
+function drawnBox(data: SpreadScope, component: string, id: string, item: string | undefined) {
+  const declared = own(data.definition.boxes, id);
+  if (declared?.type !== 'photoSet') {
+    if (item !== undefined) throw new Error(component + ' ' + id + ': item is for photo sets, and this layout declares no photo set ' + id + '.');
+    return { key: id, parameters: declared?.parameters, resolved: own(data.values.boxes, id) };
+  }
+  if (item === undefined) throw new Error(component + ' ' + id + ' is a photo set: pass item, the id of one of ctx.boxes.' + id + '.items.');
+  const found = boxAt(data, item);
+  if (!found || !('set' in found.declared) || found.declared.set !== id) {
+    throw new Error(component + ' ' + id + ': ' + item + ' is not one of the items the set shows (ctx.boxes.' + id + '.items).');
+  }
+  return { key: item, parameters: declared.parameters, resolved: found.resolved };
+}
+
+// The declaration and resolved value a parameter path names: `heading`, `document.title`, `boxes.hero.credit`, or a
+// photo set item's `boxes.<item id>.caption`.
+function parameterAt(data: SpreadScope & Pick<NonNullable<ReturnType<typeof useSpread>>, 'documentParameters'>, path: string) {
+  const { definition, documentParameters, values } = data;
   const parts = path.split('.');
   if (parts.length === 1) return { param: own(definition.parameters, path), value: own(values.params, path) };
   if (parts.length === 2 && parts[0] === 'document') return { param: own(documentParameters, parts[1]), value: own(values.document, parts[1]) };
-  if (parts.length === 3 && (parts[0] === 'boxes' || parts[0] === 'elements')) {
-    const declared = parts[0] === 'boxes' ? own(definition.boxes, parts[1]) : own(definition.elements, parts[1]);
-    const resolved = parts[0] === 'boxes' ? own(values.boxes, parts[1]) : own(values.elements, parts[1]);
-    return { param: own(declared?.parameters, parts[2]), value: own(resolved?.params, parts[2]) };
+  if (parts.length === 3 && parts[0] === 'boxes') {
+    const found = boxAt(data, parts[1]);
+    return { param: own(found?.declared.parameters, parts[2]), value: own(found?.resolved?.params, parts[2]) };
+  }
+  if (parts.length === 3 && parts[0] === 'elements') {
+    return { param: own(own(definition.elements, parts[1])?.parameters, parts[2]), value: own(own(values.elements, parts[1])?.params, parts[2]) };
   }
   return { param: undefined, value: undefined };
 }
@@ -1194,21 +1262,22 @@ export function Text({ parameter, as, presentation, paragraphs = false, placehol
 // saved with it wherever it is placed, so the mark names the box and never a parameter. It renders nothing for an empty
 // box, which has no photo to own a caption, nor while the box's Show caption switch (`shows: 'caption'`) is off, so the
 // switch and the printed caption always agree. Empty, it shows `placeholder` on the interactive canvas only, as ctx.Text
-// does: thumbnails, layout previews, checks, presentation and export get an empty node.
-export function Caption({ box, as = 'p', placeholder = 'Add caption', decorative, lang, className, style, rect, ...marker }: Styling & Placement & IssueMarker & DecorativeMarker &
-  Language & { box: string; as?: TextTag; placeholder?: string }) {
+// does: thumbnails, layout previews, checks, presentation and export get an empty node. On a photo set, `item` names the
+// item whose caption it shows, and the mark names the item's key, as a box's names the box.
+export function Caption({ box, item, as = 'p', placeholder = 'Add caption', decorative, lang, className, style, rect, ...marker }: Styling & Placement & IssueMarker & DecorativeMarker &
+  Language & { box: string; item?: string; as?: TextTag; placeholder?: string }) {
   const data = useSpread();
   const declared = Object.hasOwn(data.definition.boxes, box) ? data.definition.boxes[box] : undefined;
   if (!declared || declared.type === 'markdown') throw new Error('Caption shows the caption of photo box ' + box + ', which this layout does not declare.');
+  const { key, resolved } = drawnBox(data, 'Caption', box, item);
   if (!textTags.has(as)) throw new Error('Caption cannot render as ' + as + '. Use one of ' + [...textTags].join(', ') + '.');
   const language = langAttribute(lang, 'Caption ' + box);
-  const resolved = Object.hasOwn(data.values.boxes, box) ? data.values.boxes[box] : undefined;
   const toggle = captionSwitch(declared.parameters);
   if (!resolved?.photo || (toggle !== undefined && resolved.params[toggle] !== true)) return null;
   const text = resolved.photo.caption ?? '';
   const empty = !text.trim() && renderView(data.book) === 'canvas';
   const Tag = as;
-  return <Tag data-caption={box} data-empty={empty ? '' : undefined} className={className} style={place(rect, style)} lang={language} {...decorativeOn(decorative)} {...issueOn(marker)}>
+  return <Tag data-caption={key} data-empty={empty ? '' : undefined} className={className} style={place(rect, style)} lang={language} {...decorativeOn(decorative)} {...issueOn(marker)}>
     {empty ? <span className="if-text-placeholder">{placeholder}</span> : text.trim() ? text : null}
   </Tag>;
 }
@@ -1272,6 +1341,11 @@ export const box = {
   // Several photo boxes with explicit IDs: `box.photos(['one', 'two'], (id, i) => 'Photo ' + (i + 1))`.
   photos: <K extends string>(ids: readonly K[], label: (id: K, index: number) => string, parameters: Parameters = {}) =>
     Object.fromEntries(ids.map((id, i) => [id, box.photo(label(id, i), parameters)])) as Record<K, { type: 'photo'; label: string; parameters: Parameters }>,
+  // An ordered list of photos, for spread and page layouts: `phones: box.photoSet('Phone photos', { max: 60, parameters: { caption } })`.
+  photoSet: (label: string, options: { min?: number; max?: number; parameters?: Parameters; controls?: ControlItem[] } = {}) => ({
+    type: 'photoSet' as const, label, parameters: options.parameters ?? {}, ...(options.min !== undefined ? { min: options.min } : {}),
+    ...(options.max !== undefined ? { max: options.max } : {}), ...(options.controls ? { controls: options.controls } : {}),
+  }),
 };
 
 // A structured finding a template reports about its input, such as a file it cannot parse. Spread the result onto
@@ -1329,17 +1403,20 @@ function spreadValues(book: RenderProject, template: Template, spread: SpreadSta
 
 function artworkValues(book: RenderProject, document: Parameters, spread: SpreadState,
   definition: NonNullable<ReturnType<typeof useSpread>>['definition'], positions: Record<string, FlowPosition>, page?: PageSide): SpreadValues {
+  const photoBox = (parameters: Parameters, key: string) => {
+    const assigned = spread.boxes[key];
+    const params = resolveParams(parameters, assigned?.params ?? {});
+    const photo = assigned?.photo ? book.photos[assigned.photo] : null;
+    if (!photo) return { params, photo: null };
+    // The size a template reads is the photo's as the box shows it: a quarter turn swaps width and height.
+    const { src: _src, ...metadata } = orientedSize(photo, assigned);
+    return { params, photo: metadata };
+  };
   const boxes = Object.fromEntries(Object.entries(definition.boxes).map(([id, box]) => {
-    const assigned = spread.boxes[id];
-    const params = resolveParams(box.parameters, assigned?.params ?? {});
-    if (box.type === 'photo') {
-      const photo = assigned?.photo ? book.photos[assigned.photo] : null;
-      if (!photo) return [id, { params, photo: null }];
-      // The size a template reads is the photo's as the box shows it: a quarter turn swaps width and height.
-      const { src: _src, ...metadata } = orientedSize(photo, assigned);
-      return [id, { params, photo: metadata }];
-    }
-    return [id, { params, text: positions[spread.id + ':' + (page ? page + ':' : '') + id] ?? null }];
+    // A photo set's items, each read as a photo box under its own key: the first `max`, in saved order.
+    if (box.type === 'photoSet') return [id, { items: setItemKeys(definition, spread, id).map((key) => ({ id: key, ...photoBox(box.parameters, key) })) }];
+    if (box.type === 'photo') return [id, photoBox(box.parameters, id)];
+    return [id, { params: resolveParams(box.parameters, spread.boxes[id]?.params ?? {}), text: positions[spread.id + ':' + (page ? page + ':' : '') + id] ?? null }];
   }));
   const elements = Object.fromEntries(Object.entries(definition.elements).map(([id, element]) => [
     id, { params: resolveParams(element.parameters, spread.elements[id]?.params ?? {}) },
@@ -1484,7 +1561,7 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
       spread: bookSpread, layout: spread.definition,
       edit: (...paths) => paths.length ? { 'data-edit': paths.join(' ') } : {},
       book: bookContext(index, spread.id, scopePage), geometry: boundGeometry(format, { lenient: !fits, side }),
-      PhotoBox, MarkdownBox, Element, Text, Caption,
+      PhotoBox, MarkdownBox, Element, Text, Caption, PhotoSetTarget,
     });
   } catch (error) {
     throw new SpreadError(definition.label + ' could not render: ' + (error instanceof Error ? error.message : String(error)), spread.id, { cause: error, page: scopePage });
