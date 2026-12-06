@@ -89,9 +89,10 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   }
   const animationUntil = useRef(0);
   function publish(id: string, frame: FrameState) {
-    // Finish the visible move before replacing it; intermediate candidates may be superseded.
-    if (view === 'book' && performance.now() < animationUntil.current) return;
-    if (frame.status?.state === 'ready' && onPrepared && release?.project !== project) {
+    // Finish the visible move before replacing it; intermediate candidates may be superseded. A kept frame has already
+    // been prepared and published: going back to it must not wait, or clearing `retiring` would leave it hidden for good.
+    if (!frame.published && view === 'book' && performance.now() < animationUntil.current) return;
+    if (!frame.published && frame.status?.state === 'ready' && onPrepared && release?.project !== project) {
       onPrepared(project);
       return;
     }
