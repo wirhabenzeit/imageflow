@@ -10,6 +10,9 @@ import { pathToFileURL } from 'node:url';
 
 const ignored = [
   /^site\//, /^spikes\//, /^notes\//,
+  // The web viewer (viewer/README.md) is built and deployed on its own; the `check` job type checks it and runs its
+  // unit tests. It imports the app's renderer, not the other way round, so a change under src/ still runs the job.
+  /^viewer\//, /^tests\/viewer-[^/]+\.test\.ts$/,
   /^docs\/(?:decisions|benchmarks|performance|images)\//,
   /^docs\/(?:releasing|signing)\.md$/,
   /^(?:README|ASSETS)\.md$/, /^LICENSE$/,

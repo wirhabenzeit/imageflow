@@ -41,8 +41,9 @@ test('a shard is every nth name, and a wrong one is refused', () => {
 
 test('the desktop job is skipped only when every changed file is one no smoke script reads', () => {
   assert.equal(desktopRelevant(['site/index.html', 'docs/decisions/0009-x.md', 'README.md', 'docs/images/calendar-month.png', 'notes/beta-testing-2026-11-18.md', '.github/workflows/pages.yml']), false);
+  assert.equal(desktopRelevant(['viewer/main.ts', 'viewer/viewer.css', 'viewer/wrangler.jsonc', 'tests/viewer-policy.test.ts']), false, 'the web viewer');
   for (const file of ['src/App.tsx', 'desktop/main.ts', 'scripts/smoke-desktop.mjs', 'sample/starter/template/index.tsx', 'package-lock.json',
-    'docs/template-api/index.md', 'docs/guide/templates.md', 'skills/imageflow/SKILL.md', 'tests/compat/README.md', '.github/workflows/ci.yml', 'new-top-level-file']) {
+    'docs/template-api/index.md', 'docs/guide/templates.md', 'skills/imageflow/SKILL.md', 'tests/compat/README.md', '.github/workflows/ci.yml', 'new-top-level-file', 'src/styles.css', 'tests/render.test.ts']) {
     assert.equal(desktopRelevant(['site/index.html', file]), true, file);
   }
   assert.equal(desktopRelevant([]), true, 'an empty or unreadable diff runs the job');
