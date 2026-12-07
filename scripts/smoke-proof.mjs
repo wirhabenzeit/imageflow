@@ -25,6 +25,8 @@ try {
   const coverPhoto = starter.spreads.flatMap((spread) => Object.values(spread.boxes ?? {})).find((box) => box.photo)?.photo;
   assert.ok(coverPhoto, 'the starter places a photo');
   starter.cover = { definition: 'wrapPhoto', params: { title: 'Proof' }, boxes: { hero: { params: {}, photo: coverPhoto } }, elements: {} };
+  // The proof is named by the book's title, not its file (#441), with what a file name cannot hold replaced.
+  starter.title = 'Senja: Field / Notes';
   await writeFile(projectFile, JSON.stringify(starter, null, 2) + '\n');
   const page = await testBook(app, proofBook);
   await page.waitForFunction(() => window.imageflow.currentProject);
@@ -58,7 +60,7 @@ try {
     // Leaving the cover out is remembered too: the panel after the first offers it unchecked.
     if (perPage !== 1) assert.equal(prompts[0].controls[1].value, false, 'the cover choice is remembered');
     assert.match(prompts[0].note, /not for print/, 'the panel\'s note is about the proof as a whole');
-    assert.match(prompts[0].defaultPath, /Proof - Proof\.pdf$/);
+    assert.match(prompts[0].defaultPath, /\/Senja- Field - Notes - Proof\.pdf$/);
     const pdf = await PDFDocument.load(await readFile(output));
     assert.equal(pdf.getPageCount(), Math.ceil(spreads / perPage), 'spreads per sheet: ' + perPage);
     const { width, height } = pdf.getPage(0).getSize();
