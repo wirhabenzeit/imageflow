@@ -44,10 +44,16 @@ The Worker project is connected to this repository (Workers → Create → Impor
 
 `tests/viewer-policy.test.ts` (in `npm run test:unit`) covers what decides a frame's policy and what each origin serves. `npm run build` type checks this folder. Presenting a real book needs an Apple sign-in and is checked by hand.
 
+## What stays in the browser
+
+- **The book on screen only.** A tab keeps the book it presents (render data, compiled template, the previews fetched so far) in a cache of its own on the render origin, and deletes it when another book opens or the presentation closes. A book's template code therefore finds no other book there. Signing out deletes every tab's books, and a tab that starts alone deletes what closed tabs left behind.
+- **Two tabs** each keep their own book; the service worker asks every tab for a photo, and the one presenting the book answers.
+- **The library's cache** (`localStorage` of the viewer's origin): per book, the zone's change token, its record names and commit headers (with the book's title), and the network origins allowed for it. No photos. Signing out deletes it; a session that merely expired keeps it, so the next visit need not list every record again.
+- **The session cookie** is CloudKit JS's, on the viewer's host. A page on the render origin cannot read it, but could set a cookie of the same name for all of `imageflow.uk`; the viewer expires domain-wide cookies before CloudKit JS starts, which does not cover one set while the page is open. Serving the render origin from another registrable domain would rule this out altogether.
+
 ## Not done yet
 
-- Clearing the render origin's caches between books and on sign-out. Until then a template can read books presented before, and previews stay in the browser after sign-out.
-- Two viewer tabs at once: the service worker may ask the wrong tab for a photo.
 - Safari and iPhone are untested.
-- A page on `render.imageflow.uk` can set cookies for all of `imageflow.uk`; whether CloudKit JS would read one is unchecked.
+- Signing out was not exercised by hand (it would end the test profile's session); it uses the same deletion as closing a book.
 - The read path is still the spike's own (`main.ts`, `books.ts`), not shared with `desktop/sync-remote.ts`.
+- The library's cache keeps every record name of a book, which is large for many big books.
