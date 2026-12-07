@@ -694,7 +694,7 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
   };
   if (view === 'thumbs' || view === 'book') {
     window.addEventListener('message', (event: MessageEvent) => {
-      if (event.source !== parent || event.origin !== 'imageflow://editor') return;
+      if (event.source !== parent || event.origin !== editorURL.slice(0, -1)) return;
       if (event.data?.type === 'prepare-reorder' && Array.isArray(event.data.offsets)) {
         animations.forEach(animation => animation.cancel());
         animations = [];
@@ -1116,7 +1116,7 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
     }
   }
   window.addEventListener('message', (event) => {
-    if (event.source !== parent || event.origin !== 'imageflow://editor' || event.data?.type !== 'present') return;
+    if (event.source !== parent || event.origin !== editorURL.slice(0, -1) || event.data?.type !== 'present') return;
     const next = event.data as PresentationView;
     const valid = spreads.some(({ id }) => id === next.spread) && ['page', 'left', 'right', 'spread'].includes(next.side) && ['trim', 'bleed'].includes(next.bounds);
     // A spread this revision removed keeps the one the frame shows, without waiting to be told another.
@@ -2336,6 +2336,10 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   // The proof's sheet is appended to the body and printed over several pages' height; the cover root clips its document.
   root.className = textEditor ? 'if-preview' : proof ? '' : 'if-cover-root';
   if (edit && !textEditor) {
+    // Only the presentation asks for the cover on its own in an editing session (Presentation.tsx). It renders the cover
+    // as its spreads (startRender, `present`): as exported, so templates see the same ctx.mode and ctx.view on both,
+    // and without editing scaffolding, such as the placeholders of empty boxes and texts.
+    book.mode = 'export';
     root.classList.add('if-preview');
     const fit = () => {
       root.style.transform = 'scale(' + Math.min(innerWidth / (geometry.sheet.width * 96 / 25.4), innerHeight / (geometry.sheet.height * 96 / 25.4)) + ')';

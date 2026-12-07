@@ -131,6 +131,12 @@ try {
   const showing = await present(cover);
   await showing.locator('.presentation-cover:not(.presentation-cover-hidden) .book-frame-cover[data-ready]').waitFor({ timeout: 20_000 })
     .catch(async (error) => { console.log(await showing.evaluate(() => document.body.innerHTML.replace(/<p>[^]*?<\/p>/g, '').slice(0, 3000))); throw error; });
+  // The presented cover is drawn as exported, like the presented spreads: its empty boxes and texts show no editing
+  // placeholders, such as "Drop a photo".
+  const presentedCover = showing.frameLocator('.presentation-cover .book-frame-cover[data-ready]');
+  await presentedCover.locator('.if-cover-sheet').waitFor({ timeout: 20_000 });
+  assert.equal(await presentedCover.locator('.if-placeholder:not([data-photo-render-failed]), .if-text-placeholder').count(), 0,
+    'The presented cover shows no editing placeholders');
   const total = (await cover.evaluate(() => window.imageflow.currentProject())).value.project.spreads.length + 1;
   await showing.mouse.move(10, 10);
   assert.match(await showing.locator('.presentation-indicator').textContent(), new RegExp('^Cover · 1 / ' + total + '$'));
