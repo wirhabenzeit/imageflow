@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
 import { mergeLabel } from '../src/pull-summary';
-import { formatMergeConflicts, isAncestor, mergeBookStates, mergeIdSequence, mergeMarkdown, mergeTextLines } from '../src/sync-merge';
+import { findCommonAncestor, formatMergeConflicts, isAncestor, mergeBookStates, mergeIdSequence, mergeMarkdown, mergeTextLines } from '../src/sync-merge';
 import type { MergeManifestInput } from '../src/sync-merge';
 import type { ProjectFiles } from '../src/project';
 import { AssetFacts } from '../desktop/asset-facts';
@@ -1160,6 +1160,206 @@ test('a fast-forward pull aborts with BookChangedDuringSyncError instead of clob
   assert.equal(await readFile(join(a.folder, 'texts', 'arrival.md'), 'utf8'), '# Edited during the pull\n');
   assert.notEqual((await manifests(a)).project.spreads[0].params.zoom, 9.1, 'the pull was not applied');
   assert.deepEqual((await remoteTips(remote, bookId)).map((tip) => tip.commitId), pushB.pushed);
+});
+
+test('findCommonAncestor finds the nearest common ancestor across linear, forked and diamond graphs', () => {
+  const c = (commitId: string, parents: string[], createdAt: string) => ({ commitId, parents, createdAt });
+  const commits = [
+    c('root', [], '2026-12-07T18:00:00.000Z'),
+    c('a1', ['root'], '2026-12-07T19:00:00.000Z'),
+    c('b1', ['root'], '2026-12-07T19:01:00.000Z'),
+    c('m1', ['a1', 'b1'], '2026-12-07T20:00:00.000Z'),
+    c('a2', ['m1'], '2026-12-07T21:00:00.000Z'),
+    c('b2', ['m1'], '2026-12-07T21:00:03.000Z'),
+    c('orphan', [], '2026-12-07T22:00:00.000Z'),
+  ];
+  assert.equal(findCommonAncestor(commits, 'a1', 'b1')?.commitId, 'root');
+  assert.equal(findCommonAncestor(commits, 'a2', 'b2')?.commitId, 'm1');
+  assert.equal(findCommonAncestor(commits, 'a2', 'm1')?.commitId, 'm1');
+  assert.equal(findCommonAncestor(commits, 'a2', 'orphan'), undefined);
+});
+
+test('two competing identical-state remote tips collapse cleanly and preserve subsequent local edits', async (t) => {
+  const { a, b, remote } = await world(t);
+  const t0 = new Date('2026-12-07T18:04:00.000Z');
+  await sync(a, remote, { now: () => t0 });
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote, { now: () => t0 });
+  const bookId = (await manifests(a)).project.bookId!;
+  const [baseTip] = await remoteTips(remote, bookId);
+
+  // Simulate two Macs pushing competing commits 3 s apart with the exact same bookStateRevision (e.g. mirror refresh).
+  const tipA = { ...baseTip, commitId: crypto.randomUUID(), parents: [baseTip.commitId], createdAt: '2026-12-07T22:13:42.000Z' };
+  const tipB = { ...baseTip, commitId: crypto.randomUUID(), parents: [baseTip.commitId], createdAt: '2026-12-07T22:13:45.000Z' };
+  await remote.putCommit(tipA);
+  await remote.putCommit(tipB);
+  assert.equal((await remoteTips(remote, bookId)).length, 2, 'remote has 2 competing tips');
+
+  // Mac A makes a new local edit ("Spell Galtåtind") while the remote is forked.
+  await edit(a, (files) => { files.project.title = 'Romsdalen og Sunnmøre — Galtåtind'; });
+
+  // previewSyncConflicts must report canMerge: true with zero conflicts (not refuse because of 2 tips).
+  const bookA = await loadProject(a.folder, a.cache, true, false, { previews: 'none' });
+  const releaseA = await acquireProjectLock(a.folder);
+  const preview = await previewSyncConflicts({ remote, book: bookA });
+  await releaseA();
+  assert.equal(preview.state, 'diverged');
+  assert.equal(preview.canMerge, true);
+  assert.deepEqual(preview.conflicts, []);
+
+  // Auto-sync merges cleanly, preserves Mac A's local edit, and closes BOTH tips in one commit.
+  let chooseTipCalled = false;
+  const outcomeA = await sync(a, remote, {
+    fastForwardOnly: true,
+    now: () => new Date('2026-12-07T23:27:00.000Z'),
+    chooseTip: async () => { chooseTipCalled = true; return undefined; },
+  });
+  assert.equal(chooseTipCalled, false, 'chooseTip is never called');
+  assert.equal(outcomeA.action, 'merged');
+  assert.equal(outcomeA.pushed.length, 1);
+  assert.equal((await manifests(a)).project.title, 'Romsdalen og Sunnmøre — Galtåtind', 'local edit is preserved');
+
+  const tipsAfterA = await remoteTips(remote, bookId);
+  assert.equal(tipsAfterA.length, 1, 'fork is closed to a single tip');
+  assert.deepEqual(tipsAfterA[0].parents.sort(), [tipA.commitId, tipB.commitId].sort());
+
+  // Mac B fast-forwards cleanly without pushing another commit or causing a second divergence.
+  const outcomeB = await sync(b, remote, { fastForwardOnly: true, now: () => new Date('2026-12-07T23:27:05.000Z') });
+  assert.equal(outcomeB.action, 'fast-forward');
+  assert.deepEqual(outcomeB.pushed, []);
+  assert.equal((await manifests(b)).project.title, 'Romsdalen og Sunnmøre — Galtåtind');
+  assert.equal((await remoteTips(remote, bookId)).length, 1);
+});
+
+test('two competing remote tips with non-overlapping edits auto-merge cleanly without user prompts', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  const bookId = (await manifests(a)).project.bookId!;
+  const [baseTip] = await remoteTips(remote, bookId);
+
+  // Mac A edits title and pushes T1; Mac B edits spread zoom from the same base and pushes T2 (simulating concurrent push).
+  await edit(a, (files) => { files.project.title = 'Updated on Mac A'; });
+  await sync(a, remote, { now: () => new Date('2026-12-07T19:00:00.000Z') });
+  const [tipA] = await remoteTips(remote, bookId);
+
+  // Hide T1 temporarily while Mac B pushes T2 so both have parent [baseTip].
+  const blindRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'listCommits') {
+        return async (id: string) => (await target.listCommits(id)).filter((h) => (h as { commitId?: string }).commitId !== tipA.commitId);
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await edit(b, (files) => { files.project.spreads[0].params.zoom = 8.5; });
+  await sync(b, blindRemote, { now: () => new Date('2026-12-07T19:00:03.000Z') });
+  assert.equal((await remoteTips(remote, bookId)).length, 2, 'remote has 2 competing tips');
+
+  // Mac B (author of newest tip) auto-syncs: merges both edits silently and closes the fork.
+  const outcomeB = await sync(b, remote, { fastForwardOnly: true, now: () => new Date('2026-12-07T19:00:05.000Z') });
+  assert.equal(outcomeB.action, 'merged');
+  assert.equal(outcomeB.pushed.length, 1);
+  assert.equal((await manifests(b)).project.title, 'Updated on Mac A');
+  assert.equal((await manifests(b)).project.spreads[0].params.zoom, 8.5);
+  assert.equal((await remoteTips(remote, bookId)).length, 1);
+
+  // Mac A fast-forwards and gets Mac B's zoom edit.
+  const outcomeA = await sync(a, remote, { fastForwardOnly: true, now: () => new Date('2026-12-07T19:00:08.000Z') });
+  assert.equal(outcomeA.action, 'fast-forward');
+  assert.equal((await manifests(a)).project.title, 'Updated on Mac A');
+  assert.equal((await manifests(a)).project.spreads[0].params.zoom, 8.5);
+});
+
+test('two competing remote tips with overlapping edits surface per-item conflicts instead of chooseTip', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  const bookId = (await manifests(a)).project.bookId!;
+
+  await edit(a, (files) => { files.project.spreads[0].params.zoom = 5.0; });
+  await sync(a, remote, { now: () => new Date('2026-12-07T19:00:00.000Z') });
+  const [tipA] = await remoteTips(remote, bookId);
+
+  const blindRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'listCommits') {
+        return async (id: string) => (await target.listCommits(id)).filter((h) => (h as { commitId?: string }).commitId !== tipA.commitId);
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await edit(b, (files) => { files.project.spreads[0].params.zoom = 9.0; });
+  await sync(b, blindRemote, { now: () => new Date('2026-12-07T19:00:03.000Z') });
+  assert.equal((await remoteTips(remote, bookId)).length, 2);
+
+  // Auto-sync on Mac B pauses with the exact conflict instead of silently dropping edits.
+  const autoB = await sync(b, remote, { fastForwardOnly: true, now: () => new Date('2026-12-07T19:00:05.000Z') });
+  assert.equal(autoB.action, 'diverged');
+  assert.equal(autoB.changed, false);
+  assert.equal(autoB.conflicts?.length, 1);
+
+  // Manual sync with resolveConflicts prompts per conflict and NEVER calls chooseTip.
+  let chooseTipCalled = false;
+  let promptedCount = 0;
+  const resolved = await sync(b, remote, {
+    now: () => new Date('2026-12-07T19:00:10.000Z'),
+    chooseTip: async () => { chooseTipCalled = true; return undefined; },
+    resolveConflicts: async (prompt) => {
+      promptedCount = prompt.conflicts.length;
+      return {
+        byId: Object.fromEntries(prompt.conflicts.map((c) => [c.id, 'local'])),
+        defaultSide: 'local',
+        keepBackup: false,
+      };
+    },
+  });
+  assert.equal(chooseTipCalled, false);
+  assert.equal(promptedCount, 1);
+  assert.equal(resolved.action, 'merged');
+  assert.equal(resolved.resolvedByUser, true);
+  assert.equal((await manifests(b)).project.spreads[0].params.zoom, 9.0);
+  assert.equal((await remoteTips(remote, bookId)).length, 1);
+});
+
+test('older-tip Mac defers briefly in auto-sync to prevent collapse ping-pong, then collapses after 15 s', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  const bookId = (await manifests(a)).project.bookId!;
+
+  await edit(a, (files) => { files.project.title = 'From A'; });
+  await sync(a, remote, { now: () => new Date('2026-12-07T19:00:00.000Z') });
+  const [tipA] = await remoteTips(remote, bookId);
+
+  const blindRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'listCommits') {
+        return async (id: string) => (await target.listCommits(id)).filter((h) => (h as { commitId?: string }).commitId !== tipA.commitId);
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await edit(b, (files) => { files.project.spreads[0].params.zoom = 7.2; });
+  await sync(b, blindRemote, { now: () => new Date('2026-12-07T19:00:03.000Z') });
+
+  // 2 seconds after tipB: older-tip Mac A defers in auto-sync so Mac B can collapse without a race.
+  const early = await sync(a, remote, { fastForwardOnly: true, now: () => new Date('2026-12-07T19:00:05.000Z') });
+  assert.equal(early.action, 'deferred');
+  assert.equal((await remoteTips(remote, bookId)).length, 2);
+
+  // 20 seconds after tipB (Mac B went offline): Mac A collapses automatically!
+  const later = await sync(a, remote, { fastForwardOnly: true, now: () => new Date('2026-12-07T19:00:23.000Z') });
+  assert.equal(later.action, 'merged');
+  assert.equal((await manifests(a)).project.title, 'From A');
+  assert.equal((await manifests(a)).project.spreads[0].params.zoom, 7.2);
+  assert.equal((await remoteTips(remote, bookId)).length, 1);
 });
 
 void persistenceRoot;

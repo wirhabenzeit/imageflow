@@ -125,6 +125,9 @@ export type SyncConflictPrompt = {
   conflicts: MergeConflict[];
   /** True when at least one conflict is a file-level edit (template/text/file), defaulting backup copy to checked. */
   suggestBackup: boolean;
+  /** Optional labels for the two competing versions (defaults to "This Mac" and "Other Mac"). */
+  localLabel?: string;
+  remoteLabel?: string;
 };
 /** The user's resolution from the conflict dialog: per-conflict side choices and whether to also keep a backup copy. */
 export type SyncConflictResolution = {

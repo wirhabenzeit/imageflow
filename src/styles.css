@@ -1082,6 +1082,8 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .studio .sync-manage:hover { background: var(--selection-surface); }
 .sync-status.sync-ahead, .sync-status.sync-behind { color: var(--info-text); }
 .sync-status.sync-diverged, .sync-status.sync-abandoned, .sync-status.sync-newer, .sync-status.sync-unavailable { color: var(--error-text); }
+.studio .sync-status.sync-diverged { background: color-mix(in srgb, var(--error-text) 14%, transparent); border-radius: 4px; font-weight: 600; }
+.studio .sync-status.sync-diverged:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--error-text) 22%, transparent); }
 .sync-pending { font-weight: 700; }
 .studio .agent-status, .studio .book-check-toggle { width: 100%; height: 24px; min-height: 0; padding: 3px; display: flex; justify-content: center; align-items: center; gap: 4px; }
 .connection-dot { position: absolute; right: 3px; top: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }

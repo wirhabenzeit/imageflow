@@ -68,7 +68,7 @@ import { AssetFacts } from './asset-facts';
 import { StoreFullError } from './sync-store';
 import { formatMergeConflicts } from '../src/sync-merge';
 import type { MergeConflict } from '../src/sync-merge';
-import { BookChangedDuringSyncError, describeLocalChange, mirrorEditedSinceSync, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, unavailableStatus, uploadAhead } from './sync-engine';
+import { BookChangedDuringSyncError, describeLocalChange, mirrorEditedSinceSync, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, tipsKey, unavailableStatus, uploadAhead } from './sync-engine';
 import type { SyncOptions, SyncOutcome, UploadedPreviews } from './sync-engine';
 import { BookDeletedError } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
@@ -126,14 +126,19 @@ async function fingerprint(path: string) {
 
 /** A window owns its writer, history, watchers, jobs and agent queue until all work has settled. */
 
-/** Asks which of several versions on the remote to continue with. At most four fit; Cancel follows them and answers nothing. */
+/** Asks which of several versions on the remote to continue with (fallback when 3-way merge cannot run). At most four fit; Cancel follows them and answers nothing. */
 export async function chooseSyncTip(owner: BrowserWindow, tips: CommitHeader[]) {
   const shown = tips.slice(0, 4);
-  const label = (tip: CommitHeader) => tip.title + ' · ' + new Date(tip.createdAt).toLocaleString();
+  const rawLabels = shown.map((tip) => tip.title + ' · ' + new Date(tip.createdAt).toLocaleString());
+  const duplicateLabel = (label: string) => rawLabels.filter((other) => other === label).length > 1;
+  const buttons = shown.map((tip, index) => {
+    const base = rawLabels[index];
+    return duplicateLabel(base) ? base + ' (#' + tip.commitId.slice(0, 6) + ')' : base;
+  });
   const { response } = await dialog.showMessageBox(owner, {
-    type: 'question', buttons: [...shown.map(label), 'Cancel'], cancelId: shown.length, defaultId: 0,
-    message: 'This book was changed on two Macs.',
-    detail: 'Choose the version to continue with. Your version on this Mac is kept as a separate copy beside the book if it is not one of them.' +
+    type: 'question', buttons: [...buttons, 'Cancel'], cancelId: shown.length, defaultId: 0,
+    message: 'This book has versions that could not be merged automatically.',
+    detail: 'Choose the version to continue with. Your version on this Mac is kept as a separate conflict copy beside the book if it has unpushed edits.' +
       (tips.length > shown.length ? ' ' + (tips.length - shown.length) + ' older ' + (tips.length - shown.length === 1 ? 'version is' : 'versions are') + ' not shown.' : ''),
   });
   return shown[response]?.commitId;
@@ -701,7 +706,7 @@ export class DocumentSession {
     const state = status?.state;
     if (state === 'removed' || state === 'newer') return 'stop';
     if (state === 'unavailable') throw new Error(status?.detail ?? 'The remote cannot be read.');
-    if (state === 'diverged' && status?.remote === 'moved' && status.tips === 1 && status.tipId) {
+    if (state === 'diverged' && (status?.remote === 'moved' || status?.remote === 'forked') && status.tipId) {
       const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
       return localRev && localRev + ':' + status.tipId !== this.autoConflict?.key ? 'pull' : 'none';
     }
@@ -1022,19 +1027,21 @@ export class DocumentSession {
             beforeApply: () => begun.mayApply(() => this.closing || !!this.pullBlocked({ holding: true, agent: automatic.agent })) } : {}) });
       } finally { begun?.end(); }
       // Errors keep their class (`hold`): a tombstone is a `BookDeletedError`, and the app asks what becomes of the book.
-      // An automatic sync says only what changed the book; the status bar shows the rest.
-      message = !automatic || result.changed ? describeOutcome(result) : undefined;
+      // An automatic sync says what changed the book, and also warns immediately when it pauses on a real conflict so
+      // edits are not made silently while sync is stopped.
+      const autoDiverged = !!automatic && !automatic.pushOnly && result.action === 'diverged' && !result.pulled;
+      message = !automatic || result.changed || autoDiverged ? describeOutcome(result) : undefined;
       // A pull ends Undo and Redo, whose steps would undo the other Mac's changes too: the status bar says so once.
       if (message && result.pulled && undoable && this.projectSession.history.reset === 'sync-pull') message += ' Undo starts over here: earlier steps would also undo the other Mac’s changes.';
       const now = new Date().toISOString();
       if (result.pulled && result.changed) this.syncTimes.lastPull = now;
       if (result.pushed.length) this.syncTimes.lastPush = now;
-      if (result.action === 'diverged' && !result.pulled && result.tips?.length === 1) {
+      if (result.action === 'diverged' && !result.pulled && result.tips?.length) {
         if (!automatic?.pushOnly) {
           const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
           if (localRev) {
             const detail = result.conflicts?.length ? 'Conflicting edits: ' + formatMergeConflicts(result.conflicts) + '.' : undefined;
-            this.autoConflict = { key: localRev + ':' + result.tips[0].commitId, detail, conflicts: result.conflicts };
+            this.autoConflict = { key: localRev + ':' + tipsKey(result.tips), detail, conflicts: result.conflicts };
             this.activeConflicts = result.conflicts;
           }
         }
