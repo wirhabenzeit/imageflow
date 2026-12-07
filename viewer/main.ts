@@ -4,6 +4,8 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import '../src/styles.css';
+import './viewer.css';
+import markURL from '../resources/brand/logo/imageflow-mark.svg';
 import { Presentation } from '../src/Presentation';
 import { prepareBook, type PreviewRecord } from './books';
 import { isNetworkOrigin } from './policy';
@@ -27,18 +29,41 @@ type CKResponse = { hasErrors?: boolean; errors?: { ckErrorCode?: string; server
 declare global { interface Window { CloudKit?: any } }
 
 const $ = (id: string) => document.getElementById(id)!;
-const status = (text: string) => { $('status').textContent = text; };
-const started = performance.now();
-const log = (text: string) => { $('log').textContent += `[${((performance.now() - started) / 1000).toFixed(2)} s] ${text}\n`; };
-const timed = async <T>(what: string, run: () => Promise<T>) => {
-  const t = performance.now();
-  try { return await run(); } finally { log(`${what}: ${Math.round(performance.now() - t)} ms`); }
-};
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
 };
+// ?debug shows what the viewer read and how long it took, below the page; ?debug&grid shows a book's photos.
+const debug = new URLSearchParams(location.search).has('debug');
+const started = performance.now();
+const log = (text: string) => {
+  if (!debug) return;
+  $('log').hidden = false;
+  $('log').textContent += `[${((performance.now() - started) / 1000).toFixed(2)} s] ${text}\n`;
+};
+const timed = async <T>(what: string, run: () => Promise<T>) => {
+  const t = performance.now();
+  try { return await run(); } finally { log(`${what}: ${Math.round(performance.now() - t)} ms`); }
+};
+
+// ---- The page
+
+type PageState = 'starting' | 'signed-out' | 'library';
+const setState = (state: PageState) => { document.body.dataset.state = state; };
+const spinner = () => el('div', { className: 'viewer-spinner', role: 'status', ariaLabel: 'Loading' });
+/** One message in the middle of the page, in place of the library. */
+function panel(...children: (Node | string)[]) {
+  const node = el('div', { className: 'viewer-panel' }, ...children);
+  $('main').replaceChildren(node);
+  return node;
+}
+/** Something the viewer cannot get past by itself: what happened in plain words, and the way on. */
+function failed(title: string, text: string, error?: unknown) {
+  if (error !== undefined) log(title + ': ' + describe(error));
+  panel(el('h1', {}, title), el('p', {}, text),
+    el('button', { className: 'viewer-button', onclick: () => location.reload() }, 'Try Again'));
+}
 
 function check<T extends CKResponse>(response: T): T {
   if (response.hasErrors) {
@@ -82,11 +107,16 @@ function forgetLibrary() {
 }
 
 async function main() {
-  if (!apiToken) { status('No API token: this build was made without VITE_CLOUDKIT_API_TOKEN (viewer/README.md).'); return; }
+  if (!apiToken) { failed('The viewer is not set up', 'This build was made without an iCloud API token (viewer/README.md).'); return; }
+  panel(spinner(), el('p', {}, 'Connecting to iCloud…'));
   dropSharedCookies();
   const CloudKit = await cloudKitLoaded();
   log(`CloudKit JS loaded, environment ${environment}`);
-  CloudKit.configure({ containers: [{ containerIdentifier, apiTokenAuth: { apiToken, persist: true }, environment }] });
+  // Apple's buttons, in the page's colors.
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  CloudKit.configure({ containers: [{ containerIdentifier, environment, apiTokenAuth: { apiToken, persist: true,
+    signInButton: { id: 'apple-sign-in-button', theme: dark ? 'white' : 'black' },
+    signOutButton: { id: 'apple-sign-out-button', theme: dark ? 'black' : 'white-with-outline' } } }] });
   const container = CloudKit.getDefaultContainer();
   db = container.privateCloudDatabase;
   // Signing out leaves nothing of the books in this browser, in any tab: the render origin's books, and this page's
@@ -95,20 +125,27 @@ async function main() {
   // The render origin starts while Apple answers; neither waits for the other.
   const bridgeReady = startBridge();
   bridgeReady.catch(() => {});
-  status('Checking the iCloud session…');
-  let user: any = await timed<any>('setUpAuth', () => container.setUpAuth()).catch((error: unknown) => { status('setUpAuth failed: ' + describe(error)); throw error; });
+  let user: any = await timed<any>('setUpAuth', () => container.setUpAuth());
   if (!user) {
     // A session that ended without this page (it lasts two weeks at most) leaves no book behind either. The library's
     // cache stays, so the same user's next visit need not list every record again.
     await bridgeReady;
     await forgetBooks(true);
-    status('Sign in with the Apple ID your Macs sync ImageFlow books with.');
+    setState('signed-out');
+    // Apple's button, which CloudKit JS drew, goes into the message.
+    panel(el('img', { className: 'viewer-mark', src: markURL, alt: '' }), el('h1', {}, 'Your books, in the browser'),
+      el('p', {}, 'Sign in with the Apple Account your Mac syncs ImageFlow books with. The books are read from your iCloud; nothing is stored anywhere else.'),
+      $('apple-sign-in-button'));
     user = await container.whenUserSignsIn();
+    panel(spinner(), el('p', {}, 'Reading your books…'));
   }
   userRecordName = user.userRecordName;
   await bridgeReady;
   log(`signed in, user record ${userRecordName}`);
+  setState('library');
+  window.addEventListener('popstate', route);
   await showLibrary();
+  route();
 }
 
 // ---- Reading the store
@@ -221,37 +258,77 @@ async function readBook(bookId: string): Promise<Book> {
   return { bookId, records, tips: deriveTips(Object.values(headers)) };
 }
 
+// The books listed, and the book the address names: `#book/<id>`, so a book can be reloaded, linked and left with Back.
+let library: Book[] = [];
+const addressBook = () => /^#book\/([0-9a-fA-F-]{36})$/.exec(location.hash)?.[1];
+// Whether the address of the book on screen was added by opening it here; then closing it goes back to the library's.
+let openedHere = false;
+let shown: string | undefined;
+function route() {
+  const id = addressBook();
+  const book = id ? library.find((entry) => entry.bookId === id) : undefined;
+  if (book) { if (shown !== book.bookId) void (debug && new URLSearchParams(location.search).has('grid') ? showBook(book) : presentBook(book)); }
+  else {
+    if (id) history.replaceState(null, '', location.pathname + location.search);
+    if (shown) closeBook();
+  }
+}
+function openBook(book: Book) {
+  history.pushState(null, '', '#book/' + book.bookId);
+  openedHere = true;
+  route();
+}
+function leaveBook() {
+  if (openedHere) { openedHere = false; history.back(); return; }
+  history.replaceState(null, '', location.pathname + location.search);
+  route();
+}
+
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 async function showLibrary() {
   releaseImages();
-  $('main').replaceChildren();
-  status('Listing books…');
+  document.title = 'ImageFlow';
   const zones = check(await timed<any>('fetchAllRecordZones', () => db.fetchAllRecordZones()));
-  const bookIds = zones.zones.map((zone: any) => zone.zoneID.zoneName as string).filter((name: string) => uuid.test(name));
+  const bookIds: string[] = zones.zones.map((zone: any) => zone.zoneID.zoneName as string).filter((name: string) => uuid.test(name));
   log(`${zones.zones.length} zones, ${bookIds.length} books`);
-  const grid = el('div', { className: 'books' });
-  $('main').append(grid);
+  const grid = el('div', { className: 'vw-book-grid' });
+  // Without this browser's cache of a book, all its records are listed: a quarter of a minute for a large one.
+  const first = bookIds.some((bookId) => !loadCache(bookId));
+  for (let i = 0; i < Math.min(bookIds.length, 12); i++) {
+    grid.append(el('div', { className: 'vw-book-card loading' }, el('div', { className: 'vw-book-cover' }, el('div', { className: 'vw-book-blank' })), el('div', { className: 'vw-book-title' })));
+  }
+  $('main').replaceChildren(el('h1', {}, 'Books'),
+    el('p', { className: 'viewer-note', hidden: !first || !bookIds.length }, 'Reading your books for the first time in this browser. This can take up to half a minute; later visits are quick.'), grid);
   const t = performance.now();
   const books: (Book | undefined)[] = await Promise.all(bookIds.map(async (bookId: string) => {
     try { return await readBook(bookId); }
     catch (error) { log(`${bookId}: ${describe(error)}`); return undefined; }
   }));
   log(`library read in ${Math.round(performance.now() - t)} ms`);
-  const listed = books.filter((book): book is Book => !!book?.tips.length)
+  library = books.filter((book): book is Book => !!book?.tips.length)
     .sort((a, b) => b.tips.at(-1)!.createdAt.localeCompare(a.tips.at(-1)!.createdAt));
-  status(`${listed.length} books in iCloud.`);
-  for (const book of listed) {
+  if (!library.length) {
+    const unread = books.some((book) => !book);
+    if (unread) failed('Your books could not be read', 'iCloud did not answer for them. Check the connection and try again.');
+    else panel(el('img', { className: 'viewer-mark', src: markURL, alt: '' }), el('h1', {}, 'No books yet'),
+      el('p', {}, 'Books appear here once they sync to iCloud. In ImageFlow on your Mac, open a book and choose Start Syncing.'));
+    return;
+  }
+  const cards = library.map((book) => {
     const tip = book.tips.at(-1)!;
-    const cover = el('div', { className: 'placeholder' });
-    grid.append(el('button', { className: 'book', onclick: () => (new URLSearchParams(location.search).has('grid') ? showBook(book) : presentBook(book)) }, cover,
-      el('div', { className: 'title' }, tip.title || 'Untitled'),
-      el('div', { className: 'meta' }, `${new Date(tip.createdAt).toLocaleString()} · ${book.records} records${book.tips.length > 1 ? ` · ${book.tips.length} versions` : ''}`)));
+    const cover = el('div', { className: 'vw-book-cover' }, el('div', { className: 'vw-book-blank' }));
     if (tip.coverDigest) {
       const name = `covers/${tip.coverDigest}.jpg`;
       fetchRecords(book.bookId, [name]).then((found) => found.get(name) && imageUrl(found.get(name)!))
-        .then((src) => { if (src) cover.replaceWith(el('img', { src, alt: '' })); })
+        .then((src) => { if (src) cover.replaceChildren(el('img', { src, alt: '' })); })
         .catch((error) => log(`cover of ${book.bookId.slice(0, 8)}: ${describe(error)}`));
     }
-  }
+    return el('button', { className: 'vw-book-card', onclick: () => openBook(book) }, cover,
+      el('div', {}, el('div', { className: 'vw-book-title' }, tip.title || 'Untitled'),
+        el('div', { className: 'vw-book-meta' }, day.format(new Date(tip.createdAt)) + (book.tips.length > 1 ? ` · ${book.tips.length} versions` : ''))));
+  });
+  grid.replaceChildren(...cards);
+  $('main').querySelector('.viewer-note')?.remove();
 }
 
 // ---- One book
@@ -259,8 +336,10 @@ async function showLibrary() {
 async function showBook(book: Book) {
   const tip = book.tips.at(-1)!;
   const photos = el('div', { className: 'photos' });
+  const status = log;
+  shown = book.bookId;
   releaseImages();
-  $('main').replaceChildren(el('p', {}, el('button', { className: 'link', onclick: () => showLibrary() }, '← All books')), el('h2', {}, tip.title || 'Untitled'), photos);
+  $('main').replaceChildren(el('p', {}, el('button', { className: 'viewer-button secondary', onclick: () => leaveBook() }, 'All Books')), el('h1', {}, tip.title || 'Untitled'), photos);
   status('Reading the book…');
   const name = `content/${tip.stateDigest}`;
   const record = (await timed('state blob', () => fetchRecords(book.bookId, [name]))).get(name);
@@ -392,21 +471,71 @@ const allowedNetwork = (bookId: string): string[] => { try { return JSON.parse(l
 
 let presentation: Root | undefined;
 let stopListening: (() => void) | undefined;
+// What the viewer puts over the page for a book: the message while it opens, the presentation, its controls.
+let overlay: HTMLElement[] = [];
+const clearOverlay = () => { for (const node of overlay) node.remove(); overlay = []; };
 // Each call to presentBook; one that a later call replaced stops at its next step.
 let presenting = 0;
+
+const icons = {
+  close: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14"/></svg>',
+  overview: '<svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2.5" y="2.5" width="5" height="5" rx="1"/><rect x="10.5" y="2.5" width="5" height="5" rx="1"/><rect x="2.5" y="10.5" width="5" height="5" rx="1"/><rect x="10.5" y="10.5" width="5" height="5" rx="1"/></svg>',
+  help: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6.6 6.6a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 1.9"/><path d="M9 13.6v.1"/></svg>',
+};
+/**
+ * The buttons above a presented book. The presentation is the app's, made for a keyboard: Escape ends it, G shows all
+ * spreads, ? the shortcuts. A phone has none of these keys, so the buttons press them.
+ */
+function presentationControls() {
+  const press = (key: string) => () => window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+  const button = (label: string, icon: string, onclick: () => void) => {
+    const node = el('button', { type: 'button', title: label, ariaLabel: label, onclick });
+    node.innerHTML = icon;
+    return node;
+  };
+  const controls = el('div', { className: 'present-controls' },
+    el('div', {}, button('Close', icons.close, () => leaveBook())),
+    el('div', {}, button('All Spreads', icons.overview, press('g')), button('Keyboard Shortcuts', icons.help, press('?'))));
+  // Shown while the pointer moves or a key is pressed, as the presentation's own page indicator.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wake = () => { controls.classList.remove('idle'); clearTimeout(timer); timer = setTimeout(() => controls.classList.add('idle'), 2500); };
+  window.addEventListener('pointermove', wake); window.addEventListener('keydown', wake, true);
+  wake();
+  return { node: controls, stop: () => { clearTimeout(timer); window.removeEventListener('pointermove', wake); window.removeEventListener('keydown', wake, true); } };
+}
+
+/** Ends the presentation and shows the library beneath it again. */
+function closeBook() {
+  presenting++;
+  presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
+  // The closed book's previews are no longer the bridge's to ask for.
+  if (presented) log(`presentation closed: ${photoStats.count} previews fetched (${(photoStats.bytes / 1e6).toFixed(1)} MB)`);
+  presented = undefined; shown = undefined;
+  clearOverlay();
+  void forgetBooks();
+  document.title = 'ImageFlow';
+  // The photo grid of ?debug&grid replaced the library.
+  if (!$('main').querySelector('.vw-book-grid')) void showLibrary();
+}
+
 async function presentBook(book: Book) {
   const tip = book.tips.at(-1)!;
+  const title = tip.title || 'Untitled';
   const current = ++presenting;
   const replaced = () => current !== presenting;
-  presentation?.unmount(); presentation = undefined; stopListening?.(); presented = undefined;
-  releaseImages();
-  $('main').replaceChildren();
-  status(`Preparing “${tip.title}”…`);
+  presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined; presented = undefined;
+  clearOverlay();
+  shown = book.bookId;
+  document.title = title + ' – ImageFlow';
+  // The library stays beneath: closing the book shows it at once, with its covers.
+  const wait = el('div', { className: 'present-wait' }, spinner(), el('p', {}, `Opening “${title}”…`));
+  document.body.append(wait);
+  overlay.push(wait);
   const t = performance.now();
   try {
     const name = `content/${tip.stateDigest}`;
     const record = (await timed('state blob', () => fetchRecords(book.bookId, [name]))).get(name);
-    if (!record) throw new Error('The state of this book has not arrived yet.');
+    if (!record) throw Object.assign(new Error('not uploaded'), { reason: 'This book has not finished uploading from your Mac yet. Open it in ImageFlow and let it sync.' });
     const raw = await recordJson(record);
     if (replaced()) return;
     const parsed = stateBlobSchema.safeParse(raw);
@@ -420,10 +549,11 @@ async function presentBook(book: Book) {
     if (replaced()) return;
     presented = { id: summary.id, records };
     log(`book ready to present in ${Math.round(performance.now() - t)} ms` + (allowed.length ? `, may reach ${allowed.join(' ')}` : ''));
-    status('');
     const host = el('div');
     const notice = el('div', { className: 'network-notice', hidden: true });
-    $('main').append(host, notice);
+    const controls = presentationControls();
+    document.body.append(host, controls.node, notice);
+    overlay.push(host, controls.node, notice);
     // A frame reports the origins its template declares (TemplateInfo.network): those not allowed yet are asked about.
     const onStatus = (event: MessageEvent) => {
       const reported: unknown = event.origin === renderAt && event.data?.state === 'ready' ? event.data.template?.network : undefined;
@@ -433,29 +563,28 @@ async function presentBook(book: Book) {
       if (declared.length < reported.length) log(`ignored network origins that are not https origins: ${reported.filter((origin) => !isNetworkOrigin(origin)).map(String).join(' ').slice(0, 200)}`);
       const pending = declared.filter((origin) => !allowed.includes(origin));
       if (!pending.length || !notice.hidden || sessionStorage.getItem(networkKey(book.bookId) + '/not-now')) return;
+      const sites = pending.map((origin) => new URL(origin).host);
       notice.replaceChildren(
-        el('p', {}, `This book’s template loads pictures, such as maps, from ${pending.join(' and ')}. Until you allow it, they stay empty.`),
-        el('button', { onclick: () => { localStorage.setItem(networkKey(book.bookId), JSON.stringify([...allowed, ...pending])); void presentBook(book); } }, 'Allow'),
-        el('button', { onclick: () => { sessionStorage.setItem(networkKey(book.bookId) + '/not-now', '1'); notice.hidden = true; } }, 'Not Now'));
+        el('p', {}, `This book loads pictures, such as maps, from ${new Intl.ListFormat(undefined, { type: 'conjunction' }).format(sites)}. They stay empty until you allow it.`),
+        el('button', { className: 'viewer-button', onclick: () => { localStorage.setItem(networkKey(book.bookId), JSON.stringify([...allowed, ...pending])); void presentBook(book); } }, 'Allow'),
+        el('button', { className: 'viewer-button secondary', onclick: () => { sessionStorage.setItem(networkKey(book.bookId) + '/not-now', '1'); notice.hidden = true; } }, 'Not Now'));
       notice.hidden = false;
       log(`template declares ${declared.join(' ')}; asking to allow ${pending.join(' ')}`);
     };
     window.addEventListener('message', onStatus);
-    stopListening = () => window.removeEventListener('message', onStatus);
+    stopListening = () => { window.removeEventListener('message', onStatus); controls.stop(); };
     photoStats.count = 0; photoStats.bytes = 0;
     presentation = createRoot(host);
-    presentation.render(createElement(Presentation, { summary, start: '', close: () => {
-      // The closed book's previews are no longer the bridge's to ask for.
-      presentation?.unmount(); presentation = undefined; stopListening?.(); presented = undefined;
-      void forgetBooks();
-      log(`presentation closed: ${photoStats.count} previews fetched (${(photoStats.bytes / 1e6).toFixed(1)} MB)`);
-      void showLibrary();
-    } }));
+    presentation.render(createElement(Presentation, { summary, start: '', close: () => leaveBook() }));
+    // The presentation says itself that it is preparing.
+    wait.remove();
   } catch (error) {
     if (replaced()) return;
     log('present: ' + describe(error));
-    status('Could not present this book: ' + describe(error));
+    const reason = (error as { reason?: string })?.reason ?? 'Something went wrong while reading it from iCloud. Check the connection and try again.';
+    wait.replaceChildren(el('p', {}, `“${title}” could not be opened`), el('p', { className: 'detail' }, reason),
+      el('button', { className: 'viewer-button secondary', onclick: () => leaveBook() }, 'Back to Books'));
   }
 }
 
-main().catch((error) => { log('error: ' + describe(error)); status('Failed: ' + describe(error)); });
+main().catch((error) => failed('ImageFlow could not connect to iCloud', 'Check the connection and try again. If you use Advanced Data Protection, web access to iCloud data has to be turned on in your Apple Account settings.', error));

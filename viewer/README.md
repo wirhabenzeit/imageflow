@@ -40,6 +40,13 @@ The Worker project is connected to this repository (Workers → Create → Impor
 
 `wrangler.jsonc` names the two hosts as custom domains, so a deployment attaches them; `imageflow.uk` must be a zone of the same Cloudflare account.
 
+## The page
+
+- **Signed out:** one panel with Apple's sign-in button. **Signed in:** the library, a grid of the books with their synced thumbnail, title and date.
+- **A book** opens over the library at `#book/<id>`, so Back closes it, Forward opens it again, and a reload stays in the book. The buttons over the book close it, show all spreads and list the keyboard shortcuts; they fade while the pointer rests.
+- **The thumbnail is the first page**, not the cover: it is what the Mac app syncs (`captureCover` in `desktop/main.ts`).
+- **`?debug`** shows the sync log under the page; `?debug&grid` also lists a book's photos instead of presenting it.
+
 ## Tests
 
 `tests/viewer-policy.test.ts` (in `npm run test:unit`) covers what decides a frame's policy and what each origin serves. `npm run build` type checks this folder. Presenting a real book needs an Apple sign-in and is checked by hand.
@@ -53,7 +60,7 @@ The Worker project is connected to this repository (Workers → Create → Impor
 
 ## Not done yet
 
-- Safari and iPhone are untested.
+- iPhone is untested.
 - Signing out was not exercised by hand (it would end the test profile's session); it uses the same deletion as closing a book.
 - The read path is still the spike's own (`main.ts`, `books.ts`), not shared with `desktop/sync-remote.ts`.
 - The library's cache keeps every record name of a book, which is large for many big books.
