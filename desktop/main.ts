@@ -51,7 +51,7 @@ import { assetTypes, loadProject, renderData, TemplateCompileError, updateProjec
 import type { OpenProject } from './project';
 import { photoFile } from './photos';
 import { captureBookPreview, checkBookRender } from './preview';
-import { PreviewError } from '../src/preview';
+import { maxPreviewEdge, PreviewError } from '../src/preview';
 import { askForPhotosAccess, chooseSyncTip, DocumentSession, macName, photosPrivacySettings } from './document-session';
 import { BookDownloads } from './downloads';
 import { cloneFromRemote, describeSync, downloadName, originalsAway, unavailableStatus } from './sync-engine';
@@ -615,6 +615,22 @@ function markCoverDirty(document: DocumentSession) {
   if (work) { work.dirty = true; clearTimeout(work.timer); work.job?.abort(); }
   else covers.set(document, { dirty: true });
 }
+// The front panel of the exterior cover, 320 pixels on its longer edge. The trimmed cover sheet also holds the back,
+// the spine and any flaps, so it is captured larger (a jacket with flaps is over three fronts wide) and cut to the front.
+// Nothing for a front that is one flat colour: a cover layout that is still empty, or one with only a back text.
+async function frontCover(url: string, signal: AbortSignal) {
+  const sheet = await captureBookPreview(url, { target: { cover: true }, bounds: 'trim', maxEdge: maxPreviewEdge, format: 'png' }, signal);
+  const geometry = sheet.status.cover?.geometry;
+  if (!geometry) return undefined;
+  const { trim, regions: { front } } = geometry;
+  const scale = sheet.width / trim.width;
+  const left = Math.max(0, Math.min(sheet.width - 1, Math.round((front.x - trim.x) * scale)));
+  const width = Math.max(1, Math.min(sheet.width - left, Math.round(front.width * scale)));
+  const panel = await sharp(sheet.bytes).extract({ left, top: 0, width, height: sheet.height }).png().toBuffer();
+  const { channels } = await sharp(panel).stats();
+  if (channels.every((channel) => channel.max - channel.min < 8)) return undefined;
+  return sharp(panel).resize(320, 320, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer();
+}
 function captureCover(document: DocumentSession, book: OpenProject, closing = false) {
   const state = covers.get(document) ?? { dirty: true };
   covers.set(document, state);
@@ -626,10 +642,17 @@ function captureCover(document: DocumentSession, book: OpenProject, closing = fa
     // A 320-pixel cover needs no print-resolution photos.
     sessions.set(id, { book, mode: 'export', photos: 'preview', network: () => document.networkOrigins });
     try {
-      const cover = await captureBookPreview(renderOrigin + '/render/' + id,
-        { target: { page: 1 }, maxEdge: 320, format: 'jpeg' }, job.signal);
+      const url = renderOrigin + '/render/' + id;
+      // A book with an exterior cover shows its front. Any other shows its first page: one without a cover, one whose
+      // front is still blank, and one whose cover does not render.
+      const front = book.project.cover ? await frontCover(url, job.signal).catch((error) => {
+        if (job.signal.aborted) throw error;
+        return undefined;
+      }) : undefined;
+      const bytes = front
+        ?? (await captureBookPreview(url, { target: { page: 1 }, maxEdge: 320, format: 'jpeg' }, job.signal)).bytes;
       if (document.book !== book || (!closing && document.closing) || job.signal.aborted) return;
-      await recents.refresh(book.folder, book.project.title, 'data:image/jpeg;base64,' + Buffer.from(cover.bytes).toString('base64'));
+      await recents.refresh(book.folder, book.project.title, 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64'));
       state.dirty = false;
       publishRecents();
     } catch (error) {
