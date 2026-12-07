@@ -120,7 +120,9 @@ try {
   await until(async () => (await current(page)).folder === 'Renamed.imageflow', 'Rename updates the live document');
   book = renamed;
   assert.equal((await current(page)).handle, beforeMove.handle);
-  await until(async () => (await (await app.browserWindow(page)).evaluate((window) => window.getTitle())) === 'Renamed', 'Rename updates the native title');
+  // Renaming the file leaves the book's own name: the window keeps its title, and its proxy icon follows the file (#441).
+  await until(async () => (await (await app.browserWindow(page)).evaluate((window) => window.getRepresentedFilename())) === renamed, 'Rename updates the represented file');
+  assert.equal(await (await app.browserWindow(page)).evaluate((window) => window.getTitle()), (await current(page)).project.title);
   const destination = join(work, 'Moved'); await mkdir(destination);
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, destination);
   await command(page, 'move-book');
@@ -131,6 +133,23 @@ try {
   await assert.rejects(stat(join(book, '.imageflow/writer.lock')), { code: 'ENOENT' });
   assert.deepEqual(JSON.parse(await readFile(join(book, 'photos.json'), 'utf8')), beforeMove.photoIndex);
   await ready();
+
+  // The title is renamed in the sidebar, independent of the file: it may hold what a file name cannot (#441).
+  const bookTitle = page.getByRole('textbox', { name: 'Book title', exact: true });
+  const titleBefore = (await current(page)).project.title;
+  await bookTitle.click();
+  await bookTitle.press('Escape');
+  assert.equal(await bookTitle.inputValue(), titleBefore);
+  await bookTitle.click();
+  await bookTitle.fill('Senja: Field / Notes');
+  await bookTitle.press('Enter');
+  await until(async () => (await current(page)).project.title === 'Senja: Field / Notes', 'The sidebar renames the book');
+  await until(async () => (await (await app.browserWindow(page)).evaluate((window) => window.getTitle())) === 'Senja: Field / Notes', 'The window follows the title');
+  assert.equal((await current(page)).folder, 'Renamed.imageflow');
+  await until(() => app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('undo').label === 'Undo Rename book'));
+  await command(page, 'undo');
+  await until(async () => (await current(page)).project.title === titleBefore, 'Undo restores the title');
+  await until(async () => await bookTitle.inputValue() === (titleBefore.trim() || 'Renamed'), 'The field follows Undo');
 
   const beforeRevert = await current(page);
   const files = { project: structuredClone(beforeRevert.project), photoIndex: beforeRevert.photoIndex };

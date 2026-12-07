@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { framePolicy, isNetworkOrigin, renderId, renderIdOrigins } from '../viewer/policy';
+import worker from '../viewer/worker';
+
+// The web viewer's frame policy (viewer/policy.ts, viewer/worker.ts): which network origins a render frame may reach
+// is decided by the viewer and must not be widened by template code, which runs in the frame.
+
+const book = '64a5733a-b6f9-4a2b-906d-b6431114a8ee';
+const viewer = 'https://view.example';
+const render = 'https://render.example';
+const env = {
+  VIEWER_ORIGIN: viewer, RENDER_ORIGIN: render,
+  ASSETS: { fetch: async (request: Request) => new Response(request.method === 'HEAD' ? null : 'asset ' + new URL(request.url).pathname,
+    { headers: { 'Content-Type': 'text/html', 'X-Asked': request.method } }) },
+};
+const get = (url: string, headers: Record<string, string> = {}) => worker.fetch(new Request(url, { headers }), env);
+const directive = (response: Response, name: string) =>
+  (response.headers.get('Content-Security-Policy') ?? '').split('; ').find((part) => part.startsWith(name + ' '));
+
+test('only plain https origins count as network origins', () => {
+  for (const origin of ['https://tiles.example.org', 'https://a.b:8443']) assert.equal(isNetworkOrigin(origin), true, origin);
+  for (const origin of ['http://tiles.example.org', 'https://tiles.example.org/', 'https://tiles.example.org/x', 'https://*.example.org',
+    "https://a.example; script-src *", 'https://a.example https://b.example', 'https://A.example', 'data:', '', undefined, 3]) {
+    assert.equal(isNetworkOrigin(origin), false, String(origin));
+  }
+});
+
+test('a render ID carries the allowed origins and nothing else', () => {
+  assert.equal(renderId(book), 'book-' + book);
+  assert.deepEqual(renderIdOrigins(renderId(book)), []);
+  const id = renderId(book, ['https://b.example', 'https://a.example', 'https://b.example', 'https://evil.example; script-src *']);
+  assert.match(id, /^[\w-]+$/, 'the ID is one path segment');
+  assert.deepEqual(renderIdOrigins(id), ['https://a.example', 'https://b.example']);
+  const forged = (value: unknown) => 'book-' + book + '_' + Buffer.from(JSON.stringify(value)).toString('base64url');
+  assert.equal(renderIdOrigins(forged(['https://a.example; script-src *'])), undefined);
+  assert.equal(renderIdOrigins(forged('https://a.example')), undefined);
+  assert.equal(renderIdOrigins('book-' + book + '_!!'), undefined);
+  assert.equal(renderIdOrigins('toString'), undefined);
+});
+
+test('a frame the viewer opens gets the origins its address names; one that navigates itself gets none', async () => {
+  const id = renderId(book, ['https://tiles.example.org']);
+  const opened = await get(render + '/render/' + id + '?view=present', { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'same-site' });
+  assert.equal(opened.status, 200);
+  assert.equal(await opened.text(), 'asset /frame.html');
+  assert.equal(directive(opened, 'connect-src'), "connect-src 'self' https://tiles.example.org");
+  assert.equal(directive(opened, 'frame-ancestors'), 'frame-ancestors ' + viewer);
+  assert.equal(directive(opened, 'sandbox'), 'sandbox allow-scripts allow-same-origin');
+  const unopened: Record<string, string>[] = [{ 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'same-origin' }, { 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'none' },
+    { 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'same-site' }, {}];
+  for (const headers of unopened) {
+    const response = await get(render + '/render/' + id, headers);
+    assert.equal(directive(response, 'connect-src'), "connect-src 'self'", JSON.stringify(headers));
+    assert.equal(directive(response, 'worker-src'), undefined, JSON.stringify(headers));
+  }
+  assert.equal(framePolicy([], viewer).includes('https://tiles'), false);
+  assert.equal((await get(render + '/render/book-' + book + '_xx', { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'same-site' })).status, 404);
+});
+
+test('each origin serves only its own pages', async () => {
+  const page = await get(viewer + '/');
+  assert.equal(await page.text(), 'asset /index.html');
+  assert.equal(directive(page, 'frame-src')?.startsWith('frame-src ' + render), true);
+  assert.equal(directive(page, 'frame-ancestors'), "frame-ancestors 'none'");
+  assert.equal((await get(render + '/bridge.html')).status, 200);
+  assert.equal((await get(render + '/sw.js')).status, 200);
+  assert.equal((await get(viewer + '/assets/x.js')).status, 200);
+  assert.equal((await get(render + '/assets/x.js')).status, 200);
+  // The viewer's page on the render origin would run beside template code; the render origin's pages have no place on
+  // the viewer's. What the service worker answers (/render/<id>/data) is never the Worker's to serve.
+  for (const url of [render + '/', render + '/index.html', viewer + '/bridge.html', viewer + '/sw.js', viewer + '/frame.html', render + '/frame.html',
+    viewer + '/render/book-' + book, render + '/render/book-' + book + '/data', 'https://other.example/']) {
+    assert.equal((await get(url)).status, 404, url);
+  }
+  assert.equal((await worker.fetch(new Request(viewer + '/', { method: 'POST' }), env)).status, 405);
+  // A HEAD request asks the files for no body either, and still gets the page's headers.
+  const head = await worker.fetch(new Request(viewer + '/', { method: 'HEAD' }), env);
+  assert.equal(head.headers.get('X-Asked'), 'HEAD');
+  assert.equal(directive(head, 'frame-ancestors'), "frame-ancestors 'none'");
+});

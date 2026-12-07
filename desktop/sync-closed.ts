@@ -55,6 +55,13 @@ export class ClosedBookSyncs {
     await this.locked(folder, () => this.options.service.syncAgain(folder, options));
     this.run(folder, backend);
   }
+  /**
+   * Sends what changed in a closed book that syncs here, such as a rename from the Start or Sync window (#441), as its
+   * next open would: in the background, pushing or fast-forwarding only.
+   */
+  send(folder: string) {
+    this.run(folder, this.options.backend());
+  }
   private async locked(folder: string, step: () => Promise<unknown>) {
     await this.stop(folder);
     const release = await this.options.lock(folder);

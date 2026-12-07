@@ -166,7 +166,7 @@ try {
   await menuAction(instance, 'Open project…');
   await window.locator('.status-error').waitFor();
   assert.match(await status.textContent(), /project\.json.*schemaVersion/);
-  assert.equal(await (await instance.browserWindow(window)).evaluate((window) => window.getTitle()), 'FieldNotes');
+  assert.equal(await (await instance.browserWindow(window)).evaluate((window) => window.getTitle()), 'Senja · Field Notes');
 
   await menuAction(instance, 'Reload');
   await window.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current][data-ready]'));

@@ -225,7 +225,23 @@ try {
   await ready(reopened);
   assert.equal((await current(reopened)).project.title, 'Still working');
   assert.equal((await chooser.evaluate(() => window.imageflow.recentDocuments())).value.find((book) => book.path === second).id, secondRecent.id);
+  // Renaming from the Start window renames the book, not its file (#441): an open book through its window, with Undo.
+  assert.ok(!(await chooser.evaluate((id) => window.imageflow.renameRecent(id, 'Open: renamed'), secondRecent.id)).error);
+  assert.equal((await current(reopened)).project.title, 'Open: renamed');
+  await (async () => { for (let i = 0; i < 200 && await reopened.evaluate(() => document.title) !== 'Open: renamed'; i++) await new Promise((resolve) => setTimeout(resolve, 20)); })();
+  assert.equal(await reopened.evaluate(() => document.title), 'Open: renamed');
+  assert.equal((await chooser.evaluate(() => window.imageflow.recentDocuments())).value.find((book) => book.path === second).title, 'Open: renamed');
   await reopened.close();
+  // A closed book is saved where it is; its file keeps its name. Renamed right as its window closes, it waits for the
+  // window to let go of it.
+  const closedRename = await chooser.evaluate((id) => window.imageflow.renameRecent(id, '  Closed / renamed  '), secondRecent.id);
+  assert.ok(!closedRename.error, JSON.stringify(closedRename));
+  assert.equal(JSON.parse(await readFile(join(second, 'project.json'), 'utf8')).title, 'Closed / renamed');
+  const renamedRecent = (await chooser.evaluate(() => window.imageflow.recentDocuments())).value.find((book) => book.id === secondRecent.id);
+  assert.deepEqual([renamedRecent.title, renamedRecent.path], ['Closed / renamed', second]);
+  await chooser.locator('.recent-description strong', { hasText: 'Closed / renamed' }).waitFor();
+  assert.match((await chooser.evaluate((id) => window.imageflow.renameRecent(id, '   '), secondRecent.id)).error, /title/);
+  assert.ok(!(await chooser.evaluate((id) => window.imageflow.renameRecent(id, 'Still working'), secondRecent.id)).error);
   const moved = join(work, 'Moved.imageflow');
   await rename(second, moved);
   await chooser.reload({ waitUntil: 'domcontentloaded' });

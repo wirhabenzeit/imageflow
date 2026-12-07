@@ -36,7 +36,7 @@ export const channels = {
   presentationState: 'presentation:state', presentationSpread: 'presentation:spread', presentationClose: 'presentation:close', presentationClosed: 'presentation:closed',
   showAssets: 'document:show-assets', showTemplates: 'library:show', templatePreview: 'library:preview',
   current: 'document:current', appError: 'app:error', appNotice: 'app:notice', previewProgress: 'project:preview-progress', leftoverFiles: 'project:leftover-files',
-  recents: 'app:recents', recentsChanged: 'app:recents-changed', recentAction: 'app:recent-action',
+  recents: 'app:recents', recentsChanged: 'app:recents-changed', recentAction: 'app:recent-action', renameRecent: 'app:rename-recent',
   libraryRemote: 'books:remote', libraryBook: 'books:book', libraryAction: 'books:action', downloads: 'books:downloads', downloadsChanged: 'books:downloads-changed',
   sourceCommand: 'document:source-command', templateAction: 'library:action', sourceAction: 'document:source-action', saveCopy: 'document:save-copy',
   chooseStarter: 'app:choose-starter', documentAction: 'document:action',
@@ -368,6 +368,8 @@ export type DesktopApi = {
   recentDocuments(): Promise<Result<RecentDocument[]>>;
   onRecentsChanged(listener: () => void): () => void;
   recentDocument(id: string, action: 'open' | 'locate' | 'remove' | 'reveal'): Promise<Result<null>>;
+  /** Renames a book on this Mac from the Start or Sync window, open or closed: its title, not its file (#441). */
+  renameRecent(id: string, title: string): Promise<Result<null>>;
   /** The books on the configured remote, for the Start window: kept for the session; `refresh` reads the remote again. */
   libraryRemote(refresh?: boolean): Promise<Result<LibraryRemote | null>>;
   /** A book on the remote as its library row shows it, loaded as the row comes into view. */

@@ -1,6 +1,6 @@
 import { BrowserWindow, screen } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
-import { bookName } from '../src/book-name';
+import { bookTitle } from '../src/book-name';
 import { presentationURL } from '../src/desktop';
 import type { DocumentSession } from './document-session';
 import { coverInstance } from '../src/project';
@@ -27,6 +27,11 @@ export class PresentationWindows {
     return [...this.entries.values()].find(({ window }) => !window.isDestroyed() && event.sender === window.webContents &&
       event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === presentationURL);
   }
+  /** The book was renamed, or changed: its presentation is named by its title. */
+  retitle(document: DocumentSession) {
+    const window = this.entries.get(document)?.window;
+    if (window && !window.isDestroyed()) window.setTitle('Presentation — ' + bookTitle(document.book.project.title, document.book.folder));
+  }
   show(document: DocumentSession, spread: string) {
     if (document.closing || document.window.isDestroyed()) throw new Error('This book is closing.');
     if (!presentable(document, spread)) throw new Error('Choose a spread to present.');
@@ -50,7 +55,7 @@ export class PresentationWindows {
     let window: BrowserWindow;
     try {
       window = new BrowserWindow({ ...options, webPreferences: { ...options.webPreferences, backgroundThrottling: false },
-        ...display.bounds, title: 'Presentation — ' + bookName(document.book.folder),
+        ...display.bounds, title: 'Presentation — ' + bookTitle(document.book.project.title, document.book.folder),
         frame: false, show: false, backgroundColor: '#111111', roundedCorners: false, hasShadow: false,
         resizable: false, minimizable: false, maximizable: false, fullscreenable: !mac, fullscreen: !mac && !this.options.hidden() });
     } catch (error) { restore(); throw error; }
