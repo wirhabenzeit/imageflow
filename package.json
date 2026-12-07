@@ -16,8 +16,10 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "start": "npm run build && node scripts/stage-desktop.mjs && electron .build/desktop",
-    "build": "npm run generate:authoring && tsc --noEmit && tsc -p sample/starter/template && tsc -p sample/calendar/template && tsc -p sample/typography/template && tsc -p tests/types && vite build",
+    "build": "npm run generate:authoring && tsc --noEmit && tsc -p sample/starter/template && tsc -p sample/calendar/template && tsc -p sample/typography/template && tsc -p tests/types && tsc -p viewer && vite build",
     "package:mac": "npm run build && node scripts/package-mac.mjs",
+    "viewer:build": "tsc -p viewer && vite build --config viewer/vite.config.ts",
+    "viewer:dev": "vite build --config viewer/vite.config.ts --mode development && npx wrangler dev --config viewer/wrangler.jsonc --env local --port 5173 --ip 127.0.0.1",
     "test:unit": "node scripts/test-unit.mjs",
     "test:unit:full": "node scripts/test-unit.mjs --full",
     "feeds:generate": "node scripts/generate-update-feeds.mjs",
@@ -63,6 +65,7 @@
     "@vitejs/plugin-react": "5.1.4",
     "electron": "45.2.3",
     "esbuild": "0.28.2",
+    "esbuild-wasm": "0.28.2",
     "playwright-core": "1.57.0",
     "typescript": "5.9.3",
     "vite": "7.3.8"
