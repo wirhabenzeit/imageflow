@@ -183,7 +183,9 @@ body { margin: 0; }
 .canvas { outline: none; }
 .canvas:focus-visible:not([data-pointer-focus]) { outline: 1px solid var(--edge); outline-offset: -1px; }
 .canvas:not(:has(.stage)) { display: grid; place-items: center; }
-.stage { --canvas-fit-width: min(100cqw, calc((100cqh - 64px) * var(--aspect, 100) + 64px));
+/* A whole number of pixels: the book frame is then exactly as wide inside as the app measures it, wherever the stage
+   lies, so a frame the app has not scaled is drawn at exactly the size it was laid out at (BookFrame). */
+.stage { --canvas-fit-width: round(down, min(100cqw, calc((100cqh - 64px) * var(--aspect, 100) + 64px)), 1px);
   position: relative; margin: 0 auto; width: calc(var(--canvas-fit-width) * var(--canvas-zoom, 1)); cursor: default; }
 .canvas-artwork-clip { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
 .canvas-artwork { position: absolute; inset: 0 auto auto 0; width: var(--canvas-fit-width);

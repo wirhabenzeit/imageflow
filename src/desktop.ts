@@ -534,6 +534,10 @@ export type Rect = { x: number; y: number; width: number; height: number };
 // book view is laid out as a grid; the frame fits the canvas width and reports the height of all rows.
 export type BookGeometry = {
   type: 'geometry'; width: number; height: number; columns?: number;
+  // The frame width this layout fits. While the window is resized the app keeps the frame at this width and scales it
+  // (BookFrame); when it does give the frame a new width, it fits the last geometry to it itself (refitBookGeometry)
+  // until the frame reports the layout it made for it.
+  fitWidth?: number;
   // `zoom` is the preview's scale of the sheet: its rectangle here divided by its printed size in CSS pixels.
   sheets: (Rect & { spread: string; zoom?: number })[];
   // `upright` is false when template CSS rotates or skews the box, so its rectangle is only a bounding box.
