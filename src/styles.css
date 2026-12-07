@@ -1164,7 +1164,9 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
   font: 13px/1.45 var(--ui-font, -apple-system, BlinkMacSystemFont, system-ui, sans-serif); }
 .presentation .book-frame { position: absolute; inset: 0; width: 100%; height: 100% !important; border: 0; pointer-events: none; }
 .presentation-overview .book-frame { pointer-events: auto; }
-.presentation-cover { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; background: #111; }
+/* One track of the cover's own size, not of its content's: the sheet's `min(100%, …)` then measures against the screen
+   in WebKit too, where a cover wider than the screen otherwise took its width from the height alone. */
+.presentation-cover { position: absolute; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 24px; background: #111; }
 /* Transparent, not hidden, so the cover is drawn and ready before it is shown. Its frame must not take the overview's
    clicks either: the overview's `pointer-events: auto` on every book frame would otherwise win over the cover's none. */
 .presentation-cover-hidden { opacity: 0; pointer-events: none; }
