@@ -67,6 +67,8 @@ const storedPrefix = /^(?:ph|tx|fl)-[a-f0-9-]{12}-/;
 export type CopyOptions = MaterializeOptions & {
   /** A photo without a file its provider could not produce: its entry stays as it was, and the others are copied. */
   failed?: (source: PhotoSourceEntry, problem: string) => void;
+  /** Duplicate: the copy keeps the book's title rather than taking its file name (#441). A move always keeps it. */
+  keepTitle?: boolean;
 };
 const isProvided = (source: SourceEntry): source is PhotoSourceEntry => source.kind === 'photo' && !isFileLocator(source.locator);
 
@@ -425,7 +427,7 @@ export async function saveDocumentCopy(source: OpenProject, destination: string,
     // Without all files included, a photo without a file is copied as its entry: that it changed in its source, or that a
     // preview of it came, changes nothing of the copy.
     if (includeAssets ? before.revision !== after.revision || before.observation !== after.observation : before.content !== after.content) throw new Error('Assets changed while preparing the saved copy. Retry after the external save finishes.');
-  }, { keepLineage });
+  }, { keepLineage, keepTitle: keepLineage || options.keepTitle });
   if (!includeAssets) await transferSourceAccess(book.folder, result, sourceEntries(book));
   // A copy of the user's own book is theirs too (ADR 0006).
   await transferBookTrust(book.folder, result);

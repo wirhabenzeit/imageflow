@@ -15,7 +15,7 @@ import type { ContextMenuItem, ContextMenuResult } from '../src/desktop';
 import type { RegisteredCommand } from '../src/commands';
 import { lightroomUpdateLabel, propertyCommand } from '../src/photo-view';
 import { sourceProperties } from '../src/source-properties';
-import { bookName } from '../src/book-name';
+import { bookName, bookTitle } from '../src/book-name';
 import { collectSources, CopyCancelled, relocateSource, relinkFolder, saveDocumentCopy, removeSources, renameSource } from './source-actions';
 import { fileAppById, fileAppFor } from './providers/file-apps';
 import { originalPath } from './source-store';
@@ -47,7 +47,7 @@ import { channels, popupShortcuts, gridColumns, spreadCommands, desktopScheme, e
 import type { AgentLeaseReply, BookMenuState, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
 import type { ProjectFiles } from '../src/project';
 import { renderPolicy } from './csp';
-import { assetTypes, loadProject, renderData, TemplateCompileError } from './project';
+import { assetTypes, loadProject, renderData, TemplateCompileError, updateProject } from './project';
 import type { OpenProject } from './project';
 import { photoFile } from './photos';
 import { captureBookPreview, checkBookRender } from './preview';
@@ -533,7 +533,7 @@ function showTemplates() {
 function showAssets(document: DocumentSession, accept: string[]) {
   const current = assetsWindows.get(document);
   if (current && !current.window.isDestroyed()) { current.accept = accept; focus(current.window); return; }
-  const owner = new BrowserWindow({ title: 'Assets — ' + bookName(document.book.folder), width: 760, height: 480,
+  const owner = new BrowserWindow({ title: 'Assets — ' + bookTitle(document.book.project.title, document.book.folder), width: 760, height: 480,
     minWidth: 560, minHeight: 340, show: false, parent: document.window, webPreferences: windowOptions() });
   assetsWindows.set(document, { window: owner, accept });
   secureWindow(owner);
@@ -546,7 +546,7 @@ function showAssets(document: DocumentSession, accept: string[]) {
 function publishAssets(document: DocumentSession) {
   const owner = assetsWindows.get(document)?.window;
   if (owner && !owner.isDestroyed() && !document.closing) {
-    owner.setTitle('Assets — ' + bookName(document.book.folder));
+    owner.setTitle('Assets — ' + bookTitle(document.book.project.title, document.book.folder));
     owner.webContents.send(channels.changed, { value: document.summary });
   }
 }
@@ -1277,7 +1277,7 @@ async function moveBook(document: DocumentSession, renameOnly: boolean) {
     const identity = await documentIdentity(document.book.folder);
     for (const [key, value] of identities) if (value === document) identities.delete(key);
     identities.set(identity.identity, document);
-    await recents.remember(document.book.folder, bookName(document.book.folder), oldRecent?.id);
+    await recents.remember(document.book.folder, document.book.project.title, oldRecent?.id);
     publishRecents(); await saveDevState();
   });
   if ('error' in result) throw new Error(result.error);
@@ -1368,7 +1368,7 @@ async function askRemoved(document: DocumentSession, owner = document.window) {
   if (document.closing || owner.isDestroyed()) return;
   const { response } = await dialog.showMessageBox(owner, { type: 'question', buttons: ['Keep Here Only', 'Sync Again', 'Cancel'], defaultId: 0, cancelId: 2,
     message: 'This book was deleted from sync on another Mac.',
-    detail: 'Keep “' + bookName(document.book.folder) + '” on this Mac only, or sync it again as a new book? Copies on other Macs stay as they are.' });
+    detail: 'Keep “' + bookTitle(document.book.project.title, document.book.folder) + '” on this Mac only, or sync it again as a new book? Copies on other Macs stay as they are.' });
   if (document.closing) return;
   if (response === 0) await document.stopSyncing();
   else if (response === 1) await syncAgainDocument(document, owner);
@@ -1455,7 +1455,7 @@ async function offerSyncCopy(document: DocumentSession, owner = document.window)
   }
   const home = homedir();
   const shown = original && (original === home || original.startsWith(home + '/')) ? '~' + original.slice(home.length) : original;
-  const { response } = await dialog.showMessageBox(owner, { type: 'question', ...syncCopyQuestion({ title: document.book.project.title || bookName(document.book.folder),
+  const { response } = await dialog.showMessageBox(owner, { type: 'question', ...syncCopyQuestion({ title: bookTitle(document.book.project.title, document.book.folder),
     backend: connection.name, icloud: syncService.kind === 'icloud', ...(shown ? { original: shown } : {}) }) });
   if (document.closing) return 'done';
   if (response === 1) { await document.makeSeparateBook(); return 'done'; }
@@ -1493,21 +1493,56 @@ async function startClosed(owner: BrowserWindow, folder: string, again = false) 
     }
   }
 }
+/**
+ * Rename from the Start window (#441): the title is the book's own name, so this is an edit of the book like any other,
+ * saved where the book is and synced with it. An open book takes it through its session, as an edit from its Assets
+ * window does, so its window, Undo and sync follow. A closed one is held as a closed sync holds it (the writer lock, which
+ * another ImageFlow or a running closed sync keeps), saved, and released.
+ */
+async function renameRecentBook(entry: { path: string }, title: string) {
+  const { identity, folder } = await documentIdentity(entry.path);
+  const open = identities.get(identity);
+  if (open) {
+    const result = await open.run(async () => {
+      if (open.book.readOnly) throw new Error('This book cannot be renamed. Use File → New Book… to make an editable copy.');
+      if (open.book.project.title === title) return;
+      const next = await open.projectSession.save({ project: { ...open.book.project, title }, photoIndex: open.book.photoIndex }, 'Rename book');
+      open.notify({ value: open.activate(next) });
+    });
+    if ('error' in result) throw new Error(result.error);
+    return;
+  }
+  // A closed sync of the book lets go of it first; it is sent again with the new title below.
+  await closedSyncs.stop(folder);
+  const { book, close } = await holdClosedBook(folder);
+  let renamed = false;
+  try {
+    if (book.project.title !== title) {
+      await updateProject(book, { project: { ...book.project, title }, photoIndex: book.photoIndex }, false, { origin: 'app', label: 'Rename book' });
+      renamed = true;
+    }
+  } finally { await close(); }
+  await recents.refresh(folder, title, undefined, book.project.bookId);
+  // A book that syncs here sends its new title now, so other Macs and the library see it before the book is next opened.
+  if (renamed && syncsWithRemote(await readSyncState(folder).catch(() => undefined), await configuredRemoteId()) === true) closedSyncs.send(folder);
+}
+/** A closed book, under the writer lock and loaded without previews, for a sync or a rename. */
+async function holdClosedBook(folder: string) {
+  const release = await acquireProjectLock(folder);
+  const close = async () => {
+    await SourceStore.release(folder).catch((error) => console.warn('ImageFlow could not release book sources', error));
+    await AssetFacts.release(folder).catch((error) => console.warn('ImageFlow could not release asset facts', error));
+    await release();
+  };
+  try {
+    // As when a book opens, it waits for no previews; those it wants come when it is open.
+    const stopCollecting = backgroundPreviews(await realpath(folder), { wanted: () => {}, problem: () => undefined });
+    return { book: await loadProject(folder, cache).finally(stopCollecting), close };
+  } catch (error) { await close(); throw error; }
+}
 /** The first syncs of books turned on in the Sync window while they are closed. */
 const closedSyncs = new ClosedBookSyncs({ service: syncService, backend: () => JSON.stringify(settings.value.sync ?? null), lock: acquireProjectLock, device: macName(),
-  hold: async (folder) => {
-    const release = await acquireProjectLock(folder);
-    const done = async () => {
-      await SourceStore.release(folder).catch((error) => console.warn('ImageFlow could not release book sources', error));
-      await AssetFacts.release(folder).catch((error) => console.warn('ImageFlow could not release asset facts', error));
-      await release();
-    };
-    try {
-      // As when a book opens, it waits for no previews; those it wants come when it is open.
-      const stopCollecting = backgroundPreviews(await realpath(folder), { wanted: () => {}, problem: () => undefined });
-      return { book: await loadProject(folder, cache).finally(stopCollecting), close: done };
-    } catch (error) { await done(); throw error; }
-  },
+  hold: holdClosedBook,
   cover: recentCover,
   changed: () => publishSyncBooks(),
   synced: (folder, book) => {
@@ -2923,6 +2958,17 @@ void app.whenReady().then(async () => {
     } finally { publishRecents(); }
   });
   ipcMain.handle(channels.downloads, (event) => libraryOwner(event) ? downloads.list() : []);
+  ipcMain.handle(channels.renameRecent, async (event, id: unknown, title: unknown) => {
+    if (!libraryOwner(event) || typeof id !== 'string' || typeof title !== 'string') return { error: 'Request is only available to the Start and Sync windows.' };
+    const name = title.trim();
+    if (!name || name.length > 200) return { error: 'Give the book a title of up to 200 characters.' };
+    try {
+      if (quitting || preparingQuit) throw new Error('ImageFlow is closing.');
+      await renameRecentBook(await recents.get(id), name);
+      publishRecents();
+      return { value: null };
+    } catch (error) { publishRecents(); return { error: errorMessage(error) }; }
+  });
   ipcMain.handle(channels.recentAction, async (event, id: string, action: 'open' | 'locate' | 'remove' | 'reveal') => {
     const owner = action === 'open' || action === 'reveal' ? libraryOwner(event) : startOwner(event);
     if (!owner || typeof id !== 'string') return { error: 'Request is only available to the start window.' };
@@ -3167,11 +3213,11 @@ void app.whenReady().then(async () => {
     const icloud = syncService.kind === 'icloud' && !!(await readSyncState(document.book.folder).catch(() => undefined))?.lastSynced
       ? 'The copy syncs as a new book. iCloud cannot copy its originals, so they are uploaded again and count toward your iCloud storage a second time.' : undefined;
     const choice = await showSavePanel<[boolean]>(document.window, { title: 'Duplicate Book', buttonLabel: 'Duplicate',
-      defaultPath: join(app.getPath('documents'), bookName(document.book.folder) + ' Copy.imageflow'), filter: { name: 'ImageFlow Book', extension: 'imageflow' } },
+      defaultPath: join(app.getPath('documents'), downloadName(bookTitle(document.book.project.title, document.book.folder)) + ' Copy.imageflow'), filter: { name: 'ImageFlow Book', extension: 'imageflow' } },
     { label: 'Include all files', value: true, note: [linked, icloud].filter(Boolean).join('\n\n') || undefined });
     if (!choice) return null;
     let folder: string;
-    try { folder = await document.copying(document.window, (options) => saveDocumentCopy(document.book, choice.filePath, choice.values[0], undefined, false, options), 'Duplicating book'); }
+    try { folder = await document.copying(document.window, (options) => saveDocumentCopy(document.book, choice.filePath, choice.values[0], undefined, false, { ...options, keepTitle: true }), 'Duplicating book'); }
     catch (error) { if (error instanceof CopyCancelled) return null; throw error; }
     await openDocument(folder);
     return null;

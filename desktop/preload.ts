@@ -55,6 +55,7 @@ const api: DesktopApi = {
   recentDocuments: () => ipcRenderer.invoke(channels.recents),
   onRecentsChanged: (listener) => listen(channels.recentsChanged, listener),
   recentDocument: (id, action) => ipcRenderer.invoke(channels.recentAction, id, action),
+  renameRecent: (id, title) => ipcRenderer.invoke(channels.renameRecent, id, title),
   libraryRemote: (refresh) => ipcRenderer.invoke(channels.libraryRemote, refresh),
   libraryBook: (bookId) => ipcRenderer.invoke(channels.libraryBook, bookId),
   libraryAction: (request) => ipcRenderer.invoke(channels.libraryAction, request),

@@ -3,7 +3,7 @@ import type { DesktopApi, ProjectSummary } from './desktop';
 import { usePhotoView } from './PhotoViewMenu';
 import { isPhotoViewCommand } from './photo-view';
 import { sourceList } from './source-items';
-import { bookName } from './book-name';
+import { bookTitle } from './book-name';
 import { QuickLook } from './Sources';
 import { shownAssetUsage } from './asset-usage';
 import type { SourceRef } from './source-items';
@@ -28,7 +28,7 @@ export function AssetsWindow({ api }: { api?: DesktopApi }) {
   // The assets Manage Assets showed under its filter when Quick Look opened: what it steps through.
   const [quickIds, setQuickIds] = useState<readonly string[]>();
   const [error, setError] = useState('');
-  useEffect(() => { if (summary) document.title = 'Assets — ' + bookName(summary.folder); }, [summary?.folder]);
+  useEffect(() => { if (summary) document.title = 'Assets — ' + bookTitle(summary.project.title, summary.folder); }, [summary?.folder, summary?.project.title]);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
   const retry = async (book: ProjectSummary) => {

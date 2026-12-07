@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { libraryUpdateLabel, useUpdateState } from './useUpdateState';
 import type { KeyboardEvent, MouseEvent } from 'react';
-import { bookName } from './book-name';
+import { bookTitle } from './book-name';
 import { libraryRows } from './book-library';
 import type { LibraryRow } from './book-library';
 import { DownloadProgress } from './DownloadProgress';
+import { RowTitleField } from './RowTitleField';
 import type { BookDownload, BookStorage, DesktopApi, LibraryAction, LibraryBook, LibraryRemote, PopupItem, RecentDocument, SyncBook, SyncCleanUpPlan, SyncStatus, UnusedStorage } from './desktop';
 import type { AppSettings } from './settings';
 import { syncPlace, syncRows, syncRowState, syncSwitch } from './sync-rows';
@@ -40,6 +41,8 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   const [unused, setUnused] = useState<Record<string, UnusedStorage | null | { error: string }>>({});
   const [switching, setSwitching] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
+  // The book on this Mac whose title is being edited in its row (#441).
+  const [renaming, setRenaming] = useState<string>();
   // Bumped when the list is read again: rows ask for what they show of the remote again, and keep it until it is here.
   const [reload, setReload] = useState(0);
 
@@ -150,6 +153,19 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
     else if (bookId) void library({ action, bookId });
   }
 
+  /** Renames the book, open or closed, by its title: its file keeps its name. The row shows the new title at once. */
+  async function rename(book: RecentDocument, title: string | undefined) {
+    setRenaming(undefined);
+    const next = title?.trim();
+    if (!api || !next || next === book.title) return;
+    setError('');
+    setRecents((current) => current?.map((entry) => entry.id === book.id ? { ...entry, title: next } : entry));
+    const result = await api.renameRecent(book.id, next).catch(() => failed);
+    if ('error' in result) setError(result.error);
+    const local = await api.recentDocuments().catch(() => failed);
+    if ('value' in local) setRecents(local.value);
+  }
+
   /** The other actions of a row, in its context menu. */
   async function menu(row: LibraryRow, point?: { x: number; y: number }) {
     if (!api) return;
@@ -166,11 +182,14 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
       if (row.state === 'removed') items.push({ id: 'keep-here', label: 'Keep Here Only' }, { id: 'sync-again', label: 'Sync Again' });
       else items.push(on ? { id: 'stop', label: 'Stop Syncing on This Mac…' } : { id: 'start', label: 'Start Syncing' });
       if (row.onRemote && row.state !== 'newer') items.push({ id: 'delete', label: 'Delete from Sync…' });
-      items.push({ type: 'separator' }, { id: 'open', label: 'Open' }, { id: 'reveal', label: 'Show in Finder' });
+      items.push({ type: 'separator' }, { id: 'open', label: 'Open' }, { id: 'reveal', label: 'Show in Finder' },
+        // A book a newer ImageFlow synced is that version's to rename.
+        { id: 'rename', label: 'Rename…', enabled: row.state !== 'newer' });
     }
     const chosen = await api.popupMenu(items, point);
     if (!chosen) return;
-    if (chosen === 'open' || chosen === 'reveal') {
+    if (chosen === 'rename' && row.kind === 'local') setRenaming(row.book.id);
+    else if (chosen === 'open' || chosen === 'reveal') {
       const result = await api.recentDocument(keyOf(row), chosen).catch(() => failed);
       if ('error' in result) setError(result.error);
     } else if (chosen === 'cancel-download' || chosen === 'download' || chosen === 'update' || row.kind === 'remote') { if (bookId) void library({ action: chosen as 'download', bookId }); }
@@ -198,7 +217,8 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
           state={syncRowState(row, { download: downloading(row), view: busyWith(row)?.view, status: row.kind === 'local' ? statuses[row.book.id] : undefined,
             details: offered(row) ? details[bookIdOf(row) ?? ''] : undefined, switching: row.kind === 'local' && switching[row.book.id] })}
           disabled={!settings || (row.kind === 'local' && (switching[row.book.id] || row.state === 'checking'))} turn={() => { if (row.kind === 'local') void turn(row); }}
-          act={(action) => act(row, action)} cancel={() => { const bookId = bookIdOf(row); if (bookId) void library({ action: 'cancel-download', bookId }); }} menu={(point) => void menu(row, point)} />)}
+          act={(action) => act(row, action)}
+          renaming={row.kind === 'local' && renaming === row.book.id ? (title) => void rename(row.book, title) : undefined} cancel={() => { const bookId = bookIdOf(row); if (bookId) void library({ action: 'cancel-download', bookId }); }} menu={(point) => void menu(row, point)} />)}
         {recents && remote !== undefined && !rows.length && <p className="sync-empty">No books on this Mac or in {name}.</p>}
       </div>
     </div>
@@ -209,11 +229,13 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   </main>;
 }
 
-function Row({ row, place, details, size, unused, look, download, state, disabled, turn, act, cancel, menu, updateLabel }: { row: LibraryRow; place: string; details?: LibraryBook | { error: string };
-  size?: BookStorage | 'unknown' | 'counting'; unused?: UnusedStorage | null | { error: string }; look: (again: boolean) => void; download?: BookDownload; state: SyncRowState; disabled: boolean; turn: () => void; act: (action: NonNullable<SyncRowState['action']>) => void; cancel: () => void;
+function Row({ row, place, details, size, unused, look, download, state, disabled, turn, act, renaming, cancel, menu, updateLabel }: { row: LibraryRow; place: string; details?: LibraryBook | { error: string };
+  size?: BookStorage | 'unknown' | 'counting'; unused?: UnusedStorage | null | { error: string }; look: (again: boolean) => void; download?: BookDownload; state: SyncRowState; disabled: boolean; turn: () => void; act: (action: NonNullable<SyncRowState['action']>) => void;
+  /** Set while the book's title is edited in the row; told the new title, or `undefined` for none. */
+  renaming?: (title: string | undefined) => void; cancel: () => void;
   menu: (point?: { x: number; y: number }) => void; updateLabel: string }) {
   const loaded = details && 'title' in details ? details : undefined;
-  const title = row.kind === 'local' ? bookName(row.book.path) : loaded ? (loaded.newer ? 'A book from a newer ImageFlow' : loaded.title || 'Untitled') : details ? 'Cannot be read now' : 'Loading…';
+  const title = row.kind === 'local' ? bookTitle(row.book.title, row.book.path) : loaded ? (loaded.newer ? 'A book from a newer ImageFlow' : loaded.title || 'Untitled') : details ? 'Cannot be read now' : 'Loading…';
   const cover = row.kind === 'local' ? row.book.cover : loaded?.cover;
   // A book that is being downloaded will sync here.
   const on = syncSwitch(row) ?? (download ? true : undefined);
@@ -226,7 +248,8 @@ function Row({ row, place, details, size, unused, look, download, state, disable
   const ask = (again: boolean) => storage ? () => look(again) : undefined;
   return <div className="sync-row" role="row" onPointerEnter={ask(true)} onPointerMove={ask(false)} onFocus={ask(true)} tabIndex={0} aria-label={title} data-book={bookIdOf(row)} data-state={row.state} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
     <span className="sync-cover" role="cell">{cover ? <img src={cover} alt="" /> : <img className="sync-cover-icon" src={bookIcon} alt="" />}</span>
-    <span className="sync-book" role="cell"><strong title={row.kind === 'local' ? row.book.path : undefined}>{title}</strong><span>{place}</span></span>
+    <span className="sync-book" role="cell">{renaming ? <RowTitleField title={title} done={renaming} />
+      : <strong title={row.kind === 'local' ? row.book.path : undefined}>{title}</strong>}<span>{place}</span></span>
     <span className="sync-size" role="cell" title={about} aria-label={about}>{storage ? formatStorage(storage.bytes) : size === 'counting' ? '' : '–'}</span>
     <span className={'sync-state' + (state.tone ? ' sync-state-' + state.tone : '')} role="cell" title={state.detail}>
       {download ? <DownloadProgress download={download} title={title} cancel={cancel} /> : <>

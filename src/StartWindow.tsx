@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { libraryUpdateLabel, useUpdateState } from './useUpdateState';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import { bookName } from './book-name';
+import { bookTitle } from './book-name';
 import { libraryRows, libraryStateLabels } from './book-library';
 import type { LibraryRow } from './book-library';
 import { DownloadProgress } from './DownloadProgress';
+import { RowTitleField } from './RowTitleField';
 import type { BookDownload, DesktopApi, LibraryAction, LibraryBook, LibraryRemote, PopupItem, RecentDocument } from './desktop';
 import brandMark from '../resources/brand/logo/imageflow-mark.svg';
 import bookIcon from '../resources/brand/book.svg';
@@ -28,6 +29,8 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
   const [busy, setBusy] = useState<string | false>(false);
   const [error, setError] = useState('');
   const [downloads, setDownloads] = useState<BookDownload[]>([]);
+  // The book on this Mac whose title is being edited in its row (#441).
+  const [renaming, setRenaming] = useState<string>();
   const asked = useRef(new Set<string>());
   // Bumped when the listing is read again, so the rows in view ask for their details again.
   const [reload, setReload] = useState(0);
@@ -92,6 +95,14 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
   }
   const act = (action: 'new' | 'open' | 'locate' | 'remove' | 'reveal', id?: string) =>
     run(action, () => (id ? api!.recentDocument(id, action as 'open' | 'locate' | 'remove' | 'reveal') : api!.openProject(action as 'new' | 'open')));
+  /** Renames the book, open or closed, by its title: its file keeps its name. The row shows the new title at once. */
+  function rename(book: RecentDocument, title: string) {
+    setRenaming(undefined);
+    const next = title.trim();
+    if (!next || next === book.title) return;
+    setRecents((current) => current.map((entry) => entry.id === book.id ? { ...entry, title: next } : entry));
+    void run('rename', () => api!.renameRecent(book.id, next)).finally(() => void api?.recentDocuments().then((result) => { if ('value' in result) setRecents(result.value); }));
+  }
   const library = (request: LibraryAction) => run(request.action, () => api!.libraryAction(request));
   const downloading = (bookId?: string) => downloads.find((download) => download.bookId === bookId);
   /** Not `busy`: the book's row shows its download, and the other rows stay usable. The panel that asks where to save is a sheet. */
@@ -120,7 +131,9 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
       run: (id) => void (id === 'download' ? download(row.bookId) : id === 'manage' ? api?.showSync() : library({ action: id as 'update', bookId: row.bookId })) };
     }
     const { book, state } = row;
-    const items: PopupItem[] = [{ id: 'open', label: 'Open', enabled: book.available }, { id: 'reveal', label: 'Show in Finder', enabled: book.available }];
+    const items: PopupItem[] = [{ id: 'open', label: 'Open', enabled: book.available }, { id: 'reveal', label: 'Show in Finder', enabled: book.available },
+      // The sample and template previews are not the user's to rename; a book a newer ImageFlow synced is that version's.
+      { id: 'rename', label: 'Rename…', enabled: book.available && !book.syncExcluded && state !== 'newer' }];
     if (configured && book.available) {
       items.push({ type: 'separator' });
       if (state === 'removed') items.push({ id: 'keep-here', label: 'Keep Here Only' }, { id: 'sync-again', label: 'Sync Again' });
@@ -130,6 +143,7 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
     items.push({ type: 'separator' }, ...(!book.available ? [{ id: 'locate', label: 'Locate…' }] : []), removeItem(row));
     return { items, run: (id) => {
       if (id === 'open' || id === 'reveal' || id === 'remove' || id === 'locate') void act(id, book.id);
+      else if (id === 'rename') setRenaming(book.id);
       else if (id === 'manage') void api?.showSync();
       else if (id === 'download' && book.bookId) void download(book.bookId);
       else void library({ action: id as 'keep-here' | 'sync-again', id: book.id });
@@ -156,18 +170,24 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
 
   function localRow(row: Extract<LibraryRow, { kind: 'local' }>) {
     const { book, state } = row;
-    const name = bookName(book.path);
+    const name = bookTitle(book.title, book.path);
     const syncState = configured && book.available && state !== 'not-syncing' ? libraryStateLabels[state] : configured && book.available && listing ? libraryStateLabels['not-syncing'] : undefined;
     const progress = downloading(book.bookId);
     const remove = removeItem(row);
     const removable = remove.enabled !== false;
     return <li key={book.id} className={book.available ? 'library-local library-' + state : 'missing'} data-state={state} data-book={book.bookId} {...menuHandlers(row)}>
-      <button className="recent-open" disabled={!!busy} onClick={() => void act(book.available ? 'open' : 'locate', book.id)}>
+      {renaming === book.id
+        ? <div className="recent-open recent-renaming">
+          <span className="recent-cover">{book.cover ? <img src={book.cover} alt="" /> : <img className="recent-cover-icon" src={bookIcon} alt="" />}</span>
+          <span className="recent-description"><RowTitleField title={name} done={(title) => title === undefined ? setRenaming(undefined) : rename(book, title)} />
+            <span className="recent-location" title={book.path}>{book.path.split('/').slice(-2).join('/')}</span></span>
+        </div>
+        : <button className="recent-open" disabled={!!busy} onClick={() => void act(book.available ? 'open' : 'locate', book.id)}>
         <span className="recent-cover">{book.cover ? <img src={book.cover} alt="" /> : <img className="recent-cover-icon" src={bookIcon} alt="" />}</span>
         <span className="recent-description"><strong>{name}</strong><span className="recent-location" title={book.path}>{book.path.split('/').slice(-2).join('/')}</span>
           {!progress && <span>{book.available ? [syncState, 'Opened ' + day(book.openedAt)].filter(Boolean).join(' · ') : 'Not found'}</span>}
         </span>
-      </button>
+      </button>}
       <div className="recent-actions">
         {progress && <DownloadProgress download={progress} title={name} cancel={() => cancelDownload(progress.bookId)} />}
         {!book.available && !progress && <button disabled={!!busy} onClick={() => void act('locate', book.id)}>Locate…</button>}
