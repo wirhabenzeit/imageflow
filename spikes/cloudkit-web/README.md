@@ -2,6 +2,8 @@
 
 Run on 7 December 2026 in Chrome (and Safari for sign-in and the library) on macOS, against the Production environment of the container `iCloud.ch.wirhabenzeit.imageflow`, with the books one Apple ID syncs from the Mac app (4 books, 0 to 2717 records each). The question: can a static web page, with no server of ours, list a user's synced books and **present one as the app renders it**, with CloudKit JS? Items marked *Open* were not tested.
 
+**Outcome.** Superseded by the web viewer in [`viewer/`](../../viewer/README.md) (#445, #446), served from Cloudflare at `view.imageflow.uk`. Its first open item, a frame policy that template code cannot write, is decided there by a Worker. The two origin checks in `render.tsx` and the presented cover's placeholders were fixed in the app (#444), so `vite.config.ts`'s replacement of those checks no longer matches anything. This folder records what was measured; its code is not maintained.
+
 ## Files
 
 | File | What it is |
