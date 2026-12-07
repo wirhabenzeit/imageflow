@@ -1,0 +1,25 @@
+// The viewer on Cloudflare: one Worker (worker.ts) in front of the built static files (dist), on two hosts.
+// Deploy from the repository root with `npm run viewer:build && npx wrangler deploy --config viewer/wrangler.jsonc`.
+{
+  "name": "imageflow-viewer",
+  "main": "worker.ts",
+  "compatibility_date": "2025-10-01",
+  // Every request goes through the Worker, which decides what each host serves and with which headers.
+  "assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none" },
+  // The same origins as viewer/.env.production.
+  "vars": { "VIEWER_ORIGIN": "https://view.imageflow.uk", "RENDER_ORIGIN": "https://render.imageflow.uk" },
+  "routes": [
+    { "pattern": "view.imageflow.uk", "custom_domain": true },
+    { "pattern": "render.imageflow.uk", "custom_domain": true }
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "env": {
+    // `npx wrangler dev --config viewer/wrangler.jsonc --env local --port 5173`, after a build in another mode
+    // than production (viewer/origins.ts).
+    "local": {
+      "vars": { "VIEWER_ORIGIN": "http://localhost:5173", "RENDER_ORIGIN": "http://127.0.0.1:5173" },
+      "routes": []
+    }
+  }
+}
