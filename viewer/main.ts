@@ -123,7 +123,7 @@ async function main() {
   // cache of the library (titles, record names, allowed origins).
   container.whenUserSignsOut().then(async () => { await bridgeReady.catch(() => {}); await forgetBooks(true); forgetLibrary(); location.reload(); });
   // The render origin starts while Apple answers; neither waits for the other.
-  const bridgeReady = startBridge();
+  const bridgeReady = startBridge().catch((error) => { throw new BridgeError(error); });
   bridgeReady.catch(() => {});
   let user: any = await timed<any>('setUpAuth', () => container.setUpAuth());
   if (!user) {
@@ -260,6 +260,8 @@ async function readBook(bookId: string): Promise<Book> {
 
 // The books listed, and the book the address names: `#book/<id>`, so a book can be reloaded, linked and left with Back.
 let library: Book[] = [];
+// Whether every book was read. A book iCloud did not answer for keeps its address, so Try Again or a reload opens it.
+let libraryComplete = false;
 const addressBook = () => /^#book\/([0-9a-fA-F-]{36})$/.exec(location.hash)?.[1];
 // Whether the address of the book on screen was added by opening it here; then closing it goes back to the library's.
 let openedHere = false;
@@ -269,7 +271,7 @@ function route() {
   const book = id ? library.find((entry) => entry.bookId === id) : undefined;
   if (book) { if (shown !== book.bookId) void (debug && new URLSearchParams(location.search).has('grid') ? showBook(book) : presentBook(book)); }
   else {
-    if (id) history.replaceState(null, '', location.pathname + location.search);
+    if (id && libraryComplete) history.replaceState(null, '', location.pathname + location.search);
     if (shown) closeBook();
   }
 }
@@ -305,11 +307,11 @@ async function showLibrary() {
     catch (error) { log(`${bookId}: ${describe(error)}`); return undefined; }
   }));
   log(`library read in ${Math.round(performance.now() - t)} ms`);
+  libraryComplete = books.every((book) => !!book);
   library = books.filter((book): book is Book => !!book?.tips.length)
     .sort((a, b) => b.tips.at(-1)!.createdAt.localeCompare(a.tips.at(-1)!.createdAt));
   if (!library.length) {
-    const unread = books.some((book) => !book);
-    if (unread) failed('Your books could not be read', 'iCloud did not answer for them. Check the connection and try again.');
+    if (!libraryComplete) failed('Your books could not be read', 'iCloud did not answer for them. Check the connection and try again.');
     else panel(el('img', { className: 'viewer-mark', src: markURL, alt: '' }), el('h1', {}, 'No books yet'),
       el('p', {}, 'Books appear here once they sync to iCloud. In ImageFlow on your Mac, open a book and choose Start Syncing.'));
     return;
@@ -394,6 +396,8 @@ let presented: { id: string; records: Record<string, PreviewRecord> } | undefine
  * The render origin's bridge (bridge.ts): a hidden frame that registers the render origin's service worker and stores
  * what this page sends it. It asks this page for previews, the one thing only the CloudKit session can fetch.
  */
+/** The render origin did not start: not a failure of iCloud, so the message must not send the user there. */
+class BridgeError extends Error { constructor(cause: unknown) { super(describe(cause), { cause }); } }
 async function startBridge() {
   window.addEventListener('message', async (event) => {
     if (event.origin !== renderAt || event.source !== bridge?.contentWindow) return;
@@ -486,13 +490,14 @@ const icons = {
  * The buttons above a presented book. The presentation is the app's, made for a keyboard: Escape ends it, G shows all
  * spreads, ? the shortcuts. A phone has none of these keys, so the buttons press them.
  */
+const iconButton = (label: string, icon: string, onclick: () => void) => {
+  const node = el('button', { type: 'button', title: label, ariaLabel: label, onclick });
+  node.innerHTML = icon;
+  return node;
+};
 function presentationControls() {
   const press = (key: string) => () => window.dispatchEvent(new KeyboardEvent('keydown', { key }));
-  const button = (label: string, icon: string, onclick: () => void) => {
-    const node = el('button', { type: 'button', title: label, ariaLabel: label, onclick });
-    node.innerHTML = icon;
-    return node;
-  };
+  const button = iconButton;
   const controls = el('div', { className: 'present-controls' },
     el('div', {}, button('Close', icons.close, () => leaveBook())),
     el('div', {}, button('All Spreads', icons.overview, press('g')), button('Keyboard Shortcuts', icons.help, press('?'))));
@@ -528,9 +533,16 @@ async function presentBook(book: Book) {
   shown = book.bookId;
   document.title = title + ' – ImageFlow';
   // The library stays beneath: closing the book shows it at once, with its covers.
-  const wait = el('div', { className: 'present-wait' }, spinner(), el('p', {}, `Opening “${title}”…`));
+  // A slow book can be left before the presentation, which has its own Close and Escape, is there.
+  const wait = el('div', { className: 'present-wait' }, spinner(), el('p', {}, `Opening “${title}”…`),
+    el('div', { className: 'present-controls' }, el('div', {}, iconButton('Close', icons.close, () => leaveBook()))));
   document.body.append(wait);
   overlay.push(wait);
+  const onEscape = (event: KeyboardEvent) => {
+    if (!wait.isConnected) window.removeEventListener('keydown', onEscape);
+    else if (event.key === 'Escape') leaveBook();
+  };
+  window.addEventListener('keydown', onEscape);
   const t = performance.now();
   try {
     const name = `content/${tip.stateDigest}`;
@@ -587,4 +599,6 @@ async function presentBook(book: Book) {
   }
 }
 
-main().catch((error) => failed('ImageFlow could not connect to iCloud', 'Check the connection and try again. If you use Advanced Data Protection, web access to iCloud data has to be turned on in your Apple Account settings.', error));
+main().catch((error) => error instanceof BridgeError
+  ? failed('Books cannot be shown in this browser', 'The viewer draws a book on a second page that needs service workers and storage. Private windows and some content blockers turn these off. Try a normal window.', error)
+  : failed('ImageFlow could not connect to iCloud', 'Check the connection and try again. If you use Advanced Data Protection, web access to iCloud data has to be turned on in your Apple Account settings.', error));
