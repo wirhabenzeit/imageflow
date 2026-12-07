@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import '../../src/styles.css';
 import { Presentation } from '../../src/Presentation';
-import { prepareBook } from './books';
+import { isNetworkOrigin, prepareBook, type PreviewRecord } from './books';
 import { renderAt } from './origins';
 
 /*
@@ -140,7 +140,8 @@ const imageUrl = async (record: CKRecord, type = 'image/jpeg') => URL.createObje
 
 type Book = { bookId: string; records: number; tips: CommitHeader[] };
 /** What this browser keeps of a book between visits: the zone's change token and the commit headers read so far. */
-type BookCache = { token: string; records: number; headers: Record<string, CommitHeader> };
+// `names`: every record of the book, so changes count as new records only when they are (an update is a change too).
+type BookCache = { token: string; names: string[]; headers: Record<string, CommitHeader> };
 let userRecordName = '';
 const cacheKey = (bookId: string) => `imageflow-viewer/${environment}/${userRecordName}/${bookId}`;
 const loadCache = (bookId: string): BookCache | undefined => { try { return JSON.parse(localStorage.getItem(cacheKey(bookId)) ?? 'null') ?? undefined; } catch { return undefined; } };
@@ -150,6 +151,7 @@ const isCommit = (name: string) => /^snapshots\/[^/]+\.json$/.test(name);
 async function readBook(bookId: string): Promise<Book> {
   const id = bookId.slice(0, 8);
   let cache = loadCache(bookId);
+  if (cache && !Array.isArray(cache.names)) cache = undefined; // an earlier build's cache, which only counted
   let feed;
   try { feed = await timed(`${cache ? 'changes of' : 'list'} ${id}`, () => zoneChanges(bookId, cache?.token)); }
   catch (error: any) {
@@ -160,16 +162,19 @@ async function readBook(bookId: string): Promise<Book> {
   }
   const headers = { ...cache?.headers };
   for (const name of feed.deleted) delete headers[name];
-  const names = feed.changed.map((record) => record.recordName).filter(isCommit);
-  const fetched = await timed(`${names.length} new commit headers of ${id}`, () => fetchRecords(bookId, names));
+  const commits = feed.changed.map((record) => record.recordName).filter(isCommit);
+  const fetched = await timed(`${commits.length} new commit headers of ${id}`, () => fetchRecords(bookId, commits));
   for (const record of fetched.values()) {
     const parsed = commitHeaderSchema.safeParse(await recordJson(record));
     if (parsed.success) headers[record.recordName] = parsed.data;
     else log(`${id}: commit ${record.recordName} unreadable (newer ImageFlow?)`);
   }
-  const records = (cache?.records ?? 0) + feed.changed.length - feed.deleted.length;
+  const names = new Set(cache?.names);
+  for (const record of feed.changed) names.add(record.recordName);
+  for (const name of feed.deleted) names.delete(name);
+  const records = names.size;
   log(`${id}: ${feed.changed.length} changed and ${feed.deleted.length} deleted records in ${feed.pages} pages, ${records} records`);
-  if (feed.token) saveCache(bookId, { token: feed.token, records, headers });
+  if (feed.token) saveCache(bookId, { token: feed.token, names: [...names], headers });
   return { bookId, records, tips: deriveTips(Object.values(headers)) };
 }
 
@@ -257,7 +262,9 @@ async function showBook(book: Book) {
 
 let bridge: HTMLIFrameElement | undefined;
 const photoStats = { count: 0, bytes: 0 };
-let stored: ((id: string) => void) | undefined;
+// The bridge's replies that a book is stored, by book; and the book on screen, whose previews alone the bridge may ask for.
+const stored = new Map<string, () => void>();
+let presented: { id: string; records: Record<string, PreviewRecord> } | undefined;
 
 /**
  * The render origin's bridge (bridge.ts): a hidden frame that registers the render origin's service worker and stores
@@ -269,13 +276,19 @@ async function startBridge() {
   window.addEventListener('message', async (event) => {
     if (event.origin !== renderAt || event.source !== bridge?.contentWindow) return;
     const message = event.data;
-    if (message?.type === 'book-stored') stored?.(message.id);
+    if (message?.type === 'book-stored') { stored.get(message.id)?.(); stored.delete(message.id); }
     if (message?.type !== 'photo') return;
+    // The render origin runs template code, so it names a photo of the book on screen, never a record: anything else
+    // it could ask for (another book, a content blob) gets nothing.
+    const book = presented;
+    const preview = book && book.id === message.book && typeof message.photo === 'string' && Object.hasOwn(book.records, message.photo)
+      ? book.records[message.photo] : undefined;
     let bytes: Uint8Array | undefined;
-    try {
-      const record = (await fetchRecords(message.zone, [message.name])).get(message.name);
+    if (preview) try {
+      const record = (await fetchRecords(preview.zone, [preview.name])).get(preview.name);
       if (record) bytes = await recordBytes(record);
-    } catch (error) { log(`preview ${message.name.slice(8, 20)}…: ${describe(error)}`); }
+    } catch (error) { log(`preview ${preview.name.slice(8, 20)}…: ${describe(error)}`); }
+    else log(`refused a preview request for ${String(message.book).slice(0, 13)}/${String(message.photo).slice(0, 12)}: not a photo of the book on screen`);
     if (bytes) { photoStats.count++; photoStats.bytes += bytes.length; }
     const buffer = bytes?.slice().buffer;
     bridge?.contentWindow?.postMessage({ type: 'photo-bytes', request: message.request, bytes: buffer }, renderAt, buffer ? [buffer] : []);
@@ -308,9 +321,13 @@ const allowedNetwork = (bookId: string): string[] => { try { return JSON.parse(l
 
 let presentation: Root | undefined;
 let stopListening: (() => void) | undefined;
+// Each call to presentBook; one that a later call replaced stops at its next step.
+let presenting = 0;
 async function presentBook(book: Book) {
   const tip = book.tips.at(-1)!;
-  presentation?.unmount(); presentation = undefined; stopListening?.();
+  const current = ++presenting;
+  const replaced = () => current !== presenting;
+  presentation?.unmount(); presentation = undefined; stopListening?.(); presented = undefined;
   $('main').replaceChildren();
   status(`Preparing “${tip.title}”…`);
   const t = performance.now();
@@ -319,13 +336,17 @@ async function presentBook(book: Book) {
     const record = (await timed('state blob', () => fetchRecords(book.bookId, [name]))).get(name);
     if (!record) throw new Error('The state of this book has not arrived yet.');
     const raw = await recordJson(record);
+    if (replaced()) return;
     const parsed = stateBlobSchema.safeParse(raw);
     if (!parsed.success) log('state blob does not match this build’s schema (newer ImageFlow?); trying anyway');
     const allowed = allowedNetwork(book.bookId);
-    const { summary, entries } = await prepareBook(book.bookId, (parsed.success ? parsed.data : raw) as StateBlob, { bytes: recordsBytes, log }, allowed);
-    const sent = new Promise<void>((resolve) => { stored = (id) => { if (id === summary.id) resolve(); }; });
+    const { summary, entries, records } = await prepareBook(book.bookId, (parsed.success ? parsed.data : raw) as StateBlob, { bytes: recordsBytes, log }, allowed);
+    if (replaced()) return;
+    const sent = new Promise<void>((resolve) => stored.set(summary.id, resolve));
     bridge!.contentWindow!.postMessage({ type: 'book', id: summary.id, entries }, renderAt);
     await sent;
+    if (replaced()) return;
+    presented = { id: summary.id, records };
     log(`book ready to present in ${Math.round(performance.now() - t)} ms` + (allowed.length ? `, may reach ${allowed.join(' ')}` : ''));
     status('');
     const host = el('div');
@@ -333,15 +354,19 @@ async function presentBook(book: Book) {
     $('main').append(host, notice);
     // A frame reports the origins its template declares (TemplateInfo.network): those not allowed yet are asked about.
     const onStatus = (event: MessageEvent) => {
-      const declared: string[] | undefined = event.origin === renderAt && event.data?.state === 'ready' ? event.data.template?.network : undefined;
-      const pending = declared?.filter((origin) => !allowed.includes(origin)) ?? [];
+      const reported: unknown = event.origin === renderAt && event.data?.state === 'ready' ? event.data.template?.network : undefined;
+      if (!Array.isArray(reported)) return;
+      // The frame runs template code: what it reports goes into a Content Security Policy only as plain https origins.
+      const declared = reported.filter(isNetworkOrigin);
+      if (declared.length < reported.length) log(`ignored network origins that are not https origins: ${reported.filter((origin) => !isNetworkOrigin(origin)).map(String).join(' ').slice(0, 200)}`);
+      const pending = declared.filter((origin) => !allowed.includes(origin));
       if (!pending.length || !notice.hidden || sessionStorage.getItem(networkKey(book.bookId) + '/not-now')) return;
       notice.replaceChildren(
         el('p', {}, `This book’s template loads pictures, such as maps, from ${pending.join(' and ')}. Until you allow it, they stay empty.`),
         el('button', { onclick: () => { localStorage.setItem(networkKey(book.bookId), JSON.stringify([...allowed, ...pending])); void presentBook(book); } }, 'Allow'),
         el('button', { onclick: () => { sessionStorage.setItem(networkKey(book.bookId) + '/not-now', '1'); notice.hidden = true; } }, 'Not Now'));
       notice.hidden = false;
-      log(`template declares ${declared!.join(' ')}; asking to allow ${pending.join(' ')}`);
+      log(`template declares ${declared.join(' ')}; asking to allow ${pending.join(' ')}`);
     };
     window.addEventListener('message', onStatus);
     stopListening = () => window.removeEventListener('message', onStatus);
@@ -353,6 +378,7 @@ async function presentBook(book: Book) {
       void showLibrary();
     } }));
   } catch (error) {
+    if (replaced()) return;
     log('present: ' + describe(error));
     status('Could not present this book: ' + describe(error));
   }

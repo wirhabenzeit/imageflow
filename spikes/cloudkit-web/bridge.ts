@@ -27,10 +27,10 @@ window.addEventListener('message', async (event) => {
   }
 });
 
-const ask = (request: { zone: string; name: string }) => new Promise<{ bytes?: ArrayBuffer; type?: string }>((resolve) => {
+const ask = (request: { book: string; photo: string }) => new Promise<{ bytes?: ArrayBuffer; type?: string }>((resolve) => {
   const id = ++nextRequest;
   waiting.set(id, resolve);
-  parent.postMessage({ type: 'photo', request: id, ...request }, viewerAt);
+  parent.postMessage({ type: 'photo', request: id, book: request.book, photo: request.photo }, viewerAt);
   setTimeout(() => { if (waiting.delete(id)) resolve({}); }, 60000);
 });
 

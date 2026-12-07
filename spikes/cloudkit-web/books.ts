@@ -29,6 +29,18 @@ const decoder = new TextDecoder();
 export type Entry = { path: string; body: ArrayBuffer | string; type: string };
 const json = (path: string, value: unknown): Entry => ({ path, body: JSON.stringify(value), type: 'application/json' });
 
+/**
+ * Whether a network origin a template declares may go into a Content Security Policy: an https origin and nothing
+ * more, so a template cannot add sources or directives (`;`, spaces, paths, wildcards).
+ */
+export function isNetworkOrigin(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/.test(value)) return false;
+  try { return new URL(value).origin === value; } catch { return false; }
+}
+
+/** The CloudKit record that holds a photo's preview: kept by the viewer, never sent to the render origin. */
+export type PreviewRecord = { zone: string; name: string };
+
 /** `network`: the origins the user allowed this book's template to reach (ADR 0006), none until asked. */
 export async function prepareBook(bookId: string, state: StateBlob, store: Store, network: string[] = []) {
   const id = 'book-' + bookId;
@@ -74,7 +86,9 @@ export async function prepareBook(bookId: string, state: StateBlob, store: Store
 
   // Photos: those with a preview, laid out by their original's size and capture data (`proxyPhoto`).
   const photos: RenderProject['photos'] = {};
-  const previews: Record<string, { zone: string; name: string; digest: string; type: string }> = {};
+  // The render origin learns a preview's digest (its cache key) and type; which record holds it stays with the viewer.
+  const previews: Record<string, { digest: string; type: string }> = {};
+  const records: Record<string, PreviewRecord> = {};
   for (const [photoId, entry] of Object.entries(photoIndex)) {
     const fact = state.assetsMeta.assets[photoId];
     const proxy = fact && state.proxies[fact.digest];
@@ -85,7 +99,8 @@ export async function prepareBook(bookId: string, state: StateBlob, store: Store
     }));
     const capture = Object.fromEntries(captureFields.flatMap((field) => (fact as Record<string, unknown>)[field] ? [[field, (fact as Record<string, unknown>)[field]]] : []));
     photos[photoId] = { ...metadata, ...capture, width: fact.width, height: fact.height, src: base + '/photo/' + photoId } as RenderProject['photos'][string];
-    previews[photoId] = { zone: bookId, name: `proxies/${fact.digest}-preview-v1${proxy.ext}`, digest: proxy.sha256, type: proxy.ext === '.png' ? 'image/png' : 'image/jpeg' };
+    previews[photoId] = { digest: proxy.sha256, type: proxy.ext === '.png' ? 'image/png' : 'image/jpeg' };
+    records[photoId] = { zone: bookId, name: `proxies/${fact.digest}-preview-v1${proxy.ext}` };
   }
 
   const templateBase = base + '/template/';
@@ -102,7 +117,7 @@ export async function prepareBook(bookId: string, state: StateBlob, store: Store
   const entries: Entry[] = [
     json(`/render/${id}/data`, render),
     json(`/render/${id}/photos.json`, previews),
-    json(`/render/${id}/network.json`, { origins: network, viewer: viewerAt }),
+    json(`/render/${id}/network.json`, { origins: network.filter(isNetworkOrigin), viewer: viewerAt }),
     ...[...template.files].map(([name, bytes]) => ({ path: `/render/${id}/template/${name}`,
       body: bytes.slice().buffer, type: assetTypes[/\.[^.]+$/.exec(name)?.[0] ?? ''] ?? 'application/octet-stream' })),
   ];
@@ -112,5 +127,5 @@ export async function prepareBook(bookId: string, state: StateBlob, store: Store
     photos: Object.fromEntries(Object.keys(photos).map((photoId) => [photoId, base + '/thumb/' + photoId])),
     photoSizes: Object.fromEntries(Object.entries(photos).map(([photoId, { width, height }]) => [photoId, { width, height }])),
   };
-  return { summary, entries };
+  return { summary, entries, records };
 }

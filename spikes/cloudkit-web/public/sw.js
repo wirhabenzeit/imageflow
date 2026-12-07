@@ -21,6 +21,8 @@ function renderPolicy(policy, origins) {
   return images.replace(/connect-src 'self'/, "connect-src 'self'" + list).replace("font-src 'self'", "font-src 'self'" + list) +
     "; worker-src 'self' blob:; child-src blob:";
 }
+// A network origin as books.ts `isNetworkOrigin` allows it; the viewer checks too, but this is what reaches the header.
+const isOrigin = (value) => typeof value === 'string' && /^https?:\/\/[a-z0-9.\-\[\]:]+$/i.test(value) && new URL(value).origin === value;
 const photoPath = /^\/render\/([\w-]+)\/(?:turned\/(0|90|180|270)(m?)\/)?(?:photo|proof-photo|thumb)\/([\w-]+)(?:\/\d+)?$/;
 
 self.addEventListener('fetch', (event) => {
@@ -33,8 +35,12 @@ async function serve(url) {
   const path = url.pathname;
   const frame = /^\/render\/([\w-]+)$/.exec(path);
   if (frame) {
+    // No frame without its policy: a book the viewer has not stored, or a policy that is not origins, is not served.
     const allowed = await (await caches.open(books)).match(`/render/${frame[1]}/network.json`);
-    const { origins = [], viewer } = allowed ? await allowed.json() : {};
+    const { origins, viewer } = allowed ? await allowed.json().catch(() => ({})) : {};
+    if (!Array.isArray(origins) || !origins.every((origin) => isOrigin(origin) && origin.startsWith('https://')) || !isOrigin(viewer)) {
+      return new Response('This book has not been prepared by the viewer.', { status: 404 });
+    }
     return new Response(frameHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': renderPolicy(csp, origins) + '; frame-ancestors ' + viewer + "; base-uri 'self'" } });
   }
@@ -52,9 +58,14 @@ async function servePhoto(id, photoId, orientation) {
   const key = `/preview/${entry.digest}`;
   let response = await cache.match(key);
   if (!response) {
-    // Only the page can reach CloudKit: it fetches the preview record and puts it in the cache.
-    const ok = await askPage({ type: 'photo', zone: entry.zone, name: entry.name, key, contentType: entry.type });
-    response = ok ? await cache.match(key) : undefined;
+    // Only the viewer can reach CloudKit: it fetches the photo's preview, and the bridge puts it in the cache. Frames
+    // that ask for the same photo at once wait for one fetch.
+    let fetching = inFlight.get(key);
+    if (!fetching) {
+      fetching = askPage({ type: 'photo', book: id, photo: photoId, key, contentType: entry.type }).finally(() => inFlight.delete(key));
+      inFlight.set(key, fetching);
+    }
+    response = await fetching ? await cache.match(key) : undefined;
   }
   if (!response) return new Response(null, { status: 404 });
   if (!orientation.rotation && !orientation.mirror) return response;
@@ -62,13 +73,15 @@ async function servePhoto(id, photoId, orientation) {
   const turnedKey = `${key}/turned/${orientation.rotation}${orientation.mirror ? 'm' : ''}`;
   const turned = await cache.match(turnedKey);
   if (turned) return turned;
-  const made = new Response(await turn(await response.blob(), orientation), { headers: { 'Content-Type': 'image/jpeg' } });
+  // A PNG preview stays a PNG, so its transparency survives turning.
+  const type = entry.type === 'image/png' ? 'image/png' : 'image/jpeg';
+  const made = new Response(await turn(await response.blob(), orientation, type), { headers: { 'Content-Type': type } });
   await cache.put(turnedKey, made.clone());
   return made;
 }
 
 /** Mirrored left to right first, then turned clockwise, as desktop/photos.ts does with sharp (`flop`, then `rotate`). */
-async function turn(blob, { rotation, mirror }) {
+async function turn(blob, { rotation, mirror }, type) {
   const image = await createImageBitmap(blob);
   const quarter = rotation % 180 !== 0;
   const canvas = new OffscreenCanvas(quarter ? image.height : image.width, quarter ? image.width : image.height);
@@ -78,9 +91,10 @@ async function turn(blob, { rotation, mirror }) {
   if (mirror) context.scale(-1, 1);
   context.drawImage(image, -image.width / 2, -image.height / 2);
   image.close();
-  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+  return canvas.convertToBlob(type === 'image/png' ? { type } : { type, quality: 0.9 });
 }
 
+const inFlight = new Map();
 let pending = new Map();
 let next = 0;
 self.addEventListener('message', (event) => {
