@@ -1,4 +1,4 @@
-import { bookName } from '../src/book-name';
+import { bookTitle } from '../src/book-name';
 import { agentFootprint } from '../src/agent-footprint';
 import type { AgentFootprint } from '../src/agent-footprint';
 import { SourceStore } from './source-store';
@@ -1521,7 +1521,8 @@ export class DocumentSession {
     this.renders.set(id, { book: this.marked(book), mode: 'edit', network: () => this.originsFor(book), pictures: this.previewPictures });
     // A changed template gets the approvals for its own hash, if any, and the frames are rendered again with them.
     if (this.networkPrepared && book.templateHash !== this.network.hash) queueMicrotask(() => void this.updateNetwork().catch(() => {}));
-    this.window.setTitle(bookName(book.folder));
+    // The window is named by the book's title; its file stays one ⌘-click away on the proxy icon (#441).
+    this.window.setTitle(bookTitle(book.project.title, book.folder));
     this.window.setRepresentedFilename(book.folder);
     this.changed?.(book);
     this.watchLinkedSources(book);
@@ -2259,7 +2260,7 @@ export class DocumentSession {
    */
   private async runProof(owner: BrowserWindow, job: AbortController) {
     const opened = this.book;
-    const name = bookName(opened.folder).normalize('NFC');
+    const name = bookTitle(opened.project.title, opened.folder).normalize('NFC');
     const fileName = name.replace(/[^\p{L}\p{M}\p{N} _-]/gu, '-').slice(0, 80) + ' - Proof.pdf';
     const density = { label: 'Spreads per sheet', choices: proofDensities.map((value) => ({ label: String(value), value })), value: DocumentSession.proofDensity };
     // About the proof as a whole, so under every option the panel shows.
@@ -2328,7 +2329,7 @@ export class DocumentSession {
       // its provider's watch has not reported it) would print another version than the one checked and shown.
       const facts = await this.factsOf(this.book);
       if (Object.entries(book.materialized ?? {}).some(([id, revision]) => facts.get(id)?.revisions?.revision !== revision)) throw new Error('Assets changed while preparing export. Please retry.');
-      const fileName = bookName(book.folder).normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _-]/gu, '-').slice(0, 80) + (surface === 'cover' ? ' - Cover' : '') + '.pdf';
+      const fileName = bookTitle(book.project.title, book.folder).normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _-]/gu, '-').slice(0, 80) + (surface === 'cover' ? ' - Cover' : '') + '.pdf';
       const { canceled, filePath } = await dialog.showSaveDialog(owner, {
         title: surface === 'cover' ? 'Export Cover PDF' : 'Export PDF', defaultPath: join(app.getPath('documents'), fileName),
         filters: [{ name: 'PDF', extensions: ['pdf'] }],

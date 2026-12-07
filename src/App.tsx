@@ -28,7 +28,7 @@ import { importFeedback } from './import-feedback';
 import { commandState } from './commands';
 import type { ActiveBookEditor, BookMenuState, TaskProgress } from './desktop';
 import { TaskStatus, taskProgress } from './TaskStatus';
-import { bookName } from './book-name';
+import { bookName, bookTitle } from './book-name';
 import { useFileDropMode } from './drop-mode';
 import { openInLabel, optionDropMode, sourceEntries, sourceProvider } from './source-locations';
 import type { ImportMode } from './source-locations';
@@ -89,6 +89,7 @@ import { animateReorder, provisionalOrder, reorderOffsets, reorderTiming } from 
 import { useToolbarDrag } from './useToolbarDrag';
 import { openMarkdown } from './markdown-open';
 import { isTextField } from './text-focus';
+import { BookTitle } from './BookTitle';
 
 type Owner = { page?: PageSide; type: 'photo' | 'markdown' | 'element'; id: string };
 // `hidden`: the box or element is declared but not on the page, so the editor opens at the spread's corner.
@@ -180,7 +181,8 @@ export function App() {
   const [resizing, setResizing] = useState(false);
   const { panels, bottomMaximum, toggle: togglePanelState, show: showPanelState, resize: resizePanelState } = usePanels(resizing);
   const [summary, setSummary] = useState<ProjectSummary>();
-  useEffect(() => { if (summary) document.title = bookName(summary.folder); }, [summary?.folder]);
+  const title = summary ? bookTitle(summary.project.title, summary.folder) : undefined;
+  useEffect(() => { if (title) document.title = title; }, [title]);
   const photoView = usePhotoView(summary?.viewKey ?? summary?.folder);
   const [projectInstance, setProjectInstance] = useState(0);
   const current = useRef<ProjectSummary>(undefined);
@@ -2548,7 +2550,7 @@ export function App() {
           {summary && <button type="button" className="document-proxy" aria-label="Document location" title="⌘-click for location · Drag to Finder"
             draggable onDragStart={(event) => { event.preventDefault(); void api?.documentProxy('drag'); }}
             onClick={(event) => { event.stopPropagation(); void api?.documentProxy('path'); }}><Icon name="book" size={14} /></button>}
-          <span className="document-title">{summary ? bookName(summary.folder) : 'ImageFlow'}</span>
+          <span className="document-title">{title ?? 'ImageFlow'}</span>
         </div>}
         {summary && <div className="history">
           <button aria-label="Undo" title={undoCommand.label} disabled={!undoCommand.enabled} onClick={() => undo('undo')}><Icon name="undo" /></button>
@@ -2582,7 +2584,8 @@ export function App() {
       <aside className={'project-panel' + (panels.leftHidden ? ' is-collapsed' : '')} aria-label="Sidebar" inert={panels.leftHidden} aria-hidden={panels.leftHidden}>
         <div ref={projectContent} className="project-panel-content" style={{ '--settings-height': settingsHeight + 'px' } as CSSProperties}>
         <div className="project-head">
-
+          {summary && <BookTitle title={summary.project.title} fileName={bookName(summary.folder)} writable={settingsWritable}
+            rename={(next) => edit(({ project }) => { project.title = next; }, 'Rename book')} />}
           <p className="muted" title={summary?.folder}>{summary && sequence ? sequence.count + ' pages · ' + spreads.length + ' spreads' : '\u00a0'}</p>
         </div>
         {summary && template && <PanelSection id="project.settings" title="Book settings" state={bookSettings} className="document-settings template-controls">

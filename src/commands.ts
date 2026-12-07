@@ -23,7 +23,7 @@ export const commandRegistry = {
     accelerator: 'CmdOrCtrl+E', enabled: s => book(s) && s.canExport },
   'export-proof': { label: 'Export Proof…', accelerator: 'CmdOrCtrl+Alt+E', enabled: s => book(s) && !!s.canProof },
   'save-copy': { label: 'Duplicate…', accelerator: 'CmdOrCtrl+Shift+S', enabled: writable },
-  'rename-book': { label: 'Rename…', enabled: writable },
+  'rename-book': { label: 'Rename File…', enabled: writable },
   'move-book': { label: 'Move To…', enabled: writable },
   'reveal-book': { label: 'Show in Finder', enabled: s => s.document },
   'revert-opened': { label: 'Last Opened', enabled: writable },
