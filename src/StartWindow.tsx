@@ -132,8 +132,9 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
     }
     const { book, state } = row;
     const items: PopupItem[] = [{ id: 'open', label: 'Open', enabled: book.available }, { id: 'reveal', label: 'Show in Finder', enabled: book.available },
-      // The sample and template previews are not the user's to rename; a book a newer ImageFlow synced is that version's.
-      { id: 'rename', label: 'Rename…', enabled: book.available && !book.syncExcluded && state !== 'newer' }];
+      // The sample and template previews are not the user's to rename; a book a newer ImageFlow synced is that version's,
+      // so it waits until sync has said which books those are. The main process refuses both too.
+      { id: 'rename', label: 'Rename…', enabled: book.available && !book.syncExcluded && state !== 'newer' && state !== 'checking' }];
     if (configured && book.available) {
       items.push({ type: 'separator' });
       if (state === 'removed') items.push({ id: 'keep-here', label: 'Keep Here Only' }, { id: 'sync-again', label: 'Sync Again' });
@@ -180,7 +181,8 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
         ? <div className="recent-open recent-renaming">
           <span className="recent-cover">{book.cover ? <img src={book.cover} alt="" /> : <img className="recent-cover-icon" src={bookIcon} alt="" />}</span>
           <span className="recent-description"><RowTitleField title={name} done={(title) => title === undefined ? setRenaming(undefined) : rename(book, title)} />
-            <span className="recent-location" title={book.path}>{book.path.split('/').slice(-2).join('/')}</span></span>
+            <span className="recent-location" title={book.path}>{book.path.split('/').slice(-2).join('/')}</span>
+            {!progress && <span>{[syncState, 'Opened ' + day(book.openedAt)].filter(Boolean).join(' · ')}</span>}</span>
         </div>
         : <button className="recent-open" disabled={!!busy} onClick={() => void act(book.available ? 'open' : 'locate', book.id)}>
         <span className="recent-cover">{book.cover ? <img src={book.cover} alt="" /> : <img className="recent-cover-icon" src={bookIcon} alt="" />}</span>

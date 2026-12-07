@@ -233,6 +233,14 @@ try {
   await waitForPage(start, (id) => document.querySelector('li[data-book="' + id + '"]')?.getAttribute('data-state') === 'removed', bookId);
   assert.match(await removed.textContent(), /Removed from sync/);
   await removed.getByRole('button', { name: 'Keep Here Only' }).waitFor();
+  // Renaming a book deleted from sync renames it here only: nothing is sent for it, and it stays removed (#441).
+  const removedEntry = (await start.evaluate(() => window.imageflow.recentDocuments())).value.find((book) => book.bookId === bookId);
+  assert.ok(!(await start.evaluate(({ id }) => window.imageflow.renameRecent(id, 'Field: removed'), removedEntry)).error);
+  await removed.locator('.recent-description strong', { hasText: 'Field: removed' }).waitFor();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(await removed.getAttribute('data-state'), 'removed');
+  assert.deepEqual(await keys(bookId), ['deleted.json'], 'a rename sends nothing for a deleted book');
+  assert.ok(!(await start.evaluate(({ id }) => window.imageflow.renameRecent(id, 'Field Notes'), removedEntry)).error);
   const opened = new Set(app.windows());
   await removed.getByRole('button', { name: 'Sync Again' }).click();
   editor = await nextEditor(app, opened);

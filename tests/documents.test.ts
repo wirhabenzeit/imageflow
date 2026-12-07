@@ -189,13 +189,15 @@ test('a move keeps the bookId while Save a Copy starts a new lineage', async (t)
   assert.notEqual((await read(await createDocument(join(root, 'Copied'), first))).bookId, (await read(first)).bookId);
 });
 
-test('a duplicate keeps the book title, a new book and a conflict copy are named by their file (#441)', async (t) => {
+test('a duplicate keeps the book title with “Copy”, a new book and a conflict copy are named by their file (#441)', async (t) => {
   const { root, starter } = await fixture(t);
   const read = async (folder: string) => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
   const first = await createDocument(join(root, 'book'), starter);
   await writeFile(join(first, 'project.json'), JSON.stringify({ ...await read(first), title: 'Kyrgyzstan: Ala-Archa / Song-Köl' }));
-  const duplicate = await createDocument(join(root, 'book Copy'), first, { keepTitle: true });
-  assert.equal((await read(duplicate)).title, 'Kyrgyzstan: Ala-Archa / Song-Köl');
+  const duplicate = await createDocument(join(root, 'book Copy'), first, { keepTitle: true, titleSuffix: ' Copy' });
+  assert.equal((await read(duplicate)).title, 'Kyrgyzstan: Ala-Archa / Song-Köl Copy');
+  // A move keeps the title as it is.
+  assert.equal((await read(await createDocument(join(root, 'moved'), first, { keepLineage: true }))).title, 'Kyrgyzstan: Ala-Archa / Song-Köl');
   assert.notEqual((await read(duplicate)).bookId, (await read(first)).bookId);
   assert.equal((await read(await createDocument(join(root, 'book (conflict)'), first))).title, 'book (conflict)');
   // A title that is only blank is no name: the file names the copy.

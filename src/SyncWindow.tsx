@@ -183,8 +183,8 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
       else items.push(on ? { id: 'stop', label: 'Stop Syncing on This Mac…' } : { id: 'start', label: 'Start Syncing' });
       if (row.onRemote && row.state !== 'newer') items.push({ id: 'delete', label: 'Delete from Sync…' });
       items.push({ type: 'separator' }, { id: 'open', label: 'Open' }, { id: 'reveal', label: 'Show in Finder' },
-        // A book a newer ImageFlow synced is that version's to rename.
-        { id: 'rename', label: 'Rename…', enabled: row.state !== 'newer' });
+        // A book a newer ImageFlow synced is that version's to rename, so it waits until sync has said which those are.
+        { id: 'rename', label: 'Rename…', enabled: row.state !== 'newer' && row.state !== 'checking' });
     }
     const chosen = await api.popupMenu(items, point);
     if (!chosen) return;

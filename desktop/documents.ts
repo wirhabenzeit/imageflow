@@ -18,8 +18,9 @@ export async function documentIdentity(path: string) {
 
 export async function createDocument(destination: string, starter: string | ((stage: string) => Promise<void>),
   // A move keeps the book's lineage; every other new document starts its own. A move and a Duplicate keep the book's
-  // title too: the title is the book's own name, and the file name only suggests one for a new book (#441).
-  { keepLineage = false, keepTitle = keepLineage }: { keepLineage?: boolean; keepTitle?: boolean } = {}) {
+  // title too, a Duplicate with `titleSuffix` (" Copy"): the title is the book's own name, and the file name only
+  // suggests one for a new book (#441).
+  { keepLineage = false, keepTitle = keepLineage, titleSuffix = '' }: { keepLineage?: boolean; keepTitle?: boolean; titleSuffix?: string } = {}) {
   const folder = join(await realpath(dirname(destination)), basename(documentPath(destination)));
   const staging = join(dirname(folder), '.imageflow-create-' + randomUUID());
   let reserved = false;
@@ -32,7 +33,7 @@ export async function createDocument(destination: string, starter: string | ((st
     // `bookId` of the book it was made from (ADR 0010). A Finder copy, which does not pass here, keeps it by design.
     const { schemaVersion, title: inheritedTitle, bookId: inherited, ...rest } = project;
     const bookId = keepLineage && typeof inherited === 'string' ? inherited : randomUUID();
-    const title = keepTitle && typeof inheritedTitle === 'string' && inheritedTitle.trim() ? inheritedTitle : basename(folder).slice(0, -documentExtension.length);
+    const title = keepTitle && typeof inheritedTitle === 'string' && inheritedTitle.trim() ? inheritedTitle.trim() + titleSuffix : basename(folder).slice(0, -documentExtension.length);
     await writeFile(file, JSON.stringify({ ...(schemaVersion === undefined ? {} : { schemaVersion }),
       title, bookId, ...rest }, null, 2) + '\n');
     // Reserve the destination exclusively. Never replace a user's existing book, even an empty package.

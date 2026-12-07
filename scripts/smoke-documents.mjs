@@ -232,13 +232,9 @@ try {
   assert.equal(await reopened.evaluate(() => document.title), 'Open: renamed');
   assert.equal((await chooser.evaluate(() => window.imageflow.recentDocuments())).value.find((book) => book.path === second).title, 'Open: renamed');
   await reopened.close();
-  // A closed book is saved where it is, once its window has let go of it; its file keeps its name.
-  let closedRename;
-  for (let attempt = 0; attempt < 200; attempt++) {
-    closedRename = await chooser.evaluate((id) => window.imageflow.renameRecent(id, '  Closed / renamed  '), secondRecent.id);
-    if (!closedRename.error) break;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  // A closed book is saved where it is; its file keeps its name. Renamed right as its window closes, it waits for the
+  // window to let go of it.
+  const closedRename = await chooser.evaluate((id) => window.imageflow.renameRecent(id, '  Closed / renamed  '), secondRecent.id);
   assert.ok(!closedRename.error, JSON.stringify(closedRename));
   assert.equal(JSON.parse(await readFile(join(second, 'project.json'), 'utf8')).title, 'Closed / renamed');
   const renamedRecent = (await chooser.evaluate(() => window.imageflow.recentDocuments())).value.find((book) => book.id === secondRecent.id);

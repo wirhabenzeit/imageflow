@@ -734,7 +734,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       if (editor.isDestroyed()) return;
       if (quitting || preparingQuit) throw new Error('ImageFlow is closing.');
       document = new DocumentSession(editor, book, cache, sessions, release, (next) => {
-        if (document) queueMicrotask(() => { if (document) publishAssets(document); });
+        if (document) queueMicrotask(() => { if (document) { publishAssets(document); presentationWindows.retitle(document); } });
         if (document) {
           void recents.refresh(next.folder, next.project.title, undefined, next.project.bookId).then(publishRecents).catch((error) => console.warn('ImageFlow could not update recent books', error));
           markCoverDirty(document);
@@ -1265,7 +1265,7 @@ async function openProject(owner: BrowserWindow, action: OpenAction, document?: 
 async function moveBook(document: DocumentSession, renameOnly: boolean) {
   const original = document.book.folder;
   const choice = renameOnly
-    ? await dialog.showSaveDialog(document.window, { title: 'Rename Book', buttonLabel: 'Rename', defaultPath: original,
+    ? await dialog.showSaveDialog(document.window, { title: 'Rename Book File', buttonLabel: 'Rename', defaultPath: original,
       filters: [{ name: 'ImageFlow Book', extensions: ['imageflow'] }] })
     : await dialog.showOpenDialog(document.window, { title: 'Move Book To', buttonLabel: 'Move', properties: ['openDirectory', 'createDirectory'] });
   const destination = 'filePath' in choice ? choice.filePath && documentPath(choice.filePath)
@@ -1395,7 +1395,7 @@ async function askTrust(owner: BrowserWindow, folder: string) {
   if (owner.isDestroyed()) return false;
   const { response } = await dialog.showMessageBox(owner, { type: 'question', buttons: ['Trust and Sync', 'Cancel'], defaultId: 0, cancelId: 1,
     message: 'Trust this book and sync it?',
-    detail: 'Only books you trust sync. “' + bookName(folder) + '” was not made on this Mac and was not trusted here. ' +
+    detail: 'Only books you trust sync. “' + await folderTitle(folder) + '” was not made on this Mac and was not trusted here. ' +
       'Trust it only if you made it or got it from someone you trust: its template may then load maps or data from the sites it declares without asking.' });
   return response === 0;
 }
@@ -1422,7 +1422,7 @@ async function askSyncHere(owner: BrowserWindow, folder: string) {
   if (owner.isDestroyed()) return undefined;
   const { response } = await dialog.showMessageBox(owner, { type: 'question', buttons: ['Start Syncing Here', 'Don’t Sync'], defaultId: 0, cancelId: 1,
     message: 'This book last synced somewhere else.',
-    detail: 'Start syncing “' + bookName(folder) + '” with “' + (syncService.name ?? 'this Mac’s sync') + '”, as a new history? What it synced before stays where it is. ' +
+    detail: 'Start syncing “' + await folderTitle(folder) + '” with “' + (syncService.name ?? 'this Mac’s sync') + '”, as a new history? What it synced before stays where it is. ' +
       'If you don’t, it does not sync on this Mac until you choose File → Sync → Start Syncing.' });
   return response === 0;
 }
@@ -1499,32 +1499,80 @@ async function startClosed(owner: BrowserWindow, folder: string, again = false) 
  * window does, so its window, Undo and sync follow. A closed one is held as a closed sync holds it (the writer lock, which
  * another ImageFlow or a running closed sync keeps), saved, and released.
  */
-async function renameRecentBook(entry: { path: string }, title: string) {
+async function renameRecentBook(entry: { path: string; bookId?: string }, title: string) {
   const { identity, folder } = await documentIdentity(entry.path);
-  const open = identities.get(identity);
+  // Never the sample or a template preview; nor a book a newer ImageFlow synced, which is that version's (as Remove is).
+  if (await syncExcludedBook(folder)) throw new Error('This book cannot be renamed. Use File → New Book… to make an editable copy.');
+  const there = entry.bookId ? (await libraryRemote().catch(() => null))?.books.find((book) => book.bookId === entry.bookId) : undefined;
+  if (there?.newer) throw new Error('“' + await folderTitle(folder) + '” was synced by a newer ImageFlow. Update ImageFlow to rename it.');
+  // A window that is closing lets go of the book first: renamed just after closing it, the book is renamed closed.
+  let open = identities.get(identity);
+  const wasClosing = !!open?.closing;
+  for (let waited = 0; open?.closing && waited < 15_000; waited += 50) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    open = identities.get(identity);
+  }
+  if (open?.closing) throw new Error('This book is still closing. Try again in a moment.');
   if (open) {
-    const result = await open.run(async () => {
-      if (open.book.readOnly) throw new Error('This book cannot be renamed. Use File → New Book… to make an editable copy.');
-      if (open.book.project.title === title) return;
-      const next = await open.projectSession.save({ project: { ...open.book.project, title }, photoIndex: open.book.photoIndex }, 'Rename book');
-      open.notify({ value: open.activate(next) });
+    const session = open;
+    const result = await session.run(async () => {
+      if (session.book.readOnly) throw new Error('This book cannot be renamed. Use File → New Book… to make an editable copy.');
+      if (session.book.project.title === title) return;
+      const next = await session.projectSession.save({ project: { ...session.book.project, title }, photoIndex: session.book.photoIndex }, 'Rename book');
+      session.notify({ value: session.activate(next) });
     });
     if ('error' in result) throw new Error(result.error);
     return;
   }
-  // A closed sync of the book lets go of it first; it is sent again with the new title below.
+  // A closed sync of the book lets go of it first. One that was running goes on afterwards, with the new title.
+  const wasSyncing = !!closedSyncs.state(folder)?.syncing;
   await closedSyncs.stop(folder);
-  const { book, close } = await holdClosedBook(folder);
   let renamed = false;
   try {
-    if (book.project.title !== title) {
-      await updateProject(book, { project: { ...book.project, title }, photoIndex: book.photoIndex }, false, { origin: 'app', label: 'Rename book' });
-      renamed = true;
-    }
-  } finally { await close(); }
-  await recents.refresh(folder, title, undefined, book.project.bookId);
-  // A book that syncs here sends its new title now, so other Macs and the library see it before the book is next opened.
-  if (renamed && syncsWithRemote(await readSyncState(folder).catch(() => undefined), await configuredRemoteId()) === true) closedSyncs.send(folder);
+    const { book, close } = await holdAfterClose(folder, wasClosing);
+    let saved = book;
+    try {
+      if (book.project.title !== title) {
+        saved = await updateProject(book, { project: { ...book.project, title }, photoIndex: book.photoIndex }, false, { origin: 'app', label: 'Rename book' });
+        renamed = true;
+      }
+    } finally { await close(); }
+    // A legacy book gets its lineage with this first save.
+    await recents.refresh(folder, title, undefined, saved.project.bookId);
+  } finally {
+    // A book that syncs by itself here sends its new title now, as its window would, so other Macs and the library see
+    // it before the book is next opened.
+    if (wasSyncing || (renamed && await closedSendAllowed(folder, entry.bookId))) closedSyncs.send(folder);
+  }
+}
+/**
+ * Whether a closed book's own change goes up without its window: what `DocumentSession.autoAllowed` asks of an open book
+ * (automatic sync, settled choice of books, not excluded, syncing with this remote, trusted), and a book the remote lists
+ * neither as deleted nor as synced by a newer ImageFlow. A remote that cannot be read now leaves it for the book's next open.
+ */
+async function closedSendAllowed(folder: string, bookId?: string) {
+  if (!syncService.configured || settings.value.syncAutomatically === false || syncService.booksUnchosen || await syncExcludedBook(folder)) return false;
+  const state = await readSyncState(folder).catch(() => undefined);
+  if (!state || state.abandoned || state.pull || syncsWithRemote(state, await configuredRemoteId()) !== true) return false;
+  if (!await bookTrusted(folder).catch(() => false)) return false;
+  const listing = await libraryRemote().catch(() => null);
+  if (!listing) return false;
+  const there = bookId ? listing.books.find((book) => book.bookId === bookId) : undefined;
+  return there ? !there.deleted && !there.newer : !state.lastSynced;
+}
+/** The title of a book that may be closed, read from its `project.json`; its file name when that cannot be read. */
+async function folderTitle(folder: string) {
+  const open = [...identities.values()].find((document) => document.book.folder === folder);
+  if (open) return bookTitle(open.book.project.title, folder);
+  const project = await readFile(join(folder, 'project.json'), 'utf8').then((text) => JSON.parse(text) as { title?: unknown }, () => undefined);
+  return bookTitle(typeof project?.title === 'string' ? project.title : undefined, folder);
+}
+/** `holdClosedBook` for a book whose window just closed: its writer lock goes a moment after the window, so it is asked for again. */
+async function holdAfterClose(folder: string, justClosed: boolean) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await holdClosedBook(folder); }
+    catch (error) { if (!justClosed || attempt >= 40) throw error; await new Promise((resolve) => setTimeout(resolve, 50)); }
+  }
 }
 /** A closed book, under the writer lock and loaded without previews, for a sync or a rename. */
 async function holdClosedBook(folder: string) {
@@ -1547,7 +1595,8 @@ const closedSyncs = new ClosedBookSyncs({ service: syncService, backend: () => J
   changed: () => publishSyncBooks(),
   synced: (folder, book) => {
     libraryCache = librarySizes = undefined;
-    void recents.refresh(folder, book.project.title, undefined, book.project.bookId).then(() => recents.track(folder, true)).catch((error) => console.warn('ImageFlow could not update recent books', error)).finally(publishRecents);
+    // The title as the sync left it: a fast-forward may have brought a new one, which the held book does not have.
+    void folderTitle(folder).then((title) => recents.refresh(folder, title, undefined, book.project.bookId)).then(() => recents.track(folder, true)).catch((error) => console.warn('ImageFlow could not update recent books', error)).finally(publishRecents);
   } });
 
 async function stopSyncingDocument(document: DocumentSession) {
@@ -1752,7 +1801,7 @@ async function libraryLocal(): Promise<RecentDocument[]> {
 /** The title a book has on this Mac or on the remote, for the questions about it. */
 async function libraryTitle(bookId: string) {
   const local = (await recents.list()).find((entry) => entry.bookId === bookId);
-  if (local) return local.title || bookName(local.path);
+  if (local) return bookTitle(local.title, local.path);
   return (await libraryCache?.books.get(bookId)?.catch(() => undefined))?.title || 'Untitled';
 }
 
@@ -1761,7 +1810,7 @@ async function libraryTitle(bookId: string) {
  * syncing and stay. `removing` asks it as Remove from Recents does. False when the person cancels.
  */
 async function deleteFromSync(owner: BrowserWindow, bookId: string, entry?: { title?: string; path: string }, removing = false) {
-  const title = entry?.title || (entry && bookName(entry.path)) || await libraryTitle(bookId);
+  const title = entry ? bookTitle(entry.title, entry.path) : await libraryTitle(bookId);
   const local = (await recents.list()).filter((book) => book.available && book.bookId === bookId).map(({ path }) => path);
   // What goes with it: for a copy here, its originals that are not on this Mac (counted from its own files).
   const counts = await Promise.all(local.map((folder) => originalsAway(folder).catch(() => undefined)));
@@ -1792,12 +1841,12 @@ async function removeSyncingBook(owner: BrowserWindow, entry: { id: string; titl
   const folder = (await documentIdentity(entry.path)).folder;
   // The listed entry has the lineage read from the book when the entry did not record it.
   const bookId = entry.bookId ?? (await recents.list()).find((book) => book.id === entry.id)?.bookId;
-  const unreadable = () => { throw new Error('ImageFlow cannot read your sync now, so “' + (entry.title || bookName(folder)) + '” stays in the list. Try again later.'); };
+  const unreadable = () => { throw new Error('ImageFlow cannot read your sync now, so “' + bookTitle(entry.title, folder) + '” stays in the list. Try again later.'); };
   const find = (listing: LibraryRemote | null) => bookId ? listing?.books.find((book) => book.bookId === bookId) : undefined;
   // A book the listing read last lacks may have synced since (closed-book sync, or another Mac): the remote is read again,
   // so a book in sync is never just dropped from the list to come back as one not on this Mac.
   const there = find(await libraryRemote().catch(unreadable)) ?? (bookId ? find(await libraryRemote(true).catch(unreadable)) : undefined);
-  if (there?.newer) throw new Error('“' + (entry.title || bookName(folder)) + '” was synced by a newer ImageFlow. Update ImageFlow to remove it.');
+  if (there?.newer) throw new Error('“' + bookTitle(entry.title, folder) + '” was synced by a newer ImageFlow. Update ImageFlow to remove it.');
   if (bookId && there && !there.deleted) return deleteFromSync(owner, bookId, entry, true);
   const session = openSession(folder);
   if (session) await session.stopSyncing();
@@ -1836,7 +1885,7 @@ async function libraryAction(owner: BrowserWindow, request: LibraryAction) {
   if (request.action === 'stop' || request.action === 'keep-here') {
     if (request.action === 'stop') {
       const { response } = await dialog.showMessageBox(owner, { type: 'question', buttons: ['Stop Syncing', 'Cancel'], defaultId: 0, cancelId: 1,
-        message: 'Stop syncing “' + (entry.title || bookName(folder)) + '” on this Mac?', detail: 'The book and its copy in “' + (syncService.name ?? 'sync') + '” stay as they are. Other Macs keep syncing.' });
+        message: 'Stop syncing “' + bookTitle(entry.title, folder) + '” on this Mac?', detail: 'The book and its copy in “' + (syncService.name ?? 'sync') + '” stay as they are. Other Macs keep syncing.' });
       if (response !== 0) return;
     }
     if (session) await session.stopSyncing();
@@ -2613,7 +2662,9 @@ void app.whenReady().then(async () => {
       // Source editors flush pending keystrokes and retain their existing cancel/failure prompts.
       for (const document of documents.values()) if (!await markdownWindows.closeFor(document)) { stopped('a text editor stayed open'); return; }
       // Quitting while originals upload is allowed: the books have synced, and what is left resumes when they open again.
-      const uploading = pendingUploadsText(syncService.pendingUploads(), bookName);
+      const pending = syncService.pendingUploads();
+      const titles = new Map(await Promise.all(pending.map(async ({ folder }) => [folder, await folderTitle(folder)] as const)));
+      const uploading = pendingUploadsText(pending, (folder) => titles.get(folder) ?? bookName(folder));
       if (uploading) {
         const { response } = await dialog.showMessageBox({ type: 'question', buttons: ['Quit', 'Keep Uploading'], defaultId: 0, cancelId: 1,
           message: 'Originals are still uploading.', detail: uploading });
@@ -2964,7 +3015,9 @@ void app.whenReady().then(async () => {
     if (!name || name.length > 200) return { error: 'Give the book a title of up to 200 characters.' };
     try {
       if (quitting || preparingQuit) throw new Error('ImageFlow is closing.');
-      await renameRecentBook(await recents.get(id), name);
+      const entry = await recents.get(id);
+      // The listed entry has the lineage read from the book when the entry did not record it.
+      await renameRecentBook({ path: entry.path, bookId: entry.bookId ?? (await recents.list()).find((book) => book.id === id)?.bookId }, name);
       publishRecents();
       return { value: null };
     } catch (error) { publishRecents(); return { error: errorMessage(error) }; }
@@ -3217,7 +3270,7 @@ void app.whenReady().then(async () => {
     { label: 'Include all files', value: true, note: [linked, icloud].filter(Boolean).join('\n\n') || undefined });
     if (!choice) return null;
     let folder: string;
-    try { folder = await document.copying(document.window, (options) => saveDocumentCopy(document.book, choice.filePath, choice.values[0], undefined, false, { ...options, keepTitle: true }), 'Duplicating book'); }
+    try { folder = await document.copying(document.window, (options) => saveDocumentCopy(document.book, choice.filePath, choice.values[0], undefined, false, { ...options, keepTitle: true, titleSuffix: ' Copy' }), 'Duplicating book'); }
     catch (error) { if (error instanceof CopyCancelled) return null; throw error; }
     await openDocument(folder);
     return null;

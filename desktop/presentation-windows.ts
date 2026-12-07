@@ -27,6 +27,11 @@ export class PresentationWindows {
     return [...this.entries.values()].find(({ window }) => !window.isDestroyed() && event.sender === window.webContents &&
       event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === presentationURL);
   }
+  /** The book was renamed, or changed: its presentation is named by its title. */
+  retitle(document: DocumentSession) {
+    const window = this.entries.get(document)?.window;
+    if (window && !window.isDestroyed()) window.setTitle('Presentation — ' + bookTitle(document.book.project.title, document.book.folder));
+  }
   show(document: DocumentSession, spread: string) {
     if (document.closing || document.window.isDestroyed()) throw new Error('This book is closing.');
     if (!presentable(document, spread)) throw new Error('Choose a spread to present.');
