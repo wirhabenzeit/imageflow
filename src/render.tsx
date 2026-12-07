@@ -2336,6 +2336,8 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   // The proof's sheet is appended to the body and printed over several pages' height; the cover root clips its document.
   root.className = textEditor ? 'if-preview' : proof ? '' : 'if-cover-root';
   if (edit && !textEditor) {
+    // The presentation's cover is no canvas: without editing scaffolding, such as empty texts' placeholders.
+    book.view = frameView(query.get('view'));
     root.classList.add('if-preview');
     const fit = () => {
       root.style.transform = 'scale(' + Math.min(innerWidth / (geometry.sheet.width * 96 / 25.4), innerHeight / (geometry.sheet.height * 96 / 25.4)) + ')';
