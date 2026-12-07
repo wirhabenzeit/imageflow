@@ -96,3 +96,10 @@ export function refitBookGeometry(geometry: BookGeometry, width: number, { pad, 
     sheets, boxes: geometry.boxes.map(within), targets: geometry.targets.map(within),
     ...(geometry.setTargets ? { setTargets: geometry.setTargets.map(within) } : {}) };
 }
+
+// The part of a frame on screen, in the frame's own coordinates: a frame scaled to fit its place (BookFrame) is laid
+// out `scale` times smaller than it shows.
+export function frameRange<Range extends { top: number; bottom: number; left: number; right: number }>(range: Range, scale: number): Range {
+  if (!(scale > 0) || scale === 1) return range;
+  return { ...range, top: range.top / scale, bottom: range.bottom / scale, left: range.left / scale, right: range.right / scale };
+}

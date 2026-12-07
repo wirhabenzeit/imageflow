@@ -20,7 +20,7 @@ import { useLiveCallback } from './useLiveCallback';
 import { usePhotoView } from './PhotoViewMenu';
 import { isPhotoViewCommand } from './photo-view';
 import { bookPhotoProviders } from './source-properties';
-import { captureViewAnchor, restoreViewAnchor, scaleBookGeometry } from './view-anchor';
+import { captureViewAnchor, frameRange, restoreViewAnchor, scaleBookGeometry } from './view-anchor';
 import type { ViewAnchor } from './view-anchor';
 import { assetUsage, fileExtensions } from './asset-usage';
 import { applySourcePlan, dropSet, placementNotice, plannedCount, sourcePlan } from './source-placement';
@@ -432,6 +432,8 @@ export function App() {
   useLayoutEffect(() => {
     const view = thumbScroll.current, previous = thumbsPlaced.current;
     thumbsPlaced.current = thumbs;
+    // A frame scaled to another size takes the visible area in other coordinates.
+    measureThumbnails();
     if (!view || !thumbs || !previous || (previous.fitWidth ?? previous.width) === (thumbs.fitWidth ?? thumbs.width)) return;
     const top = view.scrollTop;
     const at = previous.sheets.findLast((sheet) => sheet.height > 0 && sheet.y <= top);
@@ -1247,7 +1249,8 @@ export function App() {
   function postViewport(host: HTMLElement | null, view: 'book' | 'thumbs', range: ReturnType<typeof viewport>) {
     if (!host || !range) return;
     for (const frame of host.querySelectorAll<HTMLIFrameElement>('iframe.book-frame-' + view)) {
-      frame.contentWindow?.postMessage({ type: 'viewport', ...range }, view === 'thumbs' ? thumbsOrigin : renderOrigin);
+      // Each in its own coordinates: a frame scaled to fit while the window is resized is laid out at another size.
+      frame.contentWindow?.postMessage({ type: 'viewport', ...frameRange(range, Number(frame.dataset.scale) || 1) }, view === 'thumbs' ? thumbsOrigin : renderOrigin);
     }
   }
   function measureView() { postViewport(stage.current, 'book', frameViewport()); }
@@ -2710,7 +2713,7 @@ export function App() {
             {summary && !spreads.length && <EmptyBook template={template} writable={writable && !busy} start={start} />}
             {summary && <div ref={stage} className="stage"
               // A grid fills the canvas width; the frame reports the height of all its rows.
-              style={{ '--canvas-fit-width': columns ? '100cqw' : undefined, height: geometry?.height,
+              style={{ '--canvas-fit-width': columns ? 'round(down, 100cqw, 1px)' : undefined, height: geometry?.height,
                 '--canvas-zoom': zoom,
                 '--aspect': format ? format.spreadWidth / format.height : undefined } as CSSProperties}
               onClick={(event) => {

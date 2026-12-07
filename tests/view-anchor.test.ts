@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { captureViewAnchor, refitBookGeometry, restoreViewAnchor } from '../src/view-anchor';
+import { captureViewAnchor, frameRange, refitBookGeometry, restoreViewAnchor } from '../src/view-anchor';
 import type { BookGeometry } from '../src/desktop';
 const sheets = [0, 1, 2].map((i) => ({ spread: 's' + i, x: 20, y: 20 + i * 240, width: 400, height: 200 }));
 
@@ -99,4 +99,10 @@ test('a hidden cover keeps its place outside the rows', () => {
   const fitted = refitBookGeometry({ ...geometry, sheets: [hidden, ...geometry.sheets] }, 700, { pad: 32, gap: 40 })!;
   assert.deepEqual(fitted.sheets[0], hidden);
   close({ ...fitted, sheets: fitted.sheets.slice(1) }, frameLayout(700, 0, book.slice(1)));
+});
+test('the visible area is told to a scaled frame in its own coordinates', () => {
+  const range = { top: 8000, bottom: 8800, left: 0, right: 640, columns: 0, spreads: ['a'] };
+  assert.equal(frameRange(range, 1), range);
+  assert.deepEqual(frameRange(range, .8), { ...range, top: 10000, bottom: 11000, right: 800 });
+  assert.equal(frameRange(range, 0), range);
 });

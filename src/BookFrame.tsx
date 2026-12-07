@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { bookLayout, renderOrigin, thumbsOrigin } from './desktop';
-import { refitBookGeometry, scaleBookGeometry } from './view-anchor';
+import { frameRange, refitBookGeometry, scaleBookGeometry } from './view-anchor';
 import type { BookGeometry, BookView, RenderStatus, TemplateInfo } from './desktop';
 import type { PresentationView } from './presentation-model';
 import { reorderOffsets, reorderTiming } from './reorder-motion';
@@ -119,10 +119,12 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     return { ...scaleBookGeometry(geometry, width / frame.box), fitWidth: width };
   }
   const resized = useEffectEvent((width: number, settled: boolean) => {
+    const refit = [...latest.current].filter(([, frame]) => frame.box && !within(width / frame.box, settled ? scaled.rest : scaled.limit));
+    // At rest the frames already show at this width: only one scaled too far has anything left to do.
+    if (settled && !refit.length) return;
     // Before this frame of the app is painted, in which the frames are scaled to the new width.
     flushSync(() => {
       setHostWidth(width);
-      const refit = [...latest.current].filter(([, frame]) => frame.box && !within(width / frame.box, settled ? scaled.rest : scaled.limit));
       for (const [id, frame] of refit) latest.current.set(id, { ...frame, box: width });
       if (refit.length) setFrames(Object.fromEntries(latest.current));
       const frame = shown ? latest.current.get(shown) : undefined;
@@ -138,7 +140,9 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       const width = host.clientWidth;
-      if (width === hostWidthNow.current) return;
+      // A place with no width, such as in a window too short for the canvas, shows nothing: the frames keep their
+      // layout for when it has one again.
+      if (width <= 0 || width === hostWidthNow.current) return;
       hostWidthNow.current = width;
       clearTimeout(timer);
       timer = setTimeout(() => resized(width, true), 200);
@@ -191,7 +195,8 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     const data = event.data;
     if ('type' in data && data.type === 'viewport-request') {
       const range = viewport?.();
-      if (range) (event.source as Window).postMessage({ type: 'viewport', ...range }, origin);
+      const box = latest.current.get(id)?.box, width = hostWidthNow.current;
+      if (range) (event.source as Window).postMessage({ type: 'viewport', ...frameRange(range, box && width ? width / box : 1) }, origin);
       return;
     }
     if ('type' in data && data.type === 'template') {
@@ -387,13 +392,17 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     const previous = id === retiring && id !== shown && id !== target;
     // The frame kept beneath ends where the one on show does: a shorter book (a deleted spread, another format) must
     // not show the previous revision's pages below its end.
-    const shownHeight = shown ? laidOut(frames[shown])?.height : undefined;
+    // Each frame's height is its own layout's, before it is scaled: the two are compared as they show.
+    const scaleOf = (state: FrameState | undefined) => state?.box && hostWidth && hostWidth !== state.box ? hostWidth / state.box : undefined;
+    const shownFrame = shown ? frames[shown] : undefined;
+    const shownHeight = laidOut(shownFrame)?.height;
     const ownHeight = laidOut(frame)?.height;
-    const scale = frame?.box && hostWidth && hostWidth !== frame.box ? hostWidth / frame.box : undefined;
-    const height = previous && shownHeight !== undefined && ownHeight !== undefined ? Math.min(ownHeight, shownHeight) : ownHeight;
+    const scale = scaleOf(frame);
+    const height = previous && shownHeight !== undefined && ownHeight !== undefined
+      ? Math.min(ownHeight, shownHeight * (scaleOf(shownFrame) ?? 1) / (scale ?? 1)) : ownHeight;
     return <iframe key={id} title={title} tabIndex={-1}
       className={'book-frame book-frame-' + view + (id === shown ? '' : ' book-frame-pending') + (previous ? ' book-frame-retiring' : '')}
-      data-current={id === target || undefined} data-revision={projectOf(id)}
+      data-current={id === target || undefined} data-revision={projectOf(id)} data-scale={scale}
       data-ready={frame?.status?.state === 'ready' && frame.published && !previous ? '' : undefined}
       aria-hidden={id !== shown || undefined}
       style={{ height, width: frame?.box, ...(scale ? { transform: 'scale(' + scale + ')', transformOrigin: '0 0' } : {}) }}
