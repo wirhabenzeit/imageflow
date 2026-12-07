@@ -615,6 +615,19 @@ function markCoverDirty(document: DocumentSession) {
   if (work) { work.dirty = true; clearTimeout(work.timer); work.job?.abort(); }
   else covers.set(document, { dirty: true });
 }
+// The front panel of the exterior cover, 320 pixels on its longer edge: the trimmed cover sheet also holds the back,
+// the spine and any flaps, so it is captured larger and cut to the front.
+async function frontCover(url: string, signal: AbortSignal) {
+  const sheet = await captureBookPreview(url, { target: { cover: true }, bounds: 'trim', maxEdge: 1000, format: 'png' }, signal);
+  const geometry = sheet.status.cover?.geometry;
+  if (!geometry) return undefined;
+  const { trim, regions: { front } } = geometry;
+  const scale = sheet.width / trim.width;
+  const left = Math.max(0, Math.min(sheet.width - 1, Math.round((front.x - trim.x) * scale)));
+  const width = Math.max(1, Math.min(sheet.width - left, Math.round(front.width * scale)));
+  return sharp(sheet.bytes).extract({ left, top: 0, width, height: sheet.height })
+    .resize(320, 320, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer();
+}
 function captureCover(document: DocumentSession, book: OpenProject, closing = false) {
   const state = covers.get(document) ?? { dirty: true };
   covers.set(document, state);
@@ -626,10 +639,16 @@ function captureCover(document: DocumentSession, book: OpenProject, closing = fa
     // A 320-pixel cover needs no print-resolution photos.
     sessions.set(id, { book, mode: 'export', photos: 'preview', network: () => document.networkOrigins });
     try {
-      const cover = await captureBookPreview(renderOrigin + '/render/' + id,
-        { target: { page: 1 }, maxEdge: 320, format: 'jpeg' }, job.signal);
+      const url = renderOrigin + '/render/' + id;
+      // A book whose cover has a photo or a text shows its front. Any other shows its first page: one without a cover,
+      // one whose cover layout is still empty, which would be a blank image, and one whose cover does not render.
+      const cover = book.project.cover;
+      const designed = !!cover && (Object.values(cover.boxes ?? {}).some((box) => !!(box as { photo?: string }).photo) ||
+        Object.values(cover.params ?? {}).some((value) => typeof value === 'string' && !!value.trim()));
+      const bytes = (designed ? await frontCover(url, job.signal).catch(() => undefined) : undefined)
+        ?? (await captureBookPreview(url, { target: { page: 1 }, maxEdge: 320, format: 'jpeg' }, job.signal)).bytes;
       if (document.book !== book || (!closing && document.closing) || job.signal.aborted) return;
-      await recents.refresh(book.folder, book.project.title, 'data:image/jpeg;base64,' + Buffer.from(cover.bytes).toString('base64'));
+      await recents.refresh(book.folder, book.project.title, 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64'));
       state.dirty = false;
       publishRecents();
     } catch (error) {
