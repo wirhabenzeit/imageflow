@@ -13,11 +13,15 @@ import type { Loader } from 'esbuild-wasm';
 // the iCloud session, so it loads no third-party code but Apple's CloudKit JS. It compiles in a worker of its own.
 let ready: Promise<typeof import('esbuild-wasm')> | undefined;
 function esbuild() {
-  ready ??= (async () => {
-    const module = await import('esbuild-wasm');
-    await module.initialize({ wasmURL });
-    return module;
-  })();
+  if (!ready) {
+    const starting = ready = (async () => {
+      const module = await import('esbuild-wasm');
+      await module.initialize({ wasmURL });
+      return module;
+    })();
+    // A failed start, such as the wasm not arriving, is tried again with the next book (esbuild allows it after a failure).
+    starting.catch(() => { if (ready === starting) ready = undefined; });
+  }
   return ready;
 }
 

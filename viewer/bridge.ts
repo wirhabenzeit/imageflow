@@ -18,9 +18,14 @@ window.addEventListener('message', async (event) => {
   if (event.source !== parent || event.origin !== viewerAt) return;
   const message = event.data;
   if (message?.type === 'book') {
-    const cache = await caches.open(books);
-    await Promise.all((message.entries as Entry[]).map((entry) => cache.put(entry.path, new Response(entry.body, { headers: { 'Content-Type': entry.type } }))));
-    parent.postMessage({ type: 'book-stored', id: message.id }, viewerAt);
+    // The viewer waits for one of the two answers: a full storage must not leave it waiting.
+    try {
+      const cache = await caches.open(books);
+      await Promise.all((message.entries as Entry[]).map((entry) => cache.put(entry.path, new Response(entry.body, { headers: { 'Content-Type': entry.type } }))));
+      parent.postMessage({ type: 'book-stored', id: message.id }, viewerAt);
+    } catch (error) {
+      parent.postMessage({ type: 'book-failed', id: message.id, message: String((error as Error)?.message ?? error) }, viewerAt);
+    }
   } else if (message?.type === 'photo-bytes') {
     waiting.get(message.request)?.(message);
     waiting.delete(message.request);
@@ -43,7 +48,12 @@ navigator.serviceWorker.addEventListener('message', async (event) => {
 });
 
 void (async () => {
-  await navigator.serviceWorker.register('/sw.js');
-  await navigator.serviceWorker.ready;
-  parent.postMessage({ type: 'bridge-ready' }, viewerAt);
+  try {
+    if (!navigator.serviceWorker) throw new Error('service workers are not available');
+    await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    parent.postMessage({ type: 'bridge-ready' }, viewerAt);
+  } catch (error) {
+    parent.postMessage({ type: 'bridge-failed', message: String((error as Error)?.message ?? error) }, viewerAt);
+  }
 })();

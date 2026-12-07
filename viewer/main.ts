@@ -135,7 +135,14 @@ async function recordBytes(record: CKRecord): Promise<Uint8Array> {
   return bytes;
 }
 const recordJson = async (record: CKRecord) => JSON.parse(new TextDecoder().decode(await recordBytes(record)));
-const imageUrl = async (record: CKRecord, type = 'image/jpeg') => URL.createObjectURL(new Blob([await recordBytes(record) as BlobPart], { type }));
+// The pictures of the page on show (covers, the photo grid), released when another page replaces it.
+let imageUrls: string[] = [];
+const releaseImages = () => { for (const url of imageUrls) URL.revokeObjectURL(url); imageUrls = []; };
+const imageUrl = async (record: CKRecord, type = 'image/jpeg') => {
+  const url = URL.createObjectURL(new Blob([await recordBytes(record) as BlobPart], { type }));
+  imageUrls.push(url);
+  return url;
+};
 
 // ---- Library
 
@@ -180,6 +187,7 @@ async function readBook(bookId: string): Promise<Book> {
 }
 
 async function showLibrary() {
+  releaseImages();
   $('main').replaceChildren();
   status('Listing books…');
   const zones = check(await timed<any>('fetchAllRecordZones', () => db.fetchAllRecordZones()));
@@ -216,6 +224,7 @@ async function showLibrary() {
 async function showBook(book: Book) {
   const tip = book.tips.at(-1)!;
   const photos = el('div', { className: 'photos' });
+  releaseImages();
   $('main').replaceChildren(el('p', {}, el('button', { className: 'link', onclick: () => showLibrary() }, '← All books')), el('h2', {}, tip.title || 'Untitled'), photos);
   status('Reading the book…');
   const name = `content/${tip.stateDigest}`;
@@ -264,7 +273,7 @@ async function showBook(book: Book) {
 let bridge: HTMLIFrameElement | undefined;
 const photoStats = { count: 0, bytes: 0 };
 // The bridge's replies that a book is stored, by book; and the book on screen, whose previews alone the bridge may ask for.
-const stored = new Map<string, () => void>();
+const stored = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
 let presented: { id: string; records: Record<string, PreviewRecord> } | undefined;
 
 /**
@@ -275,7 +284,9 @@ async function startBridge() {
   window.addEventListener('message', async (event) => {
     if (event.origin !== renderAt || event.source !== bridge?.contentWindow) return;
     const message = event.data;
-    if (message?.type === 'book-stored') { stored.get(message.id)?.(); stored.delete(message.id); }
+    if (message?.type === 'book-stored') { stored.get(message.id)?.resolve(); stored.delete(message.id); }
+    // The render origin could not keep the book, for example with its storage full.
+    if (message?.type === 'book-failed') { stored.get(message.id)?.reject(new Error('The browser could not store the book: ' + String(message.message).slice(0, 200))); stored.delete(message.id); }
     if (message?.type !== 'photo') return;
     // The render origin runs template code, so it names a photo of the book on screen, never a record: anything else
     // it could ask for (another book, a content blob) gets nothing.
@@ -293,10 +304,16 @@ async function startBridge() {
     bridge?.contentWindow?.postMessage({ type: 'photo-bytes', request: message.request, bytes: buffer }, renderAt, buffer ? [buffer] : []);
   });
   const t = performance.now();
-  await new Promise<void>((resolve) => {
+  // The bridge says when its service worker is ready, or why it is not (a browser or a private window without service
+  // workers). A bridge that never loads says nothing, so the wait ends by itself.
+  await new Promise<void>((resolve, reject) => {
+    const settle = (error?: Error) => { window.removeEventListener('message', ready); clearTimeout(timeout); if (error) reject(error); else resolve(); };
     const ready = (event: MessageEvent) => {
-      if (event.origin === renderAt && event.data?.type === 'bridge-ready') { window.removeEventListener('message', ready); resolve(); }
+      if (event.origin !== renderAt || event.source !== bridge?.contentWindow) return;
+      if (event.data?.type === 'bridge-ready') settle();
+      if (event.data?.type === 'bridge-failed') settle(new Error('This browser cannot show books here: ' + String(event.data.message).slice(0, 200)));
     };
+    const timeout = setTimeout(() => settle(new Error('The page that draws books did not load.')), 30_000);
     window.addEventListener('message', ready);
     bridge = el('iframe', { src: renderAt + '/bridge.html', title: 'Render bridge', hidden: true });
     document.body.append(bridge);
@@ -327,6 +344,7 @@ async function presentBook(book: Book) {
   const current = ++presenting;
   const replaced = () => current !== presenting;
   presentation?.unmount(); presentation = undefined; stopListening?.(); presented = undefined;
+  releaseImages();
   $('main').replaceChildren();
   status(`Preparing “${tip.title}”…`);
   const t = performance.now();
@@ -341,7 +359,7 @@ async function presentBook(book: Book) {
     const allowed = allowedNetwork(book.bookId);
     const { summary, entries, records } = await prepareBook(book.bookId, (parsed.success ? parsed.data : raw) as StateBlob, { bytes: recordsBytes, log }, allowed);
     if (replaced()) return;
-    const sent = new Promise<void>((resolve) => stored.set(summary.id, resolve));
+    const sent = new Promise<void>((resolve, reject) => stored.set(summary.id, { resolve, reject }));
     bridge!.contentWindow!.postMessage({ type: 'book', id: summary.id, entries }, renderAt);
     await sent;
     if (replaced()) return;
@@ -356,7 +374,7 @@ async function presentBook(book: Book) {
       const reported: unknown = event.origin === renderAt && event.data?.state === 'ready' ? event.data.template?.network : undefined;
       if (!Array.isArray(reported)) return;
       // The frame runs template code: what it reports goes into a Content Security Policy only as plain https origins.
-      const declared = reported.filter(isNetworkOrigin);
+      const declared = [...new Set(reported.filter(isNetworkOrigin))];
       if (declared.length < reported.length) log(`ignored network origins that are not https origins: ${reported.filter((origin) => !isNetworkOrigin(origin)).map(String).join(' ').slice(0, 200)}`);
       const pending = declared.filter((origin) => !allowed.includes(origin));
       if (!pending.length || !notice.hidden || sessionStorage.getItem(networkKey(book.bookId) + '/not-now')) return;
@@ -372,7 +390,8 @@ async function presentBook(book: Book) {
     photoStats.count = 0; photoStats.bytes = 0;
     presentation = createRoot(host);
     presentation.render(createElement(Presentation, { summary, start: '', close: () => {
-      presentation?.unmount(); presentation = undefined; stopListening?.();
+      // The closed book's previews are no longer the bridge's to ask for.
+      presentation?.unmount(); presentation = undefined; stopListening?.(); presented = undefined;
       log(`presentation closed: ${photoStats.count} previews fetched (${(photoStats.bytes / 1e6).toFixed(1)} MB)`);
       void showLibrary();
     } }));

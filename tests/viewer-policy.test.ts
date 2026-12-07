@@ -11,7 +11,8 @@ const viewer = 'https://view.example';
 const render = 'https://render.example';
 const env = {
   VIEWER_ORIGIN: viewer, RENDER_ORIGIN: render,
-  ASSETS: { fetch: async (request: Request) => new Response('asset ' + new URL(request.url).pathname, { headers: { 'Content-Type': 'text/html' } }) },
+  ASSETS: { fetch: async (request: Request) => new Response(request.method === 'HEAD' ? null : 'asset ' + new URL(request.url).pathname,
+    { headers: { 'Content-Type': 'text/html', 'X-Asked': request.method } }) },
 };
 const get = (url: string, headers: Record<string, string> = {}) => worker.fetch(new Request(url, { headers }), env);
 const directive = (response: Response, name: string) =>
@@ -73,4 +74,8 @@ test('each origin serves only its own pages', async () => {
     assert.equal((await get(url)).status, 404, url);
   }
   assert.equal((await worker.fetch(new Request(viewer + '/', { method: 'POST' }), env)).status, 405);
+  // A HEAD request asks the files for no body either, and still gets the page's headers.
+  const head = await worker.fetch(new Request(viewer + '/', { method: 'HEAD' }), env);
+  assert.equal(head.headers.get('X-Asked'), 'HEAD');
+  assert.equal(directive(head, 'frame-ancestors'), "frame-ancestors 'none'");
 });

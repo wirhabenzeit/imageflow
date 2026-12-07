@@ -29,8 +29,8 @@ const notFound = () => new Response('Not found', { status: 404, headers: common 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const asset = (path: string) => env.ASSETS.fetch(new Request(new URL(path, url), { method: 'GET', headers: request.headers }));
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: common });
+    const asset = (path: string) => env.ASSETS.fetch(new Request(new URL(path, url), { method: request.method, headers: request.headers }));
     const shared = url.pathname.startsWith('/assets/');
 
     if (url.origin === env.VIEWER_ORIGIN) {

@@ -111,7 +111,7 @@ export async function prepareBook(bookId: string, state: StateBlob, store: Store
     json(`/render/${id}/data`, render),
     json(`/render/${id}/photos.json`, previews),
     ...[...template.files].map(([name, bytes]) => ({ path: `/render/${id}/template/${name}`,
-      body: bytes.slice().buffer, type: assetTypes[/\.[^.]+$/.exec(name)?.[0] ?? ''] ?? 'application/octet-stream' })),
+      body: bytes.slice().buffer, type: assetTypes[/\.[^.]+$/.exec(name)?.[0].toLowerCase() ?? ''] ?? 'application/octet-stream' })),
   ];
 
   const summary: ProjectSummary = {

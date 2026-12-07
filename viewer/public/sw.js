@@ -27,8 +27,10 @@ async function serve(url) {
 
 async function servePhoto(id, photoId, orientation) {
   const index = await (await caches.open(books)).match(`/render/${id}/photos.json`);
-  const entry = index && (await index.json())[photoId];
-  if (!entry) return new Response(null, { status: 404 });
+  // Only the book's own photos: a name like `toString` is no entry of the index.
+  const listed = index ? await index.json() : {};
+  const entry = Object.hasOwn(listed, photoId) ? listed[photoId] : undefined;
+  if (typeof entry?.digest !== 'string') return new Response(null, { status: 404 });
   const cache = await caches.open(photos);
   const key = `/preview/${entry.digest}`;
   let response = await cache.match(key);
