@@ -66,8 +66,19 @@ function dropSharedCookies() {
   const labels = location.hostname.split('.');
   for (let i = 1; i < labels.length - 1; i++) {
     const domain = labels.slice(i).join('.');
-    for (const name of names) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=${domain}; path=/`;
+    // A cookie's path is part of its identity: every path this page's address lies under, where a cookie it sees can be.
+    const segments = location.pathname.split('/').filter(Boolean);
+    const paths = ['/', ...segments.map((_, at) => '/' + segments.slice(0, at + 1).join('/'))];
+    for (const name of names) for (const path of paths) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=${domain}; path=${path}`;
   }
+}
+
+/** Removes this page's cache of the library, for every user and environment. */
+function forgetLibrary() {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('imageflow-viewer/')) localStorage.removeItem(key);
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith('imageflow-viewer/')) sessionStorage.removeItem(key);
+  } catch { /* storage is not available */ }
 }
 
 async function main() {
@@ -78,18 +89,24 @@ async function main() {
   CloudKit.configure({ containers: [{ containerIdentifier, apiTokenAuth: { apiToken, persist: true }, environment }] });
   const container = CloudKit.getDefaultContainer();
   db = container.privateCloudDatabase;
-  // Signing out leaves nothing of the books in this browser, in any tab.
-  container.whenUserSignsOut().then(async () => { await forgetBooks(true); location.reload(); });
-  await startBridge();
+  // Signing out leaves nothing of the books in this browser, in any tab: the render origin's books, and this page's
+  // cache of the library (titles, record names, allowed origins).
+  container.whenUserSignsOut().then(async () => { await bridgeReady.catch(() => {}); await forgetBooks(true); forgetLibrary(); location.reload(); });
+  // The render origin starts while Apple answers; neither waits for the other.
+  const bridgeReady = startBridge();
+  bridgeReady.catch(() => {});
   status('Checking the iCloud session…');
   let user: any = await timed<any>('setUpAuth', () => container.setUpAuth()).catch((error: unknown) => { status('setUpAuth failed: ' + describe(error)); throw error; });
   if (!user) {
-    // A session that ended without this page (it lasts two weeks at most) leaves nothing behind either.
+    // A session that ended without this page (it lasts two weeks at most) leaves no book behind either. The library's
+    // cache stays, so the same user's next visit need not list every record again.
+    await bridgeReady;
     await forgetBooks(true);
     status('Sign in with the Apple ID your Macs sync ImageFlow books with.');
     user = await container.whenUserSignsIn();
   }
   userRecordName = user.userRecordName;
+  await bridgeReady;
   log(`signed in, user record ${userRecordName}`);
   await showLibrary();
 }

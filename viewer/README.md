@@ -48,8 +48,8 @@ The Worker project is connected to this repository (Workers → Create → Impor
 
 - **The book on screen only.** A tab keeps the book it presents (render data, compiled template, the previews fetched so far) in a cache of its own on the render origin, and deletes it when another book opens or the presentation closes. A book's template code therefore finds no other book there. Signing out deletes every tab's books, and a tab that starts alone deletes what closed tabs left behind.
 - **Two tabs** each keep their own book; the service worker asks every tab for a photo, and the one presenting the book answers.
-- **The library's cache** (`localStorage` of the viewer's origin): per book, the zone's change token, its record names and commit headers, and the network origins allowed for it. No photos.
-- **The session cookie** is CloudKit JS's, on the viewer's host. A page on the render origin cannot read it, but could set a cookie of the same name for all of `imageflow.uk`; the viewer expires domain-wide cookies before CloudKit JS starts. Serving the render origin from another registrable domain would rule this out altogether.
+- **The library's cache** (`localStorage` of the viewer's origin): per book, the zone's change token, its record names and commit headers (with the book's title), and the network origins allowed for it. No photos. Signing out deletes it; a session that merely expired keeps it, so the next visit need not list every record again.
+- **The session cookie** is CloudKit JS's, on the viewer's host. A page on the render origin cannot read it, but could set a cookie of the same name for all of `imageflow.uk`; the viewer expires domain-wide cookies before CloudKit JS starts, which does not cover one set while the page is open. Serving the render origin from another registrable domain would rule this out altogether.
 
 ## Not done yet
 

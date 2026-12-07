@@ -73,10 +73,12 @@ navigator.serviceWorker?.addEventListener('message', async (event) => {
   const reply = await ask(request);
   // Kept with the book, if this tab still presents it: the viewer answers for the book on its screen only.
   const name = cacheName(String(request.book));
+  // The service worker serves the preview from the cache, so it is there for it only once it is kept.
+  let kept = false;
   if (reply.bytes && await caches.has(name)) {
-    await (await caches.open(name)).put(request.key, new Response(reply.bytes, { headers: { 'Content-Type': request.contentType } })).catch(() => {});
+    kept = await (await caches.open(name)).put(request.key, new Response(reply.bytes, { headers: { 'Content-Type': request.contentType } })).then(() => true, () => false);
   }
-  (event.source as ServiceWorker | null)?.postMessage({ reply: request.id, ok: !!reply.bytes });
+  (event.source as ServiceWorker | null)?.postMessage({ reply: request.id, ok: kept });
 });
 
 /** Asks the service worker to delete what closed tabs left behind; it does when this is the only tab. */
