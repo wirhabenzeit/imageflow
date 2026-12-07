@@ -56,22 +56,40 @@ function cloudKitLoaded(): Promise<any> {
 
 let db: any;
 
+/**
+ * CloudKit JS keeps the session in a cookie of this host and reads the last cookie of that name. A page on a sibling
+ * host, such as the render origin with a book's template code, cannot read it, but can set one of the same name for
+ * the whole domain. This page uses no domain-wide cookies, so it expires whatever is set for its parent domains.
+ */
+function dropSharedCookies() {
+  const names = new Set(document.cookie.split(';').map((part) => part.trim().split('=')[0]).filter(Boolean));
+  const labels = location.hostname.split('.');
+  for (let i = 1; i < labels.length - 1; i++) {
+    const domain = labels.slice(i).join('.');
+    for (const name of names) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=${domain}; path=/`;
+  }
+}
+
 async function main() {
   if (!apiToken) { status('No API token: this build was made without VITE_CLOUDKIT_API_TOKEN (viewer/README.md).'); return; }
+  dropSharedCookies();
   const CloudKit = await cloudKitLoaded();
   log(`CloudKit JS loaded, environment ${environment}`);
   CloudKit.configure({ containers: [{ containerIdentifier, apiTokenAuth: { apiToken, persist: true }, environment }] });
   const container = CloudKit.getDefaultContainer();
   db = container.privateCloudDatabase;
-  container.whenUserSignsOut().then(() => location.reload());
+  // Signing out leaves nothing of the books in this browser, in any tab.
+  container.whenUserSignsOut().then(async () => { await forgetBooks(true); location.reload(); });
+  await startBridge();
   status('Checking the iCloud session…');
   let user: any = await timed<any>('setUpAuth', () => container.setUpAuth()).catch((error: unknown) => { status('setUpAuth failed: ' + describe(error)); throw error; });
   if (!user) {
+    // A session that ended without this page (it lasts two weeks at most) leaves nothing behind either.
+    await forgetBooks(true);
     status('Sign in with the Apple ID your Macs sync ImageFlow books with.');
     user = await container.whenUserSignsIn();
   }
   userRecordName = user.userRecordName;
-  await startBridge();
   log(`signed in, user record ${userRecordName}`);
   await showLibrary();
 }
@@ -321,6 +339,26 @@ async function startBridge() {
   log(`render origin ${renderAt} ready in ${Math.round(performance.now() - t)} ms`);
 }
 
+/**
+ * Has the render origin delete the book this tab presented (bridge.ts), or with `all` every tab's books. The bridge
+ * confirms; a bridge that does not answer is not waited for long.
+ */
+let forgets = 0;
+function forgetBooks(all = false) {
+  const frame = bridge?.contentWindow;
+  if (!frame) return Promise.resolve();
+  const request = ++forgets;
+  return new Promise<void>((resolve) => {
+    const done = (event?: MessageEvent) => {
+      if (event && (event.origin !== renderAt || event.source !== frame || event.data?.type !== 'forgotten' || event.data.request !== request)) return;
+      window.removeEventListener('message', done); clearTimeout(timeout); resolve();
+    };
+    const timeout = setTimeout(() => done(), 3000);
+    window.addEventListener('message', done);
+    frame.postMessage({ type: 'forget', request, all }, renderAt);
+  });
+}
+
 /** Every record's bytes, a few batches at once. */
 async function recordsBytes(zone: string, names: string[]) {
   const found = new Map<string, Uint8Array>();
@@ -392,6 +430,7 @@ async function presentBook(book: Book) {
     presentation.render(createElement(Presentation, { summary, start: '', close: () => {
       // The closed book's previews are no longer the bridge's to ask for.
       presentation?.unmount(); presentation = undefined; stopListening?.(); presented = undefined;
+      void forgetBooks();
       log(`presentation closed: ${photoStats.count} previews fetched (${(photoStats.bytes / 1e6).toFixed(1)} MB)`);
       void showLibrary();
     } }));
