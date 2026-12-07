@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ImageFlow Viewer (spike)</title>
+  <style>
+    :root { color-scheme: light dark; --muted: #8a8a8e; --line: #8a8a8e40; }
+    body { font: 15px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 16px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0; }
+    #status { color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+    #log { color: var(--muted); font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; border-top: 1px solid var(--line); margin-top: 24px; padding-top: 8px; }
+    .books { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
+    .book { border: 1px solid var(--line); border-radius: 8px; padding: 8px; cursor: pointer; background: none; color: inherit; text-align: left; font: inherit; }
+    .book img, .book .placeholder { width: 100%; aspect-ratio: 1; object-fit: contain; background: #8a8a8e20; border-radius: 4px; display: block; }
+    .book .title { font-weight: 600; margin-top: 6px; }
+    .book .meta { color: var(--muted); font-size: 12px; }
+    .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+    .photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; background: #8a8a8e20; }
+    .network-notice { position: fixed; z-index: 1000; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 560px; background: #1c1c1e; color: #f2f2f7; border-radius: 10px; padding: 12px 16px; font-size: 14px; box-shadow: 0 6px 30px #0008; }
+    .network-notice p { margin: 0 0 10px; }
+    .network-notice button { margin-right: 8px; font: inherit; padding: 4px 12px; border-radius: 6px; border: 0; cursor: pointer; }
+    .network-notice[hidden] { display: none; }
+    button.link { background: none; border: 0; color: LinkText; cursor: pointer; font: inherit; padding: 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ImageFlow Viewer <small style="color: var(--muted); font-weight: 400">spike</small></h1>
+    <div><div id="apple-sign-in-button"></div><div id="apple-sign-out-button"></div></div>
+  </header>
+  <div id="status">Loading CloudKit JS…</div>
+  <main id="main"></main>
+  <div id="log"></div>
+  <script type="module" src="./main.ts"></script>
+  <script src="https://cdn.apple-cloudkit.com/ck/2/cloudkit.js" async></script>
+</body>
+</html>

@@ -1,0 +1,387 @@
+import { commitHeaderSchema, deriveTips, stateBlobSchema } from '../../src/sync-snapshot';
+import type { CommitHeader, StateBlob } from '../../src/sync-snapshot';
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
+import '../../src/styles.css';
+import { Presentation } from '../../src/Presentation';
+import { isNetworkOrigin, prepareBook, type PreviewRecord } from './books';
+import { renderAt } from './origins';
+
+/*
+ * A read-only viewer of the books a user syncs to iCloud (#440), straight from the browser with CloudKit JS: no server.
+ * It reads the layout of desktop/sync-store-cloudkit.ts: one zone per book (the zone name is the book ID), records of
+ * type `Blob` named by the key below `books/<bookId>/`, with `size`, `sha256` and either `data` (inline bytes) or
+ * `asset`. Nothing here writes.
+ */
+
+const containerIdentifier = 'iCloud.ch.wirhabenzeit.imageflow';
+const apiToken = import.meta.env.VITE_CLOUDKIT_API_TOKEN as string | undefined;
+const environment = new URLSearchParams(location.search).get('env') === 'development' ? 'development' : 'production';
+const uuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+// The parts of CloudKit JS used here; it ships without types.
+type CKRecord = { recordName: string; deleted?: boolean; fields?: Record<string, { value: any }>; serverErrorCode?: string };
+type CKResponse = { hasErrors?: boolean; errors?: { ckErrorCode?: string; serverErrorCode?: string; reason?: string; message?: string }[] };
+declare global { interface Window { CloudKit?: any } }
+
+const $ = (id: string) => document.getElementById(id)!;
+const status = (text: string) => { $('status').textContent = text; };
+const started = performance.now();
+const log = (text: string) => { $('log').textContent += `[${((performance.now() - started) / 1000).toFixed(2)} s] ${text}\n`; };
+const timed = async <T>(what: string, run: () => Promise<T>) => {
+  const t = performance.now();
+  try { return await run(); } finally { log(`${what}: ${Math.round(performance.now() - t)} ms`); }
+};
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+
+function check<T extends CKResponse>(response: T): T {
+  if (response.hasErrors) {
+    const e = response.errors?.[0];
+    throw new Error(`${e?.ckErrorCode ?? e?.serverErrorCode ?? 'error'}: ${e?.reason ?? e?.message ?? JSON.stringify(e)}`);
+  }
+  return response;
+}
+const describe = (error: any) => error?.ckErrorCode ? `${error.ckErrorCode}: ${error.reason ?? error.message ?? ''}` : String(error?.message ?? error);
+
+function cloudKitLoaded(): Promise<any> {
+  if (window.CloudKit) return Promise.resolve(window.CloudKit);
+  return new Promise((resolve) => window.addEventListener('cloudkitloaded', () => resolve(window.CloudKit), { once: true }));
+}
+
+let db: any;
+
+async function main() {
+  if (!apiToken) { status('No API token: put VITE_CLOUDKIT_API_TOKEN in spikes/cloudkit-web/.env.local.'); return; }
+  const CloudKit = await cloudKitLoaded();
+  log(`CloudKit JS loaded, environment ${environment}`);
+  CloudKit.configure({ containers: [{ containerIdentifier, apiTokenAuth: { apiToken, persist: true }, environment }] });
+  const container = CloudKit.getDefaultContainer();
+  db = container.privateCloudDatabase;
+  container.whenUserSignsOut().then(() => location.reload());
+  status('Checking the iCloud session…');
+  let user: any = await timed<any>('setUpAuth', () => container.setUpAuth()).catch((error: unknown) => { status('setUpAuth failed: ' + describe(error)); throw error; });
+  if (!user) {
+    status('Sign in with the Apple ID your Macs sync ImageFlow books with.');
+    user = await container.whenUserSignsIn();
+  }
+  userRecordName = user.userRecordName;
+  await startBridge();
+  log(`signed in, user record ${userRecordName}`);
+  await showLibrary();
+}
+
+// ---- Reading the store
+
+/**
+ * A zone's change feed without bytes: every record without a token, as the Mac lists a book, or what changed since the
+ * token. Deleted records come back by name.
+ */
+async function zoneChanges(zoneName: string, syncToken?: string) {
+  const changed: CKRecord[] = [];
+  const deleted: string[] = [];
+  let pages = 0;
+  for (;;) {
+    pages++;
+    const response = check(await db.fetchRecordZoneChanges({ zoneID: { zoneName }, syncToken, desiredKeys: ['size'], resultsLimit: 400 }));
+    const zone = response.zones[0];
+    if (zone?.serverErrorCode) throw Object.assign(new Error(`${zone.serverErrorCode}: ${zone.reason ?? ''}`), { code: zone.serverErrorCode });
+    for (const record of zone.records as CKRecord[]) (record.deleted ? deleted.push(record.recordName) : changed.push(record));
+    syncToken = zone.syncToken;
+    if (!zone.moreComing) return { changed, deleted, token: syncToken, pages };
+  }
+}
+
+/** Records by name, in batches CloudKit accepts. Records it does not have are left out. */
+async function fetchRecords(zoneName: string, names: string[], desiredKeys = ['data', 'asset', 'sha256']): Promise<Map<string, CKRecord>> {
+  const found = new Map<string, CKRecord>();
+  for (let i = 0; i < names.length; i += 100) {
+    const response = await db.fetchRecords(names.slice(i, i + 100).map((recordName) => ({ recordName })), { zoneID: { zoneName }, desiredKeys });
+    for (const record of response.records ?? []) if (!record.serverErrorCode) found.set(record.recordName, record);
+    for (const error of response.errors ?? []) if (error.ckErrorCode !== 'NOT_FOUND') log(`fetch: ${describe(error)}`);
+  }
+  return found;
+}
+
+const base64Bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+const hex = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
+let assetFetches = { ok: 0, failed: 0 };
+
+/** A record's bytes: inline `data`, or its asset through the download URL. Checked against the record's SHA-256. */
+async function recordBytes(record: CKRecord): Promise<Uint8Array> {
+  let bytes: Uint8Array;
+  const data = record.fields?.data?.value;
+  const asset = record.fields?.asset?.value;
+  if (data) bytes = base64Bytes(data);
+  else if (asset?.downloadURL) {
+    const url = String(asset.downloadURL).replace('${f}', 'blob');
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      bytes = new Uint8Array(await response.arrayBuffer());
+      assetFetches.ok++;
+    } catch (error) {
+      assetFetches.failed++;
+      throw new Error(`asset download failed (${describe(error)}), CORS?`);
+    }
+  } else throw new Error(`record ${record.recordName} has neither data nor asset`);
+  const expected = record.fields?.sha256?.value;
+  if (expected && hex(await crypto.subtle.digest('SHA-256', bytes as BufferSource)) !== expected) throw new Error(`SHA-256 mismatch for ${record.recordName}`);
+  return bytes;
+}
+const recordJson = async (record: CKRecord) => JSON.parse(new TextDecoder().decode(await recordBytes(record)));
+const imageUrl = async (record: CKRecord, type = 'image/jpeg') => URL.createObjectURL(new Blob([await recordBytes(record) as BlobPart], { type }));
+
+// ---- Library
+
+type Book = { bookId: string; records: number; tips: CommitHeader[] };
+/** What this browser keeps of a book between visits: the zone's change token and the commit headers read so far. */
+// `names`: every record of the book, so changes count as new records only when they are (an update is a change too).
+type BookCache = { token: string; names: string[]; headers: Record<string, CommitHeader> };
+let userRecordName = '';
+const cacheKey = (bookId: string) => `imageflow-viewer/${environment}/${userRecordName}/${bookId}`;
+const loadCache = (bookId: string): BookCache | undefined => { try { return JSON.parse(localStorage.getItem(cacheKey(bookId)) ?? 'null') ?? undefined; } catch { return undefined; } };
+const saveCache = (bookId: string, cache: BookCache) => { try { localStorage.setItem(cacheKey(bookId), JSON.stringify(cache)); } catch (error) { log(`cache not saved: ${describe(error)}`); } };
+const isCommit = (name: string) => /^snapshots\/[^/]+\.json$/.test(name);
+
+async function readBook(bookId: string): Promise<Book> {
+  const id = bookId.slice(0, 8);
+  let cache = loadCache(bookId);
+  if (cache && !Array.isArray(cache.names)) cache = undefined; // an earlier build's cache, which only counted
+  let feed;
+  try { feed = await timed(`${cache ? 'changes of' : 'list'} ${id}`, () => zoneChanges(bookId, cache?.token)); }
+  catch (error: any) {
+    if (!cache) throw error;
+    log(`${id}: change token refused (${describe(error)}), listing again`);
+    cache = undefined;
+    feed = await timed(`list ${id}`, () => zoneChanges(bookId));
+  }
+  const headers = { ...cache?.headers };
+  for (const name of feed.deleted) delete headers[name];
+  const commits = feed.changed.map((record) => record.recordName).filter(isCommit);
+  const fetched = await timed(`${commits.length} new commit headers of ${id}`, () => fetchRecords(bookId, commits));
+  for (const record of fetched.values()) {
+    const parsed = commitHeaderSchema.safeParse(await recordJson(record));
+    if (parsed.success) headers[record.recordName] = parsed.data;
+    else log(`${id}: commit ${record.recordName} unreadable (newer ImageFlow?)`);
+  }
+  const names = new Set(cache?.names);
+  for (const record of feed.changed) names.add(record.recordName);
+  for (const name of feed.deleted) names.delete(name);
+  const records = names.size;
+  log(`${id}: ${feed.changed.length} changed and ${feed.deleted.length} deleted records in ${feed.pages} pages, ${records} records`);
+  if (feed.token) saveCache(bookId, { token: feed.token, names: [...names], headers });
+  return { bookId, records, tips: deriveTips(Object.values(headers)) };
+}
+
+async function showLibrary() {
+  $('main').replaceChildren();
+  status('Listing books…');
+  const zones = check(await timed<any>('fetchAllRecordZones', () => db.fetchAllRecordZones()));
+  const bookIds = zones.zones.map((zone: any) => zone.zoneID.zoneName as string).filter((name: string) => uuid.test(name));
+  log(`${zones.zones.length} zones, ${bookIds.length} books`);
+  const grid = el('div', { className: 'books' });
+  $('main').append(grid);
+  const t = performance.now();
+  const books: (Book | undefined)[] = await Promise.all(bookIds.map(async (bookId: string) => {
+    try { return await readBook(bookId); }
+    catch (error) { log(`${bookId}: ${describe(error)}`); return undefined; }
+  }));
+  log(`library read in ${Math.round(performance.now() - t)} ms`);
+  const listed = books.filter((book): book is Book => !!book?.tips.length)
+    .sort((a, b) => b.tips.at(-1)!.createdAt.localeCompare(a.tips.at(-1)!.createdAt));
+  status(`${listed.length} books in iCloud.`);
+  for (const book of listed) {
+    const tip = book.tips.at(-1)!;
+    const cover = el('div', { className: 'placeholder' });
+    grid.append(el('button', { className: 'book', onclick: () => (new URLSearchParams(location.search).has('grid') ? showBook(book) : presentBook(book)) }, cover,
+      el('div', { className: 'title' }, tip.title || 'Untitled'),
+      el('div', { className: 'meta' }, `${new Date(tip.createdAt).toLocaleString()} · ${book.records} records${book.tips.length > 1 ? ` · ${book.tips.length} versions` : ''}`)));
+    if (tip.coverDigest) {
+      const name = `covers/${tip.coverDigest}.jpg`;
+      fetchRecords(book.bookId, [name]).then((found) => found.get(name) && imageUrl(found.get(name)!))
+        .then((src) => { if (src) cover.replaceWith(el('img', { src, alt: '' })); })
+        .catch((error) => log(`cover of ${book.bookId.slice(0, 8)}: ${describe(error)}`));
+    }
+  }
+}
+
+// ---- One book
+
+async function showBook(book: Book) {
+  const tip = book.tips.at(-1)!;
+  const photos = el('div', { className: 'photos' });
+  $('main').replaceChildren(el('p', {}, el('button', { className: 'link', onclick: () => showLibrary() }, '← All books')), el('h2', {}, tip.title || 'Untitled'), photos);
+  status('Reading the book…');
+  const name = `content/${tip.stateDigest}`;
+  const record = (await timed('state blob', () => fetchRecords(book.bookId, [name]))).get(name);
+  if (!record) { status('The state of this book has not arrived yet.'); return; }
+  const raw = await recordJson(record);
+  const parsed = stateBlobSchema.safeParse(raw);
+  if (!parsed.success) log('state blob does not match this build’s schema (newer ImageFlow?); reading it anyway');
+  const state = (parsed.success ? parsed.data : raw) as StateBlob;
+  const facts = Object.entries(state.assetsMeta?.assets ?? {});
+  log(`state: ${Object.keys(state.photos ?? {}).length} photos, ${facts.length} facts, ${Object.keys(state.proxies ?? {}).length} previews, ${Object.keys(state.content ?? {}).length} content files`);
+
+  const wanted = facts.flatMap(([, fact]) => {
+    const proxy = state.proxies?.[fact.digest];
+    return proxy ? [{ name: `proxies/${fact.digest}-preview-v1${proxy.ext}`, type: proxy.ext === '.png' ? 'image/png' : 'image/jpeg' }] : [];
+  });
+  const slots = new Map(wanted.map((photo) => { const img = el('img', { alt: '' }); photos.append(img); return [photo.name, img]; }));
+  status(`${wanted.length} previews.`);
+  assetFetches = { ok: 0, failed: 0 };
+  let inline = 0;
+  const t = performance.now();
+  // Batches of 20, `parallel` of them in flight: the batch size and parallelism are the knobs this spike measures.
+  const parallel = Number(new URLSearchParams(location.search).get('parallel') ?? 6);
+  const batches = Array.from({ length: Math.ceil(wanted.length / 20) }, (_, i) => wanted.slice(i * 20, i * 20 + 20));
+  let next = 0;
+  await Promise.all(Array.from({ length: parallel }, async () => {
+    while (next < batches.length) {
+      const batch = batches[next++];
+      const found = await fetchRecords(book.bookId, batch.map((photo) => photo.name));
+      await Promise.all(batch.map(async (photo) => {
+        const preview = found.get(photo.name);
+        if (!preview) return;
+        if (preview.fields?.data) inline++;
+        try { slots.get(photo.name)!.src = await imageUrl(preview, photo.type); }
+        catch (error) { log(`${photo.name.slice(0, 20)}…: ${describe(error)}`); }
+      }));
+    }
+  }));
+  log(`(${parallel} batches of 20 in flight)`);
+  log(`${wanted.length} previews in ${Math.round(performance.now() - t)} ms: ${inline} inline, ${assetFetches.ok} assets downloaded, ${assetFetches.failed} assets failed`);
+  status(`${wanted.length} previews.`);
+}
+
+// ---- Presenting a book with the app's renderer, on the render origin (ADR 0006)
+
+let bridge: HTMLIFrameElement | undefined;
+const photoStats = { count: 0, bytes: 0 };
+// The bridge's replies that a book is stored, by book; and the book on screen, whose previews alone the bridge may ask for.
+const stored = new Map<string, () => void>();
+let presented: { id: string; records: Record<string, PreviewRecord> } | undefined;
+
+/**
+ * The render origin's bridge (bridge.ts): a hidden frame that registers the render origin's service worker and stores
+ * what this page sends it. It asks this page for previews, the one thing only the CloudKit session can fetch.
+ */
+async function startBridge() {
+  // An earlier build of the spike served the frames from this page's own origin.
+  for (const registration of await navigator.serviceWorker?.getRegistrations() ?? []) await registration.unregister();
+  window.addEventListener('message', async (event) => {
+    if (event.origin !== renderAt || event.source !== bridge?.contentWindow) return;
+    const message = event.data;
+    if (message?.type === 'book-stored') { stored.get(message.id)?.(); stored.delete(message.id); }
+    if (message?.type !== 'photo') return;
+    // The render origin runs template code, so it names a photo of the book on screen, never a record: anything else
+    // it could ask for (another book, a content blob) gets nothing.
+    const book = presented;
+    const preview = book && book.id === message.book && typeof message.photo === 'string' && Object.hasOwn(book.records, message.photo)
+      ? book.records[message.photo] : undefined;
+    let bytes: Uint8Array | undefined;
+    if (preview) try {
+      const record = (await fetchRecords(preview.zone, [preview.name])).get(preview.name);
+      if (record) bytes = await recordBytes(record);
+    } catch (error) { log(`preview ${preview.name.slice(8, 20)}…: ${describe(error)}`); }
+    else log(`refused a preview request for ${String(message.book).slice(0, 13)}/${String(message.photo).slice(0, 12)}: not a photo of the book on screen`);
+    if (bytes) { photoStats.count++; photoStats.bytes += bytes.length; }
+    const buffer = bytes?.slice().buffer;
+    bridge?.contentWindow?.postMessage({ type: 'photo-bytes', request: message.request, bytes: buffer }, renderAt, buffer ? [buffer] : []);
+  });
+  const t = performance.now();
+  await new Promise<void>((resolve) => {
+    const ready = (event: MessageEvent) => {
+      if (event.origin === renderAt && event.data?.type === 'bridge-ready') { window.removeEventListener('message', ready); resolve(); }
+    };
+    window.addEventListener('message', ready);
+    bridge = el('iframe', { src: renderAt + '/bridge.html', title: 'Render bridge', hidden: true });
+    document.body.append(bridge);
+  });
+  log(`render origin ${renderAt} ready in ${Math.round(performance.now() - t)} ms`);
+}
+
+/** Every record's bytes, a few batches at once. */
+async function recordsBytes(zone: string, names: string[]) {
+  const found = new Map<string, Uint8Array>();
+  const batches = Array.from({ length: Math.ceil(names.length / 50) }, (_, i) => names.slice(i * 50, i * 50 + 50));
+  await Promise.all(batches.map(async (batch) => {
+    for (const record of (await fetchRecords(zone, batch)).values()) found.set(record.recordName, await recordBytes(record));
+  }));
+  return found;
+}
+
+// The network origins the viewer allowed a book's template to reach, by book: asked as the app asks (ADR 0006).
+const networkKey = (bookId: string) => `imageflow-viewer/network/${userRecordName}/${bookId}`;
+const allowedNetwork = (bookId: string): string[] => { try { return JSON.parse(localStorage.getItem(networkKey(bookId)) ?? '[]'); } catch { return []; } };
+
+let presentation: Root | undefined;
+let stopListening: (() => void) | undefined;
+// Each call to presentBook; one that a later call replaced stops at its next step.
+let presenting = 0;
+async function presentBook(book: Book) {
+  const tip = book.tips.at(-1)!;
+  const current = ++presenting;
+  const replaced = () => current !== presenting;
+  presentation?.unmount(); presentation = undefined; stopListening?.(); presented = undefined;
+  $('main').replaceChildren();
+  status(`Preparing “${tip.title}”…`);
+  const t = performance.now();
+  try {
+    const name = `content/${tip.stateDigest}`;
+    const record = (await timed('state blob', () => fetchRecords(book.bookId, [name]))).get(name);
+    if (!record) throw new Error('The state of this book has not arrived yet.');
+    const raw = await recordJson(record);
+    if (replaced()) return;
+    const parsed = stateBlobSchema.safeParse(raw);
+    if (!parsed.success) log('state blob does not match this build’s schema (newer ImageFlow?); trying anyway');
+    const allowed = allowedNetwork(book.bookId);
+    const { summary, entries, records } = await prepareBook(book.bookId, (parsed.success ? parsed.data : raw) as StateBlob, { bytes: recordsBytes, log }, allowed);
+    if (replaced()) return;
+    const sent = new Promise<void>((resolve) => stored.set(summary.id, resolve));
+    bridge!.contentWindow!.postMessage({ type: 'book', id: summary.id, entries }, renderAt);
+    await sent;
+    if (replaced()) return;
+    presented = { id: summary.id, records };
+    log(`book ready to present in ${Math.round(performance.now() - t)} ms` + (allowed.length ? `, may reach ${allowed.join(' ')}` : ''));
+    status('');
+    const host = el('div');
+    const notice = el('div', { className: 'network-notice', hidden: true });
+    $('main').append(host, notice);
+    // A frame reports the origins its template declares (TemplateInfo.network): those not allowed yet are asked about.
+    const onStatus = (event: MessageEvent) => {
+      const reported: unknown = event.origin === renderAt && event.data?.state === 'ready' ? event.data.template?.network : undefined;
+      if (!Array.isArray(reported)) return;
+      // The frame runs template code: what it reports goes into a Content Security Policy only as plain https origins.
+      const declared = reported.filter(isNetworkOrigin);
+      if (declared.length < reported.length) log(`ignored network origins that are not https origins: ${reported.filter((origin) => !isNetworkOrigin(origin)).map(String).join(' ').slice(0, 200)}`);
+      const pending = declared.filter((origin) => !allowed.includes(origin));
+      if (!pending.length || !notice.hidden || sessionStorage.getItem(networkKey(book.bookId) + '/not-now')) return;
+      notice.replaceChildren(
+        el('p', {}, `This book’s template loads pictures, such as maps, from ${pending.join(' and ')}. Until you allow it, they stay empty.`),
+        el('button', { onclick: () => { localStorage.setItem(networkKey(book.bookId), JSON.stringify([...allowed, ...pending])); void presentBook(book); } }, 'Allow'),
+        el('button', { onclick: () => { sessionStorage.setItem(networkKey(book.bookId) + '/not-now', '1'); notice.hidden = true; } }, 'Not Now'));
+      notice.hidden = false;
+      log(`template declares ${declared.join(' ')}; asking to allow ${pending.join(' ')}`);
+    };
+    window.addEventListener('message', onStatus);
+    stopListening = () => window.removeEventListener('message', onStatus);
+    photoStats.count = 0; photoStats.bytes = 0;
+    presentation = createRoot(host);
+    presentation.render(createElement(Presentation, { summary, start: '', close: () => {
+      presentation?.unmount(); presentation = undefined; stopListening?.();
+      log(`presentation closed: ${photoStats.count} previews fetched (${(photoStats.bytes / 1e6).toFixed(1)} MB)`);
+      void showLibrary();
+    } }));
+  } catch (error) {
+    if (replaced()) return;
+    log('present: ' + describe(error));
+    status('Could not present this book: ' + describe(error));
+  }
+}
+
+main().catch((error) => { log('error: ' + describe(error)); status('Failed: ' + describe(error)); });
