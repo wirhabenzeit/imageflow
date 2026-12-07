@@ -1,4 +1,5 @@
 import type { BookGeometry, Rect } from './desktop';
+import { coverInstance } from './project';
 
 type Sheet = BookGeometry['sheets'][number];
 export type ViewAnchor = { spread: string; page?: number; x: number; y: number; viewportX: number; viewportY: number;
@@ -34,4 +35,64 @@ export function scaleBookGeometry(geometry: BookGeometry, zoom: number): BookGeo
   return { ...geometry, width: geometry.width * zoom, height: geometry.height * zoom,
     sheets: geometry.sheets.map(sheet => ({ ...scale(sheet), zoom: (sheet.zoom ?? 1) * zoom })),
     boxes: geometry.boxes.map(scale), targets: geometry.targets.map(scale), ...(geometry.setTargets ? { setTargets: geometry.setTargets.map(scale) } : {}) };
+}
+
+/** The geometry a book frame will report once it has laid out at another width: the book view and the thumbnails fit
+ *  their sheets to the frame (render.tsx, render.css), so the app can tell where they go before the frame says so. A
+ *  resized frame draws its new layout at once, but its report arrives a frame or more later; labels, outlines and the
+ *  reading position that waited for it were out of step with the artwork meanwhile, by more the further down the book.
+ *  `pad` and `gap` are the view's (bookLayout). Returns the geometry itself at the width it was made for, and nothing
+ *  when it does not say which width that was. */
+export function refitBookGeometry(geometry: BookGeometry, width: number, { pad, gap }: { pad: number; gap: number }): BookGeometry | undefined {
+  const from = geometry.fitWidth;
+  if (from === width) return geometry;
+  const count = geometry.columns || 1;
+  const column = (frame: number) => (frame - pad * 2 - gap * (count - 1)) / count;
+  const before = from ? column(from) : 0, after = column(width);
+  if (!from || !(before > 0) || !(after > 0)) return undefined;
+  // A hidden cover and spreads that are not laid out take no place; they keep theirs.
+  const placed = (sheet: Sheet) => !!sheet.zoom && sheet.width > 0 && sheet.height > 0 && sheet.y >= pad - .5;
+  const first = geometry.sheets.find((sheet) => sheet.spread !== coverInstance && placed(sheet));
+  const spread = first && first.width / first.zoom!;
+  const fitted = (sheet: Sheet) => {
+    const natural = sheet.width / sheet.zoom!;
+    if (sheet.spread !== coverInstance) return Math.max(.01, Math.min(after / natural, 1));
+    // The cover is as wide as its row, or at the spreads' scale where the row has room for that. A spread tells that
+    // scale; without one, the cover stays as it is fitted now.
+    const row = (frame: number) => (frame - pad * 2) / natural;
+    const atSpreadScale = sheet.zoom! < Math.min(row(from), 1) - 1e-6;
+    return Math.max(.01, Math.min(row(width), spread ? after / spread : atSpreadScale ? after * sheet.zoom! / before : Infinity, 1));
+  };
+  const center = (sheet: Sheet) => {
+    if (count === 1 || sheet.spread === coverInstance) return width / 2;
+    const cell = Math.max(0, Math.min(count - 1, Math.round((sheet.x + sheet.width / 2 - pad - before / 2) / (before + gap))));
+    return pad + cell * (after + gap) + after / 2;
+  };
+  // Rows keep the gaps between them; each is as tall as its tallest sheet.
+  const sheets: Sheet[] = [];
+  let row: { y: number; height: number } | undefined, next: { y: number; height: number } | undefined;
+  for (const sheet of geometry.sheets) {
+    if (!placed(sheet)) { sheets.push(sheet); continue; }
+    const zoom = fitted(sheet), scale = zoom / sheet.zoom!;
+    if (!row || !next) { row = { y: sheet.y, height: 0 }; next = { y: sheet.y, height: 0 }; }
+    else if (Math.abs(sheet.y - row.y) > .5) {
+      next = { y: next.y + next.height + sheet.y - row.y - row.height, height: 0 };
+      row = { y: sheet.y, height: 0 };
+    }
+    row.height = Math.max(row.height, sheet.height);
+    next.height = Math.max(next.height, sheet.height * scale);
+    sheets.push({ ...sheet, x: center(sheet) - sheet.width * scale / 2, y: next.y, width: sheet.width * scale, height: sheet.height * scale, zoom });
+  }
+  const moved = new Map(geometry.sheets.map((sheet, i) => [sheet.spread, { from: sheet, to: sheets[i] }]));
+  const within = <T extends Rect & { spread: string }>(rect: T): T => {
+    const sheet = moved.get(rect.spread);
+    if (!sheet || sheet.from === sheet.to) return rect;
+    const scale = sheet.to.width / sheet.from.width;
+    return { ...rect, x: sheet.to.x + (rect.x - sheet.from.x) * scale, y: sheet.to.y + (rect.y - sheet.from.y) * scale,
+      width: rect.width * scale, height: rect.height * scale };
+  };
+  return { ...geometry, fitWidth: width, width: geometry.width + width - from,
+    height: geometry.height + (row && next ? next.y + next.height - row.y - row.height : 0),
+    sheets, boxes: geometry.boxes.map(within), targets: geometry.targets.map(within),
+    ...(geometry.setTargets ? { setTargets: geometry.setTargets.map(within) } : {}) };
 }

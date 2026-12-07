@@ -784,6 +784,7 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
     const bounds = root.getBoundingClientRect();
     const geometry: BookGeometry = {
       type: 'geometry', width: Math.ceil(bounds.width), height: Math.ceil(bounds.height), ...(gridColumns ? { columns: gridColumns } : {}),
+      fitWidth: width,
       sheets: sheets.map(({ spread, sheet }) => ({ spread, ...relative(sheet), zoom: Number(sheet.style.getPropertyValue('--if-zoom')) || 1 })),
       boxes: sheets.flatMap(({ spread, sheet, widthMm }) => {
         const scale = Number(sheet.style.getPropertyValue('--if-zoom')) || 1;

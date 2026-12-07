@@ -426,6 +426,20 @@ export function App() {
       cancel();
     };
   }, [projectInstance]);
+  // The spread list keeps its place as its width changes, as when a narrow window is resized: its thumbnails change
+  // size with it, and at a fixed scroll offset the list ran through the book.
+  const thumbsPlaced = useRef<BookGeometry>(undefined);
+  useLayoutEffect(() => {
+    const view = thumbScroll.current, previous = thumbsPlaced.current;
+    thumbsPlaced.current = thumbs;
+    if (!view || !thumbs || !previous || (previous.fitWidth ?? previous.width) === (thumbs.fitWidth ?? thumbs.width)) return;
+    const top = view.scrollTop;
+    const at = previous.sheets.findLast((sheet) => sheet.height > 0 && sheet.y <= top);
+    const now = at && thumbs.sheets.find((sheet) => sheet.spread === at.spread);
+    if (!at || !now) return;
+    // Within a thumbnail the place scales with it; below it, in its label, it does not.
+    view.scrollTop = top - at.y <= at.height ? now.y + (top - at.y) * now.height / at.height : now.y + now.height + top - at.y - at.height;
+  }, [thumbs]);
   const pendingReveal = useRef<string>(undefined);
   const viewAnchor = useRef<ViewAnchor>(undefined);
   const pendingAnchor = useRef<ViewAnchor>(undefined);

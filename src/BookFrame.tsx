@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { renderOrigin, thumbsOrigin } from './desktop';
+import { flushSync } from 'react-dom';
+import { bookLayout, renderOrigin, thumbsOrigin } from './desktop';
+import { refitBookGeometry, scaleBookGeometry } from './view-anchor';
 import type { BookGeometry, BookView, RenderStatus, TemplateInfo } from './desktop';
 import type { PresentationView } from './presentation-model';
 import { reorderOffsets, reorderTiming } from './reorder-motion';
@@ -8,7 +10,9 @@ import type { Issue } from './desktop';
 import type { PageSide } from './project';
 export type PictureStatus = { type: 'pictures'; pending: number; errors: Issue[] };
 
-type FrameState = { element?: HTMLIFrameElement; geometry?: BookGeometry; status?: RenderStatus; published?: boolean; pictures?: PictureStatus;
+// `geometry` is the frame's own report. `box` is the width the frame is given to lay out at, from its first report on:
+// the book view and the thumbnails keep it while their place changes width, and are scaled to fit meanwhile (below).
+type FrameState = { element?: HTMLIFrameElement; geometry?: BookGeometry; box?: number; status?: RenderStatus; published?: boolean; pictures?: PictureStatus;
   reorder?: 'preparing' | 'ready' | 'skipped'; offsets?: ReorderOffset[]; preparedAt?: number; hiding?: boolean; start?: number;
   // The presentation view last sent to the frame (JSON).
   presented?: string };
@@ -87,6 +91,62 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     latest.current = new Map(ids.map((key) => [key, key === id ? frame : latest.current.get(key) ?? {}]));
     setFrames(Object.fromEntries(latest.current));
   }
+  // The book view and the thumbnails are not resized with the window. A resized frame lays out again in its own
+  // process: its new artwork shows a frame or more before or after the app, which waited for its report or foretold it,
+  // moved the labels, outlines and scroll position around it. They were out of step by more the further down the book,
+  // so resizing the window made the canvas and the thumbnails jump. Instead a frame keeps the width it is laid out at
+  // (`box`) while the place it fills changes width, and the app scales it to fit: the picture and what is drawn around
+  // it change together, in one frame of the app. Scaled, the gaps between the sheets, which hold their labels, are
+  // scaled too. So a frame scaled further than `rest` is given the new width once the width is at rest, and lays out
+  // again: the app foretells that layout (refitBookGeometry), and the frame's report of it follows. Its artwork may
+  // be missing for a moment then, while it is drawn anew, which is why a frame is not given every width; past `limit`
+  // it is given the width at once, before the labels no longer fit. The next revision's frame starts at the width of
+  // its place, unscaled.
+  const layout = view === 'book' || view === 'thumbs' ? bookLayout[view] : undefined;
+  const scaled = view === 'thumbs' ? { rest: [.9, 1.25], limit: [.8, 1.6] } : { rest: [.75, 1.33], limit: [.6, 2] };
+  const within = (scale: number, [least, most]: number[]) => scale >= least && scale <= most;
+  const [hostWidth, setHostWidth] = useState<number>();
+  const hostWidthNow = useRef<number>(undefined);
+  // The frame's geometry at the width of its box, which a report from before the box was resized is fitted to.
+  function laidOut(frame: FrameState | undefined) {
+    if (!frame?.geometry || !layout || !frame.box) return frame?.geometry;
+    return refitBookGeometry(frame.geometry, frame.box, layout) ?? frame.geometry;
+  }
+  // The same as the app shows it, scaled to the width of its place.
+  function displayed(frame: FrameState) {
+    const geometry = laidOut(frame), width = hostWidthNow.current;
+    if (!geometry || !frame.box || !width || width === frame.box) return geometry;
+    return { ...scaleBookGeometry(geometry, width / frame.box), fitWidth: width };
+  }
+  const resized = useEffectEvent((width: number, settled: boolean) => {
+    // Before this frame of the app is painted, in which the frames are scaled to the new width.
+    flushSync(() => {
+      setHostWidth(width);
+      const refit = [...latest.current].filter(([, frame]) => frame.box && !within(width / frame.box, settled ? scaled.rest : scaled.limit));
+      for (const [id, frame] of refit) latest.current.set(id, { ...frame, box: width });
+      if (refit.length) setFrames(Object.fromEntries(latest.current));
+      const frame = shown ? latest.current.get(shown) : undefined;
+      if (shown && frame?.geometry) onGeometry?.(displayed(frame), false, undefined, projectOf(shown));
+    });
+  });
+  const mounted = ids.length > 0;
+  useLayoutEffect(() => {
+    const host = refs.current.values().next().value?.parentElement;
+    if (!host || !layout || typeof ResizeObserver === 'undefined') return;
+    hostWidthNow.current = host.clientWidth;
+    setHostWidth(host.clientWidth);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+      const width = host.clientWidth;
+      if (width === hostWidthNow.current) return;
+      hostWidthNow.current = width;
+      clearTimeout(timer);
+      timer = setTimeout(() => resized(width, true), 200);
+      resized(width, false);
+    });
+    observer.observe(host);
+    return () => { observer.disconnect(); clearTimeout(timer); };
+  }, [mounted]);
   const animationUntil = useRef(0);
   function publish(id: string, frame: FrameState) {
     // Finish the visible move before replacing it; intermediate candidates may be superseded. A kept frame has already
@@ -106,7 +166,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     if (frame.status?.state === 'ready') {
       if (shown && shown !== id && frame.reorder !== 'ready' && keepsPrevious(frame)) setRetiring(shown);
       setShown(id);
-      onGeometry?.(frame.geometry, frame.reorder !== 'skipped', frame.start, project);
+      onGeometry?.(displayed(frame), frame.reorder !== 'skipped', frame.start, project);
       onShown?.(project);
     }
     if (frame.status) onStatus?.(frame.status, project);
@@ -167,6 +227,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
         (event.source as Window).postMessage({ type: 'inline-editing', key: latestKey.current, ...latestEditing.current }, origin);
       }
       frame.geometry = data;
+      if (layout && !frame.box && data.fitWidth) frame.box = data.fitWidth;
       // A new presentation frame starts at the spread the presentation started on. It is sent the one on screen now,
       // before it is shown: its readiness waits for that crop's photos, which otherwise loaded only once it was shown
       // and blinked out over the previous frame.
@@ -176,7 +237,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
       }
       // A provisional order slides the shown sheets into place, from `motion`, on the frame's clock.
       const motion = (data as { motion?: number }).motion;
-      if (id === shown) onGeometry?.(data, motion !== undefined, motion, projectOf(id));
+      if (id === shown) onGeometry?.(displayed(frame), motion !== undefined, motion, projectOf(id));
     } else if ('type' in data && data.type === 'inline-editing-applied') {
       frame.hiding = false;
       if (id === shown && data.key === latestKey.current) latestApplied.current?.(data.key);
@@ -326,14 +387,16 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     const previous = id === retiring && id !== shown && id !== target;
     // The frame kept beneath ends where the one on show does: a shorter book (a deleted spread, another format) must
     // not show the previous revision's pages below its end.
-    const shownHeight = shown ? frames[shown]?.geometry?.height : undefined;
-    const height = previous && shownHeight !== undefined && frame?.geometry ? Math.min(frame.geometry.height, shownHeight) : frame?.geometry?.height;
+    const shownHeight = shown ? laidOut(frames[shown])?.height : undefined;
+    const ownHeight = laidOut(frame)?.height;
+    const scale = frame?.box && hostWidth && hostWidth !== frame.box ? hostWidth / frame.box : undefined;
+    const height = previous && shownHeight !== undefined && ownHeight !== undefined ? Math.min(ownHeight, shownHeight) : ownHeight;
     return <iframe key={id} title={title} tabIndex={-1}
       className={'book-frame book-frame-' + view + (id === shown ? '' : ' book-frame-pending') + (previous ? ' book-frame-retiring' : '')}
       data-current={id === target || undefined} data-revision={projectOf(id)}
       data-ready={frame?.status?.state === 'ready' && frame.published && !previous ? '' : undefined}
       aria-hidden={id !== shown || undefined}
-      style={{ height }}
+      style={{ height, width: frame?.box, ...(scale ? { transform: 'scale(' + scale + ')', transformOrigin: '0 0' } : {}) }}
       ref={(element) => {
         if (!element) return;
         refs.current.set(id, element);
