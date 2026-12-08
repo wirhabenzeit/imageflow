@@ -1178,9 +1178,10 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
    not get its size (F-038). It must not take the overview's clicks meanwhile. */
 .presentation .book-frame-pending { pointer-events: none !important; }
 /* The artwork's layer, scaled from its corner while zoomed (UI-021); the presentation clips what extends past the screen. */
-.presentation { overflow: hidden; }
+.presentation { overflow: hidden; touch-action: pinch-zoom; }
+.presentation-overview, .presentation-native-zoom { touch-action: auto; }
 .presentation-stage { position: absolute; inset: 0; transform-origin: 0 0; }
-.presentation-zoomed { cursor: grab; }
+.presentation-zoomed { cursor: grab; touch-action: none; }
 .presentation-panning { cursor: grabbing; }
 .presentation-idle, .presentation-idle * { cursor: none; }
 .presentation-indicator { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 6px 12px;

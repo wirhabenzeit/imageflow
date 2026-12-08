@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { panPresentation, presentationFit, zoomPresentationAt } from './presentation-model';
+import { panPresentation, presentationFit, swipeDirection, zoomPresentationAt } from './presentation-model';
 import type { PresentationZoom } from './presentation-model';
 
 /**
@@ -13,6 +13,8 @@ export function usePresentationZoom({ host, enabled, swipe }: {
 }) {
   const [view, setView] = useState(presentationFit);
   const [panning, setPanning] = useState(false);
+  const isNativelyZoomed = () => (window.visualViewport?.scale ?? 1) > 1.02;
+  const [nativeZoomed, setNativeZoomed] = useState(isNativelyZoomed);
   // Read and written synchronously, since several wheel events can arrive before React renders the previous one.
   const current = useRef(view);
   const apply = (next: (view: PresentationZoom) => PresentationZoom) => {
@@ -33,6 +35,16 @@ export function usePresentationZoom({ host, enabled, swipe }: {
   const pan = useEffectEvent((dx: number, dy: number) => apply((view) => panPresentation(view, dx, dy, size())));
   const fit = useEffectEvent(reset);
   // A window that changes size while zoomed, leaving full screen say, keeps the enlarged artwork covering it.
+  // Track browser-native pinch zoom (e.g. iOS Safari visualViewport) so one-finger panning stays enabled while zoomed
+  // in and horizontal drags do not turn spreads underneath it.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => setNativeZoomed(isNativelyZoomed());
+    sync();
+    vv.addEventListener('resize', sync);
+    return () => vv.removeEventListener('resize', sync);
+  }, []);
   useEffect(() => {
     const node = host.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
@@ -40,12 +52,26 @@ export function usePresentationZoom({ host, enabled, swipe }: {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  // Track browser-native pinch zoom (e.g. iOS Safari visualViewport) so one-finger panning stays enabled while zoomed
+  // in and horizontal drags do not turn spreads underneath it.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => setNativeZoomed(isNativelyZoomed());
+    sync();
+    vv.addEventListener('resize', sync);
+    return () => vv.removeEventListener('resize', sync);
+  }, []);
   useEffect(() => {
     const node = host.current;
     if (!node) return;
     // A swipe's momentum continues after a pinch or a pan that ends whole; it must not turn the spread as well.
     let quietUntil = 0;
+    // Suppress the synthetic trailing click some touch browsers fire right after a horizontal swipe.
+    let suppressClickUntil = 0;
     let drag: { id: number; x: number; y: number } | undefined;
+    const touches = new Set<number>();
+    let touchSwipe: { id: number; startX: number; startY: number; at: number } | undefined;
     const control = (target: EventTarget | null) => target instanceof Element && !!target.closest('button, .presentation-help');
     const wheel = (event: WheelEvent) => {
       const now = performance.now();
@@ -68,7 +94,20 @@ export function usePresentationZoom({ host, enabled, swipe }: {
       drag = undefined;
       setPanning(false);
     };
+    const clearTouch = () => { touches.clear(); touchSwipe = undefined; finish(); };
     const pointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') {
+        touches.add(event.pointerId);
+        if (touches.size > 1) {
+          touchSwipe = undefined;
+          finish();
+          return;
+        }
+        if (current.current.scale <= 1 && !isNativelyZoomed() && allowed() && !control(event.target)) {
+          touchSwipe = { id: event.pointerId, startX: event.clientX, startY: event.clientY, at: performance.now() };
+          return;
+        }
+      }
       if (current.current.scale <= 1 || !allowed() || event.button !== 0 || control(event.target)) return;
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
       node.setPointerCapture(event.pointerId);
@@ -79,7 +118,27 @@ export function usePresentationZoom({ host, enabled, swipe }: {
       pan(drag.x - event.clientX, drag.y - event.clientY);
       drag = { ...drag, x: event.clientX, y: event.clientY };
     };
-    const pointerUp = (event: PointerEvent) => { if (drag?.id === event.pointerId) finish(); };
+    const pointerUp = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') touches.delete(event.pointerId);
+      if (touchSwipe?.id === event.pointerId) {
+        const swipeGesture = touchSwipe;
+        touchSwipe = undefined;
+        if (event.type === 'pointerup' && allowed() && current.current.scale <= 1 && !isNativelyZoomed() && performance.now() - swipeGesture.at < 1000) {
+          const direction = swipeDirection(event.clientX - swipeGesture.startX, event.clientY - swipeGesture.startY);
+          if (direction) {
+            suppressClickUntil = performance.now() + 400;
+            onSwipe(direction);
+          }
+        }
+      }
+      if (drag?.id === event.pointerId) finish();
+    };
+    const swallowClick = (event: MouseEvent) => {
+      if (performance.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     const doubleClick = (event: MouseEvent) => { if (current.current.scale > 1 && !control(event.target)) fit(); };
     node.addEventListener('wheel', wheel, { passive: false });
     node.addEventListener('pointerdown', pointerDown);
@@ -87,21 +146,23 @@ export function usePresentationZoom({ host, enabled, swipe }: {
     node.addEventListener('pointerup', pointerUp);
     node.addEventListener('pointercancel', pointerUp);
     node.addEventListener('lostpointercapture', finish);
+    node.addEventListener('click', swallowClick, true);
     node.addEventListener('dblclick', doubleClick);
-    window.addEventListener('blur', finish);
+    window.addEventListener('blur', clearTouch);
     return () => {
-      finish();
+      clearTouch();
       node.removeEventListener('wheel', wheel);
       node.removeEventListener('pointerdown', pointerDown);
       node.removeEventListener('pointermove', pointerMove);
       node.removeEventListener('pointerup', pointerUp);
       node.removeEventListener('pointercancel', pointerUp);
       node.removeEventListener('lostpointercapture', finish);
+      node.removeEventListener('click', swallowClick, true);
       node.removeEventListener('dblclick', doubleClick);
-      window.removeEventListener('blur', finish);
+      window.removeEventListener('blur', clearTouch);
     };
   }, [host]);
   const zoomed = view.scale > 1;
-  return { zoomed, panning: zoomed && panning, reset, zoomBy, scale: view.scale,
+  return { zoomed, nativeZoomed, panning: zoomed && panning, reset, zoomBy, scale: view.scale,
     transform: zoomed ? `translate(${view.x}px, ${view.y}px) scale(${view.scale})` : undefined };
 }

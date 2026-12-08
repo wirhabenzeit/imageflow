@@ -15,6 +15,20 @@ export function presentationPhotoSource(source: string, pixels: number, overview
   const width = overview ? Math.max(128, Math.min(1024, Math.ceil(pixels / 128) * 128)) : Math.max(512, Math.min(8192, Math.ceil(pixels / 512) * 512));
   return source.replace(/(\/proof-photo\/[\w-]+)(?:\/\d+)?$/, '$1/' + width);
 }
+/**
+ * Pixel ratio for drawn pictures in a standalone presentation (without the editor's picture cache): enough pixels to
+ * stay sharp on screen (and at modest zoom) without asking mobile browsers for print-sized WebGL canvases.
+ */
+export function presentationPicturePixelRatio(viewport: { width: number; height: number }, sheetMm: { width: number; height: number }, dpr: number) {
+  const sheetW = sheetMm.width * 96 / 25.4;
+  const sheetH = sheetMm.height * 96 / 25.4;
+  if (!(viewport.width > 0 && viewport.height > 0 && sheetW > 0 && sheetH > 0)) return 1;
+  const fit = Math.min(Math.max(1, viewport.width - 32) / sheetW, Math.max(1, viewport.height - 32) / sheetH);
+  const wanted = fit * Math.min(Math.max(1, dpr), 3) * 1.5;
+  const maxEdge = Math.min(viewport.width, viewport.height) < 768 ? 2048 : 3072;
+  const edgeCap = maxEdge / Math.max(sheetW, sheetH);
+  return Math.round(Math.max(0.5, Math.min(2, wanted, edgeCap)) * 100) / 100;
+}
 // Keep reading order independent of PDF delivery: a spread stays together unless single pages were requested.
 export function presentationUnits(spreads: SpreadState[], template: Pick<TemplateInfo, 'spreads' | 'format'>, single = false): PresentationUnit[] {
   const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
@@ -57,4 +71,12 @@ export function zoomPresentationAt(view: PresentationZoom, factor: number, point
 // Scroll deltas move the view over the enlarged spread: the artwork moves the other way.
 export function panPresentation(view: PresentationZoom, dx: number, dy: number, size: { width: number; height: number }) {
   return view.scale > 1 ? coverWindow({ ...view, x: view.x - dx, y: view.y - dy }, size) : view;
+}
+/**
+ * Whether a completed horizontal touch drag turns the spread: at least `minDistance` px horizontally, and clearly more
+ * horizontal than vertical. Swiping left (dx < 0) advances (+1); swiping right (dx > 0) goes back (-1).
+ */
+export function swipeDirection(dx: number, dy: number, minDistance = 40): 1 | -1 | 0 {
+  if (Math.abs(dx) < minDistance || Math.abs(dx) < Math.abs(dy) * 1.2) return 0;
+  return dx < 0 ? 1 : -1;
 }

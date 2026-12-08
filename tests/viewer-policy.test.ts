@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { framePolicy, isNetworkOrigin, renderId, renderIdOrigins } from '../viewer/policy';
+import { bookOfRenderId, framePolicy, isNetworkOrigin, renderId, renderIdOrigins } from '../viewer/policy';
 import worker from '../viewer/worker';
 
 // The web viewer's frame policy (viewer/policy.ts, viewer/worker.ts): which network origins a render frame may reach
@@ -37,10 +37,19 @@ test('a render ID carries the allowed origins and nothing else', () => {
   assert.equal(renderIdOrigins(forged('https://a.example')), undefined);
   assert.equal(renderIdOrigins('book-' + book + '_!!'), undefined);
   assert.equal(renderIdOrigins('toString'), undefined);
+
+  // Revision-scoped render IDs keep updates from colliding in caches while preserving origin validation.
+  const revId = renderId(book, ['https://a.example'], 'a1b2c3d4e5f6');
+  assert.match(revId, /^[\w-]+$/);
+  assert.notEqual(revId, renderId(book, ['https://a.example'], 'deadbeef1234'));
+  assert.deepEqual(renderIdOrigins(revId), ['https://a.example']);
+  assert.equal(bookOfRenderId(revId), 'book-' + book);
+  assert.equal(renderId(book, [], 'not-hex!'), 'book-' + book);
+  assert.equal(renderIdOrigins('book-' + book + '-nothex'), undefined);
 });
 
 test('a frame the viewer opens gets the origins its address names; one that navigates itself gets none', async () => {
-  const id = renderId(book, ['https://tiles.example.org']);
+  const id = renderId(book, ['https://tiles.example.org'], '0123456789ab');
   const opened = await get(render + '/render/' + id + '?view=present', { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'same-site' });
   assert.equal(opened.status, 200);
   assert.equal(await opened.text(), 'asset /frame.html');
@@ -62,14 +71,25 @@ test('each origin serves only its own pages', async () => {
   const page = await get(viewer + '/');
   assert.equal(await page.text(), 'asset /index.html');
   assert.equal(directive(page, 'frame-src')?.startsWith('frame-src ' + render), true);
+  assert.equal(directive(page, 'manifest-src'), "manifest-src 'self'");
   assert.equal(directive(page, 'frame-ancestors'), "frame-ancestors 'none'");
-  assert.equal((await get(render + '/bridge.html')).status, 200);
+  const manifest = await get(viewer + '/manifest.webmanifest');
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers.get('Content-Type'), 'application/manifest+json');
+  for (const icon of ['/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']) {
+    assert.equal((await get(viewer + icon)).status, 200, viewer + icon);
+  }
+  const bridge = await get(render + '/bridge.html');
+  assert.equal(bridge.status, 200);
+  assert.equal(directive(bridge, 'img-src'), 'img-src blob:');
+  assert.equal(directive(bridge, 'connect-src'), "connect-src 'self'");
   assert.equal((await get(render + '/sw.js')).status, 200);
   assert.equal((await get(viewer + '/assets/x.js')).status, 200);
   assert.equal((await get(render + '/assets/x.js')).status, 200);
   // The viewer's page on the render origin would run beside template code; the render origin's pages have no place on
   // the viewer's. What the service worker answers (/render/<id>/data) is never the Worker's to serve.
-  for (const url of [render + '/', render + '/index.html', viewer + '/bridge.html', viewer + '/sw.js', viewer + '/frame.html', render + '/frame.html',
+  for (const url of [render + '/', render + '/index.html', render + '/manifest.webmanifest', render + '/apple-touch-icon.png',
+    render + '/icon-192.png', render + '/icon-512.png', viewer + '/bridge.html', viewer + '/sw.js', viewer + '/frame.html', render + '/frame.html',
     viewer + '/render/book-' + book, render + '/render/book-' + book + '/data', 'https://other.example/']) {
     assert.equal((await get(url)).status, 404, url);
   }

@@ -125,10 +125,11 @@ export function Presentation({ summary, start, close }: {
     return () => { window.removeEventListener('keydown', listener, true); window.removeEventListener('message', message); };
   }, [units]);
   return <div ref={host} className={'presentation' + (overview ? ' presentation-overview' : '') + (zoom.zoomed ? ' presentation-zoomed' : '') +
+    (zoom.nativeZoomed ? ' presentation-native-zoom' : '') +
     (zoom.panning ? ' presentation-panning' : '') + (!active && !help && !overview ? ' presentation-idle' : '')} role="dialog" aria-modal="true" aria-label="Book presentation" tabIndex={-1}
     onPointerMove={wake} onClick={(event) => {
       // An enlarged spread takes clicks for panning, not for turning it by accident.
-      if (help || overview || zoom.zoomed || (event.target as HTMLElement).closest('button')) return;
+      if (help || overview || zoom.zoomed || zoom.nativeZoomed || (event.target as HTMLElement).closest('button')) return;
       choose(at + (event.clientX < innerWidth / 2 ? -1 : 1));
     }}>
     {/* The artwork, scaled as a whole while zoomed; the notices, indicator and shortcuts above it keep their size. */}

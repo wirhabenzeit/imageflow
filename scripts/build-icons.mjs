@@ -56,6 +56,13 @@ for (const icon of icons) {
 await writeFile(join(root, 'resources', 'extension-icon.png'), await render(await readFile(join(brand, 'app.svg')), 512));
 console.log('resources/extension-icon.png');
 
+// Web viewer PWA / iOS Home Screen icons: full-bleed opaque square (iOS and maskable launchers apply their own mask).
+const fullBleedMark = Buffer.from((await readFile(join(brand, 'logo', 'imageflow-mark.svg'), 'utf8')).replaceAll('rx="185"', 'rx="0"'));
+for (const [file, size] of [['apple-touch-icon.png', 180], ['icon-192.png', 192], ['icon-512.png', 512]]) {
+  await writeFile(join(root, 'viewer', 'public', file), await render(fullBleedMark, size));
+  console.log(`viewer/public/${file}`);
+}
+
 // The DMG window is 660 × 420 pt; macOS picks the @2x file on Retina displays once the release joins both into a TIFF.
 const background = await readFile(join(brand, 'dmg-background.svg'));
 for (const scale of [1, 2]) {

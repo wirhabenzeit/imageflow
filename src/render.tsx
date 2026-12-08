@@ -1,7 +1,7 @@
 import { textAssignments } from './text-assignments';
 import { layoutFootprint, shownLayoutStates, planLayoutChange, sheetLayoutLabel } from './layouts';
 import type { PresentationView } from './presentation-model';
-import { presentationPhotoSource } from './presentation-model';
+import { presentationPhotoSource, presentationPicturePixelRatio } from './presentation-model';
 import { awaySuggestion, mirrorNote, sourceWarnings, withoutReported } from './away-originals';
 import { cachedPreviewText, printProblem, sourceFileName, sourcePath } from './source-locations';
 import { renameIds } from './svg-ids';
@@ -991,7 +991,7 @@ function croppedSheet(sheet: HTMLElement, crop: ReturnType<typeof sheetCrop>, pi
 // Uses the same flowed sheets and crop geometry as proof/export. Only the current crop and its neighbours
 // are mounted at full size; overview crops reuse the final artwork rather than the editor decoration.
 async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spreads: SpreadState[], sequence: ReturnType<typeof pageSequence>, format: ResolvedFormat, start: string,
-  replacement: boolean) {
+  replacement: boolean, standalone = false) {
   // Keep source layouts measured while their asynchronous pictures finish. display:none would resize those
   // pictures to zero and cancel them; the presentation copies receive their finished pixels below.
   const sourceWidth = root.getBoundingClientRect().width;
@@ -1054,7 +1054,9 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
     const width = innerWidth, height = innerHeight;
     const at = Math.max(0, spreads.findIndex(({ id }) => id === state.spread));
     const visible = state.overview ? spreads.map((_, i) => i) : (warm ? [at, at - 1, at + 1] : [at]).filter((i) => i >= 0 && i < sheets.length);
-    activateRenderedImageSpreads(visible.map((i) => spreads[i].id));
+    // In a standalone presentation without the editor's picture cache, opening the overview grid must not kick off
+    // WebGL/canvas draws for every map in the book at once.
+    activateRenderedImageSpreads(state.overview && standalone ? (spreads[at] ? [spreads[at].id] : []) : visible.map((i) => spreads[i].id));
     const columns = Math.max(1, Math.floor(width / 240));
     const cellWidth = width / columns, cellHeight = 200;
     const keep = new Set<string>();
@@ -2421,7 +2423,10 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
       photo.src = presentationPhotoSource(photo.src.replace('/photo/', '/proof-photo/'), proofPhotoPixels(geometry.sheet.width, proof.scale), false);
     }
   }
-  configureRenderedImages(edit ? { ...printPictures('preview'), pixelRatio: Math.min(window.devicePixelRatio || 1, 2) }
+  const standalone = book.pictureCache === false;
+  configureRenderedImages(edit ? { ...printPictures('preview'),
+    pixelRatio: standalone ? presentationPicturePixelRatio({ width: innerWidth, height: innerHeight }, geometry.sheet, window.devicePixelRatio || 1) : Math.min(window.devicePixelRatio || 1, 2),
+    concurrency: standalone ? 1 : 2 }
     : proof ? { mode: 'preview', pixelRatio: proofPixelRatio(proof.scale), concurrency: 3, timeoutMs: pictureTimeoutMs.preview,
       previewCache: window.location.pathname + '/picture/', wallClock: true }
     : printPictures(printing ? 'export' : artwork ? 'preview' : 'check', geometry.output.resolution?.target));
@@ -2660,13 +2665,18 @@ export async function startRender(root: HTMLElement) {
         }
       }
       if (edit) book.view = frameView(view);
+      const standalone = book.pictureCache === false;
       // The proof draws pictures at the editor's pixel ratios, so the pictures it drew already serve (proof-sheet).
       configureRenderedImages(proofScale ? { mode: 'preview', pixelRatio: proofPixelRatio(proofScale), concurrency: 3,
-        timeoutMs: pictureTimeoutMs.preview, previewCache: location.pathname + '/picture/', wallClock: true } : present ? { mode: 'preview', pixelRatio: window.devicePixelRatio || 1, concurrency: 3, timeoutMs: pictureTimeoutMs.preview,
+        timeoutMs: pictureTimeoutMs.preview, previewCache: location.pathname + '/picture/', wallClock: true } : present ? { mode: 'preview',
+        pixelRatio: standalone
+          ? presentationPicturePixelRatio({ width: innerWidth, height: innerHeight }, { width: format.spreadWidth, height: format.height }, window.devicePixelRatio || 1)
+          : Math.min(window.devicePixelRatio || 1, 2),
+        concurrency: standalone ? 1 : 3, timeoutMs: pictureTimeoutMs.preview,
         activeSpreads: new Set([startOf(book)]),
         // The editor's cached pictures: a map drawn in the book view shows in the presentation at once (vector
-        // pictures are shared across pixel ratios).
-        previewCache: location.pathname + '/picture/' } : edit ? { mode: 'preview', pixelRatio: view === 'book' ? Math.min(window.devicePixelRatio || 1, 2) : 0.5,
+        // pictures are shared across pixel ratios). Omitted in the web viewer, which has no /picture/ cache.
+        previewCache: standalone ? undefined : location.pathname + '/picture/' } : edit ? { mode: 'preview', pixelRatio: view === 'book' ? Math.min(window.devicePixelRatio || 1, 2) : 0.5,
         concurrency: view === 'book' ? 2 : 1, timeoutMs: pictureTimeoutMs.preview,
         // A replacement of the book view or the thumbnails draws the pictures of the spreads on screen first, which the
         // editor names, and the others once it is ready (activateAllRenderedImages). Restoring every map of a long book
@@ -3061,7 +3071,7 @@ export async function startRender(root: HTMLElement) {
       setGrid = layoutBook(root, laidOut, view, format, grid);
     }
     step('layout');
-    if (present) await renderPresentation(root, sheets, spreads, sequence, format, presentationStart, query.has('replacement'));
+    if (present) await renderPresentation(root, sheets, spreads, sequence, format, presentationStart, query.has('replacement'), book.pictureCache === false);
     else if (lazy) {
       const load = photoLoader(root, () => onScreen);
       let timer: ReturnType<typeof setTimeout> | undefined;

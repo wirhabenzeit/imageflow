@@ -31,6 +31,10 @@ body[data-state="signed-out"] #apple-sign-out-button, body[data-state="starting"
 
 .viewer-main { max-width: 1180px; margin: 0 auto; padding: 8px max(20px, env(safe-area-inset-right)) 64px max(20px, env(safe-area-inset-left)); }
 .viewer-main h1 { margin: 12px 0 20px; font-size: 28px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; }
+.vw-library-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 20px; }
+.vw-library-head h1 { margin: 0; }
+.viewer-refresh { padding: 6px 12px; font-size: 13px; }
+.viewer-refresh:disabled { opacity: .6; cursor: default; }
 
 /* One message in the page's middle: starting, signing in, an empty library, something that failed. */
 .viewer-panel { display: grid; justify-items: center; gap: 14px; max-width: 460px; margin: 12vh auto 0; text-align: center; }

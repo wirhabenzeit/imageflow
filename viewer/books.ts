@@ -6,7 +6,7 @@ import { withBookFormat } from '../src/project';
 import type { PhotoIndex, Project, ProjectFile, RenderProject } from '../src/project';
 import type { ProjectSummary } from '../src/desktop';
 import type { StateBlob } from '../src/sync-snapshot';
-import { assetTypes, buildTemplate } from './template-build';
+import { assetTypes, buildTemplate, type BuiltTemplate } from './template-build';
 import { bundledFontCoverage } from './font-coverage';
 import { renderAt } from './origins';
 import { renderId } from './policy';
@@ -33,11 +33,22 @@ const json = (path: string, value: unknown): Entry => ({ path, body: JSON.string
 /** The CloudKit record that holds a photo's preview: kept by the viewer, never sent to the render origin. */
 export type PreviewRecord = { zone: string; name: string };
 
-/** `network`: the origins the user allowed this book's template to reach (ADR 0006), none until asked. */
-export async function prepareBook(bookId: string, state: StateBlob, store: Store, network: string[] = []) {
-  // The frames' address names the origins they may reach; the Worker makes their policy from it (policy.ts).
-  const id = renderId(bookId, network);
-  const base = renderAt + '/render/' + id;
+/** A book fetched and compiled once, ready to package for any allowed network origins without recompiling. */
+export type CompiledBook = {
+  bookId: string;
+  revision?: string;
+  project: Project;
+  photoIndex: PhotoIndex;
+  texts: Record<string, string>;
+  files: Record<string, ProjectFile>;
+  template: BuiltTemplate;
+  fonts: Record<string, [number, number][]>;
+  photos: Record<string, Omit<RenderProject['photos'][string], 'src'>>;
+  previews: Record<string, { digest: string; type: string }>;
+  records: Record<string, PreviewRecord>;
+};
+
+export async function compileBook(bookId: string, state: StateBlob, store: Store, revision?: string): Promise<CompiledBook> {
   const photoIndex = state.photos as PhotoIndex;
   const project = withBookFormat(state.project as Project, photoIndex);
 
@@ -78,7 +89,7 @@ export async function prepareBook(bookId: string, state: StateBlob, store: Store
   store.log(`font coverage of ${Object.keys(fonts).length} fonts in ${Math.round(performance.now() - t)} ms`);
 
   // Photos: those with a preview, laid out by their original's size and capture data (`proxyPhoto`).
-  const photos: RenderProject['photos'] = {};
+  const photos: Record<string, Omit<RenderProject['photos'][string], 'src'>> = {};
   // The render origin learns a preview's digest (its cache key) and type; which record holds it stays with the viewer.
   const previews: Record<string, { digest: string; type: string }> = {};
   const records: Record<string, PreviewRecord> = {};
@@ -91,33 +102,56 @@ export async function prepareBook(bookId: string, state: StateBlob, store: Store
       return value === undefined ? [] : [[field, value]];
     }));
     const capture = Object.fromEntries(captureFields.flatMap((field) => (fact as Record<string, unknown>)[field] ? [[field, (fact as Record<string, unknown>)[field]]] : []));
-    photos[photoId] = { ...metadata, ...capture, width: fact.width, height: fact.height, src: base + '/photo/' + photoId } as RenderProject['photos'][string];
+    photos[photoId] = { ...metadata, ...capture, width: fact.width, height: fact.height } as Omit<RenderProject['photos'][string], 'src'>;
     previews[photoId] = { digest: proxy.sha256, type: proxy.ext === '.png' ? 'image/png' : 'image/jpeg' };
     records[photoId] = { zone: bookId, name: `proxies/${fact.digest}-preview-v1${proxy.ext}` };
   }
 
+  return { bookId, revision, project, photoIndex, texts, files, template, fonts, photos, previews, records };
+}
+
+/** Packages a compiled book for a render ID with `network` origins, producing entries and transferable buffers. */
+export function packageBook(compiled: CompiledBook, network: string[] = []) {
+  // The frames' address names the revision and origins they may reach; the Worker makes their policy from it (policy.ts).
+  const id = renderId(compiled.bookId, network, compiled.revision);
+  const base = renderAt + '/render/' + id;
+  const photos: RenderProject['photos'] = Object.fromEntries(
+    Object.entries(compiled.photos).map(([photoId, photo]) => [photoId, { ...photo, src: base + '/photo/' + photoId }]),
+  );
   const templateBase = base + '/template/';
   const render: RenderProject = {
-    project, mode: 'edit', network, photos, texts, files,
+    project: compiled.project, mode: 'edit', network, pictureCache: false, photos, texts: compiled.texts, files: compiled.files,
     template: {
       script: templateBase + 'template.js',
-      css: template.files.has('template.css') ? templateBase + 'template.css' : undefined,
-      assets: Object.fromEntries(Object.entries(template.urls).map(([path, name]) => [path, templateBase + name])),
-      ...(template.warnings.length ? { warnings: template.warnings } : {}),
-      fonts,
+      css: compiled.template.files.has('template.css') ? templateBase + 'template.css' : undefined,
+      assets: Object.fromEntries(Object.entries(compiled.template.urls).map(([path, name]) => [path, templateBase + name])),
+      ...(compiled.template.warnings.length ? { warnings: compiled.template.warnings } : {}),
+      fonts: compiled.fonts,
     },
   };
+  const transfer: ArrayBuffer[] = [];
   const entries: Entry[] = [
     json(`/render/${id}/data`, render),
-    json(`/render/${id}/photos.json`, previews),
-    ...[...template.files].map(([name, bytes]) => ({ path: `/render/${id}/template/${name}`,
-      body: bytes.slice().buffer, type: assetTypes[/\.[^.]+$/.exec(name)?.[0].toLowerCase() ?? ''] ?? 'application/octet-stream' })),
+    json(`/render/${id}/photos.json`, compiled.previews),
+    ...[...compiled.template.files].map(([name, bytes]) => {
+      const body = bytes.slice().buffer;
+      transfer.push(body);
+      return {
+        path: `/render/${id}/template/${name}`, body,
+        type: assetTypes[/\.[^.]+$/.exec(name)?.[0].toLowerCase() ?? ''] ?? 'application/octet-stream',
+      };
+    }),
   ];
 
   const summary: ProjectSummary = {
-    id, folder: project.title, project, photoIndex, texts,
+    id, folder: compiled.project.title, project: compiled.project, photoIndex: compiled.photoIndex, texts: compiled.texts,
     photos: Object.fromEntries(Object.keys(photos).map((photoId) => [photoId, base + '/thumb/' + photoId])),
     photoSizes: Object.fromEntries(Object.entries(photos).map(([photoId, { width, height }]) => [photoId, { width, height }])),
   };
-  return { summary, entries, records };
+  return { summary, entries, transfer, records: compiled.records };
+}
+
+/** `network`: the origins the user allowed this book's template to reach (ADR 0006), none until asked. */
+export async function prepareBook(bookId: string, state: StateBlob, store: Store, network: string[] = [], revision?: string) {
+  return packageBook(await compileBook(bookId, state, store, revision), network);
 }

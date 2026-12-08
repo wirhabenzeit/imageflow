@@ -15,6 +15,7 @@ type Env = { ASSETS: { fetch(request: Request): Promise<Response> }; VIEWER_ORIG
 
 // Each origin serves only its own pages; the scripts and styles under /assets/ are shared.
 const viewerPages = new Set(['/', '/index.html']);
+const viewerStatic = new Set(['/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']);
 const renderPages = new Set(['/bridge.html', '/sw.js']);
 const framePath = /^\/render\/([\w-]+)$/;
 
@@ -34,6 +35,10 @@ export default {
     const shared = url.pathname.startsWith('/assets/');
 
     if (url.origin === env.VIEWER_ORIGIN) {
+      if (viewerStatic.has(url.pathname)) {
+        return withHeaders(await asset(url.pathname), url.pathname === '/manifest.webmanifest'
+          ? { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' } : {});
+      }
       if (!shared && !viewerPages.has(url.pathname)) return notFound();
       return withHeaders(await asset(shared ? url.pathname : '/index.html'), shared ? {} : { 'Content-Security-Policy': viewerPolicy(env.RENDER_ORIGIN), 'Cache-Control': 'no-cache' });
     }
@@ -56,9 +61,10 @@ export default {
       }
       if (!shared && !renderPages.has(url.pathname)) return notFound();
       // The bridge is a page too: it runs no template code, and nothing but the viewer may frame it.
+      // `img-src blob:` lets it decode cached preview blobs onto a canvas to turn/mirror photos outside the service worker.
       return withHeaders(await asset(url.pathname), shared ? {} : {
         'Cache-Control': 'no-cache',
-        ...(url.pathname === '/bridge.html' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors " + env.VIEWER_ORIGIN + "; base-uri 'none'" } : {}),
+        ...(url.pathname === '/bridge.html' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; img-src blob:; frame-ancestors " + env.VIEWER_ORIGIN + "; base-uri 'none'" } : {}),
       });
     }
 

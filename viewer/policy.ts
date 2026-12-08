@@ -18,17 +18,30 @@ export function isNetworkOrigin(value: unknown): value is string {
   try { return new URL(value).origin === value; } catch { return false; }
 }
 
-const bookPart = /^book-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
+// Keep the `book-<uuid>` prefix pattern in sync with `bookOf` in viewer/public/sw.js (which is served unbundled).
+const bookUuid = 'book-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
+const bookPart = new RegExp('^' + bookUuid + '(?:-[0-9a-fA-F]{1,64})?$');
+const bookPrefix = new RegExp('^' + bookUuid);
+const revisionPart = /^[0-9a-fA-F]{1,64}$/;
 const base64url = (text: string) => btoa(text).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const fromBase64url = (text: string) => atob(text.replaceAll('-', '+').replaceAll('_', '/'));
 
+/** The `book-<uuid>` prefix of a render ID, independent of revision or allowed network origins. */
+export const bookOfRenderId = (id: string) => bookPrefix.exec(id)?.[0] ?? id.split('_')[0];
+
 /**
- * A book's render ID, the `<id>` of `/render/<id>`: the book, and after a `_` the network origins its frames may reach.
- * The origins are ASCII (`isNetworkOrigin`), so base64 of the JSON text is enough.
+ * A book's render ID, the `<id>` of `/render/<id>`: the book, an optional hex revision (so updates never collide with
+ * cached renders), and after a `_` the network origins its frames may reach. The origins are ASCII (`isNetworkOrigin`),
+ * so base64 of the JSON text is enough.
  */
-export function renderId(bookId: string, network: readonly string[] = []) {
+export function renderId(bookId: string, network: readonly string[] = [], revision?: string) {
   const origins = [...new Set(network.filter(isNetworkOrigin))].sort();
-  return 'book-' + bookId + (origins.length ? '_' + base64url(JSON.stringify(origins)) : '');
+  let rev = '';
+  if (revision) {
+    if (revisionPart.test(revision)) rev = '-' + revision.toLowerCase();
+    else console.warn('renderId: ignored non-hex revision', revision);
+  }
+  return 'book-' + bookId + rev + (origins.length ? '_' + base64url(JSON.stringify(origins)) : '');
 }
 
 /** The network origins a render ID names; none when it is not a render ID or names anything but plain https origins. */
@@ -62,4 +75,4 @@ export const viewerPolicy = (render: string) =>
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.apple-cloudkit.com; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
   "img-src 'self' data: blob: https://*.apple.com https://*.apple-cloudkit.com https://*.icloud.com; " +
   "connect-src 'self' https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com https://*.apple.com; " +
-  "worker-src 'self' blob:; frame-src " + render + " https://*.apple.com https://*.icloud.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  "manifest-src 'self'; worker-src 'self' blob:; frame-src " + render + " https://*.apple.com https://*.icloud.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";

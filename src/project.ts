@@ -294,6 +294,8 @@ export type RenderProject = {
   // The network origins this frame may reach (ADR 0006), when the app decides them for the book. Declared origins
   // missing here are reported as waiting for the user's permission rather than as unreachable sites.
   network?: string[];
+  // False in the standalone web viewer, which has no desktop /picture/ cache and sizes drawn pictures to the screen.
+  pictureCache?: boolean;
 };
 // `'canvas'` is the interactive book in the editor; thumbnails and layout previews are edit-mode renders nobody clicks.
 export type RenderView = 'canvas' | 'thumbnail' | 'layout-preview' | 'export';
