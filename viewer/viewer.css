@@ -66,8 +66,9 @@ body[data-state="signed-out"] #apple-sign-out-button, body[data-state="starting"
 @keyframes viewer-pulse { 50% { opacity: .5; } }
 .viewer-note { margin: 0 0 20px; color: var(--v-muted); font-size: 13px; }
 
-/* A book being opened, and the presented book: over the whole page, as the presentation is. */
-.present-wait { position: fixed; inset: 0; z-index: 900; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px;
+/* A book being opened stays above the presentation until its first frame has rendered, so the presentation's own
+   "Preparing presentation…" message never becomes a second loading screen. */
+.present-wait { position: fixed; inset: 0; z-index: 1001; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px;
   background: #111; color: #eee; text-align: center; }
 .present-wait .viewer-spinner { border-color: #fff3; border-top-color: #fffc; }
 .present-wait p { margin: 0; max-width: 420px; }
