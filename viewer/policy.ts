@@ -70,4 +70,4 @@ export const viewerPolicy = (render: string) =>
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://cdn.apple-cloudkit.com; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
   "img-src 'self' data: blob: https://*.apple.com https://*.apple-cloudkit.com https://*.icloud.com; " +
   "connect-src 'self' https://*.apple-cloudkit.com https://*.icloud.com https://*.icloud-content.com https://*.apple.com; " +
-  "worker-src 'self' blob:; frame-src " + render + " https://*.apple.com https://*.icloud.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  "manifest-src 'self'; worker-src 'self' blob:; frame-src " + render + " https://*.apple.com https://*.icloud.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";

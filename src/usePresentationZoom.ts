@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { panPresentation, presentationFit, zoomPresentationAt } from './presentation-model';
+import { panPresentation, presentationFit, swipeDirection, zoomPresentationAt } from './presentation-model';
 import type { PresentationZoom } from './presentation-model';
 
 /**
@@ -45,7 +45,11 @@ export function usePresentationZoom({ host, enabled, swipe }: {
     if (!node) return;
     // A swipe's momentum continues after a pinch or a pan that ends whole; it must not turn the spread as well.
     let quietUntil = 0;
+    // Suppress the synthetic trailing click some touch browsers fire right after a horizontal swipe.
+    let suppressClickUntil = 0;
     let drag: { id: number; x: number; y: number } | undefined;
+    const touches = new Set<number>();
+    let touchSwipe: { id: number; startX: number; startY: number; at: number } | undefined;
     const control = (target: EventTarget | null) => target instanceof Element && !!target.closest('button, .presentation-help');
     const wheel = (event: WheelEvent) => {
       const now = performance.now();
@@ -68,7 +72,20 @@ export function usePresentationZoom({ host, enabled, swipe }: {
       drag = undefined;
       setPanning(false);
     };
+    const clearTouch = () => { touches.clear(); touchSwipe = undefined; finish(); };
     const pointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') {
+        touches.add(event.pointerId);
+        if (touches.size > 1) {
+          touchSwipe = undefined;
+          finish();
+          return;
+        }
+        if (current.current.scale <= 1 && allowed() && !control(event.target)) {
+          touchSwipe = { id: event.pointerId, startX: event.clientX, startY: event.clientY, at: performance.now() };
+          return;
+        }
+      }
       if (current.current.scale <= 1 || !allowed() || event.button !== 0 || control(event.target)) return;
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
       node.setPointerCapture(event.pointerId);
@@ -79,7 +96,27 @@ export function usePresentationZoom({ host, enabled, swipe }: {
       pan(drag.x - event.clientX, drag.y - event.clientY);
       drag = { ...drag, x: event.clientX, y: event.clientY };
     };
-    const pointerUp = (event: PointerEvent) => { if (drag?.id === event.pointerId) finish(); };
+    const pointerUp = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') touches.delete(event.pointerId);
+      if (touchSwipe?.id === event.pointerId) {
+        const swipeGesture = touchSwipe;
+        touchSwipe = undefined;
+        if (event.type === 'pointerup' && allowed() && current.current.scale <= 1 && performance.now() - swipeGesture.at < 1000) {
+          const direction = swipeDirection(event.clientX - swipeGesture.startX, event.clientY - swipeGesture.startY);
+          if (direction) {
+            suppressClickUntil = performance.now() + 400;
+            onSwipe(direction);
+          }
+        }
+      }
+      if (drag?.id === event.pointerId) finish();
+    };
+    const swallowClick = (event: MouseEvent) => {
+      if (performance.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     const doubleClick = (event: MouseEvent) => { if (current.current.scale > 1 && !control(event.target)) fit(); };
     node.addEventListener('wheel', wheel, { passive: false });
     node.addEventListener('pointerdown', pointerDown);
@@ -87,18 +124,20 @@ export function usePresentationZoom({ host, enabled, swipe }: {
     node.addEventListener('pointerup', pointerUp);
     node.addEventListener('pointercancel', pointerUp);
     node.addEventListener('lostpointercapture', finish);
+    node.addEventListener('click', swallowClick, true);
     node.addEventListener('dblclick', doubleClick);
-    window.addEventListener('blur', finish);
+    window.addEventListener('blur', clearTouch);
     return () => {
-      finish();
+      clearTouch();
       node.removeEventListener('wheel', wheel);
       node.removeEventListener('pointerdown', pointerDown);
       node.removeEventListener('pointermove', pointerMove);
       node.removeEventListener('pointerup', pointerUp);
       node.removeEventListener('pointercancel', pointerUp);
       node.removeEventListener('lostpointercapture', finish);
+      node.removeEventListener('click', swallowClick, true);
       node.removeEventListener('dblclick', doubleClick);
-      window.removeEventListener('blur', finish);
+      window.removeEventListener('blur', clearTouch);
     };
   }, [host]);
   const zoomed = view.scale > 1;

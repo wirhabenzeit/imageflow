@@ -15,6 +15,7 @@ type Env = { ASSETS: { fetch(request: Request): Promise<Response> }; VIEWER_ORIG
 
 // Each origin serves only its own pages; the scripts and styles under /assets/ are shared.
 const viewerPages = new Set(['/', '/index.html']);
+const viewerStatic = new Set(['/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']);
 const renderPages = new Set(['/bridge.html', '/sw.js']);
 const framePath = /^\/render\/([\w-]+)$/;
 
@@ -34,6 +35,10 @@ export default {
     const shared = url.pathname.startsWith('/assets/');
 
     if (url.origin === env.VIEWER_ORIGIN) {
+      if (viewerStatic.has(url.pathname)) {
+        return withHeaders(await asset(url.pathname), url.pathname === '/manifest.webmanifest'
+          ? { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' } : {});
+      }
       if (!shared && !viewerPages.has(url.pathname)) return notFound();
       return withHeaders(await asset(shared ? url.pathname : '/index.html'), shared ? {} : { 'Content-Security-Policy': viewerPolicy(env.RENDER_ORIGIN), 'Cache-Control': 'no-cache' });
     }

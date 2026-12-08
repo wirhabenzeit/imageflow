@@ -73,7 +73,14 @@ test('each origin serves only its own pages', async () => {
   const page = await get(viewer + '/');
   assert.equal(await page.text(), 'asset /index.html');
   assert.equal(directive(page, 'frame-src')?.startsWith('frame-src ' + render), true);
+  assert.equal(directive(page, 'manifest-src'), "manifest-src 'self'");
   assert.equal(directive(page, 'frame-ancestors'), "frame-ancestors 'none'");
+  const manifest = await get(viewer + '/manifest.webmanifest');
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers.get('Content-Type'), 'application/manifest+json');
+  for (const icon of ['/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']) {
+    assert.equal((await get(viewer + icon)).status, 200, viewer + icon);
+  }
   const bridge = await get(render + '/bridge.html');
   assert.equal(bridge.status, 200);
   assert.equal(directive(bridge, 'img-src'), 'img-src blob:');
@@ -83,7 +90,8 @@ test('each origin serves only its own pages', async () => {
   assert.equal((await get(render + '/assets/x.js')).status, 200);
   // The viewer's page on the render origin would run beside template code; the render origin's pages have no place on
   // the viewer's. What the service worker answers (/render/<id>/data) is never the Worker's to serve.
-  for (const url of [render + '/', render + '/index.html', viewer + '/bridge.html', viewer + '/sw.js', viewer + '/frame.html', render + '/frame.html',
+  for (const url of [render + '/', render + '/index.html', render + '/manifest.webmanifest', render + '/apple-touch-icon.png',
+    render + '/icon-192.png', render + '/icon-512.png', viewer + '/bridge.html', viewer + '/sw.js', viewer + '/frame.html', render + '/frame.html',
     viewer + '/render/book-' + book, render + '/render/book-' + book + '/data', 'https://other.example/']) {
     assert.equal((await get(url)).status, 404, url);
   }

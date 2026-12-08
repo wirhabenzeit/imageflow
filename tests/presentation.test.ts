@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { panPresentation, presentationFit, presentationMaxZoom, presentationUnits, presentationPage, presentationPhotoSource, presentationPicturePixelRatio, presentsCover, zoomPresentationAt } from '../src/presentation-model';
+import { panPresentation, presentationFit, presentationMaxZoom, presentationUnits, presentationPage, presentationPhotoSource, presentationPicturePixelRatio, presentsCover, swipeDirection, zoomPresentationAt } from '../src/presentation-model';
 import { commandState, emptyMenuState } from '../src/commands';
 import { mm, printFormat } from '../src/format';
 import { chooseFormat, templateInfo, templateSchema } from '../src/template';
@@ -87,4 +87,12 @@ test('presentation zoom keeps the pinched point in place, clamps to 1x-8x and pa
   assert.deepEqual(panPresentation(zoomed, 100, -40, size), { scale: 2, x: -350, y: -110 });
   assert.deepEqual(panPresentation(zoomed, 5000, -5000, size), { scale: 2, x: -1000, y: 0 });
   assert.equal(panPresentation(presentationFit, 100, 100, size), presentationFit);
+});
+
+test('touch swipe turns pages only for clear horizontal drags', () => {
+  assert.equal(swipeDirection(-80, 5), 1, 'swipe left advances');
+  assert.equal(swipeDirection(80, -10), -1, 'swipe right goes back');
+  assert.equal(swipeDirection(-20, 0), 0, 'too short');
+  assert.equal(swipeDirection(-60, 60), 0, 'too diagonal');
+  assert.equal(swipeDirection(10, 90), 0, 'vertical drag');
 });

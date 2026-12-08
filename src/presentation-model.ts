@@ -72,3 +72,11 @@ export function zoomPresentationAt(view: PresentationZoom, factor: number, point
 export function panPresentation(view: PresentationZoom, dx: number, dy: number, size: { width: number; height: number }) {
   return view.scale > 1 ? coverWindow({ ...view, x: view.x - dx, y: view.y - dy }, size) : view;
 }
+/**
+ * Whether a completed horizontal touch drag turns the spread: at least `minDistance` px horizontally, and clearly more
+ * horizontal than vertical. Swiping left (dx < 0) advances (+1); swiping right (dx > 0) goes back (-1).
+ */
+export function swipeDirection(dx: number, dy: number, minDistance = 40): 1 | -1 | 0 {
+  if (Math.abs(dx) < minDistance || Math.abs(dx) < Math.abs(dy) * 1.2) return 0;
+  return dx < 0 ? 1 : -1;
+}
