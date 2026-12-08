@@ -9,9 +9,10 @@ export type ZoneFeed = { changed: string[]; deleted: string[]; token?: string };
 /**
  * Merges a CloudKit zone change feed into the cached book state.
  *
- * Advances the stored change token ONLY when every commit reported in `feed.changed` was fetched and parsed
- * (`complete === true`). If any commit failed to fetch or parse, the previous token is preserved so the next refresh
- * retries those records instead of permanently skipping them.
+ * Advances the stored change token only when every commit reported in `feed.changed` was fetched without a transient
+ * error (`complete === true`). If any commit was missing from the fetch or threw while reading, the previous token is
+ * preserved so the next refresh retries those records instead of permanently skipping them. Schema mismatches from a
+ * newer ImageFlow are logged by the caller with `complete === true` so the token does not stall forever.
  */
 export function mergeBookCache(
   previous: BookCache | undefined,

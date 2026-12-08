@@ -6,6 +6,7 @@
 // A book is kept by the tab that presents it, in a cache named by the tab and the book (bridge.ts). Any tab's cache
 // of a frame's book serves it; a book no tab presents any more has none, and its frames get nothing.
 const prefix = 'imageflow-viewer-';
+// Keep the `book-<uuid>` prefix pattern in sync with `bookUuid` in viewer/policy.ts (this script is served unbundled).
 const bookOf = (id) => /^book-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/.exec(id)?.[0] ?? id.split('_')[0];
 async function bookCaches(id) {
   const suffix = '/' + bookOf(id);

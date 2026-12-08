@@ -18,6 +18,7 @@ export function isNetworkOrigin(value: unknown): value is string {
   try { return new URL(value).origin === value; } catch { return false; }
 }
 
+// Keep the `book-<uuid>` prefix pattern in sync with `bookOf` in viewer/public/sw.js (which is served unbundled).
 const bookUuid = 'book-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
 const bookPart = new RegExp('^' + bookUuid + '(?:-[0-9a-fA-F]{1,64})?$');
 const bookPrefix = new RegExp('^' + bookUuid);
@@ -35,7 +36,11 @@ export const bookOfRenderId = (id: string) => bookPrefix.exec(id)?.[0] ?? id.spl
  */
 export function renderId(bookId: string, network: readonly string[] = [], revision?: string) {
   const origins = [...new Set(network.filter(isNetworkOrigin))].sort();
-  const rev = revision && revisionPart.test(revision) ? '-' + revision.toLowerCase() : '';
+  let rev = '';
+  if (revision) {
+    if (revisionPart.test(revision)) rev = '-' + revision.toLowerCase();
+    else console.warn('renderId: ignored non-hex revision', revision);
+  }
   return 'book-' + bookId + rev + (origins.length ? '_' + base64url(JSON.stringify(origins)) : '');
 }
 

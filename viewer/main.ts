@@ -256,7 +256,8 @@ async function readBook(bookId: string): Promise<Book> {
     try {
       const parsed = commitHeaderSchema.safeParse(await recordJson(record));
       if (parsed.success) parsedCommits.set(name, parsed.data);
-      else { complete = false; log(`${id}: commit ${name} unreadable (newer ImageFlow?)`); }
+      // Schema mismatches (e.g. a newer ImageFlow) never resolve on retry: log and still advance the change token.
+      else log(`${id}: commit ${name} unreadable (newer ImageFlow?)`);
     } catch (error) {
       complete = false;
       log(`${id}: commit ${name} failed (${describe(error)})`);
@@ -353,19 +354,28 @@ function updateBookInLibrary(updated: Book) {
   if (grid) renderLibraryCards(grid);
 }
 
-async function fetchLibrary(): Promise<{ books: Book[]; complete: boolean }> {
-  lastChecked = performance.now();
+async function listBookZones(): Promise<string[]> {
   const zones = check(await timed<any>('fetchAllRecordZones', () => db.fetchAllRecordZones()));
   const bookIds: string[] = zones.zones.map((zone: any) => zone.zoneID.zoneName as string).filter((name: string) => uuid.test(name));
   log(`${zones.zones.length} zones, ${bookIds.length} books`);
+  return bookIds;
+}
+
+async function loadBooks(bookIds: string[], fallback?: ReadonlyMap<string, Book>): Promise<{ books: Book[]; complete: boolean }> {
+  lastChecked = performance.now();
   const t = performance.now();
+  let complete = true;
   const results: (Book | undefined)[] = await Promise.all(bookIds.map(async (bookId: string) => {
     try { return await readBook(bookId); }
-    catch (error) { log(`${bookId}: ${describe(error)}`); return undefined; }
+    catch (error) {
+      complete = false;
+      log(`${bookId}: ${describe(error)}`);
+      return fallback?.get(bookId);
+    }
   }));
   log(`library read in ${Math.round(performance.now() - t)} ms`);
   return {
-    complete: results.every((book) => !!book),
+    complete,
     books: sortLibrary(results.filter((book): book is Book => !!book?.tips.length)),
   };
 }
@@ -388,12 +398,20 @@ async function refreshLibrary() {
   setBusy(true);
   refreshing = (async () => {
     try {
-      const { books, complete } = await fetchLibrary();
+      const previous = new Map(library.map((entry) => [entry.bookId, entry]));
+      const bookIds = await listBookZones();
+      const { books, complete } = await loadBooks(bookIds, previous);
       libraryComplete = complete;
       if (books.length || complete) library = books;
       const grid = $('main').querySelector<HTMLElement>('.vw-book-grid');
-      if (grid && library.length) renderLibraryCards(grid);
-      else if (!library.length && complete && !shown) {
+      if (library.length) {
+        if (grid) renderLibraryCards(grid);
+        else if (!shown) {
+          const freshGrid = el('div', { className: 'vw-book-grid' });
+          $('main').replaceChildren(libraryHeader(), freshGrid);
+          renderLibraryCards(freshGrid);
+        }
+      } else if (complete && !shown) {
         releaseCovers();
         panel(el('img', { className: 'viewer-mark', src: markURL, alt: '' }), el('h1', {}, 'No books yet'),
           el('p', {}, 'Books appear here once they sync to iCloud. In ImageFlow on your Mac, open a book and choose Start Syncing.'));
@@ -411,9 +429,7 @@ async function refreshLibrary() {
 async function showLibrary() {
   releaseImages();
   document.title = 'ImageFlow';
-  const zones = check(await timed<any>('fetchAllRecordZones', () => db.fetchAllRecordZones()));
-  const bookIds: string[] = zones.zones.map((zone: any) => zone.zoneID.zoneName as string).filter((name: string) => uuid.test(name));
-  log(`${zones.zones.length} zones, ${bookIds.length} books`);
+  const bookIds = await listBookZones();
   const grid = el('div', { className: 'vw-book-grid' });
   // Without this browser's cache of a book, all its records are listed: a quarter of a minute for a large one.
   const first = bookIds.some((bookId) => !loadCache(bookId));
@@ -422,15 +438,9 @@ async function showLibrary() {
   }
   $('main').replaceChildren(libraryHeader(),
     el('p', { className: 'viewer-note', hidden: !first || !bookIds.length }, 'Reading your books for the first time in this browser. This can take up to half a minute; later visits are quick.'), grid);
-  lastChecked = performance.now();
-  const t = performance.now();
-  const books: (Book | undefined)[] = await Promise.all(bookIds.map(async (bookId: string) => {
-    try { return await readBook(bookId); }
-    catch (error) { log(`${bookId}: ${describe(error)}`); return undefined; }
-  }));
-  log(`library read in ${Math.round(performance.now() - t)} ms`);
-  libraryComplete = books.every((book) => !!book);
-  library = sortLibrary(books.filter((book): book is Book => !!book?.tips.length));
+  const { books, complete } = await loadBooks(bookIds);
+  libraryComplete = complete;
+  library = books;
   if (!library.length) {
     releaseCovers();
     if (!libraryComplete) failed('Your books could not be read', 'iCloud did not answer for them. Check the connection and try again.');
@@ -680,8 +690,8 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
   document.body.append(wait);
   overlay.push(wait);
   const onEscape = (event: KeyboardEvent) => {
-    if (!wait.isConnected) window.removeEventListener('keydown', onEscape);
-    else if (event.key === 'Escape') leaveBook();
+    if (replaced()) { window.removeEventListener('keydown', onEscape); return; }
+    if (wait.isConnected && event.key === 'Escape') leaveBook();
   };
   window.addEventListener('keydown', onEscape);
   const t = performance.now();
@@ -734,11 +744,21 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
       if (!compiled || replaced()) return;
       const { summary, entries, transfer, records } = packageBook(compiled, allowed);
       if (!canKeepCompiled) compiled = undefined;
+      // Tear down any previous presentation before the bridge clears its /render/ entries in Cache Storage.
+      if (presentation) {
+        presentation.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
+        presented = undefined; networkNotice = undefined; updateNotice = undefined;
+        clearOverlay();
+        waitTitle.textContent = `Opening “${title}”…`;
+        wait.replaceChildren(spinner(), waitTitle,
+          el('div', { className: 'present-controls' }, el('div', {}, iconButton('Close', icons.close, () => leaveBook()))));
+        document.body.append(wait);
+        overlay.push(wait);
+      }
       const sent = new Promise<void>((resolve, reject) => stored.set(summary.id, { resolve, reject }));
       bridge!.contentWindow!.postMessage({ type: 'book', id: summary.id, entries }, renderAt, transfer);
       await sent;
       if (replaced()) return;
-      presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
       clearOverlay();
       presented = { id: summary.id, bookId: activeBook.bookId, digest: tip.stateDigest, records };
       log(`book ready to present in ${Math.round(performance.now() - t)} ms` + (allowed.length ? `, may reach ${allowed.join(' ')}` : ''));
@@ -768,17 +788,21 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
           return;
         }
         const sites = pending.map((origin) => new URL(origin).host);
+        const allowButton = el('button', {
+          className: 'viewer-button',
+          onclick: () => {
+            if (allowButton.disabled) return;
+            allowButton.disabled = true;
+            notice.hidden = true;
+            const nextAllowed = [...allowed, ...pending];
+            localStorage.setItem(networkKey(activeBook.bookId), JSON.stringify(nextAllowed));
+            if (compiled) void mount(nextAllowed, false).catch(showOpenError);
+            else void presentBook(activeBook, { skipCheck: true });
+          },
+        }, 'Allow');
         notice.replaceChildren(
           el('p', {}, `This book loads pictures, such as maps, from ${new Intl.ListFormat(undefined, { type: 'conjunction' }).format(sites)}. They stay empty until you allow it.`),
-          el('button', {
-            className: 'viewer-button',
-            onclick: () => {
-              const nextAllowed = [...allowed, ...pending];
-              localStorage.setItem(networkKey(activeBook.bookId), JSON.stringify(nextAllowed));
-              if (compiled) void mount(nextAllowed, false).catch(showOpenError);
-              else void presentBook(activeBook, { skipCheck: true });
-            },
-          }, 'Allow'),
+          allowButton,
           el('button', {
             className: 'viewer-button secondary',
             onclick: () => { sessionStorage.setItem(networkKey(activeBook.bookId) + '/not-now', '1'); notice.hidden = true; compiled = undefined; },

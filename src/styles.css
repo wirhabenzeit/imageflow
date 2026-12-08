@@ -1179,7 +1179,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .presentation .book-frame-pending { pointer-events: none !important; }
 /* The artwork's layer, scaled from its corner while zoomed (UI-021); the presentation clips what extends past the screen. */
 .presentation { overflow: hidden; touch-action: pinch-zoom; }
-.presentation-overview { touch-action: auto; }
+.presentation-overview, .presentation-native-zoom { touch-action: auto; }
 .presentation-stage { position: absolute; inset: 0; transform-origin: 0 0; }
 .presentation-zoomed { cursor: grab; touch-action: none; }
 .presentation-panning { cursor: grabbing; }

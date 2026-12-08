@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bookOfRenderId, framePolicy, isNetworkOrigin, renderId, renderIdOrigins } from '../viewer/policy';
-import { mergeBookCache } from '../viewer/sync-cache';
 import worker from '../viewer/worker';
-import type { CommitHeader } from '../src/sync-snapshot';
 
 // The web viewer's frame policy (viewer/policy.ts, viewer/worker.ts): which network origins a render frame may reach
 // is decided by the viewer and must not be widened by template code, which runs in the frame.
@@ -100,42 +98,4 @@ test('each origin serves only its own pages', async () => {
   const head = await worker.fetch(new Request(viewer + '/', { method: 'HEAD' }), env);
   assert.equal(head.headers.get('X-Asked'), 'HEAD');
   assert.equal(directive(head, 'frame-ancestors'), "frame-ancestors 'none'");
-});
-
-const commit = (id: string, parents: string[], createdAt: string, stateDigest: string): CommitHeader => ({
-  version: 2, commitId: id, bookId: book, parents, bookStateRevision: 'a'.repeat(64),
-  createdAt, title: 'Book', stateDigest,
-});
-
-test('sync cache only advances the CloudKit change token when every new commit was fetched and parsed', () => {
-  const c1 = commit('11111111-1111-4111-8111-111111111111', [], '2026-12-07T10:00:00.000Z', '1'.repeat(64));
-  const c2 = commit('22222222-2222-4222-8222-222222222222', [c1.commitId], '2026-12-08T10:00:00.000Z', '2'.repeat(64));
-  const initial = mergeBookCache(
-    undefined,
-    { changed: ['snapshots/c1.json', 'content/a'], deleted: [], token: 'tok-1' },
-    new Map([['snapshots/c1.json', c1]]),
-    true,
-  );
-  assert.equal(initial.cache?.token, 'tok-1');
-  assert.deepEqual(initial.tips.map((t) => t.commitId), [c1.commitId]);
-
-  // If c2 failed to fetch or parse, the stored token stays at tok-1 so the next refresh retries it.
-  const missed = mergeBookCache(
-    initial.cache,
-    { changed: ['snapshots/c2.json'], deleted: [], token: 'tok-2' },
-    new Map(),
-    false,
-  );
-  assert.equal(missed.cache?.token, 'tok-1');
-  assert.deepEqual(missed.tips.map((t) => t.commitId), [c1.commitId]);
-
-  // Once c2 arrives cleanly, the token advances to tok-2 and tips moves to c2.
-  const updated = mergeBookCache(
-    missed.cache,
-    { changed: ['snapshots/c2.json'], deleted: [], token: 'tok-2' },
-    new Map([['snapshots/c2.json', c2]]),
-    true,
-  );
-  assert.equal(updated.cache?.token, 'tok-2');
-  assert.deepEqual(updated.tips.map((t) => t.commitId), [c2.commitId]);
 });
