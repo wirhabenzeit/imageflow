@@ -16,7 +16,7 @@ import type { OpenProject } from '../desktop/project';
 import { configureProxyStore } from '../desktop/proxy-store';
 import { configureRenditionCache } from '../desktop/rendition-cache';
 import { copySample } from '../desktop/sample-book.mjs';
-import { configureSourceAccess } from '../desktop/source-access';
+import { approveSource, configureSourceAccess } from '../desktop/source-access';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
 import { BookChangedDuringSyncError, describeSync, previewSyncConflicts, syncBook, uploadOriginals } from '../desktop/sync-engine';
 import type { SyncOptions } from '../desktop/sync-engine';
@@ -1177,6 +1177,20 @@ test('findCommonAncestor finds the nearest common ancestor across linear, forked
   assert.equal(findCommonAncestor(commits, 'a2', 'b2')?.commitId, 'm1');
   assert.equal(findCommonAncestor(commits, 'a2', 'm1')?.commitId, 'm1');
   assert.equal(findCommonAncestor(commits, 'a2', 'orphan'), undefined);
+
+  // Uneven history: a -> X (1 step), b -> c1 -> c2 -> c3 -> c4 -> X (5 steps), and b -> Y where X -> Y.
+  // Y has smaller max-distance (2 vs 5), but Y is an ancestor of X so X is the true closest common ancestor.
+  const uneven = [
+    c('Y', [], '2026-12-07T10:00:00.000Z'),
+    c('X', ['Y'], '2026-12-07T11:00:00.000Z'),
+    c('a', ['X'], '2026-12-07T12:00:00.000Z'),
+    c('c4', ['X'], '2026-12-07T12:01:00.000Z'),
+    c('c3', ['c4'], '2026-12-07T12:02:00.000Z'),
+    c('c2', ['c3'], '2026-12-07T12:03:00.000Z'),
+    c('c1', ['c2'], '2026-12-07T12:04:00.000Z'),
+    c('b', ['c1', 'Y'], '2026-12-07T12:05:00.000Z'),
+  ];
+  assert.equal(findCommonAncestor(uneven, 'a', 'b')?.commitId, 'X');
 });
 
 test('two competing identical-state remote tips collapse cleanly and preserve subsequent local edits', async (t) => {
@@ -1360,6 +1374,74 @@ test('older-tip Mac defers briefly in auto-sync to prevent collapse ping-pong, t
   assert.equal((await manifests(a)).project.title, 'From A');
   assert.equal((await manifests(a)).project.spreads[0].params.zoom, 7.2);
   assert.equal((await remoteTips(remote, bookId)).length, 1);
+});
+
+test('conflicting remote tips while a third Mac also has local edits falls back to keepBoth and uploads winning local mirror', async (t) => {
+  const { a, b, remote } = await world(t);
+  // Link a Markdown file on Mac A so mirror sync is exercised during keepBoth fork closure.
+  const linkedNote = join(a.external, 'shared-notes.md');
+  await writeFile(linkedNote, '# Initial note\n');
+  await use(a);
+  const linkedSource = { kind: 'markdown', key: 'markdown:notes', path: linkedNote, linked: true } as const;
+  await approveSource(a.folder, linkedSource);
+  await edit(a, (files) => {
+    files.project.texts = { ...files.project.texts, notes: { path: linkedNote, linked: true } };
+  });
+  await sync(a, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  const cBase = await realpath(await mkdtemp(join(tmpdir(), 'if-merge-c-')));
+  t.after(() => rm(cBase, { recursive: true, force: true }));
+  const c: Mac = { base: cBase, folder: join(cBase, 'Book.imageflow'), cache: join(cBase, 'cache'), external: join(cBase, 'external') };
+  await mkdir(c.cache, { recursive: true });
+  await mkdir(c.external, { recursive: true });
+  await cp(a.folder, c.folder, { recursive: true });
+  await use(c);
+  await approveSource(c.folder, linkedSource);
+  await sync(c, remote, { now: () => new Date('2026-12-07T18:00:00.000Z') });
+  const bookId = (await manifests(a)).project.bookId!;
+
+  // Mac A and Mac B push conflicting edits on the same zoom field from the same base -> 2 conflicting remote tips.
+  await edit(a, (files) => { files.project.spreads[0].params.zoom = 5.0; });
+  await sync(a, remote, { now: () => new Date('2026-12-07T19:00:00.000Z') });
+  const [tipA] = await remoteTips(remote, bookId);
+  const blindRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'listCommits') {
+        return async (id: string) => (await target.listCommits(id)).filter((h) => (h as { commitId?: string }).commitId !== tipA.commitId);
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await edit(b, (files) => { files.project.spreads[0].params.zoom = 9.0; });
+  await sync(b, blindRemote, { now: () => new Date('2026-12-07T19:00:03.000Z') });
+  assert.equal((await remoteTips(remote, bookId)).length, 2);
+
+  // Mac C also has a local edit AND a newer reading of the linked Markdown file.
+  await edit(c, (files) => { files.project.title = 'Local edit on Mac C'; });
+  const updatedNote = '# Updated note on Mac C\n';
+  await writeFile(linkedNote, updatedNote);
+  const updatedDigest = sha(updatedNote);
+
+  let chosenCalled = false;
+  const outcomeC = await sync(c, remote, {
+    now: () => new Date('2026-12-07T19:05:00.000Z'),
+    chooseTip: async (tips) => { chosenCalled = true; return tips[0].commitId; },
+  });
+  assert.equal(chosenCalled, true, 'falls back to chooseTip when 2 remote tips conflict and this Mac also has edits');
+  assert.equal(outcomeC.action, 'diverged');
+  assert.ok(outcomeC.conflictCopy, 'saves a conflict copy of Mac C’s unpushed edit');
+  const [closedTip] = await remoteTips(remote, bookId);
+  assert.equal((await remoteTips(remote, bookId)).length, 1);
+  // The fork-closing snapshot must have uploaded Mac C's winning mirror blob to the remote.
+  const stateBytes = await remote.getBlob('books/' + bookId + '/content/' + closedTip.stateDigest);
+  assert.ok(stateBytes);
+  const closedState = JSON.parse(Buffer.from(stateBytes).toString('utf8')) as { mirror?: Record<string, { digest: string }> };
+  assert.equal(closedState.mirror?.['markdown:notes']?.digest, updatedDigest);
+  const uploadedMirrorBlob = await remote.getBlob('books/' + bookId + '/content/' + updatedDigest);
+  assert.ok(uploadedMirrorBlob, 'winning mirror blob was uploaded before publishing the fork-closing snapshot');
+  assert.equal(Buffer.from(uploadedMirrorBlob).toString('utf8'), updatedNote);
 });
 
 void persistenceRoot;

@@ -126,8 +126,8 @@ async function fingerprint(path: string) {
 
 /** A window owns its writer, history, watchers, jobs and agent queue until all work has settled. */
 
-/** Asks which of several versions on the remote to continue with (fallback when 3-way merge cannot run). At most four fit; Cancel follows them and answers nothing. */
-export async function chooseSyncTip(owner: BrowserWindow, tips: CommitHeader[]) {
+/** Asks which of several versions on the remote to continue with or download. At most four fit; Cancel follows them and answers nothing. */
+export async function chooseSyncTip(owner: BrowserWindow, tips: CommitHeader[], options?: { message?: string; detail?: string }) {
   const shown = tips.slice(0, 4);
   const rawLabels = shown.map((tip) => tip.title + ' · ' + new Date(tip.createdAt).toLocaleString());
   const duplicateLabel = (label: string) => rawLabels.filter((other) => other === label).length > 1;
@@ -135,11 +135,11 @@ export async function chooseSyncTip(owner: BrowserWindow, tips: CommitHeader[]) 
     const base = rawLabels[index];
     return duplicateLabel(base) ? base + ' (#' + tip.commitId.slice(0, 6) + ')' : base;
   });
+  const more = tips.length > shown.length ? ' ' + (tips.length - shown.length) + ' older ' + (tips.length - shown.length === 1 ? 'version is' : 'versions are') + ' not shown.' : '';
   const { response } = await dialog.showMessageBox(owner, {
     type: 'question', buttons: [...buttons, 'Cancel'], cancelId: shown.length, defaultId: 0,
-    message: 'This book has versions that could not be merged automatically.',
-    detail: 'Choose the version to continue with. Your version on this Mac is kept as a separate conflict copy beside the book if it has unpushed edits.' +
-      (tips.length > shown.length ? ' ' + (tips.length - shown.length) + ' older ' + (tips.length - shown.length === 1 ? 'version is' : 'versions are') + ' not shown.' : ''),
+    message: options?.message ?? 'This book has more than one version.',
+    detail: (options?.detail ?? 'Choose the version to download.') + more,
   });
   return shown[response]?.commitId;
 }
@@ -501,7 +501,10 @@ export class DocumentSession {
     });
   }
   private async chooseTip(tips: CommitHeader[]) {
-    return this.window.isDestroyed() ? undefined : chooseSyncTip(this.window, tips);
+    return this.window.isDestroyed() ? undefined : chooseSyncTip(this.window, tips, {
+      message: 'This book has versions that could not be merged automatically.',
+      detail: 'Choose the version to continue with. Your version on this Mac is kept as a separate conflict copy beside the book if it has unpushed edits.',
+    });
   }
   /** Whether this book window currently has an open sync conflict resolution modal. */
   get resolvingSyncConflicts() { return this.conflictPrompts.size > 0; }

@@ -1057,7 +1057,6 @@ function combineDerivedBlobs(blobs: readonly StateBlob[]) {
     for (const [id, orig] of Object.entries(blob.originals)) {
       const winningDigest = assets[id]?.digest;
       if (!originals[id] && (!winningDigest || orig.digest === winningDigest)) originals[id] = orig;
-      else if (winningDigest && orig.digest === winningDigest && originals[id]?.digest !== winningDigest) originals[id] = orig;
     }
     if (blob.named) {
       for (const [id, entry] of Object.entries(blob.named)) {
@@ -1106,6 +1105,9 @@ async function keepBoth(context: Context, tips: CommitHeader[], localRevision: s
       : combined.mirror;
     let stateDigest = target.stateDigest;
     if (mergedMirror && JSON.stringify(mergedMirror) !== JSON.stringify(targetBlob.mirror)) {
+      if ((await uploadMirror(context.remote, target.bookId, context.root, mergedMirror, context.mirror, context.options.signal)).length) {
+        throw new BookChangedDuringSyncError();
+      }
       const updatedBlob: StateBlob = { ...targetBlob, mirror: mergedMirror };
       const bytes = encodeStateBlob(updatedBlob);
       stateDigest = sha(bytes);
@@ -1221,7 +1223,8 @@ async function planDivergedMerge(
     let entry = fetchedByDigest.get(tip.stateDigest);
     if (!entry) {
       try {
-        const { blob, revision } = await fetchStateBytes(remote, bookId, tip.stateDigest, tip, { signal });
+        const cached = tips.length > 1 && await remote.listsBlob(contentBlobKey(bookId, tip.stateDigest));
+        const { blob, revision } = await fetchStateBytes(remote, bookId, tip.stateDigest, tip, { cached, signal });
         entry = { blob, revision: revision! };
       } catch (error) {
         if (tips.length > 1 && !(error instanceof RemoteSyncingError) && !(error instanceof NewerSyncFormatError) && !signal?.aborted) {
@@ -1230,6 +1233,13 @@ async function planDivergedMerge(
         throw error;
       }
       fetchedByDigest.set(tip.stateDigest, entry);
+    } else if (entry.revision !== tip.bookStateRevision) {
+      // Same stateDigest, but this commit header claims a different bookStateRevision.
+      const verified = await verifiedStateRevision(entry.blob, tip, schemas);
+      if (!verified) {
+        if (tips.length > 1) return { ok: false, reason: 'A snapshot of this book on the remote does not match its commit. The book was not changed.' };
+        throw new Error('A snapshot of this book on the remote does not match its commit. The book was not changed.');
+      }
     }
     tipEntries.push({ tip, blob: entry.blob, revision: entry.revision });
   }
@@ -1529,7 +1539,7 @@ export async function previewSyncConflicts({ remote, book, signal }: { remote: S
     state: 'diverged',
     canMerge: true,
     conflicts: merged.conflicts,
-    suggestBackup: merged.conflicts.some(isFileConflict),
+    suggestBackup: plan.localIsDisk && merged.conflicts.some(isFileConflict),
     remoteDate: plan.primaryTip.createdAt,
     tipId: tipsKey(decision.tips),
   };
@@ -1580,10 +1590,10 @@ async function mergeAndSync(
   }
 
   // Prevent auto-collapse ping-pong: when multiple remote tips appear within seconds of each other and merge cleanly,
-  // let the Mac that authored the newest tip collapse the fork first; other unedited Macs defer briefly (15 s).
-  if (options.fastForwardOnly && tips.length > 1 && synced && local.revision === synced.bookStateRevision) {
+  // let the Mac that authored the newest tip collapse the fork first; other Macs defer briefly (15 s) before taking over.
+  if (options.fastForwardOnly && tips.length > 1) {
     const newest = tips.at(-1)!;
-    if (synced.commitId !== newest.commitId) {
+    if (synced?.commitId !== newest.commitId) {
       const nowMs = (options.now?.() ?? new Date()).getTime();
       const newestMs = Date.parse(newest.createdAt);
       if (!Number.isNaN(newestMs) && nowMs - newestMs < 15_000) {
@@ -1592,14 +1602,14 @@ async function mergeAndSync(
     }
   }
 
-  let keepBackup = merged.conflicts.length > 0;
+  let keepBackup = plan.localIsDisk && merged.conflicts.length > 0;
   let resolvedByUser = false;
   if (!options.fastForwardOnly && merged.conflicts.length > 0 && options.resolveConflicts) {
     const resolution = await options.resolveConflicts({
       bookTitle: local.project.title,
       remoteDate: plan.primaryTip.createdAt,
       conflicts: merged.conflicts,
-      suggestBackup: merged.conflicts.some(isFileConflict),
+      suggestBackup: plan.localIsDisk && merged.conflicts.some(isFileConflict),
       ...(plan.localLabel ? { localLabel: plan.localLabel } : {}),
       ...(plan.remoteLabel ? { remoteLabel: plan.remoteLabel } : {}),
     });
@@ -1621,9 +1631,10 @@ async function mergeAndSync(
   }
 
   // A text or file the merged book refers to that neither side's content has (one side sent a snapshot while it was
-  // missing there): this Mac's copy, or the one last synced, goes with it. Missing everywhere, it stays missing.
+  // missing there): this Mac's copy (when `local` is on disk), or the remote side's / base's copy, goes with it.
   for (const path of missingOwnedContent(merged.project, merged.content)) {
-    if (local.contentDigests[path]) merged.content[path] = { source: 'local', digest: local.contentDigests[path] };
+    if (plan.localIsDisk && local.contentDigests[path]) merged.content[path] = { source: 'local', digest: local.contentDigests[path] };
+    else if (!plan.localIsDisk && plan.local.content[path]) merged.content[path] = { source: 'local', digest: plan.local.content[path] };
     else if (plan.baseBlob?.content[path]) merged.content[path] = { source: 'base', digest: plan.baseBlob.content[path] };
   }
 
