@@ -26,6 +26,8 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
   const [activity, setActivity] = useState(0);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
+  // An outer opening screen owns input and accessibility until the first render settles; the covered frames still draw.
+  const covered = !!onLoadingDone && !ready && !error;
   // A newer revision that failed to render while an earlier one is shown: the artwork stays, with a short notice.
   const [stale, setStale] = useState('');
   // Navigation uses messages after startup; keep the initial URL stable while choosing other spreads.
@@ -73,11 +75,11 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
     if (command === 'zoom-in') zoomOnce('+', 'menu'); else if (command === 'zoom-out') zoomOnce('-', 'menu');
     else if (command === 'zoom-actual' || command === 'zoom-fit') zoomOnce('0', 'menu');
   }), []);
-  function focusPresentation() {
+  const focusPresentation = useEffectEvent(() => {
     const node = host.current;
-    if (node && !node.contains(document.activeElement)) node.focus({ preventScroll: true });
-  }
-  useLayoutEffect(() => { focusPresentation(); }, [ready]);
+    if (!covered && node && !node.contains(document.activeElement)) node.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => { focusPresentation(); }, [ready, covered]);
   useLayoutEffect(() => { if (ready || error) onLoadingDone?.(); }, [ready, error, onLoadingDone]);
   useEffect(() => {
     window.addEventListener('focus', focusPresentation);
@@ -109,6 +111,7 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
+      if (covered) return;
       // ⌘0, ⌘9 (Zoom to Fit, as on the canvas) / ⌘+ / ⌘− zoom the presentation; consumed so the editor's menu commands stay with the editor.
       if (event.metaKey && !event.ctrlKey && !event.altKey && ['0', '9', '=', '+', '-'].includes(event.key)) {
         event.preventDefault(); event.stopImmediatePropagation(); zoomOnce(event.key === '=' ? '+' : event.key === '9' ? '0' : event.key, 'page'); return;
@@ -118,7 +121,7 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
       event.preventDefault(); event.stopImmediatePropagation(); key(event);
     };
     const message = (event: MessageEvent) => {
-      if (event.origin !== renderOrigin || ![...host.current?.querySelectorAll('iframe') ?? []].some((frame) => frame.contentWindow === event.source)) return;
+      if (covered || event.origin !== renderOrigin || ![...host.current?.querySelectorAll('iframe') ?? []].some((frame) => frame.contentWindow === event.source)) return;
       if (event.data?.type === 'present-key') key(event.data);
       if (event.data?.type === 'present-select' && units.some((unit) => unit.spread === event.data.spread)) {
         setSelected({ spread: event.data.spread, page: 0 }); setOverview(false); host.current?.focus();
@@ -126,10 +129,11 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
     };
     window.addEventListener('keydown', listener, true); window.addEventListener('message', message);
     return () => { window.removeEventListener('keydown', listener, true); window.removeEventListener('message', message); };
-  }, [units]);
+  }, [units, covered]);
   return <div ref={host} className={'presentation' + (overview ? ' presentation-overview' : '') + (zoom.zoomed ? ' presentation-zoomed' : '') +
     (zoom.nativeZoomed ? ' presentation-native-zoom' : '') +
     (zoom.panning ? ' presentation-panning' : '') + (!active && !help && !overview ? ' presentation-idle' : '')} role="dialog" aria-modal="true" aria-label="Book presentation" tabIndex={-1}
+    inert={covered} aria-hidden={covered || undefined}
     onPointerMove={wake} onClick={(event) => {
       // An enlarged spread takes clicks for panning, not for turning it by accident.
       if (help || overview || zoom.zoomed || zoom.nativeZoomed || (event.target as HTMLElement).closest('button')) return;

@@ -509,7 +509,7 @@ let bridge: HTMLIFrameElement | undefined;
 const photoStats = { count: 0, bytes: 0 };
 // The bridge's replies that a book is stored, by book; and the book on screen, whose previews alone the bridge may ask for.
 const stored = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
-let presented: { id: string; bookId: string; digest: string; records: Record<string, PreviewRecord> } | undefined;
+let presented: { id: string; bookId: string; digest: string; revealed: boolean; records: Record<string, PreviewRecord> } | undefined;
 let networkNotice: HTMLElement | undefined;
 let updateNotice: HTMLElement | undefined;
 let dismissedDigest: string | undefined;
@@ -649,7 +649,7 @@ function closeBook() {
 
 async function checkPresentedUpdate() {
   const active = presented;
-  if (!active || checkingPresented) return;
+  if (!active?.revealed || checkingPresented) return;
   checkingPresented = true;
   lastChecked = performance.now();
   try {
@@ -657,7 +657,8 @@ async function checkPresentedUpdate() {
     updateBookInLibrary(fresh);
     const tip = fresh.tips.at(-1);
     if (!tip || presented?.id !== active.id || tip.stateDigest === active.digest || tip.stateDigest === dismissedDigest) return;
-    if (!updateNotice) return;
+    // A book that is opening again (for example after Allow) finishes that transition before offering another reload.
+    if (!updateNotice || !presented?.revealed) return;
     if (networkNotice) networkNotice.hidden = true;
     updateNotice.replaceChildren(
       el('p', {}, 'This book was updated in iCloud.'),
@@ -684,16 +685,22 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
   document.title = title + ' – ImageFlow';
   // The library stays beneath: closing the book shows it at once, with its covers.
   // A slow book can be left before the presentation, which has its own Close and Escape, is there.
-  const waitTitle = el('p', {}, `Opening “${title}”…`);
-  const wait = el('div', { className: 'present-wait' }, spinner(), waitTitle,
-    el('div', { className: 'present-controls' }, el('div', {}, iconButton('Close', icons.close, () => leaveBook()))));
-  document.body.append(wait);
-  overlay.push(wait);
+  const waitTitle = el('p');
+  const wait = el('div', { className: 'present-wait' });
   const onEscape = (event: KeyboardEvent) => {
     if (replaced()) { window.removeEventListener('keydown', onEscape); return; }
     if (wait.isConnected && event.key === 'Escape') leaveBook();
   };
-  window.addEventListener('keydown', onEscape);
+  const showOpening = () => {
+    waitTitle.textContent = `Opening “${title}”…`;
+    wait.replaceChildren(spinner(), waitTitle,
+      el('div', { className: 'present-controls' }, el('div', {}, iconButton('Close', icons.close, () => leaveBook()))));
+    document.body.append(wait);
+    overlay.push(wait);
+    // Adding the same listener twice is a no-op; after a reveal this arms Escape again for the next opening screen.
+    window.addEventListener('keydown', onEscape);
+  };
+  showOpening();
   const t = performance.now();
   try {
     if (!options.skipCheck) {
@@ -749,17 +756,13 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
         presentation.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
         presented = undefined; networkNotice = undefined; updateNotice = undefined;
         clearOverlay();
-        waitTitle.textContent = `Opening “${title}”…`;
-        wait.replaceChildren(spinner(), waitTitle,
-          el('div', { className: 'present-controls' }, el('div', {}, iconButton('Close', icons.close, () => leaveBook()))));
-        document.body.append(wait);
-        overlay.push(wait);
+        showOpening();
       }
       const sent = new Promise<void>((resolve, reject) => stored.set(summary.id, { resolve, reject }));
       bridge!.contentWindow!.postMessage({ type: 'book', id: summary.id, entries }, renderAt, transfer);
       await sent;
       if (replaced()) return;
-      presented = { id: summary.id, bookId: activeBook.bookId, digest: tip.stateDigest, records };
+      presented = { id: summary.id, bookId: activeBook.bookId, digest: tip.stateDigest, revealed: false, records };
       log(`book ready to present in ${Math.round(performance.now() - t)} ms` + (allowed.length ? `, may reach ${allowed.join(' ')}` : ''));
       const host = el('div');
       const notice = el('div', { className: 'network-notice', hidden: true });
@@ -771,9 +774,10 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
       document.body.append(host, controls.node, notice, freshNotice);
       overlay.push(host, controls.node, notice, freshNotice);
       // Keep "Opening…" over the mounted presentation until its first frame is ready (or its error can be shown).
-      // The presentation stays painted beneath it, rather than hidden, so its frames keep drawing at full speed.
+      // The overlay covers the presentation without hiding or unmounting its frames.
       const reveal = () => {
         if (replaced()) return;
+        if (presented?.id === summary.id) presented.revealed = true;
         wait.remove();
         overlay = overlay.filter((node) => node !== wait);
         window.removeEventListener('keydown', onEscape);
