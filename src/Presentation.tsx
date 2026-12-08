@@ -9,10 +9,14 @@ import { coverInstance } from './project';
 import { usePresentationZoom } from './usePresentationZoom';
 import type { CoverResolution } from './cover';
 
-export function Presentation({ summary, start, close, onLoadingDone }: {
+export function Presentation({ summary, start, close, onLoadingDone, onViewChange, overviewTop = 0 }: {
   summary: ProjectSummary; start: string; close: (spread: string) => void;
   // An outer opening screen can stay until the first render succeeds or fails, instead of exposing "Preparing…" meanwhile.
   onLoadingDone?: () => void;
+  // Reports overview/help toggles so outer viewer chrome can keep its button states in sync.
+  onViewChange?: (view: { overview: boolean; help: boolean }) => void;
+  // Extra top inset for overview rows when outer chrome overlays the presentation frame instead of docking above it.
+  overviewTop?: number;
 }) {
   const [template, setTemplate] = useState<TemplateInfo>();
   const host = useRef<HTMLDivElement>(null);
@@ -44,7 +48,10 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
   const onCover = unit?.spread === coverInstance && !overview;
   // The spreads' frame keeps the content unit last shown while the cover is on screen.
   const spreadUnit = unit?.spread === coverInstance ? units[0] : unit;
-  const view = useMemo(() => spreadUnit && ({ spread: spreadUnit.spread, side: spreadUnit.side, bounds: bleed ? 'bleed' as const : 'trim' as const, overview }), [spreadUnit, bleed, overview]);
+  const view = useMemo(() => spreadUnit && ({
+    spread: spreadUnit.spread, side: spreadUnit.side, bounds: bleed ? 'bleed' as const : 'trim' as const, overview,
+    ...(overviewTop > 0 ? { overviewTop } : {}),
+  }), [spreadUnit, bleed, overview, overviewTop]);
   const wake = () => { setActive(true); setActivity((value) => value + 1); };
   function choose(index: number) {
     const next = items[Math.max(0, Math.min(items.length - 1, index))];
@@ -81,6 +88,7 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
   });
   useLayoutEffect(() => { focusPresentation(); }, [ready, covered]);
   useLayoutEffect(() => { if (ready || error) onLoadingDone?.(); }, [ready, error, onLoadingDone]);
+  useEffect(() => { onViewChange?.({ overview, help }); }, [overview, help, onViewChange]);
   useEffect(() => {
     window.addEventListener('focus', focusPresentation);
     return () => window.removeEventListener('focus', focusPresentation);
@@ -124,7 +132,7 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
       if (covered || event.origin !== renderOrigin || ![...host.current?.querySelectorAll('iframe') ?? []].some((frame) => frame.contentWindow === event.source)) return;
       if (event.data?.type === 'present-key') key(event.data);
       if (event.data?.type === 'present-select' && units.some((unit) => unit.spread === event.data.spread)) {
-        setSelected({ spread: event.data.spread, page: 0 }); setOverview(false); host.current?.focus();
+        setSelected({ spread: event.data.spread, page: 0 }); setOverview(false); host.current?.focus({ preventScroll: true });
       }
     };
     window.addEventListener('keydown', listener, true); window.addEventListener('message', message);

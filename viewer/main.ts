@@ -455,6 +455,7 @@ async function showLibrary() {
 // ---- One book
 
 async function showBook(book: Book) {
+  exitBookView();
   const tip = book.tips.at(-1)!;
   const photos = el('div', { className: 'photos' });
   const status = log;
@@ -603,6 +604,22 @@ let overlay: HTMLElement[] = [];
 const clearOverlay = () => { for (const node of overlay) node.remove(); overlay = []; };
 // Each call to presentBook; one that a later call replaced stops at its next step.
 let presenting = 0;
+// Library scroll position while the book view is active and the library view is hidden.
+let libraryScrollY = 0;
+let presentingView = false;
+function enterBookView() {
+  if (presentingView) return;
+  libraryScrollY = window.scrollY;
+  presentingView = true;
+  document.documentElement.dataset.presenting = '';
+  window.scrollTo(0, 0);
+}
+function exitBookView() {
+  if (!presentingView) return;
+  presentingView = false;
+  delete document.documentElement.dataset.presenting;
+  window.scrollTo(0, libraryScrollY);
+}
 
 const icons = {
   close: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14"/></svg>',
@@ -610,29 +627,64 @@ const icons = {
   help: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6.6 6.6a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 1.9"/><path d="M9 13.6v.1"/></svg>',
 };
 /**
- * The buttons above a presented book. The presentation is the app's, made for a keyboard: Escape ends it, G shows all
- * spreads, ? the shortcuts. A phone has none of these keys, so the buttons press them.
+ * The title bar above a presented book. The presentation is the app's, made for a keyboard: Escape ends it, G shows all
+ * spreads, ? the shortcuts. A phone has none of these keys, so the bar presses them, and tapping the bar in overview
+ * scrolls the grid back to the top.
  */
 const iconButton = (label: string, icon: string, onclick: () => void) => {
   const node = el('button', { type: 'button', title: label, ariaLabel: label, onclick });
   node.innerHTML = icon;
   return node;
 };
-function presentationControls() {
+const presentBarHeight = 44;
+function presentationBar(title: string, onScrollTop: () => void) {
   const press = (key: string) => () => window.dispatchEvent(new KeyboardEvent('keydown', { key }));
-  const button = iconButton;
-  const controls = el('div', { className: 'present-controls' },
-    el('div', {}, button('Close', icons.close, () => leaveBook())),
-    el('div', {}, button('All Spreads', icons.overview, press('g')), button('Keyboard Shortcuts', icons.help, press('?'))));
+  const closeButton = iconButton('Close', icons.close, () => leaveBook());
+  const overviewButton = iconButton('All Spreads', icons.overview, press('g'));
+  const helpButton = iconButton('Keyboard Shortcuts', icons.help, press('?'));
+  overviewButton.setAttribute('aria-pressed', 'false');
+  helpButton.setAttribute('aria-pressed', 'false');
+  let inOverview = false;
+  const titleHeading = el('span', { className: 'present-bar-title' }, title);
+  const titleButton = el('button', {
+    type: 'button',
+    className: 'present-bar-title',
+    title: 'Scroll to top',
+    ariaLabel: `${title} — scroll to top`,
+    onclick: () => onScrollTop(),
+  }, title);
+  const titleSlot = el('div', { className: 'present-bar-center' }, titleHeading);
+  const bar = el('header', {
+    className: 'present-bar',
+    onclick: (event) => {
+      if (!inOverview || (event.target as HTMLElement).closest('.present-bar-side, .present-bar-title')) return;
+      onScrollTop();
+    },
+  },
+    el('div', { className: 'present-bar-side' }, closeButton),
+    titleSlot,
+    el('div', { className: 'present-bar-side present-bar-actions' }, overviewButton, helpButton));
+  const setView = ({ overview, help }: { overview: boolean; help: boolean }) => {
+    inOverview = overview;
+    bar.classList.toggle('present-bar-overview', overview);
+    overviewButton.setAttribute('aria-pressed', String(overview));
+    helpButton.setAttribute('aria-pressed', String(help));
+    const wanted = overview ? titleButton : titleHeading;
+    if (titleSlot.firstChild !== wanted) titleSlot.replaceChildren(wanted);
+  };
   // Shown while the pointer moves or a key is pressed, as the presentation's own page indicator.
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const wake = () => { controls.classList.remove('idle'); clearTimeout(timer); timer = setTimeout(() => controls.classList.add('idle'), 2500); };
+  const wake = () => { bar.classList.remove('idle'); clearTimeout(timer); timer = setTimeout(() => bar.classList.add('idle'), 2500); };
   window.addEventListener('pointermove', wake); window.addEventListener('keydown', wake, true);
   wake();
-  return { node: controls, stop: () => { clearTimeout(timer); window.removeEventListener('pointermove', wake); window.removeEventListener('keydown', wake, true); } };
+  return {
+    node: bar,
+    setView,
+    stop: () => { clearTimeout(timer); window.removeEventListener('pointermove', wake); window.removeEventListener('keydown', wake, true); },
+  };
 }
 
-/** Ends the presentation and shows the library beneath it again. */
+/** Ends the presentation and restores the library view. */
 function closeBook() {
   presenting++;
   presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
@@ -640,6 +692,7 @@ function closeBook() {
   if (presented) log(`presentation closed: ${photoStats.count} previews fetched (${(photoStats.bytes / 1e6).toFixed(1)} MB)`);
   presented = undefined; shown = undefined; networkNotice = undefined; updateNotice = undefined; dismissedDigest = undefined;
   clearOverlay();
+  exitBookView();
   void forgetBooks();
   document.title = 'ImageFlow';
   // The photo grid of ?debug&grid replaced the library; otherwise quietly refresh the visible library in place.
@@ -681,11 +734,16 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
   presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
   presented = undefined; networkNotice = undefined; updateNotice = undefined; dismissedDigest = undefined;
   clearOverlay();
+  enterBookView();
   shown = book.bookId;
   document.title = title + ' – ImageFlow';
-  // The library stays beneath: closing the book shows it at once, with its covers.
   // A slow book can be left before the presentation, which has its own Close and Escape, is there.
   const waitTitle = el('p');
+  const waitBarTitle = el('span', { className: 'present-bar-title' });
+  const waitBar = () => el('header', { className: 'present-bar' },
+    el('div', { className: 'present-bar-side' }, iconButton('Close', icons.close, () => leaveBook())),
+    el('div', { className: 'present-bar-center' }, waitBarTitle),
+    el('div', { className: 'present-bar-side present-bar-actions' }));
   const wait = el('div', { className: 'present-wait' });
   const onEscape = (event: KeyboardEvent) => {
     if (replaced()) { window.removeEventListener('keydown', onEscape); return; }
@@ -693,8 +751,8 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
   };
   const showOpening = () => {
     waitTitle.textContent = `Opening “${title}”…`;
-    wait.replaceChildren(spinner(), waitTitle,
-      el('div', { className: 'present-controls' }, el('div', {}, iconButton('Close', icons.close, () => leaveBook()))));
+    waitBarTitle.textContent = title;
+    wait.replaceChildren(spinner(), waitTitle, waitBar());
     document.body.append(wait);
     overlay.push(wait);
     // Adding the same listener twice is a no-op; after a reveal this arms Escape again for the next opening screen.
@@ -717,6 +775,7 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
         title = tip.title || 'Untitled';
         document.title = title + ' – ImageFlow';
         waitTitle.textContent = `Opening “${title}”…`;
+        waitBarTitle.textContent = title;
       } catch (error) {
         if ((error as { reason?: string })?.reason) throw error;
         log('check before open: ' + describe(error));
@@ -741,7 +800,8 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
       presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
       presented = undefined; networkNotice = undefined; updateNotice = undefined;
       clearOverlay();
-      wait.replaceChildren(el('p', {}, `“${title}” could not be opened`), el('p', { className: 'detail' }, reason),
+      waitBarTitle.textContent = title;
+      wait.replaceChildren(waitBar(), el('p', {}, `“${title}” could not be opened`), el('p', { className: 'detail' }, reason),
         el('button', { className: 'viewer-button secondary', onclick: () => leaveBook() }, 'Back to Books'));
       document.body.append(wait);
       overlay.push(wait);
@@ -769,7 +829,10 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
       const freshNotice = el('div', { className: 'network-notice update-notice', hidden: true });
       networkNotice = notice;
       updateNotice = freshNotice;
-      const controls = presentationControls();
+      const controls = presentationBar(title, () => {
+        const frame = host.querySelector<HTMLIFrameElement>('.presentation-overview iframe.book-frame-present:not(.book-frame-pending)');
+        frame?.contentWindow?.postMessage({ type: 'present-scroll-top' }, renderAt);
+      });
       controls.node.hidden = true;
       document.body.append(host, controls.node, notice, freshNotice);
       overlay.push(host, controls.node, notice, freshNotice);
@@ -824,10 +887,21 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
         log(`template declares ${declared.join(' ')}; asking to allow ${pending.join(' ')}`);
       };
       window.addEventListener('message', onStatus);
-      stopListening = () => { window.removeEventListener('message', onStatus); controls.stop(); compiled = undefined; };
+      const hoverQuery = matchMedia('(hover: hover)');
       photoStats.count = 0; photoStats.bytes = 0;
       presentation = createRoot(host);
-      presentation.render(createElement(Presentation, { summary, start: '', close: () => leaveBook(), onLoadingDone: reveal }));
+      const renderPresentation = () => presentation?.render(createElement(Presentation, {
+        summary, start: '', close: () => leaveBook(), onLoadingDone: reveal, onViewChange: controls.setView,
+        overviewTop: hoverQuery.matches ? presentBarHeight : 0,
+      }));
+      hoverQuery.addEventListener('change', renderPresentation);
+      stopListening = () => {
+        window.removeEventListener('message', onStatus);
+        hoverQuery.removeEventListener('change', renderPresentation);
+        controls.stop();
+        compiled = undefined;
+      };
+      renderPresentation();
     }
 
     await mount(allowedNetwork(activeBook.bookId), true);
@@ -835,7 +909,8 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
     if (replaced()) return;
     log('present: ' + describe(error));
     const reason = (error as { reason?: string })?.reason ?? 'Something went wrong while reading it from iCloud. Check the connection and try again.';
-    wait.replaceChildren(el('p', {}, `“${title}” could not be opened`), el('p', { className: 'detail' }, reason),
+    waitBarTitle.textContent = title;
+    wait.replaceChildren(waitBar(), el('p', {}, `“${title}” could not be opened`), el('p', { className: 'detail' }, reason),
       el('button', { className: 'viewer-button secondary', onclick: () => leaveBook() }, 'Back to Books'));
   }
 }

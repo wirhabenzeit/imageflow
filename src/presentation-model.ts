@@ -6,7 +6,7 @@ import type { TemplateInfo } from './desktop';
 import { coverLayoutsFor } from './cover';
 
 export type PresentationUnit = { spread: string; side: PrintSide; pages: number[]; label: string };
-export type PresentationView = { spread: string; side: PrintSide; bounds: 'trim' | 'bleed'; overview: boolean };
+export type PresentationView = { spread: string; side: PrintSide; bounds: 'trim' | 'bleed'; overview: boolean; overviewTop?: number };
 // Screen-sized pictures, not camera originals: overview cells small ones, the spread on screen as wide as its box shows
 // them. Six decoded originals took hundreds of megabytes, twice over while a new revision replaced the previous one,
 // and Chromium dropped some again after decoding them, so they blinked at each revision. Widths step by 512 so a

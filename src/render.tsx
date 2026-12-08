@@ -1059,6 +1059,8 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
     activateRenderedImageSpreads(state.overview && standalone ? (spreads[at] ? [spreads[at].id] : []) : visible.map((i) => spreads[i].id));
     const columns = Math.max(1, Math.floor(width / 240));
     const cellWidth = width / columns, cellHeight = 200;
+    const overviewTop = state.overview && typeof state.overviewTop === 'number' && Number.isFinite(state.overviewTop)
+      ? Math.max(0, state.overviewTop) : 0;
     const keep = new Set<string>();
     const fresh: HTMLElement[] = [];
     stage.classList.toggle('overview', state.overview);
@@ -1085,7 +1087,7 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
         fresh.push(frame);
       }
       const x = state.overview ? (n % columns) * cellWidth + (cellWidth - w) / 2 : (width - w) / 2;
-      const y = state.overview ? Math.floor(n / columns) * cellHeight + (cellHeight - h) / 2 : (height - h) / 2;
+      const y = state.overview ? overviewTop + Math.floor(n / columns) * cellHeight + (cellHeight - h) / 2 : (height - h) / 2;
       Object.assign(frame.style, { position: 'absolute', left: x + 'px', top: y + 'px', visibility: !state.overview && i !== at ? 'hidden' : 'visible',
         outline: state.overview && i === at ? '2px solid #87baff' : '' });
       if (state.overview || i === at) rects.push({ spread: spreads[i].id, x, y, width: w, height: h });
@@ -1099,7 +1101,7 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
       image.src = presentationPhotoSource(image.dataset.src!, image.getBoundingClientRect().width * (devicePixelRatio || 1), state.overview);
     }
     syncPictures();
-    post({ type: 'geometry', width, height: state.overview ? Math.max(height, Math.ceil(spreads.length / columns) * cellHeight) : height,
+    post({ type: 'geometry', width, height: state.overview ? Math.max(height, overviewTop + Math.ceil(spreads.length / columns) * cellHeight) : height,
       sheets: rects, boxes: [], targets: [] });
     if (!warm) {
       const images = [...stage.querySelectorAll<HTMLImageElement>('img[data-src]')];
@@ -1119,7 +1121,12 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
     }
   }
   window.addEventListener('message', (event) => {
-    if (event.source !== parent || event.origin !== editorURL.slice(0, -1) || event.data?.type !== 'present') return;
+    if (event.source !== parent || event.origin !== editorURL.slice(0, -1)) return;
+    if (event.data?.type === 'present-scroll-top') {
+      stage.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      return;
+    }
+    if (event.data?.type !== 'present') return;
     const next = event.data as PresentationView;
     const valid = spreads.some(({ id }) => id === next.spread) && ['page', 'left', 'right', 'spread'].includes(next.side) && ['trim', 'bleed'].includes(next.bounds);
     // A spread this revision removed keeps the one the frame shows, without waiting to be told another.
