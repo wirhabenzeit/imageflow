@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { panPresentation, presentationFit, presentationMaxZoom, presentationUnits, presentationPage, presentationPhotoSource, presentsCover, zoomPresentationAt } from '../src/presentation-model';
+import { panPresentation, presentationFit, presentationMaxZoom, presentationUnits, presentationPage, presentationPhotoSource, presentationPicturePixelRatio, presentsCover, zoomPresentationAt } from '../src/presentation-model';
 import { commandState, emptyMenuState } from '../src/commands';
 import { mm, printFormat } from '../src/format';
 import { chooseFormat, templateInfo, templateSchema } from '../src/template';
@@ -13,6 +13,19 @@ test('presentation photo renditions are screen-sized and bounded', () => {
   assert.equal(presentationPhotoSource(source, 350, false), source + '/512');
   assert.equal(presentationPhotoSource(source, 2600, false), source + '/3072');
   assert.equal(presentationPhotoSource(source, 20000, false), source + '/8192');
+});
+test('standalone presentation picture pixel ratio fits the screen and stays within mobile canvas bounds', () => {
+  // iPhone 3x portrait viewing a large A3 landscape spread (760 x 290 mm): avoids multi-thousand-pixel WebGL canvases.
+  const a3 = { width: 760, height: 290 };
+  const phonePortrait = presentationPicturePixelRatio({ width: 402, height: 874 }, a3, 3);
+  assert.ok(phonePortrait >= 0.5 && phonePortrait <= 0.75, 'phone portrait ratio: ' + phonePortrait);
+  const phoneLandscape = presentationPicturePixelRatio({ width: 874, height: 402 }, a3, 3);
+  assert.ok(phoneLandscape >= 0.5 && phoneLandscape <= 0.75, 'phone landscape ratio capped at 2048 px: ' + phoneLandscape);
+  const desktop = presentationPicturePixelRatio({ width: 1728, height: 1000 }, a3, 2);
+  assert.ok(desktop >= 0.9 && desktop <= 1.2, 'desktop A3 ratio capped at 3072 px: ' + desktop);
+  const smallBook = presentationPicturePixelRatio({ width: 1728, height: 1000 }, { width: 200, height: 150 }, 3);
+  assert.equal(smallBook, 2, 'never exceeds 2x even on 3x displays');
+  assert.equal(presentationPicturePixelRatio({ width: 0, height: 0 }, a3, 3), 1);
 });
 const template = (format: ReturnType<typeof printFormat>) => templateInfo(chooseFormat(templateSchema.parse({ id: 't', version: '1', contract: 1, format,
   spreads: { full: { label: 'Full', span: 'spread', render: () => null }, cover: { label: 'Cover', span: 'page', sides: ['right'], render: () => null }, back: { label: 'Back', span: 'page', sides: ['left'], render: () => null }, page: { label: 'Page', span: 'page', render: () => null } } })));

@@ -56,9 +56,10 @@ export default {
       }
       if (!shared && !renderPages.has(url.pathname)) return notFound();
       // The bridge is a page too: it runs no template code, and nothing but the viewer may frame it.
+      // `img-src blob:` lets it decode cached preview blobs onto a canvas to turn/mirror photos outside the service worker.
       return withHeaders(await asset(url.pathname), shared ? {} : {
         'Cache-Control': 'no-cache',
-        ...(url.pathname === '/bridge.html' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors " + env.VIEWER_ORIGIN + "; base-uri 'none'" } : {}),
+        ...(url.pathname === '/bridge.html' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; img-src blob:; frame-ancestors " + env.VIEWER_ORIGIN + "; base-uri 'none'" } : {}),
       });
     }
 

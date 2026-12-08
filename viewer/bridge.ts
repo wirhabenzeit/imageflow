@@ -1,4 +1,5 @@
 import { viewerAt } from './origins';
+import { bookOfRenderId } from './policy';
 
 /*
  * The render origin's end of the viewer (ADR 0006): a hidden frame the viewer embeds. It registers the service worker
@@ -13,8 +14,7 @@ import { viewerAt } from './origins';
 // a frame from any tab's cache of its book, so two tabs do not take each other's books away.
 const prefix = 'imageflow-viewer-';
 const tab = crypto.randomUUID();
-const bookOf = (id: string) => id.split('_')[0];
-const cacheName = (id: string) => prefix + tab + '/' + bookOf(id);
+const cacheName = (id: string) => prefix + tab + '/' + bookOfRenderId(id);
 type Entry = { path: string; body: ArrayBuffer | string; type: string };
 const describe = (error: unknown) => String((error as Error)?.message ?? error);
 
@@ -48,7 +48,12 @@ async function keep(message: { type: 'book'; id: string; entries: Entry[] } | { 
       const name = cacheName(String(message.id));
       await forget(name);
       const cache = await caches.open(name);
-      await Promise.all(message.entries.map((entry) => cache.put(entry.path, new Response(entry.body, { headers: { 'Content-Type': entry.type } }))));
+      // Drop earlier revisions' render files while keeping already-fetched /preview/ blobs for this book.
+      await Promise.all((await cache.keys())
+        .filter((request) => new URL(request.url).pathname.startsWith('/render/'))
+        .map((request) => cache.delete(request)));
+      await Promise.all(message.entries.map((entry) => cache.put(entry.path,
+        new Response(entry.body, { headers: { 'Content-Type': entry.type, 'Cache-Control': 'no-store' } }))));
       parent.postMessage({ type: 'book-stored', id: message.id }, viewerAt);
     } catch (error) {
       parent.postMessage({ type: 'book-failed', id: message.id, message: describe(error) }, viewerAt);
@@ -67,18 +72,79 @@ const ask = (request: { book: string; photo: string }) => new Promise<{ bytes?: 
   setTimeout(() => { if (waiting.delete(id)) resolve({}); }, 60000);
 });
 
+/**
+ * Mirrored left to right first, then turned clockwise, as desktop/photos.ts does with sharp (`flop`, then `rotate`).
+ * Done here in a normal window context with <img> + <canvas> rather than OffscreenCanvas inside the service worker,
+ * which fails on iOS Safari.
+ */
+async function turn(blob: Blob, { rotation, mirror }: { rotation: number; mirror: boolean }, type: string): Promise<Blob> {
+  const url = URL.createObjectURL(blob);
+  const canvas = document.createElement('canvas');
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Could not decode preview image.'));
+      img.src = url;
+    });
+    const width = image.naturalWidth, height = image.naturalHeight;
+    const quarter = rotation % 180 !== 0;
+    canvas.width = quarter ? height : width;
+    canvas.height = quarter ? width : height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Could not acquire 2D canvas context.');
+    context.translate(canvas.width / 2, canvas.height / 2);
+    context.rotate(rotation * Math.PI / 180);
+    if (mirror) context.scale(-1, 1);
+    context.drawImage(image, -width / 2, -height / 2);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((out) => out ? resolve(out) : reject(new Error('Could not encode turned preview.')),
+        type, type === 'image/png' ? undefined : 0.9);
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+async function cachedForBook(book: string, key: string): Promise<Response | undefined> {
+  const suffix = '/' + bookOfRenderId(book);
+  const names = (await caches.keys()).filter((name) => name.startsWith(prefix) && name.endsWith(suffix)).reverse();
+  for (const name of names) {
+    const match = await (await caches.open(name)).match(key);
+    if (match) return match;
+  }
+}
+
 navigator.serviceWorker?.addEventListener('message', async (event) => {
   const request = event.data;
-  if (request?.type !== 'photo') return;
-  const reply = await ask(request);
-  // Kept with the book, if this tab still presents it: the viewer answers for the book on its screen only.
-  const name = cacheName(String(request.book));
-  // The service worker serves the preview from the cache, so it is there for it only once it is kept.
-  let kept = false;
-  if (reply.bytes && await caches.has(name)) {
-    kept = await (await caches.open(name)).put(request.key, new Response(reply.bytes, { headers: { 'Content-Type': request.contentType } })).then(() => true, () => false);
+  if (request?.type === 'photo') {
+    const reply = await ask(request);
+    // Kept with the book, if this tab still presents it: the viewer answers for the book on its screen only.
+    const name = cacheName(String(request.book));
+    // The service worker serves the preview from the cache, so it is there for it only once it is kept.
+    let kept = false;
+    if (reply.bytes && await caches.has(name)) {
+      kept = await (await caches.open(name)).put(request.key, new Response(reply.bytes, { headers: { 'Content-Type': request.contentType } })).then(() => true, () => false);
+    }
+    (event.source as ServiceWorker | null)?.postMessage({ reply: request.id, ok: kept });
+  } else if (request?.type === 'turn') {
+    const name = cacheName(String(request.book));
+    let kept = false;
+    try {
+      if (await caches.has(name)) {
+        const source = await cachedForBook(String(request.book), String(request.key));
+        if (source) {
+          const type = request.contentType === 'image/png' ? 'image/png' : 'image/jpeg';
+          const turned = await turn(await source.blob(), request.orientation, type);
+          kept = await (await caches.open(name)).put(request.turnedKey,
+            new Response(turned, { headers: { 'Content-Type': type } })).then(() => true, () => false);
+        }
+      }
+    } catch { kept = false; }
+    (event.source as ServiceWorker | null)?.postMessage({ reply: request.id, ok: kept });
   }
-  (event.source as ServiceWorker | null)?.postMessage({ reply: request.id, ok: kept });
 });
 
 /** Asks the service worker to delete what closed tabs left behind; it does when this is the only tab. */

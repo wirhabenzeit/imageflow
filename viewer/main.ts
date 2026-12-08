@@ -1,4 +1,4 @@
-import { commitHeaderSchema, deriveTips, stateBlobSchema } from '../src/sync-snapshot';
+import { commitHeaderSchema, stateBlobSchema } from '../src/sync-snapshot';
 import type { CommitHeader, StateBlob } from '../src/sync-snapshot';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -7,9 +7,10 @@ import '../src/styles.css';
 import './viewer.css';
 import markURL from '../resources/brand/logo/imageflow-mark.svg';
 import { Presentation } from '../src/Presentation';
-import { prepareBook, type PreviewRecord } from './books';
+import { compileBook, packageBook, type CompiledBook, type PreviewRecord } from './books';
 import { isNetworkOrigin } from './policy';
 import { renderAt } from './origins';
+import { mergeBookCache, type BookCache } from './sync-cache';
 
 /*
  * A read-only viewer of the books a user syncs to iCloud (#440), straight from the browser with CloudKit JS: no server.
@@ -121,7 +122,7 @@ async function main() {
   db = container.privateCloudDatabase;
   // Signing out leaves nothing of the books in this browser, in any tab: the render origin's books, and this page's
   // cache of the library (titles, record names, allowed origins).
-  container.whenUserSignsOut().then(async () => { await bridgeReady.catch(() => {}); await forgetBooks(true); forgetLibrary(); location.reload(); });
+  container.whenUserSignsOut().then(async () => { releaseCovers(); await bridgeReady.catch(() => {}); await forgetBooks(true); forgetLibrary(); location.reload(); });
   // The render origin starts while Apple answers; neither waits for the other.
   const bridgeReady = startBridge().catch((error) => { throw new BridgeError(error); });
   bridgeReady.catch(() => {});
@@ -144,6 +145,14 @@ async function main() {
   log(`signed in, user record ${userRecordName}`);
   setState('library');
   window.addEventListener('popstate', route);
+  const onReturn = () => {
+    if (document.visibilityState !== 'visible') return;
+    if (performance.now() - lastChecked < 5000) return;
+    if (presented) void checkPresentedUpdate();
+    else if (!shown) void refreshLibrary();
+  };
+  document.addEventListener('visibilitychange', onReturn);
+  window.addEventListener('pageshow', (event) => { if (event.persisted) onReturn(); });
   await showLibrary();
   route();
 }
@@ -219,9 +228,6 @@ const imageUrl = async (record: CKRecord, type = 'image/jpeg') => {
 // ---- Library
 
 type Book = { bookId: string; records: number; tips: CommitHeader[] };
-/** What this browser keeps of a book between visits: the zone's change token and the commit headers read so far. */
-// `names`: every record of the book, so changes count as new records only when they are (an update is a change too).
-type BookCache = { token: string; names: string[]; headers: Record<string, CommitHeader> };
 let userRecordName = '';
 const cacheKey = (bookId: string) => `imageflow-viewer/${environment}/${userRecordName}/${bookId}`;
 const loadCache = (bookId: string): BookCache | undefined => { try { return JSON.parse(localStorage.getItem(cacheKey(bookId)) ?? 'null') ?? undefined; } catch { return undefined; } };
@@ -240,28 +246,49 @@ async function readBook(bookId: string): Promise<Book> {
     cache = undefined;
     feed = await timed(`list ${id}`, () => zoneChanges(bookId));
   }
-  const headers = { ...cache?.headers };
-  for (const name of feed.deleted) delete headers[name];
   const commits = feed.changed.map((record) => record.recordName).filter(isCommit);
-  const fetched = await timed(`${commits.length} new commit headers of ${id}`, () => fetchRecords(bookId, commits));
-  for (const record of fetched.values()) {
-    const parsed = commitHeaderSchema.safeParse(await recordJson(record));
-    if (parsed.success) headers[record.recordName] = parsed.data;
-    else log(`${id}: commit ${record.recordName} unreadable (newer ImageFlow?)`);
+  const fetched = commits.length ? await timed(`${commits.length} new commit headers of ${id}`, () => fetchRecords(bookId, commits)) : new Map<string, CKRecord>();
+  const parsedCommits = new Map<string, CommitHeader>();
+  let complete = true;
+  for (const name of commits) {
+    const record = fetched.get(name);
+    if (!record) { complete = false; log(`${id}: commit ${name} missing from fetch; keeping previous change token`); continue; }
+    try {
+      const parsed = commitHeaderSchema.safeParse(await recordJson(record));
+      if (parsed.success) parsedCommits.set(name, parsed.data);
+      else { complete = false; log(`${id}: commit ${name} unreadable (newer ImageFlow?)`); }
+    } catch (error) {
+      complete = false;
+      log(`${id}: commit ${name} failed (${describe(error)})`);
+    }
   }
-  const names = new Set(cache?.names);
-  for (const record of feed.changed) names.add(record.recordName);
-  for (const name of feed.deleted) names.delete(name);
-  const records = names.size;
-  log(`${id}: ${feed.changed.length} changed and ${feed.deleted.length} deleted records in ${feed.pages} pages, ${records} records`);
-  if (feed.token) saveCache(bookId, { token: feed.token, names: [...names], headers });
-  return { bookId, records, tips: deriveTips(Object.values(headers)) };
+  const merged = mergeBookCache(
+    cache,
+    { changed: feed.changed.map((record) => record.recordName), deleted: feed.deleted, token: feed.token },
+    parsedCommits,
+    complete,
+  );
+  log(`${id}: ${feed.changed.length} changed and ${feed.deleted.length} deleted records in ${feed.pages} pages, ${merged.records} records${complete ? '' : ' (incomplete)'}`);
+  if (merged.cache) saveCache(bookId, merged.cache);
+  return { bookId, records: merged.records, tips: merged.tips };
 }
 
 // The books listed, and the book the address names: `#book/<id>`, so a book can be reloaded, linked and left with Back.
 let library: Book[] = [];
 // Whether every book was read. A book iCloud did not answer for keeps its address, so Try Again or a reload opens it.
 let libraryComplete = false;
+let lastChecked = 0;
+let refreshing: Promise<void> | undefined;
+let refreshButton: HTMLButtonElement | undefined;
+// Cover thumbnail blob URLs, keyed by `${bookId}:${coverDigest}`, reused across refreshes so covers don't flash.
+const coverUrls = new Map<string, string>();
+const releaseCovers = (keep?: Set<string>) => {
+  for (const [key, url] of coverUrls) {
+    if (keep?.has(key)) continue;
+    URL.revokeObjectURL(url);
+    coverUrls.delete(key);
+  }
+};
 const addressBook = () => /^#book\/([0-9a-fA-F-]{36})$/.exec(location.hash)?.[1];
 // Whether the address of the book on screen was added by opening it here; then closing it goes back to the library's.
 let openedHere = false;
@@ -287,6 +314,100 @@ function leaveBook() {
 }
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const sortLibrary = (books: Book[]) => books.sort((a, b) => b.tips.at(-1)!.createdAt.localeCompare(a.tips.at(-1)!.createdAt));
+
+function renderLibraryCards(grid: HTMLElement) {
+  const keep = new Set<string>();
+  const cards = library.map((book) => {
+    const tip = book.tips.at(-1)!;
+    const coverKey = tip.coverDigest ? `${book.bookId}:${tip.coverDigest}` : undefined;
+    const cachedSrc = coverKey ? coverUrls.get(coverKey) : undefined;
+    if (coverKey) keep.add(coverKey);
+    const cover = el('div', { className: 'vw-book-cover' },
+      cachedSrc ? el('img', { src: cachedSrc, alt: '' }) : el('div', { className: 'vw-book-blank' }));
+    if (tip.coverDigest && coverKey && !cachedSrc) {
+      const name = `covers/${tip.coverDigest}.jpg`;
+      fetchRecords(book.bookId, [name]).then(async (found) => {
+        const record = found.get(name);
+        if (!record) return undefined;
+        const url = URL.createObjectURL(new Blob([await recordBytes(record) as BlobPart], { type: 'image/jpeg' }));
+        const prev = coverUrls.get(coverKey);
+        if (prev) URL.revokeObjectURL(prev);
+        coverUrls.set(coverKey, url);
+        return url;
+      }).then((src) => { if (src && cover.isConnected) cover.replaceChildren(el('img', { src, alt: '' })); })
+        .catch((error) => log(`cover of ${book.bookId.slice(0, 8)}: ${describe(error)}`));
+    }
+    return el('button', { className: 'vw-book-card', onclick: () => openBook(book) }, cover,
+      el('div', {}, el('div', { className: 'vw-book-title' }, tip.title || 'Untitled'),
+        el('div', { className: 'vw-book-meta' }, day.format(new Date(tip.createdAt)) + (book.tips.length > 1 ? ` · ${book.tips.length} versions` : ''))));
+  });
+  releaseCovers(keep);
+  grid.replaceChildren(...cards);
+}
+
+function updateBookInLibrary(updated: Book) {
+  const without = library.filter((entry) => entry.bookId !== updated.bookId);
+  library = updated.tips.length ? sortLibrary([...without, updated]) : without;
+  const grid = $('main').querySelector<HTMLElement>('.vw-book-grid');
+  if (grid) renderLibraryCards(grid);
+}
+
+async function fetchLibrary(): Promise<{ books: Book[]; complete: boolean }> {
+  lastChecked = performance.now();
+  const zones = check(await timed<any>('fetchAllRecordZones', () => db.fetchAllRecordZones()));
+  const bookIds: string[] = zones.zones.map((zone: any) => zone.zoneID.zoneName as string).filter((name: string) => uuid.test(name));
+  log(`${zones.zones.length} zones, ${bookIds.length} books`);
+  const t = performance.now();
+  const results: (Book | undefined)[] = await Promise.all(bookIds.map(async (bookId: string) => {
+    try { return await readBook(bookId); }
+    catch (error) { log(`${bookId}: ${describe(error)}`); return undefined; }
+  }));
+  log(`library read in ${Math.round(performance.now() - t)} ms`);
+  return {
+    complete: results.every((book) => !!book),
+    books: sortLibrary(results.filter((book): book is Book => !!book?.tips.length)),
+  };
+}
+
+function libraryHeader() {
+  refreshButton = el('button', {
+    type: 'button', className: 'viewer-button secondary viewer-refresh',
+    onclick: () => void refreshLibrary(),
+  }, 'Refresh');
+  return el('div', { className: 'vw-library-head' }, el('h1', {}, 'Books'), refreshButton);
+}
+
+async function refreshLibrary() {
+  if (refreshing) return refreshing;
+  const setBusy = (busy: boolean) => {
+    if (!refreshButton) return;
+    refreshButton.disabled = busy;
+    refreshButton.textContent = busy ? 'Checking…' : 'Refresh';
+  };
+  setBusy(true);
+  refreshing = (async () => {
+    try {
+      const { books, complete } = await fetchLibrary();
+      libraryComplete = complete;
+      if (books.length || complete) library = books;
+      const grid = $('main').querySelector<HTMLElement>('.vw-book-grid');
+      if (grid && library.length) renderLibraryCards(grid);
+      else if (!library.length && complete && !shown) {
+        releaseCovers();
+        panel(el('img', { className: 'viewer-mark', src: markURL, alt: '' }), el('h1', {}, 'No books yet'),
+          el('p', {}, 'Books appear here once they sync to iCloud. In ImageFlow on your Mac, open a book and choose Start Syncing.'));
+      }
+    } catch (error) {
+      log('refresh library: ' + describe(error));
+    } finally {
+      setBusy(false);
+      refreshing = undefined;
+    }
+  })();
+  return refreshing;
+}
+
 async function showLibrary() {
   releaseImages();
   document.title = 'ImageFlow';
@@ -299,8 +420,9 @@ async function showLibrary() {
   for (let i = 0; i < Math.min(bookIds.length, 12); i++) {
     grid.append(el('div', { className: 'vw-book-card loading' }, el('div', { className: 'vw-book-cover' }, el('div', { className: 'vw-book-blank' })), el('div', { className: 'vw-book-title' })));
   }
-  $('main').replaceChildren(el('h1', {}, 'Books'),
+  $('main').replaceChildren(libraryHeader(),
     el('p', { className: 'viewer-note', hidden: !first || !bookIds.length }, 'Reading your books for the first time in this browser. This can take up to half a minute; later visits are quick.'), grid);
+  lastChecked = performance.now();
   const t = performance.now();
   const books: (Book | undefined)[] = await Promise.all(bookIds.map(async (bookId: string) => {
     try { return await readBook(bookId); }
@@ -308,28 +430,15 @@ async function showLibrary() {
   }));
   log(`library read in ${Math.round(performance.now() - t)} ms`);
   libraryComplete = books.every((book) => !!book);
-  library = books.filter((book): book is Book => !!book?.tips.length)
-    .sort((a, b) => b.tips.at(-1)!.createdAt.localeCompare(a.tips.at(-1)!.createdAt));
+  library = sortLibrary(books.filter((book): book is Book => !!book?.tips.length));
   if (!library.length) {
+    releaseCovers();
     if (!libraryComplete) failed('Your books could not be read', 'iCloud did not answer for them. Check the connection and try again.');
     else panel(el('img', { className: 'viewer-mark', src: markURL, alt: '' }), el('h1', {}, 'No books yet'),
       el('p', {}, 'Books appear here once they sync to iCloud. In ImageFlow on your Mac, open a book and choose Start Syncing.'));
     return;
   }
-  const cards = library.map((book) => {
-    const tip = book.tips.at(-1)!;
-    const cover = el('div', { className: 'vw-book-cover' }, el('div', { className: 'vw-book-blank' }));
-    if (tip.coverDigest) {
-      const name = `covers/${tip.coverDigest}.jpg`;
-      fetchRecords(book.bookId, [name]).then((found) => found.get(name) && imageUrl(found.get(name)!))
-        .then((src) => { if (src) cover.replaceChildren(el('img', { src, alt: '' })); })
-        .catch((error) => log(`cover of ${book.bookId.slice(0, 8)}: ${describe(error)}`));
-    }
-    return el('button', { className: 'vw-book-card', onclick: () => openBook(book) }, cover,
-      el('div', {}, el('div', { className: 'vw-book-title' }, tip.title || 'Untitled'),
-        el('div', { className: 'vw-book-meta' }, day.format(new Date(tip.createdAt)) + (book.tips.length > 1 ? ` · ${book.tips.length} versions` : ''))));
-  });
-  grid.replaceChildren(...cards);
+  renderLibraryCards(grid);
   $('main').querySelector('.viewer-note')?.remove();
 }
 
@@ -390,7 +499,11 @@ let bridge: HTMLIFrameElement | undefined;
 const photoStats = { count: 0, bytes: 0 };
 // The bridge's replies that a book is stored, by book; and the book on screen, whose previews alone the bridge may ask for.
 const stored = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
-let presented: { id: string; records: Record<string, PreviewRecord> } | undefined;
+let presented: { id: string; bookId: string; digest: string; records: Record<string, PreviewRecord> } | undefined;
+let networkNotice: HTMLElement | undefined;
+let updateNotice: HTMLElement | undefined;
+let dismissedDigest: string | undefined;
+let checkingPresented = false;
 
 /**
  * The render origin's bridge (bridge.ts): a hidden frame that registers the render origin's service worker and stores
@@ -515,26 +628,54 @@ function closeBook() {
   presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
   // The closed book's previews are no longer the bridge's to ask for.
   if (presented) log(`presentation closed: ${photoStats.count} previews fetched (${(photoStats.bytes / 1e6).toFixed(1)} MB)`);
-  presented = undefined; shown = undefined;
+  presented = undefined; shown = undefined; networkNotice = undefined; updateNotice = undefined; dismissedDigest = undefined;
   clearOverlay();
   void forgetBooks();
   document.title = 'ImageFlow';
-  // The photo grid of ?debug&grid replaced the library.
+  // The photo grid of ?debug&grid replaced the library; otherwise quietly refresh the visible library in place.
   if (!$('main').querySelector('.vw-book-grid')) void showLibrary();
+  else void refreshLibrary();
 }
 
-async function presentBook(book: Book) {
-  const tip = book.tips.at(-1)!;
-  const title = tip.title || 'Untitled';
+async function checkPresentedUpdate() {
+  const active = presented;
+  if (!active || checkingPresented) return;
+  checkingPresented = true;
+  lastChecked = performance.now();
+  try {
+    const fresh = await readBook(active.bookId);
+    updateBookInLibrary(fresh);
+    const tip = fresh.tips.at(-1);
+    if (!tip || presented?.id !== active.id || tip.stateDigest === active.digest || tip.stateDigest === dismissedDigest) return;
+    if (!updateNotice) return;
+    if (networkNotice) networkNotice.hidden = true;
+    updateNotice.replaceChildren(
+      el('p', {}, 'This book was updated in iCloud.'),
+      el('button', { className: 'viewer-button', onclick: () => void presentBook(fresh, { skipCheck: true }) }, 'Reload'),
+      el('button', { className: 'viewer-button secondary', onclick: () => { dismissedDigest = tip.stateDigest; if (updateNotice) updateNotice.hidden = true; } }, 'Later'));
+    updateNotice.hidden = false;
+  } catch (error) {
+    log('check update: ' + describe(error));
+  } finally {
+    checkingPresented = false;
+  }
+}
+
+async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
+  let activeBook = book;
+  let tip = activeBook.tips.at(-1)!;
+  let title = tip.title || 'Untitled';
   const current = ++presenting;
   const replaced = () => current !== presenting;
-  presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined; presented = undefined;
+  presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
+  presented = undefined; networkNotice = undefined; updateNotice = undefined; dismissedDigest = undefined;
   clearOverlay();
   shown = book.bookId;
   document.title = title + ' – ImageFlow';
   // The library stays beneath: closing the book shows it at once, with its covers.
   // A slow book can be left before the presentation, which has its own Close and Escape, is there.
-  const wait = el('div', { className: 'present-wait' }, spinner(), el('p', {}, `Opening “${title}”…`),
+  const waitTitle = el('p', {}, `Opening “${title}”…`);
+  const wait = el('div', { className: 'present-wait' }, spinner(), waitTitle,
     el('div', { className: 'present-controls' }, el('div', {}, iconButton('Close', icons.close, () => leaveBook()))));
   document.body.append(wait);
   overlay.push(wait);
@@ -545,51 +686,114 @@ async function presentBook(book: Book) {
   window.addEventListener('keydown', onEscape);
   const t = performance.now();
   try {
+    if (!options.skipCheck) {
+      try {
+        lastChecked = performance.now();
+        const fresh = await readBook(book.bookId);
+        if (replaced()) return;
+        updateBookInLibrary(fresh);
+        if (!fresh.tips.length) {
+          throw Object.assign(new Error('deleted'), { reason: 'This book is no longer synced in iCloud.' });
+        }
+        activeBook = fresh;
+        tip = fresh.tips.at(-1)!;
+        title = tip.title || 'Untitled';
+        document.title = title + ' – ImageFlow';
+        waitTitle.textContent = `Opening “${title}”…`;
+      } catch (error) {
+        if ((error as { reason?: string })?.reason) throw error;
+        log('check before open: ' + describe(error));
+      }
+    }
     const name = `content/${tip.stateDigest}`;
-    const record = (await timed('state blob', () => fetchRecords(book.bookId, [name]))).get(name);
+    const record = (await timed('state blob', () => fetchRecords(activeBook.bookId, [name]))).get(name);
     if (!record) throw Object.assign(new Error('not uploaded'), { reason: 'This book has not finished uploading from your Mac yet. Open it in ImageFlow and let it sync.' });
     const raw = await recordJson(record);
     if (replaced()) return;
     const parsed = stateBlobSchema.safeParse(raw);
     if (!parsed.success) log('state blob does not match this build’s schema (newer ImageFlow?); trying anyway');
-    const allowed = allowedNetwork(book.bookId);
-    const { summary, entries, records } = await prepareBook(book.bookId, (parsed.success ? parsed.data : raw) as StateBlob, { bytes: recordsBytes, log }, allowed);
-    if (replaced()) return;
-    const sent = new Promise<void>((resolve, reject) => stored.set(summary.id, { resolve, reject }));
-    bridge!.contentWindow!.postMessage({ type: 'book', id: summary.id, entries }, renderAt);
-    await sent;
-    if (replaced()) return;
-    presented = { id: summary.id, records };
-    log(`book ready to present in ${Math.round(performance.now() - t)} ms` + (allowed.length ? `, may reach ${allowed.join(' ')}` : ''));
-    const host = el('div');
-    const notice = el('div', { className: 'network-notice', hidden: true });
-    const controls = presentationControls();
-    document.body.append(host, controls.node, notice);
-    overlay.push(host, controls.node, notice);
-    // A frame reports the origins its template declares (TemplateInfo.network): those not allowed yet are asked about.
-    const onStatus = (event: MessageEvent) => {
-      const reported: unknown = event.origin === renderAt && event.data?.state === 'ready' ? event.data.template?.network : undefined;
-      if (!Array.isArray(reported)) return;
-      // The frame runs template code: what it reports goes into a Content Security Policy only as plain https origins.
-      const declared = [...new Set(reported.filter(isNetworkOrigin))];
-      if (declared.length < reported.length) log(`ignored network origins that are not https origins: ${reported.filter((origin) => !isNetworkOrigin(origin)).map(String).join(' ').slice(0, 200)}`);
-      const pending = declared.filter((origin) => !allowed.includes(origin));
-      if (!pending.length || !notice.hidden || sessionStorage.getItem(networkKey(book.bookId) + '/not-now')) return;
-      const sites = pending.map((origin) => new URL(origin).host);
-      notice.replaceChildren(
-        el('p', {}, `This book loads pictures, such as maps, from ${new Intl.ListFormat(undefined, { type: 'conjunction' }).format(sites)}. They stay empty until you allow it.`),
-        el('button', { className: 'viewer-button', onclick: () => { localStorage.setItem(networkKey(book.bookId), JSON.stringify([...allowed, ...pending])); void presentBook(book); } }, 'Allow'),
-        el('button', { className: 'viewer-button secondary', onclick: () => { sessionStorage.setItem(networkKey(book.bookId) + '/not-now', '1'); notice.hidden = true; } }, 'Not Now'));
-      notice.hidden = false;
-      log(`template declares ${declared.join(' ')}; asking to allow ${pending.join(' ')}`);
+    let compiled: CompiledBook | undefined = await compileBook(
+      activeBook.bookId, (parsed.success ? parsed.data : raw) as StateBlob, { bytes: recordsBytes, log }, tip.stateDigest.slice(0, 12),
+    );
+    if (replaced()) { compiled = undefined; return; }
+
+    const showOpenError = (error: unknown) => {
+      if (replaced()) return;
+      log('present: ' + describe(error));
+      const reason = (error as { reason?: string })?.reason ?? 'Something went wrong while reading it from iCloud. Check the connection and try again.';
+      presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
+      presented = undefined; networkNotice = undefined; updateNotice = undefined;
+      clearOverlay();
+      wait.replaceChildren(el('p', {}, `“${title}” could not be opened`), el('p', { className: 'detail' }, reason),
+        el('button', { className: 'viewer-button secondary', onclick: () => leaveBook() }, 'Back to Books'));
+      document.body.append(wait);
+      overlay.push(wait);
     };
-    window.addEventListener('message', onStatus);
-    stopListening = () => { window.removeEventListener('message', onStatus); controls.stop(); };
-    photoStats.count = 0; photoStats.bytes = 0;
-    presentation = createRoot(host);
-    presentation.render(createElement(Presentation, { summary, start: '', close: () => leaveBook() }));
-    // The presentation says itself that it is preparing.
-    wait.remove();
+
+    async function mount(allowed: string[], canKeepCompiled: boolean) {
+      if (!compiled || replaced()) return;
+      const { summary, entries, transfer, records } = packageBook(compiled, allowed);
+      if (!canKeepCompiled) compiled = undefined;
+      const sent = new Promise<void>((resolve, reject) => stored.set(summary.id, { resolve, reject }));
+      bridge!.contentWindow!.postMessage({ type: 'book', id: summary.id, entries }, renderAt, transfer);
+      await sent;
+      if (replaced()) return;
+      presentation?.unmount(); presentation = undefined; stopListening?.(); stopListening = undefined;
+      clearOverlay();
+      presented = { id: summary.id, bookId: activeBook.bookId, digest: tip.stateDigest, records };
+      log(`book ready to present in ${Math.round(performance.now() - t)} ms` + (allowed.length ? `, may reach ${allowed.join(' ')}` : ''));
+      const host = el('div');
+      const notice = el('div', { className: 'network-notice', hidden: true });
+      const freshNotice = el('div', { className: 'network-notice update-notice', hidden: true });
+      networkNotice = notice;
+      updateNotice = freshNotice;
+      const controls = presentationControls();
+      document.body.append(host, controls.node, notice, freshNotice);
+      overlay.push(host, controls.node, notice, freshNotice);
+      // A frame reports the origins its template declares (TemplateInfo.network): those not allowed yet are asked about.
+      const onStatus = (event: MessageEvent) => {
+        const reported: unknown = event.origin === renderAt && event.data?.state === 'ready' ? event.data.template?.network : undefined;
+        if (event.origin === renderAt && event.data?.state === 'ready' && !Array.isArray(reported)) {
+          compiled = undefined;
+          return;
+        }
+        if (!Array.isArray(reported)) return;
+        // The frame runs template code: what it reports goes into a Content Security Policy only as plain https origins.
+        const declared = [...new Set(reported.filter(isNetworkOrigin))];
+        if (declared.length < reported.length) log(`ignored network origins that are not https origins: ${reported.filter((origin) => !isNetworkOrigin(origin)).map(String).join(' ').slice(0, 200)}`);
+        const pending = declared.filter((origin) => !allowed.includes(origin));
+        if (!pending.length) { compiled = undefined; return; }
+        if (!notice.hidden || sessionStorage.getItem(networkKey(activeBook.bookId) + '/not-now')) {
+          if (sessionStorage.getItem(networkKey(activeBook.bookId) + '/not-now')) compiled = undefined;
+          return;
+        }
+        const sites = pending.map((origin) => new URL(origin).host);
+        notice.replaceChildren(
+          el('p', {}, `This book loads pictures, such as maps, from ${new Intl.ListFormat(undefined, { type: 'conjunction' }).format(sites)}. They stay empty until you allow it.`),
+          el('button', {
+            className: 'viewer-button',
+            onclick: () => {
+              const nextAllowed = [...allowed, ...pending];
+              localStorage.setItem(networkKey(activeBook.bookId), JSON.stringify(nextAllowed));
+              if (compiled) void mount(nextAllowed, false).catch(showOpenError);
+              else void presentBook(activeBook, { skipCheck: true });
+            },
+          }, 'Allow'),
+          el('button', {
+            className: 'viewer-button secondary',
+            onclick: () => { sessionStorage.setItem(networkKey(activeBook.bookId) + '/not-now', '1'); notice.hidden = true; compiled = undefined; },
+          }, 'Not Now'));
+        notice.hidden = false;
+        log(`template declares ${declared.join(' ')}; asking to allow ${pending.join(' ')}`);
+      };
+      window.addEventListener('message', onStatus);
+      stopListening = () => { window.removeEventListener('message', onStatus); controls.stop(); compiled = undefined; };
+      photoStats.count = 0; photoStats.bytes = 0;
+      presentation = createRoot(host);
+      presentation.render(createElement(Presentation, { summary, start: '', close: () => leaveBook() }));
+    }
+
+    await mount(allowedNetwork(activeBook.bookId), true);
   } catch (error) {
     if (replaced()) return;
     log('present: ' + describe(error));
