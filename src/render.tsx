@@ -1606,44 +1606,54 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   try {
     flushSync(() => react.render(renderPreviewList({ requested: previewRequested })));
     if (renderError) throw renderError;
-    const needed = previews.filter(({ definition, targetPage, crop, planned }) => {
+    const needed = format.facingPages ? previews.filter(({ definition, targetPage, crop, planned }) => {
       if (!targetPage || !crop || !previewRequested.has(definition + ':' + crop)) return false;
       const other = targetPage === 'left' ? 'right' : 'left';
       return !!planned.pages?.[other]?.definition;
-    });
+    }) : [];
     if (needed.length) {
       await document.fonts.ready;
-      const measuredBySide = new Map<PageSide, FacingPage | undefined>();
+      // Key by side and planned facing state: different candidates splitting a full spread can move different content
+      // onto the opposite page, so each distinct planned facing page is measured on its own.
+      const measuredByFacing = new Map<string, FacingPage | undefined>();
       const resolved = new Map<string, FacingPage>();
       for (const { definition, targetPage, crop, planned } of needed) {
         const other: PageSide = targetPage === 'left' ? 'right' : 'left';
-        if (!measuredBySide.has(other)) {
-          const facingState = planned.pages?.[other];
+        const facingState = planned.pages?.[other];
+        const facingKey = JSON.stringify([other, facingState ?? null]);
+        if (!measuredByFacing.has(facingKey)) {
           let measured: FacingPage | undefined;
           if (facingState?.definition && Object.hasOwn(template.spreads, facingState.definition)) {
             const host = document.createElement('div');
             host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;';
             document.body.append(host);
-            const tempRoot = createRoot(host);
+            let tempFailed = false;
+            const tempRoot = createRoot(host, {
+              onUncaughtError: () => { tempFailed = true; },
+              onCaughtError: () => { tempFailed = true; },
+            });
             const facingAsked = new Set<string>();
             try {
+              // Render as a split sheet with only the facing side so LayoutView receives side={other} and scopePage={other}.
               flushSync(() => tempRoot.render(<SpreadView book={book}
-                spread={{ ...facingState, id: spreads[index].id, definition: facingState.definition! }}
+                spread={{ ...planned, split: true, pages: { [other]: facingState } }}
                 template={template} format={format} positions={{}}
-                page={{ [other]: sequence.spreads[index].page[other] }} index={anchors} renderPhotos={false}
+                page={sequence.spreads[index].page} index={anchors} renderPhotos={false}
                 bookSpread={spreads[index].id} facing={{ requested: facingAsked }} />));
-              const pageEl = host.querySelector<HTMLElement>('.if-page');
-              if (pageEl && facingAsked.size === 0) {
+              const pageEl = host.querySelector<HTMLElement>('[' + pageAttribute + '="' + other + '"] .if-page');
+              if (!tempFailed && pageEl && facingAsked.size === 0) {
                 measured = measureFacingPage(pageEl, planned, other, book, template, format, {});
               }
+            } catch {
+              measured = undefined;
             } finally {
               tempRoot.unmount();
               host.remove();
             }
           }
-          measuredBySide.set(other, measured);
+          measuredByFacing.set(facingKey, measured);
         }
-        const measured = measuredBySide.get(other);
+        const measured = measuredByFacing.get(facingKey);
         if (measured && crop) resolved.set(definition + ':' + crop, measured);
       }
       if (resolved.size) {
@@ -2717,7 +2727,9 @@ export async function startRender(root: HTMLElement) {
       flushSync(() => react.render(renderSpreads({ requested: facingRequested })));
       if (renderError) throw renderError;
       if (layoutFailures.size) throw new LayoutRenderError(layoutFailures);
-      const facingPlan = planFacingPass(visible.map(({ spread }) => spread), facingRequested);
+      const facingPlan = format.facingPages
+        ? planFacingPass(visible.map(({ spread }) => spread), facingRequested)
+        : { toResolve: [], cycles: [] };
       facingCycles = facingPlan.cycles;
       if (facingPlan.toResolve.length) {
         await document.fonts.ready;

@@ -71,13 +71,16 @@ export function configureRenderedImages(next: Partial<Settings>) {
 }
 
 const activationListeners = new Set<() => void>();
-let paused = false;
-/** Holds asynchronous picture starts while a two-pass facing-page render settles; resumes all active pictures when cleared. */
+let pauseCount = 0;
+/** Holds asynchronous picture starts while a two-pass facing-page render settles; resumes when the last hold clears. */
 export function pauseRenderedImages(hold: boolean) {
-  if (paused === hold) return;
-  paused = hold;
-  if (!paused) for (const listener of activationListeners) listener();
+  if (hold) { pauseCount++; return; }
+  if (pauseCount > 0 && --pauseCount === 0) {
+    for (const listener of activationListeners) listener();
+  }
 }
+/** Whether picture starts are currently held by one or more overlapping two-pass renders. */
+export const renderedImagesPaused = () => pauseCount > 0;
 /** Lets every picture draw, after a frame drew only those of some spreads first (`activeSpreads`). */
 export function activateAllRenderedImages() {
   if (!settings.activeSpreads) return;
@@ -95,7 +98,7 @@ const isActive = (node: HTMLElement) => {
   return !settings.activeSpreads || !spread || settings.activeSpreads.has(spread);
 };
 function whenActive(node: HTMLElement, signal: AbortSignal) {
-  const active = () => signal.aborted || (!paused && isActive(node));
+  const active = () => signal.aborted || (pauseCount === 0 && isActive(node));
   if (active()) return Promise.resolve();
   return new Promise<void>((resolve) => {
     const check = () => {

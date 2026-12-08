@@ -10,6 +10,7 @@ import { p } from '../src/parameters';
 import { projectSchema } from '../src/project';
 import type { RenderProject, SpreadState } from '../src/project';
 import { capabilities, contract1Capabilities } from '../src/runtime-exports';
+import { pauseRenderedImages, renderedImagesPaused } from '../src/rendered-image';
 import { bookIndex, box, chooseFormat, normalizeTemplate, Page, Spread, SpreadView, templateSchema } from '../src/template';
 import type { FacingPage, RenderContext } from '../src/template';
 import { textAssignments } from '../src/text-assignments';
@@ -222,4 +223,57 @@ test('measureFacingPage converts DOM rectangles to page-local mm with resolved p
   });
   assert.ok(Object.isFrozen(measured));
   assert.ok(Object.isFrozen(measured.boxes.hero.rect));
+});
+
+test('ctx.facing() returns undefined and records no request in a format without facing pages, even on a leftover split spread', () => {
+  const singleFormat = printFormat({
+    label: 'Cards', trim: { width: mm(150), height: mm(200) }, facingPages: false,
+    bleed: mm(3), safe: mm(10), pageCount: { min: 1, max: 20, step: 1 },
+  });
+  const template = chooseFormat(templateSchema.parse(normalizeTemplate({
+    id: 'non-facing-unit', version: '1', contract: 1, format: singleFormat,
+    spreads: ({ page }: { page: <T>(x: T) => T }) => ({
+      story: page({
+        label: 'Story',
+        render: (ctx: RenderContext) => createElement(Page, null,
+          createElement('div', { 'data-facing': ctx.facing() ? 'present' : 'none' })),
+      }),
+    }),
+  })));
+  const leftoverSplit: SpreadState = {
+    id: 's1', definition: 'story', split: true, params: {}, boxes: {}, elements: {},
+    pages: {
+      left: { definition: 'story', params: {}, boxes: {}, elements: {} },
+      right: { definition: 'story', params: {}, boxes: {}, elements: {} },
+    },
+  };
+  const input: RenderProject = {
+    project: projectSchema.parse({ schemaVersion: 2, title: 'Cards', template: { id: 'non-facing-unit', version: '1' }, spreads: [leftoverSplit] }),
+    mode: 'edit', template: { script: '', assets: {} }, photos: {}, texts: {}, files: {},
+  };
+  const resolved = resolveFormat(singleFormat);
+  const requested = new Set<string>();
+  const fakeFacing: FacingPage = { layout: 'story', side: 'left', params: {}, boxes: {}, elements: {} };
+  const html = renderToStaticMarkup(createElement(SpreadView, {
+    book: input, template, format: resolved, spread: input.project.spreads[0],
+    page: { number: 1 }, index: { pages: 1, anchors: [] }, positions: {}, renderPhotos: false,
+    facing: { requested, resolved: new Map([['s1:right', fakeFacing], ['s1:left', fakeFacing]]) },
+  }));
+  assert.deepEqual([...requested], []);
+  assert.doesNotMatch(html, /data-facing="present"/);
+  assert.equal((html.match(/data-facing="none"/g) ?? []).length, 2);
+});
+
+test('pauseRenderedImages counts overlapping holds instead of toggling a single boolean', () => {
+  assert.equal(renderedImagesPaused(), false);
+  pauseRenderedImages(true);
+  pauseRenderedImages(true);
+  assert.equal(renderedImagesPaused(), true);
+  pauseRenderedImages(false);
+  assert.equal(renderedImagesPaused(), true, 'second hold keeps pictures paused');
+  pauseRenderedImages(false);
+  assert.equal(renderedImagesPaused(), false);
+  // Extra releases never go negative.
+  pauseRenderedImages(false);
+  assert.equal(renderedImagesPaused(), false);
 });

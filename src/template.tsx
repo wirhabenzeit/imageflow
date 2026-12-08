@@ -1653,7 +1653,7 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
   if (side && side !== 'page' && definition.sides && !definition.sides.includes(side)) throw new Error('Layout ' + spread.definition + ' is not allowed on the ' + side + ' page.');
   const values = spreadValues(book, template, spread, positions, scopePage);
   const fits = spanFits(definition.span, template.format) && (!scopePage || format.facingPages);
-  const facingSide = side === 'left' || side === 'right' ? side : undefined;
+  const facingSide = format.facingPages && (side === 'left' || side === 'right') ? side : undefined;
   const facing = (): FacingPage | undefined => {
     if (!facingSide) return undefined;
     facingRequested?.add(spread.id + ':' + facingSide);

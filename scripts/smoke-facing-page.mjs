@@ -18,15 +18,41 @@ try {
   await writeFile(join(folder, 'template/index.tsx'), `import { box, defineTemplate, mm, p, Page, Spread, printFormat } from 'imageflow';
 import './styles.css';
 
+let previewMeasureCalls = 0;
 export default defineTemplate({
   id: 'facing-smoke', version: '1', contract: 1,
   format: printFormat({
     label: 'Square', trim: { width: mm(200), height: mm(200) },
-    bleed: { all: mm(3), binding: mm(0) }, safe: mm(10),
-    ends: 'inside-covers', pageCount: { min: 4, max: 8, step: 2 },
+    bleed: { all: mm(3), binding: mm(0) }, safe: { top: mm(10), bottom: mm(10), outside: mm(8), binding: mm(24) },
+    ends: 'inside-covers', pageCount: { min: 4, max: 12, step: 2 },
   }),
   spreads: ({ spread, page }) => ({
-    full: spread({ label: 'Full', render: () => <Spread /> }),
+    full: spread({
+      label: 'Full',
+      boxes: { hero: box.photo('Photo') },
+      render: (ctx) => <Spread><ctx.PhotoBox id="hero" rect={ctx.geometry.page('left', 'safe')} /></Spread>,
+    }),
+    heroAwareLeft: page({
+      label: 'Left hero',
+      sides: ['left'],
+      boxes: { hero: box.photo('Photo') },
+      render: (ctx) => {
+        const safe = ctx.geometry.page('safe');
+        // Height depends on whether hero has a photo, so candidates that claim vs leave hero get different facing geometry.
+        const height = ctx.boxes.hero.photo ? 150 : 100;
+        return <Page><ctx.PhotoBox id="hero" rect={{ x: safe.x, y: safe.y, width: safe.width, height }} /></Page>;
+      },
+    }),
+    throwingLeft: page({
+      label: 'Throwing left',
+      sides: ['left'],
+      parameters: { failInPreview: p.boolean({ label: 'Fail in preview', default: false }) },
+      render: (ctx) => {
+        // First layout-preview render is the layout's own candidate tile; second is the off-screen facing measurement.
+        if (ctx.view === 'layout-preview' && ctx.params.failInPreview && ++previewMeasureCalls > 1) throw new Error('boom in facing measurement');
+        return <Page />;
+      },
+    }),
     photoPair: page({
       label: 'Photo pair',
       parameters: {
@@ -79,10 +105,28 @@ export default defineTemplate({
         return <Page>
           <div className="probe" data-facing-layout={facing?.layout ?? ''} data-facing-edge={String(facing?.params.edge ?? '')}
             data-facing-caption-y={facing?.boxes.hero?.captionRect ? String(facing.boxes.hero.captionRect.y) : ''}
+            data-facing-hero-x={facing?.boxes.hero ? String(facing.boxes.hero.rect.x) : ''}
             data-mirrored-badge-x={mirroredBadge ? String(mirroredBadge.x) : ''}
             data-photo-bottom={String(bottom)} />
           <ctx.PhotoBox id="hero" rect={{ ...bleed, height: bottom - bleed.y }} />
           <ctx.MarkdownBox id="body" rect={{ x: 20, y: bottom + 6, width: 160, height: Math.max(15, 190 - bottom - 6) }} />
+        </Page>;
+      },
+    }),
+    storyTextOnly: page({
+      label: 'Story only',
+      boxes: { body: box.markdown('Story') },
+      render: (ctx) => {
+        const facing = ctx.facing();
+        const edges = facing
+          ? Object.values(facing.boxes).filter((b) => b.kind === 'photo').map((b) => b.rect.y + b.rect.height)
+          : [];
+        const bottom = edges.length ? Math.max(...edges) : 130;
+        return <Page>
+          <div className="probe" data-facing-layout={facing?.layout ?? ''}
+            data-facing-hero-x={facing?.boxes.hero ? String(facing.boxes.hero.rect.x) : ''}
+            data-photo-bottom={String(bottom)} />
+          <ctx.MarkdownBox id="body" rect={{ x: 20, y: 20, width: 160, height: 150 }} />
         </Page>;
       },
     }),
@@ -107,6 +151,17 @@ export default defineTemplate({
       }),
       split('blank-facing', {
         left: { definition: 'storyBleed', params: { align: 'facing' }, boxes: { hero: { photo, params: {} }, body: { params: {} } }, elements: {} },
+      }),
+      // Full spread with a remembered left-only facing layout: splitting onto right gives different facing pages to
+      // candidates that claim `hero` (storyBleed) vs leave `hero` for the left page (storyTextOnly).
+      {
+        id: 'split-diff', definition: 'full', params: {}, boxes: { hero: { photo, params: {} } }, elements: {},
+        pages: { left: { definition: 'heroAwareLeft', params: {}, boxes: {}, elements: {} } },
+      },
+      // Split spread whose left page throws during layout-preview measurement: preview must still settle cleanly.
+      split('broken-facing', {
+        left: { definition: 'throwingLeft', params: { failInPreview: true }, boxes: {}, elements: {} },
+        right: { definition: 'storyBleed', params: { align: 'facing' }, boxes: { hero: { photo, params: {} }, body: { params: {} } }, elements: {} },
       }),
     ],
   }));
@@ -197,6 +252,29 @@ export default defineTemplate({
   const resolvedRight = Number(await frame.locator('[data-spread="cycle"] [data-if-page="right"] .probe').getAttribute('data-photo-bottom'));
   assert.ok(Math.abs(resolvedRight - 130) < 0.2, 'expected right page to align to fixed left photo (130 mm), got ' + resolvedRight);
   assert.equal(await frame.locator('[data-spread="cycle"] [data-if-page="right"] .probe').getAttribute('data-facing-layout'), 'storyBleed');
+
+  // 7. Layout picker measures each distinct planned facing page separately and preserves side={other} (sides: ['left'], outside safe = 8 mm).
+  await selectSide('split-diff', 'right');
+  await inspector.locator(previewSelector).waitFor({ state: 'attached' });
+  const splitPreviews = inspector.frameLocator(previewSelector);
+  const previewWithClaimedHero = splitPreviews.locator('[data-spread="storyBleed"] .probe');
+  const previewLeavingHero = splitPreviews.locator('[data-spread="storyTextOnly"] .probe');
+  assert.equal(await previewWithClaimedHero.getAttribute('data-facing-layout'), 'heroAwareLeft');
+  assert.equal(await previewLeavingHero.getAttribute('data-facing-layout'), 'heroAwareLeft');
+  assert.equal(await previewWithClaimedHero.getAttribute('data-facing-hero-x'), '8', 'left outside safe inset is 8 mm, not mirrored binding 24 mm');
+  assert.equal(await previewLeavingHero.getAttribute('data-facing-hero-x'), '8');
+  // storyBleed takes hero -> left heroAwareLeft has no photo -> y=10, height=100 -> bottom=110.
+  assert.ok(Math.abs(Number(await previewWithClaimedHero.getAttribute('data-photo-bottom')) - 110) < 0.2);
+  // storyTextOnly leaves hero -> left heroAwareLeft takes hero -> y=10, height=150 -> bottom=160.
+  assert.ok(Math.abs(Number(await previewLeavingHero.getAttribute('data-photo-bottom')) - 160) < 0.2);
+
+  // 8. A facing layout that throws during off-screen preview measurement does not crash layout previews; candidate falls back cleanly.
+  await selectSide('broken-facing', 'right');
+  await inspector.locator(previewSelector).waitFor({ state: 'attached' });
+  const brokenPreviews = inspector.frameLocator(previewSelector);
+  assert.equal(await brokenPreviews.locator('body').evaluate(() => window.imageflowRenderStatus.state), 'ready');
+  assert.equal(await brokenPreviews.locator('[data-spread="storyBleed"] .probe').getAttribute('data-facing-layout'), '');
+  assert.equal(await brokenPreviews.locator('[data-spread="storyBleed"] .probe').getAttribute('data-photo-bottom'), '130');
 
   console.log('smoke-facing-page passed');
 } finally {
