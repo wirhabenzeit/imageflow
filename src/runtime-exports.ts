@@ -78,6 +78,9 @@ export const contract1Capabilities = [
   // `title` on layouts: the name of the page a layout is on, such as a calendar page's month, shown in the spread list,
   // on the canvas and in the Book check in place of the layout's label.
   'page-titles',
+  // `ctx.facing()` on page layouts: the facing page's measured boxes, elements and resolved parameters on a split sheet,
+  // plus `geometry.mirror` for spine-symmetric horizontal coordinates.
+  'facing-page',
 ] as const;
 // All supported features, including the baseline names accepted in older templates' `requires` lists. Until the
 // first public release the baseline stays open and new features join it (ADR 0008); after it, additive extensions

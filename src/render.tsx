@@ -9,7 +9,8 @@ import { bundlesFamily, familiesOf, missingCharacters, setTemplateFonts } from '
 import { parseSentinel, sentinelStrip, sentinelWidth } from './capture-sentinel';
 import type { Sentinel } from './capture-sentinel';
 import { impureMessage, impureSuggestion, installPurityGuards, unlocatedImpureSuggestion } from './purity';
-import { activateAllRenderedImages, activateRenderedImageSpreads, configureRenderedImages, renderedImageNotes, renderedImageState, renderingImages, settleRenderedImages, settleRestoredImages, watchRenderedImages } from './rendered-image';
+import { activateAllRenderedImages, activateRenderedImageSpreads, configureRenderedImages, pauseRenderedImages, renderedImageNotes, renderedImageState, renderingImages, settleRenderedImages, settleRestoredImages, watchRenderedImages } from './rendered-image';
+import { measureFacingPage, planFacingPass } from './facing-page';
 import type { RenderedImageFailure } from './rendered-image';
 import type { ImportMode, SourceReference, SourceStatus } from './source-locations';
 import React from 'react';
@@ -42,7 +43,7 @@ import { flow } from './text-flow';
 import { coverPhotoSets, declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
 import { bookIndex, chooseFormat, pageTitles, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, unsupportedTemplate, textComposition } from './template';
-import type { AnchorLookup, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
+import type { AnchorLookup, FacingPage, FacingResolution, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
 import type { FlowPosition, Template } from './template';
 import { resolveEditPath } from './editing';
 import { declaredInTemplate, editorLayoutPreviews, editorLayoutTarget, familyLayouts } from './layouts';
@@ -1578,7 +1579,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
       const state = target.page ? scopeSpread(planned, target.page)! : planned;
       const spread = { ...state, id: definition };
       const page = pageLayout && format.facingPages ? { [previewSide]: sequence.spreads[index].page[previewSide] ?? sequence.spreads[index].page.left ?? sequence.spreads[index].page.right } : sequence.spreads[index].page;
-      return { definition, span: pageLayout ? 'page' : template.spreads[definition].span, spread, page,
+      return { definition, span: pageLayout ? 'page' : template.spreads[definition].span, spread, planned, targetPage: target.page, page,
         crop: format.facingPages && pageLayout ? previewSide : undefined };
     });
   // The spread's own layout, or its page's: its preview draws its pictures as they are (RenderedImage).
@@ -1589,18 +1590,80 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   root.className = 'if-preview';
   let renderError: unknown;
   const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
-  flushSync(() => react.render(<>{previews.map(({ definition, span, spread, page }) => (
+  const renderPreviewList = (facing: FacingResolution) => <>{previews.map(({ definition, span, spread, page }) => (
     <div className="if-spread-container" data-layout-units={span === 'spread' ? 2 : 1} data-span={span} data-spread={definition} data-layout={definition} key={definition}
       data-current-layout={definition === current ? '' : undefined}>
       <SpreadView book={book} spread={spread} template={template} format={format} positions={{}}
-        page={page} index={anchors} renderPhotos bookSpread={spreads[index].id} />
+        page={page} index={anchors} renderPhotos bookSpread={spreads[index].id} facing={facing} />
     </div>
   ))}{offerBlank && <div className="if-spread-container" data-layout-units="1" data-spread="__blank__">
     <div className="if-sheet if-blank-layout" style={{ width: cssMM(format.trim.width + (format.facingPages ? format.bleed.outside : 0)), height: cssMM(format.height) }}>
       <div className="if-spread" style={{ left: 0, top: 0, width: '100%', height: '100%' }} />
     </div>
-  </div>}</>));
-  if (renderError) throw renderError;
+  </div>}</>;
+  const previewRequested = new Set<string>();
+  pauseRenderedImages(true);
+  try {
+    flushSync(() => react.render(renderPreviewList({ requested: previewRequested })));
+    if (renderError) throw renderError;
+    const needed = format.facingPages ? previews.filter(({ definition, targetPage, crop, planned }) => {
+      if (!targetPage || !crop || !previewRequested.has(definition + ':' + crop)) return false;
+      const other = targetPage === 'left' ? 'right' : 'left';
+      return !!planned.pages?.[other]?.definition;
+    }) : [];
+    if (needed.length) {
+      await document.fonts.ready;
+      // Key by side and planned facing state: different candidates splitting a full spread can move different content
+      // onto the opposite page, so each distinct planned facing page is measured on its own.
+      const measuredByFacing = new Map<string, FacingPage | undefined>();
+      const resolved = new Map<string, FacingPage>();
+      for (const { definition, targetPage, crop, planned } of needed) {
+        const other: PageSide = targetPage === 'left' ? 'right' : 'left';
+        const facingState = planned.pages?.[other];
+        const facingKey = JSON.stringify([other, facingState ?? null]);
+        if (!measuredByFacing.has(facingKey)) {
+          let measured: FacingPage | undefined;
+          if (facingState?.definition && Object.hasOwn(template.spreads, facingState.definition)) {
+            const host = document.createElement('div');
+            host.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;';
+            document.body.append(host);
+            let tempFailed = false;
+            const tempRoot = createRoot(host, {
+              onUncaughtError: () => { tempFailed = true; },
+              onCaughtError: () => { tempFailed = true; },
+            });
+            const facingAsked = new Set<string>();
+            try {
+              // Render as a split sheet with only the facing side so LayoutView receives side={other} and scopePage={other}.
+              flushSync(() => tempRoot.render(<SpreadView book={book}
+                spread={{ ...planned, split: true, pages: { [other]: facingState } }}
+                template={template} format={format} positions={{}}
+                page={sequence.spreads[index].page} index={anchors} renderPhotos={false}
+                bookSpread={spreads[index].id} facing={{ requested: facingAsked }} />));
+              const pageEl = host.querySelector<HTMLElement>('[' + pageAttribute + '="' + other + '"] .if-page');
+              if (!tempFailed && pageEl && facingAsked.size === 0) {
+                measured = measureFacingPage(pageEl, planned, other, book, template, format, {});
+              }
+            } catch {
+              measured = undefined;
+            } finally {
+              tempRoot.unmount();
+              host.remove();
+            }
+          }
+          measuredByFacing.set(facingKey, measured);
+        }
+        const measured = measuredByFacing.get(facingKey);
+        if (measured && crop) resolved.set(definition + ':' + crop, measured);
+      }
+      if (resolved.size) {
+        flushSync(() => react.render(renderPreviewList({ resolved })));
+        if (renderError) throw renderError;
+      }
+    }
+  } finally {
+    pauseRenderedImages(false);
+  }
   await settle(decodable(root));
   const containers = root.querySelectorAll<HTMLElement>('.if-spread-container');
   const sheets = previews.map(({ definition, spread, crop }, n) => {
@@ -2647,19 +2710,51 @@ export async function startRender(root: HTMLElement) {
     let renderError: unknown;
     const layoutFailures = new Map<string, Failure>();
     const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
-    flushSync(() => react.render([covered && covers && <div className={'if-spread-container' + (coverHidden ? ' if-cover-hidden' : '')} data-span="spread" data-spread={coverInstance}
+    const renderSpreads = (facing: FacingResolution) => [covered && covers && <div className={'if-spread-container' + (coverHidden ? ' if-cover-hidden' : '')} data-span="spread" data-spread={coverInstance}
       data-layout={book.project.cover?.definition} key={coverInstance}>
       <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={covered.cover.geometry} interiorPages={covered.interiorPages} index={index} placeholder />
     </div>, ...visible.map(({ spread, i }) => {
       const view = <SpreadView book={book} spread={spread} template={template} format={format} positions={positions}
-        page={sequence.spreads[i].page} index={index} renderPhotos lazyPhotos={lazy || present || !!proof} />;
+        page={sequence.spreads[i].page} index={index} renderPhotos lazyPhotos={lazy || present || !!proof} facing={facing} />;
       return <div className="if-spread-container" data-span={sequence.spreads[i].span} data-spread={spread.id} data-layout={spread.definition} key={spread.id}>
         {edit ? view : <LayoutBoundary spread={spread.id} failures={layoutFailures}>{view}</LayoutBoundary>}
       </div>;
-    })]));
+    })];
+    const facingRequested = new Set<string>();
+    let facingCycles: { spread: string; page: PageSide }[] = [];
+    pauseRenderedImages(true);
+    try {
+      flushSync(() => react.render(renderSpreads({ requested: facingRequested })));
+      if (renderError) throw renderError;
+      if (layoutFailures.size) throw new LayoutRenderError(layoutFailures);
+      const facingPlan = format.facingPages
+        ? planFacingPass(visible.map(({ spread }) => spread), facingRequested)
+        : { toResolve: [], cycles: [] };
+      facingCycles = facingPlan.cycles;
+      if (facingPlan.toResolve.length) {
+        await document.fonts.ready;
+        const resolved = new Map<string, FacingPage>();
+        for (const { spread, requester, facing } of facingPlan.toResolve) {
+          const pageEl = root.querySelector<HTMLElement>(
+            '.if-spread-container[data-spread="' + CSS.escape(spread.id) + '"] [' + pageAttribute + '="' + facing + '"] .if-page',
+          );
+          const measured = pageEl ? measureFacingPage(pageEl, spread, facing, book, template, format, positions) : undefined;
+          if (!measured) continue;
+          resolved.set(spread.id + ':' + requester, measured);
+          // Clear pass-1 anchor lookups for the page being re-rendered so pass 2 records the final ones.
+          const prefix = spread.id + '\u0000' + requester + '\u0000';
+          for (const key of [...lookups.keys()]) if (key.startsWith(prefix)) lookups.delete(key);
+        }
+        if (resolved.size) {
+          flushSync(() => react.render(renderSpreads({ resolved })));
+          if (renderError) throw renderError;
+          if (layoutFailures.size) throw new LayoutRenderError(layoutFailures);
+        }
+      }
+    } finally {
+      pauseRenderedImages(false);
+    }
     step('react');
-    if (renderError) throw renderError;
-    if (layoutFailures.size) throw new LayoutRenderError(layoutFailures);
     if (textEditor) {
       await document.fonts.ready;
       const spread = visible[0]?.spread;
@@ -2780,6 +2875,13 @@ export async function startRender(root: HTMLElement) {
       errors.push({ ...(spread ? located(spread, '') : {}), message: 'Could not decode photo ' + (images[i].alt || box) + '.',
         code: 'photo-decode-failed', box, ...onPage(page), source: photo,
         suggestion: 'Replace the original with a valid JPEG, PNG, WebP, AVIF or HEIC file, or assign another photo.' });
+    }
+    for (const { spread, page } of facingCycles) {
+      warnings.push({
+        ...located(spread, 'Both pages read their facing page’s layout, so neither can align to the other.'),
+        code: 'facing-cycle', ...onPage(page),
+        suggestion: 'Have only one page of this spread align to the facing page, or switch one side to a fixed layout.',
+      });
     }
     for (const { spread, page, anchor, found } of lookups.values()) {
       warnings.push(found ? {

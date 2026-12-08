@@ -1,5 +1,5 @@
 import { layoutFootprint, shownLayoutStates } from './layouts';
-import { Component, createContext, createElement, Fragment, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Component, createContext, createElement, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { RenderedImage } from './rendered-image';
 import { Choice } from './choice';
@@ -47,6 +47,33 @@ export type { PrintFormat, ResolvedFormat, Span } from './format';
 export type { Parameter, Parameters } from './parameters';
 export type { TextMeta, TextMetaValue } from './frontmatter';
 
+// A drawn box on the facing page of a split sheet, measured in that page's trim-relative millimetres.
+export type FacingBox = {
+  readonly kind: 'photo' | 'markdown';
+  readonly rect: Rect;
+  readonly rects?: readonly Rect[];
+  readonly captionRect?: Rect;
+  readonly photo?: Photo | null;
+  readonly params: Values;
+};
+// A drawn element on the facing page of a split sheet, measured in that page's trim-relative millimetres.
+export type FacingElement = {
+  readonly rect: Rect;
+  readonly params: Values;
+};
+// The facing page of a split sheet: its layout, resolved parameters and measured boxes and elements.
+export type FacingPage = {
+  readonly layout: string;
+  readonly side: PageSide;
+  readonly params: Values;
+  readonly boxes: Readonly<Record<string, FacingBox>>;
+  readonly elements: Readonly<Record<string, FacingElement>>;
+};
+// Tracks which pages call `ctx.facing()` during pass 1 and supplies measured facing pages for pass 2.
+export type FacingResolution = {
+  readonly resolved?: ReadonlyMap<string, FacingPage>;
+  readonly requested?: Set<string>;
+};
 // An item of a photo set as `render` reads it: its box key, its photo and its parameters, resolved like a box's.
 export type PhotoSetItem = { id: string; photo: Photo | null; params: Values };
 export type RenderContext = {
@@ -72,6 +99,8 @@ export type RenderContext = {
   edit: (...paths: string[]) => EditMarker;
   // The whole book as seen from this spread: page count and the anchors every spread declares.
   book: BookContext;
+  // The facing page's measured boxes, elements and resolved parameters on a split sheet; undefined otherwise.
+  facing: () => FacingPage | undefined;
   // The geometry helpers with this spread's format applied.
   geometry: BoundGeometry;
   // The platform components again, so the declarations can type-check box and element IDs per layout.
@@ -85,7 +114,7 @@ export type RenderContext = {
 // A cover layout reads what a spread layout reads, the whole book included (`book`), except what places a spread among
 // the pages: its page numbers, side and ID. `format` is the interior's; the cover's own sheet is `cover`, so `geometry`
 // keeps only the helpers that need no format. A cover has no photo sets.
-export type CoverRenderContext = Omit<RenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox' | 'PhotoSetTarget'> & {
+export type CoverRenderContext = Omit<RenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'MarkdownBox' | 'PhotoSetTarget'> & {
   cover: ResolvedCover;
   interiorPageCount: number;
   geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
@@ -1401,7 +1430,7 @@ export const runtime = {
 } satisfies Record<typeof runtimeExports[number], unknown>;
 
 // The values `render` reads for one spread: its parameters, the document's, and its boxes and elements.
-function spreadValues(book: RenderProject, template: Template, spread: SpreadState, positions: Record<string, FlowPosition>, page?: PageSide): SpreadValues {
+export function spreadValues(book: RenderProject, template: Template, spread: SpreadState, positions: Record<string, FlowPosition>, page?: PageSide): SpreadValues {
   return artworkValues(book, template.parameters, spread, template.spreads[spread.definition], positions, page);
 }
 
@@ -1571,11 +1600,20 @@ export function CoverSheet({ book, template, cover, geometry: resolved, interior
 export function SpreadView(props: {
   book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; bookSpread?: string;
   page: RenderContext['pageNumbers']; index: BookIndex; positions: Record<string, FlowPosition>; renderPhotos: boolean; lazyPhotos?: boolean;
+  facing?: FacingResolution;
 }) {
-  const { spread, format, template } = props;
+  const { spread, format, template, facing } = props;
   // Keyed by layout: a render into the same root must not keep one layout's components, such as a
   // RenderedImage in the same place with the same inputs, for another layout that draws something else.
-  if (!spread.split) return <LayoutView key={spread.definition} {...props} />;
+  if (!spread.split) {
+    const singleSide = format.facingPages
+      ? (props.page.left !== undefined && props.page.right === undefined ? 'left'
+        : props.page.right !== undefined && props.page.left === undefined ? 'right' : undefined)
+      : undefined;
+    return <MemoLayoutView key={spread.definition} {...props} spreadState={spread} spreadId={spread.id}
+      facingPage={singleSide ? facing?.resolved?.get(spread.id + ':' + singleSide) : undefined}
+      facingRequested={facing?.requested} />;
+  }
   // Even a mismatched split spread remains a two-page sheet in the editor; export checks report the mismatch.
   return <Sheet format={format}>{pageSides.map((side) => {
     const state = spread.pages?.[side];
@@ -1585,20 +1623,28 @@ export function SpreadView(props: {
       width: cssMM(format.trim.width + outside), height: cssMM(format.height) }}>
       {/* The page's own layout, which a split sheet's `definition` does not name: drawn pictures are cached by it. */}
       <div data-layout={state?.definition} style={{ position: 'absolute', left: cssMM(side === 'left' ? outside : 0), top: cssMM(format.bleed.top) }}>
-        {state?.definition && <LayoutView key={state.definition} {...props} spread={{ ...state, id: spread.id, definition: state.definition }}
-          side={side} scopePage={side} page={{ [side]: props.page[side] }} />}
+        {state?.definition && <MemoLayoutView key={state.definition} {...props}
+          spread={{ ...state, id: spread.id, definition: state.definition }}
+          spreadState={state} spreadId={spread.id}
+          side={side} scopePage={side} page={{ [side]: props.page[side] }} pageNumber={props.page[side]}
+          facingPage={facing?.resolved?.get(spread.id + ':' + side)}
+          facingRequested={facing?.requested} />}
       </div>
     </div>;
   })}</Sheet>;
 }
 
-// One layout instance: a spread's layout, a page's, or the exterior cover's (`cover`, with the cover template).
-function LayoutView({ book, template, format, spread, page, index, positions, renderPhotos, lazyPhotos = false, bookSpread = spread.id,
-  side: selected, scopePage, cover }: {
+type LayoutViewProps = {
   book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; bookSpread?: string;
+  spreadState?: unknown; spreadId?: string; pageNumber?: number;
   page: RenderContext['pageNumbers']; index: BookIndex; positions: Record<string, FlowPosition>; renderPhotos: boolean; lazyPhotos?: boolean;
   side?: PageSide; scopePage?: PageSide; cover?: { geometry: ResolvedCover; interiorPages: number };
-}) {
+  facingPage?: FacingPage; facingRequested?: Set<string>;
+};
+
+// One layout instance: a spread's layout, a page's, or the exterior cover's (`cover`, with the cover template).
+function LayoutView({ book, template, format, spread, page, index, positions, renderPhotos, lazyPhotos = false, bookSpread = spread.id,
+  side: selected, scopePage, cover, facingPage, facingRequested }: LayoutViewProps) {
   const definition = template.spreads[spread.definition];
   if (!definition) throw new Error('Spread ' + spread.id + ' uses an unknown definition: ' + spread.definition + '.');
   if (cover) return <CoverLayoutView {...{ book, template, format, spread, index, definition, cover }} />;
@@ -1607,6 +1653,12 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
   if (side && side !== 'page' && definition.sides && !definition.sides.includes(side)) throw new Error('Layout ' + spread.definition + ' is not allowed on the ' + side + ' page.');
   const values = spreadValues(book, template, spread, positions, scopePage);
   const fits = spanFits(definition.span, template.format) && (!scopePage || format.facingPages);
+  const facingSide = format.facingPages && (side === 'left' || side === 'right') ? side : undefined;
+  const facing = (): FacingPage | undefined => {
+    if (!facingSide) return undefined;
+    facingRequested?.add(spread.id + ':' + facingSide);
+    return facingPage;
+  };
   renderingSpread(spread.id, scopePage);
   let content: ReturnType<typeof definition.render>;
   try {
@@ -1614,7 +1666,7 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
       ...values, pageNumbers: side && side !== 'page' ? { [side]: page[side] } : page, side, format: fits ? format : lenientFormat(format), formatId: template.formatId, mode: book.mode, view: renderView(book),
       spread: bookSpread, layout: spread.definition,
       edit: (...paths) => paths.length ? { 'data-edit': paths.join(' ') } : {},
-      book: bookContext(index, spread.id, scopePage), geometry: boundGeometry(format, { lenient: !fits, side }),
+      book: bookContext(index, spread.id, scopePage), facing, geometry: boundGeometry(format, { lenient: !fits, side }),
       PhotoBox, MarkdownBox, Element, Text, Caption, PhotoSetTarget,
     });
   } catch (error) {
@@ -1625,6 +1677,25 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
   return <SpreadData.Provider value={{ book, spread, format, renderPhotos, definition, documentParameters: template.parameters,
     values, lazyPhotos, page: scopePage, side }}>{content}</SpreadData.Provider>;
 }
+
+// Skips untouched layouts during a two-pass facing-page render: only a page whose `facingPage` changed re-renders.
+const MemoLayoutView = memo(LayoutView, (prev, next) =>
+  prev.book === next.book &&
+  prev.template === next.template &&
+  prev.format === next.format &&
+  prev.spreadState === next.spreadState &&
+  prev.spreadId === next.spreadId &&
+  prev.bookSpread === next.bookSpread &&
+  (prev.scopePage ? prev.pageNumber === next.pageNumber : prev.page === next.page) &&
+  prev.index === next.index &&
+  prev.positions === next.positions &&
+  prev.renderPhotos === next.renderPhotos &&
+  prev.lazyPhotos === next.lazyPhotos &&
+  prev.side === next.side &&
+  prev.scopePage === next.scopePage &&
+  prev.cover === next.cover &&
+  prev.facingPage === next.facingPage
+);
 
 // The cover's layout: the context of a spread layout without its place among the pages, and the cover's own sheet.
 function CoverLayoutView({ book, template, format, spread, index, definition, cover }: {

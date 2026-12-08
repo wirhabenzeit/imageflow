@@ -619,3 +619,18 @@ defineTemplate({ id: 'sets', version: '1', contract: 1, format, spreads: ({ spre
 defineTemplate({ id: 'cover-sets', version: '1', contract: 1, format, parameters: foo, spreads: { a: imported }, coverFormats: {},
   // @ts-expect-error
   coverLayouts: { front: { label: 'Front', boxes: { phones: { type: 'photoSet', label: 'Phones' } }, render: () => <div /> } } });
+
+// Facing page layout: ctx.facing() returns measured boxes, elements and resolved parameters; geometry.mirror mirrors horizontally.
+defineTemplate({ id: 'facing-types', version: '1', contract: 1, format, requires: ['facing-page'], spreads: ({ page }) => ({
+  a: page({ label: 'A', boxes: { hero: box.photo('Hero') }, render: (ctx) => {
+    const facing = ctx.facing();
+    const layout: string | undefined = facing?.layout;
+    const side: 'left' | 'right' | undefined = facing?.side;
+    const boxRect = facing?.boxes.hero?.rect;
+    const captionY: number | undefined = facing?.boxes.hero?.captionRect?.y;
+    const mirrored = boxRect ? ctx.geometry.mirror(boxRect) : ctx.geometry.page();
+    const elemRect = facing?.elements.map?.rect;
+    void [layout, side, captionY, elemRect];
+    return <Page><ctx.PhotoBox id="hero" rect={mirrored} /></Page>;
+  } }),
+}) });

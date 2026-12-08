@@ -122,7 +122,13 @@ export function css(rect: Rect): CSSProperties {
   return { position: 'absolute', left: rect.x + 'mm', top: rect.y + 'mm', width: rect.width + 'mm', height: rect.height + 'mm' };
 }
 
-export const geometry = { page, spread, inset, grid, design, css };
+// Mirrors a page-local rectangle horizontally across the page's trim width, turning a facing page's coordinates into
+// spine-symmetric coordinates on this page.
+export function mirror(format: ResolvedFormat, rect: Rect): Rect {
+  return { ...rect, x: format.trim.width - rect.x - rect.width };
+}
+
+export const geometry = { page, spread, inset, grid, design, css, mirror };
 
 // The helpers with one sheet's format applied, as `ctx.geometry`. `lenient` is set for a layout drawn in a format
 // it does not fit.
@@ -131,6 +137,7 @@ export function boundGeometry(format: ResolvedFormat, mode: Mode = {}) {
     page: (side?: Side | Area, area?: Area) => page(format, side, area, mode),
     spread: (area?: Area) => spread(format, area, mode),
     design: (canvas: { width: number; height: number }) => design(format, canvas, mode),
+    mirror: (rect: Rect) => mirror(format, rect),
     inset, grid, css,
   };
 }

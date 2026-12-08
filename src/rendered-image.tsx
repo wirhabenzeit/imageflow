@@ -71,6 +71,16 @@ export function configureRenderedImages(next: Partial<Settings>) {
 }
 
 const activationListeners = new Set<() => void>();
+let pauseCount = 0;
+/** Holds asynchronous picture starts while a two-pass facing-page render settles; resumes when the last hold clears. */
+export function pauseRenderedImages(hold: boolean) {
+  if (hold) { pauseCount++; return; }
+  if (pauseCount > 0 && --pauseCount === 0) {
+    for (const listener of activationListeners) listener();
+  }
+}
+/** Whether picture starts are currently held by one or more overlapping two-pass renders. */
+export const renderedImagesPaused = () => pauseCount > 0;
 /** Lets every picture draw, after a frame drew only those of some spreads first (`activeSpreads`). */
 export function activateAllRenderedImages() {
   if (!settings.activeSpreads) return;
@@ -88,7 +98,7 @@ const isActive = (node: HTMLElement) => {
   return !settings.activeSpreads || !spread || settings.activeSpreads.has(spread);
 };
 function whenActive(node: HTMLElement, signal: AbortSignal) {
-  const active = () => signal.aborted || isActive(node);
+  const active = () => signal.aborted || (pauseCount === 0 && isActive(node));
   if (active()) return Promise.resolve();
   return new Promise<void>((resolve) => {
     const check = () => {
@@ -276,8 +286,8 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
     const node = wrapper.current!;
     const img = image.current!;
     const controller = new AbortController();
-    const width = node.offsetWidth;
-    const height = node.offsetHeight;
+    let width = node.offsetWidth;
+    let height = node.offsetHeight;
     drawnSize.current = width + 'x' + height;
     const vectorBox = vector.current!;
     // The picture shown so far stays until a new one replaces it, so a redraw never blanks the box.
@@ -368,6 +378,10 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
     const task = (async () => {
       await whenActive(node, controller.signal);
       if (controller.signal.aborted) return;
+      // Re-read after activation so a picture whose box resized during a two-pass facing render draws at its final size.
+      width = node.offsetWidth;
+      height = node.offsetHeight;
+      drawnSize.current = width + 'x' + height;
       if (!width || !height) throw new Error('the element has no size on the page.');
       const spread = node.closest<HTMLElement>('[data-spread]');
       // Counted, and keyed, within the layout the picture is in: a split sheet's page, so the Inspector's preview of

@@ -28,6 +28,7 @@ type RenderContext = {
   mode: 'edit' | 'export';                  // 'export' for export, Book check and MCP artwork
   view: 'canvas' | 'thumbnail' | 'layout-preview' | 'export';  // where this render is shown (see below)
   edit(...paths: EditPath[]): { 'data-edit'?: string };  // marks a node for click-to-edit
+  facing(): FacingPage | undefined;         // measured boxes, elements and resolved params of the facing page on a split sheet
   geometry: BoundGeometry;                  // the geometry helpers with this format applied
   PhotoBox; MarkdownBox; Element;          // the platform components, typed to this layout's IDs
   Text;                                     // shows a string parameter and makes it editable

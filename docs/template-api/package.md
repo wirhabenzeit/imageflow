@@ -87,6 +87,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `text-composition` | `compositions`: named functions that compose a text from its blocks, adding, replacing or wrapping them; a Markdown box names one with `composition` ([Composing a text](boxes-and-elements.md#composing-a-text)). |
 | `photo-sets` | `box.photoSet`: a box that holds any number of photos in order, `items` in the render context, `item` on `PhotoBox` and `ctx.Caption`, and `PhotoSetTarget` ([Photo sets](boxes-and-elements.md#photo-sets)); book format 7. |
 | `page-titles` | `title` on layouts: the name of the page a layout is on, such as a calendar page's month, shown after the page numbers in the spread list, on the canvas and in the Book check in place of `label` ([Page titles](anchors-and-index.md#page-titles)). |
+| `facing-page` | `ctx.facing()` on page layouts: the facing page's measured boxes, elements, captions and resolved parameters on a split sheet, plus `geometry.mirror` ([Aligning with the facing page](page-layouts.md#aligning-with-the-facing-page)). |
 
 
 Use `requires` for extensions beyond the contract-1 baseline. Unsupported extensions are rejected when the template loads, with an update hint. Listing baseline features in `requires` is also valid.

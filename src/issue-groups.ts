@@ -65,6 +65,8 @@ const texts: Record<string, CheckText> = {
   'font-coverage': { title: 'Characters missing from a font' },
   'anchor-missing': { title: 'Reference without a target' },
   'anchor-ambiguous': { title: 'Reference with several targets' },
+  'facing-cycle': { title: 'Both pages align to each other', detail: 'Each page reads its facing page’s layout, so neither can go first.',
+    fix: 'Have only one side align to the facing page, or switch one page to a fixed layout.' },
   'credit-conflict': { title: 'Conflicting credits' },
   'credit-unprinted': { title: 'Credit not printed', fix: 'Add a spread that prints the credits.' },
   'template-dependencies': { title: 'Template packages', fix: 'Choose Rebuild Template Dependencies.' },
