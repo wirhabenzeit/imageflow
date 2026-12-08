@@ -9,10 +9,12 @@ import { coverInstance } from './project';
 import { usePresentationZoom } from './usePresentationZoom';
 import type { CoverResolution } from './cover';
 
-export function Presentation({ summary, start, close, onLoadingDone }: {
+export function Presentation({ summary, start, close, onLoadingDone, onViewChange }: {
   summary: ProjectSummary; start: string; close: (spread: string) => void;
   // An outer opening screen can stay until the first render succeeds or fails, instead of exposing "Preparing…" meanwhile.
   onLoadingDone?: () => void;
+  // Reports overview/help toggles so outer viewer chrome can keep its button states in sync.
+  onViewChange?: (view: { overview: boolean; help: boolean }) => void;
 }) {
   const [template, setTemplate] = useState<TemplateInfo>();
   const host = useRef<HTMLDivElement>(null);
@@ -81,6 +83,7 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
   });
   useLayoutEffect(() => { focusPresentation(); }, [ready, covered]);
   useLayoutEffect(() => { if (ready || error) onLoadingDone?.(); }, [ready, error, onLoadingDone]);
+  useEffect(() => { onViewChange?.({ overview, help }); }, [overview, help, onViewChange]);
   useEffect(() => {
     window.addEventListener('focus', focusPresentation);
     return () => window.removeEventListener('focus', focusPresentation);
@@ -124,7 +127,7 @@ export function Presentation({ summary, start, close, onLoadingDone }: {
       if (covered || event.origin !== renderOrigin || ![...host.current?.querySelectorAll('iframe') ?? []].some((frame) => frame.contentWindow === event.source)) return;
       if (event.data?.type === 'present-key') key(event.data);
       if (event.data?.type === 'present-select' && units.some((unit) => unit.spread === event.data.spread)) {
-        setSelected({ spread: event.data.spread, page: 0 }); setOverview(false); host.current?.focus();
+        setSelected({ spread: event.data.spread, page: 0 }); setOverview(false); host.current?.focus({ preventScroll: true });
       }
     };
     window.addEventListener('keydown', listener, true); window.addEventListener('message', message);

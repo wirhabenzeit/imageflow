@@ -44,7 +44,7 @@ body[data-state="signed-out"] #apple-sign-out-button, body[data-state="starting"
 .viewer-panel #apple-sign-in-button { margin-top: 6px; min-height: 44px; }
 .viewer-button { appearance: none; border: 0; border-radius: 8px; padding: 8px 16px; background: var(--v-accent); color: #fff; font: 600 15px/1.2 var(--v-font); cursor: pointer; }
 .viewer-button.secondary { background: var(--v-line); color: var(--v-text); }
-.viewer-button:focus-visible, .vw-book-card:focus-visible, .present-controls button:focus-visible { outline: 3px solid var(--v-accent); outline-offset: 2px; }
+.viewer-button:focus-visible, .vw-book-card:focus-visible, .present-bar button:focus-visible { outline: 3px solid var(--v-accent); outline-offset: 2px; }
 .viewer-spinner { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--v-line); border-top-color: var(--v-muted); animation: viewer-spin .8s linear infinite; }
 @keyframes viewer-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .viewer-spinner { animation-duration: 2.4s; } }
@@ -66,6 +66,14 @@ body[data-state="signed-out"] #apple-sign-out-button, body[data-state="starting"
 @keyframes viewer-pulse { 50% { opacity: .5; } }
 .viewer-note { margin: 0 0 20px; color: var(--v-muted); font-size: 13px; }
 
+/* While a book is open, hide the library view and lock outer-page scroll so the two views never overlap or compete for
+   touch gestures on iOS. The library DOM and its covers stay intact for an instant return on close. */
+html[data-presenting] { --present-bar-height: 44px; }
+html[data-presenting], html[data-presenting] body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #111; }
+html[data-presenting] .viewer-header, html[data-presenting] .viewer-main, html[data-presenting] #log { display: none !important; }
+html[data-presenting] .presentation.presentation-overview { top: calc(var(--present-bar-height) + env(safe-area-inset-top)); }
+html[data-presenting] .presentation:not(.presentation-overview) .presentation-notice { top: calc(var(--present-bar-height) + env(safe-area-inset-top) + 12px); }
+
 /* A book being opened stays above the presentation until its first frame has rendered, so the presentation's own
    "Preparing presentation…" message never becomes a second loading screen. */
 .present-wait { position: fixed; inset: 0; z-index: 1001; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px;
@@ -73,18 +81,31 @@ body[data-state="signed-out"] #apple-sign-out-button, body[data-state="starting"
 .present-wait .viewer-spinner { border-color: #fff3; border-top-color: #fffc; }
 .present-wait p { margin: 0; max-width: 420px; }
 .present-wait .detail { color: #aaa; font-size: 13px; }
-.present-controls { position: fixed; z-index: 1100; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
-  display: flex; justify-content: space-between; pointer-events: none; transition: opacity .25s ease; }
-.present-controls > div { display: flex; gap: 8px; pointer-events: auto; }
-.present-controls button { appearance: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%;
-  background: #2a2a2ccc; color: #f2f2f2; cursor: pointer; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-.present-controls button:hover { background: #3a3a3ce6; }
-.present-controls svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-/* With a pointer the controls leave with the presentation's own indicator; on a touch screen they stay, since there is
-   no pointer to bring them back and no Escape key. */
-@media (hover: hover) { .present-controls.idle:not(:hover, :focus-within) { opacity: 0; } }
-/* All spreads are frames that take the pointer themselves, so its moves do not reach this page: the controls stay. */
-body:has(.presentation-overview) .present-controls { opacity: 1 !important; }
+/* Translucent top bar: overlays single-spread mode (auto-fading with a pointer) and docks above the overview grid so
+   tapping the title bar scrolls the grid back to the top without obscuring its first row. */
+.present-bar { position: fixed; z-index: 1100; top: 0; left: 0; right: 0; box-sizing: border-box;
+  height: calc(var(--present-bar-height, 44px) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  display: grid; grid-template-columns: minmax(80px, 1fr) minmax(0, auto) minmax(80px, 1fr); align-items: center; gap: 8px;
+  background: #141416cc; color: #f2f2f2; border-bottom: 1px solid #ffffff1a;
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); transition: opacity .25s ease; }
+.present-bar-overview { background: #141416f2; cursor: pointer; }
+.present-bar-side { display: flex; align-items: center; gap: 6px; justify-self: start; }
+.present-bar-actions { justify-self: end; }
+.present-bar-side button { appearance: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: #f2f2f2; cursor: pointer; transition: background-color .15s ease; }
+.present-bar-side button:hover { background: #ffffff1f; }
+.present-bar-side button[aria-pressed="true"] { background: #ffffff2e; color: #fff; }
+.present-bar-side svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.present-bar-title { appearance: none; min-width: 0; max-width: 100%; padding: 4px 10px; border: 0; border-radius: 6px; background: transparent;
+  color: inherit; font: 600 14px/1.25 var(--v-font); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.present-bar-title:hover:not(:disabled) { background: #ffffff14; }
+.present-bar-title:disabled { opacity: 1; cursor: default; }
+/* With a pointer the bar leaves with the presentation's own indicator; on a touch screen it stays, since there is
+   no pointer to bring it back and no Escape key. */
+@media (hover: hover) { .present-bar.idle:not(:hover, :focus-within) { opacity: 0; } }
+/* All spreads are frames that take the pointer themselves, so its moves do not reach this page: the bar stays. */
+body:has(.presentation-overview) .present-bar { opacity: 1 !important; }
 
 .network-notice { position: fixed; z-index: 1100; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box;
   width: min(560px, calc(100% - 32px)); padding: 14px 16px; border-radius: 12px; background: #1c1c1ef2; color: #f2f2f7; font-size: 14px; box-shadow: 0 6px 30px #0008; }

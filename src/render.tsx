@@ -1119,7 +1119,12 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
     }
   }
   window.addEventListener('message', (event) => {
-    if (event.source !== parent || event.origin !== editorURL.slice(0, -1) || event.data?.type !== 'present') return;
+    if (event.source !== parent || event.origin !== editorURL.slice(0, -1)) return;
+    if (event.data?.type === 'present-scroll-top') {
+      stage.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      return;
+    }
+    if (event.data?.type !== 'present') return;
     const next = event.data as PresentationView;
     const valid = spreads.some(({ id }) => id === next.spread) && ['page', 'left', 'right', 'spread'].includes(next.side) && ['trim', 'bleed'].includes(next.bounds);
     // A spread this revision removed keeps the one the frame shows, without waiting to be told another.
