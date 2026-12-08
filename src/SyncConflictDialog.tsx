@@ -55,6 +55,8 @@ export function SyncConflictDialog({ prompt, done }: { prompt: SyncConflictPromp
   const setAll = (side: MergeSide) => setChoices(Object.fromEntries(prompt.conflicts.map((c) => [c.id, side])));
   const count = prompt.conflicts.length;
   const remoteTime = formatRemoteTime(prompt.remoteDate);
+  const localLabel = prompt.localLabel ?? 'This Mac';
+  const remoteLabel = prompt.remoteLabel ?? 'Other Mac';
 
   return <dialog ref={dialog} className="sync-conflict-dialog" aria-labelledby="sync-conflict-title"
     onCancel={(event) => { event.preventDefault(); done(null); }}>
@@ -70,8 +72,8 @@ export function SyncConflictDialog({ prompt, done }: { prompt: SyncConflictPromp
       </header>
 
       <div className="sync-conflict-bulk" role="group" aria-label="Apply one version everywhere">
-        <button type="button" className={allLocal ? 'active' : undefined} onClick={() => setAll('local')}>Keep This Mac Everywhere</button>
-        <button type="button" className={allRemote ? 'active' : undefined} onClick={() => setAll('remote')}>Use Other Mac Everywhere</button>
+        <button type="button" className={allLocal ? 'active' : undefined} onClick={() => setAll('local')}>Keep {localLabel} Everywhere</button>
+        <button type="button" className={allRemote ? 'active' : undefined} onClick={() => setAll('remote')}>Use {remoteLabel} Everywhere</button>
       </div>
 
       <ul className="sync-conflict-list">
@@ -94,13 +96,13 @@ export function SyncConflictDialog({ prompt, done }: { prompt: SyncConflictPromp
               <button type="button" role="radio" aria-checked={selected === 'local'} tabIndex={selected === 'local' ? 0 : -1}
                 className={'sync-conflict-choice' + (selected === 'local' ? ' selected' : '')}
                 onClick={() => setChoices((current) => ({ ...current, [conflict.id]: 'local' }))}>
-                <span className="sync-conflict-side">This Mac</span>
+                <span className="sync-conflict-side">{localLabel}</span>
                 <span className="sync-conflict-value" title={conflict.localSummary}>{conflict.localSummary}</span>
               </button>
               <button type="button" role="radio" aria-checked={selected === 'remote'} tabIndex={selected === 'remote' ? 0 : -1}
                 className={'sync-conflict-choice' + (selected === 'remote' ? ' selected' : '')}
                 onClick={() => setChoices((current) => ({ ...current, [conflict.id]: 'remote' }))}>
-                <span className="sync-conflict-side">Other Mac</span>
+                <span className="sync-conflict-side">{remoteLabel}</span>
                 <span className="sync-conflict-value" title={conflict.remoteSummary}>{conflict.remoteSummary}</span>
               </button>
             </div>

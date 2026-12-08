@@ -186,6 +186,76 @@ export function isAncestor(commits: readonly Pick<CommitHeader, 'commitId' | 'pa
   return false;
 }
 
+/**
+ * Nearest common ancestor of two commits in `commits`, or undefined when their histories do not meet.
+ * Drops any shared ancestor that is itself an ancestor of another shared ancestor (true LCA / maximal common
+ * ancestors), then breaks ties by furthest distance, total distance, and latest `createdAt`.
+ */
+export function findCommonAncestor<T extends Pick<CommitHeader, 'commitId' | 'parents' | 'createdAt'>>(
+  commits: readonly T[],
+  aId: string,
+  bId: string,
+): T | undefined {
+  const byId = new Map(commits.map((commit) => [commit.commitId, commit]));
+  if (!byId.has(aId) || !byId.has(bId)) return undefined;
+  const distances = (start: string) => {
+    const dist = new Map<string, number>([[start, 0]]);
+    const queue = [start];
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i];
+      const depth = dist.get(id)!;
+      const commit = byId.get(id);
+      if (!commit) continue;
+      for (const parent of commit.parents) {
+        if (byId.has(parent) && !dist.has(parent)) {
+          dist.set(parent, depth + 1);
+          queue.push(parent);
+        }
+      }
+    }
+    return dist;
+  };
+  const distA = distances(aId);
+  const distB = distances(bId);
+  const common: string[] = [];
+  for (const id of distA.keys()) if (distB.has(id)) common.push(id);
+  if (!common.length) return undefined;
+
+  // Exclude any shared ancestor that is strictly behind another shared ancestor.
+  const superseded = new Set<string>();
+  for (const id of common) {
+    if (superseded.has(id)) continue;
+    const stack = [...(byId.get(id)?.parents ?? [])];
+    const seen = new Set<string>();
+    while (stack.length) {
+      const parent = stack.pop()!;
+      if (seen.has(parent) || !byId.has(parent)) continue;
+      seen.add(parent);
+      superseded.add(parent);
+      for (const next of byId.get(parent)!.parents) if (!seen.has(next)) stack.push(next);
+    }
+  }
+
+  let best: { commit: T; maxDist: number; sumDist: number } | undefined;
+  for (const id of common) {
+    if (superseded.has(id)) continue;
+    const da = distA.get(id)!;
+    const db = distB.get(id)!;
+    const commit = byId.get(id)!;
+    const maxDist = Math.max(da, db);
+    const sumDist = da + db;
+    if (!best ||
+      maxDist < best.maxDist ||
+      (maxDist === best.maxDist && sumDist < best.sumDist) ||
+      (maxDist === best.maxDist && sumDist === best.sumDist &&
+        (commit.createdAt.localeCompare(best.commit.createdAt) > 0 ||
+          (commit.createdAt === best.commit.createdAt && commit.commitId.localeCompare(best.commit.commitId) > 0)))) {
+      best = { commit, maxDist, sumDist };
+    }
+  }
+  return best?.commit;
+}
+
 /** Concise human-readable summary of conflicts for notices, tooltips and save history labels. */
 export function formatMergeConflicts(conflicts: readonly MergeConflict[], maxShown = 3): string {
   if (!conflicts.length) return '';

@@ -28,7 +28,8 @@ await mkdir(join(work, 'Laptop'));
 await mkdir(folder);
 await mkdir(otherFolder);
 const trustQuestion = 'Trust this book’s template?';
-const tipQuestion = 'This book was changed on two Macs.';
+const syncTipQuestion = 'This book has versions that could not be merged automatically.';
+const downloadTipQuestion = 'This book has more than one version.';
 const elsewhereQuestion = 'This book last synced somewhere else.';
 
 await mkdir(join(work, 'profile'));
@@ -371,16 +372,17 @@ try {
   const statusTitle = () => desktop.locator('.sync-status').getAttribute('title');
   await waitForPage(desktop, () => /The last sync could not be finished: .*(EACCES|permission denied)/is.test(document.querySelector('.sync-status')?.title ?? ''));
 
-  // Five tips: the chooser shows four and Cancel, and Cancel continues with none of them.
+  // Five unmergeable tips (no common ancestor / unreadable sibling snapshots): the chooser shows four and Cancel, and Cancel continues with none of them.
   const [tip] = await tips(bookId);
   for (let index = 1; index <= 4; index++) {
-    const sibling = { ...tip, commitId: randomUUID(), createdAt: new Date(Date.parse(tip.createdAt) + index * 1000).toISOString() };
+    const sibling = { ...tip, commitId: randomUUID(), parents: [], bookStateRevision: String(index).repeat(64), createdAt: new Date(Date.parse(tip.createdAt) + index * 1000).toISOString() };
     await writeFile(join(directory, sibling.commitId + '.json'), JSON.stringify(sibling));
   }
   assert.equal((await tips(bookId)).length, 5);
-  await answer(tipQuestion, 'cancel');
+  await answer(syncTipQuestion, 'cancel');
+  await answer(downloadTipQuestion, 'cancel');
   assert.deepEqual(await sync(desktop), { value: undefined });
-  const chooser = await waitForPrompt((prompt) => prompt.message === tipQuestion && prompt.window === desktopWindow);
+  const chooser = await waitForPrompt((prompt) => prompt.message === syncTipQuestion && prompt.window === desktopWindow);
   assert.equal(chooser.buttons.length, 5);
   assert.equal(chooser.cancelId, 4);
   assert.equal(chooser.buttons[4], 'Cancel');
@@ -392,12 +394,13 @@ try {
   const startId = await windowId(start);
   await app.evaluate(() => { globalThis.savePanels.length = 0; });
   assert.deepEqual(await download(), { value: null });
-  assert.equal(await timesAsked(tipQuestion, startId), 1);
+  assert.equal(await timesAsked(downloadTipQuestion, startId), 1);
   assert.equal(await app.evaluate(() => globalThis.savePanels.length), 0);
-  await answer(tipQuestion, 0);
+  await answer(downloadTipQuestion, 0);
+  await answer(syncTipQuestion, 0);
   await choosePaths({});
   assert.deepEqual(await download(), { value: null });
-  assert.equal(await timesAsked(tipQuestion, startId), 2);
+  assert.equal(await timesAsked(downloadTipQuestion, startId), 2);
   assert.equal(await app.evaluate(() => globalThis.savePanels.length), 1);
   assert.deepEqual(await readdir(join(work, 'Laptop')), ['Laptop Book.imageflow']);
   assert.deepEqual(await sync(desktop), { value: undefined });

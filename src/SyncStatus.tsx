@@ -23,6 +23,7 @@ const explanations: Record<Status['state'], string> = {
 export function SyncStatus({ api, notice }: { api?: DesktopApi; notice: (message: string) => void }) {
   const [view, setView] = useState<SyncView | null>(null);
   const shown = useRef<string | undefined>(undefined);
+  const warnedDiverged = useRef(false);
   useEffect(() => {
     if (!api) return;
     let current = true;
@@ -34,6 +35,17 @@ export function SyncStatus({ api, notice }: { api?: DesktopApi; notice: (message
     if (view?.message && view.message !== shown.current) notice(view.message);
     shown.current = view?.message;
   }, [view?.message, notice]);
+  useEffect(() => {
+    const diverged = !view?.syncing && view?.status?.state === 'diverged';
+    if (diverged && !warnedDiverged.current) {
+      warnedDiverged.current = true;
+      if (!view?.message) {
+        notice('Sync paused: this book changed on two Macs. Edits are saved locally until you click “Changed on two Macs” to merge.');
+      }
+    } else if (!diverged && view?.status && view.status.state !== 'diverged') {
+      warnedDiverged.current = false;
+    }
+  }, [view?.syncing, view?.status, view?.message, notice]);
   if (!api || !view) return null;
   const status = view.status;
   // A remote that refuses this Mac's access key: the click opens Settings → Sync instead of syncing.
