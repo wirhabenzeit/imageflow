@@ -755,6 +755,37 @@ export type CaptionProps<Box extends string = string> = Styling & Placement & Is
  */
 export type PhotoSetTargetProps<Set extends string = string> = Styling & Placement & { id: Set };
 
+/** A drawn box on the facing page of a split sheet, measured in that page's trim-relative millimetres. */
+export type FacingBox = {
+  readonly kind: 'photo' | 'markdown';
+  /** Measured bounds in the facing page's page-local millimetres (origin at trim top-left). */
+  readonly rect: Rect;
+  /** Further rectangles of a multi-rect Markdown box, in flow order (including `rect` first). Present only when the box uses `rects`. */
+  readonly rects?: readonly Rect[];
+  /** Measured bounds of the box's rendered `<ctx.Caption>`, when a caption is drawn. */
+  readonly captionRect?: Rect;
+  /** Photo metadata (as `ctx.boxes[id].photo`), or `null` when empty or missing. Only on photo boxes. */
+  readonly photo?: Readonly<Photo> | null;
+  /** Resolved box parameters (defaults applied). */
+  readonly params: Values;
+};
+/** A drawn element on the facing page of a split sheet, measured in that page's trim-relative millimetres. */
+export type FacingElement = {
+  readonly rect: Rect;
+  readonly params: Values;
+};
+/** The facing page of a split sheet: its layout, resolved parameters, and measured boxes and elements. */
+export type FacingPage = {
+  readonly layout: string;
+  readonly side: 'left' | 'right';
+  /** Resolved page layout parameters (defaults applied). */
+  readonly params: Values;
+  /** Drawn boxes keyed by box ID (or photo set item key). */
+  readonly boxes: Readonly<Record<string, FacingBox>>;
+  /** Drawn elements keyed by element ID. */
+  readonly elements: Readonly<Record<string, FacingElement>>;
+};
+
 /** In page layouts, page() is local to ctx.side and spread() throws. Otherwise the format is applied: `ctx.geometry.page('left', 'bleed')`. */
 export type BoundGeometry = {
   /** In spread layouts, one page in sheet coordinates. In page layouts, only ctx.side is allowed and coordinates are local to that page. */
@@ -765,6 +796,8 @@ export type BoundGeometry = {
   spread(area?: Area): Rect;
   /** Design coordinates on a fixed canvas scaled to this format's trim; see `geometry.design`. */
   design(canvas: { width: number; height: number }): DesignCanvas;
+  /** Mirrors a page-local rectangle horizontally across the page's trim width (`trim.width - rect.x - rect.width`). */
+  mirror(rect: Rect): Rect;
   inset: typeof geometry.inset;
   grid: typeof geometry.grid;
   css: typeof geometry.css;
@@ -818,6 +851,12 @@ export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D ext
    * (`ctx.book.anchor('map')?.page`), and `spreads`, every spread with its pages and placed photos.
    */
   book: BookContext;
+  /**
+   * The facing page's measured boxes, elements and resolved parameters on a split sheet. Undefined on spread layouts,
+   * single pages at a book end, formats without facing pages, beside a blank page, or when both pages read each other
+   * (reported as `facing-cycle`). Call only when needed so pages that do not align to the facing page skip the second pass.
+   */
+  facing(): FacingPage | undefined;
   /** The geometry helpers for this spread's format: `<ctx.PhotoBox id="hero" rect={ctx.geometry.page('left', 'bleed')} />`. */
   geometry: BoundGeometry;
   /**
@@ -865,6 +904,7 @@ export type UntypedRenderContext = {
   view: RenderView;
   edit(...paths: string[]): EditMarker;
   book: BookContext;
+  facing(): FacingPage | undefined;
   geometry: BoundGeometry;
   PhotoBox: typeof PhotoBox;
   MarkdownBox: typeof MarkdownBox;
@@ -908,7 +948,7 @@ export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issu
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
   'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' |
   'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' |
-  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles';
+  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page';
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 
@@ -920,7 +960,7 @@ export const capabilities: readonly Capability[];
  * upper-left corner, so `geometry` has only the helpers that need no format. `edit`, `Text` and `Caption` mark nodes
  * for editing on the cover as on a page.
  */
-export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox' | 'PhotoSetTarget'> & {
+export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'MarkdownBox' | 'PhotoSetTarget'> & {
   cover: ResolvedCover;
   /** The interior's page count, blank pages included, that the cover's spine is sized for. */
   interiorPageCount: number;
@@ -1342,6 +1382,8 @@ export const geometry: {
   design(format: ResolvedFormat, canvas: { width: number; height: number }): DesignCanvas;
   /** Absolute positioning for a rectangle, in millimetres. */
   css(rect: Rect): CSSProperties;
+  /** Mirrors a page-local rectangle horizontally across the page's trim width (`trim.width - rect.x - rect.width`). */
+  mirror(format: ResolvedFormat, rect: Rect): Rect;
 };
 
 // Template findings

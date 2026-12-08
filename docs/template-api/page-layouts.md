@@ -42,7 +42,67 @@ A page layout's `label` names its tile in the sidebar, which shows about 10 char
 
 Page coordinates start at that page's left trim edge. `ctx.geometry.page(area?)` returns its trim, safe or bleed rectangle; `ctx.geometry.design(canvas).page(x, y, width, height)` scales a design into those local coordinates. `ctx.geometry.spread()` and requests for the facing page's geometry throw. Use `ctx.side` (`'left'`, `'right'`, or `'page'` without facing pages) to mirror artwork when needed. `<Page>` exposes the same value as `data-side` and supplies the side's outside/binding safe and bleed variables.
 
-`ctx.pageNumbers` contains only this page's number: `{ left }`, `{ right }`, or `{ number }` without facing pages. A page reads only its own parameters, boxes and elements. The whole-book index remains available through `ctx.book`; anchors and credits declared by a page belong to that page, regardless of a declaration's `side`. Text flow visits the left page first, then the right, using each page's own `flowOrder`. Identical box IDs on the two pages are independent boxes.
+`ctx.pageNumbers` contains only this page's number: `{ left }`, `{ right }`, or `{ number }` without facing pages. A page reads only its own parameters, boxes and elements directly, and can inspect the facing page's measured layout on a split sheet through `ctx.facing()`. The whole-book index remains available through `ctx.book`; anchors and credits declared by a page belong to that page, regardless of a declaration's `side`. Text flow visits the left page first, then the right, using each page's own `flowOrder`. Identical box IDs on the two pages are independent boxes.
+
+## Aligning with the facing page
+
+Included in the contract-1 baseline as `facing-page`; no `requires` entry is needed.
+
+On a split sheet with two facing pages, a page layout can call `ctx.facing()` to read the facing page's resolved parameters and measured box and element geometry, so photo edges, captions and rules line up across the fold without duplicating the facing layout's math:
+
+```tsx
+storyBleed: page({
+  label: 'Story under bleed photo',
+  parameters: {
+    photoHeight: p.enum({ label: 'Photo height', default: 'facing', options: ['facing', 'tall'] }),
+  },
+  boxes: { hero: box.photo('Photo'), body: box.markdown('Story') },
+  render: (ctx) => {
+    const bleed = ctx.geometry.page('bleed');
+    const safe = ctx.geometry.page('safe');
+    const facing = ctx.params.photoHeight === 'facing' ? ctx.facing() : undefined;
+    const edges = facing
+      ? Object.values(facing.boxes)
+          .filter((b) => b.kind === 'photo')
+          .map((b) => b.rect.y + b.rect.height)
+          .filter((y) => y >= safe.y + safe.height / 2 && y <= safe.y + safe.height - 40)
+      : [];
+    const photoBottom = edges[0] ?? safe.y + safe.height * 0.7;
+    return <Page>
+      <ctx.PhotoBox id="hero" rect={{ ...bleed, height: photoBottom - bleed.y }} />
+      <ctx.MarkdownBox id="body" rect={{ ...safe, y: photoBottom + 8, height: safe.y + safe.height - photoBottom - 8 }} />
+    </Page>;
+  },
+}),
+```
+
+```ts
+type FacingBox = {
+  readonly kind: 'photo' | 'markdown';
+  readonly rect: Rect;                  // facing page-local mm (origin at trim top-left)
+  readonly rects?: readonly Rect[];     // all rectangles of a multi-rect MarkdownBox, in flow order
+  readonly captionRect?: Rect;          // rendered <ctx.Caption> bounds, when drawn
+  readonly photo?: Readonly<Photo> | null;  // only on photo boxes
+  readonly params: Values;              // resolved box parameters (defaults applied)
+};
+type FacingElement = {
+  readonly rect: Rect;                  // facing page-local mm
+  readonly params: Values;              // resolved element parameters (defaults applied)
+};
+type FacingPage = {
+  readonly layout: string;
+  readonly side: 'left' | 'right';
+  readonly params: Values;              // resolved page parameters (defaults applied)
+  readonly boxes: Readonly<Record<string, FacingBox>>;
+  readonly elements: Readonly<Record<string, FacingElement>>;
+};
+```
+
+- **Coordinates.** Every `rect`, `rects` entry and `captionRect` is measured in the facing page's own page-local millimetres (origin at trim top-left, rounded to 0.01 mm). Vertical positions (`y`, `height`) match directly across the fold; for spine-symmetric horizontal coordinates, mirror a rectangle with `ctx.geometry.mirror(rect)`.
+- **Boxes, sets and elements.** `boxes` lists every drawn photo and Markdown box by ID; a photo set's shown items appear under their item keys. `elements` lists every drawn `<ctx.Element>` by ID. The returned object is frozen.
+- **When `ctx.facing()` returns `undefined`.** It returns `undefined` in spread layouts, on single pages at a book end, in formats without facing pages, beside a blank page, during the first pass before measurement, and when both pages of a sheet call `ctx.facing()`. Always fall back to a default position when it returns `undefined`.
+- **Two-pass rendering and cycles.** ImageFlow renders spreads in a single pass when no page calls `ctx.facing()`. When one side of a split sheet calls `ctx.facing()`, ImageFlow measures the opposite page after fonts settle and re-renders only the requesting page with the measured `FacingPage` (deferring `<RenderedImage>` starts until pass 2 settles). Call `ctx.facing()` only when the current parameters actually need it (for example inside `if (ctx.params.photoHeight === 'facing')`), so pages using a fixed setting skip the second pass and do not form a cycle. If both sides of a sheet call `ctx.facing()`, both keep `undefined` and the Book check warns `facing-cycle`.
+- **Previews and invalidation.** Layout-picker previews measure the selected sheet's facing page when a candidate calls `ctx.facing()`, and any change to the facing page's layout, parameters or photos re-renders the sheet. Fixtures render a page opposite a blank page, so `ctx.facing()` returns `undefined` there and tests the fallback.
 
 ## Choosing pages in the editor
 

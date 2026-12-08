@@ -71,6 +71,13 @@ export function configureRenderedImages(next: Partial<Settings>) {
 }
 
 const activationListeners = new Set<() => void>();
+let paused = false;
+/** Holds asynchronous picture starts while a two-pass facing-page render settles; resumes all active pictures when cleared. */
+export function pauseRenderedImages(hold: boolean) {
+  if (paused === hold) return;
+  paused = hold;
+  if (!paused) for (const listener of activationListeners) listener();
+}
 /** Lets every picture draw, after a frame drew only those of some spreads first (`activeSpreads`). */
 export function activateAllRenderedImages() {
   if (!settings.activeSpreads) return;
@@ -88,7 +95,7 @@ const isActive = (node: HTMLElement) => {
   return !settings.activeSpreads || !spread || settings.activeSpreads.has(spread);
 };
 function whenActive(node: HTMLElement, signal: AbortSignal) {
-  const active = () => signal.aborted || isActive(node);
+  const active = () => signal.aborted || (!paused && isActive(node));
   if (active()) return Promise.resolve();
   return new Promise<void>((resolve) => {
     const check = () => {
@@ -276,8 +283,8 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
     const node = wrapper.current!;
     const img = image.current!;
     const controller = new AbortController();
-    const width = node.offsetWidth;
-    const height = node.offsetHeight;
+    let width = node.offsetWidth;
+    let height = node.offsetHeight;
     drawnSize.current = width + 'x' + height;
     const vectorBox = vector.current!;
     // The picture shown so far stays until a new one replaces it, so a redraw never blanks the box.
@@ -368,6 +375,10 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
     const task = (async () => {
       await whenActive(node, controller.signal);
       if (controller.signal.aborted) return;
+      // Re-read after activation so a picture whose box resized during a two-pass facing render draws at its final size.
+      width = node.offsetWidth;
+      height = node.offsetHeight;
+      drawnSize.current = width + 'x' + height;
       if (!width || !height) throw new Error('the element has no size on the page.');
       const spread = node.closest<HTMLElement>('[data-spread]');
       // Counted, and keyed, within the layout the picture is in: a split sheet's page, so the Inspector's preview of

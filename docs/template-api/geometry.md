@@ -4,7 +4,7 @@
 
 A `page()` layout uses **page-local coordinates**, starting at its own left trim edge on either side. In that context, `ctx.geometry.page(area?)` takes no side, `ctx.geometry.design(canvas).page(...)` maps design coordinates to the current page, and `ctx.geometry.spread()` or a request for the facing page throws. Safe and bleed insets mirror from `ctx.side`. `<Page>` exposes that side as `data-side`. See [Page layouts](page-layouts.md).
 
-For a spread layout, `ctx.geometry` holds the same helpers with the spread's format already applied: `ctx.geometry.page(side, area?)` (`ctx.geometry.page(area?)` without facing pages), `ctx.geometry.spread(area?)` and `ctx.geometry.design(canvas)`, plus `inset`, `grid` and `css`. The functions below remain available for helpers outside `render`. The helpers return plain numbers, so ordinary CSS and inline styles stay available, and nothing scales type.
+For a spread layout, `ctx.geometry` holds the same helpers with the spread's format already applied: `ctx.geometry.page(side, area?)` (`ctx.geometry.page(area?)` without facing pages), `ctx.geometry.spread(area?)`, `ctx.geometry.design(canvas)` and `ctx.geometry.mirror(rect)`, plus `inset`, `grid` and `css`. The functions below remain available for helpers outside `render`. The helpers return plain numbers, so ordinary CSS and inline styles stay available, and nothing scales type.
 
 | Helper | Returns |
 | --- | --- |
@@ -15,6 +15,7 @@ For a spread layout, `ctx.geometry` holds the same helpers with the spread's for
 | `grid(rect, { columns, rows?, gap?, columnGap?, rowGap? })` | Equal cells in reading order, with gaps between cells only. |
 | `design(format, { width, height })` | Design coordinates. `left(x, y, w, h)` and `right(…)` map a fixed design canvas to a page (`page(…)` without facing pages), scaling x with the trim width and y with the trim height. `width(v)` and `height(v)` convert design lengths such as gaps. |
 | `css(rect)` | `{ position: 'absolute', left, top, width, height }` in `mm`. |
+| `mirror(format, rect)` | Flips a page-local rectangle horizontally across the trim width (`trim.width - rect.x - rect.width`), for spine-symmetric alignment with a facing page (`ctx.facing()`). |
 
 ```tsx
 render: (ctx) => {

@@ -8,7 +8,7 @@ import type { PrintFormat, printFormat, ResolvedFormat } from './format';
 import type { BoundGeometry } from './geometry';
 import type { Parameter } from './parameters';
 import type { Photo } from './project';
-import type { Anchor, AnchorContext, AnchorDeclaration, BookContext, BookPhotoPlacement, BookSpread, Caption, BookText, BookTextPlacement, CoverRenderContext, DocumentEditorProps, EditorContext, Element, FlowPosition, ElementEditorProps, IssueMarker, LayoutPickerProps, LayoutVariant, MarkdownBox, Page, PhotoBox, PhotoSetItem, PhotoSetTarget, RenderContext, runtime, Spread, TemplateIssue,
+import type { Anchor, AnchorContext, AnchorDeclaration, BookContext, BookPhotoPlacement, BookSpread, Caption, BookText, BookTextPlacement, CoverRenderContext, DocumentEditorProps, EditorContext, Element, FacingBox, FacingElement, FacingPage, FlowPosition, ElementEditorProps, IssueMarker, LayoutPickerProps, LayoutVariant, MarkdownBox, Page, PhotoBox, PhotoSetItem, PhotoSetTarget, RenderContext, runtime, Spread, TemplateIssue,
   TemplateDeclaration, Text, TextBlock, TextComposition, TextTag } from './template';
 import type { Capability, runtimeExports } from './runtime-exports';
 
@@ -70,4 +70,7 @@ export const declaredTypesMatchRuntime: [
   Assignable<Declared.OpeningSpread, NonNullable<TemplateDeclaration['openingSpreads']>[number]>,
   Same<keyof Declared.TextBlock, keyof TextBlock>,
   Same<keyof Declared.TextComposition, keyof TextComposition>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+  Same<keyof Declared.FacingBox, keyof FacingBox>,
+  Same<keyof Declared.FacingElement, keyof FacingElement>,
+  Same<keyof Declared.FacingPage, keyof FacingPage>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
