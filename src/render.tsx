@@ -1009,6 +1009,7 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
   const copiedVectors = new WeakMap<HTMLElement, Element | null>();
   let warm = false;
   let drawRevision = 0;
+  let lastWidth = 0;
   let firstPaint!: () => void;
   const painted = new Promise<void>((resolve) => { firstPaint = resolve; });
   // A new revision's frame (`replacement`) starts at the spread the presentation started on, and is told the spread on
@@ -1052,6 +1053,7 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
   function draw() {
     const revision = ++drawRevision;
     const width = innerWidth, height = innerHeight;
+    lastWidth = width;
     const at = Math.max(0, spreads.findIndex(({ id }) => id === state.spread));
     const visible = state.overview ? spreads.map((_, i) => i) : (warm ? [at, at - 1, at + 1] : [at]).filter((i) => i >= 0 && i < sheets.length);
     // In a standalone presentation without the editor's picture cache, opening the overview grid must not kick off
@@ -1101,7 +1103,7 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
       image.src = presentationPhotoSource(image.dataset.src!, image.getBoundingClientRect().width * (devicePixelRatio || 1), state.overview);
     }
     syncPictures();
-    post({ type: 'geometry', width, height: state.overview ? Math.max(height, overviewTop + Math.ceil(spreads.length / columns) * cellHeight) : height,
+    post({ type: 'geometry', width, height: state.overview ? overviewTop + Math.ceil(spreads.length / columns) * cellHeight : height,
       sheets: rects, boxes: [], targets: [] });
     if (!warm) {
       const images = [...stage.querySelectorAll<HTMLImageElement>('img[data-src]')];
@@ -1122,10 +1124,6 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
   }
   window.addEventListener('message', (event) => {
     if (event.source !== parent || event.origin !== editorURL.slice(0, -1)) return;
-    if (event.data?.type === 'present-scroll-top') {
-      stage.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      return;
-    }
     if (event.data?.type !== 'present') return;
     const next = event.data as PresentationView;
     const valid = spreads.some(({ id }) => id === next.spread) && ['page', 'left', 'right', 'spread'].includes(next.side) && ['trim', 'bleed'].includes(next.bounds);
@@ -1136,7 +1134,11 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
     clearTimeout(untold);
     draw();
   });
-  window.addEventListener('resize', draw);
+  window.addEventListener('resize', () => {
+    // In overview the parent resizes this iframe to fit the grid's height; tile layout depends only on width.
+    if (state.overview && innerWidth === lastWidth) return;
+    draw();
+  });
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey) return;
     event.preventDefault();
