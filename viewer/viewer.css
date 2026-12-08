@@ -71,8 +71,6 @@ body[data-state="signed-out"] #apple-sign-out-button, body[data-state="starting"
 html[data-presenting] { --present-bar-height: 44px; }
 html[data-presenting], html[data-presenting] body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #111; }
 html[data-presenting] .viewer-header, html[data-presenting] .viewer-main, html[data-presenting] #log { display: none !important; }
-html[data-presenting] .presentation.presentation-overview { top: calc(var(--present-bar-height) + env(safe-area-inset-top)); }
-html[data-presenting] .presentation:not(.presentation-overview) .presentation-notice { top: calc(var(--present-bar-height) + env(safe-area-inset-top) + 12px); }
 
 /* A book being opened stays above the presentation until its first frame has rendered, so the presentation's own
    "Preparing presentation…" message never becomes a second loading screen. */
@@ -81,15 +79,15 @@ html[data-presenting] .presentation:not(.presentation-overview) .presentation-no
 .present-wait .viewer-spinner { border-color: #fff3; border-top-color: #fffc; }
 .present-wait p { margin: 0; max-width: 420px; }
 .present-wait .detail { color: #aaa; font-size: 13px; }
-/* Translucent top bar: overlays single-spread mode (auto-fading with a pointer) and docks above the overview grid so
-   tapping the title bar scrolls the grid back to the top without obscuring its first row. */
+/* Translucent top bar: overlays with a pointer (auto-fading on idle, overview rows inset below it) and docks above the
+   presentation on touch screens so the bar never covers spread artwork or resizes the iframe when toggling overview. */
 .present-bar { position: fixed; z-index: 1100; top: 0; left: 0; right: 0; box-sizing: border-box;
   height: calc(var(--present-bar-height, 44px) + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
   display: grid; grid-template-columns: minmax(80px, 1fr) minmax(0, auto) minmax(80px, 1fr); align-items: center; gap: 8px;
   background: #141416cc; color: #f2f2f2; border-bottom: 1px solid #ffffff1a;
   -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); transition: opacity .25s ease; }
-.present-bar-overview { background: #141416f2; cursor: pointer; }
+.present-bar-overview { cursor: pointer; }
 .present-bar-side { display: flex; align-items: center; gap: 6px; justify-self: start; }
 .present-bar-actions { justify-self: end; }
 .present-bar-side button { appearance: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
@@ -97,14 +95,21 @@ html[data-presenting] .presentation:not(.presentation-overview) .presentation-no
 .present-bar-side button:hover { background: #ffffff1f; }
 .present-bar-side button[aria-pressed="true"] { background: #ffffff2e; color: #fff; }
 .present-bar-side svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.present-bar-title { appearance: none; min-width: 0; max-width: 100%; padding: 4px 10px; border: 0; border-radius: 6px; background: transparent;
-  color: inherit; font: 600 14px/1.25 var(--v-font); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.present-bar-title:hover:not(:disabled) { background: #ffffff14; }
-.present-bar-title:disabled { opacity: 1; cursor: default; }
-/* With a pointer the bar leaves with the presentation's own indicator; on a touch screen it stays, since there is
-   no pointer to bring it back and no Escape key. */
-@media (hover: hover) { .present-bar.idle:not(:hover, :focus-within) { opacity: 0; } }
-/* All spreads are frames that take the pointer themselves, so its moves do not reach this page: the bar stays. */
+.present-bar-center { min-width: 0; max-width: 100%; justify-self: center; }
+.present-bar-title { display: block; min-width: 0; max-width: 100%; padding: 4px 10px; border-radius: 6px;
+  color: inherit; font: 600 14px/1.25 var(--v-font); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.present-bar-title { appearance: none; border: 0; background: transparent; cursor: pointer; }
+button.present-bar-title:hover { background: #ffffff14; }
+/* On touch screens the bar stays visible (no hover or Escape key), so dock the presentation below it in both modes. */
+@media (hover: none) {
+  html[data-presenting] .presentation { top: calc(var(--present-bar-height) + env(safe-area-inset-top)); }
+  .present-bar { background: #141416f2; }
+}
+/* With a pointer the bar overlays the presentation and leaves with its indicator; in overview the bar stays. */
+@media (hover: hover) {
+  html[data-presenting] .presentation .presentation-notice { top: calc(var(--present-bar-height) + env(safe-area-inset-top) + 12px); }
+  .present-bar.idle:not(:hover, :focus-within) { opacity: 0; }
+}
 body:has(.presentation-overview) .present-bar { opacity: 1 !important; }
 
 .network-notice { position: fixed; z-index: 1100; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box;

@@ -455,6 +455,7 @@ async function showLibrary() {
 // ---- One book
 
 async function showBook(book: Book) {
+  exitBookView();
   const tip = book.tips.at(-1)!;
   const photos = el('div', { className: 'photos' });
   const status = log;
@@ -635,6 +636,7 @@ const iconButton = (label: string, icon: string, onclick: () => void) => {
   node.innerHTML = icon;
   return node;
 };
+const presentBarHeight = 44;
 function presentationBar(title: string, onScrollTop: () => void) {
   const press = (key: string) => () => window.dispatchEvent(new KeyboardEvent('keydown', { key }));
   const closeButton = iconButton('Close', icons.close, () => leaveBook());
@@ -643,12 +645,15 @@ function presentationBar(title: string, onScrollTop: () => void) {
   overviewButton.setAttribute('aria-pressed', 'false');
   helpButton.setAttribute('aria-pressed', 'false');
   let inOverview = false;
+  const titleHeading = el('span', { className: 'present-bar-title' }, title);
   const titleButton = el('button', {
     type: 'button',
     className: 'present-bar-title',
-    disabled: true,
-    onclick: () => { if (inOverview) onScrollTop(); },
+    title: 'Scroll to top',
+    ariaLabel: `${title} — scroll to top`,
+    onclick: () => onScrollTop(),
   }, title);
+  const titleSlot = el('div', { className: 'present-bar-center' }, titleHeading);
   const bar = el('header', {
     className: 'present-bar',
     onclick: (event) => {
@@ -657,16 +662,15 @@ function presentationBar(title: string, onScrollTop: () => void) {
     },
   },
     el('div', { className: 'present-bar-side' }, closeButton),
-    titleButton,
+    titleSlot,
     el('div', { className: 'present-bar-side present-bar-actions' }, overviewButton, helpButton));
   const setView = ({ overview, help }: { overview: boolean; help: boolean }) => {
     inOverview = overview;
     bar.classList.toggle('present-bar-overview', overview);
     overviewButton.setAttribute('aria-pressed', String(overview));
     helpButton.setAttribute('aria-pressed', String(help));
-    titleButton.disabled = !overview;
-    titleButton.title = overview ? 'Scroll to top' : '';
-    titleButton.setAttribute('aria-label', overview ? `${title} — scroll to top` : title);
+    const wanted = overview ? titleButton : titleHeading;
+    if (titleSlot.firstChild !== wanted) titleSlot.replaceChildren(wanted);
   };
   // Shown while the pointer moves or a key is pressed, as the presentation's own page indicator.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -735,10 +739,10 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
   document.title = title + ' – ImageFlow';
   // A slow book can be left before the presentation, which has its own Close and Escape, is there.
   const waitTitle = el('p');
-  const waitBarTitle = el('button', { type: 'button', className: 'present-bar-title', disabled: true });
+  const waitBarTitle = el('span', { className: 'present-bar-title' });
   const waitBar = () => el('header', { className: 'present-bar' },
     el('div', { className: 'present-bar-side' }, iconButton('Close', icons.close, () => leaveBook())),
-    waitBarTitle,
+    el('div', { className: 'present-bar-center' }, waitBarTitle),
     el('div', { className: 'present-bar-side present-bar-actions' }));
   const wait = el('div', { className: 'present-wait' });
   const onEscape = (event: KeyboardEvent) => {
@@ -883,12 +887,21 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
         log(`template declares ${declared.join(' ')}; asking to allow ${pending.join(' ')}`);
       };
       window.addEventListener('message', onStatus);
-      stopListening = () => { window.removeEventListener('message', onStatus); controls.stop(); compiled = undefined; };
+      const hoverQuery = matchMedia('(hover: hover)');
       photoStats.count = 0; photoStats.bytes = 0;
       presentation = createRoot(host);
-      presentation.render(createElement(Presentation, {
+      const renderPresentation = () => presentation?.render(createElement(Presentation, {
         summary, start: '', close: () => leaveBook(), onLoadingDone: reveal, onViewChange: controls.setView,
+        overviewTop: hoverQuery.matches ? presentBarHeight : 0,
       }));
+      hoverQuery.addEventListener('change', renderPresentation);
+      stopListening = () => {
+        window.removeEventListener('message', onStatus);
+        hoverQuery.removeEventListener('change', renderPresentation);
+        controls.stop();
+        compiled = undefined;
+      };
+      renderPresentation();
     }
 
     await mount(allowedNetwork(activeBook.bookId), true);

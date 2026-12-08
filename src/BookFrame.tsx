@@ -398,7 +398,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     const shownHeight = laidOut(shownFrame)?.height;
     const ownHeight = laidOut(frame)?.height;
     const scale = scaleOf(frame);
-    const height = view === 'present' ? undefined : previous && shownHeight !== undefined && ownHeight !== undefined
+    const height = previous && shownHeight !== undefined && ownHeight !== undefined
       ? Math.min(ownHeight, shownHeight * (scaleOf(shownFrame) ?? 1) / (scale ?? 1)) : ownHeight;
     return <iframe key={id} title={title} tabIndex={-1}
       className={'book-frame book-frame-' + view + (id === shown ? '' : ' book-frame-pending') + (previous ? ' book-frame-retiring' : '')}
