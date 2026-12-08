@@ -135,18 +135,40 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
       }
       // Preserve the system Close Window shortcut and other native commands.
       if (event.metaKey || event.ctrlKey) return;
+      // In overview, let Tab move focus across spread tiles and let Enter/Space activate a focused tile.
+      if (overviewRef.current && (event.key === 'Tab' ||
+        ((event.key === 'Enter' || event.key === ' ') && document.activeElement instanceof HTMLButtonElement && document.activeElement.classList.contains('presentation-overview-tile')))) {
+        return;
+      }
       event.preventDefault(); event.stopImmediatePropagation(); key(event);
     };
     const message = (event: MessageEvent) => {
       if (covered || event.origin !== renderOrigin || ![...host.current?.querySelectorAll('iframe') ?? []].some((frame) => frame.contentWindow === event.source)) return;
       if (event.data?.type === 'present-key') key(event.data);
-      if (event.data?.type === 'present-select' && units.some((unit) => unit.spread === event.data.spread)) {
-        setSelected({ spread: event.data.spread, page: 0 }); setOverview(false); host.current?.focus({ preventScroll: true });
-      }
     };
     window.addEventListener('keydown', listener, true); window.addEventListener('message', message);
     return () => { window.removeEventListener('keydown', listener, true); window.removeEventListener('message', message); };
-  }, [units, covered]);
+  }, [covered]);
+  // Report the overview scroller's visible band to the render iframe so standalone viewers only load nearby thumbnails.
+  useEffect(() => {
+    const scroller = stage.current;
+    if (!overview || !scroller) return;
+    let frameId = 0;
+    const send = () => {
+      frameId = 0;
+      const iframe = scroller.querySelector<HTMLIFrameElement>('iframe.book-frame-present:not(.book-frame-pending)');
+      iframe?.contentWindow?.postMessage({ type: 'present-viewport', top: scroller.scrollTop, bottom: scroller.scrollTop + scroller.clientHeight }, renderOrigin);
+    };
+    const schedule = () => { if (!frameId) frameId = requestAnimationFrame(send); };
+    send();
+    scroller.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frameId) cancelAnimationFrame(frameId);
+      scroller.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [overview, overviewGeometry]);
   return <div ref={host} className={'presentation' + (overview ? ' presentation-overview' : '') + (zoom.zoomed ? ' presentation-zoomed' : '') +
     (zoom.nativeZoomed ? ' presentation-native-zoom' : '') +
     (zoom.panning ? ' presentation-panning' : '') + (!active && !help && !overview ? ' presentation-idle' : '')} role="dialog" aria-modal="true" aria-label="Book presentation" tabIndex={-1}
@@ -160,7 +182,7 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
     <div ref={stage} className="presentation-stage" style={{ transform: zoom.transform }}>
       <div className="presentation-frame-host" style={overview && overviewGeometry ? { height: overviewGeometry.height } : undefined}>
         <BookFrame project={summary.id} view="present" query={query} title="Presentation artwork" presentation={view}
-          onGeometry={(next) => { if (overviewRef.current) setOverviewGeometry(next); }} onStatus={(status) => {
+          onGeometry={(next) => { if (overviewRef.current && next?.overview) setOverviewGeometry(next); }} onStatus={(status) => {
             if (status.state === 'ready') { setReady(true); setError(''); setStale(''); setTemplate(status.template); }
             else if (ready) setStale(status.message);
             else setError(status.message);

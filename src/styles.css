@@ -1183,7 +1183,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
    frequently drops touch-scroll gestures and loses native momentum physics. */
 .presentation-overview .presentation-stage {
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
-  padding-bottom: env(safe-area-inset-bottom);
+  scrollbar-gutter: stable; padding-bottom: env(safe-area-inset-bottom);
 }
 .presentation-frame-host { position: absolute; inset: 0; }
 .presentation-overview .presentation-frame-host { position: relative; inset: auto; width: 100%; min-height: 100%; }
