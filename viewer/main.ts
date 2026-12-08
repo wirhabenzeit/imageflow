@@ -759,7 +759,6 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
       bridge!.contentWindow!.postMessage({ type: 'book', id: summary.id, entries }, renderAt, transfer);
       await sent;
       if (replaced()) return;
-      clearOverlay();
       presented = { id: summary.id, bookId: activeBook.bookId, digest: tip.stateDigest, records };
       log(`book ready to present in ${Math.round(performance.now() - t)} ms` + (allowed.length ? `, may reach ${allowed.join(' ')}` : ''));
       const host = el('div');
@@ -768,8 +767,18 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
       networkNotice = notice;
       updateNotice = freshNotice;
       const controls = presentationControls();
+      controls.node.hidden = true;
       document.body.append(host, controls.node, notice, freshNotice);
       overlay.push(host, controls.node, notice, freshNotice);
+      // Keep "Opening…" over the mounted presentation until its first frame is ready (or its error can be shown).
+      // The presentation stays painted beneath it, rather than hidden, so its frames keep drawing at full speed.
+      const reveal = () => {
+        if (replaced()) return;
+        wait.remove();
+        overlay = overlay.filter((node) => node !== wait);
+        window.removeEventListener('keydown', onEscape);
+        controls.node.hidden = false;
+      };
       // A frame reports the origins its template declares (TemplateInfo.network): those not allowed yet are asked about.
       const onStatus = (event: MessageEvent) => {
         const reported: unknown = event.origin === renderAt && event.data?.state === 'ready' ? event.data.template?.network : undefined;
@@ -814,7 +823,7 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
       stopListening = () => { window.removeEventListener('message', onStatus); controls.stop(); compiled = undefined; };
       photoStats.count = 0; photoStats.bytes = 0;
       presentation = createRoot(host);
-      presentation.render(createElement(Presentation, { summary, start: '', close: () => leaveBook() }));
+      presentation.render(createElement(Presentation, { summary, start: '', close: () => leaveBook(), onLoadingDone: reveal }));
     }
 
     await mount(allowedNetwork(activeBook.bookId), true);

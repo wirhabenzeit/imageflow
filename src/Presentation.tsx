@@ -9,8 +9,10 @@ import { coverInstance } from './project';
 import { usePresentationZoom } from './usePresentationZoom';
 import type { CoverResolution } from './cover';
 
-export function Presentation({ summary, start, close }: {
+export function Presentation({ summary, start, close, onLoadingDone }: {
   summary: ProjectSummary; start: string; close: (spread: string) => void;
+  // An outer opening screen can stay until the first render succeeds or fails, instead of exposing "Preparing…" meanwhile.
+  onLoadingDone?: () => void;
 }) {
   const [template, setTemplate] = useState<TemplateInfo>();
   const host = useRef<HTMLDivElement>(null);
@@ -76,6 +78,7 @@ export function Presentation({ summary, start, close }: {
     if (node && !node.contains(document.activeElement)) node.focus({ preventScroll: true });
   }
   useLayoutEffect(() => { focusPresentation(); }, [ready]);
+  useLayoutEffect(() => { if (ready || error) onLoadingDone?.(); }, [ready, error, onLoadingDone]);
   useEffect(() => {
     window.addEventListener('focus', focusPresentation);
     return () => window.removeEventListener('focus', focusPresentation);
