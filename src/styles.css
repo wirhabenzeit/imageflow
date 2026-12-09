@@ -952,18 +952,11 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .recent-empty h3 { font-weight: 500; color: var(--text); font-size: 17px; margin: 16px 0 8px; }
 .recent-empty p { line-height: 1.6; }
 .start-status { grid-column: 1 / -1; min-height: 30px; padding: 6px 16px; color: var(--error-text); border-top: 1px solid var(--edge); font-size: 12px; }
-.studio.starter-picker { display: flex; flex-direction: column; padding: 24px; gap: 20px; }
-.starter-picker h1 { font-size: 20px; margin: 0 0 6px; }
 .starter-picker p { margin: 0; }
-.starter-choices { flex: 1; overflow: auto; }
 .starter-choice { display: flex; gap: 16px; align-items: center; padding: 14px; border: 1px solid var(--edge); border-radius: 8px; cursor: default; }
 .starter-choice:has(input:checked) { background: var(--selection-surface); border-color: var(--selection-border); }
 .starter-choice input { flex: none; accent-color: var(--accent); }
-.starter-picker footer { display: flex; gap: 8px; justify-content: flex-end; }
-.starter-picker footer .spacer { flex: 1; }
-.starter-choices { display: grid; gap: 8px; align-content: start; }
 .starter-choice.unavailable { opacity: .6; }
-.starter-notice { margin: -8px 0 0; }
 /* Library windows keep their compact rows and cards within a scrolling content area. */
 .studio.template-window, .studio.assets-window { display: block; padding: 18px; height: 100vh; background: var(--panel-surface); }
 .template-settings { display: flex; flex-direction: column; gap: 14px; height: 100%; min-height: 0; }
@@ -1090,9 +1083,6 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .ee-header .muted { font-size: 11px; }
 .text-flow { float: right; font-size: 10px; font-weight: 400; padding-left: 8px; }
 .project-identity span:empty { display: none; }
-.starter-choices { display: block; }
-.starter-group h2 { margin: 8px 0 12px; font-size: 12px; color: var(--muted); }
-.starter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 20px; padding: 6px; }
 .studio .starter-choice { display: flex; flex-direction: column; justify-content: start; align-items: center; gap: 8px; padding: 8px; border: 0; background: transparent; box-shadow: none; min-width: 0; }
 .starter-choice[aria-selected="true"] .template-preview > :is(img, .starter-page) { outline: 3px solid var(--accent); outline-offset: 5px; }
 /* Focus moves with the selection, so the selection outline is the focus indicator; a second ring would double it. */
@@ -1100,7 +1090,6 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .starter-choice strong, .starter-choice small { display: block; max-width: 100%; text-align: center; }
 .starter-choice strong { font-size: 13px; }
 .starter-choice small { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.starter-choice .template-preview { flex: none; height: 142px; width: 100%; background: transparent; overflow: visible; border-radius: 3px; }
 .template-preview.natural { display: flex; justify-content: center; background: transparent; }
 .template-preview.natural img { width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 2px 7px #0003; }
 /* A template's own preview image fills the default format's shape, cropped rather than letterboxed. */
@@ -1108,11 +1097,32 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .template-preview img.template-cover, .template-preview.natural img.template-cover {
   width: min(100cqw, 100cqh * var(--aspect)); height: min(100cqh, 100cqw / var(--aspect)); max-width: none; max-height: none; object-fit: cover;
 }
-.starter-options { height: 26px; flex: none; }
-.starter-start { display: flex; align-items: center; gap: 16px; height: 100%; margin: 0; padding: 0; border: 0; font-size: 12px; }
+.studio.starter-picker { display: flex; flex-direction: column; padding: 20px 24px 18px; gap: 12px; }
+.starter-picker > header { flex: none; }
+.starter-picker h1 { font-size: 20px; margin: 0; }
+.starter-list { position: relative; display: flex; flex: 1; min-height: 0; margin: 0 -24px; }
+.starter-choices { display: block; flex: 1; min-height: 0; overflow: auto; padding: 0 12px 0 24px; border-block: 1px solid transparent; }
+/* macOS hides overlay scrollbars until a scroll, so this list keeps a visible one: it says there is more. */
+.starter-choices::-webkit-scrollbar { width: 12px; }
+.starter-choices::-webkit-scrollbar-track { background: transparent; }
+.starter-choices::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: color-mix(in srgb, var(--muted) 55%, transparent) padding-box; }
+.starter-choices::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+.studio .starter-more { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2; padding: 4px 14px; border-radius: 999px;
+  background: var(--popup-surface); color: var(--text); box-shadow: 0 1px 2px #0002, 0 4px 14px #0003, 0 0 0 1px var(--edge); }
+.starter-choices.more-above { border-top-color: var(--edge); }
+.starter-choices.more-below { border-bottom-color: var(--edge); mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), #0004); }
+.starter-group h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 10px 0 6px; font-size: 12px; color: var(--muted); background: var(--panel-surface); }
+.starter-group + .starter-group { margin-top: 8px; }
+.starter-group h2 .count { margin-left: 6px; font-weight: 400; opacity: .7; font-variant-numeric: tabular-nums; }
+.starter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px 16px; padding: 8px 6px 10px; }
+.starter-choice .template-preview { flex: none; height: 118px; width: 100%; background: transparent; overflow: visible; border-radius: 3px; }
+.starter-picker footer { display: flex; align-items: center; gap: 8px; flex: none; }
+.starter-picker footer .spacer { flex: 1; }
+.starter-start { display: flex; align-items: center; gap: 14px; margin: 0; padding: 0; border: 0; font-size: 12px; }
+.starter-notice { flex: none; max-height: 54px; overflow: auto; color: var(--muted); font-size: 12px; margin: 0; }
+.starter-notice:empty { display: none; }
 .starter-start legend { float: left; padding: 0; color: var(--muted); }
 .starter-start label { display: flex; align-items: center; gap: 5px; }
-.starter-notice { height: 38px; flex: none; overflow: auto; color: var(--muted); font-size: 12px; margin: 0; }
 /* Stable native-style library lists. Details scroll independently of the rows. */
 .template-browser { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200px, 42%) minmax(0, 1fr); gap: 18px; }
 .template-list { display: block; padding: 0; border-right: 1px solid var(--edge); }
