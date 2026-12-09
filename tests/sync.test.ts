@@ -18,7 +18,7 @@ import { collectSources, relinkFolder, relocateSource, removeSources, saveDocume
 import { cleanUp, cleanUpQuestion, planCleanUp, unusedStorage } from '../desktop/sync-sweep';
 import { captureBookStateRevision } from '../desktop/revisions';
 import { BookDownloads } from '../desktop/downloads';
-import { cloneFromRemote, describeLocalChange, describeSync, downloadName, downloadOriginals, newBookHistory, newLineage, originalsAway, originalsNotHere, pendingOriginals, pendingUploads, placeOriginals, RemoteSyncingError, stageOriginals, stageSyncPull, syncBook, ensureBookId, uploadAhead, uploadOriginals } from '../desktop/sync-engine';
+import { cloneFromRemote, coverToOffer, describeLocalChange, describeSync, downloadName, downloadOriginals, newBookHistory, newLineage, originalsAway, originalsNotHere, pendingOriginals, pendingUploads, placeOriginals, RemoteSyncingError, stageOriginals, stageSyncPull, syncBook, ensureBookId, uploadAhead, uploadOriginals } from '../desktop/sync-engine';
 import type { SyncOptions, UploadedPreviews } from '../desktop/sync-engine';
 import { memoryRemote, remoteBooks, remoteTips, StoreRemote } from '../desktop/sync-remote';
 import type { CommitOptions, SyncRemote } from '../desktop/sync-remote';
@@ -3734,6 +3734,78 @@ each('a push records the cached cover, uploads it once, and carries the parentâ€
   await sync(a, remote, { cover: async () => blue });
   assert.equal((await tips(remote, a))[0].coverDigest, sha(blue));
   assert.deepEqual((await remote.listBook(first.bookId, 'covers')).map(({ key }) => key).sort(), [coverBlobKey(first.bookId, sha(red)), coverBlobKey(first.bookId, sha(blue))].sort());
+});
+
+each('a cover made after the push goes up on its own once, a stale one never replaces a current one, and two Macs never trade covers', async (t) => {
+  const { a, b, remote } = await world(t);
+  const red = await jpeg('#aa0000'), blue = await jpeg('#0000aa'), green = await jpeg('#00aa00');
+  const revision = () => captureBookStateRevision(a.folder);
+  await sync(a, remote, { cover: async () => ({ bytes: red, revision: await revision() }) });
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(red));
+  const commits = await commitCount(remote);
+  // Nothing new: an in-sync book pushes nothing, and the app is not asked to push.
+  assert.equal((await sync(a, remote, { cover: async () => ({ bytes: red, revision: await revision() }) })).action, 'in-sync');
+  assert.equal(await coverToOffer(a.folder, async () => ({ bytes: red, revision: await revision() })), false);
+  // A cover of the book as it is, made after its push: the app asks for a push, which sends it in a commit of the same state.
+  assert.equal(await coverToOffer(a.folder, async () => ({ bytes: blue, revision: await revision() })), true);
+  assert.equal((await sync(a, remote, { cover: async () => ({ bytes: blue, revision: await revision() }) })).action, 'push');
+  const [tip] = await tips(remote, a);
+  assert.equal(tip.coverDigest, sha(blue));
+  assert.equal(await commitCount(remote), commits + 1);
+  assert.equal(await coverToOffer(a.folder, async () => ({ bytes: blue, revision: await revision() })), false);
+  // A cover of another revision (made before the last edit) is neither pushed on its own nor carried by an edit's push.
+  assert.equal((await sync(a, remote, { cover: async () => ({ bytes: green, revision: 'f'.repeat(64) }) })).action, 'in-sync');
+  assert.equal(await coverToOffer(a.folder, async () => ({ bytes: green, revision: 'f'.repeat(64) })), false);
+  await edit(a, caption('shore', 'An edit'));
+  await sync(a, remote, { cover: async () => ({ bytes: green, revision: 'f'.repeat(64) }) });
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(blue));
+  // Another Mac whose render of the same book differs pushes its cover once; this Mac, which offered its own already,
+  // takes the other's and pushes nothing back.
+  await copyBook(a, b);
+  await sync(b, remote);
+  await sync(a, remote, { cover: async () => ({ bytes: red, revision: await revision() }) });
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(red));
+  const greenCover = { cover: async () => ({ bytes: green, revision: await captureBookStateRevision(b.folder) }) };
+  // Its cover was made before the pull; the pull pushes nothing, and the next sync sends the cover of the book as it is.
+  assert.deepEqual((await sync(b, remote, greenCover)).pushed, []);
+  const settled = await commitCount(remote);
+  assert.equal((await sync(b, remote, greenCover)).action, 'push');
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(green));
+  assert.equal((await sync(a, remote, { cover: async () => ({ bytes: red, revision: await revision() }) })).pushed.length, 0);
+  assert.equal((await sync(b, remote, greenCover)).pushed.length, 0);
+  assert.equal(await commitCount(remote), settled + 1);
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(green));
+});
+
+each('a cover-only push makes no commit when the cover cannot go up, and a later state may go back to a cover offered before', async (t) => {
+  const { a, b, remote } = await world(t);
+  const red = await jpeg('#aa0000'), blue = await jpeg('#0000aa'), green = await jpeg('#00aa00');
+  const current = (mac: Mac, bytes: Uint8Array) => ({ cover: async () => ({ bytes, revision: await captureBookStateRevision(mac.folder) }) });
+  await sync(a, remote, current(a, red));
+  const commits = await commitCount(remote);
+  // The cover blob does not go up (offline, a full iCloud): no commit of the same state, and the next sync tries again.
+  const failing: SyncRemote = Object.assign(Object.create(remote), { putBlob: async () => { throw new Error('offline'); } });
+  assert.deepEqual((await sync(a, failing, current(a, blue))).pushed, []);
+  assert.equal(await commitCount(remote), commits);
+  assert.equal(await coverToOffer(a.folder, current(a, blue).cover), true);
+  assert.equal((await sync(a, remote, current(a, blue))).action, 'push');
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(blue));
+  // Another Mac edits the book and its cover; this Mac takes it, goes back to the state it offered blue for and pushes
+  // before its cover is made again (the old cover is of another state, so the push carries the tip's). The cover made
+  // then goes up, although this Mac offered the same bytes for that state before.
+  const original = await captureBookStateRevision(a.folder);
+  const caption0 = (await manifests(a)).photos.shore?.caption as string | undefined;
+  await copyBook(a, b);
+  await sync(b, remote);
+  await edit(b, caption('shore', 'Changed on the laptop'));
+  await sync(b, remote, current(b, green));
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  await edit(a, (files) => { if (caption0 === undefined) delete files.photoIndex.shore.caption; else files.photoIndex.shore.caption = caption0; });
+  assert.equal(await captureBookStateRevision(a.folder), original, 'the book is back at the state it offered blue for');
+  await sync(a, remote, { cover: async () => ({ bytes: green, revision: 'f'.repeat(64) }) });
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(green));
+  assert.equal((await sync(a, remote, current(a, blue))).action, 'push');
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(blue));
 });
 
 coreEach('Download counts the files and previews it brings, and one that is cancelled leaves nothing behind', async (t) => {

@@ -148,6 +148,41 @@ async function readMarks(path: string, text: string) {
 }
 
 /**
+ * The cover this Mac last put into a commit of the book, or found already there, with the book state revision it shows
+ * (`offeredCover`): a cover made here is pushed on its own only while it is new here for that state, so two Macs whose
+ * renders of one book differ by a few bytes never push their covers back and forth, while a later state may go back to
+ * an earlier cover. A pull of another state forgets it (`forgetOfferedCover`). Beside sync.json, not in it, for the
+ * reason `marksFile` gives; a missing or unreadable file only means that the next cover made here is offered once.
+ */
+const coverFile = 'sync-cover.json';
+const coverSchema = z.object({ version: z.literal(1), digest: sha256, revision: sha256 }).strict();
+export type OfferedCover = { digest: string; revision: string };
+
+/** The cover this Mac last offered for the book (`coverFile`), or undefined. */
+export async function offeredCover(folder: string): Promise<OfferedCover | undefined> {
+  const path = await syncFolder(folder, false).catch(() => undefined);
+  if (!path) return undefined;
+  try {
+    const parsed = coverSchema.safeParse(JSON.parse(await readFile(join(path, coverFile), 'utf8')));
+    return parsed.success ? { digest: parsed.data.digest, revision: parsed.data.revision } : undefined;
+  } catch { return undefined; }
+}
+
+/** Records the cover this Mac offered for the book at `revision` (`coverFile`). */
+export async function recordOfferedCover(folder: string, digest: string, revision: string) {
+  const known = await offeredCover(folder);
+  if (known?.digest === digest && known.revision === revision) return;
+  const path = (await syncFolder(folder, true))!;
+  await writeAtomically(path, coverFile, JSON.stringify(coverSchema.parse({ version: 1, digest, revision })) + '\n');
+}
+
+/** Forgets the cover this Mac offered (`coverFile`): the book is another state now. */
+export async function forgetOfferedCover(folder: string) {
+  const path = await syncFolder(folder, false).catch(() => undefined);
+  if (path) await rm(join(path, coverFile), { force: true });
+}
+
+/**
  * Why a sync record does not read. A later `version`, or fields this build does not know, mean a newer ImageFlow wrote
  * it: on 27 Nov an old build that macOS opened instead of the current one told the user to remove a sound record.
  * Updating opens the book again; removing the record is only for one that is damaged.
