@@ -54,6 +54,7 @@ import { captureBookPreview, checkBookRender } from './preview';
 import { maxPreviewEdge, PreviewError } from '../src/preview';
 import { askForPhotosAccess, chooseSyncTip, DocumentSession, macName, photosPrivacySettings } from './document-session';
 import { BookDownloads } from './downloads';
+import { DownloadDockProgress } from './dock-progress';
 import { cloneFromRemote, coverToOffer, describeSync, downloadName, originalsAway, unavailableStatus } from './sync-engine';
 import { BookDeletedError, BookDeleteError, BookNotDeletedError, remoteTips } from './sync-remote';
 import type { BookUsage, SyncRemote } from './sync-remote';
@@ -1760,9 +1761,11 @@ async function syncBooks(): Promise<SyncBook[]> {
 const downloadedBooks = new Set<string>();
 /** The books being downloaded (#305): the app's, so closing the window one was started in does not end it. */
 const downloads = new BookDownloads(() => publishDownloads());
+const downloadDockProgress = new DownloadDockProgress();
 function publishDownloads() {
   const value = downloads.list();
   for (const window of libraryWindows()) window.webContents.send(channels.downloadsChanged, value);
+  downloadDockProgress.update(value, () => [...libraryWindows(), ...BrowserWindow.getAllWindows()]);
 }
 /** Books whose Download is asking where to save (or which version): asked once, whichever window asks. */
 const choosingDownload = new Set<string>();
