@@ -92,6 +92,14 @@
     "f2425b861d7db43df830c3ef924eace40daf7ead7f6a93cb4e6988bff5415b00": {
       "template": "calendar",
       "app": "1.0.0-beta.41"
+    },
+    "1814f55130e523684a3498ba29c1c480450e17850b2d53767172225efd40ba3a": {
+      "template": "starter",
+      "app": "1.0.0-beta.44"
+    },
+    "ea00d8fbc7da15af30d12e3435bc2a7eb841e7f78683be51ef64a9d173c699b5": {
+      "template": "calendar",
+      "app": "1.0.0-beta.44"
     }
   }
 }
