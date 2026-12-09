@@ -26,11 +26,7 @@ import { FolderStore, folderRemote } from '../desktop/sync-store-folder';
 import { MemoryStore } from '../desktop/sync-store';
 import type { SyncStore } from '../desktop/sync-store';
 import { storeConformance } from './sync-store-conformance';
-import { s3Remote } from './s3-remote';
-import { FakeS3, fakeCredentials } from './s3-fake';
-import { credentialScope, MemoryCredentialStore } from '../desktop/sync-credentials';
 import { unavailableStatus } from '../desktop/sync-engine';
-import { S3Store } from '../desktop/sync-store-s3';
 import { StoreAccessError, StoreFullError } from '../desktop/sync-store';
 import { FakeCloudKit } from './cloudkit-fake';
 import { CloudKitStore } from '../desktop/sync-store-cloudkit';
@@ -45,7 +41,7 @@ import { FirstSync, settleSyncSetup, syncExcludedBook } from '../desktop/sync-st
 import { AutomaticRuns, AutoSync, autoSyncTiming, SyncInterruptedError } from '../desktop/sync-auto';
 import { SettingsStore } from '../desktop/settings';
 import { syncPatchError, syncSetupPatch } from '../desktop/sync-settings';
-import type { FolderSyncBackend, S3SyncBackend, SyncBackend } from '../src/settings';
+import type { FolderSyncBackend, SyncBackend } from '../src/settings';
 import { blobKeyPattern, bookPrefix, capturedAhead, changedProperties, commitKey, contentBlobKey, coverBlobKey, decideSync, deletedMarkerKey, deriveTips, factsAhead, isUnlocatedPath, NewerSyncFormatError, noProperties, originalBlobKey, portableManifests, projectManifests, proxyBlobKey, readBookTombstone, readCommitHeader, readRemoteIdentity, stateBlobSchema, tombstoneKey, withCaptureOf } from '../src/sync-snapshot';
 import type { CommitHeader, StateBlob } from '../src/sync-snapshot';
 import type { PhotoIndex, ProjectFiles } from '../src/project';
@@ -89,11 +85,10 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
 }
 
 // The engine tests (`each`) run against every store behind the same `StoreRemote`: the memory store here, and the
-// folder, S3 and iCloud (over a fake CloudKit) stores in processes of their own (tests/sync-folder-store.test.ts,
-// tests/sync-s3-store.test.ts, tests/sync-cloudkit-engine.test.ts), so the runs go side by side. Every other test
-// (`test`) runs once, here.
+// folder and iCloud (over a fake CloudKit) stores in processes of their own (tests/sync-folder-store.test.ts,
+// tests/sync-cloudkit-engine.test.ts), so the runs go side by side. Every other test (`test`) runs once, here.
 type Remote = StoreRemote;
-const store = (['folder', 's3', 'cloudkit'] as const).find((name) => name === process.env.IMAGEFLOW_SYNC_TEST_STORE) ?? 'memory';
+const store = (['folder', 'cloudkit'] as const).find((name) => name === process.env.IMAGEFLOW_SYNC_TEST_STORE) ?? 'memory';
 // This file takes a quarter of an hour on a CI runner, so `npm run test:unit` (every pull request) runs a core set:
 // `core` and `coreEach`, one test or so per feature and the ones that guard a user's data. Everything else (`test`,
 // `each`) runs with IMAGEFLOW_TEST_FULL=1, which `npm run test:unit:full` and `npm run test:desktop` (nightly) set.
@@ -106,7 +101,6 @@ const coreEach = (name: string, run: (t: TestContext) => Promise<void>) => runTe
 const each: typeof coreEach = full ? coreEach : async () => {};
 async function newRemote(root: string, name = 'Remote'): Promise<Remote> {
   if (store === 'memory') return memoryRemote();
-  if (store === 's3') return s3Remote();
   if (store === 'cloudkit') return new StoreRemote(new CloudKitStore(new FakeCloudKit(), { backoff: () => 0 }));
   await mkdir(join(root, name), { recursive: true });
   return folderRemote(join(root, name));
@@ -2876,95 +2870,28 @@ core('a sync folder inside a book is refused', async (t) => {
   assert.equal((await readSyncState(a.folder)).remoteId, undefined);
 });
 
-/** A bucket on a fake S3 server of the test's own, and one Mac's view of it: its settings, key and Application Support. */
-async function bucketWorld(t: TestContext, root: string) {
-  const fake = await new FakeS3().start();
-  t.after(() => fake.close());
-  fake.bucket('books');
-  const backend: S3SyncBackend = { kind: 's3', endpoint: fake.url, region: fake.region, bucket: 'books', prefix: 'ImageFlow/' };
-  const mac = async (name: string, secretAccessKey = fakeCredentials.secretAccessKey) => {
-    const credentials = new MemoryCredentialStore();
-    await credentials.write(credentialScope(backend), { ...fakeCredentials, secretAccessKey });
-    const support = join(root, name + ' Application Support');
-    // Each Mac reads its own copy of the setting, as from its own settings.json.
-    const service = new SyncService(() => ({ ...backend }), { credentials: () => credentials, cacheFolder: () => support, s3: { retryDelay: 1 } });
-    return { service, credentials, support };
-  };
-  return { fake, backend, mac };
-}
-
-core('two Macs sync a book with owned originals through a bucket, and a wrong key on one shows sign-in until it is corrected, without a restart', async (t) => {
-  const { root, a, b } = await world(t);
-  const { fake, backend, mac } = await bucketWorld(t, root);
-  const desktop = await mac('Desktop');
-  const laptop = await mac('Laptop', 'a secret typed wrong');
-  // The desktop pushes the book, with its owned original, to the bucket.
-  assert.equal((await syncWith(a, desktop.service)).action, 'initial-push');
-  const id = await bookId(a);
-  const keys = [...fake.bucket('books').keys()];
-  assert.ok(keys.includes('ImageFlow/remote.json'));
-  assert.ok(keys.some((key) => key.startsWith('ImageFlow/books/' + id + '/originals/')), 'the owned original is in the bucket');
-  const { remoteId } = await desktop.service.connect();
-  // The laptop's key is wrong: its service says sign-in needed, which the status bar shows and points at Settings.
-  const refused = await laptop.service.connect().catch((error) => error);
-  assert.ok(refused instanceof StoreAccessError && refused.reason === 'sign-in', String(refused));
-  assert.match(refused.message, /SignatureDoesNotMatch/);
-  // Corrected in Settings (the credential store): the next use takes it, with the same service.
-  await laptop.credentials.write(credentialScope(backend), fakeCredentials);
-  const connection = await laptop.service.connect();
-  assert.equal(connection.remoteId, remoteId);
-  await use(b);
-  const listed = (await remoteBooks(connection.remote)).find((book) => book.bookId === id)!;
-  await cloneFromRemote({ remote: connection.remote, tip: listed.tips[0], destination: b.folder, remoteId: connection.remoteId });
-  // Every owned original the desktop sent comes down to the laptop, whole (the engine checks each digest).
-  const downloaded = await on(b, (book) => downloadOriginals({ remote: connection.remote, book }));
-  const sent = keys.filter((key) => key.startsWith('ImageFlow/books/' + id + '/originals/'));
-  assert.ok(downloaded.includes('shore'));
-  assert.ok(downloaded.length >= sent.length && sent.length > 0, downloaded.length + ' downloaded, ' + sent.length + ' in the bucket');
-  assert.equal((await laptop.service.standing(b.folder)).sync, 'syncing');
-  // The key goes wrong again on the laptop: a book that syncs reads as unavailable with sign-in, and its status says so.
-  await laptop.credentials.write(credentialScope(backend), { ...fakeCredentials, secretAccessKey: 'changed elsewhere' });
-  const standing = await laptop.service.standing(b.folder);
-  assert.deepEqual([standing.sync, standing.access], ['unavailable', 'sign-in']);
-  assert.equal(unavailableStatus(standing.error!, standing.access).signIn, true);
-  // A remote the bucket refuses once it is in use (describeSync reads its commits) gives the same status.
-  const refusedRemote = new StoreRemote(new S3Store({ ...backend, credentials: { ...fakeCredentials, secretAccessKey: 'wrong' }, retryDelay: 1 }));
-  const wrongStatus = await describeSync(b.folder, refusedRemote);
-  assert.deepEqual([wrongStatus.state, wrongStatus.signIn], ['unavailable', true]);
-  await laptop.credentials.write(credentialScope(backend), fakeCredentials);
-  assert.equal((await laptop.service.standing(b.folder)).sync, 'syncing');
-  // Edits both ways: the laptop pushes, the desktop fast-forwards.
-  await edit(b, caption('shore', 'From the laptop, through the bucket'));
-  assert.equal((await syncWith(b, laptop.service)).action, 'push');
-  assert.equal((await syncWith(a, desktop.service)).action, 'fast-forward');
-  assert.equal((await manifests(a)).photos.shore.caption, 'From the laptop, through the bucket');
-  // Each Mac keeps the commit headers it read in its own Application Support, by remote and book.
-  for (const { support } of [desktop, laptop]) assert.deepEqual(await readdir(join(support, 'Sync Cache', remoteId)), [id + '.json']);
-  // And reads only headers it has not seen: the next sync fetches none it has.
-  fake.requests.length = 0;
-  assert.equal((await syncWith(a, desktop.service)).action, 'in-sync');
-  assert.equal(fake.requests.filter(({ method, key }) => method === 'GET' && key.includes('/snapshots/')).length, 0);
-});
-
-test('a bucket emptied and set up again while the app runs gets a new identity at the next use, and its books ask again', async (t) => {
+test('a sync folder emptied and set up again while the app runs gets a new identity at the next use, and its books ask again', async (t) => {
   const { root, a } = await world(t);
-  const { fake, mac } = await bucketWorld(t, root);
-  const desktop = await mac('Desktop');
-  await syncWith(a, desktop.service);
-  const before = (await desktop.service.connect()).remoteId;
-  assert.equal((await desktop.service.standing(a.folder)).sync, 'syncing');
-  // The bucket is emptied and another Mac writes a new remote.json.
-  fake.bucket('books').clear();
-  const other = await (await mac('Other')).service.connect();
+  const folder = join(root, 'Sync');
+  await mkdir(folder);
+  const backend: FolderSyncBackend = { kind: 'folder', path: folder };
+  const desktop = new SyncService(() => ({ ...backend }));
+  await syncWith(a, desktop);
+  const before = (await desktop.connect()).remoteId;
+  assert.equal((await desktop.standing(a.folder)).sync, 'syncing');
+  // The remote is emptied and another Mac writes a new remote.json.
+  await rm(folder, { recursive: true, force: true });
+  await mkdir(folder);
+  const other = await new SyncService(() => ({ ...backend })).connect();
   assert.notEqual(other.remoteId, before);
   // The running service reads it at its next use, also though its remote read the old one before.
-  assert.equal((await desktop.service.connect()).remoteId, other.remoteId);
-  assert.equal((await desktop.service.standing(a.folder)).sync, 'elsewhere', 'the book does not push under the old identity');
-  await assert.rejects(syncWith(a, desktop.service), SyncElsewhereError);
-  // Only remote.json changed: the store of the old remote.json is the same, and a new one under it is read too.
-  await fake.bucket('books').delete('ImageFlow/remote.json');
-  const third = await (await mac('Third')).service.connect();
-  assert.equal((await desktop.service.connect()).remoteId, third.remoteId);
+  assert.equal((await desktop.connect()).remoteId, other.remoteId);
+  assert.equal((await desktop.standing(a.folder)).sync, 'elsewhere', 'the book does not push under the old identity');
+  await assert.rejects(syncWith(a, desktop), SyncElsewhereError);
+  // Only remote.json changed: a new one under it is read too.
+  await rm(join(folder, 'remote.json'));
+  const third = await new SyncService(() => ({ ...backend })).connect();
+  assert.equal((await desktop.connect()).remoteId, third.remoteId);
 });
 
 core('iCloud: a Mac signed in to iCloud syncs with nothing to set up, and another Apple ID is another remote that asks first', async (t) => {
@@ -3571,26 +3498,6 @@ test('background uploads: one at a time per book, Stop Syncing cancels one clean
   await service.cancelUploads();
 });
 
-test('a push of an unchanged book over a bucket sends no request per file', async (t) => {
-  const { root, a } = await world(t);
-  const { fake, backend } = await bucketWorld(t, root);
-  const credentials = new MemoryCredentialStore();
-  await credentials.write(credentialScope(backend), fakeCredentials);
-  const service = new SyncService(() => backend, { credentials: () => credentials, cacheFolder: () => join(root, 'Support'), s3: { retryDelay: 1 } });
-  await ownBook(a);
-  await syncWith(a, service);
-  const previous = (await readSyncState(a.folder)).lastSynced!.stateDigest;
-  // A caption changes the book's state blob and nothing else: its content files, previews and originals are there.
-  await edit(a, caption('shore', 'Only a caption'));
-  fake.requests.length = 0;
-  assert.equal((await syncWith(a, service)).action, 'push');
-  const next = (await readSyncState(a.folder)).lastSynced!.stateDigest;
-  const perFile = fake.requests.filter(({ method, key }) => (method === 'HEAD' || method === 'GET' || method === 'PUT') &&
-    /\/(content|proxies|originals)\//.test(key) && !key.endsWith('/' + previous) && !key.endsWith('/' + next));
-  assert.deepEqual(perFile.map(({ method, key }) => method + ' ' + key), []);
-  assert.ok(fake.requests.length < 15, fake.requests.length + ' requests: ' + fake.requests.map(({ method, key, query }) => method + ' ' + key + '?' + query).join(', '));
-});
-
 test('a failed background upload is kept with what is left until an upload ends without, and an untrusted book uploads nothing by itself', async (t) => {
   const { a } = await world(t);
   const native = new FakeCloudKit();
@@ -3799,50 +3706,6 @@ test('Quit names the books whose originals are still uploading, and an upload th
   backend = { kind: 'folder', path: join(a.base, 'Elsewhere') };
   assert.equal(service.configured, true);
   assert.deepEqual(service.uploadState(a.folder), {});
-});
-
-test('one listing per sync over a bucket answers its commits, its blobs and its originals, and is gone after it', async (t) => {
-  const { root, a } = await world(t);
-  const { fake, backend } = await bucketWorld(t, root);
-  const credentials = new MemoryCredentialStore();
-  await credentials.write(credentialScope(backend), fakeCredentials);
-  const service = new SyncService(() => backend, { credentials: () => credentials, cacheFolder: () => join(root, 'Support'), s3: { retryDelay: 1 } });
-  await ownBook(a);
-  await syncWith(a, service);
-  await service.connect();
-  const lists = () => fake.requests.filter(({ method, query }) => method === 'GET' && query.has('list-type')).length;
-  fake.requests.length = 0;
-  assert.equal((await on(a, (book) => service.sync({ book, fetchOriginals: true }))).action, 'in-sync');
-  assert.equal(lists(), 1, 'an unchanged book: one listing, ' + fake.requests.map(({ method, key, query }) => method + ' ' + key + '?' + query).join(', '));
-  const tombstoneRequests = () => fake.requests.filter(({ key }) => key.endsWith('/deleted.json')).length;
-  assert.equal(tombstoneRequests(), 0, 'the listing answers whether the book was deleted');
-  // A status refresh: one listing of the book's commits alone (not of the whole book), and no request for its tombstone
-  // or marker: the book has commits, and a sync reads the tombstone from its listing before it pushes.
-  fake.requests.length = 0;
-  assert.equal((await describeSync(a.folder, (await service.connect()).remote)).state, 'in-sync');
-  const listings = fake.requests.filter(({ method, query }) => method === 'GET' && query.has('list-type'));
-  assert.equal(listings.length, 1, 'a status refresh: one listing, ' + fake.requests.map(({ method, key, query }) => method + ' ' + key + '?' + query).join(', '));
-  assert.match(listings[0].query.get('prefix') ?? '', /\/snapshots\/$/, 'of the commits only');
-  assert.equal(fake.requests.filter(({ key }) => key.endsWith('/deleted.json') || key.includes('deleted/')).length, 0);
-  // An unchanged book does not read its state again: the listing still has it, and this Mac has read it before.
-  fake.requests.length = 0;
-  assert.equal((await on(a, (book) => service.sync({ book }))).action, 'in-sync');
-  assert.equal(fake.requests.filter(({ method, key, query }) => method === 'GET' && !query.has('list-type') && key.includes('/content/')).length, 0,
-    'the state blob is not read: ' + fake.requests.map(({ method, key }) => method + ' ' + key).join(', '));
-  await edit(a, caption('shore', 'A caption'));
-  fake.requests.length = 0;
-  assert.equal((await on(a, (book) => service.sync({ book, fetchOriginals: true }))).action, 'push');
-  assert.equal(lists(), 1, 'a push: one listing');
-  // Outside a sync, a listing asks the bucket again.
-  fake.requests.length = 0;
-  await (await service.connect()).remote.listBook(await bookId(a), 'originals');
-  assert.equal(lists(), 1);
-  // A deleted book: the sync's listing has its tombstone, and the sync is refused; so is the status.
-  const { remote } = await service.connect();
-  await remote.deleteBook(await bookId(a));
-  await assert.rejects(on(a, (book) => service.sync({ book })), { name: 'BookDeletedError' });
-  assert.equal((await describeSync(a.folder, remote)).state, 'removed');
-  assert.deepEqual((await uploadAll(a, remote)).stopped, 'deleted');
 });
 
 // The library (#283): covers, Download, Delete from Sync and its tombstone on the other Macs.
@@ -4508,28 +4371,6 @@ test('a push from iCloud fast-forwards the open book, and waits like a focus whi
     await auto.settled();
   }
   assert.equal((await manifests(b)).photos.shore.caption, 'Pushed from the desktop');
-});
-
-test('what an automatic look costs over a bucket: a status read is one listing of the commits, and a sync only when it shows something to do', async (t) => {
-  const { root, a } = await world(t);
-  const { fake, backend } = await bucketWorld(t, root);
-  const credentials = new MemoryCredentialStore();
-  await credentials.write(credentialScope(backend), fakeCredentials);
-  const service = new SyncService(() => backend, { credentials: () => credentials, cacheFolder: () => join(root, 'Support'), s3: { retryDelay: 1 } });
-  await ownBook(a);
-  await syncWith(a, service);
-  const { remote } = await service.connect();
-  const described = (requests: typeof fake.requests) => requests.map(({ method, key, query }) => method + ' ' + key + (query.size ? '?' + query : '')).join(', ');
-  // A focus with nothing to do: the status alone. The first read after the push takes what it has not seen yet.
-  assert.equal((await describeSync(a.folder, remote)).state, 'in-sync');
-  fake.requests.length = 0;
-  assert.equal((await describeSync(a.folder, remote)).state, 'in-sync');
-  assert.deepEqual(fake.requests.map(({ method }) => method), ['GET'], described(fake.requests));
-  assert.match(fake.requests[0].query.get('prefix') ?? '', /\/snapshots\/$/, 'a listing of the commits');
-  // A sync, which an automatic look starts only when the status shows something to do: one listing of the whole book.
-  fake.requests.length = 0;
-  assert.equal((await on(a, (book) => syncBook({ remote, book, fastForwardOnly: true }))).action, 'in-sync');
-  assert.ok(fake.requests.length <= 3, described(fake.requests));
 });
 
 test('the pull gate is read again as a fast-forward is applied: an editor opened while the sync read the remote defers it, with nothing lost', async (t) => {

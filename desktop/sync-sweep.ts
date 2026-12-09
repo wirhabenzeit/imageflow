@@ -17,7 +17,7 @@ import type { StoreEntry } from './sync-store';
  * A blob is also kept while it is younger than the period by the store's time of last change, so a Mac in the middle of
  * a push, which uploads blobs before its commit, loses nothing; and while another book's tip names the same original
  * without having it yet (a copy still copying it from the book it was made from). Of a book deleted from sync it
- * deletes everything but the tombstone (only a bucket has such remains: iCloud deletes the zone).
+ * deletes everything but the tombstone (only stores without zone deletion have such remains: iCloud deletes the zone).
  *
  * The grace period does not protect a blob that a push reuses instead of uploading (a photo removed long ago and added
  * again), so Clean Up reads the book's commits again right before it deletes and keeps whatever they keep by then. What

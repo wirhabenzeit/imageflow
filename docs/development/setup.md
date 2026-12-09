@@ -22,11 +22,9 @@ The built-in sample books share their photographs. The files live once in `sampl
 
 Set `IMAGEFLOW_TEMPLATES` to use another template library folder.
 
-Sync ships ([ADR 0012](../decisions/0012-sync-backend-and-library.md)): **Settings → Sync** chooses the backend this Mac syncs every book through, an S3-compatible bucket with its access key and Test Connection; **File → Sync** starts and stops syncing a book; the Sync window turns books on and off and deletes them from that backend; and the Start window is the library, which downloads them. **iCloud** is listed in Settings → Sync by a build entitled to it, that is one signed with the Developer ID provisioning profile (`docs/signing.md`); in `npm run dev` and ad-hoc builds it is not offered, and a settings file that names iCloud leaves sync off. One flag offers what a release does not:
+Sync ships ([ADR 0012](../decisions/0012-sync-backend-and-library.md)): **Settings → Sync** enables iCloud sync on this Mac; **File → Sync** starts and stops syncing a book; the Sync window turns books on and off and deletes them from sync; and the Start window is the library, which downloads them. **iCloud** is listed in Settings → Sync by a build entitled to it, that is one signed with the Developer ID provisioning profile (`docs/signing.md`); in `npm run dev` and ad-hoc builds it is not offered, and a settings file that names iCloud leaves sync off. One flag offers what a release does not:
 
 - `IMAGEFLOW_SYNC_FOLDER=1` lists **Folder**, a backend over a local folder for development and tests. A `settings.json` that names a folder (`"sync": { "kind": "folder", "path": "/abs/path" }`) is used with or without the flag, which is how the smoke tests set it up.
-
-`IMAGEFLOW_SYNC_CREDENTIALS=memory` keeps a bucket's key in memory instead of the keychain in a development build.
 
 `IMAGEFLOW_SYNC_IDLE_MS=<ms>` shortens how long a development build waits after a save before a book pushes by itself (30 s otherwise), and `IMAGEFLOW_SYNC_TEST_SLOW_MS=<ms>` makes each automatic sync wait that long at its start while it holds the book, as a slow remote would, so an edit can meet it. `IMAGEFLOW_SYNC_POLL_MS=<ms>` shortens how often an open book looks at the remote by itself (every minute otherwise). A packaged app ignores all three.
 

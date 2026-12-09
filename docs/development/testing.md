@@ -20,27 +20,11 @@ The smoke runner defaults to invisible windows: no native focus, fullscreen, Doc
 
 Packaged checks cover document registration, Finder open events, proof and print export, linked sources and the MCP bridge. Use `npm run test:packaged:existing` to test an existing build. Packaged checks include Finder integration and the visible MCP context test, so run them on an isolated desktop too.
 
-## Sync through an S3-compatible bucket
+## Sync testing
 
-The S3 store (`desktop/sync-store-s3.ts`) is tested against an in-process fake server (`tests/s3-fake.ts`) that checks every request's SigV4 signature and payload SHA-256 and injects failures; `npm run test:unit` runs the store conformance suite against it, and the core set of the sync engine scenarios (`core` and `coreEach` in `tests/sync.test.ts`, about 30 tests) against the memory store. The rest of that file (`test`, `each`) runs only in the full run: add new sync tests there unless they guard a user's data or are the one test of a feature. `npm run test:unit:full` runs all of them, also against the folder store, the fake S3 server and the fake CloudKit, which takes several minutes; `npm run test:desktop`, and so the nightly run, includes it.
+`npm run test:unit` runs the store conformance suite against the memory, folder and fake CloudKit stores, and the core set of the sync engine scenarios (`core` and `coreEach` in `tests/sync.test.ts`, about 30 tests) against the memory store. The rest of that file (`test`, `each`) runs only in the full run: add new sync tests there unless they guard a user's data or are the one test of a feature. `npm run test:unit:full` runs all of them, also against the folder store and the fake CloudKit, which takes several minutes; `npm run test:desktop`, and so the nightly run, includes it.
 
-The same tests run against a real bucket when these variables name one, which is how the spike of #281 is run against R2, B2, MinIO or S3. Use a bucket (or a prefix) for tests only and a key limited to it; each run writes below `<prefix>run-<uuid>/` and deletes what it wrote at the end.
-
-```sh
-export IMAGEFLOW_S3_TEST_ENDPOINT=https://<account>.r2.cloudflarestorage.com   # https, or http://127.0.0.1:9000 for a local MinIO
-export IMAGEFLOW_S3_TEST_REGION=auto                     # us-east-1, auto for R2, the bucket's region for B2 (us-west-004, …)
-export IMAGEFLOW_S3_TEST_BUCKET=imageflow-test
-export IMAGEFLOW_S3_TEST_ACCESS_KEY_ID=…
-export IMAGEFLOW_S3_TEST_SECRET_ACCESS_KEY=…
-export IMAGEFLOW_S3_TEST_PREFIX=imageflow-test/          # optional
-export IMAGEFLOW_S3_TEST_ADDRESSING=path                 # optional: path or virtual
-export IMAGEFLOW_S3_TEST_REPORT=s3-spike-r2.json         # optional: the spike's answers as JSON
-npm run test:unit:full
-```
-
-`tests/sync-s3-real.test.ts` answers the spike's questions (conditional writes, checksum verification, addressing, listing right after a put, a large single PUT) as test diagnostics and in the report file. Never commit the variables or the report's endpoint if it names an account.
-
-In the app, Settings → Sync offers an S3-compatible bucket; iCloud only in a build signed with the provisioning profile, and a folder only with `IMAGEFLOW_SYNC_FOLDER=1` (see [setup](setup.md)). Development builds can keep the bucket's access key in memory instead of the keychain with `IMAGEFLOW_SYNC_CREDENTIALS=memory`. The sync smokes (`smoke-sync`, `smoke-sync-auto`, `smoke-sync-settings`, `smoke-library`) set the folder backend up in a profile's `settings.json`. `smoke-sync-settings` also counts the storage and runs Clean Up over the fake S3 server. Clean Up's grace period is tested by passing a later `now` to `planCleanUp` (`desktop/sync-sweep.ts`) instead of ageing objects, so the sweep tests run against every store (`each` in `tests/sync.test.ts`). `smoke-sync` turns *Sync automatically* off, so every sync in it is one it asks for; `smoke-sync-auto` covers automatic sync with a short idle wait (`IMAGEFLOW_SYNC_IDLE_MS`) and automatic syncs slowed down (`IMAGEFLOW_SYNC_TEST_SLOW_MS`), so an edit meets one; `smoke-sync-poll` a book in the background that takes another Mac's changes by itself within a short look interval (`IMAGEFLOW_SYNC_POLL_MS`), with the sync state and warnings agents see over MCP.
+In the app, Settings → Sync offers iCloud only in a build signed with the provisioning profile, and a folder only with `IMAGEFLOW_SYNC_FOLDER=1` (see [setup](setup.md)). The sync smokes (`smoke-sync`, `smoke-sync-auto`, `smoke-sync-settings`, `smoke-library`) use the folder backend. Clean Up's grace period is tested by passing a later `now` to `planCleanUp` (`desktop/sync-sweep.ts`) instead of ageing objects, so the sweep tests run against every store (`each` in `tests/sync.test.ts`). `smoke-sync` turns *Sync automatically* off, so every sync in it is one it asks for; `smoke-sync-auto` covers automatic sync with a short idle wait (`IMAGEFLOW_SYNC_IDLE_MS`) and automatic syncs slowed down (`IMAGEFLOW_SYNC_TEST_SLOW_MS`), so an edit meets one; `smoke-sync-poll` a book in the background that takes another Mac's changes by itself within a short look interval (`IMAGEFLOW_SYNC_POLL_MS`), with the sync state and warnings agents see over MCP.
 
 Push notifications from iCloud (#284) need a signed build with the `aps-environment` entitlement: the unit tests cover the subscription over the fake CloudKit and the scheduler that a push starts, not the push itself.
 
@@ -80,7 +64,7 @@ Older benchmarks are kept beside it; none of them runs in CI. `bench-insert.mjs`
 
 ## Environment variables
 
-Variables that tests, smoke scripts and development builds read. A packaged app ignores the ones that only serve tests and development: `IMAGEFLOW_SYNC_CREDENTIALS`, `IMAGEFLOW_SYNC_IDLE_MS`, `IMAGEFLOW_SYNC_POLL_MS`, the `IMAGEFLOW_SYNC_TEST_*` delays, `IMAGEFLOW_LIGHTROOM_MODULES`, `IMAGEFLOW_BENCHMARK`, and the `IMAGEFLOW_DEV_*` and preview-rendering variables. It does read `IMAGEFLOW_SYNC_FOLDER`.
+Variables that tests, smoke scripts and development builds read. A packaged app ignores the ones that only serve tests and development: `IMAGEFLOW_SYNC_IDLE_MS`, `IMAGEFLOW_SYNC_POLL_MS`, the `IMAGEFLOW_SYNC_TEST_*` delays, `IMAGEFLOW_LIGHTROOM_MODULES`, `IMAGEFLOW_BENCHMARK`, and the `IMAGEFLOW_DEV_*` and preview-rendering variables. It does read `IMAGEFLOW_SYNC_FOLDER`.
 
 | Variable | Read by | What it does |
 | --- | --- | --- |
@@ -91,9 +75,8 @@ Variables that tests, smoke scripts and development builds read. A packaged app 
 | `SMOKE_OTHER` | `scripts/smoke-layout-picture-cache.mjs` | The ID of the spread the script moves to and back from (default `last-notes`). |
 | `IMAGEFLOW_HIDE_WINDOW` | the app | `1` keeps windows hidden and out of the Dock, with no native focus or dialogs. The smoke runner sets it unless `--visible` is given. |
 | `IMAGEFLOW_TEST_FULL` | `tests/sync.test.ts` | `1` runs every sync scenario, not the core set. Set by `npm run test:unit:full`. |
-| `IMAGEFLOW_SYNC_TEST_STORE` | `tests/sync.test.ts` | `folder`, `s3` or `cloudkit`: the store the sync scenarios run against (memory otherwise). Set by `tests/sync-folder-store.test.ts` and its siblings, which `--store=` of `scripts/test-unit.mjs` selects. |
-| `IMAGEFLOW_S3_TEST_*` | `tests/s3-remote.ts` | A real bucket for the S3 tests; see [above](#sync-through-an-s3-compatible-bucket). |
-| `IMAGEFLOW_SYNC_FOLDER`, `IMAGEFLOW_SYNC_CREDENTIALS`, `IMAGEFLOW_SYNC_IDLE_MS`, `IMAGEFLOW_SYNC_POLL_MS` | the app | The folder backend, keys kept in memory, and shorter waits for automatic sync; see [setup](setup.md). A packaged app reads only the first. |
+| `IMAGEFLOW_SYNC_TEST_STORE` | `tests/sync.test.ts` | `folder` or `cloudkit`: the store the sync scenarios run against (memory otherwise). Set by `tests/sync-folder-store.test.ts` and `tests/sync-cloudkit-engine.test.ts`, which `--store=` of `scripts/test-unit.mjs` selects. |
+| `IMAGEFLOW_SYNC_FOLDER`, `IMAGEFLOW_SYNC_IDLE_MS`, `IMAGEFLOW_SYNC_POLL_MS` | the app | The folder backend and shorter waits for automatic sync; see [setup](setup.md). A packaged app reads only the first. |
 | `IMAGEFLOW_SYNC_TEST_SLOW_MS` | the app | Makes each automatic sync wait this long at its start, so a test's edit meets one (`smoke-sync-auto`, `smoke-sync-sending`). |
 | `IMAGEFLOW_SYNC_TEST_SENDING_MS` | the app | Makes a sync wait this long while it sends its previews, so `smoke-sync-sending` can read, save and stop during a long first sync. |
 | `IMAGEFLOW_SYNC_TEST_DOWNLOAD_MS` | the app | Slows a library download down, so `smoke-library` sees its progress. |

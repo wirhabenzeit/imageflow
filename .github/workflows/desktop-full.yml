@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        store: [sync-folder-store, sync-s3-store, sync-cloudkit-engine]
+        store: [sync-folder-store, sync-cloudkit-engine]
     steps:
       - uses: actions/checkout@v6
         with:

@@ -846,8 +846,8 @@ export class DocumentSession {
     if (this.syncing) { this.publishSync({ ...this.syncView, folder: name, syncing: true, message: notice }); return; }
     const remote = standing.connection?.remote;
     const described = remote ? await describeSync(this.book.folder, remote) : unavailableStatus(standing.error ?? 'The remote cannot be read.', standing.access);
-    // A sync that found the book deleted from sync stays the status until the user decides: over a bucket a status
-    // read does not see a tombstone over commits another Mac pushed after the deletion (#283).
+    // A sync that found the book deleted from sync stays the status until the user decides: over a store without a
+    // change feed a status read does not see a tombstone over commits another Mac pushed after the deletion (#283).
     let status = this.removed && described.state !== 'unavailable' ? { state: 'removed' as const, pendingOriginals: 0 } : described;
     let matchedConflicts: MergeConflict[] | undefined;
     if (status.state === 'diverged' && status.tipId && this.autoConflict) {

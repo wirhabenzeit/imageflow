@@ -96,7 +96,7 @@ export function deleteFromSyncQuestion({ title, backend, here, away, removing }:
 /**
  * What a book asks when it opens as a copy of a book that syncs (`SyncService.copyOfSyncedBook`): its sync record is
  * the package's, so a copy, or a move that made a new package, has none. `original` is the package on this Mac that
- * syncs as that book, when there is one: syncing this copy then stops it. iCloud is named as such; a folder or bucket
+ * syncs as that book, when there is one: syncing this copy then stops it. iCloud is named as such; a sync folder
  * by its name in quotes. Buttons: sync this copy as the book (0), make it a separate book (1), don't sync (2), and
  * Not Now (3), which Escape picks, so dismissing it saves no answer.
  */

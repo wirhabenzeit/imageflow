@@ -6,7 +6,7 @@ import type { ControlItem } from './controls';
 import type { PageSide, ProjectFiles, Values } from './project';
 import type { AuthoringCheckRequest, AuthoringCheckResult } from './authoring-check';
 import type { ImportMode, SourceStatus } from './source-locations';
-import type { AppSettings, ICloudSyncBackend, S3SyncBackend, SettingsPane } from './settings';
+import type { AppSettings, ICloudSyncBackend, SettingsPane } from './settings';
 import type { LibraryEntry, LibraryImportResult, NewBookChoice } from './library';
 import type { CoverFormat, CoverResolution } from './cover';
 import type { MergeConflict, MergeSide } from './sync-merge';
@@ -57,7 +57,7 @@ export const channels = {
   lightroom: 'lightroom:state', lightroomChanged: 'lightroom:changed', lightroomInstall: 'lightroom:install', lightroomLaunch: 'lightroom:launch',
   lightroomOutdated: 'lightroom:outdated', lightroomOutdatedChanged: 'lightroom:outdated-changed',
   photosAccess: 'photos:access', sourceIcons: 'sources:icons',
-  syncBackend: 'sync:backend', saveSyncBackend: 'sync:save-backend', testSyncConnection: 'sync:test-connection', showSync: 'sync:show', syncBooks: 'sync:books', syncBooksChanged: 'sync:books-changed', syncBookStatus: 'sync:book-status', syncBookSize: 'sync:book-size', syncBookUnused: 'sync:book-unused', manageSyncStorage: 'sync:manage-storage', syncCleanUpPlan: 'sync:clean-up-plan', syncCleanUp: 'sync:clean-up',
+  syncBackend: 'sync:backend', saveSyncBackend: 'sync:save-backend', showSync: 'sync:show', syncBooks: 'sync:books', syncBooksChanged: 'sync:books-changed', syncBookStatus: 'sync:book-status', syncBookSize: 'sync:book-size', syncBookUnused: 'sync:book-unused', manageSyncStorage: 'sync:manage-storage', syncCleanUpPlan: 'sync:clean-up-plan', syncCleanUp: 'sync:clean-up',
 } as const;
 
 export type OpenAction = 'open' | 'new' | 'reload';
@@ -85,9 +85,9 @@ export type SyncStatus = {
    * Originals a commit named a week or more ago that never arrived, in words: which Mac never uploaded them (#283).
    */
   neverUploaded?: string;
-  /** With `unavailable`: the remote refused this Mac's credentials, which Settings → Sync fixes. */
+  /** With `unavailable`: the remote requires sign-in (such as signing in to iCloud), which Settings → Sync explains. */
   signIn?: true;
-  /** With `unavailable`: the settings name no bucket there (missing, another region or endpoint); Settings → Sync fixes it. */
+  /** With `unavailable`: the configured sync settings cannot be used as-is; Settings → Sync fixes it. */
   checkSettings?: true;
 };
 /**
@@ -195,28 +195,21 @@ export type ProjectSummary = ProjectFiles & {
 export type ImportCounts = { photos: number; texts: number; files: number; skipped: number; failed: number; existing?: number; heic?: number };
 export type Result<T> = { value: T } | { error: string; code?: 'BOOK_BUSY' };
 /**
- * Settings → Sync (#281; `available` is always true since #283). The renderer sends an access key to the main
- * process when it is entered and never gets it back: only whether one is stored, and the last characters of its ID.
+ * Settings → Sync (#292, #306): `icloud` is present only in a build entitled to iCloud, saying whether this Mac can use
+ * it now and why not (signed out, iCloud off for ImageFlow, restricted) when it cannot.
  */
-/**
- * `icloud` is there only in a build entitled to iCloud (#292): whether this Mac can use it now, and why not (signed
- * out, iCloud off for ImageFlow, restricted) when it cannot.
- */
-export type SyncBackendState = { available: boolean; credentials?: { stored: true; accessKeyEnd: string }; icloud?: { available: boolean; message?: string };
+export type SyncBackendState = { available: boolean; icloud?: { available: boolean; message?: string };
   /** Why the configured backend is not used by this build (iCloud in a build without its entitlements), which leaves sync off. */
   unusable?: string;
   /** Whether the folder backend is offered (development and tests, `IMAGEFLOW_SYNC_FOLDER=1`). */
   folder?: true };
-export type SyncCredentialsInput = { accessKeyId: string; secretAccessKey: string };
-export type SyncBackendRequest = { backend: S3SyncBackend; credentials?: SyncCredentialsInput } | { backend: ICloudSyncBackend };
-/** What Test Connection found: see `ConnectionReport` in desktop/sync-store-s3.ts. */
+export type SyncBackendRequest = { backend: ICloudSyncBackend };
 /** What Clean Up would free (#285): unused originals, previews and covers past the grace period, and what is left of deleted books. */
 /** What a book takes up on the remote, in all and by kind; the rest is its versions. */
 export type BookStorage = { bytes: number; originals: number; previews: number; covers: number };
 /** Bytes Clean Up can free `now` and `later`, the latter between two times (ms). */
 export type UnusedStorage = { now: number; later: number; from?: number; until?: number };
 export type SyncCleanUpPlan = { bytes: number; objects: number; books: number; deletedBooks: number; skipped: number };
-export type SyncConnectionReport = { conditionalWrites: 'enforced' | 'ignored' | 'unsupported'; checksums: 'verified' | 'not-verified'; addressing: 'path' | 'virtual' };
 /**
  * The shared Undo history. `reset` says why it is empty although the book had steps (LOG-089): a sync pull from another
  * Mac (`sync-pull`) or a change made outside ImageFlow (`outside-change`) replaced the book, and the earlier steps,
@@ -276,7 +269,7 @@ export type RecentDocument = { id: string; path: string; title: string; openedAt
   syncExcluded?: true };
 /**
  * The books on the configured remote (#283), from one listing: each by its lineage, deleted from sync (`deleted`, its
- * tombstone) or marked by a newer ImageFlow (`newer`). `name` is what the app calls the backend ("iCloud", the bucket).
+ * tombstone) or marked by a newer ImageFlow (`newer`). `name` is what the app calls the backend ("iCloud", or the folder name).
  */
 export type LibraryRemote = { remoteId: string; name: string; books: { bookId: string; deleted?: true; newer?: true }[] };
 /**
@@ -407,11 +400,10 @@ export type DesktopApi = {
   onSettingsPane(listener: (pane: SettingsPane) => void): () => void;
   // Settings sizes its native window to the current pane's content height.
   fitSettings(height: number): Promise<void>;
-  // Settings → Sync: the backend's credentials and its connection test (main process only holds the secret).
+  // Settings → Sync.
   syncBackendState(): Promise<Result<SyncBackendState>>;
-  /** Saves the backend with credentials when given (otherwise those stored for it); null removes both. */
+  /** Saves the backend; null turns sync off. */
   saveSyncBackend(request: SyncBackendRequest | null): Promise<Result<SyncBackendState>>;
-  testSyncConnection(request: SyncBackendRequest): Promise<Result<SyncConnectionReport>>;
   // The Sync window (#307): the books on this Mac and on the remote, with what sync does with each.
   showSync(): Promise<void>;
   /** What sync does now with the books it is busy with, or that are open; no request to the remote. */

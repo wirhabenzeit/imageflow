@@ -11,11 +11,11 @@ const out = join(root, '.build', 'unit');
 await rm(out, { recursive: true, force: true });
 // The sync engine scenarios (tests/sync.test.ts) take a quarter of an hour on a CI runner. Without `--full` only their
 // core set runs, against the memory store; `--full` (`npm run test:unit:full`, and `npm run test:desktop`, which the
-// nightly workflow runs) runs all of them, and again against the folder, S3 and iCloud stores. Each store's own
+// nightly workflow runs) runs all of them, and again against the folder and iCloud stores. Each store's own
 // conformance tests run every time.
 //
 // The nightly workflow runs the parts of `--full` in jobs of their own: `--full --without-stores` is everything but the
-// reruns, and `--full --store=sync-s3-store` one of them (storeReruns in scripts/test-parts.mjs).
+// reruns, and `--full --store=sync-cloudkit-engine` one of them (storeReruns in scripts/test-parts.mjs).
 const full = process.argv.includes('--full');
 const withoutStores = process.argv.includes('--without-stores');
 const store = process.argv.find((arg) => arg.startsWith('--store='))?.slice('--store='.length);

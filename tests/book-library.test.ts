@@ -15,11 +15,9 @@ import { memoryRemote, remoteTips, StoreRemote } from '../desktop/sync-remote';
 import { CloudKitStore } from '../desktop/sync-store-cloudkit';
 import { MemoryKeyIndexCache } from '../desktop/sync-key-index';
 import { MemoryHeaderCache } from '../desktop/sync-header-cache';
-import { S3Store } from '../desktop/sync-store-s3';
 import { commitHeaderVersion, contentBlobKey, coverBlobKey, NewerSyncFormatError } from '../src/sync-snapshot';
 import type { CommitHeader } from '../src/sync-snapshot';
 import { FakeCloudKit } from './cloudkit-fake';
-import { FakeS3, fakeCredentials } from './s3-fake';
 import { createHash } from 'node:crypto';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -239,20 +237,6 @@ test('listing a library of several remote-only books over iCloud does not list a
   await libraryBook(remote, ids[0]);
   await libraryBook(remote, ids[0]);
   assert.equal(native.calls.filter((call) => call === 'changes').length, 2, 'the book’s zone, then only what changed');
-});
-
-test('listing a library over a bucket takes two listings, whatever the number of books, and reads only the deleted book’s tombstone', async (t) => {
-  const fake = await new FakeS3().start();
-  t.after(() => fake.close());
-  fake.bucket('books');
-  const remote = new StoreRemote(new S3Store({ endpoint: fake.url, region: fake.region, bucket: 'books', prefix: 'ImageFlow/', credentials: fakeCredentials, retryDelay: 1 }));
-  const ids = await library(remote);
-  const id = await remote.remoteId();
-  fake.requests.length = 0;
-  const listed = await libraryListing(remote, id, 'books');
-  assert.deepEqual(listed.books.filter(({ deleted }) => deleted).map(({ bookId }) => bookId), [ids[4]]);
-  const methods = fake.requests.map(({ method }) => method);
-  assert.equal(methods.filter((method) => method === 'GET').length, 2 + 1, 'the books, the deletion markers, and one tombstone');
 });
 
 test('every IPC channel has a name of its own, so no handler is registered twice', () => {

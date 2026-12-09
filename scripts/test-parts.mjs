@@ -1,7 +1,7 @@
 // The parts the nightly workflow (.github/workflows/desktop-full.yml) splits the complete suite into.
 
 /** Test files that run the sync engine's scenarios again, each against another store: minutes each on a CI runner. */
-export const storeReruns = ['sync-folder-store', 'sync-s3-store', 'sync-cloudkit-engine'];
+export const storeReruns = ['sync-folder-store', 'sync-cloudkit-engine'];
 
 /** The names of one shard of `count`: every `count`th, so slow neighbours are spread. All shards together are all names. */
 export function shardOf(names, shard) {

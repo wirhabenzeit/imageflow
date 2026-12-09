@@ -108,7 +108,7 @@ export class CloudKitError extends Error {
 }
 /**
  * iCloud cannot be used now (offline, signed out, unavailable, a build without the entitlements): a `StoreAccessError`,
- * so the sync status reads it like an S3 bucket out of reach or refusing its key.
+ * so the sync status classifies it uniformly across stores.
  */
 export class CloudKitAccessError extends StoreAccessError {
   readonly cloudKitReason: CloudKitReason;
