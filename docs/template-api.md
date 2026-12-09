@@ -196,6 +196,7 @@ The app bundles `index.tsx` with esbuild. `react` and `imageflow` are provided b
 | Example | Shows |
 | --- | --- |
 | `minimal.tsx` | **Quickstart.** One layout with a full-bleed photo, an editable heading, a book setting and a page number. |
+| `page-layouts.tsx` | Reusable `page()` layouts with `<Page>`, `markdown: 'inline'` on-page text (`ctx.Text`) and photo captions (`ctx.Caption`). |
 | `photo-story.tsx` | Photo and story, text continuation across layouts, chapter anchors and a contents layout. |
 | `grid-bleed.tsx` | A photo grid inside the safe area and a full-bleed panorama with a caption. |
 | `generated-element.tsx` | Generated SVG content from element parameters, edited by clicking it. |
@@ -352,7 +353,7 @@ export default defineTemplate({
 
 ### Declaring layouts
 
-Declare `spreads` as a function of `{ spread, page }`. Use `spread()` for a full spread and `page()` for a reusable single page; see [Page layouts](#page-layouts). Its `spread` builder types each layout's `ctx.params`, `ctx.boxes`, `ctx.elements` and edit paths from the layout's own declarations, and `ctx.document` from the template's `parameters`, so the document settings are declared once. `defineTemplate` calls the function and validates the resulting record; the builder itself only exists for TypeScript and returns the declaration (`page()` also sets `span: 'page'`).
+`spreads` holds all interior layouts of the template — both full-spread layouts and single-page layouts. Declare it as a function of `{ spread, page }`: use `spread()` for a full spread and `page()` for a reusable single page (see [Page layouts](#page-layouts)). Stored project data and MCP commands refer to a layout's key in `spreads` as `definition`. The `spread` and `page` builders type each layout's `ctx.params`, `ctx.boxes`, `ctx.elements` and edit paths from the layout's own declarations, and `ctx.document` from the template's `parameters`, so the document settings are declared once. `defineTemplate` calls the function and validates the resulting record; the builders themselves only exist for TypeScript and return the declaration (`page()` also sets `span: 'page'`).
 
 `spreads` can also be a plain record. Its spreads are then typed only broadly (`UntypedRenderContext`), unless they come from `spreadFor(documentParameters)`, which returns the same builder for spreads declared outside `defineTemplate`, such as in their own files. Pass it the same object as the template's `parameters`: a spread typed with document parameters the template does not declare, or declares with values the spread could not accept (a number for a string, an enum with more options), fails type checking, whether `spreads` is a record or a function that returns it, and the Book check warns about it (`declaration-document-mismatch`), because `ctx.document` would lack those values at runtime.
 
@@ -1809,6 +1810,114 @@ At export:
 - The format's checks: page count rule, transparency policy, fonts, resolution of each placed photo, file size. A page count the format does not take, or book ends that do not fit it (`page-sequence`), is a warning while the book is edited and checked, naming the pages to fill or remove ("2 pages to fill before export, or 2 pages to remove"); export and the proof report it as an error. A layout of the wrong kind or side for the format (`layout-format-mismatch`) is an error everywhere.
 
 Errors in edit mode appear in Book check. PDF export reports layout errors and PDF preflight failures, then asks whether to export anyway. It still requires a successful render and correct PDF page count and dimensions. Warnings do not require confirmation.
+
+### Finding codes
+
+Book check, PDF export and `check_book` report findings with stable kebab-case codes (template findings from `issue()` are prefixed with `template:`). Tool-call failures use SCREAMING_SNAKE error codes instead ([Authoring workflow](#verifying)).
+
+#### Template and declarations
+
+| Code | Meaning |
+| --- | --- |
+| `template-compile-error` | Template TSX/CSS failed to compile or bundle. |
+| `template-declaration-invalid` | Template declaration failed schema validation. |
+| `template-id-mismatch` | Template `id` differs from the book's saved template ID. |
+| `template-dependencies` | Template npm dependencies are missing or out of date. |
+| `template-preview-aspect` | Template `preview` image aspect ratio differs from the default format. |
+| `template-preview-invalid` | Template `preview` image is missing, unreadable or too large. |
+| `declaration-unknown-property` | Unknown property in a declaration, with a "did you mean" hint. |
+| `declaration-document-mismatch` | A `spreadFor` layout expects document parameters the template does not match. |
+| `declaration-control-missing` | `controls` references a parameter ID not declared in that scope. |
+| `declaration-control-cycle` | `controls` `when` conditions form a cycle. |
+| `declaration-ends-missing` | A `single-pages` format has no layout allowed on a book end. |
+| `declaration-span-unused` | A declared layout's `span` cannot be used in any format of the template. |
+| `typescript-error` | TypeScript diagnostic reported when `check_book` runs with `typescript: true`. |
+| `typescript-unavailable` | TypeScript checking could not run. |
+
+#### Book, sequence and layouts
+
+| Code | Meaning |
+| --- | --- |
+| `book-empty` | The book has no spreads yet. |
+| `format-unavailable` | The saved format ID is no longer offered by the template. |
+| `page-sequence` | Page count or book ends do not fit the format (warning in edit/check, error in export/proof). |
+| `layout-format-mismatch` | A spread or page uses a layout whose `span` or `sides` do not fit the format. |
+| `layout-render-failed` | A spread or page layout threw while rendering. |
+| `layout-error` / `layout-warning` | General layout render error or warning without a narrower code. |
+| `render-impure` | Render read time, randomness or other state outside its inputs. |
+| `outside-bleed` | A rendered box or element extends outside the spread's bleed. |
+| `parameter-invalid` | A saved parameter value does not fit the current declaration. |
+| `content-undeclared` | Saved box content does not match any box of the template. |
+| `element-undeclared` | Saved element settings do not match any element of the template. |
+| `edit-path-unknown` | `ctx.edit()` references an undeclared parameter path. |
+| `anchor-missing` | `ctx.book.anchor(id)` looked up an anchor no spread declares. |
+| `anchor-ambiguous` | Several spreads declare the same anchor ID requested by `ctx.book.anchor(id)`. |
+| `facing-cycle` | Both sides of a split sheet called `ctx.facing()`. |
+| `credit-conflict` | Two spreads declared the same credit ID with different text or URL. |
+| `credit-unprinted` | A declared credit is not marked with `data-credits` on any page. |
+| `template:<code>` | Custom finding reported by the template via `issue({ code, message })`. |
+| `template-issue-invalid` | Malformed `issue()` payload or raw `data-issue` attribute. |
+
+#### Photos, rendered pictures and sources
+
+| Code | Meaning |
+| --- | --- |
+| `photo-box-empty` | A photo box has no photo assigned. |
+| `photo-set-below-min` | A photo set holds fewer than its declared `min` photos. |
+| `photo-set-over-max` | A photo set holds more than its declared `max` photos (excess photos do not print). |
+| `photo-resolution-low` | A placed photo prints below the format's minimum resolution. |
+| `photo-missing` | The assigned photo ID is missing from the book. |
+| `photo-decode-failed` | A photo image could not be decoded. |
+| `photo-render-failed` | A `PhotoBox` render callback threw. |
+| `photo-preview-loading` | A photo preview is still loading from its source. |
+| `rendered-image-failed` | A `<RenderedImage>` threw, rejected or timed out. |
+| `rendered-image-raster` | An undeclared `<RenderedImage>` returned pixels instead of SVG vectors. |
+| `rendered-image-oversized` | A `<RenderedImage>` produced an oversized bitmap. |
+| `source-unavailable` | A placed linked or external source's original is missing, offline, denied or unapproved. |
+| `source-mirrored` | A linked text or file is being read from its mirrored copy because the original is away. |
+| `source-out-of-date` | A linked Lightroom preview is older than its latest Develop edit. |
+| `source-reshaped` | A photo's aspect ratio changed in its source since it was placed. |
+| `project-input` | An unplaced linked asset is unavailable. |
+| `file-missing` | A parameter's assigned file is no longer in the book. |
+| `file-unreadable` | A parameter's assigned file could not be read. |
+| `file-type` | A parameter's assigned file does not match `accept`. |
+
+#### Text and fonts
+
+| Code | Meaning |
+| --- | --- |
+| `text-source-missing` | The assigned Markdown text is missing from the book. |
+| `text-overflow` | Markdown text has leftover content that does not fit its boxes. |
+| `text-box-unused` | A Markdown box in a flow chain received no text because the text ended earlier. |
+| `text-band-too-tall` | A multi-rect Markdown heading band is taller than a rectangle in `rects`. |
+| `text-too-small` | Rendered text is smaller than the format's `minTextSize`. |
+| `text-outside-safe-area` | Rendered text extends outside the format's safe area. |
+| `text-overlap` | Two rendered text blocks overlap. |
+| `text-clipped` | Rendered text is clipped by its container. |
+| `text-overflows-box` | Rendered text runs past its container's bounds. |
+| `text-stroked` | Text uses `-webkit-text-stroke`, which print export rejects. |
+| `text-frontmatter-invalid` | A Markdown source's YAML header could not be parsed. |
+| `text-lang-invalid` | A Markdown source's `lang` header is not a valid BCP 47 tag. |
+| `text-composition-failed` | A `compositions` function threw while composing a text. |
+| `text-composition-mixed` | Boxes in the same text flow chain name conflicting compositions. |
+| `font-load-failed` | A `@font-face` font could not be loaded. |
+| `font-coverage` | Text uses characters missing from the template's bundled fonts. |
+
+#### Cover, export and check requests
+
+| Code | Meaning |
+| --- | --- |
+| `cover-page-count` | The cover needs a supported interior page count; preview uses a provisional count. |
+| `cover-page-sequence` | Interior page sequence errors must be fixed before exporting the cover. |
+| `cover-layout-unavailable` | No valid cover layout is selected for the format. |
+| `cover-text-near-fold` | Text on the cover sits inside a fold-avoidance zone. |
+| `pdf-resource` | PDF preflight found an unembedded font, Type 3 font, forbidden transparency or missing resource. |
+| `pdf-file-size` | Exported PDF exceeds the format's `maxFileSize`. |
+| `invalid-check-request` | A `check_book` request had invalid arguments. |
+| `revision-conflict` | The book changed before a draft or page-number preview check ran. |
+| `source-changed` | Book files kept changing while `check_book` waited for them to settle. |
+| `fixture-render-failed` | A synthetic fixture spread failed to render in `check_book`. |
+| `context-input-unavailable` | A requested file in `get_authoring_context` could not be read. |
 
 ## Stored project data
 

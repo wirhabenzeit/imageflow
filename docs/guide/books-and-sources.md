@@ -126,6 +126,17 @@ A note imported from a vault is marked as written in Obsidian's syntax: the Insp
 - **Open in Obsidian:** a linked text inside a vault offers **Open in Obsidian** in its menu, the Inspector and its box's menus. It opens the note in Obsidian, which needs to know the vault: open it there once first. It takes the place of **Edit in Default App** for that text.
 - **Renaming:** renaming a note keeps it in the book (above). After moving a note to another folder of the vault, choose **Locate…** for it.
 
+## Book trust and template network access
+
+A book's `template/` folder contains code, and some templates declare HTTPS sites they connect to—for example, to draw map tiles. Only open and trust books from people you trust.
+
+- **Books you create here** from a built-in template, a template with no declared sites, or an imported template whose sites you already approved start trusted on this Mac. Books downloaded from your own iCloud sync library also arrive trusted.
+- **Books from elsewhere** whose template connects to the internet ask once before loading remote content (**Trust This Book** / **Not Now**), listing every site the template declares. Trusting a book lets its template reach its declared sites on this Mac without asking again; if its template later adds a new site, ImageFlow records it and shows a notice.
+- **Sync requires trust:** an untrusted book never syncs on its own. Starting sync on one asks once whether to trust it first.
+- **Withdraw trust:** choose **Book → Stop Trusting This Book’s Template…** to revoke trust for the open book. Maps and other remote pictures stop drawing until you trust the book again, and syncing stops for that book on this Mac (other Macs keep syncing it).
+
+Trust is remembered on this Mac, never saved inside the book package. To review or manage network permissions for templates in your library, open **Templates → Manage Templates…** (see [Template library](templates.md)).
+
 ## Sync between Macs
 
 Books sync between your Macs through iCloud, set up once per Mac in **Settings → Sync**. See [Syncing books between Macs](sync.md).

@@ -1017,11 +1017,12 @@ export type TemplateDeclaration = {
   compositions?: Record<string, (text: TextComposition) => ImageFlowNode>;
 };
 
-/**
- * A spread a new book starts with: one of the template's layouts, optionally with some of that layout's own
- * parameters set. Included in the contract-1 baseline.
- */
+/** One page of a split opening spread: a page layout ID and optional layout parameters. */
 export type OpeningPage<L extends string = string> = { layout?: L; params?: Values };
+/**
+ * A spread a new book starts with: one of the template's layouts, or a pair of page layouts, optionally with some of
+ * their parameters set. Included in the contract-1 baseline.
+ */
 export type OpeningSpread<L extends string = string> = { layout: L; params?: Values } | { pages: { left?: OpeningPage<L>; right?: OpeningPage<L> } };
 
 /** Declares one spread with a render context typed from its own declarations and the template's document parameters. */

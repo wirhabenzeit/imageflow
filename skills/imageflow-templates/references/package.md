@@ -22,6 +22,7 @@ The app bundles `index.tsx` with esbuild. `react` and `imageflow` are provided b
 | Example | Shows |
 | --- | --- |
 | `minimal.tsx` | **Quickstart.** One layout with a full-bleed photo, an editable heading, a book setting and a page number. |
+| `page-layouts.tsx` | Reusable `page()` layouts with `<Page>`, `markdown: 'inline'` on-page text (`ctx.Text`) and photo captions (`ctx.Caption`). |
 | `photo-story.tsx` | Photo and story, text continuation across layouts, chapter anchors and a contents layout. |
 | `grid-bleed.tsx` | A photo grid inside the safe area and a full-bleed panorama with a caption. |
 | `generated-element.tsx` | Generated SVG content from element parameters, edited by clicking it. |

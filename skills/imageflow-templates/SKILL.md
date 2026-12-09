@@ -71,6 +71,7 @@ Without the MCP server, type-check with the template's generated `.imageflow-sdk
 | Example | Shows |
 | --- | --- |
 | [minimal](examples/minimal.tsx) | Quickstart: one layout with a full-bleed photo, an editable heading, a book setting and a page number. Start here. |
+| [page-layouts](examples/page-layouts.tsx) | Independent `page()` layouts with `<Page>`, inline formatted text (`ctx.Text`) and photo captions (`ctx.Caption`). |
 | [photo-story](examples/photo-story.tsx) | Photo and story with text continuation, chapter anchors, a contents layout and photo credits from the book index. |
 | [grid-bleed](examples/grid-bleed.tsx) | A photo grid inside the safe area and a full-bleed panorama with a caption. |
 | [responsive](examples/responsive.tsx) | One layout that arranges photo and text by the shape of the chosen format. |

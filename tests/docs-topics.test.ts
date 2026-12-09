@@ -56,3 +56,14 @@ test('the skill fits the size limits of skills served over MCP', async () => {
   }
   assert.ok(total <= 400_000, 'The skill is ' + total + ' bytes; the limit is 400 KB.');
 });
+
+test('validation.md documents every finding code mapped in issue-groups.ts', async () => {
+  const validation = await readFile(resolve('docs/template-api/validation.md'), 'utf8');
+  const groups = await readFile(resolve('src/issue-groups.ts'), 'utf8');
+  const table = groups.slice(groups.indexOf('const texts:'), groups.indexOf('const states:'));
+  const legacyAliases = new Set(['photo-decode', 'font-load']);
+  for (const [, code] of table.matchAll(/^\s+'([a-z0-9-]+)':/gm)) {
+    if (legacyAliases.has(code)) continue;
+    assert.ok(validation.includes('`' + code + '`'), 'docs/template-api/validation.md is missing finding code ' + code);
+  }
+});
