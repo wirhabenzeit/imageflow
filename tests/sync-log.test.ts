@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { configureSyncLog, syncLogBook, syncLogWritten, syncPhase, syncRetry, timedStore, traced } from '../desktop/sync-log';
+import { configureSyncLog, syncLogBook, syncLogEvent, syncLogWritten, syncPhase, syncRetry, timedStore, traced } from '../desktop/sync-log';
 
 const store = timedStore({
   async get(key: string) { return key === 'there' ? new Uint8Array(1) : undefined; },
@@ -59,4 +59,14 @@ test('a store that declines to store objects together asked nothing, and that is
   const declining = timedStore({ async putAllIfAbsent() { return undefined; }, async put() {} });
   const lines = await logged(false, () => traced('sync', 'abc', async () => { await declining.putAllIfAbsent(); await declining.put(); }));
   assert.match(lines[0], / · 1 operation$/);
+});
+
+test('syncLogEvent writes a single timestamped event line for pushes and conflict summaries', async () => {
+  const lines = await logged(false, async () => {
+    syncLogEvent('push-register', 'ok');
+    syncLogEvent('diverged', '1 conflict(s): param:s1:zoom', '61fe6cc4-d001-49af-81f8-b99df280acfd');
+  });
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /^\d{4}-\d\d-\d\dT\S+ push-register - ok$/);
+  assert.match(lines[1], /^\d{4}-\d\d-\d\dT\S+ diverged 61fe6cc4 1 conflict\(s\): param:s1:zoom$/);
 });

@@ -32,7 +32,7 @@ import { assetPageLabels, assetUsage, usageLabel } from '../src/asset-usage';
 import { importFeedback } from '../src/import-feedback';
 import { configureSourceStore, pruneSourceCache, SourceStore } from './source-store';
 import { bookTrusted, configureSourceAccess, trustBook } from './source-access';
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, pushNotifications, screen, session as browserSession, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, pushNotifications, screen, session as browserSession, shell } from 'electron';
 import type { BaseWindow, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { nowhere, probeURL, proxyScript } from './network-gate';
 import { execFile } from 'node:child_process';
@@ -116,7 +116,7 @@ import { photosLocators, requireAccess } from './photos-drop';
 import { backgroundPreviews } from './provided-photos';
 import type { WantedPreview } from './provided-photos';
 import { registerProvider } from './providers';
-import { configureSyncLog, describeFailure, syncLogFile } from './sync-log';
+import { configureSyncLog, describeFailure, syncLogEvent, syncLogFile } from './sync-log';
 import { appLog, appLogWritten, configureAppLog, loggedStep } from './app-log';
 
 const presentationWindows = new PresentationWindows({
@@ -778,6 +778,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       document.announceSites = justDownloaded;
       document.syncService = syncService;
       document.syncAutomatically = () => settings.value.syncAutomatically !== false;
+      document.syncActive = (active) => setSyncPowerBlock(tracked, active);
       const editing = document;
       document.textEditorsOpen = () => markdownWindows.windows().some((window) => markdownWindows.documentFor(window) === editing);
       document.syncExcluded = await syncExcludedBook(folder);
@@ -824,6 +825,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       });
       editor.on('closed', () => {
         documents.delete(webContentsId);
+        setSyncPowerBlock(current, false);
         presentationWindows.close(current);
         assetsWindows.get(current)?.window.destroy();
         assetsWindows.delete(current);
@@ -1320,8 +1322,26 @@ function refreshSyncOnFocus(document: DocumentSession) {
 }
 
 /**
+ * Holds a `prevent-app-suspension` power save blocker while any open book has a pending push or running sync, so macOS
+ * App Nap on a locked-screen Mac does not suspend idle push timers or in-flight syncs until the window is focused.
+ */
+const activeSyncDocuments = new Set<DocumentSession>();
+let syncPowerBlockerId: number | undefined;
+function setSyncPowerBlock(document: DocumentSession, active: boolean) {
+  if (active) activeSyncDocuments.add(document);
+  else activeSyncDocuments.delete(document);
+  if (activeSyncDocuments.size > 0 && syncPowerBlockerId === undefined) {
+    syncPowerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+  } else if (activeSyncDocuments.size === 0 && syncPowerBlockerId !== undefined) {
+    if (powerSaveBlocker.isStarted(syncPowerBlockerId)) powerSaveBlocker.stop(syncPowerBlockerId);
+    syncPowerBlockerId = undefined;
+  }
+}
+
+/**
  * The network this Mac is on, as a signature that changes when it does (an interface or address comes or goes, or
- * the Mac goes offline): automatic syncs that back off after failures try again at once (#284).
+ * the Mac goes offline): automatic syncs that back off after failures try again at once (#284), and coming online
+ * checks the remote and retries push registration.
  */
 function networkSignature() {
   const addresses = Object.entries(networkInterfaces()).flatMap(([name, entries]) => (entries ?? []).filter((entry) => !entry.internal).map((entry) => name + ' ' + entry.address)).sort();
@@ -1334,7 +1354,12 @@ function watchNetwork() {
     const next = networkSignature();
     if (next === networkSeen) return;
     networkSeen = next;
-    for (const document of documents.values()) document.autoSync.networkChanged();
+    const online = net.isOnline();
+    if (online) registerSyncPushes();
+    for (const document of documents.values()) {
+      if (online) document.autoSync.resumed();
+      else document.autoSync.networkChanged();
+    }
   }, 10_000);
   timer.unref();
 }
@@ -1343,7 +1368,7 @@ function watchNetwork() {
  * Pushes from iCloud (#284): a database subscription with silent pushes, and the app registered for remote
  * notifications. A push names the database, not a book, so every open book looks at the remote, as on focus; a book's
  * look over iCloud reads only what changed in its zone. Inert where it fails: a bucket, an unsigned or unentitled
- * build, an iCloud that cannot be reached. Tried again when the backend changes to iCloud.
+ * build, an iCloud that cannot be reached. Tried again when the backend changes to iCloud, on wake, and on network recovery.
  */
 let pushesRegistered: Promise<boolean> | undefined;
 function registerSyncPushes() {
@@ -1351,9 +1376,11 @@ function registerSyncPushes() {
   const registering = pushesRegistered = (async () => {
     await pushNotifications.registerForAPNSNotifications();
     await syncService.subscribe();
+    syncLogEvent('push-register', 'ok');
     return true;
   })().catch((error: unknown) => {
     console.warn('ImageFlow syncs without pushes from iCloud', error);
+    syncLogEvent('push-register', describeFailure(error));
     if (pushesRegistered === registering) pushesRegistered = undefined;
     return false;
   });
@@ -2630,17 +2657,23 @@ void app.whenReady().then(async () => {
   // Tests of automatic sync wait less for a book to be idle; a packaged app always waits 30 s.
   const idle = Number(process.env.IMAGEFLOW_SYNC_IDLE_MS);
   if (!app.isPackaged && Number.isFinite(idle) && idle > 0) DocumentSession.autoSyncTiming = { ...DocumentSession.autoSyncTiming, idle };
-  // And look at the remote by themselves sooner than every 5 minutes (API-025).
+  // And look at the remote by themselves sooner than every minute (API-025).
   const poll = Number(process.env.IMAGEFLOW_SYNC_POLL_MS);
   if (!app.isPackaged && Number.isFinite(poll) && poll > 0) DocumentSession.autoSyncTiming = { ...DocumentSession.autoSyncTiming, poll };
   const slow = Number(process.env.IMAGEFLOW_SYNC_TEST_SLOW_MS);
   if (!app.isPackaged && Number.isFinite(slow) && slow > 0) DocumentSession.automaticSyncDelay = slow;
   const sending = Number(process.env.IMAGEFLOW_SYNC_TEST_SENDING_MS);
   if (!app.isPackaged && Number.isFinite(sending) && sending > 0) DocumentSession.sendingDelay = sending;
-  powerMonitor.on('resume', () => { for (const document of documents.values()) { document.projectSession.inputs.invalidate(); document.autoSync.networkChanged(); } });
+  const onWake = () => {
+    registerSyncPushes();
+    for (const document of documents.values()) { document.projectSession.inputs.invalidate(); document.autoSync.resumed(); }
+  };
+  powerMonitor.on('resume', onWake);
+  powerMonitor.on('unlock-screen', onWake);
   watchNetwork();
   if (process.platform === 'darwin') pushNotifications.on('received-apns-notification', (_event, userInfo) => {
     if (!cloudKitPush(userInfo) || syncService.kind !== 'icloud') return;
+    syncLogEvent('push-received', documents.size + ' open book(s)');
     for (const document of documents.values()) document.notified();
   });
   syncService.onUploads(() => { librarySizes = undefined; publishSyncBooks(); });

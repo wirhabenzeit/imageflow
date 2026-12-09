@@ -67,8 +67,10 @@ export function removedFeatures(declared: unknown): { path: string; message: str
   return found;
 }
 
-// A photo set declared in a cover layout (issue 423): covers have photo boxes only. The schema rejects it too, but as a
-// box with unknown keys first; reported here, the load names what to do.
+// A cover box's `flowOrder` (cover-text): a cover's Markdown box holds its text on its own.
+export const coverFlowMessage = 'A cover text starts and ends in its box: nothing flows onto the cover or off it, so a cover box has no flowOrder.';
+// A photo set declared in a cover layout (issue 423): covers have photo and Markdown boxes only. The schema rejects it
+// too, but as a box with unknown keys first; reported here, the load names what to do.
 export const coverSetMessage = 'Photo sets are for spread and page layouts; a cover layout cannot declare one. Declare photo boxes on the cover.';
 export function coverPhotoSets(declared: unknown): { path: string; message: string }[] {
   return Object.entries(record(record(declared).coverLayouts)).flatMap(([id, layout]) => Object.entries(record(record(layout).boxes))

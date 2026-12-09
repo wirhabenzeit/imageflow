@@ -37,11 +37,40 @@ Arbitrary dimensions within declared limits, rather than named presets, are not 
 
 Declare `coverFormats` keyed by interior format ID, and `coverLayouts`. Covers are included in the contract-1 baseline as `physical-covers`; no `requires` entry is needed. For a template with a single `format`, use the key `default`. A cover layout is available for every declared cover format unless its `formats` list names specific IDs. An interior format without a corresponding cover specification opens in the usual content editor.
 
-Each cover layout renders one full exterior sheet. It can declare photo boxes, parameters, and elements with generated controls. The render context provides `cover.sheet`, `cover.trim`, and `cover.regions` for the back, spine, front and optional flaps, in millimetres. Use `cover.safe` for text placement. A region can have a `null` safe area if its insets consume the available space. `cover.sheet` starts at negative trim-relative coordinates so artwork can extend into the wrap or bleed.
+Each cover layout renders one full exterior sheet. It can declare photo boxes, Markdown boxes ([Texts on the cover](#texts-on-the-cover)), parameters, and elements with generated controls. The render context provides `cover.sheet`, `cover.trim`, and `cover.regions` for the back, spine, front and optional flaps, in millimetres. Use `cover.safe` for text placement. A region can have a `null` safe area if its insets consume the available space. `cover.sheet` starts at negative trim-relative coordinates so artwork can extend into the wrap or bleed.
 
-Otherwise a cover layout reads what a spread layout reads (`CoverRenderContext`): `params`, `document`, `boxes` and `elements`, `edit`, `Text`, `Caption`, `PhotoBox` and `Element`, `mode` and `view`, and `book`, the whole book as every spread sees it. A cover can name the book's page count on the spine (`ctx.book.pageCount`, or `ctx.interiorPageCount` for the count its spine is sized for), show the first photo of the book (`ctx.book.spreads`), or read an anchor's page. `format` is the interior format the cover wraps, so the cover can match the pages' type sizes. Only what places a spread among the pages is missing: `pageNumbers`, `side` and `spread`, and `geometry` has only `inset`, `grid` and `css`, since the cover's own sheet is `cover`.
+Otherwise a cover layout reads what a spread layout reads (`CoverRenderContext`): `params`, `document`, `boxes` and `elements`, `edit`, `Text`, `Caption`, `PhotoBox`, `MarkdownBox` and `Element`, `mode` and `view`, and `book`, the whole book as every spread sees it. A cover can name the book's page count on the spine (`ctx.book.pageCount`, or `ctx.interiorPageCount` for the count its spine is sized for), show the first photo of the book (`ctx.book.spreads`), or read an anchor's page. `format` is the interior format the cover wraps, so the cover can match the pages' type sizes. Only what places a spread among the pages is missing: `pageNumbers`, `side` and `spread`, and `geometry` has only `inset`, `grid` and `css`, since the cover's own sheet is `cover`.
 
-The editor shows the cover as the book's first sheet, above the first spread, in the canvas and the thumbnails. It is selected and edited as a spread is: its boxes and elements are clicked to edit, `presentation="inline"` text is typed on the cover, photos are cropped and dropped on it, an element with an `editor` opens it over the cover, a node marked with document parameters a document editor owns opens that editor, and the Inspector's layout picker previews the cover in each of its layouts. Element editors opened from the cover get the cover's context: `context.pageNumbers` is empty and `context.spread` is `'.cover'`. Export exports the selected sheet's PDF, and the menu beside it the other one. Switching a cover's layout keeps its content by box, element and parameter ID. The Book check runs the spreads' checks on it too: undeclared or missing boxes, template `issue()` findings, photo resolution, sources, fonts, text size and safe areas (fold avoidance counts as outside them), and text that overflows or overlaps.
+The editor shows the cover as the book's first sheet, above the first spread, in the canvas and the thumbnails. It is selected and edited as a spread is: its boxes and elements are clicked to edit, `presentation="inline"` text is typed on the cover, photos are cropped and dropped on it, Markdown files are dropped on its Markdown boxes, an element with an `editor` opens it over the cover, a node marked with document parameters a document editor owns opens that editor, and the Inspector's layout picker previews the cover in each of its layouts. Element editors opened from the cover get the cover's context: `context.pageNumbers` is empty and `context.spread` is `'.cover'`. Export exports the selected sheet's PDF, and the menu beside it the other one. Switching a cover's layout keeps its content by box, element and parameter ID. The Book check runs the spreads' checks on it too: undeclared or missing boxes, template `issue()` findings, photo resolution, sources, fonts, text size and safe areas (fold avoidance counts as outside them), and text that overflows or overlaps.
+
+### Texts on the cover
+
+A dust jacket's flap text, a blurb on the back or a colophon on the back flap belong to the book's content: authors write them where they write the rest of the book. Declare them as Markdown boxes of the cover layout and draw them with `ctx.MarkdownBox`, as on a page. Included in the contract-1 baseline as `cover-text`; no `requires` entry is needed.
+
+```tsx
+coverLayouts: {
+  jacket: {
+    label: 'Jacket',
+    boxes: {
+      hero: box.photo('Wrap photo'),
+      frontFlap: box.markdown('Front flap text', { composition: 'flap' }),
+    },
+    render: (ctx) => {
+      const flap = ctx.cover.safe.frontFlap;
+      return <>
+        <ctx.PhotoBox id="hero" rect={ctx.cover.sheet} />
+        {flap && <ctx.MarkdownBox id="frontFlap" rect={flap} className="flap-text" />}
+      </>;
+    },
+  },
+},
+```
+
+- **It starts and ends there.** A cover text never continues on a page, and no text continues onto the cover, so a cover box has no `flowOrder`. Text that does not fit is a `text-overflow` error on the cover, which asks to shorten the text or enlarge the box.
+- **Assigned as on a page.** The user drops a file from the Texts tab or Finder on the box, linked or copied, and uses Replace and Remove in the Inspector; agents use `assign_source` and `clear_box` with `cover: true`. The text keeps its dialect, and an edit to a linked file shows on the cover.
+- **Rendered as on a page.** `composition` names one of the template's [`compositions`](boxes-and-elements.md#composing-a-text), which receive `document`, so a two-language edition picks its section on the cover with the same code as inside the book. The header's fields (`ctx.boxes.frontFlap.text.meta`), `lang` and hyphenation work as in a page's box; `text.part` and `text.partCount` are both 1.
+- **The same text inside the book too.** A text may be on the cover and on a page: each shows it from the start, and the flow inside the book is unchanged. [`ctx.book.texts`](anchors-and-index.md#texts) lists the cover box with `cover: true` after the boxes inside the book.
+- **Formats without flaps.** Every declared box must be drawn, on the cover as on a spread. Give a jacket's flap texts a layout of their own, limited with `formats` to the cover formats with flaps; switching to a layout without the box keeps its text with the cover, as switching a spread's layout does.
 
 Print specifications can use fixed widths or inclusive page-count bands for the spine and both flaps. Bands cover every valid interior page count, with printer rounding applied in the source unit. Interior page counts include blank pages. Guides and provisional sizing appear in the editor and preview metadata.
 

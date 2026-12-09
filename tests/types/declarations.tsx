@@ -634,3 +634,31 @@ defineTemplate({ id: 'facing-types', version: '1', contract: 1, format, requires
     return <Page><ctx.PhotoBox id="hero" rect={mirrored} /></Page>;
   } }),
 }) });
+
+// Cover Markdown boxes: a flap text with a composition, drawn with ctx.MarkdownBox; no flow order on the cover.
+defineTemplate({ id: 'cover-text', version: '1', contract: 1, format, parameters: foo, spreads: { a: imported }, coverFormats: {},
+  compositions: { flap: ({ blocks }) => blocks.map((block) => block.node) },
+  coverLayouts: { jacket: { label: 'Jacket', boxes: { frontFlap: { type: 'markdown', label: 'Front flap text', composition: 'flap' } },
+    render: (ctx) => {
+      const cover: true | undefined = ctx.book.texts[0]?.boxes[0]?.cover;
+      void cover;
+      return <ctx.MarkdownBox id="frontFlap" rect={{ x: 0, y: 0, width: 80, height: 200 }} />;
+    } } } });
+defineTemplate({ id: 'cover-text-flow', version: '1', contract: 1, format, parameters: foo, spreads: { a: imported }, coverFormats: {},
+  // @ts-expect-error A cover text does not flow.
+  coverLayouts: { jacket: { label: 'Jacket', boxes: { frontFlap: { type: 'markdown', label: 'Flap', flowOrder: 2 } }, render: () => <div /> } } });
+// The box helper declares a cover Markdown box as well; a flap region may be missing (null or undefined).
+defineTemplate({ id: 'cover-text-helper', version: '1', contract: 1, format, parameters: foo, spreads: { a: imported }, coverFormats: {},
+  coverLayouts: { jacket: { label: 'Jacket', boxes: { hero: box.photo('Wrap photo'), frontFlap: box.markdown('Front flap text') },
+    render: (ctx) => {
+      const flap = ctx.cover.safe.frontFlap;
+      return <>{flap && <ctx.MarkdownBox id="frontFlap" rect={flap} />}<ctx.PhotoBox id="hero" rect={ctx.cover.sheet} /></>;
+    } } } });
+// The box helper's flow order, and a composition the template does not declare, are caught on the cover too.
+defineTemplate({ id: 'cover-text-helper-flow', version: '1', contract: 1, format, parameters: foo, spreads: { a: imported }, coverFormats: {},
+  // @ts-expect-error A cover text does not flow, from the box helper either.
+  coverLayouts: { jacket: { label: 'Jacket', boxes: { frontFlap: box.markdown('Flap', { flowOrder: 2 }) }, render: () => <div /> } } });
+defineTemplate({ id: 'cover-text-composition', version: '1', contract: 1, format, parameters: foo, spreads: { a: imported }, coverFormats: {},
+  compositions: { flap: ({ blocks }) => blocks.map((block) => block.node) },
+  // @ts-expect-error The template declares no composition blurb.
+  coverLayouts: { jacket: { label: 'Jacket', boxes: { frontFlap: box.markdown('Flap', { composition: 'blurb' }) }, render: () => <div /> } } });

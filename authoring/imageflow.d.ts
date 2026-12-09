@@ -558,15 +558,17 @@ export type BookSpread = {
 };
 /** A box a text flows through, in `BookText.boxes`. */
 export type BookTextPlacement = {
-  /** The spread's stable instance ID, as in `BookContext.spreads`. */
+  /** The spread's stable instance ID, as in `BookContext.spreads`; `'.cover'` for a box on the cover. */
   readonly spread: string;
+  /** Set on a box on the exterior cover, which holds the whole text on its own and has no page numbers. */
+  readonly cover?: true;
   /** The shown page the box is on, when the spread is shown as pages. */
   readonly side?: 'left' | 'right';
   /** The box ID in the layout. */
   readonly box: string;
-  /** This box's place in the text's chain, as `text.part` in its render context: 1 where the text starts. */
+  /** This box's place in the text's chain, as `text.part` in its render context: 1 where the text starts, and on the cover. */
   readonly part: number;
-  /** The book pages of the box's spread, or of its page when the spread is shown as pages. */
+  /** The book pages of the box's spread, or of its page when the spread is shown as pages; `{}` on the cover. */
   readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number }>;
 };
 /** A Markdown source as the book places it, in `BookContext.texts`. */
@@ -577,7 +579,10 @@ export type BookText = {
   readonly title?: string;
   /** The text's metadata, as `text.meta`: for a Markdown text the fields of its YAML header, `{}` without one. */
   readonly meta: Readonly<TextMeta>;
-  /** The boxes the text flows through, in flow order; at least one. */
+  /**
+   * The boxes the text flows through, in flow order; at least one. A box on the cover (`cover: true`) comes after the
+   * pages', so the first box is where the text starts inside the book whenever the book places it there too.
+   */
   readonly boxes: readonly BookTextPlacement[];
 };
 /** The whole book as seen from one spread. */
@@ -948,7 +953,7 @@ export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issu
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
   'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' |
   'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' |
-  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page';
+  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text';
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 
@@ -958,21 +963,28 @@ export const capabilities: readonly Capability[];
  * their photos, texts, anchors and credits, so a cover can show the book's first photo or its page count on the spine.
  * `format` is the interior format the cover wraps; the cover's own sheet is `cover`, in millimetres from the trim's
  * upper-left corner, so `geometry` has only the helpers that need no format. `edit`, `Text` and `Caption` mark nodes
- * for editing on the cover as on a page.
+ * for editing on the cover as on a page. `MarkdownBox` draws a cover Markdown box, whose text starts and ends there.
  */
-export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'MarkdownBox' | 'PhotoSetTarget'> & {
+export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'PhotoSetTarget'> & {
   cover: ResolvedCover;
   /** The interior's page count, blank pages included, that the cover's spine is sized for. */
   interiorPageCount: number;
   geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
 };
-export type CoverLayout = {
+/** `C` is the compositions a cover Markdown box may name; `defineTemplate` checks them against `compositions`. */
+export type CoverLayout<C extends string = string> = {
   label: string;
   /** Format IDs this layout supports. Omit to offer it for every cover format in the template. */
   formats?: string[];
   parameters?: Parameters;
   controls?: Controls;
-  boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls }>;
+  /**
+   * Photo boxes, and Markdown boxes for texts such as a flap text or a blurb. A cover text starts and ends in its box:
+   * it never continues on a page, so a cover box has no `flowOrder`, and text that does not fit is a `text-overflow`
+   * finding. `composition` names one of the template's `compositions`, as on a page.
+   */
+  boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls } |
+    { type: 'markdown'; label: string; composition?: C; flowOrder?: undefined; parameters?: Parameters; controls?: Controls }>;
   /** Elements as a spread layout declares them: an element editor opens over the cover as it does on a page. */
   elements?: Record<string, ElementDeclaration>;
   render: (context: CoverRenderContext) => ImageFlowNode;
@@ -1116,7 +1128,7 @@ type TemplateBase<D extends Parameters, L extends string = string, C extends str
   /** Physical cover specifications keyed by interior format ID. Use 'default' for a single format. */
   coverFormats?: Record<string, CoverFormat>;
   /** One layout per exterior sheet, separate from the document's page and spread layouts. */
-  coverLayouts?: Record<string, CoverLayout>;
+  coverLayouts?: Record<string, CoverLayout<NoInfer<C>>>;
 };
 /**
  * The spreads a new book starts with, in order. Without it, a new book starts with no spreads and the editor asks for
@@ -1320,8 +1332,11 @@ export const box: {
   photo<const P extends Parameters = {}>(label: string, parameters?: P & ParametersChecked<P>, options?: { controls?: Controls<keyof P & string> }):
     { type: 'photo'; label: string; parameters: P; controls?: Controls<keyof P & string> };
   /** `composition` names one of the template's `compositions` for the text that starts in this box. */
-  markdown<const P extends Parameters = {}, const C extends string = never>(label: string, options?: { flowOrder?: number; composition?: C; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string> }):
-    { type: 'markdown'; label: string; parameters: P; flowOrder?: number; controls?: Controls<keyof P & string> } & ([C] extends [never] ? { composition?: undefined } : { composition: C });
+  markdown<const P extends Parameters = {}, const C extends string = never, const O extends number = never>(label: string, options?: { flowOrder?: O; composition?: C; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string> }):
+    { type: 'markdown'; label: string; parameters: P; controls?: Controls<keyof P & string> }
+      // Inferred from `options` only, never from where the box is used, so an omitted option stays absent.
+      & ([NoInfer<C>] extends [never] ? { composition?: undefined } : { composition: NoInfer<C> })
+      & ([NoInfer<O>] extends [never] ? { flowOrder?: undefined } : { flowOrder: NoInfer<O> });
   /**
    * Several photo boxes with explicit IDs, typed without casts: `boxes: box.photos(['one', 'two'], (id, i) => 'Photo ' + (i + 1))`.
    * The IDs are saved identities, so list them literally and never derive them from content.
