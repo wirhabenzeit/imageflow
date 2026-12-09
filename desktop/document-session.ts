@@ -171,7 +171,7 @@ export function automaticFailure(error: unknown): AutoFailure {
 }
 
 /** What a finished sync did, for the status bar. */
-export function describeOutcome(outcome: SyncOutcome) {
+export function describeOutcome(outcome: SyncOutcome, backendName?: string) {
   const copy = outcome.conflictCopy ? ' This Mac’s version was kept as “' + basename(outcome.conflictCopy).replace(/\.imageflow$/i, '') + '”.' : '';
   const conflicts = outcome.conflicts?.length
     ? outcome.conflicts.length + (outcome.conflicts.length === 1 ? ' conflict' : ' conflicts') + ' (' + formatMergeConflicts(outcome.conflicts) + ')'
@@ -180,23 +180,25 @@ export function describeOutcome(outcome: SyncOutcome) {
     ? outcome.conflicts.length + (outcome.conflicts.length === 1 ? ' conflict' : ' conflicts') + ' resolved'
     : '';
   const text = outcome.action === 'merged'
-    ? outcome.resolvedByUser && resolved ? 'Synced: merged changes (' + resolved + ').' + copy
-      : conflicts ? 'Synced: merged changes with ' + conflicts + '.' + copy
-      : 'Synced: merged changes from both Macs.'
+    ? outcome.resolvedByUser && resolved ? 'Merged changes (' + resolved + ').' + copy
+      : conflicts ? 'Merged changes with ' + conflicts + '.' + copy
+      : 'Merged changes from another Mac.'
     : outcome.action === 'diverged' && !outcome.pulled
-      ? outcome.cancelled ? 'Sync cancelled: no changes were made.'
+      ? outcome.cancelled ? 'Sync cancelled.'
         : conflicts ? 'Not synced: ' + conflicts + '. Choose File → Sync → Sync Now to resolve.'
-        : 'Not synced: the book has several versions. Sync again to choose one.'
-    : outcome.action === 'diverged' ? 'Synced: continued with the version on the remote.' + copy
-    : outcome.action === 'fast-forward' ? 'Synced: took the changes from the remote' + (outcome.pushed.length ? ' and sent this Mac’s.' : '.')
-    : outcome.action === 'initial-push' || outcome.action === 'push' || outcome.pushed.length ? 'Synced: sent the changes to the remote.'
-    : outcome.action === 'deferred' ? 'Not synced: the changes from the remote wait until nothing is being edited.'
-    : 'Synced: the book is up to date.';
-  const originals = outcome.originals?.pending ? ' Originals are still to be downloaded: ' + outcome.originals.pending
+        : 'Not synced: book changed on two Macs. Sync again to resolve.'
+    : outcome.action === 'diverged' ? 'Updated' + (backendName ? ' from ' + backendName : '') + '.' + copy
+    : outcome.action === 'fast-forward'
+      ? outcome.pushed.length ? 'Synced' + (backendName ? ' with ' + backendName : '') + '.'
+        : backendName ? 'Updated from ' + backendName + '.' : 'Synced updates.'
+    : outcome.action === 'initial-push' || outcome.action === 'push' || outcome.pushed.length ? 'Synced.'
+    : outcome.action === 'deferred' ? 'Updates waiting until editing finishes.'
+    : 'Up to date.';
+  const originals = outcome.originals?.pending ? ' Originals not downloaded: ' + outcome.originals.pending
     : outcome.originals?.downloaded.length ? ' Downloaded ' + outcome.originals.downloaded.length + (outcome.originals.downloaded.length === 1 ? ' original.' : ' originals.') : '';
   // Named by the commit but not on the remote yet: another Mac is still uploading them, which is no error.
   const away = outcome.originals?.notUploaded;
-  const uploading = away ? ' ' + away + (away === 1 ? ' original is' : ' originals are') + ' still uploading from another Mac.' : '';
+  const uploading = away ? ' ' + away + (away === 1 ? ' original' : ' originals') + ' still uploading from another Mac.' : '';
   return text + originals + uploading;
 }
 
@@ -824,6 +826,7 @@ export class DocumentSession {
     this.startedByItself = false;
     // With Sync automatically, the scheduler runs the first sync, tries it again with its backoff when the remote cannot
     // be reached, and then pulls what another Mac pushed.
+    this.autoSync.setFocused(!this.window.isDestroyed() && this.window.isFocused());
     if (this.automatic()) this.autoSync.opened();
     else await this.firstSync.run();
     // A book that synced before resumes its upload; a sync by itself uploads after its commit.
@@ -1052,6 +1055,7 @@ export class DocumentSession {
     this.storageFull = undefined;
     this.publishSync({ ...this.syncView, folder: connection.name, syncing: true, message: undefined });
     let message: string | undefined;
+    let outcome: SyncOutcome | undefined;
     let synced = false;
     let resumeUploads = false;
     // Whether Undo had steps a pull would end (LOG-089).
@@ -1096,10 +1100,11 @@ export class DocumentSession {
       // Errors keep their class (`hold`): a tombstone is a `BookDeletedError`, and the app asks what becomes of the book.
       // An automatic sync says what changed the book, and also warns immediately when it pauses on a real conflict so
       // edits are not made silently while sync is stopped.
+      outcome = result;
       const autoDiverged = !!automatic && !automatic.pushOnly && result.action === 'diverged' && !result.pulled;
-      message = !automatic || result.changed || autoDiverged ? describeOutcome(result) : undefined;
+      message = !automatic || result.changed || autoDiverged ? describeOutcome(result, connection.name) : undefined;
       // A pull ends Undo and Redo, whose steps would undo the other Mac's changes too: the status bar says so once.
-      if (message && result.pulled && undoable && this.projectSession.history.reset === 'sync-pull') message += ' Undo starts over here: earlier steps would also undo the other Mac’s changes.';
+      if (message && result.pulled && undoable && this.projectSession.history.reset === 'sync-pull') message += ' Undo history reset.';
       const now = new Date().toISOString();
       if (result.pulled && result.changed) this.syncTimes.lastPull = now;
       if (result.pushed.length) this.syncTimes.lastPush = now;
@@ -1141,10 +1146,32 @@ export class DocumentSession {
       throw error;
     } finally {
       this.syncing = false;
-      await this.refreshSync({ message }).catch((error) => console.warn('ImageFlow could not read the sync status', error));
+      // Only take the zero-request post-sync status shortcut when nothing was pulled and no remote originals are still
+      // uploading or missing from the remote; pulls may introduce new away originals, and waiting uploads need a fresh read.
+      if (synced && outcome && !run.stopped && !this.closing && !outcome.pulled && !this.stillUploading.size && !this.neverUploaded.size) {
+        const tipId = outcome.pushed[outcome.pushed.length - 1]
+          ?? (await readSyncState(this.book.folder).catch(() => undefined))?.lastSynced?.commitId
+          ?? this.syncView?.status?.tipId;
+        const previous = this.syncView?.status;
+        const status: SyncStatus = {
+          state: 'in-sync',
+          remote: 'same',
+          pendingOriginals: previous?.pendingOriginals ?? 0,
+          ...(previous?.notUploaded ? { notUploaded: previous.notUploaded } : {}),
+          ...(previous?.neverUploaded ? { neverUploaded: previous.neverUploaded } : {}),
+          ...(tipId ? { tipId } : {}),
+        };
+        this.bookSync = 'syncing';
+        this.activeConflicts = undefined;
+        this.statusRead = Date.now();
+        this.publishSync({ folder: connection.name, status, ...(message ? { message } : {}) });
+      } else {
+        await this.refreshSync({ message }).catch((error) => console.warn('ImageFlow could not read the sync status', error));
+      }
       // The originals the commit named go up now, in the background. A remote that was full pauses them until Sync Now
-      // (or the book's next open): an automatic sync does not try the same original again at every idle.
-      if (resumeUploads && !run.stopped) this.uploadOriginals(!automatic);
+      // (or the book's next open): an automatic sync does not try the same original again at every idle, and a pure
+      // automatic pull has nothing new to upload.
+      if (resumeUploads && !run.stopped && (!automatic || !outcome?.pulled || !!outcome.pushed.length)) this.uploadOriginals(!automatic);
       // Placing downloaded originals reloads the book, which an automatic sync does only when nothing blocks a pull.
       if (!run.stopped && (!automatic || !automatic.pushOnly) && this.keepOriginals?.() && this.syncView?.status && this.syncView.status.pendingOriginals > (this.syncView.status.notUploaded ?? 0)) void this.downloadSyncedOriginals({ automatic: !!automatic }).catch((error) => { if (!automatic && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, 'Originals are still to be downloaded: ' + errorMessage(error)); });
     }
@@ -1160,6 +1187,10 @@ export class DocumentSession {
     if ('error' in result) throw new Error(result.error);
     this.autoSync.reset();
     await this.refreshSync();
+  }
+  /** Updates whether this book's window is focused, so automatic polling uses the foreground interval when active. */
+  setWindowFocused(focused: boolean) {
+    if (!this.closing) this.autoSync.setFocused(focused);
   }
   /**
    * The book's window came to the front (the app throttles it): with Sync automatically, a look at the remote that pulls

@@ -333,6 +333,15 @@ function keepState(key: string, bytes: Uint8Array) {
   statesRead.set(key, { bytes, at: performance.now() });
   for (const oldest of statesRead.keys()) { if (statesRead.size <= statesKept) break; statesRead.delete(oldest); }
 }
+/** Parses a snapshot already held in `statesRead`, without touching the remote. */
+function cachedState(bookId: string, stateDigest: string): StateBlob | undefined {
+  const entry = statesRead.get(contentBlobKey(bookId, stateDigest));
+  if (!entry) return undefined;
+  try {
+    const parsed = stateBlobSchema.safeParse(JSON.parse(Buffer.from(entry.bytes).toString('utf8')));
+    return parsed.success ? parsed.data : undefined;
+  } catch { return undefined; }
+}
 /**
  * The snapshot a book last synced (or any this Mac has read): the copy kept here when the remote still lists it, which
  * over iCloud costs no request; else read from the remote (once since `since`). The snapshot after a push is the one
@@ -653,6 +662,24 @@ export async function uploadAhead({ remote: unbounded, book, ahead, signal, prog
     syncLogBook(bookId);
     syncPhase('capture');
     if (!state || !bookId) return;
+    // Nothing edited locally since the last sync: `decideSync(..., factsChanged: false)` can never push, so skip the remote listing.
+    if (record.lastSynced && state.revision === record.lastSynced.bookStateRevision) return;
+    // When the last-synced snapshot is cached in memory and every local content file and photo preview is already
+    // accounted for in it (or `ahead` / `kept`), there is nothing to upload ahead of the hold.
+    const cachedBase = record.lastSynced ? cachedState(bookId, record.lastSynced.stateDigest) : undefined;
+    if (cachedBase) {
+      const baseContent = new Set(Object.values(cachedBase.content));
+      if (!contentFiles(state).some(([, digest]) => !baseContent.has(digest))) {
+        const facts = photoFacts((await AssetFacts.forBook(root)).all(), state.photos);
+        const kept = await keptOriginals(root);
+        const needsPreview = sourceEntries({ project: state.project, photoIndex: state.photos }).some((source) => {
+          if (source.kind !== 'photo' || kept.has(source.id)) return false;
+          const known = facts[source.id]?.digest;
+          return known === undefined || (!ahead.has(aheadKey(bookId, known)) && !cachedBase.proxies[known]);
+        });
+        if (!needsPreview) return;
+      }
+    }
     const endSync = await remote.prepareSync?.(bookId);
     try {
       const commits = await remoteCommits(remote, bookId);
@@ -1876,10 +1903,12 @@ async function mergeAndSync(
   const mergedStateDigest = sha(mergedBytes);
   await writeFile(join(staging, mergedStateDigest), mergedBytes);
   const stateKey = contentBlobKey(bookId, mergedStateDigest);
-  if (!await remote.listsBlob(stateKey)) {
+  const stateListed = await remote.listsBlob(stateKey);
+  const together = !stateListed && !!remote.storesWithCommit?.();
+  if (!stateListed && !together) {
     await remote.putBlob(stateKey, mergedBytes, { sha256: mergedStateDigest });
+    keepState(stateKey, mergedBytes);
   }
-  keepState(stateKey, mergedBytes);
 
   // Fetch proxies this Mac lacks for remote photos now present in the merged book.
   const projectedPhotos = photoIndexSchema.parse(projectManifests(mergedBlob, { project: local.project, photos: local.photos }).photos);
@@ -1953,7 +1982,8 @@ async function mergeAndSync(
     ? await saveDocumentCopy(context.book, await conflictDestination(root, now), false)
     : undefined;
   await checkBookUnchanged(root, local.revision, conflictCopy);
-  await remote.putCommit(mergeHeader);
+  await remote.putCommit(mergeHeader, together ? { state: { key: stateKey, bytes: mergedBytes, sha256: mergedStateDigest }, signal } : { signal });
+  keepState(stateKey, mergedBytes);
   const { wrote } = await applyPull(context, conflictCopy ? { ...marker, conflictCopy } : marker, { label: (pull) => mergeLabel(pull, merged.conflicts) });
   return {
     action: 'merged',
@@ -2588,12 +2618,26 @@ async function runUploadOriginals({ folder, connect, signal, progress }: { folde
   const expected = await syncsWith();
   const outcome: UploadOutcome = { uploaded: 0, left: 0, changed: 0 };
   if (!expected) return outcome;
-  const first = await connect();
-  if (first.remoteId !== expected) return { ...outcome, stopped: 'elsewhere' };
-  // A book deleted from sync uploads nothing: on iCloud an upload would make its zone again.
   const synced = (await readSyncState(root)).lastSynced;
   const lineage = synced && await syncedBookId(root, synced);
   syncLogBook(lineage || undefined);
+  // Fast path: when the last-synced snapshot is cached in memory and names no package-owned originals on this Mac,
+  // nothing can be pending, so skip contacting the remote.
+  if (synced && lineage) {
+    const blob = cachedState(lineage, synced.stateDigest);
+    if (blob) {
+      const photos = photoIndexSchema.parse(JSON.parse(await readFile(join(root, 'photos.json'), 'utf8')));
+      const hasNamed = Object.entries(blob.originals).some(([id, original]) => {
+        const photo = photos[id];
+        const path = photo && syncedOriginalPath(photo);
+        return !keptDigest(synced, id, original) && !!path?.startsWith('photos/');
+      });
+      if (!hasNamed) return outcome;
+    }
+  }
+  const first = await connect();
+  if (first.remoteId !== expected) return { ...outcome, stopped: 'elsewhere' };
+  // A book deleted from sync uploads nothing: on iCloud an upload would make its zone again.
   // Over a store without a change feed, one listing of the book answers its commits, its tombstone and what is to upload.
   const end = lineage ? await first.remote.prepareSync?.(lineage) : undefined;
   let pending: PendingUpload[];
