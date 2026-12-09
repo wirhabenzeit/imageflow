@@ -41,6 +41,7 @@ import { approveNetwork, approvedNetwork, approvedSource, bookTrusted, distrustB
 import { importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectManifest } from './project';
 import type { ImportProgress } from './project';
 import type { OpenProject } from './project';
+import { templateHash } from './template-library';
 import { photoExtensions } from './photos';
 import { importablePhotoExtensions } from './photo-decode';
 import { photosDrop } from './photos-drop';
@@ -484,13 +485,15 @@ export class DocumentSession {
       if (options.unless && !await bookTrusted(this.book.folder)) throw new SyncStoppedError();
       // Syncing turns on only once the sync holds the book: one that finds it busy changes nothing.
       if (options.remoteId) await startSyncing(this.book.folder, options.remoteId, { unless: options.unless });
-      this.stopWatch();
       // What a pull changes: the book state, or (photos only) the commit this Mac last synced.
+      // Captured before pausing the watcher so writes during the pause (or just before stopWatch(), before macOS
+      // FSEvents delivers them) are still detected when a non-pull sync resumes watching.
       const mark = async () => ({
         revision: await captureBookStateRevision(this.book.folder).catch(() => ''),
         commit: (await readSyncState(this.book.folder).catch(() => undefined))?.lastSynced?.commitId ?? '',
       });
       const before = await mark();
+      this.stopWatch();
       try {
         // Tests of automatic sync stand in for a slow remote (`IMAGEFLOW_SYNC_TEST_SLOW_MS`, development builds only).
         const slow = DocumentSession.automaticSyncDelay;
@@ -504,17 +507,35 @@ export class DocumentSession {
           resolveConflicts: options.resolveConflicts ?? (options.fastForwardOnly || options.pushOnly || options.interactive === false ? undefined : (prompt) => this.askSyncConflicts(prompt, options.signal)),
           cover: this.cover, device: macName(),
           fastForwardOnly: options.fastForwardOnly, pushOnly: options.pushOnly, signal: options.signal, ahead: options.ahead, beforeApply: options.beforeApply });
-        if (outcome.changed) this.notify({ value: this.activate(await this.loadedInPause(), 'sync-pull') });
+        if (outcome.changed) {
+          this.notify({ value: this.activate(await this.loadedInPause(), 'sync-pull') });
+        } else {
+          const [after, diskTemplateHash] = await Promise.all([
+            mark(),
+            templateHash(join(this.book.folder, 'template')).catch(() => undefined),
+          ]);
+          if ((before.revision && after.revision !== before.revision)
+            || (this.book.templateHash && diskTemplateHash !== this.book.templateHash)) {
+            this.projectSession?.inputs?.invalidate();
+            this.observedChanges.add('template');
+          }
+        }
         return outcome;
       } catch (error) {
         if (error instanceof StoreFullError) options.full?.(error);
         // A sync can fail after it changed the book (a pull, then a failed push or fork commit): the editor takes what
         // is on disk now, so its next edit does not fail as a change made outside ImageFlow. Only a moved synced
         // commit means a pull happened; an external edit during sync reloads as an ordinary outside change.
-        const after = await mark();
+        const [after, diskTemplateHash] = await Promise.all([
+          mark(),
+          templateHash(join(this.book.folder, 'template')).catch(() => undefined),
+        ]);
         if (after.revision !== before.revision || after.commit !== before.commit) {
           const next = await this.loadedInPause().catch(() => undefined);
           if (next) this.notify({ value: this.activate(next, after.commit !== before.commit ? 'sync-pull' : true) });
+        } else if (this.book.templateHash && diskTemplateHash !== this.book.templateHash) {
+          this.projectSession?.inputs?.invalidate();
+          this.observedChanges.add('template');
         }
         throw error;
       } finally { this.watchProject(this.book); }
@@ -2131,7 +2152,7 @@ export class DocumentSession {
           reloadFailed = 'error' in next;
           if ('error' in next) this.reloadAnnounced = false;
           notify('error' in next ? { error: next.error } : { value: this.activate(next.book, true) });
-          if (!('error' in next) && !this.syncing && !this.closing && files.some((file, i) => external[i] && file.startsWith('template/'))) {
+          if (!('error' in next) && !this.syncing && !this.closing && files.some((file, i) => external[i] && (file === 'template' || file.startsWith('template/')))) {
             this.autoSync.savedSoon();
           }
         } finally {
