@@ -84,7 +84,7 @@ for (const spread of ctx.book.spreads)
 `ctx.book.texts` lists every Markdown source the book places, in the order the book first shows them, with its [header fields](boxes-and-elements.md#text-metadata) and the boxes it flows through. A page without a Markdown box of its own reads a text's header here: a map marks the places of the story on its facing page, a photo page between two story pages carries their running header.
 
 ```ts
-type BookTextPlacement = { spread: string; side?: 'left' | 'right'; box: string; part: number;
+type BookTextPlacement = { spread: string; cover?: true; side?: 'left' | 'right'; box: string; part: number;
   pageNumbers: { left?: number; right?: number; number?: number } };
 type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPlacement[] };
 ```
@@ -99,6 +99,7 @@ const places = (beside ?? around)?.meta.places;
 ```
 
 - **Example.** The photobook starter's *Inset map* marks the `places` of the story on its facing page, in print and in its map editor, and reports `template:places-invalid` for entries it cannot mark. Its *Story* page names its `section` anchor after its text's `title` where the text starts.
+- **Texts on the cover.** A text on the cover ([Texts on the cover](print-formats.md#texts-on-the-cover)) has a box with `cover: true`, spread `'.cover'`, `part: 1` and no page numbers. It comes after the text's boxes inside the book, so `boxes[0]` is where the text starts inside the book whenever the book places it there; a text only the cover places comes after the book's texts.
 - **The template chooses.** Which text a page belongs to is the layout's decision: the one beside it, the one whose pages surround it, or one a parameter names by its `id`. ImageFlow lists facts and decides nothing.
 - **Pages.** `pageNumbers` are the book pages of the box's spread, or of its page on a split sheet, as `ctx.pageNumbers`; on a split sheet `side` names that page. Which page of a spread layout a box is on is the layout's business. `part` is the box's place in the chain, as its `text.part`: assigned boxes count whether or not the text reaches them.
 - **Same rules.** Like `spreads`, the list is built from the saved book before any spread renders and is frozen. Only shown layouts' boxes are listed, and a source whose file is missing is listed with `meta: {}`.

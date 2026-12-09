@@ -1,4 +1,5 @@
 import { textAssignments } from './text-assignments';
+import type { TextTarget } from './text-assignments';
 import { layoutFootprint, shownLayoutStates, planLayoutChange, sheetLayoutLabel } from './layouts';
 import type { PresentationView } from './presentation-model';
 import { presentationPhotoSource, presentationPicturePixelRatio } from './presentation-model';
@@ -1519,6 +1520,102 @@ function decodable(root: ParentNode): HTMLImageElement[] {
   return [...html, ...svg];
 }
 
+// Flows one text through the boxes of its chain, in order, and reports what the flow finds: a missing source or header,
+// a composition that fails, text left over and boxes it leaves empty. `boxesOf` gives a drawn sheet's boxes by key, as
+// validateSpread returns them. A text on the cover is a chain of its own box, which nothing continues (textAssignments).
+function flowText(template: Template, book: RenderProject, source: string, chain: readonly TextTarget[], boxesOf: (spread: string) => Map<string, HTMLElement>,
+  located: (spread: string, text: string) => Issue, errors: Issue[], warnings: Issue[]) {
+  const first = chain[0];
+  if (book.texts[source] === undefined) {
+    errors.push({ ...located(first.spread, 'Missing text ' + source + '.'), code: 'text-source-missing', ...onPage(first.page), box: first.box, source, sourceKind: 'markdown',
+      suggestion: 'Restore ' + (book.project.texts[source] ? sourcePath(book.project.texts[source]) : 'the Markdown file') + ', or assign another text to box ' + first.box + '.' });
+    return;
+  }
+  const { error: header, meta } = splitFrontmatter(book.texts[source]);
+  if (header) {
+    const path = book.project.texts[source] ? sourcePath(book.project.texts[source]) : source;
+    warnings.push({ ...located(first.spread, 'The header of ' + path + ' cannot be read: ' + header.message + ' (line ' + header.line + ').'),
+      code: 'text-frontmatter-invalid', ...onPage(first.page), box: first.box, source, details: { line: header.line, path },
+      suggestion: 'Fix the YAML between the opening and closing --- lines of ' + path + '. Until then the layout shows it without its header fields.' });
+  }
+  // A box drawn over several rectangles flows through each in turn; `groups` tells the flow which belong together.
+  let next = 0;
+  const stages = chain.flatMap(({ spread, page, box }, index) => {
+    const all = boxesOf(spread), key = (page ? page + ':' : '') + box, together = aligned(all.get(key)!);
+    let group = next++;
+    return rectsOf(all, key).map((node) => { const stage = { node, group, index }; if (!together) group = next++; return stage; });
+  });
+  const boxes = stages.map(({ node }) => node);
+  const path = book.project.texts[source] ? sourcePath(book.project.texts[source]) : source;
+  // A `lang` header sets the text's language in every box it flows through, before the flow measures it (API-024).
+  const textLang = meta?.lang === undefined ? undefined : languageTag(meta.lang);
+  if (meta?.lang !== undefined && !textLang) {
+    warnings.push({ ...located(first.spread, 'The lang header of ' + path + ' is not a language tag: ' + JSON.stringify(meta.lang) + '.'),
+      code: 'text-lang-invalid', ...onPage(first.page), box: first.box, source, details: { path },
+      suggestion: languageHint + ' Until then the text is set in the language of its box.' });
+  }
+  for (const node of boxes) {
+    const lang = textLang ?? node.dataset.boxLang;
+    if (lang) node.lang = lang;
+    else node.removeAttribute('lang');
+  }
+  // The box a text starts in decides its composition. A later box that names another is styled for a structure
+  // the text does not have there.
+  const named = (name?: string) => name ? 'composition ' + name : 'no composition';
+  for (const other of chain) {
+    if (other.composition === first.composition) continue;
+    warnings.push({ ...located(other.spread, 'Text from ' + path + ' starts in a box with ' + named(first.composition) + ', but box ' + other.box + ' names ' + named(other.composition) + '. The text keeps the first.'),
+      code: 'text-composition-mixed', ...onPage(other.page), box: other.box, source,
+      details: { composition: first.composition ?? '', boxComposition: other.composition ?? '', path },
+      suggestion: 'Use layouts whose boxes name the same composition for every part of the text, or start the text in the layout whose composition it should have.' });
+  }
+  let html: string;
+  try { html = textHtml(template, book, source, first.composition, first.spread, first.page); } catch (error) {
+    errors.push({ ...located(first.spread, 'Composition ' + first.composition + ' could not compose ' + path + ': ' + (error instanceof Error ? error.message : String(error))),
+      code: 'text-composition-failed', ...onPage(first.page), box: first.box, source, details: { composition: first.composition ?? '', path },
+      suggestion: 'Fix the composition ' + first.composition + ' in the template. Until then the text flows as plain Markdown.' });
+    html = markdownToHtml(book.texts[source], textDialect(book.project.texts, source));
+  }
+  const result = flow.run(html, boxes, 'columns', stages.map(({ group }) => group));
+  // With alignHeads a rectangle can be too short for the room the opening head takes: it holds no text, and the flow
+  // goes on in the next rectangle or box.
+  result.results.forEach(({ bandBlocked }, i) => {
+    if (!bandBlocked) return;
+    const target = chain[stages[i].index];
+    const rect = stages.slice(0, i).filter(({ index }) => index === stages[i].index).length + 1;
+    warnings.push({ ...located(target.spread, 'Rectangle ' + rect + ' of box ' + target.box + ' is too short for the room the head that opens it takes, so it holds no text from ' + path + '.'),
+      code: 'text-band-too-tall', ...onPage(target.page), box: target.box, source, details: { rect, path },
+      suggestion: 'Make rectangle ' + rect + ' of box ' + target.box + ' taller than the opening head, shorten the head, or remove alignHeads.' });
+  });
+  const overflow = result.overflowText.trim();
+  // A rectangle left empty by the room it reserves gives its text back to the queue: nothing is lost there.
+  if (overflow || result.results.some(({ failed, unresolved, bandBlocked }) => failed || (unresolved && !bandBlocked))) {
+    const last = chain.at(-1)!;
+    // A text on the cover ends there: no spread can continue it.
+    const cover = last.spread === coverInstance;
+    errors.push({ ...located(last.spread, 'Text from ' + (book.project.texts[source] ? sourcePath(book.project.texts[source]) : source) +
+      (cover ? ' does not fit in box ' + last.box + ' on the cover.' : ' does not fit; add a spread that continues it.')),
+      code: 'text-overflow', ...onPage(last.page), box: last.box, source,
+      details: { overflowCharacters: overflow.length, boxes: chain.length, path: book.project.texts[source] ? sourcePath(book.project.texts[source]) : '' },
+      suggestion: cover ? 'Shorten the text, reduce its size or enlarge box ' + last.box + ' in the cover layout; a cover text does not continue on a spread.'
+        : 'Insert a spread after ' + last.spread + ' with a markdown box and assign text ' + source +
+        ' to it so the flow continues, or enlarge the boxes, reduce the text size or shorten the text.' });
+  } else {
+    // The text ends before its last boxes: they are assigned but print nothing, space the book could use.
+    const used = chain.map((_, index) => stages.some((stage) => stage.index === index && !!stage.node.textContent?.trim()));
+    const ends = used.lastIndexOf(true);
+    chain.forEach((target, i) => {
+      if (ends < 0 || i <= ends) return;
+      const path = book.project.texts[source] ? sourcePath(book.project.texts[source]) : source;
+      warnings.push({ ...located(target.spread, 'Text from ' + path + ' ends before box ' + target.box + ', which stays empty.'),
+        code: 'text-box-unused', ...onPage(target.page), box: target.box, source,
+        details: { part: i + 1, parts: chain.length, path },
+        suggestion: 'Remove text ' + source + ' from box ' + target.box + ' on ' + target.spread +
+          ' and use the space for something else, such as another layout for that page, or lengthen the text.' });
+    });
+  }
+}
+
 // The HTML a text flows as: its Markdown, or what the composition named by the box it starts in makes of its blocks.
 // The composition renders off the page, once per text, before the flow.
 function textHtml(template: Template, book: RenderProject, source: string, composition: string | undefined, spread: string, page?: PageSide) {
@@ -2317,17 +2414,35 @@ function coverPlanFindings(book: RenderProject, covers: Template, { cover }: Ret
   return { errors, warnings };
 }
 
+// The cover's Markdown boxes as drawn, by box ID and `id#n` for further rectangles, as validateSpread finds them. For a
+// render that draws the cover without checking it, such as the thumbnails.
+function coverTextBoxes(container: HTMLElement) {
+  const boxes = new Map<string, HTMLElement>();
+  for (const node of container.querySelectorAll<HTMLElement>('[data-box][data-box-type="markdown"]')) boxes.set(node.dataset.box!, node);
+  for (const node of container.querySelectorAll<HTMLElement>('[data-box-rect]')) boxes.set(node.dataset.boxRect + '#' + node.dataset.rect, node);
+  return boxes;
+}
+
+// Flows each text on the cover into its box. A cover box is a chain of its own (textAssignments): its text starts there
+// and what does not fit is a `text-overflow` finding. A box the layout does not draw is left to the declaration checks.
+function flowCoverTexts(covers: Template, book: RenderProject, texts: readonly TextTarget[], boxes: Map<string, HTMLElement>, errors: Issue[], warnings: Issue[]) {
+  const located = (_spread: string, text: string): Issue => ({ message: text, ...coverLocation });
+  for (const target of texts) if (boxes.has(target.box)) flowText(covers, book, target.source, [target], () => boxes, located, errors, warnings);
+}
+
 // What the drawn cover shows, with the checks of a drawn spread: its declaration, sources and files, and its text, with
 // each panel's safe area and the fold avoidance areas outside them.
+// Its texts are flowed here, once the declaration checks have found its boxes, and before the text checks measure them.
 function coverSheetFindings(book: RenderProject, covers: Template, { cover }: ReturnType<typeof bookCover>, container: HTMLElement,
-  photos: { pending: (id: string) => boolean; resolution: PhotoResolution }) {
+  photos: { pending: (id: string) => boolean; resolution: PhotoResolution }, texts: readonly TextTarget[]) {
   const errors: Issue[] = [], warnings: Issue[] = [];
   const state = coverSheet(book.project.cover);
   const layout = state && Object.hasOwn(covers.spreads, state.definition) ? covers.spreads[state.definition] : undefined;
   if (!state || !layout) return { errors, warnings };
   const { geometry } = cover;
-  const { sheet } = validateSpread(container, state, covers, { spreadWidth: geometry.sheet.width, resolution: geometry.output.resolution }, 'Cover',
+  const { sheet, boxes } = validateSpread(container, state, covers, { spreadWidth: geometry.sheet.width, resolution: geometry.output.resolution }, 'Cover',
     warnings, errors, photos, coverLocation);
+  flowCoverTexts(covers, book, texts, boxes, errors, warnings);
   const found = layoutStateFindings(book, layout, state, coverLocation, 'on the cover');
   errors.push(...found.errors);
   warnings.push(...found.warnings);
@@ -2356,12 +2471,13 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
   configureRenderedImages({ ...printPictures('preview'), pixelRatio: 0.5 });
   configureRenderedImages({ pictureScopes: book.template.pictureScopes, templateHash: book.template.hash, standIns: true });
   const index = bookIndex(book, template, sequence);
+  const { positions } = textAssignments(book, template);
   let renderError: unknown;
   const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
   flushSync(() => react.render(<>{Object.keys(covers.spreads).map((definition) =>
     <div className="if-spread-container" data-layout-units={2} data-span="spread" data-spread={definition} data-layout={definition} key={definition}
       data-current-layout={definition === state.definition ? '' : undefined}>
-      <CoverSheet book={book} template={covers} cover={{ ...state, definition }} geometry={cover.geometry} interiorPages={interiorPages} index={index} />
+      <CoverSheet book={book} template={covers} cover={{ ...state, definition }} geometry={cover.geometry} interiorPages={interiorPages} index={index} positions={positions} />
     </div>)}</>));
   if (renderError) throw renderError;
   await settle(decodable(root));
@@ -2435,10 +2551,11 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
   // The cover reads the book as the spreads do (ctx.book): its anchors, credits, texts and spreads.
   const lookups = new Map<string, AnchorLookup>();
   const index = { ...bookIndex(book, template, sequence), lookups };
+  const texts = textAssignments(book, template);
   let renderError: unknown;
   const reactRoot = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
   flushSync(() => reactRoot.render(<div className="if-spread-container" data-spread={coverInstance} data-layout={state?.definition}>
-    <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={geometry} interiorPages={interiorPages} index={index} />
+    <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={geometry} interiorPages={interiorPages} index={index} positions={texts.positions} />
   </div>));
   if (renderError) throw renderError;
   const container = root.querySelector<HTMLElement>('.if-spread-container')!;
@@ -2459,7 +2576,6 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
       if (result.status === 'rejected') errors.push(issue('A cover image could not be decoded.', 'photo-decode-failed', ownerOf(pictureSource.get(photos[index]) ?? photos[index]).box));
     }
     errors.push(...currentPhotoRenderFailures().map(({ message, box }) => issue(message, 'photo-render-failed', box)));
-    errors.push(...renderIssues().map((message) => issue(message, 'render-impure')));
     for (const font of fontFailures()) errors.push(issue('Font ' + font + ' could not be loaded; text using it renders with a fallback font.', 'font-load-failed'));
   }
   if (edit) await settle(decodable(sheet));
@@ -2468,9 +2584,11 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
       found ? 'anchor-ambiguous' : 'anchor-missing'), details: { anchor, ...(found ? { declared: found } : {}) } });
   }
   const drawn = coverSheetFindings(book, covers, { cover, interiorPages }, container,
-    { pending: (id) => !!book.sources?.['photo:' + id]?.pending, resolution: photoResolution });
+    { pending: (id) => !!book.sources?.['photo:' + id]?.pending, resolution: photoResolution }, texts.cover);
   errors.push(...drawn.errors);
   warnings.push(...drawn.warnings);
+  // After the flow, so impure calls inside a cover text's composition are included.
+  if (!edit) errors.push(...renderIssues().map((message) => issue(message, 'render-impure')));
   let inspection: ElementInspection | undefined;
   if (inspect && layout && state) {
     const nodes = (inspect.box ? findDeclared(sheet, { box: inspect.box }) : inspect.element ? findDeclared(sheet, { element: inspect.element })
@@ -2696,7 +2814,7 @@ export async function startRender(root: HTMLElement) {
     }
     const { spreads } = book.project;
     const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
-    const { chains, positions } = textAssignments(book, template);
+    const { chains, cover: coverTexts, positions } = textAssignments(book, template);
     const presentationStart = startOf(book);
     const activeChains = [...chains];
     const visible = spreads.map((spread, i) => ({ spread, i })).filter(({ spread }) => !textEditor || spread.id === query.get('spread'));
@@ -2722,7 +2840,7 @@ export async function startRender(root: HTMLElement) {
     const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
     const renderSpreads = (facing: FacingResolution) => [covered && covers && <div className={'if-spread-container' + (coverHidden ? ' if-cover-hidden' : '')} data-span="spread" data-spread={coverInstance}
       data-layout={book.project.cover?.definition} key={coverInstance}>
-      <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={covered.cover.geometry} interiorPages={covered.interiorPages} index={index} placeholder />
+      <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={covered.cover.geometry} interiorPages={covered.interiorPages} index={index} positions={positions} placeholder />
     </div>, ...visible.map(({ spread, i }) => {
       const view = <SpreadView book={book} spread={spread} template={template} format={format} positions={positions}
         page={sequence.spreads[i].page} index={index} renderPhotos lazyPhotos={lazy || present || !!proof} facing={facing} />;
@@ -2947,99 +3065,13 @@ export async function startRender(root: HTMLElement) {
     // format that offers one does not make a book without it wrong. Exporting the cover still refuses without a layout.
     const coverContainer = root.querySelector<HTMLElement>('.if-spread-container[data-spread="' + coverInstance + '"]');
     if (covered && covers && coverContainer && view === 'book' && book.project.cover) {
-      for (const found of [coverPlanFindings(book, covers, covered, sequence, false), coverSheetFindings(book, covers, covered, coverContainer, photos)]) {
+      for (const found of [coverPlanFindings(book, covers, covered, sequence, false), coverSheetFindings(book, covers, covered, coverContainer, photos, coverTexts)]) {
         errors.push(...found.errors);
         warnings.push(...found.warnings);
       }
-    }
+    } else if (covers && coverContainer) flowCoverTexts(covers, book, coverTexts, coverTextBoxes(coverContainer), [], []);
     step('validate');
-    for (const [source, chain] of activeChains) {
-      const first = chain[0];
-      if (book.texts[source] === undefined) {
-        errors.push({ ...located(first.spread, 'Missing text ' + source + '.'), code: 'text-source-missing', ...onPage(first.page), box: first.box, source, sourceKind: 'markdown',
-          suggestion: 'Restore ' + (book.project.texts[source] ? sourcePath(book.project.texts[source]) : 'the Markdown file') + ', or assign another text to box ' + first.box + '.' });
-        continue;
-      }
-      const { error: header, meta } = splitFrontmatter(book.texts[source]);
-      if (header) {
-        const path = book.project.texts[source] ? sourcePath(book.project.texts[source]) : source;
-        warnings.push({ ...located(first.spread, 'The header of ' + path + ' cannot be read: ' + header.message + ' (line ' + header.line + ').'),
-          code: 'text-frontmatter-invalid', ...onPage(first.page), box: first.box, source, details: { line: header.line, path },
-          suggestion: 'Fix the YAML between the opening and closing --- lines of ' + path + '. Until then the layout shows it without its header fields.' });
-      }
-      // A box drawn over several rectangles flows through each in turn; `groups` tells the flow which belong together.
-      let next = 0;
-      const stages = chain.flatMap(({ spread, page, box }, index) => {
-        const all = validated.get(spread)!.boxes, key = (page ? page + ':' : '') + box, together = aligned(all.get(key)!);
-        let group = next++;
-        return rectsOf(all, key).map((node) => { const stage = { node, group, index }; if (!together) group = next++; return stage; });
-      });
-      const boxes = stages.map(({ node }) => node);
-      const path = book.project.texts[source] ? sourcePath(book.project.texts[source]) : source;
-      // A `lang` header sets the text's language in every box it flows through, before the flow measures it (API-024).
-      const textLang = meta?.lang === undefined ? undefined : languageTag(meta.lang);
-      if (meta?.lang !== undefined && !textLang) {
-        warnings.push({ ...located(first.spread, 'The lang header of ' + path + ' is not a language tag: ' + JSON.stringify(meta.lang) + '.'),
-          code: 'text-lang-invalid', ...onPage(first.page), box: first.box, source, details: { path },
-          suggestion: languageHint + ' Until then the text is set in the language of its box.' });
-      }
-      for (const node of boxes) {
-        const lang = textLang ?? node.dataset.boxLang;
-        if (lang) node.lang = lang;
-        else node.removeAttribute('lang');
-      }
-      // The box a text starts in decides its composition. A later box that names another is styled for a structure
-      // the text does not have there.
-      const named = (name?: string) => name ? 'composition ' + name : 'no composition';
-      for (const other of chain) {
-        if (other.composition === first.composition) continue;
-        warnings.push({ ...located(other.spread, 'Text from ' + path + ' starts in a box with ' + named(first.composition) + ', but box ' + other.box + ' names ' + named(other.composition) + '. The text keeps the first.'),
-          code: 'text-composition-mixed', ...onPage(other.page), box: other.box, source,
-          details: { composition: first.composition ?? '', boxComposition: other.composition ?? '', path },
-          suggestion: 'Use layouts whose boxes name the same composition for every part of the text, or start the text in the layout whose composition it should have.' });
-      }
-      let html: string;
-      try { html = textHtml(template, book, source, first.composition, first.spread, first.page); } catch (error) {
-        errors.push({ ...located(first.spread, 'Composition ' + first.composition + ' could not compose ' + path + ': ' + (error instanceof Error ? error.message : String(error))),
-          code: 'text-composition-failed', ...onPage(first.page), box: first.box, source, details: { composition: first.composition ?? '', path },
-          suggestion: 'Fix the composition ' + first.composition + ' in the template. Until then the text flows as plain Markdown.' });
-        html = markdownToHtml(book.texts[source], textDialect(book.project.texts, source));
-      }
-      const result = flow.run(html, boxes, 'columns', stages.map(({ group }) => group));
-      // With alignHeads a rectangle can be too short for the room the opening head takes: it holds no text, and the flow
-      // goes on in the next rectangle or box.
-      result.results.forEach(({ bandBlocked }, i) => {
-        if (!bandBlocked) return;
-        const target = chain[stages[i].index];
-        const rect = stages.slice(0, i).filter(({ index }) => index === stages[i].index).length + 1;
-        warnings.push({ ...located(target.spread, 'Rectangle ' + rect + ' of box ' + target.box + ' is too short for the room the head that opens it takes, so it holds no text from ' + path + '.'),
-          code: 'text-band-too-tall', ...onPage(target.page), box: target.box, source, details: { rect, path },
-          suggestion: 'Make rectangle ' + rect + ' of box ' + target.box + ' taller than the opening head, shorten the head, or remove alignHeads.' });
-      });
-      const overflow = result.overflowText.trim();
-      // A rectangle left empty by the room it reserves gives its text back to the queue: nothing is lost there.
-      if (overflow || result.results.some(({ failed, unresolved, bandBlocked }) => failed || (unresolved && !bandBlocked))) {
-        const last = chain.at(-1)!;
-        errors.push({ ...located(last.spread, 'Text from ' + (book.project.texts[source] ? sourcePath(book.project.texts[source]) : source) + ' does not fit; add a spread that continues it.'),
-          code: 'text-overflow', ...onPage(last.page), box: last.box, source,
-          details: { overflowCharacters: overflow.length, boxes: chain.length, path: book.project.texts[source] ? sourcePath(book.project.texts[source]) : '' },
-          suggestion: 'Insert a spread after ' + last.spread + ' with a markdown box and assign text ' + source +
-            ' to it so the flow continues, or enlarge the boxes, reduce the text size or shorten the text.' });
-      } else {
-        // The text ends before its last boxes: they are assigned but print nothing, space the book could use.
-        const used = chain.map((_, index) => stages.some((stage) => stage.index === index && !!stage.node.textContent?.trim()));
-        const ends = used.lastIndexOf(true);
-        chain.forEach((target, i) => {
-          if (ends < 0 || i <= ends) return;
-          const path = book.project.texts[source] ? sourcePath(book.project.texts[source]) : source;
-          warnings.push({ ...located(target.spread, 'Text from ' + path + ' ends before box ' + target.box + ', which stays empty.'),
-            code: 'text-box-unused', ...onPage(target.page), box: target.box, source,
-            details: { part: i + 1, parts: chain.length, path },
-            suggestion: 'Remove text ' + source + ' from box ' + target.box + ' on ' + target.spread +
-              ' and use the space for something else, such as another layout for that page, or lengthen the text.' });
-        });
-      }
-    }
+    for (const [source, chain] of activeChains) flowText(template, book, source, chain, (spread) => validated.get(spread)!.boxes, located, errors, warnings);
     // Reported after text flow so impure calls made inside a composition are included alongside layout renders.
     for (const { api, spread, page } of guards?.calls ?? []) {
       errors.push({ ...(spread ? located(spread, impureMessage(api)) : message(impureMessage(api, false))), code: 'render-impure', ...onPage(page),
