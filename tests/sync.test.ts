@@ -555,9 +555,11 @@ coreEach('an AirDropped book edited before its first sync keeps both versions', 
 
 each('two tips stay until the user picks one, which closes the fork with both as parents', async (t) => {
   const { root, a, b, remote } = await world(t);
-  await sync(a, remote);
+  // Two copies of the same book lineage push independently with no common synced ancestor, so 3-way merge cannot run
+  // and Keep Both asks the user which tip to continue with.
+  await remote.remoteId();
+  await on(a, () => ensureBookId(a.folder));
   await copyBook(a, b);
-  await sync(b, remote);
   // Both Macs edit offline; their pushes reach the remote independently.
   const offline = await newRemote(root, 'Offline');
   await copyObjects(remote, offline);
@@ -2098,12 +2100,13 @@ test('a sync folder: push from the desktop, Download on the laptop, then edits b
 test('two offline Macs push to a sync folder: two tips, Keep Both, and a commit that closes the fork', async (t) => {
   const { root, a, b } = await world(t);
   const desktop = await syncFolder(root, 'Desktop Sync');
-  await sync(a, desktop);
+  // Two copies of the same book lineage push independently without a common synced ancestor, so Keep Both runs.
+  await desktop.remoteId();
+  await on(a, () => ensureBookId(a.folder));
   // The laptop's copy of the sync folder, which the sync daemon delivers to and from later.
   const laptop = await syncFolder(root, 'Laptop Sync');
   await cp(desktop.store.root, laptop.store.root, { recursive: true });
   await copyBook(a, b);
-  assert.equal((await sync(b, laptop)).action, 'adopt');
   await edit(a, caption('shore', 'Desktop, offline'));
   await edit(b, caption('shore', 'Laptop, offline'));
   await sync(a, desktop);
@@ -2408,13 +2411,14 @@ each('a commit header is version 2 with an optional cover, and a version 1 reade
   assert.equal(readCommitHeader(covered)?.coverDigest, 'c'.repeat(64));
   assert.equal(readCommitHeader({ ...raw, version: 1 }), undefined);
   assert.throws(() => readCommitHeader({ ...raw, version: 3 }), NewerSyncFormatError);
-  // A commit that closes a fork carries the chosen tip's cover on.
+  // Identical-state competing tips collapse cleanly and carry the newest tip's cover on.
   await remote.putCommit(covered);
   await remote.putCommit({ ...covered, commitId: crypto.randomUUID(), createdAt: new Date(Date.parse(tip.createdAt) + 1000).toISOString(), coverDigest: 'd'.repeat(64) });
   const forked = await tips(remote, a);
   assert.equal(forked.length, 2);
-  const outcome = await sync(a, remote, { chooseTip: async () => forked[0].commitId });
-  assert.equal((await commit(remote, a, outcome.pushed[0])).coverDigest, forked[0].coverDigest);
+  const outcome = await sync(a, remote);
+  assert.equal(outcome.action, 'merged');
+  assert.equal((await commit(remote, a, outcome.pushed[0])).coverDigest, forked[1].coverDigest);
 });
 
 core('a remote over a store without a server-side copy copies nothing, so the caller uploads', async () => {

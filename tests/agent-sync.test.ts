@@ -44,6 +44,8 @@ test('a write to a book with changes to fetch pulls first only when the book syn
   assert.match((beforeAgentWrite('to-fetch', { ...on, allowed: false }) as { warning: string }).warning, /does not sync by itself/);
   assert.match((beforeAgentWrite('to-fetch', { ...on, backoff: true }) as { warning: string }).warning, /could not be reached/);
   assert.match((beforeAgentWrite('diverged', on) as { warning: string }).warning, /Sync Now/);
+  assert.equal(beforeAgentWrite('diverged', { ...on, mergeable: true }), 'pull');
+  assert.match((beforeAgentWrite('diverged', { ...on, backoff: true, mergeable: true }) as { warning: string }).warning, /Sync Now/);
   assert.equal(notPulledWarning('The book is being edited.'), 'This book has changes to fetch from another Mac. ImageFlow could not take them now (The book is being edited); it takes them once it can.');
 });
 

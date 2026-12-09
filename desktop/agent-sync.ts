@@ -62,12 +62,16 @@ export function agentSyncState(view: SyncView | undefined, { automatic, checked,
 
 /**
  * What an agent's write does first about the book's sync (API-025): `pull` the changes another Mac sent, as a focus
- * would, when the book has changes to fetch and syncs by itself; otherwise nothing, or a `warning` for the reply. A
- * pull is not tried while the scheduler backs off from failures (the remote could not be reached).
+ * would, when the book has changes to fetch (or a divergence not yet known to have real conflicts, `mergeable`) and
+ * syncs by itself; otherwise nothing, or a `warning` for the reply. A pull is not tried while the scheduler backs off
+ * from failures (the remote could not be reached).
  */
-export function beforeAgentWrite(state: AgentSyncStateName | undefined, { automatic, allowed, backoff }:
-  { automatic: boolean; allowed: boolean; backoff: boolean }): 'pull' | { warning: string } | undefined {
-  if (state === 'diverged') return { warning: divergedWarning };
+export function beforeAgentWrite(state: AgentSyncStateName | undefined, { automatic, allowed, backoff, mergeable = false }:
+  { automatic: boolean; allowed: boolean; backoff: boolean; mergeable?: boolean }): 'pull' | { warning: string } | undefined {
+  if (state === 'diverged') {
+    if (mergeable && automatic && allowed && !backoff) return 'pull';
+    return { warning: divergedWarning };
+  }
   if (state !== 'to-fetch') return undefined;
   if (!automatic) return { warning: fetchWarning + ' Sync automatically is off, so ImageFlow did not take them. Saving now makes the book differ on two Macs; ask the user to sync first (File → Sync → Sync Now).' };
   if (!allowed) return { warning: fetchWarning + ' This book does not sync by itself now, so ImageFlow did not take them. Ask the user to sync first (File → Sync → Sync Now).' };

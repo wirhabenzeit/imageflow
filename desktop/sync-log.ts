@@ -59,6 +59,12 @@ function write(text: string) {
 /** Settles once every entry logged so far is in the file. */
 export const syncLogWritten = () => writing;
 
+/** Logs a single non-operation sync event (push registration, incoming push, conflict summary) without book content. */
+export function syncLogEvent(kind: string, detail: string, book?: string) {
+  if (!target) return;
+  write(new Date().toISOString() + ' ' + kind + ' ' + (book?.slice(0, 8) ?? '-') + ' ' + detail.replace(/\s+/g, ' ').trim() + '\n');
+}
+
 const seconds = (ms: number) => (ms / 1000).toFixed(ms < 10_000 ? 2 : 1) + 's';
 /** What an error says in the log: its code or name, and the start of its message. */
 export function describeFailure(error: unknown) {
