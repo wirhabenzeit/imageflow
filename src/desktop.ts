@@ -44,7 +44,7 @@ export const channels = {
   command: 'project:command', changed: 'project:changed',
   export: 'project:export', progress: 'project:progress', cancel: 'project:cancel',
   check: 'project:check', cancelCheck: 'project:cancel-check',
-  bookMenu: 'editor:book-menu', assetsTextEditing: 'assets:text-editing',
+  bookMenu: 'editor:book-menu', rendered: 'editor:rendered', assetsTextEditing: 'assets:text-editing',
   settings: 'app:settings', updateSettings: 'app:update-settings', settingsChanged: 'app:settings-changed',
   showSettings: 'app:show-settings', settingsPane: 'app:settings-pane', fitSettings: 'app:fit-settings',
   library: 'library:list', libraryChanged: 'library:changed', libraryImport: 'library:import', libraryRemove: 'library:remove',
@@ -462,6 +462,8 @@ export type DesktopApi = {
   onCommand(listener: (command: Command) => void): () => void;
   onProjectChanged(listener: (result: ProjectChange) => void): () => void;
   onProgress(listener: (progress: string | TaskProgress) => void): () => void;
+  /** Tells the main process that the editor finished rendering (or failed to render) revision `id` (#235). */
+  reportRendered(id: string): void;
 };
 
 // `editor` describes a template-supplied editor for some of the element's parameters, and for the layout (spread)

@@ -118,5 +118,6 @@ const api: DesktopApi = {
   onCommand: (listener) => listen(channels.command, listener),
   onProjectChanged: (listener) => listen(channels.changed, listener),
   onProgress: (listener) => listen(channels.progress, listener),
+  reportRendered: (id) => ipcRenderer.send(channels.rendered, id),
 };
 contextBridge.exposeInMainWorld('imageflow', api);

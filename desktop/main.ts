@@ -799,6 +799,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       document.syncAutomatically = () => settings.value.syncAutomatically !== false;
       document.syncActive = (active) => setSyncPowerBlock(tracked, active);
       document.dockProgress = (owner) => dockProgress.begin(owner);
+      document.unthrottledActive = (active) => setUnthrottledPowerBlock(tracked, active);
       const editing = document;
       document.textEditorsOpen = () => markdownWindows.windows().some((window) => markdownWindows.documentFor(window) === editing);
       document.syncExcluded = await syncExcludedBook(folder);
@@ -846,6 +847,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       editor.on('closed', () => {
         documents.delete(webContentsId);
         setSyncPowerBlock(current, false);
+        setUnthrottledPowerBlock(current, false);
         presentationWindows.close(current);
         assetsWindows.get(current)?.window.destroy();
         assetsWindows.delete(current);
@@ -1343,19 +1345,31 @@ function refreshSyncOnFocus(document: DocumentSession) {
 
 /**
  * Holds a `prevent-app-suspension` power save blocker while any open book has a pending push or running sync, so macOS
- * App Nap on a locked-screen Mac does not suspend idle push timers or in-flight syncs until the window is focused.
+ * App Nap on a locked-screen Mac does not suspend idle push timers or in-flight syncs until the window is focused. The
+ * same holds while an editor is kept unthrottled for a reload, MCP edit, presentation or quit: Chromium's throttling is
+ * off then, but App Nap would still slow a covered editor's timers and stall the work (#235).
  */
 const activeSyncDocuments = new Set<DocumentSession>();
+const unthrottledDocuments = new Set<DocumentSession>();
 let syncPowerBlockerId: number | undefined;
-function setSyncPowerBlock(document: DocumentSession, active: boolean) {
-  if (active) activeSyncDocuments.add(document);
-  else activeSyncDocuments.delete(document);
-  if (activeSyncDocuments.size > 0 && syncPowerBlockerId === undefined) {
+function updatePowerBlock() {
+  const needed = activeSyncDocuments.size > 0 || unthrottledDocuments.size > 0;
+  if (needed && syncPowerBlockerId === undefined) {
     syncPowerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
-  } else if (activeSyncDocuments.size === 0 && syncPowerBlockerId !== undefined) {
+  } else if (!needed && syncPowerBlockerId !== undefined) {
     if (powerSaveBlocker.isStarted(syncPowerBlockerId)) powerSaveBlocker.stop(syncPowerBlockerId);
     syncPowerBlockerId = undefined;
   }
+}
+function setSyncPowerBlock(document: DocumentSession, active: boolean) {
+  if (active) activeSyncDocuments.add(document);
+  else activeSyncDocuments.delete(document);
+  updatePowerBlock();
+}
+function setUnthrottledPowerBlock(document: DocumentSession, active: boolean) {
+  if (active) unthrottledDocuments.add(document);
+  else unthrottledDocuments.delete(document);
+  updatePowerBlock();
 }
 
 /**
@@ -2766,24 +2780,28 @@ void app.whenReady().then(async () => {
         // Keep main-side saves available until that acknowledgement arrives.
         prepared.push(document);
         const id = randomUUID();
-        const allowed = await new Promise<boolean | undefined>((resolve) => {
-          // A live renderer acknowledges at once, then may take as long as its pending save needs. Only a missing
-          // acknowledgement, Electron's own hang detection or a very long silence counts as "not responding". A window
-          // in the background of a slow Mac can take several seconds to answer: 3 s asked whether to quit a working window.
-          let timer = setTimeout(() => finish(undefined), quitAcknowledgeMs);
-          const hung = () => finish(undefined);
-          const finish = (allowed: boolean | undefined) => {
-            clearTimeout(timer); quitReplies.delete(id);
-            if (!document.window.isDestroyed()) document.window.off('unresponsive', hung);
-            resolve(allowed);
-          };
-          document.window.once('unresponsive', hung);
-          quitReplies.set(id, { sender: contents.id, resolve: finish, ack: () => {
-            clearTimeout(timer);
-            timer = setTimeout(() => finish(undefined), 120_000);
-          } });
-          contents.send(channels.prepareQuit, id);
-        });
+        const releaseThrottle = document.keepUnthrottled();
+        let allowed: boolean | undefined;
+        try {
+          allowed = await new Promise<boolean | undefined>((resolve) => {
+            // A live renderer acknowledges at once, then may take as long as its pending save needs. Only a missing
+            // acknowledgement, Electron's own hang detection or a very long silence counts as "not responding". A window
+            // in the background of a slow Mac can take several seconds to answer: 3 s asked whether to quit a working window.
+            let timer = setTimeout(() => finish(undefined), quitAcknowledgeMs);
+            const hung = () => finish(undefined);
+            const finish = (allowed: boolean | undefined) => {
+              clearTimeout(timer); quitReplies.delete(id);
+              if (!document.window.isDestroyed()) document.window.off('unresponsive', hung);
+              resolve(allowed);
+            };
+            document.window.once('unresponsive', hung);
+            quitReplies.set(id, { sender: contents.id, resolve: finish, ack: () => {
+              clearTimeout(timer);
+              timer = setTimeout(() => finish(undefined), 120_000);
+            } });
+            contents.send(channels.prepareQuit, id);
+          });
+        } finally { releaseThrottle(); }
         if (contents.isDestroyed() || contents.isCrashed()) { forceClose.add(document); continue; }
         if (allowed === undefined) {
           const { response } = await dialog.showMessageBox(document.window, { type: 'warning',
@@ -3598,6 +3616,7 @@ void app.whenReady().then(async () => {
     catch (error) { return { error: errorMessage(error) }; }
   });
   ipcMain.on(channels.agentLeaseReply, (event, id: string, reply: AgentLeaseReply) => { editorOwner(event)?.replyLease(id, reply); });
+  ipcMain.on(channels.rendered, (event, id: unknown) => { if (typeof id === 'string') editorOwner(event)?.noteRendered(id); });
   ipcMain.on(channels.syncConflictsReply, (event, id: unknown, reply: unknown) => {
     if (typeof id !== 'string') return;
     if (reply === null || reply === undefined) { editorOwner(event)?.resolveSyncConflicts(id, null); return; }
