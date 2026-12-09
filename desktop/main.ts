@@ -32,7 +32,7 @@ import { assetPageLabels, assetUsage, usageLabel } from '../src/asset-usage';
 import { importFeedback } from '../src/import-feedback';
 import { configureSourceStore, pruneSourceCache, SourceStore } from './source-store';
 import { bookTrusted, configureSourceAccess, trustBook } from './source-access';
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, pushNotifications, safeStorage, screen, session as browserSession, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, pushNotifications, screen, session as browserSession, shell } from 'electron';
 import type { BaseWindow, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import { nowhere, probeURL, proxyScript } from './network-gate';
 import { execFile } from 'node:child_process';
@@ -72,9 +72,7 @@ import type { RenderSessions } from './document-session';
 import { AssetFacts } from './asset-facts';
 import { createDocument, documentIdentity, documentPath, isDocument, maximumRecents, RecentDocuments } from './documents';
 import { SettingsStore } from './settings';
-import { FileCredentialStore, MemoryCredentialStore } from './sync-credentials';
-import type { CredentialStore } from './sync-credentials';
-import { folderSyncFlag, forgetOtherCredentials, registerSyncSettings, setICloudEntitled, syncPatchError, usableBackend } from './sync-settings';
+import { folderSyncFlag, registerSyncSettings, setICloudEntitled, syncPatchError, usableBackend } from './sync-settings';
 import { loadCloudKitNative } from './sync-store-cloudkit';
 import type { CloudKitNative } from './sync-store-cloudkit';
 import { AuthoringError } from './authoring-service';
@@ -158,16 +156,14 @@ let connectionSettingsQueue = Promise.resolve();
 let lightroom: LightroomBridge | undefined;
 let cache: string;
 let settings: SettingsStore;
-// The one backend every book syncs through on this Mac (`AppSettings.sync`): a bucket with the credentials stored for
-// it (read at each use, so a key saved in Settings → Sync counts at once) and the commit headers this Mac has read.
-// iCloud (#292) goes through the CloudKit addon, loaded once; it reports a build without the entitlements and never
-// touches CloudKit there.
+// The one backend every book syncs through on this Mac (`AppSettings.sync`): iCloud (#292), through the CloudKit addon,
+// loaded once; it reports a build without the entitlements and never touches CloudKit there.
 let cloudKitNative: CloudKitNative | undefined | null = null;
 const cloudKit = () => (cloudKitNative === null ? (cloudKitNative = loadCloudKitNative()) : cloudKitNative);
 // A setting that names iCloud in a build without the iCloud entitlements leaves sync off (`usableBackend`).
 /** What the Sync window last showed that Clean Up would free (#285), which Clean Up then deletes. */
 let cleanUpPlan: CleanUpPlan | undefined;
-const syncService = new SyncService(() => usableBackend(settings?.value.sync), { credentials: () => syncCredentials(), cacheFolder: () => app.getPath('userData'), cloudKit,
+const syncService = new SyncService(() => usableBackend(settings?.value.sync), { cacheFolder: () => app.getPath('userData'), cloudKit,
   setup: () => settings?.value.syncSetup,
   booksUnchosen: () => !!settings?.value.syncBooksUnchosen,
   // CloudKit's account-change event (also sent without a change) reads the status of the open books again; it never
@@ -2501,19 +2497,6 @@ function revealSettings(owner: BrowserWindow) {
 }
 
 /** Opens Settings, switching to `pane` when given. Without one, an open window keeps its current pane. */
-/**
- * The sync backend's credentials (#281): encrypted with `safeStorage` in their own `0600` file, never in settings.json.
- * Development builds may keep them in memory instead (`IMAGEFLOW_SYNC_CREDENTIALS=memory`), so tests and unsigned
- * builds never wait on a Keychain prompt.
- */
-let credentialStore: CredentialStore | undefined;
-function syncCredentials() {
-  credentialStore ??= !app.isPackaged && process.env.IMAGEFLOW_SYNC_CREDENTIALS === 'memory' ? new MemoryCredentialStore()
-    : new FileCredentialStore(join(app.getPath('userData'), 'sync-credentials.json'), {
-      available: () => safeStorage.isEncryptionAvailable(), encrypt: (text) => safeStorage.encryptString(text), decrypt: (data) => safeStorage.decryptString(data) });
-  return credentialStore;
-}
-
 function showSettings(pane?: SettingsPane) {
   const hidden = !!process.env.IMAGEFLOW_HIDE_WINDOW;
   settingsPane = pane ?? (settingsWindow && !settingsWindow.isDestroyed() ? settingsPane : 'general');
@@ -3308,9 +3291,8 @@ void app.whenReady().then(async () => {
   ipcMain.handle(channels.dismissUpdate, (event) => { if (updateOwner(event)) updates.dismissNotice(); });
   ipcMain.handle(channels.checkUpdates, (event) => { if (updateOwner(event) && !preparingQuit && !quitting) updates.check(); });
   ipcMain.handle(channels.restartUpdate, (event) => { if (updateOwner(event) && !preparingQuit && !quitting) updates.restart(); });
-  // A bucket and its key are saved in Settings → Sync; every open book then looks at the remote again, also when only
-  // the key changed (a corrected key clears "Sign-in needed" without a restart).
-  registerSyncSettings({ ipcMain, owner: settingsOwner, windowOwner: syncOwner, setUp: showSync, settings, credentials: syncCredentials, cloudKit: async () => cloudKit()?.status(),
+  // Sync settings are saved in Settings → Sync; every open book then looks at the remote again.
+  registerSyncSettings({ ipcMain, owner: settingsOwner, windowOwner: syncOwner, setUp: showSync, settings, cloudKit: async () => cloudKit()?.status(),
     cleanUp: {
       // The plan shown is the one Clean Up deletes from (after reading the tips again), for the remote it was made on.
       plan: async () => {
@@ -3334,13 +3316,6 @@ void app.whenReady().then(async () => {
         return cleanUp(remote, plan);
       },
     },
-    forgetKey: async (event, bucket) => {
-      const owner = settingsOwner(event);
-      if (!owner) return false;
-      const { response } = await dialog.showMessageBox(owner, { type: 'question', buttons: ['Stop Using Bucket', 'Cancel'], defaultId: 1, cancelId: 1,
-        message: 'Stop syncing through “' + bucket + '”?', detail: 'ImageFlow forgets its access key on this Mac. The books here and in the bucket stay as they are.' });
-      return response === 0;
-    },
     changed: (value) => { syncBackendChanged(); for (const owner of appWindows()) if (!owner.isDestroyed()) owner.webContents.send(channels.settingsChanged, value); } });
   ipcMain.handle(channels.settings, (event) => appOwner(event) ? { value: settings.value } : { error: 'Request is only available to an app window.' });
   ipcMain.handle(channels.updateSettings, async (event, patch: unknown) => {
@@ -3356,8 +3331,6 @@ void app.whenReady().then(async () => {
       const previous = settings.value.sync;
       const value = await settings.update(patch);
       if (JSON.stringify(value.sync) !== JSON.stringify(previous)) {
-        // Turned off: the key of a bucket no longer configured is forgotten, as Settings → Sync does.
-        await forgetOtherCredentials(syncCredentials(), previous, value.sync).catch((error) => console.warn('ImageFlow could not forget the key of the former sync bucket', error));
         syncBackendChanged();
       }
       nativeTheme.themeSource = value.appearance;
@@ -3384,8 +3357,6 @@ void app.whenReady().then(async () => {
       const previous = settings.value.sync;
       const next = { kind: 'folder' as const, path };
       const value = await settings.update({ sync: next, ...syncSetupPatch(previous, next) });
-      // One backend at a time: a bucket the folder replaces has its key forgotten.
-      await forgetOtherCredentials(syncCredentials(), previous, value.sync).catch((error) => console.warn('ImageFlow could not forget the key of the former sync bucket', error));
       if (JSON.stringify(value.sync) !== JSON.stringify(previous)) { syncBackendChanged(); showSync(); }
       for (const window of appWindows()) if (!window.isDestroyed()) window.webContents.send(channels.settingsChanged, value);
       return { value };

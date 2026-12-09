@@ -1,9 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
-import { normalizeS3Backend, s3BackendError } from './sync-backend';
 import { isUpdateChannel } from '../src/update-feed';
 import { defaultSettings } from '../src/settings';
-import type { AppSettings, FolderSyncBackend, S3SyncBackend, SyncBackend } from '../src/settings';
+import type { AppSettings, FolderSyncBackend, SyncBackend } from '../src/settings';
 
 /** A sync backend as stored, checked per kind (ADR 0012). */
 function syncBackend(value: unknown): SyncBackend {
@@ -14,13 +13,6 @@ function syncBackend(value: unknown): SyncBackend {
       break;
     case 'icloud':
       if (Object.keys(backend!).length === 1) return { kind: 'icloud' };
-      break;
-    case 's3':
-      if (Object.keys(backend!).every((key) => ['kind', 'endpoint', 'region', 'bucket', 'prefix', 'addressing'].includes(key))) {
-        const problem = s3BackendError(backend as unknown as Partial<S3SyncBackend>);
-        if (problem) throw new Error('Invalid sync setting: ' + problem);
-        return normalizeS3Backend(backend as unknown as S3SyncBackend);
-      }
       break;
   }
   throw new Error('Invalid sync setting.');
@@ -115,8 +107,13 @@ export class SettingsStore {
       try { this.value = applyPatch(this.value, { [key]: saved[key] }); if (key === 'updateChannel') this.channelChosen = true; }
       catch (error) { kept[key] = saved[key]; console.warn('ImageFlow could not read its ' + key + ' setting; using the default.', error); }
     }
-    // A sync backend this version cannot read (a kind a newer version added) leaves sync off here.
+    // A sync backend removed before 1.0 (S3) is dropped cleanly so sync stays off without keeping stale keys.
+    // Any other backend this version cannot read (a kind a newer version added) is kept and leaves sync off here.
     const { sync, syncSetup, syncBooksUnchosen } = saved;
+    if (sync && typeof sync === 'object' && !Array.isArray(sync) && (sync as { kind?: unknown }).kind === 's3') {
+      this.kept = kept;
+      return;
+    }
     try { this.value = applyPatch(this.value, { sync, ...(syncSetup !== undefined ? { syncSetup } : {}), ...(syncBooksUnchosen === true ? { syncBooksUnchosen } : {}) }); }
     catch (error) {
       for (const key of syncKeys) if (key in saved) kept[key] = saved[key];

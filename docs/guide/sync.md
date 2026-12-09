@@ -1,27 +1,12 @@
 # Syncing books between Macs
 
-ImageFlow can keep your books in sync between your Macs. Each Mac syncs through one place you choose in **Settings → Sync**: an S3-compatible bucket you bring, or iCloud where your version of ImageFlow offers it. Sync is off until you choose one, and nothing leaves your Mac before you turn on a book. **Set Up Sync…** in the Start window opens the setting.
+ImageFlow can keep your books in sync between your Macs through **iCloud**. Sync is off until you turn it on in **Settings → Sync**, and nothing leaves your Mac before you turn on a book. **Set Up Sync…** in the Start window opens the setting.
 
 Every Mac that syncs needs this version of ImageFlow or a later one: an older version cannot read what this one syncs, and asks to be updated instead of syncing.
 
 ## Set up sync
 
-### An S3-compatible bucket
-
-Any S3-compatible service works: Amazon S3, Cloudflare R2, Backblaze B2, MinIO or Wasabi.
-
-1. Create a bucket for ImageFlow at your provider, and an access key that can read, write, list and delete in it (or under a prefix in it).
-2. In **Settings → Sync**, choose **S3 bucket**. Enter the endpoint, the bucket and its region (`auto` for R2), and an optional prefix if the bucket holds other things. You can paste the URL your provider shows, with the bucket in it; ImageFlow takes the bucket from it.
-3. Enter the access key ID and the secret access key, then choose **Test Connection**. It says whether the service refuses to replace objects and whether it checks uploads, which ImageFlow makes up for when it does not.
-4. Choose **Save**.
-
-The secret access key is encrypted with a key in your Mac's keychain and kept apart from the other settings. ImageFlow never shows it again; to change it, choose **Edit…**, enter a new one and save. **Off** stops syncing on this Mac and, after asking, forgets the key.
-
-On your other Macs, enter the same bucket and key. That is all a Mac needs to see and download every book you synced.
-
-### iCloud
-
-Where your version of ImageFlow offers iCloud, choose **iCloud** in **Settings → Sync**. There is nothing else to set up: the Mac's Apple Account is the sign-in, and your books go into ImageFlow's private storage in your iCloud, which only you can reach.
+Choose **iCloud** in **Settings → Sync**. There is nothing else to set up: the Mac's Apple Account is the sign-in, and your books go into ImageFlow's private storage in your iCloud, which only you can reach. (iCloud sync requires a signed release of ImageFlow.)
 
 - Books count toward your iCloud storage (5 GB on the free plan). The Synced Books window says how much each book uses (see [Storage and Clean Up](#storage-and-clean-up)).
 - When your iCloud storage is full, the book itself still syncs as long as it fits; originals that do not fit wait, and the status bar says so with **Manage Storage…**. They upload once there is room.
@@ -42,7 +27,7 @@ You turn on each book you want to sync. When you set up sync, the **Synced Books
 
 A book that syncs keeps itself current, with **Sync automatically** on in **Settings → Sync** (it is on unless you turn it off):
 
-- When the book opens, when its window comes to the front, and every few minutes while it is open, it looks for what your other Macs synced and takes it. Looking costs one quick question to iCloud or your bucket; nothing is downloaded when nothing changed. With iCloud, a change from another Mac also reaches a book that is open in the background right away.
+- When the book opens, when its window comes to the front, and every few minutes while it is open, it looks for what your other Macs synced and takes it. Looking costs one quick question to iCloud; nothing is downloaded when nothing changed. A change from another Mac also reaches a book that is open in the background right away.
 - After you edit, it sends your changes once you have stopped for about 30 seconds, and when you close the book. Closing waits a few seconds at most: what did not go up by then goes up the next time the book syncs. Originals follow in the background.
 - It takes changes only when nothing is being edited: while you type in a field, while a text is open in its own editor, while an inline editor is open, while the book exports or an agent changes it, the changes wait and arrive once you are done. Before an agent saves a change to a book with changes to fetch, the book takes them first, so the agent's change does not leave the book changed on two Macs; the agent then looks at the book again before it saves.
 - Taking changes from another Mac starts **Undo** over: each Undo step brings back the whole book as it was, so undoing an earlier step would also undo the other Mac's changes. The status bar says so, and **Edit → Undo** reads **Can’t Undo After Sync** until your next edit. Edits you make after that can be undone as usual.
@@ -91,19 +76,18 @@ A book that syncs on this Mac stays in the list, however many books you open. **
 
 ## Storage and Clean Up
 
-The Synced Books window shows what each book takes up in your sync, and the total below. The figures fill in while it is open; over a bucket that takes a moment for each book. Point at a book's size to see what it is: previews, originals, covers, and its texts, files and history. The tooltip also says how much of it the book no longer uses, and from when Clean Up can free it.
+The Synced Books window shows what each book takes up in your sync, and the total below. The figures fill in while it is open. Point at a book's size to see what it is: previews, originals, covers, and its texts, files and history. The tooltip also says how much of it the book no longer uses, and from when Clean Up can free it.
 
 Your sync keeps every version of every book, but not every photo. When you remove a photo, or a book gets a new cover, the old original, preview and cover stay in your sync until you choose **Clean Up…** in the Synced Books window:
 
 - Clean Up first says how much it would free, and asks once more before it deletes anything, since what it deletes is gone for every Mac.
 - It deletes originals, previews and covers that a book has not used for a week: the week starts when you remove the photo or change the cover, so your other Macs have that week to sync before the original goes. Anything uploaded in the last week stays too, so a Mac that is in the middle of syncing loses nothing. A book changed on two Macs keeps what either version uses, and a duplicate still copying an original keeps it in the book it was duplicated from.
-- It also deletes what is left of books deleted from sync (a bucket only; iCloud removes them whole).
 - A book's text, files, template and history stay. Clean Up leaves a book alone when it cannot read what the book uses (for example, one synced by a newer ImageFlow).
 - If you add a photo back while Clean Up runs, its original stays. In the rare case that an original or preview goes anyway, a Mac that has it uploads it again at its next sync.
 
 ### Duplicating a synced book
 
-**File → Duplicate…** makes a new book, which syncs as a book of its own. Over a bucket its originals are copied inside the bucket from the book you duplicated, so nothing is uploaded again, also when this Mac keeps only previews or is offline when you duplicate. iCloud cannot copy inside your storage: the duplicate's originals are uploaded again (from this Mac, or downloaded from the book you duplicated first, when this Mac keeps only previews) and count toward your iCloud storage a second time. The question before you duplicate says so.
+**File → Duplicate…** makes a new book, which syncs as a book of its own. iCloud cannot copy inside your storage: the duplicate's originals are uploaded again (from this Mac, or downloaded from the book you duplicated first, when this Mac keeps only previews) and count toward your iCloud storage a second time. The question before you duplicate says so.
 
 ## When sync is slow
 
@@ -111,7 +95,6 @@ ImageFlow writes how long each sync takes, and where the time goes, to a log on 
 
 ## Your sync is yours
 
-ImageFlow treats your sync as your own: books you download from it are trusted, and template changes that arrive through it may load the sites their template declares without asking. Keep it that way:
+ImageFlow treats your iCloud sync as your own: books you download from it are trusted, and template changes that arrive through it may load the sites their template declares without asking. Keep it that way:
 
-- Use a bucket and an access key only you and your Macs use. Do not give the key to anyone, and do not sync someone else's books through your bucket.
 - Books you get from someone else open untrusted and do not sync until you trust them.

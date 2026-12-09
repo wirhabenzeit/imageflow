@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,6 @@ import type { IpcMain } from 'electron';
 import { SettingsStore } from '../desktop/settings';
 import { registerSyncSettings, setICloudEntitled, usableBackend } from '../desktop/sync-settings';
 import { SyncService } from '../desktop/sync-service';
-import { credentialScope, MemoryCredentialStore } from '../desktop/sync-credentials';
 import { channels } from '../src/desktop';
 import type { SyncBackendState } from '../src/desktop';
 import { formatStorage } from '../src/sync-storage-text';
@@ -277,13 +276,10 @@ test('Settings → Sync offers iCloud only in an entitled build, and saves it on
   const handlers = new Map<string, (event: unknown, request?: unknown) => Promise<{ value?: SyncBackendState; error?: string }>>();
   const ipcMain = { handle: (channel: string, handler: never) => { handlers.set(channel, handler); } } as unknown as IpcMain;
   const settings = new SettingsStore(join(folder, 'settings.json'));
-  const credentials = new MemoryCredentialStore();
   let status: CloudKitStatus | undefined = { entitled: false };
   const changed: unknown[] = [];
   let setUps = 0;
-  let leave = false;
-  const asked: string[] = [];
-  registerSyncSettings({ ipcMain, owner: () => true, windowOwner: () => false, setUp: () => { setUps++; }, forgetKey: async (_, bucket) => { asked.push(bucket); return leave; }, settings, credentials: () => credentials, cloudKit: async () => status, changed: (value) => changed.push(value.sync) });
+  registerSyncSettings({ ipcMain, owner: () => true, windowOwner: () => false, setUp: () => { setUps++; }, settings, cloudKit: async () => status, changed: (value) => changed.push(value.sync) });
   const state = () => handlers.get(channels.syncBackend)!({});
   const save = (request: unknown) => handlers.get(channels.saveSyncBackend)!({}, request);
   assert.deepEqual((await state()).value, { available: true }, 'not offered by a build without the entitlements');
@@ -293,16 +289,6 @@ test('Settings → Sync offers iCloud only in an entitled build, and saves it on
   assert.equal((await save({ backend: { kind: 'icloud' } })).error, 'Sign in to iCloud, or turn on iCloud for ImageFlow.');
   assert.equal(settings.value.sync, undefined, 'nothing is preselected or saved');
   status = { ...status, accountStatus: 'available' };
-  // Switching from a bucket forgets its key, as switching to any other backend does.
-  const bucket = { kind: 's3' as const, endpoint: 'https://s3.example.com', region: 'auto', bucket: 'books' };
-  await credentials.write(credentialScope(bucket), { accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'secret' });
-  await settings.update({ sync: bucket });
-  // It asks first, as Off does: the key cannot be shown again. Declined, all stays.
-  await save({ backend: { kind: 'icloud' } });
-  await save(null);
-  assert.deepEqual([settings.value.sync, asked, changed, setUps], [bucket, ['books', 'books'], [], 0]);
-  assert.ok(await credentials.read(credentialScope(bucket)));
-  leave = true;
   assert.deepEqual((await save({ backend: { kind: 'icloud' } })).value?.icloud, { available: true });
   assert.deepEqual(settings.value.sync, { kind: 'icloud' });
   assert.deepEqual(changed, [{ kind: 'icloud' }]);
@@ -312,8 +298,12 @@ test('Settings → Sync offers iCloud only in an entitled build, and saves it on
   await save({ backend: { kind: 'icloud' } });
   assert.deepEqual([settings.value.syncSetup, setUps], [setup, 1]);
   assert.match((await handlers.get(channels.syncCleanUpPlan)!({})).error ?? '', /only available to the Sync window/);
-  assert.equal(await credentials.read(credentialScope(bucket)), undefined);
   assert.match((await save({ backend: { kind: 'icloud', extra: true } })).error ?? '', /Invalid sync setting/);
+  assert.match((await save({ backend: { kind: 's3', endpoint: 'https://s3.example.com', region: 'auto', bucket: 'books' } })).error ?? '', /Invalid sync setting/);
+  // Turning sync off clears the setting cleanly.
+  await save(null);
+  assert.equal(settings.value.sync, undefined);
+  await save({ backend: { kind: 'icloud' } });
   // A build without the entitlements (development, ad-hoc) does not offer iCloud, and a setting that names it leaves
   // sync off, saying so, instead of failing or syncing.
   setICloudEntitled(false);
@@ -322,9 +312,16 @@ test('Settings → Sync offers iCloud only in an entitled build, and saves it on
   assert.match((await state()).value?.unusable ?? '', /sync is off/);
   assert.equal(usableBackend(settings.value.sync), undefined);
   assert.deepEqual(usableBackend(settings.value.sync, true), { kind: 'icloud' });
-  assert.deepEqual(usableBackend(bucket), bucket);
   assert.equal((await save({ backend: { kind: 'icloud' } })).error, 'iCloud sync is not available in this build of ImageFlow.');
   assert.equal(new SyncService(() => usableBackend(settings.value.sync), { cloudKit: () => new FakeCloudKit() }).configured, false);
+  // A beta settings.json that still names the removed S3 backend loads cleanly with sync off and preserves other settings.
+  const legacyFile = join(folder, 'legacy-s3.json');
+  await writeFile(legacyFile, JSON.stringify({ appearance: 'dark', sync: { kind: 's3', endpoint: 'https://s3.example.com', region: 'auto', bucket: 'books' }, syncSetup: '11111111-1111-4111-8111-111111111111' }));
+  const legacy = new SettingsStore(legacyFile);
+  await legacy.load();
+  assert.equal(legacy.value.appearance, 'dark');
+  assert.equal(legacy.value.sync, undefined);
+  assert.equal(legacy.value.syncSetup, undefined);
 });
 
 test('usage: what each book stores, from the key indexes', async () => {

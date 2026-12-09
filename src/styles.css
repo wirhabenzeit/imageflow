@@ -738,23 +738,13 @@ select.settings-control { justify-self: start; width: auto; max-width: 100%; }
 .settings-form > .error-text { margin: -8px 0 0; font-size: 12px; }
 .settings-note { margin: 5px 0 0; font-size: 11px; line-height: 1.45; color: var(--muted); }
 .settings-form .pc-switch { min-height: 26px; font-size: 13px; }
-.sync-field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
 .sync-settings { min-height: 216px; grid-template-rows: auto auto auto minmax(0, 1fr); }
 .sync-through { display: flex; align-items: center; gap: 8px; }
 .sync-through .appearance-options { flex: none; }
 .sync-place { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .studio .sync-through > button { flex: none; min-height: 24px; padding: 2px 9px; font-size: 12px; }
 /* Two lines at the bottom are kept for an error, so the pane stays as high with one as without. */
-.sync-problem { grid-column: 1 / -1; align-self: end; min-height: 34px; margin: 0; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; line-height: 17px; text-align: center; }
-.sync-sheet { width: 420px; max-width: calc(100vw - 32px); margin: 0 auto; padding: 0; border: 1px solid var(--edge); border-top: 0; border-radius: 0 0 10px 10px; background: var(--popup-surface); color: var(--text); box-shadow: 0 8px 30px #0005; }
-.sync-sheet::backdrop { background: #0004; }
-.sync-sheet-form { display: grid; gap: 8px; padding: 16px 18px; }
-.sync-sheet h2 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
-/* Three lines for what Test Connection says; a longer answer scrolls. */
-.sync-sheet-result { height: 51px; margin: 2px 0 0; overflow-y: auto; font-size: 11px; line-height: 17px; color: var(--muted); }
-.sync-sheet-result.error-text { color: var(--error-text); }
-.sync-sheet-actions { display: flex; gap: 8px; }
-.sync-sheet-actions > button:first-child { margin-right: auto; }
+.sync-problem { grid-column: 1 / -1; align-self: end; min-height: 34px; margin: 0; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 17px; text-align: center; }
 .settings-form .pc-switch + .settings-note { margin-top: 1px; padding-left: 21px; }
 .settings-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-buttons { display: inline-grid; gap: 8px; }

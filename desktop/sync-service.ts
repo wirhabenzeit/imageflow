@@ -1,7 +1,7 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import type { SyncBackend } from '../src/settings';
-import { cloudKitOpener, s3Opener } from './sync-backend';
+import { cloudKitOpener } from './sync-backend';
 import type { SyncRemoteDependencies } from './sync-backend';
 import { bookTrusted, distrustBook, trustBook } from './source-access';
 import { newBookHistory, syncBook, uploadOriginals } from './sync-engine';
@@ -76,10 +76,10 @@ export function pendingUploadsText(pending: readonly { folder: string; left: num
 export const insideBook = (path: string) => path.split(sep).some((part) => /\.imageflow$/i.test(part));
 
 /**
- * What the service needs besides the setting: for a bucket, the credential store, and where the commit headers it read
- * are kept (`<userData>/Sync Cache`). Functions, so the app can make them once it is ready.
+ * What the service needs besides the setting: where the commit headers and key indexes it read are kept
+ * (`<userData>/Sync Cache`), and the CloudKit addon. Functions, so the app can make them once it is ready.
  */
-export type SyncServiceDependencies = { credentials?: () => SyncRemoteDependencies['credentials']; cacheFolder?: () => string;
+export type SyncServiceDependencies = { cacheFolder?: () => string;
   /** The set-up of sync there is now (`AppSettings.syncSetup`): a book made under it starts syncing by itself. */
   setup?: () => string | undefined;
   /**
@@ -91,7 +91,7 @@ export type SyncServiceDependencies = { credentials?: () => SyncRemoteDependenci
    * Told when CloudKit says the iCloud account changed, which it also does without a change (#284): the app reads the
    * sync status of the open books again, and never pushes because of it.
    */
-  accountChanged?: () => void } & Pick<SyncRemoteDependencies, 'headerCache' | 'keyIndex' | 'cloudKit' | 's3'>;
+  accountChanged?: () => void } & Pick<SyncRemoteDependencies, 'headerCache' | 'keyIndex' | 'cloudKit'>;
 
 /** The remote a backend setting names. Each kind of backend is one case here. */
 function openBackend(backend: SyncBackend, dependencies: SyncServiceDependencies): Backend {
@@ -104,11 +104,6 @@ function openBackend(backend: SyncBackend, dependencies: SyncServiceDependencies
         if (!(await lstat(backend.path).catch(() => undefined))?.isDirectory()) throw new Error('The sync folder “' + name + '” is not available. Connect its drive, or choose it again in Settings → Sync.');
         return remote;
       }, inside: (book) => contains(book, backend.path) };
-    }
-    case 's3': {
-      // The credentials are read at every use (a file, no request), so a key saved in Settings counts at once.
-      const open = s3Opener(backend, { credentials: () => dependencies.credentials?.(), cacheFolder: dependencies.cacheFolder, headerCache: dependencies.headerCache, s3: dependencies.s3 });
-      return { name: backend.bucket, open, inside: async () => false };
     }
     case 'icloud': {
       // The account is checked at every use; another Apple ID is another remote (`cloudKitOpener`).

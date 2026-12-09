@@ -79,7 +79,6 @@ const api: DesktopApi = {
   fitSettings: (height) => ipcRenderer.invoke(channels.fitSettings, height),
   syncBackendState: () => ipcRenderer.invoke(channels.syncBackend),
   saveSyncBackend: (request) => ipcRenderer.invoke(channels.saveSyncBackend, request),
-  testSyncConnection: (request) => ipcRenderer.invoke(channels.testSyncConnection, request),
   showSync: () => ipcRenderer.invoke(channels.showSync),
   syncBooks: () => ipcRenderer.invoke(channels.syncBooks),
   onSyncBooksChanged: (listener) => listen(channels.syncBooksChanged, listener),

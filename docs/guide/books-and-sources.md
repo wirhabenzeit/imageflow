@@ -128,4 +128,4 @@ A note imported from a vault is marked as written in Obsidian's syntax: the Insp
 
 ## Sync between Macs
 
-Books sync between your Macs through an S3-compatible bucket or iCloud, set up once per Mac in **Settings → Sync**. See [Syncing books between Macs](sync.md).
+Books sync between your Macs through iCloud, set up once per Mac in **Settings → Sync**. See [Syncing books between Macs](sync.md).
