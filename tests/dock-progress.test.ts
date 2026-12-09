@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DownloadDockProgress, progressFraction, WindowProgressBar } from '../desktop/dock-progress';
+import { DockProgress, progressFraction } from '../desktop/dock-progress';
 
 function fakeWindow() {
   let destroyed = false;
@@ -26,44 +26,61 @@ test('progressFraction clamps finite counts and clears otherwise', () => {
   assert.equal(progressFraction(Number.NaN, 10), -1);
 });
 
-test('WindowProgressBar updates with totals, clears once, and ignores unshown tasks', () => {
-  const win = fakeWindow();
-  const bar = new WindowProgressBar(win.target);
+test('DockProgress aggregates overlapping tasks across windows and clears only when all end', () => {
+  const winA = fakeWindow();
+  const winB = fakeWindow();
+  const dock = new DockProgress(() => [winA.target, winB.target]);
 
-  // Clearing a bar that was never shown does not disturb the Dock icon.
-  bar.clear();
-  bar.update(undefined, undefined);
-  assert.deepEqual(win.values, []);
+  const exportTask = dock.begin(winA.target);
+  const importTask = dock.begin(winB.target);
+  const uncountedTask = dock.begin(winB.target);
 
-  bar.update(1, 4);
-  bar.update(3, 4);
-  // A stage without a total clears the bar; subsequent clear() is idempotent.
-  bar.update(undefined, undefined);
-  bar.clear();
-  assert.deepEqual(win.values, [0.25, 0.75, -1]);
+  // Uncounted task finishing never touches the Dock bar.
+  uncountedTask.update(undefined, undefined);
+  uncountedTask.finish();
+  assert.deepEqual(winA.values, []);
+  assert.deepEqual(winB.values, []);
 
-  // Destroyed window is never called after destruction.
-  bar.update(2, 4);
-  win.destroy();
-  bar.clear();
-  assert.deepEqual(win.values, [0.25, 0.75, -1, 0.5]);
+  // Book A export starts: 2/10 = 0.2.
+  exportTask.update(2, 10);
+  // Book B import overlaps: (2 + 1) / (10 + 10) = 0.15.
+  importTask.update(1, 10);
+  // Book B import finishes: Dock stays at Book A's 0.2 instead of clearing.
+  importTask.finish();
+  importTask.finish(); // idempotent
+  // Uncounted stage during export (e.g. Saving PDF…) keeps the last fraction without blinking.
+  exportTask.update(undefined, undefined);
+  // Book A export advances to 8/10 = 0.8, then finishes and clears the Dock bar.
+  exportTask.update(8, 10);
+  exportTask.finish();
+
+  assert.deepEqual(winA.values, [0.2, 0.15, 0.2, 0.8, -1]);
+  assert.deepEqual(winB.values, []);
 });
 
-test('DownloadDockProgress tracks active download and clears on another live window if host closes', () => {
+test('DockProgress sums multiple downloads and combines them with window tasks', () => {
   const start = fakeWindow();
   const sync = fakeWindow();
-  const dock = new DownloadDockProgress();
+  const editor = fakeWindow();
+  const dock = new DockProgress(() => [start.target, sync.target, editor.target]);
 
-  // Waiting-only or empty lists do nothing until a counted download starts.
-  dock.update([{ bookId: 'b1', waiting: true }], () => [start.target, sync.target]);
+  // Waiting-only list does nothing.
+  dock.updateDownloads([{ bookId: 'b1', waiting: true }], [start.target, sync.target]);
   assert.deepEqual(start.values, []);
 
-  dock.update([{ bookId: 'b1', done: 2, total: 10 }, { bookId: 'b2', waiting: true }], () => [start.target, sync.target]);
-  dock.update([{ bookId: 'b1', done: 5, total: 10 }], () => [start.target, sync.target]);
-  assert.deepEqual(start.values, [0.2, 0.5]);
+  // Two counted downloads sum to (2 + 3) / (10 + 10) = 0.25.
+  dock.updateDownloads([{ bookId: 'b1', done: 2, total: 10 }, { bookId: 'b2', done: 3, total: 10 }], [start.target, sync.target]);
+  // Concurrent export adds (2 + 3 + 5) / (10 + 10 + 20) = 0.25, then 15/40 = 0.375.
+  const exportTask = dock.begin(editor.target);
+  exportTask.update(5, 20);
+  exportTask.update(10, 20);
 
-  // If the Start window closes mid-download, finishing clears the Dock bar via another live window.
+  // Downloads finish while export is still running: Dock stays at export's 10/20 = 0.5 (not cleared).
+  dock.updateDownloads([], [start.target, sync.target]);
+  assert.deepEqual(start.values, [0.25, 0.25, 0.375, 0.5]);
+
+  // If Start closes while export runs, export finishing clears the Dock bar via another live window.
   start.destroy();
-  dock.update([], () => [sync.target]);
+  exportTask.finish();
   assert.deepEqual(sync.values, [-1]);
 });
