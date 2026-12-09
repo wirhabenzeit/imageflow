@@ -247,9 +247,7 @@ html:has(.if-presentation), html:has(.if-presentation) body {
   width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; background: #111; color-scheme: only light;
 }
 .if-presentation { position: absolute; inset: 0; background: #111; }
-.if-presentation.overview {
-  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y pinch-zoom;
-}
+.if-presentation.overview { overflow: hidden; }
 .if-presentation .if-present-crop { margin: 0; background: white; cursor: inherit; }
 .if-presentation .if-sheet { color-scheme: only light; }
 

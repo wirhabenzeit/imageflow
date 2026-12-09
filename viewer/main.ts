@@ -830,8 +830,8 @@ async function presentBook(book: Book, options: { skipCheck?: boolean } = {}) {
       networkNotice = notice;
       updateNotice = freshNotice;
       const controls = presentationBar(title, () => {
-        const frame = host.querySelector<HTMLIFrameElement>('.presentation-overview iframe.book-frame-present:not(.book-frame-pending)');
-        frame?.contentWindow?.postMessage({ type: 'present-scroll-top' }, renderAt);
+        const scroller = host.querySelector<HTMLElement>('.presentation-overview .presentation-stage');
+        scroller?.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       });
       controls.node.hidden = true;
       document.body.append(host, controls.node, notice, freshNotice);

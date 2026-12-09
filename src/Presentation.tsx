@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookFrame } from './BookFrame';
 import { renderOrigin } from './desktop';
-import type { ProjectSummary, TemplateInfo } from './desktop';
+import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { hasFacingPages } from './format';
 import { presentationPage, presentationUnits, presentsCover } from './presentation-model';
 import type { PresentationUnit } from './presentation-model';
@@ -20,10 +20,14 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
 }) {
   const [template, setTemplate] = useState<TemplateInfo>();
   const host = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState({ spread: start, page: 0 });
   const [single, setSingle] = useState(false);
   const [bleed, setBleed] = useState(false);
   const [overview, setOverview] = useState(false);
+  const overviewRef = useRef(overview);
+  overviewRef.current = overview;
+  const [overviewGeometry, setOverviewGeometry] = useState<BookGeometry>();
   const [help, setHelp] = useState(false);
   const [digits, setDigits] = useState('');
   const [active, setActive] = useState(true);
@@ -63,6 +67,11 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
     swipe: (direction) => choose(at + direction) });
   // Each spread opens whole, as does the artwork after the overview, the shortcuts or another frame (bleed, single pages).
   useLayoutEffect(() => { zoom.reset(); }, [unit?.spread, unit?.side, bleed, overview, help]);
+  // Drop stale single-spread geometry when toggling overview, and reset scroll when returning to a spread.
+  useLayoutEffect(() => {
+    setOverviewGeometry(undefined);
+    if (!overview && stage.current) stage.current.scrollTop = 0;
+  }, [overview]);
   const zoomKey = useEffectEvent((key: string) => {
     wake();
     if (key === '0') zoom.reset();
@@ -126,18 +135,40 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
       }
       // Preserve the system Close Window shortcut and other native commands.
       if (event.metaKey || event.ctrlKey) return;
+      // In overview, let Tab move focus across spread tiles and let Enter/Space activate a focused tile.
+      if (overviewRef.current && (event.key === 'Tab' ||
+        ((event.key === 'Enter' || event.key === ' ') && document.activeElement instanceof HTMLButtonElement && document.activeElement.classList.contains('presentation-overview-tile')))) {
+        return;
+      }
       event.preventDefault(); event.stopImmediatePropagation(); key(event);
     };
     const message = (event: MessageEvent) => {
       if (covered || event.origin !== renderOrigin || ![...host.current?.querySelectorAll('iframe') ?? []].some((frame) => frame.contentWindow === event.source)) return;
       if (event.data?.type === 'present-key') key(event.data);
-      if (event.data?.type === 'present-select' && units.some((unit) => unit.spread === event.data.spread)) {
-        setSelected({ spread: event.data.spread, page: 0 }); setOverview(false); host.current?.focus({ preventScroll: true });
-      }
     };
     window.addEventListener('keydown', listener, true); window.addEventListener('message', message);
     return () => { window.removeEventListener('keydown', listener, true); window.removeEventListener('message', message); };
-  }, [units, covered]);
+  }, [covered]);
+  // Report the overview scroller's visible band to the render iframe so standalone viewers only load nearby thumbnails.
+  useEffect(() => {
+    const scroller = stage.current;
+    if (!overview || !scroller) return;
+    let frameId = 0;
+    const send = () => {
+      frameId = 0;
+      const iframe = scroller.querySelector<HTMLIFrameElement>('iframe.book-frame-present:not(.book-frame-pending)');
+      iframe?.contentWindow?.postMessage({ type: 'present-viewport', top: scroller.scrollTop, bottom: scroller.scrollTop + scroller.clientHeight }, renderOrigin);
+    };
+    const schedule = () => { if (!frameId) frameId = requestAnimationFrame(send); };
+    send();
+    scroller.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frameId) cancelAnimationFrame(frameId);
+      scroller.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [overview, overviewGeometry]);
   return <div ref={host} className={'presentation' + (overview ? ' presentation-overview' : '') + (zoom.zoomed ? ' presentation-zoomed' : '') +
     (zoom.nativeZoomed ? ' presentation-native-zoom' : '') +
     (zoom.panning ? ' presentation-panning' : '') + (!active && !help && !overview ? ' presentation-idle' : '')} role="dialog" aria-modal="true" aria-label="Book presentation" tabIndex={-1}
@@ -148,13 +179,23 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
       choose(at + (event.clientX < innerWidth / 2 ? -1 : 1));
     }}>
     {/* The artwork, scaled as a whole while zoomed; the notices, indicator and shortcuts above it keep their size. */}
-    <div className="presentation-stage" style={{ transform: zoom.transform }}>
-      <BookFrame project={summary.id} view="present" query={query} title="Presentation artwork" presentation={view}
-        onGeometry={() => {}} onStatus={(status) => {
-          if (status.state === 'ready') { setReady(true); setError(''); setStale(''); setTemplate(status.template); }
-          else if (ready) setStale(status.message);
-          else setError(status.message);
-        }} />
+    <div ref={stage} className="presentation-stage" style={{ transform: zoom.transform }}>
+      <div className="presentation-frame-host" style={overview && overviewGeometry ? { height: overviewGeometry.height } : undefined}>
+        <BookFrame project={summary.id} view="present" query={query} title="Presentation artwork" presentation={view}
+          onGeometry={(next) => { if (overviewRef.current && next?.overview) setOverviewGeometry(next); }} onStatus={(status) => {
+            if (status.state === 'ready') { setReady(true); setError(''); setStale(''); setTemplate(status.template); }
+            else if (ready) setStale(status.message);
+            else setError(status.message);
+          }} />
+        {overview && overviewGeometry?.sheets.map((sheet) => {
+          const matching = units.filter((u) => u.spread === sheet.spread);
+          const pages = matching.flatMap((u) => u.pages);
+          const label = pages.length > 1 ? `pp. ${pages[0]}–${pages[pages.length - 1]}` : pages.length === 1 ? `p. ${pages[0]}` : matching[0]?.label ?? 'Spread';
+          return <button key={sheet.spread} type="button" className="presentation-overview-tile" aria-label={label}
+            style={{ left: sheet.x, top: sheet.y, width: sheet.width, height: sheet.height }}
+            onClick={() => { setSelected({ spread: sheet.spread, page: 0 }); setOverview(false); host.current?.focus({ preventScroll: true }); }} />;
+        })}
+      </div>
       {/* Above the spreads' frame, which stays ready for the first spread. */}
       {cover && <div className={'presentation-cover' + (onCover ? '' : ' presentation-cover-hidden')} aria-hidden={!onCover || undefined}>
         <div className="presentation-cover-sheet" style={sheet ? { aspectRatio: sheet.width / sheet.height,

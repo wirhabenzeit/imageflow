@@ -538,7 +538,7 @@ export type Rect = { x: number; y: number; width: number; height: number };
 // Posted by a book frame after layout. Coordinates are relative to the frame document. `columns` is set when the
 // book view is laid out as a grid; the frame fits the canvas width and reports the height of all rows.
 export type BookGeometry = {
-  type: 'geometry'; width: number; height: number; columns?: number;
+  type: 'geometry'; width: number; height: number; columns?: number; overview?: boolean;
   // The frame width this layout fits. While the window is resized the app keeps the frame at this width and scales it
   // (BookFrame); when it does give the frame a new width, it fits the last geometry to it itself (refitBookGeometry)
   // until the frame reports the layout it made for it.

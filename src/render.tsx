@@ -1005,10 +1005,29 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
   let state: PresentationView = { spread: spreads[initial]?.id ?? '', side: hasSinglePage(format) ? 'page' : sequence.spreads[initial]?.span ?? 'spread', bounds: 'trim', overview: false };
   const cache = new Map<string, HTMLElement>();
   const sources = new Map<HTMLElement, HTMLElement>();
+  const frameBounds = new Map<HTMLElement, { top: number; bottom: number }>();
   // The drawn <svg> each presentation copy of a vector picture shows, so a copy is replaced only when it changes.
   const copiedVectors = new WeakMap<HTMLElement, Element | null>();
   let warm = false;
   let drawRevision = 0;
+  let lastWidth = 0;
+  let overviewViewport: { top: number; bottom: number } | undefined;
+  const overviewMargin = 600;
+  function loadFramePhotos(frame: HTMLElement) {
+    for (const image of frame.querySelectorAll<HTMLImageElement>('img[data-src]')) {
+      if (image.getAttribute('src')) continue;
+      image.loading = state.overview ? 'lazy' : 'eager';
+      image.src = presentationPhotoSource(image.dataset.src!, image.getBoundingClientRect().width * (devicePixelRatio || 1), state.overview);
+    }
+  }
+  function loadVisibleOverviewPhotos() {
+    if (!state.overview || !standalone) return;
+    const top = (overviewViewport?.top ?? 0) - overviewMargin;
+    const bottom = (overviewViewport?.bottom ?? Math.min(innerHeight, 1200)) + overviewMargin;
+    for (const [frame, bounds] of frameBounds) {
+      if (bounds.bottom >= top && bounds.top <= bottom) loadFramePhotos(frame);
+    }
+  }
   let firstPaint!: () => void;
   const painted = new Promise<void>((resolve) => { firstPaint = resolve; });
   // A new revision's frame (`replacement`) starts at the spread the presentation started on, and is told the spread on
@@ -1052,6 +1071,7 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
   function draw() {
     const revision = ++drawRevision;
     const width = innerWidth, height = innerHeight;
+    lastWidth = width;
     const at = Math.max(0, spreads.findIndex(({ id }) => id === state.spread));
     const visible = state.overview ? spreads.map((_, i) => i) : (warm ? [at, at - 1, at + 1] : [at]).filter((i) => i >= 0 && i < sheets.length);
     // In a standalone presentation without the editor's picture cache, opening the overview grid must not kick off
@@ -1076,11 +1096,6 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
       if (!frame) {
         frame = croppedSheet(sheets[i], crop, { width: w, height: h });
         frame.classList.add('if-present-crop');
-        if (state.overview) {
-          frame.setAttribute('role', 'button');
-          frame.setAttribute('aria-label', pagesText(sequence.spreads[i].page));
-          frame.addEventListener('click', () => post({ type: 'present-select', spread: spreads[i].id }));
-        }
         cache.set(key, frame);
         sources.set(frame, sheets[i]);
         stage.append(frame);
@@ -1088,21 +1103,22 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
       }
       const x = state.overview ? (n % columns) * cellWidth + (cellWidth - w) / 2 : (width - w) / 2;
       const y = state.overview ? overviewTop + Math.floor(n / columns) * cellHeight + (cellHeight - h) / 2 : (height - h) / 2;
+      frameBounds.set(frame, { top: y, bottom: y + h });
       Object.assign(frame.style, { position: 'absolute', left: x + 'px', top: y + 'px', visibility: !state.overview && i !== at ? 'hidden' : 'visible',
         outline: state.overview && i === at ? '2px solid #87baff' : '' });
       if (state.overview || i === at) rects.push({ spread: spreads[i].id, x, y, width: w, height: h });
     });
     for (const [key, frame] of cache) if (!keep.has(key)) {
       for (const image of frame.querySelectorAll('img')) image.removeAttribute('src');
-      frame.remove(); sources.delete(frame); cache.delete(key);
+      frame.remove(); sources.delete(frame); frameBounds.delete(frame); cache.delete(key);
     }
-    for (const frame of fresh) for (const image of frame.querySelectorAll<HTMLImageElement>('img[data-src]')) {
-      image.loading = state.overview ? 'lazy' : 'eager';
-      image.src = presentationPhotoSource(image.dataset.src!, image.getBoundingClientRect().width * (devicePixelRatio || 1), state.overview);
-    }
+    // In a standalone overview the iframe spans the full grid height so the parent scrolls natively on iOS Safari;
+    // load only tiles near the parent's scroll viewport so large books don't decode every thumbnail at once.
+    if (state.overview && standalone) loadVisibleOverviewPhotos();
+    else for (const frame of fresh) loadFramePhotos(frame);
     syncPictures();
-    post({ type: 'geometry', width, height: state.overview ? Math.max(height, overviewTop + Math.ceil(spreads.length / columns) * cellHeight) : height,
-      sheets: rects, boxes: [], targets: [] });
+    post({ type: 'geometry', width, height: state.overview ? overviewTop + Math.ceil(spreads.length / columns) * cellHeight : height,
+      overview: state.overview, sheets: rects, boxes: [], targets: [] });
     if (!warm) {
       const images = [...stage.querySelectorAll<HTMLImageElement>('img[data-src]')];
       void Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise<void>((resolve) => {
@@ -1122,8 +1138,9 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
   }
   window.addEventListener('message', (event) => {
     if (event.source !== parent || event.origin !== editorURL.slice(0, -1)) return;
-    if (event.data?.type === 'present-scroll-top') {
-      stage.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (event.data?.type === 'present-viewport' && typeof event.data.top === 'number' && typeof event.data.bottom === 'number') {
+      overviewViewport = { top: event.data.top, bottom: event.data.bottom };
+      loadVisibleOverviewPhotos();
       return;
     }
     if (event.data?.type !== 'present') return;
@@ -1131,12 +1148,19 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
     const valid = spreads.some(({ id }) => id === next.spread) && ['page', 'left', 'right', 'spread'].includes(next.side) && ['trim', 'bleed'].includes(next.bounds);
     // A spread this revision removed keeps the one the frame shows, without waiting to be told another.
     if (!valid && told) return;
-    if (valid) state = next;
+    if (valid) {
+      if (!next.overview) overviewViewport = undefined;
+      state = next;
+    }
     told = true;
     clearTimeout(untold);
     draw();
   });
-  window.addEventListener('resize', draw);
+  window.addEventListener('resize', () => {
+    // In overview the parent resizes this iframe to fit the grid's height; tile layout depends only on width.
+    if (state.overview && innerWidth === lastWidth) return;
+    draw();
+  });
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey) return;
     event.preventDefault();
