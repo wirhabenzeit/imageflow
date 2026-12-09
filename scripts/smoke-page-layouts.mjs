@@ -278,7 +278,7 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   // Replaced assignments are addressed by their own location/index even when both have the same box ID.
   const displacedBefore = structuredClone(changed.displaced);
   await inspector.locator('details.kept-content').filter({ hasText: 'Replaced' }).locator('summary').click();
-  const arrival = inspector.locator('.kept-item').filter({ hasText: 'arrival.md' });
+  const arrival = inspector.locator('.kept-item').filter({ hasText: 'Arriving' });
   await rerendered(() => arrival.locator('select').selectOption({ index: 1 }));
   changed = (await readBook()).spreads[0];
   assert.equal(changed.pages.right.boxes.story.text, 'arrival');
@@ -286,8 +286,8 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   assert.equal(changed.displaced[0].state.text, 'notebook');
   await rerendered(() => menuAction(app, 'Undo Book Edit'));
   assert.deepEqual((await readBook()).spreads[0].displaced, displacedBefore);
-  const notebook = inspector.locator('.kept-item').filter({ hasText: 'notebook.md' });
-  await rerendered(() => notebook.getByRole('button', { name: 'Discard notebook.md', exact: true }).click());
+  const notebook = inspector.locator('.kept-item').filter({ hasText: 'What to remember' });
+  await rerendered(() => notebook.getByRole('button', { name: 'Discard What to remember', exact: true }).click());
   assert.equal((await readBook()).spreads[0].displaced.length, 1);
   assert.equal((await readBook()).spreads[0].displaced[0].state.text, 'arrival');
   await rerendered(() => menuAction(app, 'Undo Book Edit'));
