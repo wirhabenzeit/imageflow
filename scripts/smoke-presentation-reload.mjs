@@ -117,6 +117,42 @@ try {
   await closed;
   assert.equal(await throttling(editorWindow), throttled, 'Closing the presentation restores the editor');
 
+  // Even without a presentation open, a file reload unthrottles a throttled editor until its new revision settles (#235).
+  await editorWindow.evaluate((owner) => {
+    const wc = owner.webContents;
+    wc.setBackgroundThrottling(true);
+    const transitions = [];
+    const original = wc.setBackgroundThrottling.bind(wc);
+    wc.__throttleTransitions = transitions;
+    wc.__restoreThrottleSpy = () => { wc.setBackgroundThrottling = original; };
+    wc.setBackgroundThrottling = (allowed) => { transitions.push(allowed); return original(allowed); };
+  });
+  const beforeReload = (await editor.evaluate(() => window.imageflow.currentProject())).value.id;
+  await edit(4);
+  let afterReload = beforeReload;
+  for (let started = Date.now(); afterReload === beforeReload && Date.now() - started < 60_000;) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    afterReload = (await editor.evaluate(() => window.imageflow.currentProject())).value.id;
+  }
+  assert.notEqual(afterReload, beforeReload, 'Standalone template edit made a new revision');
+  await editor.waitForFunction((id) => document.querySelector('.book-frame-book[data-current][data-ready]')?.getAttribute('src')?.includes(id), afterReload, { timeout: 120_000 });
+  // Wait briefly for the synchronous `editor:rendered` IPC to restore throttling in the main process.
+  let reloadTransitions = [];
+  for (let started = Date.now(); Date.now() - started < 5_000;) {
+    reloadTransitions = await editorWindow.evaluate((owner) => owner.webContents.__throttleTransitions.slice());
+    if (reloadTransitions.length >= 2 && reloadTransitions.at(-1) === true) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const settledThrottling = await editorWindow.evaluate((owner, restoreTo) => {
+    const current = owner.webContents.getBackgroundThrottling();
+    owner.webContents.__restoreThrottleSpy?.();
+    owner.webContents.setBackgroundThrottling(restoreTo);
+    return current;
+  }, throttled);
+  assert.deepEqual(reloadTransitions, [false, true], 'Standalone reload unthrottled the editor and restored throttling once rendered');
+  assert.equal(settledThrottling, true, 'Editor returned to background throttling after standalone reload');
+  console.log('Standalone reload unthrottled and restored background throttling.');
+
   // The cover is the presentation's first item, opened with the cover selected.
   const cover = await testBook(app, covered);
   await cover.locator('.book-frame-book[data-current][data-ready]').waitFor({ timeout: 180_000 });

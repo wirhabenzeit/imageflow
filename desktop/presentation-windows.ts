@@ -47,9 +47,7 @@ export class PresentationWindows {
     // revision measures 0 × 0, "has no area") nor runs its timers at speed. The full-screen presentation covers its
     // editor, whose reload after a file change must still finish so saves go through; and the presentation itself
     // renders new revisions while the user works in another app. Neither window is throttled while it presents.
-    const throttled = document.window.webContents.getBackgroundThrottling();
-    document.window.webContents.setBackgroundThrottling(false);
-    const restore = () => { if (!document.window.isDestroyed()) document.window.webContents.setBackgroundThrottling(throttled); };
+    const restore = document.keepUnthrottled();
     // Start at the final screen bounds, without a frame. Simple fullscreen only hides the menu bar and Dock;
     // there is no visible resize or macOS Space transition, and the editor remains exactly where it was.
     let window: BrowserWindow;

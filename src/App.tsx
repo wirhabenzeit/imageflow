@@ -1161,6 +1161,7 @@ export function App() {
   const acceptCandidate = (id: string) => candidateId.current === id;
   function bookStatus(status: RenderStatus, id: string) {
     if (!acceptCandidate(id)) return;
+    api?.reportRendered(id);
     setRender(status);
     if (status.state === 'ready') {
       readyId.current = id;

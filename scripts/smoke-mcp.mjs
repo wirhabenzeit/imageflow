@@ -548,6 +548,43 @@ try {
   await ready();
   assert.equal(await window.locator('iframe.book-frame-book[data-current]').getAttribute('data-revision'), priorFrame);
   assert.equal((await good('list_books')).projects[0].project, project);
+  // Let any pending watcher reload from the template restore above settle before checking MCP throttling (#235).
+  const latestRev = (await good('inspect_book', { project, view: 'summary' })).revision;
+  await ready();
+  const beforeMcpFrame = await window.locator('iframe.book-frame-book[data-current][data-ready]').getAttribute('data-revision');
+  // An MCP mutation unthrottles a background-throttled editor through lease + render, then restores throttling (#235).
+  const editorWindow = await app.browserWindow(window);
+  const initialThrottled = await editorWindow.evaluate((owner) => {
+    const wc = owner.webContents;
+    const before = wc.getBackgroundThrottling();
+    wc.setBackgroundThrottling(true);
+    const transitions = [];
+    const original = wc.setBackgroundThrottling.bind(wc);
+    wc.__mcpThrottleTransitions = transitions;
+    wc.__restoreMcpThrottleSpy = () => { wc.setBackgroundThrottling = original; };
+    wc.setBackgroundThrottling = (allowed) => { transitions.push(allowed); return original(allowed); };
+    return before;
+  });
+  await good('apply_book_changes', { project, expectedRevision: latestRev, idempotencyKey: 'throttle-check', label: 'Note',
+    operations: [{ op: 'set_parameter', scope: 'document', key: 'note', value: 'Unthrottled MCP edit' }] });
+  await window.waitForFunction((prev) => {
+    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    return !!frame && frame.getAttribute('data-revision') !== prev;
+  }, beforeMcpFrame);
+  let mcpTransitions = [];
+  for (let started = Date.now(); Date.now() - started < 5_000;) {
+    mcpTransitions = await editorWindow.evaluate((owner) => owner.webContents.__mcpThrottleTransitions.slice());
+    if (mcpTransitions.length >= 2 && mcpTransitions.at(-1) === true) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const restoredThrottling = await editorWindow.evaluate((owner, restoreTo) => {
+    const current = owner.webContents.getBackgroundThrottling();
+    owner.webContents.__restoreMcpThrottleSpy?.();
+    owner.webContents.setBackgroundThrottling(restoreTo);
+    return current;
+  }, initialThrottled);
+  assert.deepEqual(mcpTransitions, [false, true], 'MCP mutation unthrottled the editor and restored throttling once rendered');
+  assert.equal(restoredThrottling, true, 'Editor returned to background throttling after MCP mutation');
   await client.close();
   client = undefined;
   const waiting = window.getByRole('button', { name: 'No agent connected', exact: true });

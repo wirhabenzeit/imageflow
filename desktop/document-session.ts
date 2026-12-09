@@ -21,6 +21,7 @@ import { watchLinkedFiles } from './providers/files';
 import { app, dialog, shell } from 'electron';
 import type { BrowserWindow } from 'electron';
 import type { DockTask } from './dock-progress';
+import { RenderUnthrottler, UnthrottledHolds } from './background-throttling';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { watch } from 'node:fs';
@@ -287,9 +288,17 @@ export class DocumentSession {
   layout: CanvasLayout = { mode: 'vertical', columns: 2 };
 
   private viewers = new Set<BrowserWindow>();
+  private readonly unthrottled: UnthrottledHolds;
+  private readonly renderThrottle: RenderUnthrottler;
   constructor(readonly window: BrowserWindow, book: OpenProject, private cache: string,
     private renders: RenderSessions, private unlockProject: ProjectLock | undefined,
     private changed?: (book: OpenProject) => void) {
+    this.unthrottled = new UnthrottledHolds({
+      isDestroyed: () => this.window.isDestroyed(),
+      getBackgroundThrottling: () => this.window.webContents.getBackgroundThrottling(),
+      setBackgroundThrottling: (allowed) => this.window.webContents.setBackgroundThrottling(allowed),
+    });
+    this.renderThrottle = new RenderUnthrottler(this.unthrottled);
     this.projectSession = new ProjectSession(book);
     this.queue = new AuthoringQueue({ ready: () => !this.busy && !this.closing, maxPending: 32 });
     this.service = createAuthoringService({
@@ -345,7 +354,16 @@ export class DocumentSession {
     return { ...projectSummary(this.marked(this.book), this.active.id), handle: this.projectSession.handle, history: this.projectSession.history,
       network: [...this.networkOrigins], pageLabels: this.menuState?.pageLabels, coverBoxIds: this.menuState?.coverBoxIds, layoutBoxes: this.menuState?.layoutBoxes };
   }
+  /** Keeps this editor window unthrottled until the returned release function is called (ref-counted, #235). */
+  keepUnthrottled(): () => void { return this.unthrottled.acquire(); }
+  /** Called when the editor renderer finishes rendering (or fails to render) revision `id` (#235). */
+  noteRendered(id: string) { this.renderThrottle.noteRendered(id); }
+  private trackChangeThrottle(change: ProjectChange) {
+    if ('building' in change) this.renderThrottle.beginBuilding();
+    else if ('error' in change) this.renderThrottle.clear();
+  }
   notify(change: ProjectChange) {
+    this.trackChangeThrottle(change);
     if (!this.closing && !this.window.isDestroyed()) this.window.webContents.send(channels.changed, change);
     // activate publishes every new revision, including saves returned directly to the editor through IPC.
     if (!('value' in change)) this.publishViewers(change);
@@ -1441,6 +1459,9 @@ export class DocumentSession {
         // Not for a retry of a request this session committed already: its stored reply is answered as it was.
         const replay = typeof args.idempotencyKey === 'string' && this.projectSession.receipts.has(args.idempotencyKey);
         const synced = mutation && !replay ? await this.syncBeforeAgentWrite(queuedSignal) : undefined;
+        // Keep a covered editor responsive while requesting its lease and applying the change; `activate` extends
+        // the hold until the resulting revision finishes rendering (#235).
+        const releaseThrottle = mutation || syncResolve ? this.keepUnthrottled() : undefined;
         try {
           if (mutation || syncResolve) await this.agentLease(queuedSignal, syncResolve ? { book: true } : agentFootprint(name, args), syncResolve || name === 'import_sources' || name === 'rename_source');
           queuedSignal.throwIfAborted();
@@ -1460,6 +1481,7 @@ export class DocumentSession {
             if (locked) this.busy = false;
             if (!this.window.isDestroyed()) this.window.webContents.send(channels.agentRelease);
           }
+          releaseThrottle?.();
         }
       }, signal);
     } catch (error) { return authoringErrorResult(error, requestSignal); }
@@ -1467,6 +1489,7 @@ export class DocumentSession {
   close() {
     if (this.closeTask) return this.closeTask;
     this.closing = true;
+    this.renderThrottle.clear();
     for (const viewer of this.viewers) if (!viewer.isDestroyed()) viewer.close();
     this.stopWatch();
     this.observedChanges.clear();
@@ -1556,6 +1579,8 @@ export class DocumentSession {
     const previous = this.active;
     const id = randomUUID();
     this.active = { id, book };
+    // Keep a covered editor unthrottled until its book frame settles this revision (#235).
+    this.renderThrottle.expectRevision(id);
     // Any book published ends the reload the editor was told of: it adopts this one.
     this.reloadAnnounced = false;
     // The editor keeps its last ready frames while newer candidates render. Those frames still request lazy photos.
@@ -2046,7 +2071,10 @@ export class DocumentSession {
       const runningWatcher = this.watcher;
       const watching = () => !owner.isDestroyed() && this.watcher === runningWatcher;
       const notify = (change: ProjectChange) => {
-        if (watching()) owner.webContents.send(channels.changed, change);
+        if (watching()) {
+          this.trackChangeThrottle(change);
+          owner.webContents.send(channels.changed, change);
+        }
       };
       const files = [...this.observedChanges];
       this.observedChanges.clear();
@@ -2133,11 +2161,13 @@ export class DocumentSession {
       installed.on('error', (error) => {
         if (this.watcher !== installed) return;
         inputs?.invalidate();
+        this.renderThrottle.clear();
         this.window?.webContents.send(channels.changed, { error: 'Book watcher stopped. ' + error.message });
         this.stopWatch();
       });
     } catch (error) {
       inputs?.invalidate();
+      this.renderThrottle.clear();
       this.window?.webContents.send(channels.changed, { error: 'Book watcher could not start. ' + errorMessage(error) });
     }
   }

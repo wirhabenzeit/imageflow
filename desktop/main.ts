@@ -2766,24 +2766,28 @@ void app.whenReady().then(async () => {
         // Keep main-side saves available until that acknowledgement arrives.
         prepared.push(document);
         const id = randomUUID();
-        const allowed = await new Promise<boolean | undefined>((resolve) => {
-          // A live renderer acknowledges at once, then may take as long as its pending save needs. Only a missing
-          // acknowledgement, Electron's own hang detection or a very long silence counts as "not responding". A window
-          // in the background of a slow Mac can take several seconds to answer: 3 s asked whether to quit a working window.
-          let timer = setTimeout(() => finish(undefined), quitAcknowledgeMs);
-          const hung = () => finish(undefined);
-          const finish = (allowed: boolean | undefined) => {
-            clearTimeout(timer); quitReplies.delete(id);
-            if (!document.window.isDestroyed()) document.window.off('unresponsive', hung);
-            resolve(allowed);
-          };
-          document.window.once('unresponsive', hung);
-          quitReplies.set(id, { sender: contents.id, resolve: finish, ack: () => {
-            clearTimeout(timer);
-            timer = setTimeout(() => finish(undefined), 120_000);
-          } });
-          contents.send(channels.prepareQuit, id);
-        });
+        const releaseThrottle = document.keepUnthrottled();
+        let allowed: boolean | undefined;
+        try {
+          allowed = await new Promise<boolean | undefined>((resolve) => {
+            // A live renderer acknowledges at once, then may take as long as its pending save needs. Only a missing
+            // acknowledgement, Electron's own hang detection or a very long silence counts as "not responding". A window
+            // in the background of a slow Mac can take several seconds to answer: 3 s asked whether to quit a working window.
+            let timer = setTimeout(() => finish(undefined), quitAcknowledgeMs);
+            const hung = () => finish(undefined);
+            const finish = (allowed: boolean | undefined) => {
+              clearTimeout(timer); quitReplies.delete(id);
+              if (!document.window.isDestroyed()) document.window.off('unresponsive', hung);
+              resolve(allowed);
+            };
+            document.window.once('unresponsive', hung);
+            quitReplies.set(id, { sender: contents.id, resolve: finish, ack: () => {
+              clearTimeout(timer);
+              timer = setTimeout(() => finish(undefined), 120_000);
+            } });
+            contents.send(channels.prepareQuit, id);
+          });
+        } finally { releaseThrottle(); }
         if (contents.isDestroyed() || contents.isCrashed()) { forceClose.add(document); continue; }
         if (allowed === undefined) {
           const { response } = await dialog.showMessageBox(document.window, { type: 'warning',
@@ -3598,6 +3602,7 @@ void app.whenReady().then(async () => {
     catch (error) { return { error: errorMessage(error) }; }
   });
   ipcMain.on(channels.agentLeaseReply, (event, id: string, reply: AgentLeaseReply) => { editorOwner(event)?.replyLease(id, reply); });
+  ipcMain.on(channels.rendered, (event, id: unknown) => { if (typeof id === 'string') editorOwner(event)?.noteRendered(id); });
   ipcMain.on(channels.syncConflictsReply, (event, id: unknown, reply: unknown) => {
     if (typeof id !== 'string') return;
     if (reply === null || reply === undefined) { editorOwner(event)?.resolveSyncConflicts(id, null); return; }

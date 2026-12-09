@@ -20,6 +20,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { editorURL } from './desktop';
 import { bookLayout } from './desktop';
+import { waitForLayoutWidth } from './laid-out';
 import type { BookGeometry, BookView, Issue, Rect, RenderStatus, TemplateInfo } from './desktop';
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
@@ -88,13 +89,24 @@ function publish(status: RenderStatus) {
 }
 
 // A frame of the editor runs in a process of its own, and gets its size from the editor shortly after it starts. Until
-// then its document is not laid out: every box measures 0 × 0, and the render would fail with "has no area". On a slow
-// Mac the render could get there first, and the book view then waited for this failed frame (beta CI flakiness). Waits
-// for the size, at most 10 s, so a frame that really has no width still renders and reports what it finds.
-async function laidOut() {
-  for (const started = Date.now(); !(document.documentElement.clientWidth > 0) && Date.now() - started < 10_000;) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+// then its document is not laid out: every box measures 0 × 0, and the render would fail with "has no area". While the
+// frame is hidden (covered, throttled window on macOS), wait for a non-zero width or visibility instead of timing out
+// into a false error (#235); once visible, wait at most 10 s so a genuinely zero-width frame still settles.
+function laidOut() {
+  return waitForLayoutWidth({
+    width: () => document.documentElement.clientWidth,
+    hidden: () => document.visibilityState === 'hidden',
+    onVisibility: (listener) => {
+      document.addEventListener('visibilitychange', listener);
+      return () => document.removeEventListener('visibilitychange', listener);
+    },
+    onResize: (listener) => {
+      const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => listener());
+      observer?.observe(document.documentElement);
+      window.addEventListener('resize', listener);
+      return () => { observer?.disconnect(); window.removeEventListener('resize', listener); };
+    },
+  });
 }
 
 function loadStyles(url?: string) {
