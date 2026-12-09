@@ -799,6 +799,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       document.syncAutomatically = () => settings.value.syncAutomatically !== false;
       document.syncActive = (active) => setSyncPowerBlock(tracked, active);
       document.dockProgress = (owner) => dockProgress.begin(owner);
+      document.unthrottledActive = (active) => setUnthrottledPowerBlock(tracked, active);
       const editing = document;
       document.textEditorsOpen = () => markdownWindows.windows().some((window) => markdownWindows.documentFor(window) === editing);
       document.syncExcluded = await syncExcludedBook(folder);
@@ -846,6 +847,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       editor.on('closed', () => {
         documents.delete(webContentsId);
         setSyncPowerBlock(current, false);
+        setUnthrottledPowerBlock(current, false);
         presentationWindows.close(current);
         assetsWindows.get(current)?.window.destroy();
         assetsWindows.delete(current);
@@ -1343,19 +1345,31 @@ function refreshSyncOnFocus(document: DocumentSession) {
 
 /**
  * Holds a `prevent-app-suspension` power save blocker while any open book has a pending push or running sync, so macOS
- * App Nap on a locked-screen Mac does not suspend idle push timers or in-flight syncs until the window is focused.
+ * App Nap on a locked-screen Mac does not suspend idle push timers or in-flight syncs until the window is focused. The
+ * same holds while an editor is kept unthrottled for a reload, MCP edit, presentation or quit: Chromium's throttling is
+ * off then, but App Nap would still slow a covered editor's timers and stall the work (#235).
  */
 const activeSyncDocuments = new Set<DocumentSession>();
+const unthrottledDocuments = new Set<DocumentSession>();
 let syncPowerBlockerId: number | undefined;
-function setSyncPowerBlock(document: DocumentSession, active: boolean) {
-  if (active) activeSyncDocuments.add(document);
-  else activeSyncDocuments.delete(document);
-  if (activeSyncDocuments.size > 0 && syncPowerBlockerId === undefined) {
+function updatePowerBlock() {
+  const needed = activeSyncDocuments.size > 0 || unthrottledDocuments.size > 0;
+  if (needed && syncPowerBlockerId === undefined) {
     syncPowerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
-  } else if (activeSyncDocuments.size === 0 && syncPowerBlockerId !== undefined) {
+  } else if (!needed && syncPowerBlockerId !== undefined) {
     if (powerSaveBlocker.isStarted(syncPowerBlockerId)) powerSaveBlocker.stop(syncPowerBlockerId);
     syncPowerBlockerId = undefined;
   }
+}
+function setSyncPowerBlock(document: DocumentSession, active: boolean) {
+  if (active) activeSyncDocuments.add(document);
+  else activeSyncDocuments.delete(document);
+  updatePowerBlock();
+}
+function setUnthrottledPowerBlock(document: DocumentSession, active: boolean) {
+  if (active) unthrottledDocuments.add(document);
+  else unthrottledDocuments.delete(document);
+  updatePowerBlock();
 }
 
 /**

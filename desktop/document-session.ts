@@ -297,7 +297,7 @@ export class DocumentSession {
       isDestroyed: () => this.window.isDestroyed(),
       getBackgroundThrottling: () => this.window.webContents.getBackgroundThrottling(),
       setBackgroundThrottling: (allowed) => this.window.webContents.setBackgroundThrottling(allowed),
-    });
+    }, (active) => this.unthrottledActive?.(active));
     this.renderThrottle = new RenderUnthrottler(this.unthrottled);
     this.projectSession = new ProjectSession(book);
     this.queue = new AuthoringQueue({ ready: () => !this.busy && !this.closing, maxPending: 32 });
@@ -669,6 +669,8 @@ export class DocumentSession {
   syncActive?: (active: boolean) => void;
   /** Registers a counted long-running task with the app-wide Dock progress bar (#305). */
   dockProgress?: (owner: BrowserWindow) => DockTask;
+  /** Told while the editor is held unthrottled (a reload, MCP edit, presentation or quit), so the app holds off App Nap too. */
+  unthrottledActive?: (active: boolean) => void;
   readonly autoSync = new AutoSync({
     allowed: () => this.autoAllowed(),
     blocked: () => this.pullBlocked(),

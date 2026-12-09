@@ -12,7 +12,9 @@ export interface ThrottlingTarget {
 export class UnthrottledHolds {
   private count = 0;
   private baseline?: boolean;
-  constructor(private readonly target: ThrottlingTarget) {}
+  // `changed` is told when the first hold starts and the last one ends: the app holds off macOS App Nap meanwhile,
+  // which throttles a covered app's timers on its own, beside Chromium's throttling of the window (#235).
+  constructor(private readonly target: ThrottlingTarget, private readonly changed?: (active: boolean) => void) {}
 
   get active() { return this.count > 0; }
 
@@ -21,6 +23,7 @@ export class UnthrottledHolds {
     if (this.count === 0) {
       this.baseline = this.target.getBackgroundThrottling();
       if (this.baseline) this.target.setBackgroundThrottling(false);
+      this.changed?.(true);
     }
     this.count++;
     let released = false;
@@ -32,6 +35,7 @@ export class UnthrottledHolds {
         const restore = this.baseline;
         this.baseline = undefined;
         if (restore && !this.target.isDestroyed()) this.target.setBackgroundThrottling(true);
+        this.changed?.(false);
       }
     };
   }

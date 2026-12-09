@@ -47,6 +47,27 @@ test('UnthrottledHolds ref-counts overlapping holds and restores baseline', () =
   assert.deepEqual(win.calls, [false, true]);
 });
 
+test('UnthrottledHolds reports only the first hold and the last release (App Nap guard)', () => {
+  const win = fakeTarget(true);
+  const changes: boolean[] = [];
+  const holds = new UnthrottledHolds(win.target, (active) => changes.push(active));
+  const first = holds.acquire();
+  const second = holds.acquire();
+  assert.deepEqual(changes, [true]);
+  first();
+  assert.deepEqual(changes, [true]);
+  second();
+  second();
+  assert.deepEqual(changes, [true, false]);
+  // A window destroyed while held still ends the hold, so the app stops holding off App Nap.
+  const held = holds.acquire();
+  win.destroy();
+  held();
+  assert.deepEqual(changes, [true, false, true, false]);
+  holds.acquire()();
+  assert.deepEqual(changes, [true, false, true, false]);
+});
+
 test('UnthrottledHolds preserves a baseline of false (hidden window)', () => {
   const win = fakeTarget(false);
   const holds = new UnthrottledHolds(win.target);
