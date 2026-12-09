@@ -67,12 +67,19 @@ try {
   const editor = await testBook(app, folder);
   await editor.locator('.book-frame-book[data-current][data-ready]').waitFor({ timeout: 180_000 });
   const editorWindow = await app.browserWindow(editor);
-  const throttled = await throttling(editorWindow);
+  // The first render's hold ends on the renderer's `editor:rendered` message, sent as the frame becomes ready.
+  let throttled = await throttling(editorWindow);
+  if (visible) {
+    for (let started = Date.now(); !throttled && Date.now() - started < 5_000;) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      throttled = await throttling(editorWindow);
+    }
+  } else {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
   assert.equal(throttled, visible, 'A visible editor is throttled when out of sight, as before');
   // A hidden run starts unthrottled, which would make every check below pass trivially: throttle the editor, so a
   // reload that settles while presenting must not restore throttling under the presentation's own hold (#235).
-  // The first render's hold ends on the renderer's `editor:rendered` message, sent as the frame becomes ready.
-  await new Promise((resolve) => setTimeout(resolve, 500));
   await editorWindow.evaluate((owner) => owner.webContents.setBackgroundThrottling(true));
   const spreads = (await editor.evaluate(() => window.imageflow.currentProject())).value.project.spreads;
   const presentation = await present(editor, spreads[1].id);

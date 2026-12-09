@@ -20,12 +20,13 @@ export class UnthrottledHolds {
 
   acquire(): () => void {
     if (this.target.isDestroyed()) return () => {};
-    if (this.count === 0) {
+    const first = this.count === 0;
+    if (first) {
       this.baseline = this.target.getBackgroundThrottling();
       if (this.baseline) this.target.setBackgroundThrottling(false);
-      this.changed?.(true);
     }
     this.count++;
+    if (first) this.changed?.(true);
     let released = false;
     return () => {
       if (released) return;

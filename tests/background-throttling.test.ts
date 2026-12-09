@@ -50,7 +50,10 @@ test('UnthrottledHolds ref-counts overlapping holds and restores baseline', () =
 test('UnthrottledHolds reports only the first hold and the last release (App Nap guard)', () => {
   const win = fakeTarget(true);
   const changes: boolean[] = [];
-  const holds = new UnthrottledHolds(win.target, (active) => changes.push(active));
+  const holds = new UnthrottledHolds(win.target, (active) => {
+    assert.equal(holds.active, active);
+    changes.push(active);
+  });
   const first = holds.acquire();
   const second = holds.acquire();
   assert.deepEqual(changes, [true]);
