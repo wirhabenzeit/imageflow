@@ -172,6 +172,8 @@ The app keeps a per-remote baseline of the last reconciled state. Local versus b
 - The remote identity is checked like a book's. A Mac that last reconciled with another Apple Account or remote does not upload its library there merely because an account notification arrived; choosing the backend again in Settings explicitly adopts it. The book commit's iCloud account guard also runs immediately before archive and operation writes.
 - The existing database-wide CloudKit subscription covers `templates/` in the index zone. A separate app-wide controller reconciles at launch, after library edits, on focus, wake and network recovery, on pushes and periodically, including with no book open. **Sync automatically** gates these runs, and book **Sync Now** forces one.
 - A newer operation format stops template-library sync without changing the local library; book sync remains independent.
+- Failures are per template where they can be. A template this Mac cannot validate (for example, one using a newer template API), export or verify keeps its previous baseline and is retried at the next pass; the rest of the library still syncs. A winning operation that is listed but cannot be read yet holds its template for the pass rather than counting as "no remote record", which would re-upload an older local state over it. Store failures, the account guard and aborts stop the whole pass.
+- Book **Sync Now** starts a library pass but does not wait for it or take its result. Library problems are logged once while they last and shown on a line of the Sync window. A changed remote identity pauses automatic library runs until the backend is chosen again; quitting does not wait for a stalled library run.
 
 ## Deferred
 

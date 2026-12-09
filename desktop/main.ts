@@ -2009,7 +2009,9 @@ const manageICloudStorage = 'x-apple.systempreferences:com.apple.systempreferenc
 async function syncCommand(document: DocumentSession, action: SyncAction) {
   if (action === 'sync' || action === 'start') {
     await syncDocument(document, action === 'start');
-    await templateSync?.syncNow();
+    // The library is the account's, not this book's: its result never decides the book's, and the book does not wait
+    // for templates to download. Its problems are reported by the controller and shown in the Sync window.
+    void templateSync?.syncNow().catch(() => {});
   }
   else if (action === 'download') await document.downloadSyncedOriginals();
   else if (action === 'cancel-download') document.cancelDownload();
@@ -2718,6 +2720,7 @@ void app.whenReady().then(async () => {
       console.warn('ImageFlow could not sync the template library', error);
       syncLogEvent('template-sync', describeFailure(error));
     },
+    onStatus: () => publishSyncBooks(),
   });
   releasedTemplates = ReleasedTemplates.read(sampleFolder('released-templates.json'));
   const renditions = await configureRenditionCache(cache, join(app.getPath('userData'), 'Cache', 'renditions'));
@@ -3092,6 +3095,7 @@ void app.whenReady().then(async () => {
     try { return { value: await run() }; } catch (error) { return { error: errorMessage(error) }; }
   };
   ipcMain.handle(channels.syncBooks, (event) => forSync(event, syncBooks));
+  ipcMain.handle(channels.syncTemplates, (event) => forSync(event, async () => templateSync?.status() ?? { templates: [] }));
   ipcMain.handle(channels.syncBookStatus, (event, id: unknown) => forSync(event, async (): Promise<SyncStatus | null> => {
     const entry = await recents.get(String(id));
     const { folder } = await documentIdentity(entry.path);

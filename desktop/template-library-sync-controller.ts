@@ -1,9 +1,12 @@
 import type { TemplateLibrary } from './template-library';
-import { syncTemplateLibrary } from './template-library-sync';
-import type { TemplateLibrarySyncOptions, TemplateLibrarySyncResult } from './template-library-sync';
+import { syncTemplateLibrary, TemplateLibraryRemoteChangedError } from './template-library-sync';
+import type { TemplateLibrarySyncFailure, TemplateLibrarySyncOptions, TemplateLibrarySyncResult } from './template-library-sync';
 import type { SyncConnection } from './sync-service';
 
-/** A connection has no cancellation contract of its own; quitting must not wait for a stalled CloudKit answer. */
+/**
+ * Neither a connection nor every store call takes a signal, and a library import cannot stop half-way; quitting must
+ * not wait for a stalled CloudKit answer. The work itself still checks the signal at its next step.
+ */
 function abortable<T>(running: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason);
@@ -24,8 +27,19 @@ export type TemplateLibrarySyncControllerOptions = {
   automatic: () => boolean;
   onApplied?: TemplateLibrarySyncOptions['applied'];
   onError?: (error: unknown) => void;
+  /** The status shown in the Sync window changed. */
+  onStatus?: (status: TemplateLibrarySyncStatus) => void;
   timings?: { saved?: number; poll?: number; focus?: number };
 };
+
+/**
+ * What the Sync window says about the template library: a problem that stops it syncing, and templates it skipped.
+ * `paused` means automatic sync waits for the backend to be chosen again in Settings → Sync.
+ */
+export type TemplateLibrarySyncStatus = { problem?: string; paused?: true; templates: TemplateLibrarySyncFailure[] };
+
+const isAbort = (error: unknown) => error instanceof Error
+  && (error.name === 'AbortError' || error.message === 'The sync backend changed.' || error.message === 'ImageFlow is quitting.');
 
 /**
  * App-wide scheduling for imported-template sync. Books own their AutoSync schedulers; this one also runs with no book
@@ -36,6 +50,10 @@ export class TemplateLibrarySyncController {
   private timer?: NodeJS.Timeout;
   private poller?: NodeJS.Timeout;
   private running?: Promise<TemplateLibrarySyncResult | undefined>;
+  /** The engine call of the last run. An aborted run is let go at once, but the next one waits for it to stop. */
+  private inner?: Promise<unknown>;
+  private current: TemplateLibrarySyncStatus = { templates: [] };
+  private reported = '';
   private abort?: AbortController;
   private generation = 0;
   private queued = false;
@@ -71,6 +89,8 @@ export class TemplateLibrarySyncController {
       this.abort?.abort(new Error('The sync backend changed.'));
     }
     this.adoptNext = true;
+    // Choosing the backend again is the answer to a changed account: automatic sync resumes.
+    if (this.current.paused) this.setStatus({ templates: [] });
     this.later(0);
   }
 
@@ -90,7 +110,11 @@ export class TemplateLibrarySyncController {
   /** Sync Now for a book also reconciles the account-level library when automatic sync is off. */
   async syncNow() { return this.request(true); }
 
-  private automatic() { return !this.closed && this.options.automatic() && this.options.backendKey() !== 'null'; }
+  status(): TemplateLibrarySyncStatus { return this.current; }
+
+  private automatic() {
+    return !this.closed && !this.current.paused && this.options.automatic() && this.options.backendKey() !== 'null';
+  }
 
   private later(delay: number) {
     if (!this.automatic()) return;
@@ -103,14 +127,39 @@ export class TemplateLibrarySyncController {
     this.timer.unref();
   }
 
-  private background() { void this.request(false).catch((error) => this.report(error)); }
+  /** Errors are reported where the run fails (`perform`), once per run, so callers here only swallow them. */
+  private background() { void this.request(false).catch(() => {}); }
+
+  private setStatus(next: TemplateLibrarySyncStatus) {
+    const before = JSON.stringify(this.current);
+    this.current = next;
+    if (JSON.stringify(next) !== before) this.options.onStatus?.(next);
+  }
+
+  /** Logs a problem when it is new, not again at every poll, focus and push while it lasts. */
   private report(error: unknown) {
-    if (this.closed || (error instanceof Error && /backend changed|aborted|AbortError/.test(error.message + error.name))) return;
+    if (this.closed || isAbort(error)) return;
+    const paused = error instanceof TemplateLibraryRemoteChangedError;
+    const problem = error instanceof Error ? error.message : String(error);
+    this.setStatus({ problem, ...(paused ? { paused: true as const } : {}), templates: [] });
+    if (problem === this.reported) return;
+    this.reported = problem;
     (this.options.onError ?? ((reason) => console.warn('ImageFlow could not sync the template library', reason)))(error);
   }
 
+  private succeeded(result: TemplateLibrarySyncResult) {
+    this.setStatus({ templates: result.failed });
+    const signature = JSON.stringify(result.failed);
+    if (signature === this.reported) return;
+    this.reported = result.failed.length ? signature : '';
+    for (const { id, message } of result.failed) {
+      (this.options.onError ?? ((reason) => console.warn('ImageFlow could not sync the template library', reason)))(
+        new Error('The template “' + id + '” was not synced. ' + message));
+    }
+  }
+
   private request(force: boolean): Promise<TemplateLibrarySyncResult | undefined> {
-    if (this.closed || this.options.backendKey() === 'null' || (!force && !this.options.automatic())) return Promise.resolve(undefined);
+    if (this.closed || this.options.backendKey() === 'null' || (!force && !this.automatic())) return Promise.resolve(undefined);
     if (this.running) {
       if (force) {
         // Sync Now asks for a pass of its own and must await it, even if automatic sync was disabled meanwhile. The
@@ -122,7 +171,7 @@ export class TemplateLibrarySyncController {
       return this.running;
     }
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
-    const task = this.perform(force);
+    const task = this.perform(force).catch((error: unknown) => { this.report(error); throw error; });
     this.running = task;
     void task.finally(() => {
       if (this.running !== task) return;
@@ -141,9 +190,11 @@ export class TemplateLibrarySyncController {
       const generation = this.generation;
       const controller = new AbortController();
       this.abort = controller;
+      // The engine of an aborted run may still be finishing a library write; two must never run at once.
+      if (this.inner) await abortable(this.inner, controller.signal);
       const connection = await abortable(this.options.connect(), controller.signal);
       if (generation !== this.generation || this.closed) controller.signal.throwIfAborted();
-      last = await syncTemplateLibrary({
+      const work = syncTemplateLibrary({
         library: this.options.library,
         store: connection.objects.store,
         beforeWrite: connection.objects.beforeWrite,
@@ -154,10 +205,15 @@ export class TemplateLibrarySyncController {
         adoptRemote: this.adoptNext,
         applied: this.options.onApplied,
       });
+      const settled = work.then(() => {}, () => {});
+      this.inner = settled;
+      void settled.then(() => { if (this.inner === settled) this.inner = undefined; });
+      last = await abortable(work, controller.signal);
       // Only a complete, still-current reconciliation adopts a newly chosen account/backend. An old run may have
       // reached its last local apply as Settings changed; it must not consume the new backend's adoption permission.
       if (generation !== this.generation || this.closed) controller.signal.throwIfAborted();
       this.adoptNext = false;
+      this.succeeded(last);
     } while (this.queued && !this.closed && (force || this.options.automatic()));
     return last;
   }

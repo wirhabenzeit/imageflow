@@ -57,7 +57,7 @@ export const channels = {
   lightroom: 'lightroom:state', lightroomChanged: 'lightroom:changed', lightroomInstall: 'lightroom:install', lightroomLaunch: 'lightroom:launch',
   lightroomOutdated: 'lightroom:outdated', lightroomOutdatedChanged: 'lightroom:outdated-changed',
   photosAccess: 'photos:access', sourceIcons: 'sources:icons',
-  syncBackend: 'sync:backend', saveSyncBackend: 'sync:save-backend', showSync: 'sync:show', syncBooks: 'sync:books', syncBooksChanged: 'sync:books-changed', syncBookStatus: 'sync:book-status', syncBookSize: 'sync:book-size', syncBookUnused: 'sync:book-unused', manageSyncStorage: 'sync:manage-storage', syncCleanUpPlan: 'sync:clean-up-plan', syncCleanUp: 'sync:clean-up',
+  syncBackend: 'sync:backend', saveSyncBackend: 'sync:save-backend', showSync: 'sync:show', syncBooks: 'sync:books', syncTemplates: 'sync:templates', syncBooksChanged: 'sync:books-changed', syncBookStatus: 'sync:book-status', syncBookSize: 'sync:book-size', syncBookUnused: 'sync:book-unused', manageSyncStorage: 'sync:manage-storage', syncCleanUpPlan: 'sync:clean-up-plan', syncCleanUp: 'sync:clean-up',
 } as const;
 
 export type OpenAction = 'open' | 'new' | 'reload';
@@ -288,6 +288,8 @@ export type BookDownload = { bookId: string; done?: number; total?: number; wait
  * book's status as its status bar shows it, or the same of a closed book whose originals upload or whose first sync runs;
  * `open` whether the book is open.
  */
+/** `paused`: automatic template sync waits for the backend to be chosen again in Settings → Sync. */
+export type TemplateSyncStatus = { problem?: string; paused?: true; templates: { id: string; message: string }[] };
 export type SyncBook = { id: string; open?: true; view: SyncView | null };
 /**
  * What the Start window and the Sync window ask of a book (#283): Download a book only on the remote (and cancel that), Delete from Sync (asked in the main
@@ -409,6 +411,8 @@ export type DesktopApi = {
   /** What sync does now with the books it is busy with, or that are open; no request to the remote. */
   syncBooks(): Promise<Result<SyncBook[]>>;
   onSyncBooksChanged(listener: () => void): () => void;
+  /** How the imported template library syncs: a problem that stops it, and templates it skipped. Read again with the books. */
+  syncTemplates(): Promise<Result<TemplateSyncStatus>>;
   /** How a closed book that syncs stands with the remote, read for its row; null for one that does not sync here. */
   syncBookStatus(id: string): Promise<Result<SyncStatus | null>>;
   /** What a book takes up on the remote: kept until it changes, or read again with `refresh`. */

@@ -511,6 +511,12 @@ export class TemplateLibrary {
     return outcome;
   }
 
+  /** Imported entries' source hashes by ID, without the pictures and built-ins `list` adds: what library sync compares. */
+  async importedHashes(): Promise<Map<string, string>> {
+    await this.writes;
+    return new Map((await this.userEntries()).map(({ entry }) => [entry.id, entry.hash]));
+  }
+
   /** Moves an imported template to the Trash. Built-in templates cannot be removed. */
   async remove(id: string) {
     const task = this.writes.then(async () => {
