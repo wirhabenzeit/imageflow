@@ -81,6 +81,9 @@ export const contract1Capabilities = [
   // `ctx.facing()` on page layouts: the facing page's measured boxes, elements and resolved parameters on a split sheet,
   // plus `geometry.mirror` for spine-symmetric horizontal coordinates.
   'facing-page',
+  // Markdown boxes in cover layouts (`type: 'markdown'`, `ctx.MarkdownBox`): a text that starts and ends in its box on
+  // the cover, such as a flap text, assigned and checked as on a page; `cover: true` on its `ctx.book.texts` placement.
+  'cover-text',
 ] as const;
 // All supported features, including the baseline names accepted in older templates' `requires` lists. Until the
 // first public release the baseline stays open and new features join it (ADR 0008); after it, additive extensions

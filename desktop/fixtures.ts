@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import type { AuthoringDiagnostic } from '../src/authoring';
 import type { FixtureCellReport, FixtureReport } from '../src/authoring-check';
 import type { TemplateInfo } from '../src/desktop';
-import { fixtureFiles, fixtureProject, fixtureSpread, valuesLabel } from '../src/fixtures';
+import { fixtureFiles, fixtureMarkdown, fixtureProject, fixtureSpread, fixtureTextId, valuesLabel } from '../src/fixtures';
 import type { FixtureCell, FixtureSourceIds, FixtureValues } from '../src/fixtures';
 import type { PreviewRequest } from '../src/preview';
 import type { Project, ProjectFile } from '../src/project';
@@ -94,11 +94,18 @@ export function fixtureDraft(template: TemplateInfo, format: string, cells: Fixt
         return id;
       } };
     const synthetic = fixtureProject(book.project, template, format, coverPages === undefined ? cells : [], ids, values);
-    const { markdown } = synthetic;
+    const markdown = { ...synthetic.markdown };
     const project: Project = synthetic.project;
     if (coverPages !== undefined) {
       const cell = cells[0];
-      const { id: _id, ...cover } = fixtureSpread(cell, template.coverLayouts![cell.layout], ids, '', values?.params);
+      const layout = template.coverLayouts![cell.layout];
+      // A cover's Markdown boxes (cover-text) get a synthetic text, as a spread's do (fixtureProject).
+      const text = fixtureTextId(cell);
+      if (cell.case !== 'empty' && Object.values(layout.boxes).some(({ type }) => type === 'markdown')) {
+        project.texts = { ...project.texts, [text]: 'synthetic/' + cell.case + '-cover.md' };
+        markdown[text] = cell.case === 'long-text' ? fixtureMarkdown.long : fixtureMarkdown.typical;
+      }
+      const { id: _id, ...cover } = fixtureSpread(cell, layout, ids, text, values?.params);
       project.cover = cover;
     }
     const files: Record<string, ProjectFile> = { ...book.files };

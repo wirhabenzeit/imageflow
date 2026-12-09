@@ -33,7 +33,7 @@ import type { Parameters } from './parameters';
 import type { BoxDefinition, PhotoSetDefinition, SpreadDefinition, TemplateInfo } from './desktop';
 import { boundGeometry, geometry, lenientFormat } from './geometry';
 import type { BoundGeometry, Rect } from './geometry';
-import { coverSetMessage, rememberDocument } from './declaration-check';
+import { coverFlowMessage, coverSetMessage, rememberDocument } from './declaration-check';
 import { capabilities, runtimeExports } from './runtime-exports';
 import { controlProblems, controlsSchema } from './controls';
 import type { ControlItem } from './controls';
@@ -113,8 +113,9 @@ export type RenderContext = {
 };
 // A cover layout reads what a spread layout reads, the whole book included (`book`), except what places a spread among
 // the pages: its page numbers, side and ID. `format` is the interior's; the cover's own sheet is `cover`, so `geometry`
-// keeps only the helpers that need no format. A cover has no photo sets.
-export type CoverRenderContext = Omit<RenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'MarkdownBox' | 'PhotoSetTarget'> & {
+// keeps only the helpers that need no format. A cover has no photo sets. Its Markdown boxes hold their text on their
+// own: a cover text never continues on a page.
+export type CoverRenderContext = Omit<RenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'PhotoSetTarget'> & {
   cover: ResolvedCover;
   interiorPageCount: number;
   geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
@@ -177,8 +178,8 @@ export type BookSpread = {
   readonly photos: readonly BookPhotoPlacement[];
 };
 // A box a text flows through, in `BookText.boxes`. `pageNumbers` are the book pages of its spread, or of its page
-// when the spread is shown as pages.
-export type BookTextPlacement = { spread: string; side?: PageSide; box: string; part: number; pageNumbers: UnitPages };
+// when the spread is shown as pages. A box on the cover (`cover: true`, spread `.cover`) has no page numbers.
+export type BookTextPlacement = { spread: string; cover?: true; side?: PageSide; box: string; part: number; pageNumbers: UnitPages };
 // A Markdown source as the book places it: its file name, its YAML header's fields and the boxes it flows through.
 export type BookText = { id: string; title?: string; meta: TextMeta; boxes: BookTextPlacement[] };
 export type BookContext = {
@@ -219,9 +220,9 @@ export type BookIndex = { pages: number; anchors: Anchor[]; credits?: readonly C
 
 export function bookIndex(book: RenderProject, template: Template, sequence: { count: number; spreads: { page: UnitPages }[] }): BookIndex {
   const document = resolveParams(template.parameters, book.project.params);
-  const { chains, positions } = textAssignments(book, template);
+  const { chains, cover, positions } = textAssignments(book, template);
   // From saved data only, so anchors can read it as render does (beta finding F-022).
-  const texts = textIndex(book, sequence, chains, positions);
+  const texts = textIndex(book, sequence, chains, cover, positions);
   const anchors = book.project.spreads.flatMap((sheet, i) => shownLayoutStates(sheet).flatMap(({ page: scope, state: spread }) => {
     const definition = Object.hasOwn(template.spreads, spread.definition) ? template.spreads[spread.definition] : undefined;
     if (!definition?.anchors) return [];
@@ -255,18 +256,23 @@ export function bookIndex(book: RenderProject, template: Template, sequence: { c
 }
 
 // The book's texts with the boxes they flow through, from saved data only, like `spreadIndex`.
+// A text on the cover is listed with its cover box after the boxes it flows through inside the book, and a text only
+// the cover places after the book's.
 function textIndex(book: RenderProject, sequence: { spreads: { page: UnitPages }[] }, chains: ReturnType<typeof textAssignments>['chains'],
-  positions: Record<string, FlowPosition>): readonly BookText[] {
+  cover: ReturnType<typeof textAssignments>['cover'], positions: Record<string, FlowPosition>): readonly BookText[] {
   const order = new Map(book.project.spreads.map(({ id }, i) => [id, i]));
-  return deepFreeze([...chains].map(([source, chain]): BookText => {
-    const first = positions[chain[0].spread + ':' + (chain[0].page ? chain[0].page + ':' : '') + chain[0].box];
+  const sources = [...new Set([...chains.keys(), ...cover.map(({ source }) => source)])];
+  return deepFreeze(sources.map((source): BookText => {
+    const chain = chains.get(source) ?? [];
+    const covered = cover.filter((target) => target.source === source);
+    const first = positions[chain.length ? chain[0].spread + ':' + (chain[0].page ? chain[0].page + ':' : '') + chain[0].box : coverInstance + ':' + covered[0].box];
     return { id: source, ...(first?.title !== undefined ? { title: first.title } : {}), meta: structuredClone(first?.meta ?? {}),
-      boxes: chain.map(({ spread, page, box }, i): BookTextPlacement => {
+      boxes: [...chain.map(({ spread, page, box }, i): BookTextPlacement => {
         const unit = sequence.spreads[order.get(spread)!].page;
         const numbers = page ? { [page]: unit[page] } : unit;
         return { spread, ...(page ? { side: page } : {}), box, part: i + 1,
           pageNumbers: Object.fromEntries(Object.entries(numbers).filter(([, value]) => value !== undefined)) };
-      }) };
+      }), ...covered.map(({ box }): BookTextPlacement => ({ spread: coverInstance, cover: true, box, part: 1, pageNumbers: {} }))] };
   }));
 }
 
@@ -496,9 +502,15 @@ const coverLayout = z.strictObject({
   formats: z.array(identifier).min(1).optional(),
   parameters: parametersSchema,
   controls: controlsSchema,
-  boxes: z.record(identifier, z.strictObject({ type: z.literal('photo', { error: ({ input }) => input === 'photoSet' ? coverSetMessage : undefined }),
-    label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema })
-    .superRefine(({ parameters, controls }, context) => checkControls(context, parameters, controls))).default({}),
+  // Photo boxes, and Markdown boxes whose text starts and ends in them: nothing flows onto the cover or off it, so a
+  // cover box has no `flowOrder`.
+  boxes: z.record(identifier, z.strictObject({ type: z.enum(['photo', 'markdown'], { error: ({ input }) => input === 'photoSet' ? coverSetMessage : undefined }),
+    label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema, composition: identifier.optional(),
+    flowOrder: z.never({ error: () => coverFlowMessage }).optional() })
+    .superRefine(({ type, composition, parameters, controls }, context) => {
+      if (composition && type !== 'markdown') context.addIssue({ code: 'custom', path: ['composition'], message: 'Only Markdown boxes name a composition.' });
+      checkControls(context, parameters, controls);
+    })).default({}),
   // Elements as a spread layout declares them, an element editor included.
   elements,
   render: z.custom<(context: CoverRenderContext) => ReactNode>((value) => typeof value === 'function', 'Expected a cover render function.'),
@@ -624,11 +636,12 @@ export const templateSchema = z.preprocess(withSpans, z.object({
   editors: z.record(identifier, documentEditor).optional(),
   // How texts are composed from their blocks, by name; a Markdown box names one with `composition`.
   compositions: z.record(identifier, z.custom<TextCompose>((value) => typeof value === 'function', 'Expected a composition function.')).optional(),
-}).superRefine(({ spreads, compositions }, context) => {
-  for (const [layout, { boxes }] of Object.entries(spreads)) for (const [id, box] of Object.entries(boxes)) {
-    const composition = box.type === 'photoSet' ? undefined : box.composition;
+}).superRefine(({ spreads, coverLayouts, compositions }, context) => {
+  const layouts: [string, Record<string, { boxes: Record<string, { type: string; composition?: string }> }>][] = [['spreads', spreads], ['coverLayouts', coverLayouts ?? {}]];
+  for (const [scope, declared] of layouts) for (const [layout, { boxes }] of Object.entries(declared)) for (const [id, box] of Object.entries(boxes)) {
+    const composition = box.composition;
     if (composition && !Object.hasOwn(compositions ?? {}, composition)) {
-      context.addIssue({ code: 'custom', path: ['spreads', layout, 'boxes', id, 'composition'],
+      context.addIssue({ code: 'custom', path: [scope, layout, 'boxes', id, 'composition'],
         message: 'Box ' + id + ' names composition ' + composition + ', which the template\'s compositions do not declare.' });
     }
   }
@@ -1471,7 +1484,7 @@ export function editorContext(book: RenderProject, template: Template, spreadId:
     if (!cover) return undefined;
     const sequence = pageSequence(spreads.map((state) => layoutFootprint(state, template.spreads)), template.format);
     const index = bookIndex(book, template, sequence);
-    const values = spreadValues(book, covers, cover, {});
+    const values = spreadValues(book, covers, cover, textAssignments(book, template).positions);
     const context: EditorContext = {
       ...values, pageNumbers: {}, side: undefined, format: resolveFormat(template.format), formatId: template.formatId,
       elements: Object.fromEntries(Object.entries(values.elements).map(([id, element]) => [id, { ...element, rect: null }])),
@@ -1581,8 +1594,10 @@ export function withEditorDraft(context: EditorContext, draft: { document: Value
 // `placeholder`: in the editor's book view, a cover without a layout holds its place as a strip of the cover's width,
 // not as a blank sheet of its size, which would look like a cover that prints empty.
 export const coverPlaceholderHeight = 40;
-export function CoverSheet({ book, template, cover, geometry: resolved, interiorPages, index, placeholder = false }: {
-  book: RenderProject; template: Template; cover?: CoverState; geometry: ResolvedCover; interiorPages: number; index: BookIndex; placeholder?: boolean;
+// `positions` are the cover's Markdown boxes' (textAssignments), by `.cover:box`.
+export function CoverSheet({ book, template, cover, geometry: resolved, interiorPages, index, positions = {}, placeholder = false }: {
+  book: RenderProject; template: Template; cover?: CoverState; geometry: ResolvedCover; interiorPages: number; index: BookIndex;
+  positions?: Record<string, FlowPosition>; placeholder?: boolean;
 }) {
   const { sheet, trim } = resolved;
   const known = !!cover && Object.hasOwn(template.spreads, cover.definition);
@@ -1591,7 +1606,7 @@ export function CoverSheet({ book, template, cover, geometry: resolved, interior
     style={{ width: cssMM(sheet.width), height: cssMM(unset ? Math.min(sheet.height, coverPlaceholderHeight) : sheet.height) }}>
     <div className="if-spread if-cover-trim" style={{ left: cssMM(-sheet.x), top: cssMM(-sheet.y), width: cssMM(trim.width), height: cssMM(trim.height) }}>
       {known && <LayoutView key={cover.definition} book={book} template={template} format={resolveFormat(template.format)}
-        spread={{ ...cover, id: coverInstance } as SpreadState} page={{}} index={index} positions={{}} renderPhotos cover={{ geometry: resolved, interiorPages }} />}
+        spread={{ ...cover, id: coverInstance } as SpreadState} page={{}} index={index} positions={positions} renderPhotos cover={{ geometry: resolved, interiorPages }} />}
     </div>
   </div>;
 }
@@ -1647,7 +1662,7 @@ function LayoutView({ book, template, format, spread, page, index, positions, re
   side: selected, scopePage, cover, facingPage, facingRequested }: LayoutViewProps) {
   const definition = template.spreads[spread.definition];
   if (!definition) throw new Error('Spread ' + spread.id + ' uses an unknown definition: ' + spread.definition + '.');
-  if (cover) return <CoverLayoutView {...{ book, template, format, spread, index, definition, cover }} />;
+  if (cover) return <CoverLayoutView {...{ book, template, format, spread, index, definition, cover, positions }} />;
   if (scopePage && definition.span !== 'page') throw new Error('The ' + scopePage + ' page requires a page layout.');
   const side = definition.span === 'page' ? selected ?? (format.facingPages ? (page.left !== undefined ? 'left' : 'right') : 'page') : undefined;
   if (side && side !== 'page' && definition.sides && !definition.sides.includes(side)) throw new Error('Layout ' + spread.definition + ' is not allowed on the ' + side + ' page.');
@@ -1698,11 +1713,11 @@ const MemoLayoutView = memo(LayoutView, (prev, next) =>
 );
 
 // The cover's layout: the context of a spread layout without its place among the pages, and the cover's own sheet.
-function CoverLayoutView({ book, template, format, spread, index, definition, cover }: {
+function CoverLayoutView({ book, template, format, spread, index, definition, cover, positions }: {
   book: RenderProject; template: Template; format: ResolvedFormat; spread: SpreadState; index: BookIndex;
-  definition: Template['spreads'][string]; cover: { geometry: ResolvedCover; interiorPages: number };
+  definition: Template['spreads'][string]; cover: { geometry: ResolvedCover; interiorPages: number }; positions: Record<string, FlowPosition>;
 }) {
-  const values = spreadValues(book, template, spread, {});
+  const values = spreadValues(book, template, spread, positions);
   renderingSpread(spread.id);
   let content: ReactNode;
   try {
@@ -1710,7 +1725,7 @@ function CoverLayoutView({ book, template, format, spread, index, definition, co
       ...values, format, formatId: template.formatId, mode: book.mode, view: renderView(book), layout: spread.definition,
       edit: (...paths) => paths.length ? { 'data-edit': paths.join(' ') } : {},
       book: bookContext(index, spread.id), geometry: { inset: geometry.inset, grid: geometry.grid, css: geometry.css },
-      cover: cover.geometry, interiorPageCount: cover.interiorPages, PhotoBox, Element, Text, Caption,
+      cover: cover.geometry, interiorPageCount: cover.interiorPages, PhotoBox, MarkdownBox, Element, Text, Caption,
     };
     content = (definition.render as unknown as (context: CoverRenderContext) => ReactNode)(context);
   } catch (error) {
