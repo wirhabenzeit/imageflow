@@ -208,6 +208,10 @@ node scripts/upgrade-fixtures.mjs untrust
 
 After the freeze, a pull request that removes or changes an entry of the surface fails `check`. Extending the surface (a new optional field, a new capability in `capabilities`, a new tool) is reported, and the pull request updates the snapshot with `npm run compat:snapshot`.
 
-## Remaining release acceptance (#74)
+## Remaining release-candidate checks
 
-Record the first successful signed-upgrade workflow run and its report under #74. Before V1 ships, also record a real downloaded notarized app's clean-Mac Gatekeeper acceptance (#73), the live Pages feeds and public ZIP checks, a configured desktop MCP client's reconnection, and macOS logout/restart/shutdown with saved books. These environmental checks are separate from the automated SDK/installer result. No public throwaway release is needed to validate the installer; normal beta distribution validates the hosted feed path. Keep #74 open until its evidence is recorded.
+Clean-Mac Gatekeeper acceptance (#73) and live auto-update / signed-upgrade workflow verification (#74) are complete. Before tagging `v1.0.0`, complete the remaining packaged-app checks tracked under the 1.0 release checklist (#464):
+
+- **Real print verification (#78):** order and verify a print from a release candidate and record findings in `docs/print-targets.md`.
+- **Packaged MCP check (#79):** exercise a real desktop MCP client against the packaged app, including inline Map editing and client reconnection after an auto-update.
+- **Compatibility rejections (#77):** verify newer-schema and unknown-capability rejection paths in the packaged app.
