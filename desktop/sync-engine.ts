@@ -35,7 +35,7 @@ import { proxyStore } from './proxy-store';
 import { captureBookState, captureBookStateRevision, ownedFileLimits } from './revisions';
 import { saveDocumentCopy } from './source-actions';
 import { SourceStore } from './source-store';
-import { bookPath, copySource, finishPull, keptOriginals, preflightPull, readSyncState, stagingFolder, SyncHalfPulledError, updateSyncState } from './sync-pull';
+import { bookPath, copySource, finishPull, keptOriginals, offeredCover, preflightPull, readSyncState, recordOfferedCover, stagingFolder, SyncHalfPulledError, updateSyncState } from './sync-pull';
 import type { PullMarker, SyncState } from './sync-pull';
 import { abortableRemote, BookDeletedError, remoteCommits } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
@@ -98,9 +98,10 @@ export type SyncOptions = {
   resolveConflicts?: (prompt: SyncConflictPrompt) => Promise<SyncConflictResolution | undefined>;
   /**
    * The book's cached 320 px JPEG cover (the app keeps it with the recent books, made in the background), for the
-   * library on other Macs. It may be missing or older than the book; a push then carries its parent's cover forward.
+   * library on other Macs. It may be missing or older than the book (`CoverImage`); a push then carries its parent's
+   * cover forward, and a current one that is new here is pushed even without an edit (`coverAhead`).
    */
-  cover?: () => Promise<Uint8Array | undefined>;
+  cover?: () => Promise<CoverImage | undefined>;
   /** The name of this Mac, recorded with the originals a push names first, for "never uploaded from …". */
   device?: string;
   now?: () => Date;
@@ -596,12 +597,14 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
   const stateListed = await remote.listsBlob(stateKey);
   const together = !stateListed && !!remote.storesWithCommit?.();
   if (!stateListed && !together) await remote.putBlob(stateKey, bytes, { sha256: stateDigest });
-  const coverDigest = await uploadCover(context, bookId, parentCover);
+  const cover = await uploadCover(context, bookId, parentCover, state.revision);
+  const { digest: coverDigest } = cover;
   syncPhase('upload');
   const header = commitHeaderSchema.parse({ version: commitHeaderVersion, commitId: randomUUID(), bookId, parents, bookStateRevision: state.revision,
     createdAt: (context.options.now?.() ?? new Date()).toISOString(), title: state.project.title.slice(0, 400), stateDigest, ...(coverDigest ? { coverDigest } : {}) });
   signal?.throwIfAborted();
   await remote.putCommit(header, together ? { state: { key: stateKey, bytes, sha256: stateDigest } } : {});
+  await offered(context, cover.offered);
   // Kept once it is on the remote: the cache holds only snapshots the remote has.
   keepState(stateKey, bytes);
   syncPhase('commit');
@@ -783,24 +786,72 @@ export const isCoverJpeg = (bytes: Uint8Array) => bytes.length > 4 && bytes.leng
   bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
 
 /**
- * The cover a commit records (#283): this Mac's cached cover, uploaded under its digest unless the parent has the same
- * one, or the parent's cover when there is none here (not made yet, or not readable). A cover that cannot be uploaded
- * never fails the push; the parent's is carried forward instead.
+ * A cached cover: its bytes, or its bytes with the book state revision it was made from. Without a revision the bytes
+ * count as made from the book as it is now; with one, a cover made from another revision is stale.
  */
-async function uploadCover(context: Context, bookId: string, parentCover: string | undefined) {
-  const bytes = await context.options.cover?.().catch(() => undefined);
-  if (!bytes || !isCoverJpeg(bytes)) return parentCover;
-  const digest = sha(bytes);
-  if (digest === parentCover) return parentCover;
-  const key = coverBlobKey(bookId, digest);
+export type CoverImage = Uint8Array | { bytes: Uint8Array; revision?: string };
+
+/** This Mac's cached cover, when it is a whole JPEG, and whether it was made from the book at `revision`. */
+async function localCover(context: Context, revision: string) {
+  const image = await context.options.cover?.().catch(() => undefined);
+  if (!image) return undefined;
+  const bytes = image instanceof Uint8Array ? image : image.bytes;
+  if (!isCoverJpeg(bytes)) return undefined;
+  return { bytes, digest: sha(bytes), current: image instanceof Uint8Array || image.revision === revision };
+}
+
+/**
+ * The cover a commit of the book state `revision` records (#283): this Mac's cached cover, uploaded under its digest
+ * unless the parent has the same one, or the parent's cover when there is none here (not made yet, or not readable). A
+ * cover made from another revision of the book (it is made in the background, after the edit) only stands in for a
+ * parent without one. A cover that cannot be uploaded never fails the push; the parent's is carried forward instead.
+ * `offered` is this Mac's current cover when the commit carries it, for `recordOfferedCover` once the commit is made.
+ */
+async function uploadCover(context: Context, bookId: string, parentCover: string | undefined, revision: string): Promise<{ digest?: string; offered?: string }> {
+  const cover = await localCover(context, revision);
+  if (!cover || (!cover.current && parentCover)) return { digest: parentCover };
+  const offered = cover.current ? cover.digest : undefined;
+  if (cover.digest === parentCover) return { digest: parentCover, offered };
+  const key = coverBlobKey(bookId, cover.digest);
   try {
-    if (!await context.remote.listsBlob(key)) await context.remote.putBlob(key, bytes, { sha256: digest });
-    return digest;
+    if (!await context.remote.listsBlob(key)) await context.remote.putBlob(key, cover.bytes, { sha256: cover.digest });
+    return { digest: cover.digest, offered };
   } catch (error) {
     if (error instanceof BookDeletedError) throw error;
     console.warn('ImageFlow could not upload the book’s cover', error);
-    return parentCover;
+    return { digest: parentCover };
   }
+}
+
+/** Notes the cover a commit carried as offered by this Mac (`offeredCover`); best effort, it only saves a push. */
+async function offered(context: Context, digest: string | undefined) {
+  if (digest) await recordOfferedCover(context.root, digest).catch((error) => console.warn('ImageFlow could not note the book’s cover', error));
+}
+
+/**
+ * Whether this Mac's cover should go up on its own, in a commit of the same book state: it was made from the book as
+ * it is (`revision`, the tip's state), the tip does not have it, and this Mac has not offered it before. A cover made
+ * after the push of the edit it shows, or one that changed without an edit (a template update), reaches the library
+ * this way. One the tip already has is noted as offered, so the app stops asking for a push (`coverToOffer`).
+ */
+async function coverAhead(context: Context, tip: CommitHeader, revision: string) {
+  const cover = await localCover(context, revision);
+  if (!cover?.current) return false;
+  if (cover.digest === tip.coverDigest) { await offered(context, cover.digest); return false; }
+  return await offeredCover(context.root) !== cover.digest;
+}
+
+/**
+ * Whether the book has a cover this Mac has not offered yet (`coverAhead`), from the cover and this Mac's records
+ * alone, without the remote: the app then asks for a push, which finds out whether the tip has it already.
+ */
+export async function coverToOffer(folder: string, cover: (() => Promise<CoverImage | undefined>) | undefined) {
+  const image = await cover?.().catch(() => undefined);
+  if (!image) return false;
+  const bytes = image instanceof Uint8Array ? image : image.bytes;
+  if (!isCoverJpeg(bytes)) return false;
+  if (!(image instanceof Uint8Array) && image.revision !== await captureBookStateRevision(folder).catch(() => '')) return false;
+  return await offeredCover(folder) !== sha(bytes);
 }
 
 /**
@@ -1855,7 +1906,8 @@ async function mergeAndSync(
     if (entry.path !== undefined) localDigests[id] = entry.digest;
   }
 
-  const coverDigest = await uploadCover(context, bookId, plan.primaryTip.coverDigest);
+  // Made from the book before the merge, this Mac's cover only stands in for a tip without one.
+  const { digest: coverDigest } = await uploadCover(context, bookId, plan.primaryTip.coverDigest, mergedRevision);
   const mergeHeader = commitHeaderSchema.parse({
     version: commitHeaderVersion,
     commitId: randomUUID(),
@@ -2047,7 +2099,8 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       if (blob) await refetchProxies(context, bookId, blob);
       if (blob) await restoreProxies(context.remote, bookId, blob);
       // Originals here that an older push left out (it found iCloud full) are named now; they upload after the commit.
-      if (blob && (await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror))) {
+      // So does a cover made here since that the tip lacks: the library on other Macs shows the book as it is.
+      if (blob && (await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror) || await coverAhead(context, decision.tip, local.revision))) {
         const { header } = await push(context, [decision.tip.commitId], blob, facts, synced, decision.tip.coverDigest);
         return { action: 'push', pushed: [header.commitId], changed };
       }
@@ -2080,7 +2133,8 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       await restoreProxies(context.remote, bookId, blob);
       // Facts this Mac knows better than the snapshot go back with a commit of the same book state, and so do
       // originals here that it does not name.
-      if (factsAhead(hereDigests(context), adopted, hereKeys(context), hereProps(context)) || capturesAhead(facts, blob) || await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror)) {
+      if (factsAhead(hereDigests(context), adopted, hereKeys(context), hereProps(context)) || capturesAhead(facts, blob) || await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror) ||
+          await coverAhead(context, decision.tip, local.revision)) {
         const { header } = await push(context, [decision.tip.commitId], blob, facts, adopted, decision.tip.coverDigest);
         return { action: 'adopt', pushed: [header.commitId], changed };
       }

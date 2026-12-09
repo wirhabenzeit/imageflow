@@ -148,6 +148,33 @@ async function readMarks(path: string, text: string) {
 }
 
 /**
+ * The digest of the cover this Mac last put into a commit of the book, or found already there (`offeredCover`): a cover
+ * made here is pushed on its own only while it is new here, so two Macs whose renders of one book differ by a few bytes
+ * never push their covers back and forth. Beside sync.json, not in it, for the reason `marksFile` gives; it belongs to
+ * the book on this Mac, whatever remote or commit the record names, and a missing or unreadable file only means that
+ * the next cover made here is offered once.
+ */
+const coverFile = 'sync-cover.json';
+const coverSchema = z.object({ version: z.literal(1), digest: sha256 }).strict();
+
+/** The cover this Mac last offered for the book (`coverFile`), or undefined. */
+export async function offeredCover(folder: string) {
+  const path = await syncFolder(folder, false).catch(() => undefined);
+  if (!path) return undefined;
+  try {
+    const parsed = coverSchema.safeParse(JSON.parse(await readFile(join(path, coverFile), 'utf8')));
+    return parsed.success ? parsed.data.digest : undefined;
+  } catch { return undefined; }
+}
+
+/** Records the cover this Mac offered for the book (`coverFile`). */
+export async function recordOfferedCover(folder: string, digest: string) {
+  if (await offeredCover(folder) === digest) return;
+  const path = (await syncFolder(folder, true))!;
+  await writeAtomically(path, coverFile, JSON.stringify(coverSchema.parse({ version: 1, digest })) + '\n');
+}
+
+/**
  * Why a sync record does not read. A later `version`, or fields this build does not know, mean a newer ImageFlow wrote
  * it: on 27 Nov an old build that macOS opened instead of the current one told the user to remove a sound record.
  * Updating opens the book again; removing the record is only for one that is damaged.

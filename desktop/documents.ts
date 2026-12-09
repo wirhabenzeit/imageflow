@@ -59,6 +59,8 @@ const maximumTracked = 500;
 const recentEntrySchema = z.object({
   id: z.string().uuid(), path: z.string(), identity: z.string(), title: z.string(), openedAt: z.string(),
   cover: z.string().max(maximumCoverLength).optional(),
+  // The book state revision the cover was made from: a push records only a cover of the book it sends (#283).
+  coverRevision: z.string().max(200).optional(),
   // The book's lineage (`project.json` `bookId`), which the library matches books on the remote by (#283).
   bookId: z.string().uuid().optional(),
   // The book syncs on this Mac: it stays tracked beyond the cap, so the library never lists it as only on the remote.
@@ -95,7 +97,7 @@ export class RecentDocuments {
       this.entries = capped(values.flatMap((value) => {
         // Covers are disposable; a malformed cover must not discard the document or other recents.
         if (value && typeof value === 'object' && 'cover' in value && (typeof value.cover !== 'string' || value.cover.length > maximumCoverLength)) {
-          value = { ...value, cover: undefined };
+          value = { ...value, cover: undefined, coverRevision: undefined };
         }
         const parsed = recentEntrySchema.safeParse(value);
         return parsed.success ? [parsed.data] : [];
@@ -124,13 +126,20 @@ export class RecentDocuments {
       this.entries = capped([entry, ...this.entries.filter((item) => item.id !== entry.id && item.identity !== identity && item.path !== folder)]);
     });
   }
-  /** The open book changed: its title, its cover when one was made, and its lineage (Sync Again gives it a new one). */
-  async refresh(path: string, title: string, cover?: string, bookId?: string) {
+  /**
+   * The open book changed: its title, its cover when one was made (with the book state revision it was made from, when
+   * known), and its lineage (Sync Again gives it a new one).
+   */
+  async refresh(path: string, title: string, cover?: string, bookId?: string, coverRevision?: string) {
     await this.update(() => {
       const entry = this.entries.find((entry) => entry.path === path);
       if (entry) {
         entry.title = title;
-        if (cover && cover.length <= maximumCoverLength) entry.cover = cover;
+        if (cover && cover.length <= maximumCoverLength) {
+          entry.cover = cover;
+          if (coverRevision) entry.coverRevision = coverRevision;
+          else delete entry.coverRevision;
+        }
         if (bookId) entry.bookId = bookId;
       }
     });
@@ -151,9 +160,11 @@ export class RecentDocuments {
     return true;
   }
   /** The cached cover of the book at `path`, as a JPEG data URL; undefined when none was made yet. */
-  async coverOf(path: string) {
+  /** The cover kept of the book at `path` and the book state revision it was made from, when known. */
+  async coverWithRevision(path: string) {
     await this.writes;
-    return this.entries.find((entry) => entry.path === path)?.cover;
+    const entry = this.entries.find((entry) => entry.path === path);
+    return entry?.cover ? { cover: entry.cover, revision: entry.coverRevision } : undefined;
   }
   remove(id: string) { return this.update(() => { this.entries = this.entries.filter((entry) => entry.id !== id); }); }
   async get(id: string) {

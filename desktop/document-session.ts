@@ -68,8 +68,8 @@ import { AssetFacts } from './asset-facts';
 import { StoreFullError } from './sync-store';
 import { formatMergeConflicts } from '../src/sync-merge';
 import type { MergeConflict } from '../src/sync-merge';
-import { BookChangedDuringSyncError, describeLocalChange, mirrorEditedSinceSync, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, tipsKey, unavailableStatus, uploadAhead } from './sync-engine';
-import type { SyncOptions, SyncOutcome, UploadedPreviews } from './sync-engine';
+import { BookChangedDuringSyncError, coverToOffer, describeLocalChange, mirrorEditedSinceSync, describeSync, originalsNotHere, placeOriginals, previewSyncConflicts, RemoteSyncingError, stageOriginals, ensureBookId, newLineage, syncBook, tipsKey, unavailableStatus, uploadAhead } from './sync-engine';
+import type { CoverImage, SyncOptions, SyncOutcome, UploadedPreviews } from './sync-engine';
 import { BookDeletedError } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
 import { AutomaticRuns, AutoSync, autoSyncTiming, SyncInterruptedError, whenUnblocked } from './sync-auto';
@@ -549,8 +549,18 @@ export class DocumentSession {
   syncView?: SyncView;
   /** Called when `syncView` changes, so the app updates its menus. */
   syncChanged?: () => void;
-  /** The book's cached cover (a JPEG the app made for the recent books), for a push to record (#283); set by the app. */
-  cover?: () => Promise<Uint8Array | undefined>;
+  /**
+   * The book's cached cover (a JPEG the app made for the recent books, with the book state revision it shows), for a
+   * push to record (#283); set by the app.
+   */
+  cover?: () => Promise<CoverImage | undefined>;
+  /**
+   * The app made a new cover of the book: a book that syncs by itself pushes it once it has been idle, as after a save,
+   * even when nothing else changed (`editedSinceSync`).
+   */
+  coverChanged() {
+    if (!this.syncing && !this.closing && this.automatic()) this.autoSync.saved();
+  }
   /** The per-Mac "keep originals" preference, read at each sync. */
   keepOriginals?: () => boolean;
   private syncing = false;
@@ -724,7 +734,9 @@ export class DocumentSession {
     if (!state?.lastSynced) return true;
     if (await captureBookStateRevision(this.book.folder).catch(() => '') !== state.lastSynced.bookStateRevision) return true;
     // A linked text or file read here since: an edit of a note in its own app goes up like an edit of the book (ADR 0015).
-    return mirrorEditedSinceSync(this.book.folder);
+    if (await mirrorEditedSinceSync(this.book.folder)) return true;
+    // A cover of the book as it is that this Mac has not offered yet: the push sends it, or finds the tip has it.
+    return coverToOffer(this.book.folder, this.cover);
   }
   /**
    * Whether this book never starts syncing by itself (ADR 0012, section 3): the sample book or a template preview book;

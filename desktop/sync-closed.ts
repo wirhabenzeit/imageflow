@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import type { OpenProject } from './project';
 import { ensureBookId, uploadAhead } from './sync-engine';
+import type { CoverImage } from './sync-engine';
 import { limited } from './sync-library';
 import type { SyncService } from './sync-service';
 import { StoreAccessError, StoreFullError } from './sync-store';
@@ -35,7 +36,7 @@ export class ClosedBookSyncs {
     lock: (folder: string) => Promise<() => Promise<void>>;
     /** Takes the writer lock and loads the book for a sync. */
     hold: (folder: string) => Promise<HeldBook>;
-    cover?: (folder: string) => Promise<Uint8Array | undefined>;
+    cover?: (folder: string) => Promise<CoverImage | undefined>;
     device?: string;
     /** Told when what `state` says changes. */
     changed: (folder: string) => void;

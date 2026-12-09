@@ -59,6 +59,7 @@ import { BookDeletedError, BookDeleteError, BookNotDeletedError, remoteTips } fr
 import type { BookUsage, SyncRemote } from './sync-remote';
 import { configureSyncSetup, readSyncState, startNewBook, startsWithSetup, SyncElsewhereError } from './sync-pull';
 import { ClosedBookSyncs } from './sync-closed';
+import { captureBookStateRevision } from './revisions';
 import { deleteFromSyncQuestion, libraryBook, libraryListing, limited, syncCopyQuestion, syncsWithRemote } from './sync-library';
 import { insideBook, pendingUploadsText, SyncService, UntrustedBookError } from './sync-service';
 import { cloudKitPush } from './sync-auto';
@@ -631,6 +632,8 @@ async function frontCover(url: string, signal: AbortSignal) {
   if (channels.every((channel) => channel.max - channel.min < 8)) return undefined;
   return sharp(panel).resize(320, 320, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer();
 }
+/** How long a book is left alone after an edit before its cover is made again: well within the wait before it pushes. */
+const coverIdleMs = 8000;
 function captureCover(document: DocumentSession, book: OpenProject, closing = false) {
   const state = covers.get(document) ?? { dirty: true };
   covers.set(document, state);
@@ -642,6 +645,9 @@ function captureCover(document: DocumentSession, book: OpenProject, closing = fa
     // A 320-pixel cover needs no print-resolution photos.
     sessions.set(id, { book, mode: 'export', photos: 'preview', network: () => document.networkOrigins });
     try {
+      // The revision of the book on disk the cover shows, so a push records it only for that book (#283). The book is
+      // saved before the session publishes it; a save during the capture leaves the cover without one.
+      const revision = await captureBookStateRevision(book.folder).catch(() => undefined);
       const url = renderOrigin + '/render/' + id;
       // A book with an exterior cover shows its front. Any other shows its first page: one without a cover, one whose
       // front is still blank, and one whose cover does not render.
@@ -652,9 +658,14 @@ function captureCover(document: DocumentSession, book: OpenProject, closing = fa
       const bytes = front
         ?? (await captureBookPreview(url, { target: { page: 1 }, maxEdge: 320, format: 'jpeg' }, job.signal)).bytes;
       if (document.book !== book || (!closing && document.closing) || job.signal.aborted) return;
-      await recents.refresh(book.folder, book.project.title, 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64'));
+      const after = revision && await captureBookStateRevision(book.folder).catch(() => undefined);
+      const cover = 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64');
+      const previous = await recents.coverWithRevision(book.folder);
+      await recents.refresh(book.folder, book.project.title, cover, undefined, after === revision ? revision : undefined);
       state.dirty = false;
       publishRecents();
+      // A new cover goes to the library on other Macs with the next push, or on its own when nothing else is to push.
+      if (!closing && previous?.cover !== cover) document.coverChanged();
     } catch (error) {
       if (!job.signal.aborted) console.warn('ImageFlow could not update a recent-book cover', error);
     }
@@ -662,14 +673,14 @@ function captureCover(document: DocumentSession, book: OpenProject, closing = fa
   })();
   return state.task;
 }
-function scheduleCover(document: DocumentSession, book: OpenProject) {
+function scheduleCover(document: DocumentSession, book: OpenProject, delay = 1000) {
   if (document.closing) return;
   markCoverDirty(document);
   const state = covers.get(document)!;
   state.timer = setTimeout(() => {
     if (document.closing || document.book !== book) return;
     void captureCover(document, book);
-  }, 1000);
+  }, delay);
 }
 // Books closing because the app quits stay on the list: a restart after a main-process change reopens them.
 async function saveDevState() {
@@ -760,7 +771,9 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
         if (document) queueMicrotask(() => { if (document) { publishAssets(document); presentationWindows.retitle(document); } });
         if (document) {
           void recents.refresh(next.folder, next.project.title, undefined, next.project.bookId).then(publishRecents).catch((error) => console.warn('ImageFlow could not update recent books', error));
-          markCoverDirty(document);
+          // Made again once the book has been left alone a while, so the push that follows an edit carries a cover of
+          // the book it sends; leaving the window makes it at once.
+          scheduleCover(document, next, coverIdleMs);
         }
       });
       document.networkTrust = bookNetworkTrust;
@@ -1786,10 +1799,15 @@ async function chooseDownload(owner: BrowserWindow, title: string) {
   if (insideBook(await realpath(parent).catch(() => parent)) || insideBook(parent)) throw new Error('Choose a place outside every book.');
   return destination;
 }
-/** The cover the recent books keep of a book, as the bytes a push records (#283): a data URL made in the background, decoded here. */
+/**
+ * The cover the recent books keep of a book, as the bytes a push records (#283): a data URL made in the background,
+ * decoded here, with the book state revision it was made from.
+ */
 async function recentCover(folder: string) {
-  const url = await recents.coverOf(folder);
-  return url?.startsWith('data:image/jpeg;base64,') ? new Uint8Array(Buffer.from(url.slice('data:image/jpeg;base64,'.length), 'base64')) : undefined;
+  const kept = await recents.coverWithRevision(folder);
+  const prefix = 'data:image/jpeg;base64,';
+  // A cover kept by a build before revisions were recorded counts as made from another revision of the book.
+  return kept?.cover.startsWith(prefix) ? { bytes: new Uint8Array(Buffer.from(kept.cover.slice(prefix.length), 'base64')), revision: kept.revision ?? '' } : undefined;
 }
 /** The open session of the book at `folder`, if any. */
 const openSession = (folder: string) => [...documents.values()].find((document) => !document.closing && document.book.folder === folder);
