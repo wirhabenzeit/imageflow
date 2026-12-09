@@ -48,6 +48,7 @@ class Host implements AutoSyncHost {
     const next = this.uploads.shift();
     if (next instanceof Error) throw next;
   }
+  active?: (busy: boolean) => void;
 }
 const failing = (kind?: AutoFailure) => Object.assign(new Error('offline'), kind ? { kind } : {});
 
@@ -409,6 +410,49 @@ test('an open book looks at the remote every poll, not while a pull waits or a b
   assert.equal(auto.state.polling, false);
 });
 
-test('the shipped timing polls every five minutes', () => {
-  assert.equal(autoSyncTiming.poll, 5 * 60_000);
+test('the shipped timing polls every minute and pushes programmatic edits promptly', () => {
+  assert.equal(autoSyncTiming.poll, 60_000);
+  assert.equal(autoSyncTiming.soon, 1_500);
+});
+
+test('savedSoon pushes after the short coalesce delay and active tracks pending/running sync work', async (t) => {
+  const host = new Host();
+  const activeStates: boolean[] = [];
+  host.active = (busy) => activeStates.push(busy);
+  const auto = new AutoSync(host, { ...timing, idle: 150, soon: 15 });
+  t.after(() => auto.close());
+  auto.saved();
+  assert.deepEqual(activeStates, [true], 'pending idle timer marks scheduler active');
+  auto.savedSoon();
+  await wait(35);
+  await auto.settled();
+  assert.deepEqual(host.calls, ['sync'], 'pushed after the short programmatic delay, not the 150 ms idle wait');
+  assert.deepEqual(activeStates, [true, false], 'idle again once the push settles');
+});
+
+test('resumed clears backoff, retries uploads and looks at the remote immediately', async (t) => {
+  const host = new Host();
+  const auto = new AutoSync(host, timing);
+  t.after(() => auto.close());
+  host.looks.push('pull');
+  auto.resumed();
+  await auto.settled();
+  assert.deepEqual(host.calls, ['look', 'sync']);
+  // Also clears backoff and retries failed uploads on wake.
+  host.calls.length = 0;
+  host.looks.push(failing());
+  auto.focused();
+  await auto.settled();
+  assert.equal(auto.state.failures, 1);
+  host.uploads.push(undefined);
+  auto.uploadFailed();
+  host.calls.length = 0;
+  host.looks.push('none');
+  auto.resumed();
+  await wait(15);
+  await auto.settled();
+  assert.equal(auto.state.failures, 0);
+  assert.equal(auto.state.uploadFailures, 0);
+  assert.ok(host.calls.includes('look'));
+  assert.ok(host.calls.includes('upload'));
 });

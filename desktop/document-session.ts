@@ -74,6 +74,7 @@ import { BookDeletedError } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
 import { AutomaticRuns, AutoSync, autoSyncTiming, SyncInterruptedError, whenUnblocked } from './sync-auto';
 import type { AutoFailure, AutoLook, AutoSyncTiming } from './sync-auto';
+import { syncLogEvent } from './sync-log';
 import { bookSync, readSyncState, startSyncing, SyncElsewhereError, syncedElsewhere, SyncStoppedError, takeAbandonedAtOpen } from './sync-pull';
 import type { SyncState } from './sync-pull';
 import { UntrustedBookError } from './sync-service';
@@ -633,6 +634,8 @@ export class DocumentSession {
   static automaticSyncDelay = 0;
   /** Development builds only: how long a sync sends before it holds the book (a large first sync). */
   static sendingDelay = 0;
+  /** Told when automatic sync has pending or running work, so the app can hold off macOS App Nap until it finishes. */
+  syncActive?: (active: boolean) => void;
   readonly autoSync = new AutoSync({
     allowed: () => this.autoAllowed(),
     blocked: () => this.pullBlocked(),
@@ -642,7 +645,9 @@ export class DocumentSession {
     edited: async () => !!this.autoFailure || await this.editedSinceSync(),
     sync: async ({ pushOnly, signal }) => {
       const outcome = await this.syncNow({ automatic: { pushOnly, signal } });
-      return outcome?.action === 'deferred' ? 'deferred' : undefined;
+      // A pushOnly pass that hit a remote move (`diverged`) could not attempt a 3-way merge while blocked: treat it as
+      // deferred so the gate retries and auto-merges cleanly once the editor/render settles.
+      return outcome?.action === 'deferred' || (pushOnly && outcome?.action === 'diverged') ? 'deferred' : undefined;
     },
     failure: automaticFailure,
     refresh: () => this.refreshSync(),
@@ -652,6 +657,7 @@ export class DocumentSession {
       await service.uploadAfterSync(this.book.folder, { automatic: true });
       if (this.syncView && !this.closing) this.publishSync(this.syncView);
     },
+    active: (busy) => this.syncActive?.(busy && this.automatic() && this.bookSync === 'syncing'),
   }, DocumentSession.autoSyncTiming);
   private readonly autoSyncTiming = DocumentSession.autoSyncTiming;
   /** Whether automatic sync is on: the preference, with a backend configured. */
@@ -1047,6 +1053,10 @@ export class DocumentSession {
             this.autoConflict = { key: localRev + ':' + tipsKey(result.tips), detail, conflicts: result.conflicts };
             this.activeConflicts = result.conflicts;
           }
+          const summary = result.conflicts?.length
+            ? result.conflicts.length + ' conflict(s): ' + result.conflicts.map((c) => c.id).join(', ')
+            : result.tips.length + ' tip(s), unmergeable';
+          syncLogEvent('diverged', summary, this.book.project.bookId);
         }
       } else if (result.action !== 'deferred') {
         this.autoConflict = undefined;
@@ -1167,11 +1177,17 @@ export class DocumentSession {
   private async syncBeforeAgentWrite(signal: AbortSignal): Promise<AgentWriteSync | undefined> {
     // A sync that runs (`syncing`) is not waited for: one that sends may take minutes, and the write goes ahead as before.
     if (this.closing || !this.syncView || this.syncView.syncing || this.book.readOnly) return undefined;
-    if (Date.now() - this.statusRead > 60_000) await this.refreshSync().catch(() => {});
+    if (Date.now() - this.statusRead > 3_000) await this.refreshSync().catch(() => {});
     signal.throwIfAborted();
     const automatic = this.automatic();
+    const status = this.syncView?.status;
+    let mergeable = false;
+    if (status?.state === 'diverged' && (status.remote === 'moved' || status.remote === 'forked') && status.tipId) {
+      const localRev = await captureBookStateRevision(this.book.folder).catch(() => '');
+      mergeable = !!localRev && localRev + ':' + status.tipId !== this.autoConflict?.key;
+    }
     const step = beforeAgentWrite(this.agentSync()?.state, { automatic, allowed: automatic && await this.autoAllowed(),
-      backoff: this.autoSync.state.backoffUntil > Date.now() });
+      backoff: this.autoSync.state.backoffUntil > Date.now(), mergeable });
     if (step !== 'pull') return step;
     try {
       const outcome = await this.syncNow({ automatic: { pushOnly: false, signal, agent: true } });
@@ -1407,7 +1423,12 @@ export class DocumentSession {
             this.busy = true;
             locked = true;
           }
-          return await afterSyncStep(synced, () => this.agentSync(), () => this.service(name, args, queuedSignal, client));
+          const result = await afterSyncStep(synced, () => this.agentSync(), () => this.service(name, args, queuedSignal, client));
+          // Programmatic writes push promptly rather than waiting for the 30 s typing idle timer.
+          if (mutation && !replay && !this.syncing && !this.closing && (!result || typeof result !== 'object' || (result as { state?: unknown }).state !== 'error')) {
+            this.autoSync.savedSoon();
+          }
+          return result;
         } finally {
           if (mutation || syncResolve) {
             if (locked) this.busy = false;
@@ -2054,6 +2075,9 @@ export class DocumentSession {
           reloadFailed = 'error' in next;
           if ('error' in next) this.reloadAnnounced = false;
           notify('error' in next ? { error: next.error } : { value: this.activate(next.book, true) });
+          if (!('error' in next) && !this.syncing && !this.closing && files.some((file, i) => external[i] && file.startsWith('template/'))) {
+            this.autoSync.savedSoon();
+          }
         } finally {
           this.busy = false;
         }

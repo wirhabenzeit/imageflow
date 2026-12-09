@@ -5,7 +5,7 @@
  * - **Open, focus and a push from iCloud** look at the remote (the sync status: one listing of the book's commits) and
  *   sync only when it shows something to do: a fast-forward to pull, or changes of this Mac to push. A status that shows
  *   nothing to do costs no sync.
- * - **Every `poll` (5 min) while the book is open** it looks too (API-025), so a book left open in the background, which
+ * - **Every `poll` (1 min) while the book is open** it looks too (API-025), so a book left open in the background, which
  *   an agent may be editing, does not wait for a focus to take another Mac's changes. Not while anything else waits or
  *   runs, a backoff lasts or a pull waits for the gate, and never for a book that does not sync by itself.
  * - **A save** pushes once the book has been idle for `idle` (30 s), when the book changed since its last sync. Reading
@@ -58,11 +58,13 @@ export type AutoSyncHost = {
   refresh?(): Promise<void>;
   /** Uploads the book's pending originals again; rejects when the upload failed. */
   upload?(): Promise<void>;
+  /** Told when the scheduler transitions between having pending/running sync work and being idle (to prevent App Nap). */
+  active?(busy: boolean): void;
 };
 
-/** `poll`: how often an open book looks at the remote by itself; none without. */
-export type AutoSyncTiming = { idle: number; gate: number; notified: number; poll?: number; backoff: (failures: number) => number };
-export const autoSyncTiming: AutoSyncTiming = { idle: 30_000, gate: 2_000, notified: 1_000, poll: 5 * 60_000,
+/** `poll`: how often an open book looks at the remote by itself; `soon`: short coalesce for programmatic/MCP edits. */
+export type AutoSyncTiming = { idle: number; soon?: number; gate: number; notified: number; poll?: number; backoff: (failures: number) => number };
+export const autoSyncTiming: AutoSyncTiming = { idle: 30_000, soon: 1_500, gate: 2_000, notified: 1_000, poll: 60_000,
   backoff: (failures) => Math.min(15 * 60_000, 30_000 * 2 ** Math.max(0, failures - 1)) };
 
 /** What a trigger asks for, in rising order: a later one of higher rank takes the place of a lower one that waits. */
@@ -84,10 +86,18 @@ export class AutoSync {
   private failures = 0;
   private until = 0;
   private uploadFailures = 0;
+  private isActive = false;
   /** Why the scheduler stopped: the book may not sync by itself any more (`removed`), or it closed. */
   stopped?: 'removed' | 'closed';
 
   constructor(private readonly host: AutoSyncHost, private readonly timing: AutoSyncTiming = autoSyncTiming, private readonly now: () => number = Date.now) {}
+
+  private updateActive() {
+    const busy = !this.stopped && (!!this.idleTimer || !!this.notifyTimer || !!this.running);
+    if (busy === this.isActive) return;
+    this.isActive = busy;
+    this.host.active?.(busy);
+  }
 
   /** The book opened: its first sync by itself, then a look at the remote. */
   opened() { this.startPolling(); this.want('open'); }
@@ -117,13 +127,23 @@ export class AutoSync {
   /** The remote said something changed (an iCloud push); several at once count as one. */
   notified() {
     if (this.stopped || this.notifyTimer) return;
-    this.notifyTimer = setTimeout(() => { this.notifyTimer = undefined; this.want('look'); }, this.timing.notified);
+    this.notifyTimer = setTimeout(() => { this.notifyTimer = undefined; this.want('look'); this.updateActive(); }, this.timing.notified);
+    this.updateActive();
   }
   /** The book was saved: it pushes once it has been idle for a while. */
   saved() {
     if (this.stopped) return;
     clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => { this.idleTimer = undefined; this.want('push'); }, this.timing.idle);
+    this.idleTimer = setTimeout(() => { this.idleTimer = undefined; this.want('push'); this.updateActive(); }, this.timing.idle);
+    this.updateActive();
+  }
+  /** A programmatic or external template edit finished: coalesce briefly and push without the full typing idle wait. */
+  savedSoon() {
+    if (this.stopped) return;
+    const delay = Math.min(this.timing.soon ?? 1_500, this.timing.idle);
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => { this.idleTimer = undefined; this.want('push'); this.updateActive(); }, delay);
+    this.updateActive();
   }
   /** The network changed: what waits for a backoff runs now, and so does a failed upload. */
   networkChanged() {
@@ -131,6 +151,14 @@ export class AutoSync {
     this.until = 0;
     if (this.uploadFailures) { this.uploadFailures = 0; this.retryUpload(0); }
     this.kick();
+  }
+  /** The Mac woke from sleep, unlocked, or came back online: clear backoff, retry uploads, and check the remote now. */
+  resumed() {
+    this.failures = 0;
+    this.until = 0;
+    if (this.uploadFailures) { this.uploadFailures = 0; this.retryUpload(0); }
+    if (!this.stopped && !this.waitingForGate) this.want('poll');
+    else this.kick();
   }
   /** A manual sync (Sync Now, Sync Again, Keep Here Only): the backoff ends, and a stopped scheduler runs again. */
   reset() {
@@ -148,8 +176,11 @@ export class AutoSync {
     clearInterval(this.pollTimer);
     this.pollTimer = undefined;
     for (const timer of [this.timer, this.idleTimer, this.notifyTimer, this.gateTimer, this.uploadTimer]) clearTimeout(timer);
+    this.idleTimer = undefined;
+    this.notifyTimer = undefined;
     this.wanted = undefined;
     this.job?.abort(new Error('The book closed.'));
+    this.updateActive();
     return this.running ?? Promise.resolve();
   }
 
@@ -187,9 +218,9 @@ export class AutoSync {
   }
   private kick() {
     clearTimeout(this.timer);
-    if (this.running || !this.wanted || this.stopped) return;
+    if (this.running || !this.wanted || this.stopped) { this.updateActive(); return; }
     const wait = this.until - this.now();
-    if (wait > 0) { this.timer = setTimeout(() => this.kick(), wait); return; }
+    if (wait > 0) { this.timer = setTimeout(() => this.kick(), wait); this.updateActive(); return; }
     const intent = this.wanted;
     this.wanted = undefined;
     const running = this.attempt(intent).finally(() => {
@@ -197,6 +228,7 @@ export class AutoSync {
       this.kick();
     });
     this.running = running;
+    this.updateActive();
   }
   /** Waits, without a request, until nothing blocks a pull, then pulls. */
   private awaitGate() {
@@ -265,6 +297,10 @@ export class AutoSync {
     this.waitingForGate = false;
     clearTimeout(this.gateTimer);
     clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+    clearTimeout(this.notifyTimer);
+    this.notifyTimer = undefined;
+    this.updateActive();
   }
 }
 
