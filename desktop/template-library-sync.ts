@@ -156,7 +156,9 @@ export async function syncTemplateLibrary(options: TemplateLibrarySyncOptions): 
       if ((sameState(local, before) && !repair) || sameState(local, localStateOf(remote.get(id)))) continue;
 
       const operationId = randomUUID();
-      const revision = Math.max(remote.get(id)?.operation.revision ?? 0, before?.revision ?? 0) + 1;
+      // A local edit is based on what this Mac had actually reconciled, not on a newer remote state it has not taken.
+      // With no baseline, revision 1 makes a pre-existing local entry concurrent with (never a successor of) the remote.
+      const revision = (before?.revision ?? 0) + 1;
       const key = templateLibraryOperationKey(id, operationId, revision);
       let state: TemplateLibraryOperation['state'];
       if (!local) state = { deleted: true };
@@ -173,7 +175,11 @@ export async function syncTemplateLibrary(options: TemplateLibrarySyncOptions): 
       await store.putIfAbsent(key, encodeTemplateLibraryOperation(operation), { signal });
       const stored = await store.head(key);
       if (!stored) throw new Error('The synced template “' + id + '” did not arrive in sync. Sync again.');
-      remote.set(id, { key, ...stored, operation });
+      const candidate = { key, ...stored, operation };
+      const previous = remote.get(id);
+      // A first-sync/offline operation may be concurrent with, or older than, the current remote winner. Uploading it
+      // preserves the history but does not make it win locally merely because it was the object most recently written.
+      remote.set(id, currentTemplateLibraryOperations(previous ? [previous, candidate] : [candidate]).get(id)!);
       result.uploaded++;
     }
 
@@ -187,13 +193,17 @@ export async function syncTemplateLibrary(options: TemplateLibrarySyncOptions): 
       // pass rather than overwriting it with the remote winner this pass started with.
       const initialNow: LocalState = initial.has(id) ? { hash: initial.get(id)!.hash } : undefined;
       if (!sameState(current, initialNow)) {
-        nextBaseline[id] = syncedStateOf(winner);
+        // The local edit that won the race was based on the previous baseline, not on the remote state it never took.
+        if (baseline[id]) nextBaseline[id] = baseline[id]!;
         continue;
       }
       if ('deleted' in desired) {
         if (current) {
           const outcome = await library.removeImported(id, stateHash(current)!);
-          if (outcome === 'conflict') continue; // A local replacement won while the tombstone was being applied.
+          if (outcome === 'conflict') { // A local replacement won while the tombstone was being applied.
+            if (baseline[id]) nextBaseline[id] = baseline[id]!;
+            continue;
+          }
           if (outcome === 'removed') {
             result.removed++;
             options.applied?.(id, 'removed', stateHash(current)!);
@@ -227,7 +237,10 @@ export async function syncTemplateLibrary(options: TemplateLibrarySyncOptions): 
         await options.review?.(plan);
         return true;
       });
-      if (imported.status === 'cancelled') continue; // A local edit won; its change notification schedules another pass.
+      if (imported.status === 'cancelled') { // A local edit won; its change notification schedules another pass.
+        if (baseline[id]) nextBaseline[id] = baseline[id]!;
+        continue;
+      }
       if (!['imported', 'replaced', 'unchanged'].includes(imported.status)) {
         throw new Error('The synced template “' + id + '” could not be imported. ' + (imported.message ?? imported.status));
       }
@@ -240,7 +253,11 @@ export async function syncTemplateLibrary(options: TemplateLibrarySyncOptions): 
 
     saved.remotes[remoteId] = nextBaseline;
     saved.lastRemoteId = remoteId;
+    // Do not commit an old backend's baseline after Settings moved to another one. A race during the write itself is
+    // covered by the controller's generation check before it consumes adoption permission or reports success.
+    signal?.throwIfAborted();
     await writeState(stateFile, saved);
+    signal?.throwIfAborted();
     return result;
   } finally { await rm(scratch, { recursive: true, force: true }); }
 }

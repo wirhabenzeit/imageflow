@@ -3,6 +3,17 @@ import { syncTemplateLibrary } from './template-library-sync';
 import type { TemplateLibrarySyncOptions, TemplateLibrarySyncResult } from './template-library-sync';
 import type { SyncConnection } from './sync-service';
 
+/** A connection has no cancellation contract of its own; quitting must not wait for a stalled CloudKit answer. */
+function abortable<T>(running: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) { reject(signal.reason); return; }
+    signal.addEventListener('abort', stop, { once: true });
+    running.then((value) => { signal.removeEventListener('abort', stop); resolve(value); },
+      (error: unknown) => { signal.removeEventListener('abort', stop); reject(error); });
+  });
+}
+
 export type TemplateLibrarySyncControllerOptions = {
   library: TemplateLibrary;
   connect: () => Promise<SyncConnection>;
@@ -101,19 +112,25 @@ export class TemplateLibrarySyncController {
   private request(force: boolean): Promise<TemplateLibrarySyncResult | undefined> {
     if (this.closed || this.options.backendKey() === 'null' || (!force && !this.options.automatic())) return Promise.resolve(undefined);
     if (this.running) {
+      if (force) {
+        // Sync Now asks for a pass of its own and must await it, even if automatic sync was disabled meanwhile. The
+        // finally below is registered before these continuations, so the old run has released `running` by then.
+        const current = this.running;
+        return current.then(() => this.request(true), () => this.request(true));
+      }
       this.queued = true;
       return this.running;
     }
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
     const task = this.perform(force);
     this.running = task;
-    void task.catch(() => {}).finally(() => {
+    void task.finally(() => {
       if (this.running !== task) return;
       this.running = undefined;
       // A backend change aborts the old run. Its queued request must start again under the new key, not be consumed by
       // the rejected old run. Successful runs drain their queue in perform and leave this false.
       if (this.queued) { this.queued = false; this.later(0); }
-    });
+    }).catch(() => {});
     return task;
   }
 
@@ -124,7 +141,7 @@ export class TemplateLibrarySyncController {
       const generation = this.generation;
       const controller = new AbortController();
       this.abort = controller;
-      const connection = await this.options.connect();
+      const connection = await abortable(this.options.connect(), controller.signal);
       if (generation !== this.generation || this.closed) controller.signal.throwIfAborted();
       last = await syncTemplateLibrary({
         library: this.options.library,
@@ -137,7 +154,9 @@ export class TemplateLibrarySyncController {
         adoptRemote: this.adoptNext,
         applied: this.options.onApplied,
       });
-      // Only a complete reconciliation adopts a newly chosen account/backend. An offline first attempt may retry it.
+      // Only a complete, still-current reconciliation adopts a newly chosen account/backend. An old run may have
+      // reached its last local apply as Settings changed; it must not consume the new backend's adoption permission.
+      if (generation !== this.generation || this.closed) controller.signal.throwIfAborted();
       this.adoptNext = false;
     } while (this.queued && !this.closed && (force || this.options.automatic()));
     return last;

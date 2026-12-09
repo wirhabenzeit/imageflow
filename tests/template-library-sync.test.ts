@@ -146,6 +146,50 @@ test('template operation records are strict, and a newer record is not mistaken 
   assert.equal(currentTemplateLibraryOperations([later, successor]).get('travel')?.operation.revision, 2, 'causal order wins over a timestamp tie or a later concurrent write');
 });
 
+test('an offline edit stays concurrent with a remote edit made meanwhile', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  const store = new MemoryStore();
+  try {
+    const a = await mac(work, 'a', store, remoteId);
+    const b = await mac(work, 'b', store, remoteId);
+    await a.import('travel', '1.0.0');
+    await a.sync();
+    await b.sync();
+    await b.import('travel', '2.0.0', 'offline');
+    await a.import('travel', '1.1.0', 'remote');
+    await a.sync();
+    assert.deepEqual(await b.sync(), { uploaded: 1, imported: 0, removed: 0 });
+    const revisions = (await store.list(templateLibraryOperationsPrefix)).map(({ key }) => Number(key.split('/').at(-1)!.split('-')[0])).sort();
+    assert.deepEqual(revisions, [1, 2, 2], 'the offline edit is based on revision 1, not a successor of the unseen remote revision 2');
+    await a.sync();
+    assert.equal((await a.library.list())[0].version, '2.0.0');
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
+test('first sync cannot promote a pre-existing local entry over a remote update or tombstone', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  const store = new MemoryStore();
+  try {
+    const a = await mac(work, 'a', store, remoteId);
+    const b = await mac(work, 'b', store, remoteId);
+    await a.import('travel', '1.0.0');
+    await a.sync();
+    await a.import('travel', '2.0.0');
+    await a.sync();
+    await b.import('travel', '9.0.0', 'unrelated local');
+    assert.deepEqual(await b.sync(), { uploaded: 1, imported: 1, removed: 0 });
+    assert.equal((await b.library.list())[0].version, '2.0.0', 'the higher remote revision wins');
+    await a.library.remove('travel');
+    await a.sync();
+    await b.import('travel', '9.0.0', 'local again');
+    // Forget B's baseline, so this is again first contact with the remote, now holding a later tombstone.
+    await rm(join(b.root, 'sync-state.json'));
+    const result = await b.sync();
+    assert.deepEqual(result, { uploaded: 1, imported: 0, removed: 1 });
+    assert.deepEqual(await b.library.list(), [], 'a revision-1 local entry cannot resurrect a later tombstone');
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
 test('a remote update cannot overwrite a local import that finishes during its download', async () => {
   class DownloadGate extends MemoryStore {
     waiting?: Promise<void>;
@@ -177,6 +221,8 @@ test('a remote update cannot overwrite a local import that finishes during its d
     assert.deepEqual(await syncing, { uploaded: 0, imported: 0, removed: 0 });
     assert.equal((await b.library.list())[0].version, '3.0.0', 'the newer local intent stays');
     assert.deepEqual(await b.sync(), { uploaded: 1, imported: 0, removed: 0 });
+    const revisions = (await store.list(templateLibraryOperationsPrefix)).map(({ key }) => Number(key.split('/').at(-1)!.split('-')[0])).sort();
+    assert.deepEqual(revisions, [1, 2, 2], 'the raced local edit keeps its original baseline');
     await a.sync();
     assert.equal((await a.library.list())[0].version, '3.0.0');
   } finally { await rm(work, { recursive: true, force: true }); }
@@ -292,6 +338,107 @@ test('a backend change during a run hands the queued reconciliation to the new b
     await controller.syncNow();
     assert.deepEqual(await first.list(templateLibraryOperationsPrefix), [], 'the aborted backend stored nothing');
     assert.equal((await second.list(templateLibraryOperationsPrefix)).length, 1, 'the queued run used the new backend');
+    await controller.shutdown();
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
+test('shutdown does not wait for a stalled connection', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  try {
+    const a = await mac(work, 'a', new MemoryStore(), remoteId);
+    const controller = new TemplateLibrarySyncController({
+      library: a.library,
+      connect: async (): Promise<SyncConnection> => { entered(); await gate; throw new Error('late connection'); },
+      stateFile: join(a.root, 'sync-state.json'), backendKey: () => 'folder', automatic: () => true,
+    });
+    controller.start();
+    await started;
+    await Promise.race([
+      controller.shutdown(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('shutdown waited for the connection')), 100)),
+    ]);
+    release();
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
+test('Sync Now waits for its own forced pass when another run is active', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  const store = new MemoryStore();
+  let automatic = true;
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  let calls = 0;
+  try {
+    const a = await mac(work, 'a', store, remoteId);
+    await a.import('travel', '1.0.0');
+    const controller = new TemplateLibrarySyncController({
+      library: a.library,
+      connect: async (): Promise<SyncConnection> => {
+        calls++;
+        if (calls === 1) { entered(); await gate; }
+        return { remote: {} as SyncConnection['remote'], remoteId, name: 'test', objects: { store } };
+      },
+      stateFile: join(a.root, 'sync-state.json'), scratchFolder: a.root,
+      backendKey: () => 'folder', automatic: () => automatic, timings: { poll: 60_000 },
+    });
+    controller.start();
+    await started;
+    automatic = false;
+    let resolved = false;
+    const forced = controller.syncNow().then((result) => { resolved = true; return result; });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(resolved, false, 'Sync Now did not return with the older active run');
+    release();
+    assert.deepEqual(await forced, { uploaded: 0, imported: 0, removed: 0 }, 'the forced quiet pass ran after the upload');
+    assert.equal(calls, 2, 'it ran even though automatic sync was disabled meanwhile');
+    await controller.shutdown();
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
+test('an abort during final local application preserves adoption for the new backend', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  const first = new MemoryStore();
+  const second = new MemoryStore();
+  const otherRemote = 'bd1e2a2c-43c0-45b6-b26d-03f07d275b88';
+  let key = 'first';
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  try {
+    const a = await mac(work, 'a', first, remoteId);
+    await a.import('travel', '1.0.0');
+    const list = a.library.list.bind(a.library);
+    let calls = 0;
+    a.library.list = async () => {
+      calls++;
+      if (calls === 2) { entered(); await gate; }
+      return list();
+    };
+    const controller = new TemplateLibrarySyncController({
+      library: a.library,
+      connect: async (): Promise<SyncConnection> => key === 'first'
+        ? { remote: {} as SyncConnection['remote'], remoteId, name: 'first', objects: { store: first } }
+        : { remote: {} as SyncConnection['remote'], remoteId: otherRemote, name: 'second', objects: { store: second } },
+      stateFile: join(a.root, 'sync-state.json'), scratchFolder: a.root,
+      backendKey: () => key, automatic: () => true, timings: { poll: 60_000 },
+    });
+    controller.start();
+    await started;
+    key = 'second';
+    controller.backendChanged();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await controller.syncNow();
+    const saved = JSON.parse(await readFile(join(a.root, 'sync-state.json'), 'utf8'));
+    assert.equal(saved.lastRemoteId, otherRemote, 'the new remote was adopted');
+    assert.equal((await second.list(templateLibraryOperationsPrefix)).length, 1);
     await controller.shutdown();
   } finally { await rm(work, { recursive: true, force: true }); }
 });

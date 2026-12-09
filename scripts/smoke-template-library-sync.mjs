@@ -56,9 +56,14 @@ try {
   assert.equal(imported.error, undefined, JSON.stringify(imported));
   assert.equal(imported.value[0].status, 'imported', JSON.stringify(imported));
   await desktop.getByRole('option').filter({ has: desktop.getByText('Travel journal', { exact: true }) }).waitFor();
+  // Wait for a complete pass: a finished operation (not the store's `.sync-*.tmp` staging file) and the saved baseline.
+  // Quitting earlier aborts the upload, which the next launch would simply repeat.
   for (let attempt = 0; attempt < 400; attempt++) {
-    const operations = await readdir(join(remote, 'templates', 'operations', 'travel')).catch(() => []);
-    if (operations.length === 1) break;
+    const operations = (await readdir(join(remote, 'templates', 'operations', 'travel')).catch(() => []))
+      .filter((name) => !name.startsWith('.') && name.endsWith('.json'));
+    const state = await readFile(join(work, 'desktop-profile', 'template-library-sync.json'), 'utf8').then(JSON.parse, () => undefined);
+    const synced = state && Object.values(state.remotes ?? {}).some((entries) => entries.travel);
+    if (operations.length === 1 && synced) break;
     assert.ok(attempt < 399, 'the imported template was synced');
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -76,7 +81,8 @@ try {
   const detail = laptop.getByRole('region', { name: 'Template details' });
   await detail.getByText(/https:\/\/tiles\.openfreemap\.org/).first().waitFor();
   assert.equal(await detail.getByRole('checkbox', { name: 'Allow network access' }).isChecked(), false);
-  assert.deepEqual(await readdir(join(remote, 'templates', 'operations', 'travel')).then((names) => names.length), 1,
+  assert.deepEqual(await readdir(join(remote, 'templates', 'operations', 'travel'))
+    .then((names) => names.filter((name) => !name.startsWith('.')).length), 1,
     'the quiet pull created no echo operation');
   await closeApp(app);
   app = undefined;
