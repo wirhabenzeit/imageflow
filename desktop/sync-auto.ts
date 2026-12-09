@@ -62,9 +62,9 @@ export type AutoSyncHost = {
   active?(busy: boolean): void;
 };
 
-/** `poll`: how often an open book looks at the remote by itself; `soon`: short coalesce for programmatic/MCP edits. */
-export type AutoSyncTiming = { idle: number; soon?: number; gate: number; notified: number; poll?: number; backoff: (failures: number) => number };
-export const autoSyncTiming: AutoSyncTiming = { idle: 30_000, soon: 1_500, gate: 2_000, notified: 1_000, poll: 60_000,
+/** `poll`: how often an open book looks at the remote by itself; `foregroundPoll`: faster look while focused; `soon`: short coalesce for programmatic/MCP edits. */
+export type AutoSyncTiming = { idle: number; soon?: number; gate: number; notified: number; poll?: number; foregroundPoll?: number; backoff: (failures: number) => number };
+export const autoSyncTiming: AutoSyncTiming = { idle: 8_000, soon: 1_500, gate: 2_000, notified: 1_000, poll: 60_000, foregroundPoll: 15_000,
   backoff: (failures) => Math.min(15 * 60_000, 30_000 * 2 ** Math.max(0, failures - 1)) };
 
 /** What a trigger asks for, in rising order: a later one of higher rank takes the place of a lower one that waits. */
@@ -81,6 +81,8 @@ export class AutoSync {
   private gateTimer?: ReturnType<typeof setTimeout>;
   private uploadTimer?: ReturnType<typeof setTimeout>;
   private pollTimer?: ReturnType<typeof setInterval>;
+  private pollInterval?: number;
+  private isFocused = false;
   /** A pull that waits for nothing to block it. */
   private waitingForGate = false;
   private failures = 0;
@@ -101,12 +103,19 @@ export class AutoSync {
 
   /** The book opened: its first sync by itself, then a look at the remote. */
   opened() { this.startPolling(); this.want('open'); }
+  /** Updates whether the book's window is focused, adapting the poll interval without triggering an immediate look. */
+  setFocused(focused: boolean) {
+    if (this.isFocused === focused) return;
+    this.isFocused = focused;
+    if (this.pollTimer) this.startPolling();
+  }
   /**
    * The book's window came to the front (the caller throttles it). It looks at the remote; when it cannot now (stopped,
    * waiting for a backoff, or the book does not sync by itself, see `attempt`) it still reads the status.
    */
   focused() {
     if (this.stopped === 'closed') return;
+    this.isFocused = true;
     this.startPolling();
     if (this.stopped || this.until > this.now()) void this.host.refresh?.().catch(() => {});
     this.want('look');
@@ -120,8 +129,18 @@ export class AutoSync {
     this.want('poll');
   }
   private startPolling() {
-    if (!this.timing.poll || this.pollTimer || this.stopped === 'closed') return;
-    this.pollTimer = setInterval(() => this.polled(), this.timing.poll);
+    if (this.stopped === 'closed') return;
+    const interval = this.isFocused && this.timing.foregroundPoll
+      ? Math.min(this.timing.foregroundPoll, this.timing.poll ?? this.timing.foregroundPoll)
+      : this.timing.poll;
+    if (!interval) {
+      if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = undefined; this.pollInterval = undefined; }
+      return;
+    }
+    if (this.pollTimer && this.pollInterval === interval) return;
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollInterval = interval;
+    this.pollTimer = setInterval(() => this.polled(), interval);
     (this.pollTimer as { unref?: () => void }).unref?.();
   }
   /** The remote said something changed (an iCloud push); several at once count as one. */
@@ -175,6 +194,7 @@ export class AutoSync {
     this.stopped = 'closed';
     clearInterval(this.pollTimer);
     this.pollTimer = undefined;
+    this.pollInterval = undefined;
     for (const timer of [this.timer, this.idleTimer, this.notifyTimer, this.gateTimer, this.uploadTimer]) clearTimeout(timer);
     this.idleTimer = undefined;
     this.notifyTimer = undefined;

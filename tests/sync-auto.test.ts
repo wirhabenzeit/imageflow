@@ -410,9 +410,33 @@ test('an open book looks at the remote every poll, not while a pull waits or a b
   assert.equal(auto.state.polling, false);
 });
 
-test('the shipped timing polls every minute and pushes programmatic edits promptly', () => {
+test('the shipped timing pushes edits after a short idle wait and polls faster in the foreground', () => {
+  assert.equal(autoSyncTiming.idle, 8_000);
   assert.equal(autoSyncTiming.poll, 60_000);
+  assert.equal(autoSyncTiming.foregroundPoll, 15_000);
   assert.equal(autoSyncTiming.soon, 1_500);
+});
+
+test('setFocused switches between foregroundPoll and background poll intervals', async (t) => {
+  const host = new Host();
+  const auto = new AutoSync(host, { ...timing, poll: 200, foregroundPoll: 20 });
+  t.after(() => auto.close());
+  auto.opened();
+  await auto.settled();
+  host.calls.length = 0;
+  // Unfocused: should not poll within 60ms (poll is 200ms).
+  await wait(60);
+  assert.deepEqual(host.calls, [], 'unfocused book uses background poll interval');
+  // Focused: switches to foregroundPoll (20ms) and polls within 60ms.
+  auto.setFocused(true);
+  await wait(60);
+  await auto.settled();
+  assert.ok(host.calls.some((call) => call === 'look'), 'focused book uses faster foregroundPoll interval');
+  // Blurred again: returns to background poll (200ms).
+  auto.setFocused(false);
+  host.calls.length = 0;
+  await wait(60);
+  assert.deepEqual(host.calls, [], 'blurred book returns to background poll interval');
 });
 
 test('savedSoon pushes after the short coalesce delay and active tracks pending/running sync work', async (t) => {

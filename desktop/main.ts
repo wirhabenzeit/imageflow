@@ -831,8 +831,8 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       });
       identities.set(identity, document);
       lastDocument = document;
-      editor.on('focus', () => { lastDocument = current; updateMenus(); refreshSyncOnFocus(current); current.focusedPreviews(); });
-      editor.on('blur', () => { if (covers.get(current)?.dirty) scheduleCover(current, current.book); });
+      editor.on('focus', () => { lastDocument = current; updateMenus(); current.setWindowFocused(true); refreshSyncOnFocus(current); current.focusedPreviews(); });
+      editor.on('blur', () => { current.setWindowFocused(false); if (covers.get(current)?.dirty) scheduleCover(current, current.book); });
       let closingTextEditors = false;
       editor.on('close', (event) => {
         if (!markdownWindows.windows().some((window) => markdownWindows.documentFor(window) === current)) return;
@@ -2701,12 +2701,12 @@ void app.whenReady().then(async () => {
   sourceMaintenance.unref();
   await pruneRenditions(renditions).catch((error) => console.warn('ImageFlow could not prune image previews', error));
   await pruneProxies();
-  // Tests of automatic sync wait less for a book to be idle; a packaged app always waits 30 s.
+  // Tests of automatic sync wait less for a book to be idle; a packaged app always uses the default timing.
   const idle = Number(process.env.IMAGEFLOW_SYNC_IDLE_MS);
   if (!app.isPackaged && Number.isFinite(idle) && idle > 0) DocumentSession.autoSyncTiming = { ...DocumentSession.autoSyncTiming, idle };
-  // And look at the remote by themselves sooner than every minute (API-025).
+  // And look at the remote by themselves sooner than the default poll interval (API-025).
   const poll = Number(process.env.IMAGEFLOW_SYNC_POLL_MS);
-  if (!app.isPackaged && Number.isFinite(poll) && poll > 0) DocumentSession.autoSyncTiming = { ...DocumentSession.autoSyncTiming, poll };
+  if (!app.isPackaged && Number.isFinite(poll) && poll > 0) DocumentSession.autoSyncTiming = { ...DocumentSession.autoSyncTiming, poll, foregroundPoll: poll };
   const slow = Number(process.env.IMAGEFLOW_SYNC_TEST_SLOW_MS);
   if (!app.isPackaged && Number.isFinite(slow) && slow > 0) DocumentSession.automaticSyncDelay = slow;
   const sending = Number(process.env.IMAGEFLOW_SYNC_TEST_SENDING_MS);

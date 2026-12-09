@@ -18,7 +18,7 @@ import { configureRenditionCache } from '../desktop/rendition-cache';
 import { copySample } from '../desktop/sample-book.mjs';
 import { approveSource, configureSourceAccess } from '../desktop/source-access';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
-import { BookChangedDuringSyncError, describeSync, previewSyncConflicts, syncBook, uploadOriginals } from '../desktop/sync-engine';
+import { BookChangedDuringSyncError, describeSync, previewSyncConflicts, syncBook, uploadAhead, uploadOriginals } from '../desktop/sync-engine';
 import type { SyncOptions } from '../desktop/sync-engine';
 import { executeResolveSyncConflicts } from '../desktop/agent-sync';
 import { captureBookStateRevision } from '../desktop/revisions';
@@ -1442,6 +1442,64 @@ test('conflicting remote tips while a third Mac also has local edits falls back 
   const uploadedMirrorBlob = await remote.getBlob('books/' + bookId + '/content/' + updatedDigest);
   assert.ok(uploadedMirrorBlob, 'winning mirror blob was uploaded before publishing the fork-closing snapshot');
   assert.equal(Buffer.from(uploadedMirrorBlob).toString('utf8'), updatedNote);
+});
+
+test('3-way merge batches state with commit when storesWithCommit is supported, and uploadAhead skips remote calls for pulls and metadata-only edits', async (t) => {
+  const { a, b, remote } = await world(t);
+  await sync(a, remote);
+  await cp(a.folder, b.folder, { recursive: true });
+  await sync(b, remote);
+
+  // Remote edit on Mac B (Mac A unchanged -> pure pull for Mac A).
+  await edit(b, (files) => { files.project.title = 'Updated on B'; });
+  await sync(b, remote);
+
+  let listedOnPull = 0;
+  const countingPullRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'listCommits' || prop === 'listBook') {
+        return (...args: unknown[]) => { listedOnPull++; return (target[prop] as (...a: unknown[]) => unknown)(...args); };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await uploadAhead({ remote: countingPullRemote, book: await loadProject(a.folder, ''), ahead: new Map() });
+  assert.equal(listedOnPull, 0, 'uploadAhead makes 0 remote calls when local revision is unchanged (pure pull)');
+
+  // Metadata-only edit on Mac A (no new content files or photos -> cached base already has all blobs).
+  await edit(a, (files) => { files.project.spreads[0].params.zoom = 7.5; });
+  let listedOnEdit = 0;
+  const countingEditRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'listCommits' || prop === 'listBook') {
+        return (...args: unknown[]) => { listedOnEdit++; return (target[prop] as (...a: unknown[]) => unknown)(...args); };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  await uploadAhead({ remote: countingEditRemote, book: await loadProject(a.folder, ''), ahead: new Map() });
+  assert.equal(listedOnEdit, 0, 'uploadAhead makes 0 remote calls for metadata-only edits when base snapshot is cached');
+
+  // 3-way merge on a remote supporting storesWithCommit() passes `{ state }` to putCommit instead of separate putBlob.
+  let commitWithState = false;
+  const batchRemote = new Proxy(remote, {
+    get(target, prop, receiver) {
+      if (prop === 'storesWithCommit') return () => true;
+      if (prop === 'putCommit') {
+        return async (header: Parameters<typeof remote.putCommit>[0], options?: Parameters<typeof remote.putCommit>[1]) => {
+          if (options?.state) commitWithState = true;
+          return target.putCommit(header, options);
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const merged = await sync(a, batchRemote);
+  assert.equal(merged.action, 'merged');
+  assert.equal(commitWithState, true, 'merge commit batches merged state blob with commit header');
 });
 
 void persistenceRoot;
