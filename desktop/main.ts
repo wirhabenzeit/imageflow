@@ -54,7 +54,7 @@ import { captureBookPreview, checkBookRender } from './preview';
 import { maxPreviewEdge, PreviewError } from '../src/preview';
 import { askForPhotosAccess, chooseSyncTip, DocumentSession, macName, photosPrivacySettings } from './document-session';
 import { BookDownloads } from './downloads';
-import { cloneFromRemote, describeSync, downloadName, originalsAway, unavailableStatus } from './sync-engine';
+import { cloneFromRemote, coverToOffer, describeSync, downloadName, originalsAway, unavailableStatus } from './sync-engine';
 import { BookDeletedError, BookDeleteError, BookNotDeletedError, remoteTips } from './sync-remote';
 import type { BookUsage, SyncRemote } from './sync-remote';
 import { configureSyncSetup, readSyncState, startNewBook, startsWithSetup, SyncElsewhereError } from './sync-pull';
@@ -660,12 +660,14 @@ function captureCover(document: DocumentSession, book: OpenProject, closing = fa
       if (document.book !== book || (!closing && document.closing) || job.signal.aborted) return;
       const after = revision && await captureBookStateRevision(book.folder).catch(() => undefined);
       const cover = 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64');
-      const previous = await recents.coverWithRevision(book.folder);
-      await recents.refresh(book.folder, book.project.title, cover, undefined, after === revision ? revision : undefined);
+      const current = !!revision && after === revision;
+      await recents.refresh(book.folder, book.project.title, cover, undefined, current ? revision : undefined);
       state.dirty = false;
       publishRecents();
-      // A new cover goes to the library on other Macs with the next push, or on its own when nothing else is to push.
-      if (!closing && previous?.cover !== cover) document.coverChanged();
+      // A cover of the book as it is that this Mac has not offered yet goes to the library on other Macs, with the next
+      // push or on its own: also one with the bytes kept before, which a push before it was made did not carry (one
+      // made at close, after the push of the book's last edit, or by a build that did not push covers on their own).
+      if (!closing && current && await coverToOffer(book.folder, () => recentCover(book.folder))) document.coverChanged();
     } catch (error) {
       if (!job.signal.aborted) console.warn('ImageFlow could not update a recent-book cover', error);
     }

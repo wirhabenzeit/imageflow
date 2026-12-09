@@ -95,9 +95,12 @@ export class RecentDocuments {
     try {
       const values = z.array(z.unknown()).parse(JSON.parse(await readFile(this.file, 'utf8')));
       this.entries = capped(values.flatMap((value) => {
-        // Covers are disposable; a malformed cover must not discard the document or other recents.
+        // Covers are disposable; a malformed cover or cover revision must not discard the document or other recents.
         if (value && typeof value === 'object' && 'cover' in value && (typeof value.cover !== 'string' || value.cover.length > maximumCoverLength)) {
           value = { ...value, cover: undefined, coverRevision: undefined };
+        }
+        if (value && typeof value === 'object' && 'coverRevision' in value && (typeof value.coverRevision !== 'string' || value.coverRevision.length > 200)) {
+          value = { ...value, coverRevision: undefined };
         }
         const parsed = recentEntrySchema.safeParse(value);
         return parsed.success ? [parsed.data] : [];

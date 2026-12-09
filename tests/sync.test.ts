@@ -3910,6 +3910,37 @@ each('a cover made after the push goes up on its own once, a stale one never rep
   assert.equal((await tips(remote, a))[0].coverDigest, sha(green));
 });
 
+each('a cover-only push makes no commit when the cover cannot go up, and a later state may go back to a cover offered before', async (t) => {
+  const { a, b, remote } = await world(t);
+  const red = await jpeg('#aa0000'), blue = await jpeg('#0000aa'), green = await jpeg('#00aa00');
+  const current = (mac: Mac, bytes: Uint8Array) => ({ cover: async () => ({ bytes, revision: await captureBookStateRevision(mac.folder) }) });
+  await sync(a, remote, current(a, red));
+  const commits = await commitCount(remote);
+  // The cover blob does not go up (offline, a full iCloud): no commit of the same state, and the next sync tries again.
+  const failing: SyncRemote = Object.assign(Object.create(remote), { putBlob: async () => { throw new Error('offline'); } });
+  assert.deepEqual((await sync(a, failing, current(a, blue))).pushed, []);
+  assert.equal(await commitCount(remote), commits);
+  assert.equal(await coverToOffer(a.folder, current(a, blue).cover), true);
+  assert.equal((await sync(a, remote, current(a, blue))).action, 'push');
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(blue));
+  // Another Mac edits the book and its cover; this Mac takes it, goes back to the state it offered blue for and pushes
+  // before its cover is made again (the old cover is of another state, so the push carries the tip's). The cover made
+  // then goes up, although this Mac offered the same bytes for that state before.
+  const original = await captureBookStateRevision(a.folder);
+  const caption0 = (await manifests(a)).photos.shore?.caption as string | undefined;
+  await copyBook(a, b);
+  await sync(b, remote);
+  await edit(b, caption('shore', 'Changed on the laptop'));
+  await sync(b, remote, current(b, green));
+  assert.equal((await sync(a, remote)).action, 'fast-forward');
+  await edit(a, (files) => { if (caption0 === undefined) delete files.photoIndex.shore.caption; else files.photoIndex.shore.caption = caption0; });
+  assert.equal(await captureBookStateRevision(a.folder), original, 'the book is back at the state it offered blue for');
+  await sync(a, remote, { cover: async () => ({ bytes: green, revision: 'f'.repeat(64) }) });
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(green));
+  assert.equal((await sync(a, remote, current(a, blue))).action, 'push');
+  assert.equal((await tips(remote, a))[0].coverDigest, sha(blue));
+});
+
 coreEach('Download counts the files and previews it brings, and one that is cancelled leaves nothing behind', async (t) => {
   const { a, b, remote } = await world(t);
   await sync(a, remote);

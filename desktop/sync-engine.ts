@@ -35,7 +35,7 @@ import { proxyStore } from './proxy-store';
 import { captureBookState, captureBookStateRevision, ownedFileLimits } from './revisions';
 import { saveDocumentCopy } from './source-actions';
 import { SourceStore } from './source-store';
-import { bookPath, copySource, finishPull, keptOriginals, offeredCover, preflightPull, readSyncState, recordOfferedCover, stagingFolder, SyncHalfPulledError, updateSyncState } from './sync-pull';
+import { bookPath, copySource, finishPull, forgetOfferedCover, keptOriginals, offeredCover, preflightPull, readSyncState, recordOfferedCover, stagingFolder, SyncHalfPulledError, updateSyncState } from './sync-pull';
 import type { PullMarker, SyncState } from './sync-pull';
 import { abortableRemote, BookDeletedError, remoteCommits } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
@@ -487,7 +487,12 @@ async function uploadProxy(remote: SyncRemote, bookId: string, digest: string, b
  * synced snapshot, or taken from the local proxy store.
  */
 async function push(context: Context, parents: string[], base: StateBlob | undefined, facts: Record<string, AssetFact>, synced: SyncedCommit | undefined,
-  parentCover?: string) {
+  parentCover?: string, coverOnly?: false): Promise<{ header: CommitHeader; blob: StateBlob }>;
+/** `coverOnly`: the push is for this Mac's cover alone (`coverAhead`), and makes no commit when the cover did not go up. */
+async function push(context: Context, parents: string[], base: StateBlob | undefined, facts: Record<string, AssetFact>, synced: SyncedCommit | undefined,
+  parentCover: string | undefined, coverOnly: boolean): Promise<{ header: CommitHeader; blob: StateBlob } | undefined>;
+async function push(context: Context, parents: string[], base: StateBlob | undefined, facts: Record<string, AssetFact>, synced: SyncedCommit | undefined,
+  parentCover?: string, coverOnly = false) {
   const { root, remote } = context;
   const { signal } = context.options;
   signal?.throwIfAborted();
@@ -599,12 +604,14 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
   if (!stateListed && !together) await remote.putBlob(stateKey, bytes, { sha256: stateDigest });
   const cover = await uploadCover(context, bookId, parentCover, state.revision);
   const { digest: coverDigest } = cover;
+  // A cover that could not go up leaves nothing to commit; the next sync tries again.
+  if (coverOnly && coverDigest === parentCover) return undefined;
   syncPhase('upload');
   const header = commitHeaderSchema.parse({ version: commitHeaderVersion, commitId: randomUUID(), bookId, parents, bookStateRevision: state.revision,
     createdAt: (context.options.now?.() ?? new Date()).toISOString(), title: state.project.title.slice(0, 400), stateDigest, ...(coverDigest ? { coverDigest } : {}) });
   signal?.throwIfAborted();
   await remote.putCommit(header, together ? { state: { key: stateKey, bytes, sha256: stateDigest } } : {});
-  await offered(context, cover.offered);
+  await offered(context, cover.offered, state.revision);
   // Kept once it is on the remote: the cache holds only snapshots the remote has.
   keepState(stateKey, bytes);
   syncPhase('commit');
@@ -823,9 +830,9 @@ async function uploadCover(context: Context, bookId: string, parentCover: string
   }
 }
 
-/** Notes the cover a commit carried as offered by this Mac (`offeredCover`); best effort, it only saves a push. */
-async function offered(context: Context, digest: string | undefined) {
-  if (digest) await recordOfferedCover(context.root, digest).catch((error) => console.warn('ImageFlow could not note the book’s cover', error));
+/** Notes the cover a commit of `revision` carried as offered by this Mac (`offeredCover`); best effort, it only saves a push. */
+async function offered(context: Context, digest: string | undefined, revision: string) {
+  if (digest) await recordOfferedCover(context.root, digest, revision).catch((error) => console.warn('ImageFlow could not note the book’s cover', error));
 }
 
 /**
@@ -837,8 +844,9 @@ async function offered(context: Context, digest: string | undefined) {
 async function coverAhead(context: Context, tip: CommitHeader, revision: string) {
   const cover = await localCover(context, revision);
   if (!cover?.current) return false;
-  if (cover.digest === tip.coverDigest) { await offered(context, cover.digest); return false; }
-  return await offeredCover(context.root) !== cover.digest;
+  if (cover.digest === tip.coverDigest) { await offered(context, cover.digest, revision); return false; }
+  const known = await offeredCover(context.root);
+  return known?.digest !== cover.digest || known.revision !== revision;
 }
 
 /**
@@ -850,8 +858,10 @@ export async function coverToOffer(folder: string, cover: (() => Promise<CoverIm
   if (!image) return false;
   const bytes = image instanceof Uint8Array ? image : image.bytes;
   if (!isCoverJpeg(bytes)) return false;
-  if (!(image instanceof Uint8Array) && image.revision !== await captureBookStateRevision(folder).catch(() => '')) return false;
-  return await offeredCover(folder) !== sha(bytes);
+  const revision = await captureBookStateRevision(folder).catch(() => undefined);
+  if (!revision || (!(image instanceof Uint8Array) && image.revision !== revision)) return false;
+  const known = await offeredCover(folder);
+  return known?.digest !== sha(bytes) || known.revision !== revision;
 }
 
 /**
@@ -2100,9 +2110,10 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       if (blob) await restoreProxies(context.remote, bookId, blob);
       // Originals here that an older push left out (it found iCloud full) are named now; they upload after the commit.
       // So does a cover made here since that the tip lacks: the library on other Macs shows the book as it is.
-      if (blob && (await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror) || await coverAhead(context, decision.tip, local.revision))) {
-        const { header } = await push(context, [decision.tip.commitId], blob, facts, synced, decision.tip.coverDigest);
-        return { action: 'push', pushed: [header.commitId], changed };
+      const ahead = blob && (await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror));
+      if (blob && (ahead || await coverAhead(context, decision.tip, local.revision))) {
+        const pushed = await push(context, [decision.tip.commitId], blob, facts, synced, decision.tip.coverDigest, !ahead);
+        if (pushed) return { action: 'push', pushed: [pushed.header.commitId], changed };
       }
       // A photo without a file is compared from here on with what this Mac sees of it now, where it reads the photo
       // for the first time or sees it as the snapshot has it.
@@ -2133,10 +2144,10 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
       await restoreProxies(context.remote, bookId, blob);
       // Facts this Mac knows better than the snapshot go back with a commit of the same book state, and so do
       // originals here that it does not name.
-      if (factsAhead(hereDigests(context), adopted, hereKeys(context), hereProps(context)) || capturesAhead(facts, blob) || await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror) ||
-          await coverAhead(context, decision.tip, local.revision)) {
-        const { header } = await push(context, [decision.tip.commitId], blob, facts, adopted, decision.tip.coverDigest);
-        return { action: 'adopt', pushed: [header.commitId], changed };
+      const ahead = factsAhead(hereDigests(context), adopted, hereKeys(context), hereProps(context)) || capturesAhead(facts, blob) || await unnamedOriginals(context, blob) || mirrorAhead(context.mirror, blob.mirror);
+      if (ahead || await coverAhead(context, decision.tip, local.revision)) {
+        const pushed = await push(context, [decision.tip.commitId], blob, facts, adopted, decision.tip.coverDigest, !ahead);
+        if (pushed) return { action: 'adopt', pushed: [pushed.header.commitId], changed };
       }
       return { action: 'adopt', pushed: [], changed };
     }
@@ -2148,6 +2159,8 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
         throw error;
       }
       if (!blob) return { ...deferred, changed };
+      // The book is another state now: a cover offered for an earlier one says nothing about the next cover made here.
+      await forgetOfferedCover(root).catch(() => {});
       const now = (await readSyncState(root)).lastSynced!;
       // The merge kept the facts of originals that changed here, and capture times known better here; they go back,
       // never stale ones.
@@ -2169,7 +2182,10 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
           if (error instanceof BookChangedDuringSyncError && options.fastForwardOnly) return { action: 'deferred', pushed: [], changed };
           throw error;
         }
-        if (merged) return { ...merged, changed: merged.changed || changed };
+        if (merged) {
+          if (merged.changed) await forgetOfferedCover(root).catch(() => {});
+          return { ...merged, changed: merged.changed || changed };
+        }
       }
       if (options.fastForwardOnly) return { action: 'diverged', pushed: [], tips: decision.tips, changed };
       const outcome = await keepBoth(context, decision.tips, local.revision, synced, local.legacyRevision);

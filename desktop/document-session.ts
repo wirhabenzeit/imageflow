@@ -559,7 +559,9 @@ export class DocumentSession {
    * even when nothing else changed (`editedSinceSync`).
    */
   coverChanged() {
-    if (!this.syncing && !this.closing && this.automatic()) this.autoSync.saved();
+    // Also while a sync runs: it may have read the cover before this one was made, and the push after the idle wait
+    // finds out locally whether it is still to send (`coverToOffer`).
+    if (!this.closing && this.automatic()) this.autoSync.saved();
   }
   /** The per-Mac "keep originals" preference, read at each sync. */
   keepOriginals?: () => boolean;
