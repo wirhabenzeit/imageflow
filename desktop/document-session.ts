@@ -1146,12 +1146,13 @@ export class DocumentSession {
       throw error;
     } finally {
       this.syncing = false;
-      const originalsChanged = !!outcome?.pulled && !!(outcome.originals?.pending || outcome.originals?.notUploaded || this.notDownloaded.size || this.stillUploading.size || this.neverUploaded.size);
-      if (synced && outcome && !run.stopped && !this.closing && !originalsChanged) {
-        const tipId = outcome.pushed[outcome.pushed.length - 1] ?? outcome.pulled
+      // Only take the zero-request post-sync status shortcut when nothing was pulled and no remote originals are still
+      // uploading or missing from the remote; pulls may introduce new away originals, and waiting uploads need a fresh read.
+      if (synced && outcome && !run.stopped && !this.closing && !outcome.pulled && !this.stillUploading.size && !this.neverUploaded.size) {
+        const tipId = outcome.pushed[outcome.pushed.length - 1]
           ?? (await readSyncState(this.book.folder).catch(() => undefined))?.lastSynced?.commitId
           ?? this.syncView?.status?.tipId;
-        const previous = outcome.pulled ? undefined : this.syncView?.status;
+        const previous = this.syncView?.status;
         const status: SyncStatus = {
           state: 'in-sync',
           remote: 'same',
@@ -1170,7 +1171,7 @@ export class DocumentSession {
       // The originals the commit named go up now, in the background. A remote that was full pauses them until Sync Now
       // (or the book's next open): an automatic sync does not try the same original again at every idle, and a pure
       // automatic pull has nothing new to upload.
-      if (resumeUploads && !run.stopped && (!automatic || outcome?.pushed.length)) this.uploadOriginals(!automatic);
+      if (resumeUploads && !run.stopped && (!automatic || !outcome?.pulled || !!outcome.pushed.length)) this.uploadOriginals(!automatic);
       // Placing downloaded originals reloads the book, which an automatic sync does only when nothing blocks a pull.
       if (!run.stopped && (!automatic || !automatic.pushOnly) && this.keepOriginals?.() && this.syncView?.status && this.syncView.status.pendingOriginals > (this.syncView.status.notUploaded ?? 0)) void this.downloadSyncedOriginals({ automatic: !!automatic }).catch((error) => { if (!automatic && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, 'Originals are still to be downloaded: ' + errorMessage(error)); });
     }

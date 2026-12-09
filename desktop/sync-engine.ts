@@ -672,7 +672,7 @@ export async function uploadAhead({ remote: unbounded, book, ahead, signal, prog
       if (!contentFiles(state).some(([, digest]) => !baseContent.has(digest))) {
         const facts = photoFacts((await AssetFacts.forBook(root)).all(), state.photos);
         const kept = await keptOriginals(root);
-        const needsPreview = sourceEntries({ project: book.project, photoIndex: state.photos }).some((source) => {
+        const needsPreview = sourceEntries({ project: state.project, photoIndex: state.photos }).some((source) => {
           if (source.kind !== 'photo' || kept.has(source.id)) return false;
           const known = facts[source.id]?.digest;
           return known === undefined || (!ahead.has(aheadKey(bookId, known)) && !cachedBase.proxies[known]);
@@ -1982,7 +1982,7 @@ async function mergeAndSync(
     ? await saveDocumentCopy(context.book, await conflictDestination(root, now), false)
     : undefined;
   await checkBookUnchanged(root, local.revision, conflictCopy);
-  await remote.putCommit(mergeHeader, together ? { state: { key: stateKey, bytes: mergedBytes, sha256: mergedStateDigest }, signal } : {});
+  await remote.putCommit(mergeHeader, together ? { state: { key: stateKey, bytes: mergedBytes, sha256: mergedStateDigest }, signal } : { signal });
   keepState(stateKey, mergedBytes);
   const { wrote } = await applyPull(context, conflictCopy ? { ...marker, conflictCopy } : marker, { label: (pull) => mergeLabel(pull, merged.conflicts) });
   return {
