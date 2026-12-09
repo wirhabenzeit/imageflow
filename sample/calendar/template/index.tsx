@@ -1,4 +1,4 @@
-import { box, defineTemplate, file, geometry as geometryHelpers, inch, issue, mm, p, printFormat, pt, Spread } from 'imageflow';
+import { box, defineTemplate, file, geometry as geometryHelpers, inch, issue, mm, p, Page, printFormat, pt } from 'imageflow';
 import type { DocumentEditorProps, ImageFlowNode, Rect, RenderContext, ResolvedFormat } from 'imageflow';
 import { changeMark, daysIn, fileDays, markedDays, markedEntries, markOf, monthFor, parseCalendarFile } from './marks';
 import './styles.css';
@@ -93,15 +93,15 @@ function pageStyle(document: Context['document'], format: ResolvedFormat) {
 }
 
 /** The page: the photo fills everything left of the strip, both reaching into the bleed. */
-function Page({ context, className, children }: { context: Pick<Context, 'document' | 'geometry' | 'format'>; className: string; children?: ImageFlowNode }) {
+function CalendarPage({ context, className, children }: { context: Pick<Context, 'document' | 'geometry' | 'format'>; className: string; children?: ImageFlowNode }) {
   const { document, geometry } = context;
   const at = geometry.design(canvas);
   const bleed = geometry.page('bleed');
   const left = at.page(strip.x, 0, 0, 0).x;
-  return <Spread className={'wall-calendar ' + className} style={pageStyle(document, context.format)}>
+  return <Page className={'wall-calendar ' + className} style={pageStyle(document, context.format)} lang={document.language}>
     <div className="strip" style={geometry.css({ ...bleed, x: left, width: bleed.x + bleed.width - left })} />
     {children}
-  </Spread>;
+  </Page>;
 }
 
 /** The photo box, from the left bleed to the strip. */
@@ -221,7 +221,7 @@ function MarkedDaysGrid({ values, set, context, readOnly, Control }: DocumentEdi
 
 export default defineTemplate({
   id: 'imageflow-calendar',
-  version: '1.4.0',
+  version: '1.5.0',
   label: 'Wall calendar',
   description: 'A landscape wall calendar: one full-bleed photo a month, with the place and the days on a dark strip.',
   // New Book shows a month page instead of a render of the cover, the first opening spread.
@@ -236,8 +236,8 @@ export default defineTemplate({
   editors: {
     markedDays: { label: 'Marked days', parameters: ['markedDates'], component: MarkedDaysEditor, presentation: 'inline' },
   },
-  spreads: ({ spread }) => ({
-    cover: spread({
+  spreads: ({ page }) => ({
+    cover: page({
       label: 'Cover',
       parameters: {
         title: p.string({ label: 'Title', default: 'A year outside', maxLength: 40, placeholder: 'Written down the strip' }),
@@ -246,15 +246,15 @@ export default defineTemplate({
       boxes: { hero: box.photo('Cover photo') },
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
-        return <Page context={ctx} className="cover">
+        return <CalendarPage context={ctx} className="cover">
           <ctx.PhotoBox id="hero" rect={photoRect(ctx)} />
           <ctx.Text parameter="title" placeholder="Title" className="place title" rect={at.page(strip.x, 8, strip.width, rule - 14)} />
           <Rule context={ctx} />
           <ctx.Text parameter="year" className="year" rect={at.page(strip.x, rule + 6, strip.width, 297 - rule - 14)} />
-        </Page>;
+        </CalendarPage>;
       },
     }),
-    month: spread({
+    month: page({
       label: 'Month',
       parameters: { place: p.string({ label: 'Place', default: '', maxLength: 40, placeholder: "The photo's caption" }),
         showPlace: p.boolean({ label: 'Show place', default: true }) },
@@ -282,7 +282,7 @@ export default defineTemplate({
           message: 'Marked days: ' + rejected.join(', ') + (rejected.length === 1 ? ' is not a date' : ' are not dates') + ' and ' +
             (rejected.length === 1 ? 'is' : 'are') + ' not shown.',
           suggestion: 'Write 25.12 for every year or 2027-04-16 for one date, separated by commas.' }) : {};
-        return <Page context={ctx} className="month">
+        return <CalendarPage context={ctx} className="month">
           <ctx.PhotoBox id="hero" rect={photoRect(ctx)} />
           <ctx.Text parameter="place" fallback={ctx.boxes.hero.photo?.caption?.trim() || ctx.boxes.hero.photo?.title?.trim()}
             fallbackLabel="photo caption or title" hidden={!ctx.params.showPlace} placeholder="Place" className="place"
@@ -292,7 +292,7 @@ export default defineTemplate({
           {fileFinding && <span hidden {...fileFinding} />}
           <Days month={month} language={language} marked={marked} imported={imported} edit={ctx.edit('document.markedDates')} finding={finding}
             rect={at.page(strip.x, rule + 20, strip.width, 297 - rule - 26)} geometry={ctx.geometry} />
-        </Page>;
+        </CalendarPage>;
       },
     }),
   }),
