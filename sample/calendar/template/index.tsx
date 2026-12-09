@@ -221,7 +221,7 @@ function MarkedDaysGrid({ values, set, context, readOnly, Control }: DocumentEdi
 
 export default defineTemplate({
   id: 'imageflow-calendar',
-  version: '1.4.0',
+  version: '1.5.0',
   label: 'Wall calendar',
   description: 'A landscape wall calendar: one full-bleed photo a month, with the place and the days on a dark strip.',
   // New Book shows a month page instead of a render of the cover, the first opening spread.

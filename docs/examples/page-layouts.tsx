@@ -51,7 +51,7 @@ export default defineTemplate({
             style={{ margin: 0, font: '10pt/1.5 serif' }} />
           <span style={{ ...ctx.geometry.css({ ...safe, y: safe.y + safe.height - 6, height: 6 }),
             font: '8pt sans-serif', textAlign: ctx.side === 'right' ? 'right' : 'left' }}>
-            {ctx.pageNumbers.left ?? ctx.pageNumbers.right}
+            {ctx.pageNumbers.left ?? ctx.pageNumbers.right ?? ctx.pageNumbers.number}
           </span>
         </Page>;
       },
