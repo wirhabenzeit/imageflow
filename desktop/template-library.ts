@@ -475,6 +475,42 @@ export class TemplateLibrary {
     await writeTemplateArchive(found.folder, file, this.authoringTypes);
   }
 
+  /**
+   * Writes an imported entry's source for library sync, without an SDK snapshot or other app-local generated files.
+   * The write queue holds the entry still while it is archived; `expectedHash` also notices a replacement that was
+   * already queued. An entry this app can no longer load can still be carried to a Mac whose version can.
+   */
+  async exportImported(id: string, file: string, expectedHash: string) {
+    const task = this.writes.then(async () => {
+      const found = (await this.userEntries()).find(({ entry }) => entry.id === id);
+      if (!found || found.entry.hash !== expectedHash) throw new Error('The template changed while the library was syncing. Sync again.');
+      const files = await templateFiles(found.folder);
+      if (await templateHash(found.folder, files) !== expectedHash) throw new Error('The template files changed in the library. Import the template again before syncing it.');
+      await writeTemplateArchive(found.folder, file);
+      if (await templateHash(found.folder) !== expectedHash) throw new Error('The template files changed while they were being synced. Sync again.');
+    });
+    this.writes = task.then(() => {}, () => {});
+    return task;
+  }
+
+  /**
+   * Removes an imported entry only if it still has `expectedHash` when the write queue reaches it. Sync uses this to
+   * avoid deleting a local replacement that arrived while a remote tombstone was being read.
+   */
+  async removeImported(id: string, expectedHash: string): Promise<'removed' | 'missing' | 'conflict'> {
+    const task = this.writes.then(async () => {
+      const user = (await this.userEntries()).find(({ entry }) => entry.id === id);
+      if (!user) return 'missing' as const;
+      if (user.entry.hash !== expectedHash) return 'conflict' as const;
+      await this.trash(join(this.root, id));
+      return 'removed' as const;
+    });
+    this.writes = task.then(() => {}, () => {});
+    const outcome = await task;
+    if (outcome === 'removed') this.changed();
+    return outcome;
+  }
+
   /** Moves an imported template to the Trash. Built-in templates cannot be removed. */
   async remove(id: string) {
     const task = this.writes.then(async () => {

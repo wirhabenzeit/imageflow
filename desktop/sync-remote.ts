@@ -257,6 +257,13 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
     this.store = timedStore(store);
   }
   readonly store: Store;
+
+  /**
+   * Account-level objects beside books (the imported template library). `beforeWrite` is the same iCloud account guard
+   * as a book commit: content addressed archives and the operation that names them must not cross an Apple ID change.
+   */
+  accountObjects() { return { store: this.store, beforeWrite: this.options.beforeCommit }; }
+
   private identity?: string;
   /** Books this remote deleted: it stores nothing more for them, so nothing under way puts their prefix (an iCloud zone) back. */
   private readonly deleted = new Set<string>();

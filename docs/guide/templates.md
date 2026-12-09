@@ -8,6 +8,8 @@
 
 The library keeps one entry per template ID. A newer version replaces it; importing an older version asks first. Existing books keep their own template copies.
 
+When [iCloud sync](sync.md) is set up, imported templates, their updates and their removals sync between your Macs. Built-in templates ship with ImageFlow and need no sync. Templates arriving from another Mac are validated and get a freshly rendered preview there. Network permissions stay on each Mac: allowing a template's sites on one Mac does not allow them on another. Existing books are unaffected because each book keeps its own template copy.
+
 To share a template edited inside a book, import the book's `template/` folder, then export the library entry.
 
 Templates run code. Only import templates you trust; see [Book trust and template network access](books-and-sources.md#book-trust-and-template-network-access) for how books approve and revoke network permissions. To create your own, see [Writing templates](../templates/index.md).

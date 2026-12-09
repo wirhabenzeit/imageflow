@@ -90,6 +90,7 @@ import { starters } from '../src/starters';
 import { copyTemplate, TemplateImportError, TemplateLibrary } from './template-library';
 import { agentLibraryEntry, readLibraryTemplate, saveTemplateToLibrary } from './library-tools';
 import { TemplateTrust, trustedOrigins } from './template-trust';
+import { TemplateLibrarySyncController } from './template-library-sync-controller';
 import { ReleasedTemplates } from './released-templates';
 import { isTemplateArchive, templateArchiveExtension } from './template-archive';
 import { writeAgentSkill, writeAuthoringSnapshot } from './authoring-sdk';
@@ -174,6 +175,7 @@ const syncService = new SyncService(() => usableBackend(settings?.value.sync), {
 let recents: RecentDocuments;
 let library: TemplateLibrary;
 let trust: TemplateTrust;
+let templateSync: TemplateLibrarySyncController | undefined;
 // Hashes of the built-in templates every release shipped (`sample/released-templates.json`).
 let releasedTemplates: Promise<ReleasedTemplates> = Promise.resolve(new ReleasedTemplates());
 const sessions: RenderSessions = new Map();
@@ -1389,7 +1391,10 @@ function watchNetwork() {
     if (next === networkSeen) return;
     networkSeen = next;
     const online = net.isOnline();
-    if (online) registerSyncPushes();
+    if (online) {
+      registerSyncPushes();
+      templateSync?.resumed();
+    }
     for (const document of documents.values()) {
       if (online) document.autoSync.resumed();
       else document.autoSync.networkChanged();
@@ -2002,7 +2007,10 @@ async function libraryAction(owner: BrowserWindow, request: LibraryAction) {
 /** System Settings → Apple Account → iCloud, where its storage is managed; the Apple Account pane where that scene is unknown. */
 const manageICloudStorage = 'x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings:icloud';
 async function syncCommand(document: DocumentSession, action: SyncAction) {
-  if (action === 'sync' || action === 'start') await syncDocument(document, action === 'start');
+  if (action === 'sync' || action === 'start') {
+    await syncDocument(document, action === 'start');
+    await templateSync?.syncNow();
+  }
   else if (action === 'download') await document.downloadSyncedOriginals();
   else if (action === 'cancel-download') document.cancelDownload();
   else if (action === 'stop') {
@@ -2020,6 +2028,7 @@ function syncBackendChanged() {
   librarySizes = undefined;
   cleanUpPlan = undefined;
   void closedSyncs.backendChanged();
+  templateSync?.backendChanged();
   publishSyncBooks();
   publishRecents();
   for (const document of documents.values()) {
@@ -2692,8 +2701,24 @@ void app.whenReady().then(async () => {
       shipped: join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'template-previews'),
       cache: join(app.getPath('userData'), 'Cache', 'template-previews'),
     });
-  library.onChange(publishLibrary);
+  library.onChange(() => { publishLibrary(); templateSync?.saved(); });
   trust = new TemplateTrust(join(app.getPath('userData'), 'template-trust.json'));
+  templateSync = new TemplateLibrarySyncController({
+    library,
+    connect: () => syncService.connect(),
+    stateFile: join(app.getPath('userData'), 'template-library-sync.json'),
+    scratchFolder: cache,
+    backendKey: () => JSON.stringify(usableBackend(settings.value.sync) ?? null),
+    automatic: () => settings.value.syncAutomatically !== false,
+    onApplied: (id, kind, hash) => {
+      if (kind === 'removed') invalidateTemplatePreviews(hash);
+      else void saveTemplatePreview(id).catch((error) => console.warn('ImageFlow could not render a synced template preview', error));
+    },
+    onError: (error) => {
+      console.warn('ImageFlow could not sync the template library', error);
+      syncLogEvent('template-sync', describeFailure(error));
+    },
+  });
   releasedTemplates = ReleasedTemplates.read(sampleFolder('released-templates.json'));
   const renditions = await configureRenditionCache(cache, join(app.getPath('userData'), 'Cache', 'renditions'));
   await maintainSources();
@@ -2713,6 +2738,7 @@ void app.whenReady().then(async () => {
   if (!app.isPackaged && Number.isFinite(sending) && sending > 0) DocumentSession.sendingDelay = sending;
   const onWake = () => {
     registerSyncPushes();
+    templateSync?.resumed();
     for (const document of documents.values()) { document.projectSession.inputs.invalidate(); document.autoSync.resumed(); }
   };
   powerMonitor.on('resume', onWake);
@@ -2721,13 +2747,15 @@ void app.whenReady().then(async () => {
   if (process.platform === 'darwin') pushNotifications.on('received-apns-notification', (_event, userInfo) => {
     if (!cloudKitPush(userInfo) || syncService.kind !== 'icloud') return;
     syncLogEvent('push-received', documents.size + ' open book(s)');
+    templateSync?.notified();
     for (const document of documents.values()) document.notified();
   });
   syncService.onUploads(() => { librarySizes = undefined; publishSyncBooks(); });
   // An installation from before #307 syncs on exactly what it synced, and starts nothing else (ADR 0012, section 3).
   await settleSyncSetup(settings, (await booksThatSync()).map(({ path }) => path)).catch((error) => console.warn('ImageFlow could not settle which books sync', error));
   registerSyncPushes();
-  app.on('browser-window-focus', () => { updateMenus(); publishUpdates(); });
+  templateSync.start();
+  app.on('browser-window-focus', () => { updateMenus(); publishUpdates(); templateSync?.focused(); });
   if (!app.isPackaged && process.env.IMAGEFLOW_BENCHMARK === '1') {
     Object.defineProperty(globalThis, 'imageflowBenchmarkInputs', { value: () => lastDocument?.projectSession.inputs.metrics });
   }
@@ -2855,6 +2883,8 @@ void app.whenReady().then(async () => {
     event.preventDefault();
     quitCleanup ??= (async () => {
       appLog('quit: windows closed, cleaning up');
+      // Account-level library reconciliation has no open book to own it; stop it before the shared sync service.
+      await loggedStep('quit', 'stopping template-library sync', () => templateSync!.shutdown());
       // Uploads of originals stop cleanly: what is half-sent is never stored, and the next open resumes them. None starts
       // after this, also not for a book whose bounded push on closing (below) names new originals.
       await loggedStep('quit', 'stopping sync', () => syncService.shutdown());

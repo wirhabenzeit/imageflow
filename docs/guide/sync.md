@@ -1,6 +1,6 @@
 # Syncing books between Macs
 
-ImageFlow can keep your books in sync between your Macs through **iCloud**. Sync is off until you turn it on in **Settings → Sync**, and nothing leaves your Mac before you turn on a book. **Set Up Sync…** in the Start window opens the setting.
+ImageFlow can keep your books and imported template library in sync between your Macs through **iCloud**. Sync is off until you turn it on in **Settings → Sync**. Imported templates then sync as account-level data; each book also has its own switch, and nothing of a book leaves your Mac before you turn it on. **Set Up Sync…** in the Start window opens the setting.
 
 Every Mac that syncs needs this version of ImageFlow or a later one: an older version cannot read what this one syncs, and asks to be updated instead of syncing.
 
@@ -50,6 +50,12 @@ What a photo syncs follows from where it comes from:
 | Apple Photos | Its details, a preview and its iCloud identifier | Prints on any Mac signed in to the same iCloud Photos library |
 
 The book's text, files, template, layout and settings always sync. On a Mac without a photo's original, the book shows its preview, and **Book check** says in one line that the originals are needed for printing. Exporting without them asks first and marks the pages.
+
+### The template library
+
+Your imported template library syncs too, as account-level data rather than as a book you turn on separately. Imports, replacements and removals reach your other Macs; built-in templates ship with the app and do not sync. This uses **Sync automatically** like book sync, and **Sync Now** also reconciles the library. Existing books keep their own template copies and do not change when a library entry does.
+
+A template that arrives from another Mac is validated and gets its preview rendered there. Its network permissions do not travel: allow its declared sites separately on each Mac. If two Macs change the same template before either has synced the other's change, a deterministic winner replaces the active library entry on both; there is no template conflict dialog yet. Template archives and their sync history count toward iCloud storage and are not pruned by **Clean Up**, which currently manages books only.
 
 Originals upload in the background after the book has synced, so the other Mac can open the book before they arrive; it shows those photos as **Original still uploading from another Mac**. With **Keep originals on this Mac** (Settings → Sync, on by default), originals download in the background after each sync; without it, only previews are kept until **File → Sync → Download Originals**. An original that a Mac added a week ago and never uploaded (the Mac was not opened again) is shown as **never uploaded from** that Mac: open the book there to upload it.
 
