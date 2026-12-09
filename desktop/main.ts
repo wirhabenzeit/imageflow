@@ -679,10 +679,13 @@ function scheduleCover(document: DocumentSession, book: OpenProject, delay = 100
   if (document.closing) return;
   markCoverDirty(document);
   const state = covers.get(document)!;
-  state.timer = setTimeout(() => {
+  const later = (wait: number) => state.timer = setTimeout(() => {
     if (document.closing || document.book !== book) return;
-    void captureCover(document, book);
-  }, delay);
+    // A cover made during an export renders a book beside it with its own photos: it is made once every export has ended.
+    if ([...documents.values()].some((open) => open.occupied)) later(coverIdleMs);
+    else void captureCover(document, book);
+  }, wait);
+  later(delay);
 }
 // Books closing because the app quits stay on the list: a restart after a main-process change reopens them.
 async function saveDevState() {

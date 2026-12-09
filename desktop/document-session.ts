@@ -1346,6 +1346,8 @@ export class DocumentSession {
   /** A Copy into Book or Duplicate that materializes photos without a file: Cancel stops it as it stops an export. */
   copyJob?: AbortController;
   cancelExport() { this.exportJob?.abort(); this.copyJob?.abort(); }
+  /** An export, copy or save holds the book: work that renders a book by itself, like a library cover, waits for it. */
+  get occupied() { return this.busy || !!this.exportJob || !!this.copyJob; }
   /**
    * Runs a copy that may materialize photos (`collectSources`, `saveDocumentCopy`) with this session's cancel and the
    * status bar's progress. Only one at a time: a second waits for nothing and is refused.
