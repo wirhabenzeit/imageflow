@@ -20,7 +20,17 @@ try {
   const window = await app.browserWindow(page);
   const resize = (width) => window.evaluate((owner, width) => owner.setContentSize(width, 800), width);
   await resize(1000);
-  await page.waitForTimeout(800);
+  await page.waitForFunction(() => {
+    const settled = (selector, least, most) => {
+      const frame = document.querySelector(selector);
+      if (!frame) return false;
+      const ratio = frame.parentElement.clientWidth / frame.clientWidth;
+      return ratio >= least && ratio <= most;
+    };
+    return settled('main.canvas .book-frame-book[data-current][data-ready]', .75, 1.33) &&
+      settled('.spread-thumbs .book-frame-thumbs[data-current][data-ready]', .9, 1.25);
+  });
+  await page.waitForTimeout(400);
   // Where the last sheet is in each frame's own layout, which the frame reports.
   const last = (view) => page.frameLocator('.book-frame-' + view + '[data-current][data-ready]').locator('.if-spread-container').last()
     .evaluate((node) => node.getBoundingClientRect().top + scrollY);
@@ -29,7 +39,15 @@ try {
     const canvas = document.querySelector('main.canvas');
     canvas.scrollTop = canvas.scrollHeight;
     const log = window.__resizeLog = { frames: [], reports: [] };
-    window.addEventListener('message', (event) => { if (event.data?.type === 'geometry') log.reports.push(event.data.fitWidth); }, true);
+    // Only the book and thumbnail frames scale in place; unrelated frames (such as layout previews in the Inspector)
+    // load on their own schedule and still report geometry at their own width.
+    const watched = [
+      document.querySelector('main.canvas .book-frame-book[data-current]')?.contentWindow,
+      document.querySelector('.spread-thumbs .book-frame-thumbs[data-current]')?.contentWindow,
+    ];
+    window.addEventListener('message', (event) => {
+      if (event.data?.type === 'geometry' && watched.includes(event.source)) log.reports.push(event.data.fitWidth);
+    }, true);
     // Sampled among each frame's resize observers, after the app's own: what the frame is painted with.
     const probe = document.body.appendChild(document.createElement('div'));
     probe.style.cssText = 'position:fixed;left:0;top:0;height:0;visibility:hidden';
