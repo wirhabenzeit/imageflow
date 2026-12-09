@@ -134,7 +134,7 @@ export const newerStateBlob = (value: unknown) => newer(value, stateBlobSchema);
 
 /**
  * The keys of a remote (ADR 0012, section 4). Everything a book needs lives under its own prefix, so deleting a book
- * deletes one prefix, its size is one listing, and credentials or a share link can be scoped to it.
+ * deletes one prefix, its size is one listing, and access can be scoped to it.
  */
 export const remoteIdentityKey = 'remote.json';
 export const booksPrefix = 'books/';
@@ -144,8 +144,8 @@ export const commitKey = (bookId: string, commitId: string) => snapshotsPrefix(b
 export const tombstoneKey = (bookId: string) => bookPrefix(bookId) + 'deleted.json';
 /**
  * Beside each tombstone, a marker at the remote's root (`deleted/<bookId>.json`, the same record), so the books deleted
- * from sync are found with one listing of `deleted/` instead of a read per book (#283): a bucket cannot list the
- * `deleted.json` keys under every book without listing every object, and the iCloud store keeps both in its `index`
+ * from sync are found with one listing of `deleted/` instead of a read per book (#283): a prefix-based store cannot list
+ * the `deleted.json` keys under every book without listing every object, and the iCloud store keeps both in its `index`
  * zone. The tombstone under the book's prefix stays the record a sync reads; the marker only says where to look.
  */
 export const deletedPrefix = 'deleted/';

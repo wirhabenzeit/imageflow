@@ -27,8 +27,8 @@ export type SyncStanding = { sync: BookSync | 'unconfigured' | 'unavailable'; co
 
 type Backend = { name: string;
   /**
-   * The remote, ready to use: throws when it cannot be used now (a folder that is not there, a bucket without stored
-   * credentials). Sends no request; reading the identity at `connect` is the first.
+   * The remote, ready to use: throws when it cannot be used now (a folder that is not there, an unavailable iCloud
+   * account). Sends no request; reading the identity at `connect` is the first.
    */
   open(): Promise<SyncRemote>;
   /** Whether the backend lies inside a book's folder, which it must not sync through. */
@@ -120,7 +120,7 @@ function openBackend(backend: SyncBackend, dependencies: SyncServiceDependencies
  * service records in a book's sync state whether it syncs here (`startSyncing`, `stopSyncing`).
  *
  * It builds the remote again when the setting changes. The remote's identity is read at every `connect`, never kept:
- * a folder or bucket emptied or made again while the app runs gets a new identity, and the books that synced with the
+ * a sync folder emptied or made again while the app runs gets a new identity, and the books that synced with the
  * old one then read as synced somewhere else instead of pushing under it. Uses that start together share one read, so
  * this Mac writes one identity to an empty remote.
  */
@@ -162,8 +162,8 @@ export class SyncService {
 
   /**
    * Asks the configured remote to tell this Mac about changes (iCloud: a database subscription with silent pushes,
-   * #284). Throws where it cannot (a bucket, a build or account without CloudKit); the app then keeps to open, focus
-   * and idle.
+   * #284). Throws where it cannot (a store without pushes, a build or account without CloudKit); the app then keeps to
+   * open, focus, wake and poll.
    */
   async subscribe() {
     const { remote } = await this.connect();

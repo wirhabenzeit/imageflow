@@ -554,8 +554,8 @@ async function push(context: Context, parents: string[], base: StateBlob | undef
   const addPreview = async (digest: string, id: string) => {
     signal?.throwIfAborted();
     // Unchanged photos keep the proxy the last snapshot recorded: nothing is read, decoded or downloaded again. It is
-    // checked against what the remote has (the sync's listing over a bucket, the key index over iCloud, so no request
-    // for one that is there): one Clean Up removed is sent again, as it was where this Mac has those bytes.
+    // checked against what the remote has (the sync's listing over a store without a change feed, the key index over
+    // iCloud, so no request for one that is there): one Clean Up removed is sent again, as it was where this Mac has those bytes.
     const carried = base?.proxies[digest];
     if (carried && (await remote.hasBlob(proxyBlobKey(bookId, digest, carried.ext)) || await restoreProxy(remote, bookId, digest, carried))) { proxies[digest] = carried; return; }
     // Sent before the sync held the book, and still listed: Clean Up may have removed it meanwhile.
@@ -763,8 +763,8 @@ async function restoreProxy(remote: SyncRemote, bookId: string, digest: string, 
 /**
  * Sends the previews of a snapshot that the remote lacks (Clean Up removed one a moment before a push reused it) from
  * this Mac's proxy store, where it holds the bytes the snapshot records: otherwise every Mac that needs the preview could
- * not pull. Asked of the sync's listing over a bucket and of the key index over iCloud, so it costs no request while
- * nothing is missing. Never fails the sync.
+ * not pull. Asked of the sync's listing over a store without a change feed and of the key index over iCloud, so it
+ * costs no request while nothing is missing. Never fails the sync.
  */
 async function restoreProxies(remote: SyncRemote, bookId: string, blob: StateBlob) {
   for (const [digest, entry] of Object.entries(blob.proxies)) {
@@ -2006,8 +2006,8 @@ async function decideAndSync(context: Context): Promise<SyncOutcome> {
     local = await captureBookState(root);
     changed = context.stale = true;
   }
-  // One listing of the book answers this sync's questions over a bucket: its commits, the content files and previews a
-  // push would ask about, and the originals. It ends with the sync (`syncBook`).
+  // Over a store without a change feed, one listing of the book answers this sync's questions: its commits, the content
+  // files and previews a push would ask about, and the originals. It ends with the sync (`syncBook`).
   syncLogBook(bookId);
   syncPhase('local');
   context.endSync = await options.remote.prepareSync?.(bookId);
@@ -2489,15 +2489,15 @@ export type UploadConnection = { remote: SyncRemote; remoteId: string };
 /**
  * How a background upload ended: what went up, what is left, originals that changed here since the commit named them
  * (`changed`; the next sync names their new version), and why it stopped early: the remote is full (`full`, the queue
- * pauses), the book no longer syncs with the remote it was asked about (`elsewhere`: another Apple ID or bucket, or Stop
- * Syncing), it was cancelled, or the book was deleted from sync (`deleted`).
+ * pauses), the book no longer syncs with the remote it was asked about (`elsewhere`: another Apple ID or sync folder,
+ * or Stop Syncing), it was cancelled, or the book was deleted from sync (`deleted`).
  */
 export type UploadOutcome = { uploaded: number; left: number; changed: number; full?: StoreFullError; stopped?: 'elsewhere' | 'cancelled' | 'deleted' };
 
 /**
  * Uploads a book's pending originals (`pendingUploads`) in the background, after the commit that named them, without
  * the writer lock. For each photo the remote is taken anew from `connect` (the app's sync service) and its identity
- * compared with the one the book syncs with, so an Apple ID change or a changed bucket never receives another remote's
+ * compared with the one the book syncs with, so an Apple ID change or a changed sync folder never receives another remote's
  * originals. Each file's SHA-256 is checked before the upload and the store checks it while it uploads, so an edit
  * after the commit never puts other bytes under the digest. A full remote stops the queue at the first original that
  * does not fit (`full`), instead of failing each in turn. `progress` gets the originals uploaded of those pending.
@@ -2524,7 +2524,7 @@ async function runUploadOriginals({ folder, connect, signal, progress }: { folde
   const synced = (await readSyncState(root)).lastSynced;
   const lineage = synced && await syncedBookId(root, synced);
   syncLogBook(lineage || undefined);
-  // One listing of the book (over a bucket) answers its commits, its tombstone and what is to upload.
+  // Over a store without a change feed, one listing of the book answers its commits, its tombstone and what is to upload.
   const end = lineage ? await first.remote.prepareSync?.(lineage) : undefined;
   let pending: PendingUpload[];
   try {
@@ -2548,7 +2548,7 @@ async function runUploadOriginals({ folder, connect, signal, progress }: { folde
   const uploadOne = async ({ path, key, digest, from }: PendingUpload) => {
     if (stop) return 'stop';
     if (signal?.aborted) return stopWith({ stopped: 'cancelled' });
-    // The remote anew for each photo: the account or the bucket may have changed since the commit, or since the last one.
+    // The remote anew for each photo: the account or sync backend may have changed since the commit, or since the last one.
     const connection = started++ > 0 ? await connect() : first;
     if (connection.remoteId !== expected || await syncsWith() !== expected) return stopWith({ stopped: 'elsewhere' });
     // One look at a time, which every upload waits for, so none starts before a deletion it would have shown.
@@ -2806,9 +2806,9 @@ async function readSyncStatus(folder: string, remote: SyncRemote): Promise<SyncS
 }
 
 /**
- * The status of a remote that cannot be used. A key the bucket refuses (`sign-in`) and a bucket, region or endpoint
- * that is wrong (`settings`) are fixed in Settings → Sync, so the status bar points there; a clock that is off and a
- * remote out of reach only say why.
+ * The status of a remote that cannot be used. A sign-in failure (`sign-in`, such as being signed out of iCloud) and
+ * unusable sync settings (`settings`) are fixed in Settings → Sync, so the status bar points there; a clock that is off
+ * and a remote out of reach only say why.
  */
 export function unavailableStatus(detail: string, access?: StoreAccessReason): SyncStatus {
   return { state: 'unavailable', detail, pendingOriginals: 0, ...(access === 'sign-in' ? { signIn: true as const } : access === 'settings' ? { checkSettings: true as const } : {}) };

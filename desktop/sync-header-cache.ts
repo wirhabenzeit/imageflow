@@ -5,12 +5,12 @@ import type { StoreEntry } from './sync-store';
 
 /**
  * The commit headers this Mac has read, per remote and book (#281, ADR 0012 "Listing commits is cached"). Headers are
- * immutable, so `StoreRemote.listCommits` lists a book's keys and fetches only those it has not read; over a bucket
- * that turns one request per commit at every sync into one listing.
+ * immutable, so `StoreRemote.listCommits` lists a book's keys and fetches only those it has not read, turning one read
+ * per commit at every sync into one listing.
  *
- * Each entry keeps the tag of the object it was read from (S3's ETag, otherwise size and time), and is used only while
- * the listing shows the same tag: a header that was deleted and stored again is read again. Entries whose keys are no
- * longer listed are dropped at the next write, and a cache file that cannot be read counts as empty.
+ * Each entry keeps the tag of the object it was read from (the store's ETag when present, otherwise size and time), and
+ * is used only while the listing shows the same tag: a header that was deleted and stored again is read again. Entries
+ * whose keys are no longer listed are dropped at the next write, and a cache file that cannot be read counts as empty.
  */
 export type CachedHeader = { tag: string; value: unknown };
 export interface CommitHeaderCache {

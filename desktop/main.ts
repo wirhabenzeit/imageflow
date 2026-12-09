@@ -1367,8 +1367,8 @@ function watchNetwork() {
 /**
  * Pushes from iCloud (#284): a database subscription with silent pushes, and the app registered for remote
  * notifications. A push names the database, not a book, so every open book looks at the remote, as on focus; a book's
- * look over iCloud reads only what changed in its zone. Inert where it fails: a bucket, an unsigned or unentitled
- * build, an iCloud that cannot be reached. Tried again when the backend changes to iCloud, on wake, and on network recovery.
+ * look over iCloud reads only what changed in its zone. Inert where it fails: a store without pushes, an unsigned or
+ * unentitled build, an iCloud that cannot be reached. Tried again when the backend changes to iCloud, on wake, and on network recovery.
  */
 let pushesRegistered: Promise<boolean> | undefined;
 function registerSyncPushes() {
@@ -1706,7 +1706,7 @@ async function libraryRow(bookId: string) {
  */
 let librarySizes: { key: string; sizes: Map<string, { read: Promise<BookUsage>; at: number }> } | undefined;
 const sizesKept = 5 * 60_000;
-/** What a book takes up on the remote (#307): two at a time, since over a bucket each is a listing of the whole book. */
+/** What a book takes up on the remote (#307): two at a time, since without a change feed each is a listing of the whole book. */
 const sizeReads = limited(2);
 async function librarySize(bookId: string, refresh: boolean) {
   const key = JSON.stringify(usableBackend(settings.value.sync) ?? null);
@@ -2572,7 +2572,12 @@ void app.whenReady().then(async () => {
   const ownChannel = releaseChannel(app.getVersion());
   settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), { ...defaultSettings, updateChannel: ownChannel ?? 'stable' }, ownChannel === 'stable');
   recents = new RecentDocuments(join(app.getPath('userData'), 'recent-documents.json'));
-  await Promise.all([settings.load(), recents.load()]);
+  await Promise.all([
+    settings.load(),
+    recents.load(),
+    // Clean up any encrypted S3 access-key store left behind by pre-1.0 betas.
+    rm(join(app.getPath('userData'), 'sync-credentials.json'), { force: true }).catch(() => undefined),
+  ]);
   // Whether this build may use iCloud (signed with its entitlements and provisioning profile), asked once: without
   // them iCloud is not offered, and a setting that names it leaves sync off.
   setICloudEntitled(!!(await Promise.resolve().then(() => cloudKit()?.status()).catch(() => undefined))?.entitled);

@@ -5,15 +5,15 @@ import { dirname, join } from 'node:path';
 
 /**
  * The object store a sync remote is built on (ADR 0012, section 2). `StoreRemote` (desktop/sync-remote.ts) implements
- * everything sync needs over these few operations, so a transport implements only this: a folder and memory here, an
- * S3-compatible bucket and ImageFlow Cloud later.
+ * everything sync needs over these few operations, so a transport implements only this: a folder and memory here, and
+ * iCloud (CloudKit) in `desktop/sync-store-cloudkit.ts`.
  *
- * Keys are `/`-separated paths (`requireStoreKey`); a prefix is the start of a key, as in S3, and not a folder. The
+ * Keys are `/`-separated paths (`requireStoreKey`); a prefix is the start of a key, not a filesystem folder. The
  * conformance suite (tests/sync-store-conformance.ts) is the contract in executable form: every store runs it.
  */
 export type StoreSource = Uint8Array | { file: string };
 export type StoreObject = { size: number; lastModified: Date };
-/** `etag`, where the store has one, changes whenever the object under the key is replaced (S3's ETag). */
+/** `etag`, where the store has one, changes whenever the object under the key is replaced. */
 export type StoreEntry = StoreObject & { key: string; etag?: string };
 export type TransferOptions = {
   /** Stops the transfer, also one that is running; it then rejects with the signal's reason and leaves nothing behind:
@@ -47,7 +47,7 @@ export interface SyncStore {
   list(prefix: string): Promise<StoreEntry[]>;
   /**
    * The immediate child prefixes of `prefix` that hold an object, sorted: `listPrefixes('books/')` gives
-   * `books/<bookId>/` for every book without listing its objects (S3's `Delimiter=/`).
+   * `books/<bookId>/` for every book without listing its objects.
    */
   listPrefixes(prefix: string): Promise<string[]>;
   /** Deletes objects. Keys the store does not have are ignored. */
@@ -69,7 +69,7 @@ export interface SyncStore {
   changes?(bookId: string, token?: string): Promise<StoreChanges | undefined>;
   /**
    * Asks the store to tell this Mac when anything changes (iCloud: a database subscription with silent pushes, #284).
-   * Optional: a bucket has no push, and its books sync on open, focus and idle alone.
+   * Optional: a store without push notifications leaves it out, and its books sync on open, focus, wake and poll.
    */
   subscribe?(): Promise<void>;
 }
@@ -84,9 +84,9 @@ export class ChangeTokenExpiredError extends Error {
 
 /**
  * A store that cannot be used now, as opposed to one that answered: offline or timed out (`unavailable`), one that
- * refuses this Mac's credentials (`sign-in`), one whose settings name no bucket there (`settings`: a missing bucket, a
- * wrong region or endpoint), or a Mac whose clock is too far off for signed requests (`clock`). Settings → Sync fixes
- * `sign-in` and `settings`. The message says so in words for the status bar, and never carries a credential.
+ * needs the user to sign in (`sign-in`, e.g. signed out of iCloud), one whose sync settings are unusable (`settings`),
+ * or a Mac whose clock is too far off (`clock`). Settings → Sync fixes `sign-in` and `settings`. The message says so in
+ * words for the status bar, and never carries a secret.
  */
 export type StoreAccessReason = 'unavailable' | 'sign-in' | 'settings' | 'clock';
 export class StoreAccessError extends Error {

@@ -107,7 +107,7 @@ export interface SyncRemote {
   listBook(bookId: string, folder?: BookFolder, options?: { full?: boolean }): Promise<StoreEntry[]>;
   /**
    * What a book takes up, in bytes, with the part that is originals (the Sync window; #285, #307). Of a book deleted from
-   * sync, what is left of it. Over a store with a change feed it comes from the key index; over a bucket it lists the book.
+   * sync, what is left of it. Over a store with a change feed it comes from the key index; otherwise it lists the book.
    */
   usage(bookId: string): Promise<BookUsage>;
   /**
@@ -138,9 +138,9 @@ export interface SyncRemote {
   /**
    * The tombstone of a book deleted from sync, or undefined. Throws `NewerSyncFormatError` for one a newer version wrote.
    * Asked right after the book's commits were listed (a sync, a status), it is answered from that listing where it
-   * says: the one listing of a sync over a bucket, which holds `deleted.json` when there is one, or the key index the
-   * change feed just brought up to date, which has commits only while the book is not deleted (deleting it removes its
-   * commits first). Otherwise, and with `fresh`, the store is asked.
+   * says: the one listing of a sync over a store without a change feed, which holds `deleted.json` when there is one, or
+   * the key index the change feed just brought up to date, which has commits only while the book is not deleted (deleting
+   * it removes its commits first). Otherwise, and with `fresh`, the store is asked.
    */
   bookTombstone(bookId: string, options?: { fresh?: boolean;
     /** For a status: answered only from what was listed; over a store without a feed, outside a sync, not asked at all. */
@@ -423,7 +423,7 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
       if (own !== undefined) { values[index] = own; ownUsed = true; return []; }
       return [index];
     });
-    // A few at a time: over a bucket each is a request.
+    // A few at a time: each uncached commit header is a read against the store.
     for (let start = 0; start < missing.length; start += 8) {
       await Promise.all(missing.slice(start, start + 8).map(async (index) => { values[index] = await this.json(listed[index].key); }));
     }
@@ -591,7 +591,7 @@ export class StoreRemote<Store extends SyncStore = SyncStore> implements SyncRem
 
   async bookTombstone(bookId: string, { fresh = false, listedOnly = false }: { fresh?: boolean; listedOnly?: boolean } = {}) {
     if (!fresh && !await this.mayHaveTombstone(bookId)) return undefined;
-    // A status over a bucket asks nothing more: a sync reads the tombstone from its listing before it pushes.
+    // A status over a store without a change feed asks nothing more: a sync reads the tombstone from its listing before it pushes.
     if (listedOnly && !this.store.changes && !this.sessions.get(bookId)?.listing) return undefined;
     const tombstone = readBookTombstone(await this.json(tombstoneKey(bookId)));
     const found = tombstone?.bookId === bookId ? tombstone : undefined;

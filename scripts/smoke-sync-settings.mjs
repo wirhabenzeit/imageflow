@@ -5,9 +5,9 @@
 //   Syncing and Sync Now, shows storage size and unused tooltip, toggles Sync automatically, turns sync off, and keeps
 //   a second book opted out until switched on.
 // - A settings file naming iCloud in a build without iCloud entitlements leaves sync off and says so.
-// - A legacy beta settings file naming S3 loads cleanly with sync off and preserves other settings.
+// - A legacy beta settings file naming S3 loads cleanly with sync off, preserves other settings, and removes any leftover sync-credentials.json.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
@@ -214,7 +214,9 @@ try {
   assert.equal((await plain.start.evaluate(() => window.imageflow.libraryRemote())).value, null, 'the library lists no remote');
   await closeApp(app);
 
-  // 4. A legacy beta settings file naming S3 loads cleanly with sync off and keeps other settings.
+  // 4. A legacy beta settings file naming S3 loads cleanly with sync off, keeps other settings, and cleans up sync-credentials.json.
+  const staleCredentials = join(profile, 'sync-credentials.json');
+  await writeFile(staleCredentials, JSON.stringify({ entries: {} }));
   await writeFile(join(profile, 'settings.json'), JSON.stringify({ appearance: 'dark', sync: { kind: 's3', endpoint: 'https://s3.example.com', region: 'auto', bucket: 'books' } }));
   app = await launch(false);
   const migrated = await openSettings(app, 'sync');
@@ -222,6 +224,7 @@ try {
   const loaded = (await migrated.settings.evaluate(() => window.imageflow.getSettings())).value;
   assert.equal(loaded?.appearance, 'dark');
   assert.equal(loaded?.sync, undefined);
+  await assert.rejects(() => access(staleCredentials), { code: 'ENOENT' });
   await closeApp(app);
   app = undefined;
   console.log('Sync settings smoke passed.');

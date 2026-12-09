@@ -12,8 +12,7 @@ import { join } from 'node:path';
  * took, how it ended); betas write it, other versions only with `IMAGEFLOW_SYNC_TRACE=1`.
  *
  * An operation is one call of the store (`timedStore`), not one request on the network: a store may make several for
- * it (S3 looks before it puts, iCloud makes a book's zone before its first record, and both try again), all within the
- * operation's time.
+ * it (iCloud makes a book's zone before its first record, and retries transient failures), all within the operation's time.
  *
  * Runs are told apart through the asynchronous context they run in (`traced`), so operations of several books syncing at
  * once each count for their own. A run started inside another counts with that one, as a phase of it.

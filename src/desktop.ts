@@ -85,9 +85,9 @@ export type SyncStatus = {
    * Originals a commit named a week or more ago that never arrived, in words: which Mac never uploaded them (#283).
    */
   neverUploaded?: string;
-  /** With `unavailable`: the remote refused this Mac's credentials, which Settings → Sync fixes. */
+  /** With `unavailable`: the remote requires sign-in (such as signing in to iCloud), which Settings → Sync explains. */
   signIn?: true;
-  /** With `unavailable`: the settings name no bucket there (missing, another region or endpoint); Settings → Sync fixes it. */
+  /** With `unavailable`: the configured sync settings cannot be used as-is; Settings → Sync fixes it. */
   checkSettings?: true;
 };
 /**
@@ -269,7 +269,7 @@ export type RecentDocument = { id: string; path: string; title: string; openedAt
   syncExcluded?: true };
 /**
  * The books on the configured remote (#283), from one listing: each by its lineage, deleted from sync (`deleted`, its
- * tombstone) or marked by a newer ImageFlow (`newer`). `name` is what the app calls the backend ("iCloud", the bucket).
+ * tombstone) or marked by a newer ImageFlow (`newer`). `name` is what the app calls the backend ("iCloud", or the folder name).
  */
 export type LibraryRemote = { remoteId: string; name: string; books: { bookId: string; deleted?: true; newer?: true }[] };
 /**
