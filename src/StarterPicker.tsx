@@ -56,7 +56,7 @@ export function StarterPicker({ api }: { api?: DesktopApi }) {
     if (event.key === 'Escape' && !busy) void api?.chooseStarter();
   }}>
     <header><h1>New Book</h1></header>
-    <div className="starter-list">
+    <div className={'starter-list' + (overflow.below ? ' more-below' : '')}>
     <div ref={scroller} onScroll={measure} className={'starter-choices' + (overflow.above ? ' more-above' : '') + (overflow.below ? ' more-below' : '')}
       role="listbox" aria-label="Template" aria-busy={busy}>
       {!entries && !error && <p className="muted">Loading templates…</p>}

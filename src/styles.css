@@ -1101,7 +1101,9 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .starter-picker > header { flex: none; }
 .starter-picker h1 { font-size: 20px; margin: 0; }
 .starter-list { position: relative; display: flex; flex: 1; min-height: 0; margin: 0 -24px; }
-.starter-choices { display: block; flex: 1; min-height: 0; overflow: auto; padding: 0 12px 0 24px; border-block: 1px solid transparent; }
+.starter-choices { display: block; flex: 1; min-height: 0; overflow: auto; padding: 0 12px 0 24px; border-block: 1px solid transparent;
+  /* Arrow keys keep the selection clear of the pinned group heading and the More templates button. */
+  scroll-padding-top: 34px; scroll-padding-bottom: 44px; }
 /* macOS hides overlay scrollbars until a scroll, so this list keeps a visible one: it says there is more. */
 .starter-choices::-webkit-scrollbar { width: 12px; }
 .starter-choices::-webkit-scrollbar-track { background: transparent; }
@@ -1110,7 +1112,10 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .studio .starter-more { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2; padding: 4px 14px; border-radius: 999px;
   background: var(--popup-surface); color: var(--text); box-shadow: 0 1px 2px #0002, 0 4px 14px #0003, 0 0 0 1px var(--edge); }
 .starter-choices.more-above { border-top-color: var(--edge); }
-.starter-choices.more-below { border-bottom-color: var(--edge); mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), #0004); }
+.starter-choices.more-below { border-bottom-color: var(--edge); }
+/* An overlay rather than a mask on the list, so the hairline and the scrollbar stay crisp. */
+.starter-list.more-below::after { content: ''; position: absolute; left: 0; right: 12px; bottom: 1px; z-index: 1; height: 48px; pointer-events: none;
+  background: linear-gradient(transparent, var(--panel-surface)); }
 .starter-group h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 10px 0 6px; font-size: 12px; color: var(--muted); background: var(--panel-surface); }
 .starter-group + .starter-group { margin-top: 8px; }
 .starter-group h2 .count { margin-left: 6px; font-weight: 400; opacity: .7; font-variant-numeric: tabular-nums; }
@@ -1119,7 +1124,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .starter-picker footer { display: flex; align-items: center; gap: 8px; flex: none; }
 .starter-picker footer .spacer { flex: 1; }
 .starter-start { display: flex; align-items: center; gap: 14px; margin: 0; padding: 0; border: 0; font-size: 12px; }
-.starter-notice { flex: none; max-height: 54px; overflow: auto; color: var(--muted); font-size: 12px; margin: 0; }
+.starter-notice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; flex: none; max-height: 54px; overflow: auto; color: var(--muted); font-size: 12px; margin: 0; }
 .starter-notice:empty { display: none; }
 .starter-start legend { float: left; padding: 0; color: var(--muted); }
 .starter-start label { display: flex; align-items: center; gap: 5px; }
