@@ -75,6 +75,9 @@ test('a cover text is a placement of its own, never part of a chain inside the b
   const unset = book('flap', undefined);
   unset.project.cover!.definition = 'gone';
   assert.deepEqual(textAssignments(unset, template).cover, []);
+  // Nor does a format without a cover: a cover saved for another format is not shown, so it places no text.
+  assert.deepEqual(textAssignments(book('flap', undefined), { ...template, coverFormats: {} }).cover, []);
+  assert.deepEqual(textAssignments(book('flap', undefined), { ...template, unknownChoice: true } as typeof template).cover, []);
 });
 
 test('ctx.book.texts lists cover placements after the pages\', and texts only the cover places after the book\'s', () => {

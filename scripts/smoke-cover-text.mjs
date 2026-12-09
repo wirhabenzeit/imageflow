@@ -83,7 +83,7 @@ try {
     .filter(({ code }) => /^text-/.test(code)).map(({ code, location }) => ({ code, cover: !!location?.cover, box: location?.box }));
   assert.deepEqual(await coverFindings(), [], 'The cover check flows the text that fits');
 
-  // An agent puts a long text on the cover, which is also on a page: it does not fit there, and the page is unaffected.
+  // An agent puts a long text on the cover: it does not fit there. (A text on the cover and a page: tests/cover-text.test.ts.)
   const { revision } = await call('inspect_book', { project: handle, view: 'summary' });
   const result = await call('apply_book_changes', { project: handle, expectedRevision: revision, idempotencyKey: 'long', label: 'Long blurb',
     operations: [{ op: 'assign_source', cover: true, box: 'blurb', kind: 'text', source: 'long' }] });
@@ -96,7 +96,25 @@ try {
   assert.deepEqual(await coverFindings(), [{ code: 'text-overflow', cover: true, box: 'blurb' }], 'The cover check reports it too');
   const sources = (await call('inspect_book', { project: handle, view: 'sources', kind: 'text' })).items;
   assert.ok(sources.find(({ id }) => id === 'long').usage.some(({ cover }) => cover), 'The text is used on the cover');
-  console.log('Cover text flow, composition, overflow finding, cover check and agent assignment passed.');
+  // Measured as a Markdown box with its text, not as a photo box.
+  const inspected = (await call('check_book', { project: handle, cover: true, inspect: { cover: true, box: 'blurb' } })).render.inspection.items;
+  assert.deepEqual(inspected.map(({ id, kind, source, print }) => ({ id, kind, source, print })), [{ id: 'blurb', kind: 'markdown', source: 'long', print: undefined }]);
+
+  // Synthetic cover fixtures fill the cover's Markdown box, so their long text overflows it.
+  const fixture = async (item) => (await call('check_book', { project: handle,
+    fixtures: { cover: { layout: 'wrapPhoto', format: 'blurbJacket', pages: 52 }, cases: [item] } })).fixtures.diagnostics
+    // The long-text case fills the string parameters too, which overflow their own nodes (text-overflows-box).
+    .filter(({ code }) => /^text-/.test(code) && code !== 'text-overflows-box').map(({ code, location }) => ({ code, cover: !!location?.cover, box: location?.box }));
+  assert.deepEqual(await fixture('long-text'), [{ code: 'text-overflow', cover: true, box: 'blurb' }], 'The long-text fixture fills the cover box');
+
+  // The Inspector's layout previews of the cover flow its text too.
+  await window.locator('.cover-thumb').click();
+  await window.waitForFunction(() => {
+    const frame = document.querySelector('iframe.book-frame-layouts[data-current][data-ready]:not([aria-hidden])');
+    return frame && new URL(frame.src).searchParams.get('spread') === '.cover';
+  });
+  await window.frameLocator('iframe.book-frame-layouts[data-current]').locator('[data-spread="wrapPhoto"] [data-box="blurb"]', { hasText: 'Paragraph 1 ' }).waitFor();
+  console.log('Cover text flow, composition, overflow finding, cover check, agent assignment, inspection, fixtures and layout previews passed.');
 } catch (error) {
   failed = true;
   if (window && !window.isClosed()) {

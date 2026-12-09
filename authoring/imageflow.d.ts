@@ -971,7 +971,8 @@ export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'sid
   interiorPageCount: number;
   geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>;
 };
-export type CoverLayout = {
+/** `C` is the compositions a cover Markdown box may name; `defineTemplate` checks them against `compositions`. */
+export type CoverLayout<C extends string = string> = {
   label: string;
   /** Format IDs this layout supports. Omit to offer it for every cover format in the template. */
   formats?: string[];
@@ -983,7 +984,7 @@ export type CoverLayout = {
    * finding. `composition` names one of the template's `compositions`, as on a page.
    */
   boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls } |
-    { type: 'markdown'; label: string; composition?: string; parameters?: Parameters; controls?: Controls }>;
+    { type: 'markdown'; label: string; composition?: C; flowOrder?: undefined; parameters?: Parameters; controls?: Controls }>;
   /** Elements as a spread layout declares them: an element editor opens over the cover as it does on a page. */
   elements?: Record<string, ElementDeclaration>;
   render: (context: CoverRenderContext) => ImageFlowNode;
@@ -1127,7 +1128,7 @@ type TemplateBase<D extends Parameters, L extends string = string, C extends str
   /** Physical cover specifications keyed by interior format ID. Use 'default' for a single format. */
   coverFormats?: Record<string, CoverFormat>;
   /** One layout per exterior sheet, separate from the document's page and spread layouts. */
-  coverLayouts?: Record<string, CoverLayout>;
+  coverLayouts?: Record<string, CoverLayout<NoInfer<C>>>;
 };
 /**
  * The spreads a new book starts with, in order. Without it, a new book starts with no spreads and the editor asks for
@@ -1331,8 +1332,11 @@ export const box: {
   photo<const P extends Parameters = {}>(label: string, parameters?: P & ParametersChecked<P>, options?: { controls?: Controls<keyof P & string> }):
     { type: 'photo'; label: string; parameters: P; controls?: Controls<keyof P & string> };
   /** `composition` names one of the template's `compositions` for the text that starts in this box. */
-  markdown<const P extends Parameters = {}, const C extends string = never>(label: string, options?: { flowOrder?: number; composition?: C; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string> }):
-    { type: 'markdown'; label: string; parameters: P; flowOrder?: number; controls?: Controls<keyof P & string> } & ([C] extends [never] ? { composition?: undefined } : { composition: C });
+  markdown<const P extends Parameters = {}, const C extends string = never, const O extends number = never>(label: string, options?: { flowOrder?: O; composition?: C; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string> }):
+    { type: 'markdown'; label: string; parameters: P; controls?: Controls<keyof P & string> }
+      // Inferred from `options` only, never from where the box is used, so an omitted option stays absent.
+      & ([NoInfer<C>] extends [never] ? { composition?: undefined } : { composition: NoInfer<C> })
+      & ([NoInfer<O>] extends [never] ? { flowOrder?: undefined } : { flowOrder: NoInfer<O> });
   /**
    * Several photo boxes with explicit IDs, typed without casts: `boxes: box.photos(['one', 'two'], (id, i) => 'Photo ' + (i + 1))`.
    * The IDs are saved identities, so list them literally and never derive them from content.

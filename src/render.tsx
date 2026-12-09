@@ -2471,16 +2471,21 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
   configureRenderedImages({ ...printPictures('preview'), pixelRatio: 0.5 });
   configureRenderedImages({ pictureScopes: book.template.pictureScopes, templateHash: book.template.hash, standIns: true });
   const index = bookIndex(book, template, sequence);
-  const { positions } = textAssignments(book, template);
+  // Each preview places the cover's texts as that layout would: a text kept for another layout shows in its box there.
+  const candidates = Object.keys(covers.spreads).map((definition) =>
+    ({ definition, texts: textAssignments({ ...book, project: { ...book.project, cover: { ...state, definition } } }, template) }));
   let renderError: unknown;
   const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
-  flushSync(() => react.render(<>{Object.keys(covers.spreads).map((definition) =>
+  flushSync(() => react.render(<>{candidates.map(({ definition, texts }) =>
     <div className="if-spread-container" data-layout-units={2} data-span="spread" data-spread={definition} data-layout={definition} key={definition}
       data-current-layout={definition === state.definition ? '' : undefined}>
-      <CoverSheet book={book} template={covers} cover={{ ...state, definition }} geometry={cover.geometry} interiorPages={interiorPages} index={index} positions={positions} />
+      <CoverSheet book={book} template={covers} cover={{ ...state, definition }} geometry={cover.geometry} interiorPages={interiorPages} index={index} positions={texts.positions} />
     </div>)}</>));
   if (renderError) throw renderError;
   await settle(decodable(root));
+  // As the spreads' previews do (renderLayouts), each flows its texts; a preview has nowhere to report what it finds.
+  const containers = root.querySelectorAll<HTMLElement>('.if-spread-container');
+  candidates.forEach(({ texts }, n) => flowCoverTexts(covers, book, texts.cover, coverTextBoxes(containers[n]), [], []));
   const sheets = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].map((container) =>
     ({ spread: container.dataset.spread!, sheet: container.querySelector<HTMLElement>('.if-cover-sheet')! }));
   layoutBook(root, sheets, 'layouts', { ...resolveFormat(template.format), spreadWidth: cover.geometry.sheet.width });
@@ -2598,10 +2603,14 @@ async function renderPhysicalCover(root: HTMLElement, book: RenderProject, templ
       const box = kind === 'box';
       const parameters = (box ? layout.boxes[id] : layout.elements[id]).parameters;
       const prefix = (box ? 'boxes.' : 'elements.') + id + '.';
-      return { cover: true, id, kind: box ? 'photo' : 'element', boundsMm: measuredBounds(node, sheet, { spreadWidth: geometry.sheet.width }),
+      // A cover box is a photo box or a Markdown box (cover-text), measured as a spread's is (inspectElements).
+      const type = box ? layout.boxes[id].type as 'photo' | 'markdown' : 'element';
+      const source = box ? state.boxes[id]?.photo ?? state.boxes[id]?.text : undefined;
+      const photo = type === 'photo' ? state.boxes[id]?.photo : undefined;
+      return { cover: true, id, kind: type, boundsMm: measuredBounds(node, sheet, { spreadWidth: geometry.sheet.width }),
         typography: typographyOf(node), upright: upright(node, sheet), editPaths: Object.keys(parameters).map((key) => prefix + key),
-        ...(box && state.boxes[id]?.photo ? { source: state.boxes[id].photo,
-          print: renderedPrint(node.dataset.ppi, book.photos[state.boxes[id].photo!], placementIn(state.boxes[id], state.definition), ownSizeMm(node)) } : {}) };
+        ...(source ? { source } : {}),
+        ...(photo ? { print: renderedPrint(node.dataset.ppi, book.photos[photo], placementIn(state.boxes[id], state.definition), ownSizeMm(node)) } : {}) };
     });
     inspection = { cover: true, coordinateSpace: 'sheet-bleed-mm', items, total: nodes.length,
       nextOffset: inspect.offset + items.length < nodes.length ? inspect.offset + items.length : null };

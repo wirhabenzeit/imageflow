@@ -35,7 +35,9 @@ export function textAssignments(book: RenderProject, template: Template) {
   }
   const cover: TextTarget[] = [];
   const state = book.project.cover;
-  const covers = state && template.coverLayouts ? coverTemplate(template).spreads : undefined;
+  // Only a format with a cover shows one (coverOf in render.tsx): a cover saved for another format places nothing.
+  const covered = !(template as { unknownChoice?: boolean }).unknownChoice && !!template.coverFormats && Object.hasOwn(template.coverFormats, template.formatId);
+  const covers = state && covered && template.coverLayouts ? coverTemplate(template).spreads : undefined;
   const layout = state && covers && Object.hasOwn(covers, state.definition) ? covers[state.definition] : undefined;
   if (state && layout) for (const [box, { composition }] of markdownBoxes(layout.boxes)) {
     const source = state.boxes[box]?.text;
