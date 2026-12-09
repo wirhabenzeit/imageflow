@@ -20,6 +20,7 @@ import { assetPageLabels, assetUsage } from '../src/asset-usage';
 import { watchLinkedFiles } from './providers/files';
 import { app, dialog, shell } from 'electron';
 import type { BrowserWindow } from 'electron';
+import type { DockTask } from './dock-progress';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { watch } from 'node:fs';
@@ -648,6 +649,8 @@ export class DocumentSession {
   static sendingDelay = 0;
   /** Told when automatic sync has pending or running work, so the app can hold off macOS App Nap until it finishes. */
   syncActive?: (active: boolean) => void;
+  /** Registers a counted long-running task with the app-wide Dock progress bar (#305). */
+  dockProgress?: (owner: BrowserWindow) => DockTask;
   readonly autoSync = new AutoSync({
     allowed: () => this.autoAllowed(),
     blocked: () => this.pullBlocked(),
@@ -1374,11 +1377,18 @@ export class DocumentSession {
     this.copyJob = job;
     // The window's own task clears its status when it ends; only what is still running is reported. The count is of
     // the originals its sources render, such as Lightroom's; the files copied besides them are quick.
-    const progress = (value: TaskProgress) => { if (!owner.isDestroyed()) owner.webContents.send(channels.progress, value); };
+    const dock = this.dockProgress?.(owner);
+    const progress = (value: TaskProgress) => {
+      if (!owner.isDestroyed()) owner.webContents.send(channels.progress, value);
+      dock?.update(value.done, value.total);
+    };
     progress({ text: label, cancel: true });
     try {
       return await task({ signal: job.signal, progress: ({ done, total }) => { if (total && done < total) progress({ text: label, done, total, cancel: true }); } });
-    } finally { if (this.copyJob === job) this.copyJob = undefined; }
+    } finally {
+      dock?.finish();
+      if (this.copyJob === job) this.copyJob = undefined;
+    }
   }
   cancelCheck() { this.checkJob?.abort(); }
   /** Where template packages are installed, outside every book; set by the app. */
@@ -2211,12 +2221,18 @@ export class DocumentSession {
       else files.push(path);
     }
     const noun = request.kind === 'photo' ? 'photos' : request.kind === 'markdown' ? 'texts' : 'files';
+    const dock = report ? this.dockProgress?.(owner) : undefined;
     const progress = report ? ({ done, total, saving }: ImportProgress) => {
       if (owner.isDestroyed()) return;
       owner.webContents.send(channels.progress, saving ? { text: 'Adding ' + total + ' ' + (total === 1 ? noun.slice(0, -1) : noun) + ' to the book…' }
         : total > 1 ? { text: 'Importing ' + noun, done, total } : { text: 'Importing ' + noun.slice(0, -1) + '…' });
+      if (!saving && total > 1) dock?.update(done, total);
     } : undefined;
-    const { book: next, imported, copied, createdDirectories, counts } = await importIntoProject(book, request, [...new Set(files)], progress, checkpoint, fromPhotos.locators, this.menuState?.layoutBoxes);
+    let importedResult: Awaited<ReturnType<typeof importIntoProject>>;
+    try {
+      importedResult = await importIntoProject(book, request, [...new Set(files)], progress, checkpoint, fromPhotos.locators, this.menuState?.layoutBoxes);
+    } finally { dock?.finish(); }
+    const { book: next, imported, copied, createdDirectories, counts } = importedResult;
     for (const file of [...createdDirectories, ...copied]) {
       const path = relative(book.folder, file);
       this.importedWrites.set(path, await fingerprint(file), this.observedChanges.has(path));
@@ -2340,7 +2356,11 @@ export class DocumentSession {
     const coverId = withCover && book.project.cover ? randomUUID() : undefined;
     if (coverId) this.renders.set(coverId, { book: this.marked(book), mode: 'export', network: () => this.originsFor(book), pictures: this.previewPictures });
     // Cancel stops an export at any stage.
-    const progress = (stage: string, count?: { done: number; total: number }) => { if (!owner.isDestroyed()) owner.webContents.send(channels.progress, stage ? { text: stage, ...count, cancel: true } : ''); };
+    const dock = this.dockProgress?.(owner);
+    const progress = (stage: string, count?: { done: number; total: number }) => {
+      if (!owner.isDestroyed()) owner.webContents.send(channels.progress, stage ? { text: stage, ...count, cancel: true } : '');
+      if (stage && count) dock?.update(count.done, count.total);
+    };
     try {
       const query = new URLSearchParams({ view: 'proof', per: String(perPage), title: book.project.title || name,
         date: new Date().toLocaleDateString(app.getLocale(), { dateStyle: 'medium' }) });
@@ -2357,6 +2377,7 @@ export class DocumentSession {
       throw error;
     } finally {
       progress('');
+      dock?.finish();
       this.renders.delete(id);
       if (coverId) this.renders.delete(coverId);
     }
@@ -2366,7 +2387,11 @@ export class DocumentSession {
     const before = await this.projectSession.inputs.capture();
     const privateCache = await mkdtemp(join(this.cache, 'export-'));
     // Cancel stops an export at any stage.
-    const progress = (stage: string, count?: { done: number; total: number }) => { if (!owner.isDestroyed()) owner.webContents.send(channels.progress, stage ? { text: stage, ...count, cancel: true } : ''); };
+    const dock = this.dockProgress?.(owner);
+    const progress = (stage: string, count?: { done: number; total: number }) => {
+      if (!owner.isDestroyed()) owner.webContents.send(channels.progress, stage ? { text: stage, ...count, cancel: true } : '');
+      if (stage && count) dock?.update(count.done, count.total);
+    };
     try {
       // Placed photos without a file are materialized first, where their provider can produce them now (ADR 0011, §4):
       // the export prints them from full-resolution originals instead of as proofs. Cancel stops it between photos.
@@ -2412,7 +2437,10 @@ export class DocumentSession {
         progress('');
         this.renders.delete(id);
       }
-    } finally { await rm(privateCache, { recursive: true, force: true }); }
+    } finally {
+      dock?.finish();
+      await rm(privateCache, { recursive: true, force: true });
+    }
   }
 
   async checkOpenBook(book: OpenProject, request: AuthoringCheckRequest, externalSignal?: AbortSignal,

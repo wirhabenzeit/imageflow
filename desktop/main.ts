@@ -54,6 +54,7 @@ import { captureBookPreview, checkBookRender } from './preview';
 import { maxPreviewEdge, PreviewError } from '../src/preview';
 import { askForPhotosAccess, chooseSyncTip, DocumentSession, macName, photosPrivacySettings } from './document-session';
 import { BookDownloads } from './downloads';
+import { DockProgress } from './dock-progress';
 import { cloneFromRemote, coverToOffer, describeSync, downloadName, originalsAway, unavailableStatus } from './sync-engine';
 import { BookDeletedError, BookDeleteError, BookNotDeletedError, remoteTips } from './sync-remote';
 import type { BookUsage, SyncRemote } from './sync-remote';
@@ -797,6 +798,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
       document.syncService = syncService;
       document.syncAutomatically = () => settings.value.syncAutomatically !== false;
       document.syncActive = (active) => setSyncPowerBlock(tracked, active);
+      document.dockProgress = (owner) => dockProgress.begin(owner);
       const editing = document;
       document.textEditorsOpen = () => markdownWindows.windows().some((window) => markdownWindows.documentFor(window) === editing);
       document.syncExcluded = await syncExcludedBook(folder);
@@ -1760,9 +1762,12 @@ async function syncBooks(): Promise<SyncBook[]> {
 const downloadedBooks = new Set<string>();
 /** The books being downloaded (#305): the app's, so closing the window one was started in does not end it. */
 const downloads = new BookDownloads(() => publishDownloads());
+/** Single app-wide Dock progress aggregator shared across all windows and downloads (#305). */
+const dockProgress = new DockProgress(() => BrowserWindow.getAllWindows());
 function publishDownloads() {
   const value = downloads.list();
   for (const window of libraryWindows()) window.webContents.send(channels.downloadsChanged, value);
+  dockProgress.updateDownloads(value, libraryWindows());
 }
 /** Books whose Download is asking where to save (or which version): asked once, whichever window asks. */
 const choosingDownload = new Set<string>();

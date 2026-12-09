@@ -135,6 +135,12 @@ try {
     assert.doesNotMatch(await start.locator('.start-status').textContent(), /Downloading/);
     await app.evaluate(() => { globalThis.answerPanel(); });
   };
+  const startWin = await app.browserWindow(start);
+  await startWin.evaluate((owner) => {
+    const original = owner.setProgressBar.bind(owner);
+    owner.__dockProgress = [];
+    owner.setProgressBar = (value, options) => { owner.__dockProgress.push(value); return original(value, options); };
+  });
   await row.getByRole('button', { name: 'Download…', exact: true }).click();
   await answerPanel();
   // The row counts (#305), the rest of the window stays usable, and Cancel leaves nothing behind.
@@ -145,9 +151,15 @@ try {
   await row.getByRole('button', { name: 'Download…', exact: true }).waitFor();
   assert.equal(await start.locator('.start-status').textContent(), '', 'a cancel is no failure');
   assert.deepEqual(await readdir(downloads), [], 'a cancelled download leaves nothing behind');
+  const cancelProgress = await startWin.evaluate((owner) => owner.__dockProgress.splice(0));
+  assert.ok(cancelProgress.some((value) => value > 0 && value <= 1), 'Dock progress showed during download: ' + JSON.stringify(cancelProgress));
+  assert.equal(cancelProgress.at(-1), -1, 'Dock progress cleared on cancel: ' + JSON.stringify(cancelProgress));
   await row.getByRole('button', { name: 'Download…', exact: true }).click();
   await answerPanel();
   editor = await nextEditor(app, before);
+  const doneProgress = await startWin.evaluate((owner) => owner.__dockProgress.splice(0));
+  assert.ok(doneProgress.some((value) => value > 0 && value <= 1), 'Dock progress showed during completed download: ' + JSON.stringify(doneProgress));
+  assert.equal(doneProgress.at(-1), -1, 'Dock progress cleared on completion: ' + JSON.stringify(doneProgress));
   assert.equal((await current(editor)).project.bookId, bookId);
   await statusIs(editor, 'in-sync');
   assert.deepEqual(await readdir(downloads), ['Field Notes.imageflow'], 'the copy is where the panel said');
