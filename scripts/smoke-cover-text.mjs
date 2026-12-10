@@ -26,16 +26,14 @@ try {
   // The starter's back cover text becomes a Markdown box with a composition that reads the document and the header.
   const templateFile = join(folder, 'template/index.tsx');
   let template = await readFile(templateFile, 'utf8');
-  template = replace(template, "      boxes: { hero: { type: 'photo', label: 'Cover photo' } },\n      render: ({ cover, PhotoBox, Text }) => {",
-    "      boxes: { hero: { type: 'photo', label: 'Cover photo' }, blurb: { type: 'markdown', label: 'Back text', composition: 'blurb' } },\n" +
-    "      render: ({ cover, PhotoBox, MarkdownBox, Text }) => {");
-  template = replace(template, "{back && <Text presentation=\"inline\" parameter=\"backText\" rect={{ ...back, x: back.x + 16, y: 36, width: back.width - 32, height: 70 }}",
+  template = replace(template, "      boxes: { hero: box.photo('Cover photo') },\n      render: ({ cover, document, geometry: g, PhotoBox, Text }) => {",
+    "      boxes: { hero: box.photo('Cover photo'), blurb: { type: 'markdown', label: 'Back text', composition: 'blurb' } },\n" +
+    "      render: ({ cover, document, geometry: g, PhotoBox, MarkdownBox, Text }) => {");
+  template = replace(template, "{back && <Text presentation=\"inline\" paragraphs parameter=\"backText\" className=\"cover-copy\"\n              rect={{ ...back, x: back.x + 16, y: 36, width: back.width - 32, height: 70 }} />}",
     "<MarkdownBox id=\"blurb\" rect={{ ...back, x: back.x + 16, y: 36, width: back.width - 32, height: 70 }} style={{ fontSize: '14pt', lineHeight: 1.4 }} />\n" +
-    "            {back && <Text presentation=\"inline\" parameter=\"backText\" rect={{ ...back, x: back.x + 16, y: 110, width: back.width - 32, height: 20 }}");
-  template = replace(template, '\n  coverLayouts: {', `
-  compositions: {
-    blurb: ({ blocks, meta }) => <><p className="blurb-title">{String(meta.title ?? '')}</p>{blocks.map((block) => block.node)}</> },
-  coverLayouts: {`);
+    "            {back && <Text presentation=\"inline\" paragraphs parameter=\"backText\" className=\"cover-copy\"\n              rect={{ ...back, x: back.x + 16, y: 110, width: back.width - 32, height: 20 }} />}");
+  template = replace(template, '\n  compositions: {', `\n  compositions: {
+    blurb: ({ blocks, meta }) => <><p className="blurb-title">{String(meta.title ?? '')}</p>{blocks.map((block) => block.node)}</>,`);
   await writeFile(templateFile, template);
   await writeFile(join(folder, 'texts/blurb.md'), '---\ntitle: On the back\n---\n\nA week on *Senja* in March.\n');
   await writeFile(join(folder, 'texts/long.md'), Array.from({ length: 30 }, (_, i) => 'Paragraph ' + (i + 1) +

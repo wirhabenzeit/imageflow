@@ -3,7 +3,7 @@
   "title": "Typography",
   "template": {
     "id": "imageflow-typography",
-    "version": "0.2.0"
+    "version": "0.2.1"
   },
   "params": {},
   "texts": {
@@ -13,6 +13,7 @@
     { "id": "twotone", "definition": "twotone", "params": {}, "boxes": {} },
     { "id": "story", "definition": "story", "params": {}, "boxes": { "hero": { "photo": "shore" }, "body": { "text": "story" } } },
     { "id": "plate", "definition": "plate", "params": {}, "boxes": { "hero": { "photo": "sunset" } } },
+    { "id": "cropped", "definition": "cropped", "params": {}, "boxes": {} },
     { "id": "vertical", "definition": "vertical", "params": {}, "boxes": {} },
     { "id": "fit", "definition": "fit", "params": {}, "boxes": {} },
     { "id": "effects", "definition": "effects", "params": {}, "boxes": {} }
