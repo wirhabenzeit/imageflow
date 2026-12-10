@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { mm, printFormat } from '../src/format';
 import type { TemplateInfo } from '../src/desktop';
 import { MemoryStore } from '../desktop/sync-store';
@@ -37,6 +37,10 @@ async function template(root: string, name: string, id: string, version: string,
   return folder;
 }
 const yes = async () => true;
+// The controller unrefs its timers (they must not hold the app open). A test awaiting a scheduled run would otherwise
+// see an empty event loop and be cancelled, depending on what else the process happened to be doing.
+const keepAlive = setInterval(() => {}, 60_000);
+after(() => clearInterval(keepAlive));
 
 async function mac(work: string, name: string, store: SyncStore, remoteId: string, validator = validate) {
   const root = join(work, name);
