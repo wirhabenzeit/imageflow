@@ -4,6 +4,7 @@ import type { DesktopApi } from './desktop';
 import { TemplatePreview } from './TemplatePreview';
 import { describeImport, templateFormatSummary } from './library';
 import { useListSelection } from './list-selection';
+import { useScrollEdges } from './useScrollEdges';
 import type { LibraryImportResult } from './library';
 import type { useLibrary } from './useLibrary';
 
@@ -16,6 +17,7 @@ export function TemplateSettings({ api, library }: { api?: DesktopApi; library: 
   const list = useListSelection(entries?.map(({ id }) => id) ?? [], (id) => entries?.find((entry) => entry.id === id)?.label ?? id, false);
   const selected = list.selected[0] ?? entries?.[0]?.id;
   const entry = entries?.find(({ id }) => id === selected);
+  const detail = useScrollEdges<HTMLElement>([entry]);
   async function run(task: () => Promise<void>) {
     setBusy(true); setMessage(''); setResults([]);
     try { await task(); } catch { setMessage('Could not update the library. Please try again.'); } finally { setBusy(false); }
@@ -71,9 +73,9 @@ export function TemplateSettings({ api, library }: { api?: DesktopApi; library: 
           <TemplatePreview api={api} entry={item} natural image /><strong>{item.label}</strong><span className="muted">{item.version}</span>
         </div>)}
       </div>
-      <section className="template-detail" aria-label="Template details">
+      <section ref={detail.ref} onScroll={detail.measure} className={'template-detail' + detail.className} aria-label="Template details">
         {entry && <>
-          <TemplatePreview api={api} entry={entry} natural />
+          <TemplatePreview api={api} entry={entry} natural image />
           <h2 title={entry.source === 'imported' ? entry.id : undefined}>{entry.label} <small className="muted">{entry.version}</small></h2>
           {entry.description && <p>{entry.description}</p>}
           <dl><dt>Formats</dt><dd title={entry.formats.join('\n')}>{templateFormatSummary(entry)}</dd>

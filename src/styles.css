@@ -179,8 +179,10 @@ body { margin: 0; }
 .cover-guides > div { position: absolute; }
 .cover-fold-avoidance { position: absolute; background: #d9ae192b; }
 .canvas { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; background: var(--canvas-surface); container-type: size; }
-/* Page outlines carry selection; the pane only needs a quiet keyboard-focus edge. */
-.canvas { outline: none; }
+/* Page outlines carry selection; the pane only needs a quiet keyboard-focus edge. Clicks there select boxes and
+   spreads, never text: a double click would otherwise paint the browser's text highlight over the whole spread. */
+.canvas { outline: none; user-select: none; -webkit-user-select: none; }
+.canvas :is(input, textarea, [contenteditable]:not([contenteditable="false"])) { user-select: text; -webkit-user-select: text; }
 .canvas:focus-visible:not([data-pointer-focus]) { outline: 1px solid var(--edge); outline-offset: -1px; }
 .canvas:not(:has(.stage)) { display: grid; place-items: center; }
 /* A whole number of pixels: the book frame is then exactly as wide inside as the app measures it, wherever the stage
@@ -1107,14 +1109,19 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .starter-choices { display: block; flex: 1; min-height: 0; overflow: auto; padding: 0 12px 0 24px; border-block: 1px solid transparent;
   /* Arrow keys keep the selection clear of the pinned group heading and the More templates button. */
   scroll-padding-top: 34px; scroll-padding-bottom: 44px; }
-/* macOS hides overlay scrollbars until a scroll, so this list keeps a visible one: it says there is more. */
-.starter-choices::-webkit-scrollbar { width: 12px; }
-.starter-choices::-webkit-scrollbar-track { background: transparent; }
-.starter-choices::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: color-mix(in srgb, var(--muted) 55%, transparent) padding-box; }
-.starter-choices::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+/* macOS hides overlay scrollbars until a scroll, so these areas keep a visible one: it says there is more. */
+:is(.starter-choices, .template-detail)::-webkit-scrollbar { width: 12px; }
+:is(.starter-choices, .template-detail)::-webkit-scrollbar-track { background: transparent; }
+:is(.starter-choices, .template-detail)::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: color-mix(in srgb, var(--muted) 55%, transparent) padding-box; }
+:is(.starter-choices, .template-detail)::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
 .studio .starter-more { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2; padding: 4px 14px; border-radius: 999px;
   background: var(--popup-surface); color: var(--text); box-shadow: 0 1px 2px #0002, 0 4px 14px #0003, 0 0 0 1px var(--edge); }
-.starter-choices.more-above { border-top-color: var(--edge); }
+/* With group headings, the pinned heading carries the top edge: the hairline goes under it, not above it. */
+.starter-choices.more-above:not(:has(.starter-group > h2)) { border-top-color: var(--edge); }
+.starter-group > h2 { container-type: scroll-state; }
+@container scroll-state(stuck: top) {
+  .starter-group > h2::after { content: ''; position: absolute; left: -24px; right: -12px; bottom: 0; height: 1px; background: var(--edge); }
+}
 .starter-choices.more-below { border-bottom-color: var(--edge); }
 /* An overlay rather than a mask on the list, so the hairline and the scrollbar stay crisp. */
 .starter-list.more-below::after { content: ''; position: absolute; left: 0; right: 12px; bottom: 1px; z-index: 1; height: 48px; pointer-events: none;
@@ -1148,8 +1155,10 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .template-library-row .starter-page i { height: 2px; }
 .template-library-row .starter-page i:first-child { height: 10px; margin-bottom: 2px; }
 .template-library-row:focus-visible, .asset-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.template-detail { min-width: 0; overflow: auto; padding-right: 4px; font-size: 12px; }
-.template-detail > .template-preview { height: 160px; }
+.template-detail { min-width: 0; overflow: auto; padding: 8px 4px 12px 0; border-block: 1px solid transparent; font-size: 12px; }
+.template-detail.more-above { border-top-color: var(--edge); }
+.template-detail.more-below { border-bottom-color: var(--edge); }
+.template-detail > .template-preview { height: 160px; overflow: visible; }
 .template-detail h2 { font-size: 16px; }
 .template-detail h2 small { font-size: 12px; font-weight: 400; }
 .template-detail h3 { margin: 16px 0 5px; font-size: 12px; }
