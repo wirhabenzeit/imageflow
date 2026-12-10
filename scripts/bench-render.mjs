@@ -1,4 +1,3 @@
-import { testBook, menuAction } from './ui-actions.mjs';
 // Measures editor rendering cost (issue #11): time from one edit to every book frame being ready, memory, and
 // rapid consecutive edits. Builds a book from the starter spreads, optionally with a distinct photo per box.
 //
@@ -13,13 +12,14 @@ import { testBook, menuAction } from './ui-actions.mjs';
 // --visible   show the window; hidden windows skip painting and can understate the cost
 // --repeat    timed single edits, reported as the median (default 1)
 // --settle    milliseconds to wait after opening before editing, for background work such as the cover (default 1500)
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { copySample } from '../desktop/sample-book.mjs';
+import { benchBook } from './bench-book.mjs';
+import { testBook } from './ui-actions.mjs';
 
 const { values } = parseArgs({ options: {
   spreads: { type: 'string', default: '15' }, unique: { type: 'boolean' }, visible: { type: 'boolean' },
@@ -28,28 +28,7 @@ const { values } = parseArgs({ options: {
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'bench-'));
 const project = join(work, 'Book.imageflow');
-await copySample(join(root, 'sample', 'starter'), project);
-const data = JSON.parse(await readFile(join(project, 'project.json'), 'utf8'));
-const [first, ...middle] = data.spreads.slice(0, -1);
-const body = [];
-while (body.length < Number(values.spreads) - 2) body.push({ ...structuredClone(middle[body.length % middle.length]), id: 's' + body.length });
-data.spreads = [first, ...body, data.spreads.at(-1)];
-let photos = 4;
-if (values.unique) {
-  const index = JSON.parse(await readFile(join(project, 'photos.json'), 'utf8'));
-  photos = 0;
-  // Boxes of a spread layout, and of the page layouts of a sheet shown as two pages.
-  const states = (spread) => [spread, spread.pages?.left, spread.pages?.right].filter(Boolean);
-  for (const spread of data.spreads) for (const box of states(spread).flatMap((state) => Object.values(state.boxes ?? {}))) {
-    if (!box.photo || !index[box.photo]) continue;
-    const id = 'u' + photos++;
-    await cp(join(project, index[box.photo].path), join(project, 'photos', id + '.jpg'));
-    index[id] = { ...index[box.photo], path: 'photos/' + id + '.jpg' };
-    box.photo = id;
-  }
-  await writeFile(join(project, 'photos.json'), JSON.stringify(index, null, 2));
-}
-await writeFile(join(project, 'project.json'), JSON.stringify(data, null, 2));
+const { spreads, pages, photos } = await benchBook(project, { spreads: Number(values.spreads), unique: values.unique });
 
 const app = await _electron.launch({
   executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
@@ -84,6 +63,18 @@ try {
     document.querySelector('iframe.book-frame-' + view + '[data-current][data-ready]'), view).then(() => { openViewMs[view] = Date.now() - start; })));
   await allReady();
   const openMs = Date.now() - start;
+  // Since 37bcc441 the views show before their pictures have loaded. Also time until the thumbnails near the screen
+  // are drawn (the frame loads pictures only near the screen); until then the first open waited for every thumbnail.
+  const thumbs = w.frameLocator('iframe.book-frame-thumbs[data-current]').locator('body');
+  let thumbsShownMs;
+  while (Date.now() - start < 300000) {
+    const { total, loaded } = await thumbs.evaluate(() => {
+      const images = [...document.images].filter((img) => img.getAttribute('src'));
+      return { total: images.length, loaded: images.filter((img) => img.complete && img.naturalWidth).length };
+    }).catch(() => ({ total: 0, loaded: -1 }));
+    if (total && loaded === total) { thumbsShownMs = Date.now() - start; break; }
+    await w.waitForTimeout(50);
+  }
   // Photo requests during the open, by view: how many, and when they started and finished (Resource Timing).
   const openRequests = {};
   for (const frame of w.frames()) {
@@ -117,6 +108,8 @@ try {
   // A document parameter changes every page, so the whole book re-renders, as after most edits.
   if (await w.locator('.template-controls').getAttribute('open') === null) await w.locator('.template-controls > summary').click();
   const pageNumbers = w.getByRole('checkbox', { name: 'Page numbers', exact: true });
+  // Clicks the element itself: a click at its coordinates lands on the spread list when Book settings has just moved.
+  const toggle = () => pageNumbers.evaluate((input) => input.click());
   let peakMB = idleMB;
   const sampler = setInterval(() => { memoryMB().then((value) => { peakMB = Math.max(peakMB, value); }, () => {}); }, 100);
   const edits = [];
@@ -126,7 +119,7 @@ try {
       [view, document.querySelector('iframe.book-frame-' + view + '[data-current]')?.getAttribute('src')])), views);
     marks = [];
     start = Date.now();
-    await pageNumbers.click();
+    await toggle();
     const ms = {};
     for (const view of views) {
       await w.waitForFunction(({ view, old }) => {
@@ -160,9 +153,22 @@ try {
   const shows = async (numbered) => (await book.locator('.folio').count().catch(() => -1) > 0) === numbered;
   const expected = !await pageNumbers.isChecked();
   start = Date.now();
-  for (let i = 0; i < 5; i++) await pageNumbers.click();
+  // Waits for each click to show before the next, not for its render.
+  for (let i = 0; i < 5; i++) {
+    const was = await pageNumbers.isChecked();
+    await toggle();
+    const clicked = Date.now();
+    while (await pageNumbers.isChecked() === was) {
+      if (Date.now() - clicked > 10000) throw new Error('Rapid edit ' + (i + 1) + ' did not register within 10 s.');
+      await w.waitForTimeout(5);
+    }
+  }
   while (!await shows(expected)) {
-    if (Date.now() - start > 30000) throw new Error('The last of five rapid edits did not appear within 30 s.');
+    if (Date.now() - start > 30000) {
+      const state = { checked: await pageNumbers.isChecked(), expected, folios: await book.locator('.folio').count().catch(() => -1),
+        params: (await w.evaluate(() => window.imageflow.currentProject())).value?.params };
+      throw new Error('The last of five rapid edits did not appear within 30 s: ' + JSON.stringify(state));
+    }
     await w.waitForTimeout(25);
   }
   const rapid5Ms = Date.now() - start;
@@ -180,7 +186,7 @@ try {
   await allReady(again);
   const reopenMs = Date.now() - start;
   console.log(JSON.stringify({
-    spreads: data.spreads.length, pages: 2 + body.length * 2, photos, openMs, reopenMs, openViewMs, openSteps, openRequests, process: viewProcess, editMs, stepMs, idleMB, peakMB, rapid5Ms,
+    spreads, pages, photos, openMs, thumbsShownMs, reopenMs, openViewMs, openSteps, openRequests, process: viewProcess, editMs, stepMs, idleMB, peakMB, rapid5Ms,
     finalCorrect, images,
   }));
 } finally {

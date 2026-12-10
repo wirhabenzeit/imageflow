@@ -257,9 +257,13 @@ export function Field({ param, value, change, description, compact = false }: { 
   const [draft, setDraft] = useState<Value>();
   const [invalid, setInvalid] = useState(false);
   const typing = useRef(false);
+  // The last value sent while its save is on the way. A change back to the saved value before that save arrives is
+  // a change too: compared with the saved value alone, switching on and off again quickly kept it on.
+  const sent = useRef<{ value: Value }>(undefined);
   // A new saved value replaces what the field shows, unless the user is typing in it. Lists compare by content, as
   // each render resolves them to a new array.
   useEffect(() => {
+    sent.current = undefined;
     if (typing.current) return;
     setDraft(undefined);
     setInvalid(false);
@@ -274,7 +278,9 @@ export function Field({ param, value, change, description, compact = false }: { 
     setDraft(next);
     const valid = isParameterValue(param, next);
     setInvalid(!valid);
-    if (valid && !sameValue(next, value)) change(next);
+    if (!valid || sameValue(next, sent.current ? sent.current.value : value)) return;
+    sent.current = { value: next };
+    change(next);
   }
   const compactLists = useContext(CompactListsContext);
   // A list in a one-line place is its own "Tracks (n)" button, which names it.

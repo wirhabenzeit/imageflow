@@ -1,0 +1,311 @@
+{
+ "machine": "Apple M4 Pro, 14 cores, 48 GB, macOS 27.2.1; Node 22.22.0, Electron 45.2.3, React 19.2.3; hidden windows (IMAGEFLOW_HIDE_WINDOW=1)",
+ "commit": "12f7ebb6 (1.0.0-beta.45 + #479)",
+ "command": "IMAGEFLOW_PROFILE=1 build; node scripts/bench-render.mjs --spreads N --unique --repeat 5 --settle 20000",
+ "runs": [
+  {
+   "spreads": 21,
+   "pages": 40,
+   "photos": 32,
+   "openMs": 961,
+   "thumbsShownMs": 1004,
+   "reopenMs": 516,
+   "openViewMs": {
+    "book": 685,
+    "layouts": 837,
+    "thumbs": 958
+   },
+   "openSteps": {
+    "book": {
+     "data": 15,
+     "template": 45,
+     "index": 5,
+     "react": 21,
+     "pictures": 0,
+     "decode": 40,
+     "findings": 145,
+     "validate": 2,
+     "flow": 17,
+     "text-checks": 7,
+     "layout": 7,
+     "output": 360
+    },
+    "thumbs": {
+     "data": 6,
+     "template": 23,
+     "index": 5,
+     "react": 19,
+     "pictures": 0,
+     "decode": 16,
+     "findings": 1,
+     "validate": 2,
+     "flow": 17,
+     "text-checks": 7,
+     "layout": 7,
+     "output": 773
+    },
+    "layouts": {
+     "data": 1,
+     "template": 4
+    }
+   },
+   "openRequests": {},
+   "process": {
+    "thumbs": "own",
+    "book": "own",
+    "layouts": "own"
+   },
+   "editMs": {
+    "book": 160,
+    "thumbs": 162,
+    "layouts": 213
+   },
+   "stepMs": {
+    "thumbs": {
+     "data": 1,
+     "template": 5,
+     "index": 1,
+     "react": 6,
+     "pictures": 0,
+     "decode": 7,
+     "findings": 1,
+     "validate": 1,
+     "flow": 9,
+     "text-checks": 5,
+     "layout": 5,
+     "output": 5
+    },
+    "book": {
+     "data": 1,
+     "template": 4,
+     "index": 1,
+     "react": 6,
+     "pictures": 0,
+     "decode": 14,
+     "findings": 10,
+     "validate": 1,
+     "flow": 10,
+     "text-checks": 5,
+     "layout": 5,
+     "output": 9
+    },
+    "layouts": {
+     "data": 1,
+     "template": 4
+    }
+   },
+   "idleMB": 1604,
+   "peakMB": 1783,
+   "rapid5Ms": 191,
+   "finalCorrect": true,
+   "images": {
+    "boxes": 31,
+    "loaded": 3
+   }
+  },
+  {
+   "spreads": 61,
+   "pages": 120,
+   "photos": 109,
+   "openMs": 1174,
+   "thumbsShownMs": 1221,
+   "reopenMs": 581,
+   "openViewMs": {
+    "book": 607,
+    "layouts": 729,
+    "thumbs": 1170
+   },
+   "openSteps": {
+    "book": {
+     "data": 22,
+     "template": 50,
+     "index": 7,
+     "react": 30,
+     "pictures": 0,
+     "decode": 50,
+     "findings": 56,
+     "validate": 4,
+     "flow": 20,
+     "text-checks": 15,
+     "layout": 15,
+     "output": 333
+    },
+    "thumbs": {
+     "data": 7,
+     "template": 25,
+     "index": 7,
+     "react": 27,
+     "pictures": 0,
+     "decode": 22,
+     "findings": 2,
+     "validate": 3,
+     "flow": 22,
+     "text-checks": 14,
+     "layout": 15,
+     "output": 948
+    },
+    "layouts": {
+     "data": 2,
+     "template": 5
+    }
+   },
+   "openRequests": {},
+   "process": {
+    "thumbs": "own",
+    "book": "own",
+    "layouts": "own"
+   },
+   "editMs": {
+    "book": 190,
+    "thumbs": 192,
+    "layouts": 252
+   },
+   "stepMs": {
+    "book": {
+     "data": 2,
+     "template": 4,
+     "index": 2,
+     "react": 13,
+     "pictures": 0,
+     "decode": 4,
+     "findings": 12,
+     "validate": 2,
+     "flow": 12,
+     "text-checks": 11,
+     "layout": 14,
+     "output": 12
+    },
+    "thumbs": {
+     "data": 2,
+     "template": 4,
+     "index": 2,
+     "react": 13,
+     "pictures": 0,
+     "decode": 5,
+     "findings": 1,
+     "validate": 2,
+     "flow": 14,
+     "text-checks": 11,
+     "layout": 13,
+     "output": 8
+    },
+    "layouts": {
+     "data": 2,
+     "template": 5
+    }
+   },
+   "idleMB": 1706,
+   "peakMB": 1992,
+   "rapid5Ms": 325,
+   "finalCorrect": true,
+   "images": {
+    "boxes": 105,
+    "loaded": 3
+   }
+  },
+  {
+   "spreads": 151,
+   "pages": 300,
+   "photos": 271,
+   "openMs": 1225,
+   "thumbsShownMs": 1289,
+   "reopenMs": 941,
+   "openViewMs": {
+    "book": 845,
+    "layouts": 1057,
+    "thumbs": 1198
+   },
+   "openSteps": {
+    "book": {
+     "data": 23,
+     "template": 83,
+     "index": 17,
+     "react": 136,
+     "pictures": 5,
+     "decode": 59,
+     "findings": 132,
+     "validate": 6,
+     "flow": 26,
+     "text-checks": 61,
+     "layout": 44,
+     "output": 385
+    },
+    "thumbs": {
+     "data": 7,
+     "template": 24,
+     "index": 7,
+     "react": 47,
+     "pictures": 0,
+     "decode": 40,
+     "findings": 3,
+     "validate": 5,
+     "flow": 25,
+     "text-checks": 59,
+     "layout": 46,
+     "output": 826
+    },
+    "layouts": {
+     "data": 2,
+     "template": 5
+    }
+   },
+   "openRequests": {},
+   "process": {
+    "thumbs": "own",
+    "book": "own",
+    "layouts": "own"
+   },
+   "editMs": {
+    "book": 330,
+    "thumbs": 331,
+    "layouts": 407
+   },
+   "stepMs": {
+    "book": {
+     "data": 2,
+     "template": 4,
+     "index": 3,
+     "react": 28,
+     "pictures": 0,
+     "decode": 20,
+     "findings": 12,
+     "validate": 4,
+     "flow": 17,
+     "text-checks": 54,
+     "layout": 37,
+     "longtasks": 1,
+     "longestTask": 112,
+     "output": 11
+    },
+    "thumbs": {
+     "data": 3,
+     "template": 4,
+     "index": 4,
+     "react": 28,
+     "pictures": 0,
+     "decode": 19,
+     "findings": 3,
+     "validate": 4,
+     "flow": 17,
+     "text-checks": 54,
+     "layout": 36,
+     "longtasks": 1,
+     "longestTask": 119,
+     "output": 9
+    },
+    "layouts": {
+     "data": 2,
+     "template": 5
+    }
+   },
+   "idleMB": 1923,
+   "peakMB": 2312,
+   "rapid5Ms": 416,
+   "finalCorrect": true,
+   "images": {
+    "boxes": 261,
+    "loaded": 3
+   }
+  }
+ ]
+}

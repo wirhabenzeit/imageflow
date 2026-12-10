@@ -123,6 +123,17 @@ try {
   await saveState(() => button('Undo').click(), (data) => data.params.theme === oldTheme);
   await saveState(() => button('Redo').click(), (data) => data.params.theme === 'dark');
   await saveState(() => window.getByRole('checkbox', { name: 'Page numbers', exact: true }).uncheck(), (data) => data.params.showPageNumbers === false);
+  // On and off again before the first change has saved: the second click is a change too, back to the saved value.
+  // Until the fix, only the first was sent and the book stayed with page numbers.
+  await changed(() => window.getByRole('checkbox', { name: 'Page numbers', exact: true }).evaluate((input) => { input.click(); input.click(); }));
+  for (let last = '', still = 0; still < 10; await new Promise((resolve) => setTimeout(resolve, 100))) {
+    const revision = await window.locator(frame).getAttribute('data-revision');
+    still = revision === last ? still + 1 : 0;
+    last = revision;
+  }
+  await ready();
+  assert.equal((await read()).params.showPageNumbers, false, 'switching on and off quickly ends off');
+  assert.equal(await window.getByRole('checkbox', { name: 'Page numbers', exact: true }).isChecked(), false);
 
   await window.getByRole('button', { name: 'Pages 6–7 · Photo and story' }).click();
   await window.locator('[data-spread="arriving"][aria-current="page"]').waitFor();
