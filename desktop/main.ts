@@ -3096,6 +3096,11 @@ void app.whenReady().then(async () => {
   };
   ipcMain.handle(channels.syncBooks, (event) => forSync(event, syncBooks));
   ipcMain.handle(channels.syncTemplates, (event) => forSync(event, async () => templateSync?.status() ?? { templates: [] }));
+  // The status after the merge (or its failure, which the controller has already put in the status).
+  ipcMain.handle(channels.syncTemplatesHere, (event) => forSync(event, async () => {
+    await templateSync?.adopt().catch(() => {});
+    return templateSync?.status() ?? { templates: [] };
+  }));
   ipcMain.handle(channels.syncBookStatus, (event, id: unknown) => forSync(event, async (): Promise<SyncStatus | null> => {
     const entry = await recents.get(String(id));
     const { folder } = await documentIdentity(entry.path);
@@ -3447,10 +3452,13 @@ void app.whenReady().then(async () => {
       if (patch && typeof patch === 'object' && 'agentAccess' in patch) throw new Error('Change agent access in Settings → Agents.');
       const previousChannel = settings.value.updateChannel;
       const previous = settings.value.sync;
+      const wasAutomatic = settings.value.syncAutomatically !== false;
       const value = await settings.update(patch);
       if (JSON.stringify(value.sync) !== JSON.stringify(previous)) {
         syncBackendChanged();
       }
+      // Books catch up as they come to the front; the library, which has no window of its own, catches up now.
+      else if (!wasAutomatic && value.syncAutomatically !== false) templateSync?.resumed();
       nativeTheme.themeSource = value.appearance;
       updates.setAutomatic(value.automaticUpdates);
       if (value.updateChannel !== previousChannel && value.automaticUpdates) updates.check();
@@ -3476,6 +3484,8 @@ void app.whenReady().then(async () => {
       const next = { kind: 'folder' as const, path };
       const value = await settings.update({ sync: next, ...syncSetupPatch(previous, next) });
       if (JSON.stringify(value.sync) !== JSON.stringify(previous)) { syncBackendChanged(); showSync(); }
+      // The same folder chosen again is still an explicit choice: the template library may adopt a folder it moved to.
+      else templateSync?.backendChanged();
       for (const window of appWindows()) if (!window.isDestroyed()) window.webContents.send(channels.settingsChanged, value);
       return { value };
     } catch (error) { return { error: errorMessage(error) }; }

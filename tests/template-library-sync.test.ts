@@ -554,8 +554,8 @@ test('a changed account pauses automatic template sync, is reported once, and re
     // The Apple Account changed underneath, without a choice in Settings.
     connection = { remoteId: otherRemote, store: second };
     await assert.rejects(controller.syncNow(), TemplateLibraryRemoteChangedError);
-    assert.equal(controller.status().paused, true);
-    assert.match(controller.status().problem ?? '', /Settings → Sync/);
+    assert.equal(controller.status().paused, 'remote');
+    assert.match(controller.status().problem ?? '', /Sync Templates Here/);
     const before = connects;
     controller.focused();
     controller.notified();
@@ -570,6 +570,143 @@ test('a changed account pauses automatic template sync, is reported once, and re
     assert.equal((await second.list(templateLibraryOperationsPrefix)).length, 1, 'the chosen backend was adopted');
     assert.deepEqual(controller.status(), { templates: [] });
     assert.ok(statuses.length >= 2);
+    await controller.shutdown();
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
+/** A controller over one in-memory store, counting what it asks of the remote. */
+function counted(store: MemoryStore) {
+  const calls = { connect: 0, list: 0, get: 0 };
+  const list = store.list.bind(store);
+  const get = store.get.bind(store);
+  store.list = async (...args) => { calls.list++; return list(...args); };
+  store.get = async (...args) => { calls.get++; return get(...args); };
+  return calls;
+}
+
+test('Sync Templates Here adopts a changed account without a change in Settings', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  const first = new MemoryStore();
+  const second = new MemoryStore();
+  let connection = { remoteId, store: first };
+  try {
+    const a = await mac(work, 'a', first, remoteId);
+    await a.import('travel', '1.0.0');
+    const controller = new TemplateLibrarySyncController({
+      library: a.library,
+      connect: async (): Promise<SyncConnection> => ({ remote: {} as SyncConnection['remote'], remoteId: connection.remoteId, name: 'test', objects: { store: connection.store } }),
+      stateFile: join(a.root, 'sync-state.json'), scratchFolder: a.root, backendKey: () => 'icloud', automatic: () => true,
+      onError: () => {}, timings: { saved: 0, poll: 60_000, focus: 0 },
+    });
+    await controller.syncNow();
+    connection = { remoteId: 'bd1e2a2c-43c0-45b6-b26d-03f07d275b88', store: second };
+    await assert.rejects(controller.syncNow(), TemplateLibraryRemoteChangedError);
+    assert.equal(controller.status().paused, 'remote');
+    // iCloud is still the setting: the Sync window's button, not Settings, is the answer.
+    assert.deepEqual(await controller.adopt(), { uploaded: 1, imported: 0, removed: 0, failed: [] });
+    assert.deepEqual(controller.status(), { templates: [] });
+    assert.equal((await second.list(templateLibraryOperationsPrefix)).length, 1);
+    await controller.shutdown();
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
+test('a steady-state pass lists the remote but reads no operation it has read before', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  const store = new MemoryStore();
+  try {
+    const a = await mac(work, 'a', store, remoteId);
+    const b = await mac(work, 'b', store, remoteId);
+    await a.import('travel', '1.0.0');
+    await a.import('school', '1.0.0');
+    await a.sync();
+    const calls = counted(store);
+    const controller = new TemplateLibrarySyncController({
+      library: b.library,
+      connect: async (): Promise<SyncConnection> => ({ remote: {} as SyncConnection['remote'], remoteId, name: 'test', objects: { store } }),
+      stateFile: join(b.root, 'sync-state.json'), scratchFolder: b.root, backendKey: () => 'folder', automatic: () => false,
+    });
+    assert.equal((await controller.syncNow())?.imported, 2);
+    const reads = calls.get;
+    assert.ok(reads >= 2);
+    await controller.syncNow();
+    await controller.syncNow();
+    assert.equal(calls.get, reads, 'unchanged winners are not fetched again');
+    // A new winner is read once.
+    await a.import('travel', '2.0.0');
+    await a.sync();
+    const beforeChange = calls.get;
+    assert.equal((await controller.syncNow())?.imported, 1);
+    assert.ok(calls.get > beforeChange);
+    const afterChange = calls.get;
+    await controller.syncNow();
+    assert.equal(calls.get, afterChange);
+    // What this Mac uploads itself is not read back either.
+    await b.import('travel', '3.0.0');
+    assert.equal((await controller.syncNow())?.uploaded, 1);
+    const afterUpload = calls.get;
+    await controller.syncNow();
+    assert.equal(calls.get, afterUpload);
+    await controller.shutdown();
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
+test('a failing remote is retried later each time, not at every focus, and at once on resume or Sync Now', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  const store = new MemoryStore();
+  let connects = 0;
+  let offline = true;
+  try {
+    const a = await mac(work, 'a', store, remoteId);
+    await a.import('travel', '1.0.0');
+    const controller = new TemplateLibrarySyncController({
+      library: a.library,
+      connect: async (): Promise<SyncConnection> => {
+        connects++;
+        if (offline) throw new Error('The network is offline.');
+        return { remote: {} as SyncConnection['remote'], remoteId, name: 'test', objects: { store } };
+      },
+      stateFile: join(a.root, 'sync-state.json'), scratchFolder: a.root, backendKey: () => 'icloud', automatic: () => true,
+      onError: () => {}, timings: { saved: 0, poll: 60_000, focus: 0, retry: 60_000 },
+    });
+    await assert.rejects(controller.syncNow(), /offline/);
+    assert.equal(connects, 1);
+    controller.focused();
+    controller.notified();
+    controller.saved();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(connects, 1, 'automatic runs wait out the backoff');
+    controller.resumed();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(connects, 2, 'waking or reconnecting tries again at once');
+    offline = false;
+    assert.equal((await controller.syncNow())?.uploaded, 1, 'Sync Now does not wait');
+    assert.deepEqual(controller.status(), { templates: [] });
+    await controller.shutdown();
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
+test('a remote from a newer ImageFlow pauses automatic template sync', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-template-sync-'));
+  const store = new MemoryStore();
+  let connects = 0;
+  try {
+    const a = await mac(work, 'a', store, remoteId);
+    const operationId = '3d4f201c-b1e9-4bd1-97c1-e849811a39bc';
+    await store.putIfAbsent(templateLibraryOperationKey('travel', operationId, 1), new TextEncoder().encode(JSON.stringify({
+      version: 2, operationId, templateId: 'travel', revision: 1, state: { deleted: true },
+    })));
+    const controller = new TemplateLibrarySyncController({
+      library: a.library,
+      connect: async (): Promise<SyncConnection> => { connects++; return { remote: {} as SyncConnection['remote'], remoteId, name: 'test', objects: { store } }; },
+      stateFile: join(a.root, 'sync-state.json'), scratchFolder: a.root, backendKey: () => 'icloud', automatic: () => true,
+      onError: () => {}, timings: { saved: 0, poll: 60_000, focus: 0, retry: 0 },
+    });
+    await assert.rejects(controller.syncNow(), NewerTemplateLibrarySyncFormatError);
+    assert.equal(controller.status().paused, 'format');
+    controller.focused();
+    controller.resumed();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(connects, 1, 'trying again does not help until ImageFlow is updated');
     await controller.shutdown();
   } finally { await rm(work, { recursive: true, force: true }); }
 });

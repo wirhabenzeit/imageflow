@@ -82,6 +82,7 @@ const api: DesktopApi = {
   showSync: () => ipcRenderer.invoke(channels.showSync),
   syncBooks: () => ipcRenderer.invoke(channels.syncBooks),
   syncTemplates: () => ipcRenderer.invoke(channels.syncTemplates),
+  syncTemplatesHere: () => ipcRenderer.invoke(channels.syncTemplatesHere),
   onSyncBooksChanged: (listener) => listen(channels.syncBooksChanged, listener),
   syncBookStatus: (id) => ipcRenderer.invoke(channels.syncBookStatus, id),
   syncBookSize: (bookId, refresh) => ipcRenderer.invoke(channels.syncBookSize, bookId, refresh),

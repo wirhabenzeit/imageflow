@@ -47,12 +47,18 @@ export type TemplateLibrarySyncOptions = {
   review?: (plan: ImportPlan) => Promise<void>;
   /** A remote change was committed locally; previews are regenerated or invalidated by the app, not synced. */
   applied?: (id: string, kind: 'imported' | 'removed', hash: string) => void;
+  /**
+   * Operations already read from this remote, by key. An operation key names one immutable record, so a winner that did
+   * not change since the last pass is not fetched again: a steady-state pass is one listing and no record reads. Only
+   * records that passed validation are kept, and entries no longer listed are dropped.
+   */
+  operations?: Map<string, TemplateLibraryOperation>;
 };
 
 export class TemplateLibraryRemoteChangedError extends Error {
   readonly code = 'TEMPLATE_SYNC_REMOTE_CHANGED';
   constructor() {
-    super('The template library last synced with another iCloud account or sync folder. Choose the backend again in Settings → Sync to sync this Mac’s library with it. Nothing was uploaded or changed.');
+    super('The template library last synced with another iCloud account or sync folder. Choose Sync Templates Here in the Sync window to sync this Mac’s library with it. Nothing was uploaded or changed.');
     this.name = 'TemplateLibraryRemoteChangedError';
   }
 }
@@ -109,7 +115,7 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
  * be read is not "no remote record": treating it so would re-upload this Mac's older state at the same revision and
  * let it beat the change it could not see. Such a template is held for this pass instead.
  */
-async function readRemote(store: SyncStore, signal?: AbortSignal) {
+async function readRemote(store: SyncStore, signal?: AbortSignal, cache?: Map<string, TemplateLibraryOperation>) {
   const listed = (await store.list(templateLibraryOperationsPrefix)).flatMap((entry) => {
     const match = operationKeyPattern.exec(entry.key);
     if (!match) return [];
@@ -122,8 +128,17 @@ async function readRemote(store: SyncStore, signal?: AbortSignal) {
   const winners = currentTemplateLibraryOperations(listed);
   const current = new Map<string, TemplateLibraryOperationEntry>();
   const held = new Map<string, string>();
+  if (cache) {
+    const listedKeys = new Set(listed.map(({ key }) => key));
+    for (const key of cache.keys()) if (!listedKeys.has(key)) cache.delete(key);
+  }
   for (const [id, listedWinner] of winners) {
     signal?.throwIfAborted();
+    const known = cache?.get(listedWinner.key);
+    if (known) {
+      current.set(id, { key: listedWinner.key, size: listedWinner.size, lastModified: listedWinner.lastModified, operation: known });
+      continue;
+    }
     const bytes = await store.get(listedWinner.key, { signal });
     if (!bytes) { held.set(id, 'Its latest change is not available from sync yet. It will be synced again later.'); continue; }
     let raw: unknown;
@@ -135,6 +150,7 @@ async function readRemote(store: SyncStore, signal?: AbortSignal) {
       held.set(id, 'It has a damaged sync record. It was not changed on this Mac.');
       continue;
     }
+    cache?.set(listedWinner.key, operation);
     current.set(id, { key: listedWinner.key, size: listedWinner.size, lastModified: listedWinner.lastModified, operation });
   }
   return { current, held };
@@ -157,7 +173,7 @@ export async function syncTemplateLibrary(options: TemplateLibrarySyncOptions): 
   if (saved.lastRemoteId && saved.lastRemoteId !== remoteId && !options.adoptRemote) throw new TemplateLibraryRemoteChangedError();
   const baseline: Record<string, SyncedState | undefined> = { ...saved.remotes[remoteId] };
   const initial = await library.importedHashes();
-  const { current: remote, held: unreadable } = await readRemote(store, signal);
+  const { current: remote, held: unreadable } = await readRemote(store, signal, options.operations);
   const scratch = await mkdtemp(join(options.scratchFolder ?? tmpdir(), 'imageflow-template-sync-'));
   const result: TemplateLibrarySyncResult = { uploaded: 0, imported: 0, removed: 0, failed: [] };
   // Templates this pass does not reconcile; each keeps the baseline it had.
@@ -215,6 +231,8 @@ export async function syncTemplateLibrary(options: TemplateLibrarySyncOptions): 
         });
         if (!stored) throw new Error('Its change did not arrive in sync. It will be synced again later.');
         const candidate = { key, ...stored, operation };
+        // This Mac wrote it: the next pass need not read it back.
+        options.operations?.set(key, operation);
         const previous = remote.get(id);
         // A first-sync/offline operation may be concurrent with, or older than, the current remote winner. Uploading it
         // preserves the history but does not make it win locally merely because it was the object most recently written.

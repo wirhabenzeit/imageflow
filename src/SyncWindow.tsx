@@ -226,7 +226,10 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
         {recents && remote !== undefined && !rows.length && <p className="sync-empty">No books on this Mac or in {name}.</p>}
       </div>
     </div>
-    <TemplateProblem status={templates} settings={() => void api?.showSettings('sync')} />
+    <TemplateProblem status={templates} here={api ? async () => {
+      const result = await api.syncTemplatesHere();
+      if ('value' in result) setTemplates(result.value);
+    } : undefined} />
     <footer className="sync-foot">
       <CleanUp key={backend} api={api} disabled={!listing} summary={error || (remote && 'error' in remote ? remote.error : '') || summary} problem={!!error || (!!remote && 'error' in remote)}
         cleaned={() => { counted.current.clear(); for (const bookId of onRemote) { counted.current.add(bookId); recount(bookId); } }} />
@@ -235,16 +238,19 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
 }
 
 /** The imported template library syncs with the account, not with a book: its problems get one line of their own. */
-function TemplateProblem({ status, settings }: { status?: TemplateSyncStatus; settings: () => void }) {
+function TemplateProblem({ status, here }: { status?: TemplateSyncStatus; here?: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
   if (!status || (!status.problem && !status.templates.length)) return null;
   const skipped = status.templates;
-  const text = status.paused ? 'Template sync is paused: this Mac’s library last synced with another account or sync folder.'
+  const text = status.paused === 'remote' ? 'Template sync is paused: this Mac’s library last synced with another account or sync folder.'
     : status.problem ? 'Templates: ' + status.problem
     : skipped.length === 1 ? 'The template “' + skipped[0].id + '” was not synced. ' + skipped[0].message
     : skipped.length + ' templates were not synced: ' + skipped.map(({ id }) => '“' + id + '”').join(', ') + '.';
   return <p className="sync-templates sync-state-problem" role="alert" title={skipped.map(({ id, message }) => id + ': ' + message).join('\n') || status.problem || text}>
     <span>{text}</span>
-    {status.paused && <button onClick={settings}>Open Sync Settings…</button>}
+    {status.paused === 'remote' && here && <button disabled={busy}
+      title="Merges this Mac’s imported templates with the ones synced through this account or folder."
+      onClick={() => { setBusy(true); void here().finally(() => setBusy(false)); }}>Sync Templates Here</button>}
   </p>;
 }
 
