@@ -13,6 +13,7 @@
 // --photo    also Backspace on a selected photo and Undo: edits to one box, with no change to the book's structure.
 //            Their feedback is not measured (the sidebar does not change); the frame on show hides the photo at once.
 // --profile  with a profiling build (IMAGEFLOW_PROFILE=1 npx vite build), also the render steps and pictures drawn
+// --app      an installed ImageFlow.app instead of the staged build (render steps need a profiling build)
 // --template also edits the copy's template, as an agent does: a layout file (index.tsx), the stylesheet and, on the
 //            heavy book, the file that draws the terrain pictures; with --profile it counts the pictures drawn again
 import { appendFile, cp, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
@@ -20,12 +21,12 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import electron from 'electron';
+import { launchTarget } from './bench-book.mjs';
 import { _electron } from 'playwright-core';
 import { testBook } from './ui-actions.mjs';
 import { approveHeavyBook, bookKey, heavyBook } from './heavy-book.mjs';
 
-const { values } = parseArgs({ options: { book: { type: 'string' }, repeat: { type: 'string', default: '3' }, profile: { type: 'boolean' }, template: { type: 'boolean' }, photo: { type: 'boolean' },
+const { values } = parseArgs({ options: { book: { type: 'string' }, repeat: { type: 'string', default: '3' }, profile: { type: 'boolean' }, template: { type: 'boolean' }, photo: { type: 'boolean' }, app: { type: 'string' },
   settle: { type: 'string', default: '30000' } } });
 const root = fileURLToPath(new URL('../', import.meta.url));
 let source; let approvals;
@@ -38,7 +39,7 @@ const book = join(work, basename(source));
 await cp(source, book, { recursive: true });
 await approveHeavyBook(join(work, 'profile'), book, approvals);
 
-const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')] });
+const app = await _electron.launch(launchTarget(values.app, root, ['--user-data-dir=' + join(work, 'profile')]));
 let marks = [];
 if (values.profile) {
   await app.context().exposeBinding('__benchRecord', ({ frame }, record) => { marks.push({ url: frame.url(), at: Date.now(), ...record }); });

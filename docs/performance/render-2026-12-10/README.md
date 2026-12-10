@@ -92,19 +92,55 @@ The same benchmarks on the signed, notarized beta.45 from `/Applications`, with 
 
 Within a few percent of the development build above. Five rapid edits read 93–164 ms instead of 191–416 ms: beta.45 does not have the fix in finding 3, so some of the five clicks are never sent and fewer edits render.
 
+Spread edits on the heavy book (`bench-edits --app --photo`, three runs) and inserts on the Kyrgyzstan book (`bench-insert --app`) also match: first feedback after 68–98 ms, the rendered book after 572–1361 ms, settled within 1.5–2.8 s (no 30 s outliers in this run); an insert shows after 906 and 941 ms, and 1725 ms for the first one after opening.
+
 The soak (20 rounds, 10 reopens) matches as well: the editor window grows from 155 MB to 274 MB over the session (#485), the main process levels off at 780–790 MB (#486), and after closing and reopening the book returns to 1.13 GB closed and 1.72–1.76 GB open every time.
+
+## Painting: a visible window
+
+`trace-visible --app /Applications/ImageFlow.app` on beta.45, three runs, a 21-spread book with the starter's map spread and its real map tiles, on the built-in 120 Hz display. Frames are counted per document from `requestAnimationFrame`, missed frames as intervals over 17 ms (one missed refresh at 120 Hz) and over 33 ms. Per-run data in [visible-trace.json](visible-trace.json); the Chromium traces (about 22 MB each) are not kept, the script writes them again.
+
+| Scenario | Editor window | Book view | Map editor | GPU process |
+|---|---|---|---|---:|
+| Idle, 3 s | 120 fps, none missed | 120 fps, ≤ 1 missed | – | 125 MB |
+| Scroll the canvas through the book, 5 s | 120 fps, none missed | 120 fps, none missed | – | 125 → 210 MB |
+| Select the map spread | 120 fps | 1 missed (max 25 ms) | – | 210 → 130 MB |
+| Open the map editor | 1 missed (max 26–32 ms) | 0–3 missed | 0–2 missed | 138 MB |
+| Pan the map, four drags, 8.5 s | 120 fps, ≤ 1 missed | 100–103 fps; 6–7 missed, 4–5 over 33 ms (max 58–75 ms) | 104–105 fps; 29–33 missed, 19–23 over 33 ms (max 75–117 ms) | 138 → 330–345 MB |
+| Zoom the map with the wheel | none missed | none missed | none missed | 345 → 170 MB |
+| Close the map editor | none missed | none missed | – | 170 → 152 MB |
+
+- **Scrolling the canvas does not drop frames,** with every photo of the book on screen at some point. Compositing it costs the GPU process about 85 MB while it scrolls, released afterwards.
+- **Panning a map drops about one frame in 30, and the book view drops some too.** The map editor runs in the render process of the book, thumbnail and layout frames, as on 17 Nov, so the book view and thumbnails miss 4–7 frames during the pan. The editor window, in its own process, stays at 120 fps. In the trace, the long tasks in that process (168 of the 218 over 30 ms) are animation-frame callbacks running script (the map's drawing and the microtasks after it); painting, compositing and GPU work in them are small.
+- **The GPU process grows to about 340 MB while a map pans** and returns to 150–170 MB when the map editor closes.
+
+## Memory with sync and an agent
+
+`soak-memory --app /Applications/ImageFlow.app --sync --mcp --rounds 20 --reopen 10` on beta.45. The book syncs through the folder backend (`IMAGEFLOW_SYNC_FOLDER=1`, a temporary folder; the same sync engine as iCloud, without CloudKit), and an agent connected through the app's MCP bridge makes five title changes per round, besides the editor's own work; each round ends once the book is in sync again. Data under `soakSyncMcp` in [installed-beta45.json](installed-beta45.json).
+
+| Process (medians) | Without sync and agent, rounds 1–5 → 16–20 | With them, rounds 1–5 → 16–20 | With them, closed, cycles 1–3 → 8–10 |
+|---|---:|---:|---:|
+| Main | 746 → 791 MB | 998 → 1021 MB | 1004 → 1006 MB |
+| Editor window | 199 → 264 MB | 208 → 293 MB | – |
+| Sync window (stays open, hidden) | – | 115 → 126 MB | 127 → 127 MB |
+| Book view and layout picker | 492 → 534 MB | 415 → 453 MB | – |
+| **All** | 2019 → 2192 MB | 2288 → 2458 MB | 1514 → 1517 MB |
+
+- **Sync and an agent add about 230 MB to the main process, once.** It goes from 588 MB to 984 MB in the first round, then stays at 1013–1021 MB for the other 19, and at 1004–1006 MB with the book closed. Its JS heap stays at 21–23 MB, so this is native memory as well, the same kind as #486.
+- **The editor window grows with every edit, the agent's included:** 162 → 304 MB over 20 rounds of 21 edits, about 0.34 MB per edit (#485).
+- **Nothing else grows.** The sync folder stays at 45–47 MB (the snapshots of 420 small edits), closing and reopening the book returns to the same memory every time, and the Sync window's process stays at 126 MB.
 
 ## Not covered yet
 
-- The soak with sync on and an agent making edits over MCP (#338, part 2).
-- A visible-window Chrome Performance trace of map panning and canvas scrolling (#338, part 3). All runs here used hidden windows, which do not paint, so GPU memory and compositing are understated.
-- The heavy-book edits and the Kyrgyzstan insert ran on the development build only; `bench-edits` and `bench-insert` have no `--app` yet.
+- Real iCloud sync (CloudKit) over a long session: the folder backend above runs the same engine, and the release checklist's multi-Mac iCloud validation covers CloudKit itself.
 
 ## Changes in this pass
 
 - `src/Fields.tsx`: a field compares a new value with the last value it sent, while that save is on the way, instead of only the saved value (finding 3). `scripts/smoke-draft.mjs` switches Page numbers on and off within one task and checks the book ends without them.
 - `scripts/soak-memory.mjs` (new): the long-session soak, with `--rounds`, `--reopen`, `--only`, `--idle` and `--out`.
 - `scripts/bench-book.mjs` (new): builds the benchmark book, shared by `bench-render` and `soak-memory`, and the launch target for their new `--app` option, which runs an installed ImageFlow.app.
+- `scripts/trace-visible.mjs` (new): frame intervals per document, GPU memory and a Chromium trace of scrolling the canvas and panning and zooming a map in a visible window.
+- `bench-edits`, `bench-insert`: `--app` too. `soak-memory`: `--sync` (folder backend) and `--mcp` (an agent on the app's bridge).
 - `scripts/bench-render.mjs`: reports when the thumbnails on screen are drawn (`thumbsShownMs`); clicks the Page numbers switch itself rather than at its coordinates, which landed on the spread list while Book settings opened; waits for each of the five rapid edits to show on the switch, not for its render.
 
 ## Method and limits
@@ -122,5 +158,8 @@ node scripts/soak-memory.mjs --rounds 20 --reopen 10 --out .build/soak.json
 node scripts/soak-memory.mjs --rounds 15 --reopen 0 --only edits               # spreads; markdown,assets,presentation
 node scripts/bench-render.mjs --app /Applications/ImageFlow.app --spreads 61 --unique --repeat 5 --settle 20000
 node scripts/soak-memory.mjs --app /Applications/ImageFlow.app --rounds 20 --reopen 10
+node scripts/soak-memory.mjs --app /Applications/ImageFlow.app --sync --mcp --rounds 20 --reopen 10
+node scripts/bench-edits.mjs --app /Applications/ImageFlow.app --photo
+node scripts/trace-visible.mjs --app /Applications/ImageFlow.app --label run-1     # takes the screen for about a minute
 npm run build && node scripts/stage-desktop.mjs                                # restore the normal build
 ```

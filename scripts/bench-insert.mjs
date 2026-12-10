@@ -10,6 +10,7 @@
 // --double   two inserts in a row per run, as a double-click does
 // --profile  write CPU profiles of the render frames created by the first insert to this file
 // --visible  show the window; hidden windows skip painting
+// --app      an installed ImageFlow.app instead of the staged build
 //
 // The book's map sites are trusted without asking, as for the user's own books. With a profiling build, each run also
 // reports the render steps per view (src/render.tsx) and every picture actually drawn, that is, every cache miss.
@@ -17,13 +18,13 @@ import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import electron from 'electron';
+import { launchTarget } from './bench-book.mjs';
 import { _electron } from 'playwright-core';
 import { testBook, menuAction } from './ui-actions.mjs';
 
 const { values } = parseArgs({ options: {
   book: { type: 'string' }, repeat: { type: 'string', default: '3' }, settle: { type: 'string', default: '20000' },
-  visible: { type: 'boolean' }, double: { type: 'boolean' }, profile: { type: 'string' },
+  visible: { type: 'boolean' }, app: { type: 'string' }, double: { type: 'boolean' }, profile: { type: 'string' },
 } });
 if (!values.book) throw new Error('--book is required.');
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -32,7 +33,7 @@ const project = join(work, basename(values.book));
 await cp(values.book, project, { recursive: true });
 
 const app = await _electron.launch({
-  executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
+  ...launchTarget(values.app, root, ['--user-data-dir=' + join(work, 'profile')]),
   env: { ...process.env, ...(values.visible ? {} : { IMAGEFLOW_HIDE_WINDOW: '1' }) },
 });
 let marks;

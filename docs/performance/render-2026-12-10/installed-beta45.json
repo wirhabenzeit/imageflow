@@ -1383,5 +1383,1493 @@
     }
    }
   ]
+ },
+ "edits": {
+  "add": [
+   {
+    "feedback": 92,
+    "shown": 931,
+    "settled": 1791
+   },
+   {
+    "feedback": 83,
+    "shown": 781,
+    "settled": 1512
+   },
+   {
+    "feedback": 88,
+    "shown": 722,
+    "settled": 1977
+   }
+  ],
+  "delete": [
+   {
+    "feedback": 90,
+    "shown": 991,
+    "settled": 1951
+   },
+   {
+    "feedback": 96,
+    "shown": 917,
+    "settled": 1768
+   },
+   {
+    "feedback": 71,
+    "shown": 1073,
+    "settled": 2343
+   }
+  ],
+  "move": [
+   {
+    "feedback": 98,
+    "shown": 572,
+    "settled": 2142
+   },
+   {
+    "feedback": 73,
+    "shown": 841,
+    "settled": 1671
+   },
+   {
+    "feedback": 84,
+    "shown": 718,
+    "settled": 2331
+   }
+  ],
+  "duplicate": [
+   {
+    "feedback": 87,
+    "shown": 1105,
+    "settled": 2288
+   },
+   {
+    "feedback": 68,
+    "shown": 834,
+    "settled": 1922
+   },
+   {
+    "feedback": 77,
+    "shown": 1361,
+    "settled": 2451
+   }
+  ],
+  "remove photo": [
+   {
+    "feedback": null,
+    "shown": 750,
+    "settled": 1939
+   },
+   {
+    "feedback": null,
+    "shown": 743,
+    "settled": 2109
+   },
+   {
+    "feedback": null,
+    "shown": 670,
+    "settled": 1894
+   }
+  ],
+  "undo remove": [
+   {
+    "feedback": null,
+    "shown": 1087,
+    "settled": 2759
+   },
+   {
+    "feedback": null,
+    "shown": 996,
+    "settled": 2507
+   },
+   {
+    "feedback": null,
+    "shown": 948,
+    "settled": 2441
+   }
+  ]
+ },
+ "insert": {
+  "openMs": 1446,
+  "runs": [
+   {
+    "book": 1725,
+    "thumbs": 1725
+   },
+   {
+    "book": 906,
+    "thumbs": 906
+   },
+   {
+    "book": 941,
+    "thumbs": 941
+   }
+  ]
+ },
+ "soakSyncMcp": {
+  "command": "soak-memory --app <app> --sync --mcp --rounds 20 --reopen 10",
+  "summary": {
+   "book": {
+    "spreads": 21,
+    "pages": 40,
+    "photos": 32
+   },
+   "sync": true,
+   "mcp": true,
+   "rounds": 20,
+   "reopen": 10,
+   "session": {
+    "totalMB": {
+     "early": 2288,
+     "late": 2458
+    },
+    "byLabel": {
+     "editor": {
+      "early": 208,
+      "late": 293
+     },
+     "editor/start": {
+      "early": 127,
+      "late": 131
+     },
+     "editor/sync": {
+      "early": 115,
+      "late": 126
+     },
+     "gpu": {
+      "early": 143,
+      "late": 143
+     },
+     "main": {
+      "early": 998,
+      "late": 1021
+     },
+     "render:layouts+render:book": {
+      "early": 415,
+      "late": 453
+     },
+     "render:thumbs": {
+      "early": 189,
+      "late": 194
+     },
+     "utility": {
+      "early": 107,
+      "late": 108
+     }
+    },
+    "editorDocuments": {
+     "early": 2,
+     "late": 2
+    },
+    "editorHeapMB": {
+     "early": 10,
+     "late": 10
+    },
+    "renderFrames": {
+     "early": 3,
+     "late": 3
+    }
+   },
+   "closed": {
+    "totalMB": {
+     "early": 1514,
+     "late": 1517
+    },
+    "byLabel": {
+     "editor/start": {
+      "early": 132,
+      "late": 132
+     },
+     "editor/sync": {
+      "early": 127,
+      "late": 127
+     },
+     "gpu": {
+      "early": 143,
+      "late": 143
+     },
+     "main": {
+      "early": 1004,
+      "late": 1006
+     },
+     "tab": {
+      "early": 0,
+      "late": 0
+     },
+     "utility": {
+      "early": 108,
+      "late": 109
+     }
+    },
+    "editorDocuments": {
+     "early": 0,
+     "late": 0
+    },
+    "editorHeapMB": {
+     "early": 0,
+     "late": 0
+    },
+    "renderFrames": {
+     "early": 0,
+     "late": 0
+    }
+   },
+   "reopened": {
+    "totalMB": {
+     "early": 2109,
+     "late": 2112
+    },
+    "byLabel": {
+     "editor": {
+      "early": 152,
+      "late": 151
+     },
+     "editor/start": {
+      "early": 132,
+      "late": 132
+     },
+     "editor/sync": {
+      "early": 127,
+      "late": 127
+     },
+     "gpu": {
+      "early": 145,
+      "late": 146
+     },
+     "main": {
+      "early": 1012,
+      "late": 1014
+     },
+     "render:book+render:layouts": {
+      "early": 276,
+      "late": 275
+     },
+     "render:thumbs": {
+      "early": 157,
+      "late": 158
+     },
+     "utility": {
+      "early": 108,
+      "late": 109
+     }
+    },
+    "editorDocuments": {
+     "early": 2,
+     "late": 2
+    },
+    "editorHeapMB": {
+     "early": 7,
+     "late": 7
+    },
+    "renderFrames": {
+     "early": 3,
+     "late": 3
+    }
+   }
+  },
+  "samples": [
+   {
+    "phase": "session",
+    "index": 0,
+    "totalMB": 1664,
+    "syncMB": 45,
+    "byLabel": {
+     "main": 588,
+     "gpu": 119,
+     "utility": 107,
+     "editor/start": 124,
+     "editor": 162,
+     "render:thumbs": 165,
+     "render:layouts+render:book": 285,
+     "editor/sync": 114
+    },
+    "main": {
+     "rss": 588,
+     "heapUsed": 17,
+     "heapTotal": 51,
+     "external": 50,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1018,
+     "listeners": 403,
+     "heapMB": 7,
+     "heapTotalMB": 8,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 1,
+    "totalMB": 2169,
+    "syncMB": 45,
+    "byLabel": {
+     "main": 984,
+     "gpu": 140,
+     "utility": 107,
+     "editor/start": 126,
+     "editor": 191,
+     "render:thumbs": 185,
+     "render:layouts+render:book": 321,
+     "editor/sync": 115
+    },
+    "main": {
+     "rss": 984,
+     "heapUsed": 20,
+     "heapTotal": 77,
+     "external": 43,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1037,
+     "listeners": 421,
+     "heapMB": 9,
+     "heapTotalMB": 10,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 2,
+    "totalMB": 2288,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 994,
+     "gpu": 142,
+     "utility": 107,
+     "editor/start": 127,
+     "editor": 199,
+     "render:thumbs": 189,
+     "render:layouts+render:book": 415,
+     "editor/sync": 115
+    },
+    "main": {
+     "rss": 994,
+     "heapUsed": 21,
+     "heapTotal": 78,
+     "external": 37,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1038,
+     "listeners": 421,
+     "heapMB": 10,
+     "heapTotalMB": 10,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 3,
+    "totalMB": 2196,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 998,
+     "gpu": 143,
+     "utility": 107,
+     "editor/start": 127,
+     "editor": 208,
+     "render:thumbs": 189,
+     "render:layouts+render:book": 309,
+     "editor/sync": 115
+    },
+    "main": {
+     "rss": 998,
+     "heapUsed": 21,
+     "heapTotal": 78,
+     "external": 37,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 10,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 4,
+    "totalMB": 2322,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1007,
+     "gpu": 143,
+     "utility": 107,
+     "editor/start": 127,
+     "editor": 215,
+     "render:thumbs": 191,
+     "render:layouts+render:book": 417,
+     "editor/sync": 115
+    },
+    "main": {
+     "rss": 1007,
+     "heapUsed": 22,
+     "heapTotal": 79,
+     "external": 42,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 10,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 5,
+    "totalMB": 2427,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1011,
+     "gpu": 146,
+     "utility": 107,
+     "editor/start": 127,
+     "editor": 222,
+     "render:thumbs": 191,
+     "render:layouts+render:book": 507,
+     "editor/sync": 116
+    },
+    "main": {
+     "rss": 1011,
+     "heapUsed": 22,
+     "heapTotal": 80,
+     "external": 38,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 10,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 6,
+    "totalMB": 2414,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1014,
+     "gpu": 144,
+     "utility": 107,
+     "editor/start": 127,
+     "editor": 227,
+     "render:thumbs": 191,
+     "render:layouts+render:book": 488,
+     "editor/sync": 116
+    },
+    "main": {
+     "rss": 1014,
+     "heapUsed": 22,
+     "heapTotal": 81,
+     "external": 30,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1038,
+     "listeners": 421,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 7,
+    "totalMB": 2270,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1013,
+     "gpu": 144,
+     "utility": 108,
+     "editor/start": 127,
+     "editor": 232,
+     "render:thumbs": 191,
+     "render:layouts+render:book": 338,
+     "editor/sync": 117
+    },
+    "main": {
+     "rss": 1013,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 35,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1038,
+     "listeners": 421,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 8,
+    "totalMB": 2368,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1009,
+     "gpu": 141,
+     "utility": 108,
+     "editor/start": 127,
+     "editor": 237,
+     "render:thumbs": 191,
+     "render:layouts+render:book": 438,
+     "editor/sync": 117
+    },
+    "main": {
+     "rss": 1009,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 35,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 9,
+    "totalMB": 2387,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1013,
+     "gpu": 141,
+     "utility": 108,
+     "editor/start": 128,
+     "editor": 243,
+     "render:thumbs": 192,
+     "render:layouts+render:book": 437,
+     "editor/sync": 125
+    },
+    "main": {
+     "rss": 1013,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 42,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 10,
+    "totalMB": 2385,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1015,
+     "gpu": 141,
+     "utility": 108,
+     "editor/start": 128,
+     "editor": 247,
+     "render:thumbs": 192,
+     "render:layouts+render:book": 428,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1015,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 42,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 11,
+    "totalMB": 2392,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1017,
+     "gpu": 142,
+     "utility": 108,
+     "editor/start": 128,
+     "editor": 255,
+     "render:thumbs": 192,
+     "render:layouts+render:book": 424,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1017,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 30,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 12,
+    "totalMB": 2404,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1017,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 130,
+     "editor": 260,
+     "render:thumbs": 192,
+     "render:layouts+render:book": 428,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1017,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 46,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 13,
+    "totalMB": 2472,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1017,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 131,
+     "editor": 265,
+     "render:thumbs": 192,
+     "render:layouts+render:book": 490,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1017,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 42,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1038,
+     "listeners": 421,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 14,
+    "totalMB": 2329,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1017,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 131,
+     "editor": 271,
+     "render:thumbs": 192,
+     "render:layouts+render:book": 341,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1017,
+     "heapUsed": 23,
+     "heapTotal": 81,
+     "external": 37,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 15,
+    "totalMB": 2420,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1018,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 131,
+     "editor": 276,
+     "render:thumbs": 192,
+     "render:layouts+render:book": 426,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1018,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 37,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 16,
+    "totalMB": 2458,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1021,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 131,
+     "editor": 282,
+     "render:thumbs": 194,
+     "render:layouts+render:book": 453,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1021,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 37,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 17,
+    "totalMB": 2510,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1021,
+     "gpu": 141,
+     "utility": 108,
+     "editor/start": 131,
+     "editor": 288,
+     "render:thumbs": 194,
+     "render:layouts+render:book": 501,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1021,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 39,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1038,
+     "listeners": 421,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 18,
+    "totalMB": 2440,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1020,
+     "gpu": 142,
+     "utility": 108,
+     "editor/start": 131,
+     "editor": 293,
+     "render:thumbs": 194,
+     "render:layouts+render:book": 426,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1020,
+     "heapUsed": 23,
+     "heapTotal": 82,
+     "external": 37,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 19,
+    "totalMB": 2454,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1021,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 131,
+     "editor": 298,
+     "render:thumbs": 194,
+     "render:layouts+render:book": 433,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1021,
+     "heapUsed": 22,
+     "heapTotal": 83,
+     "external": 30,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1039,
+     "listeners": 422,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "session",
+    "index": 20,
+    "totalMB": 2525,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1021,
+     "gpu": 144,
+     "utility": 108,
+     "editor/start": 131,
+     "editor": 304,
+     "render:thumbs": 193,
+     "render:layouts+render:book": 498,
+     "editor/sync": 126
+    },
+    "main": {
+     "rss": 1021,
+     "heapUsed": 22,
+     "heapTotal": 83,
+     "external": 31,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1038,
+     "listeners": 421,
+     "heapMB": 10,
+     "heapTotalMB": 11,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 1,
+    "totalMB": 2201,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1000,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 132,
+     "tab": 691,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1000,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 26,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 1,
+    "totalMB": 2401,
+    "syncMB": 46,
+    "byLabel": {
+     "main": 1014,
+     "gpu": 146,
+     "utility": 108,
+     "editor/start": 132,
+     "render:thumbs": 189,
+     "render:book+render:layouts": 533,
+     "editor/sync": 127,
+     "editor": 152
+    },
+    "main": {
+     "rss": 1014,
+     "heapUsed": 21,
+     "heapTotal": 82,
+     "external": 31,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 2,
+    "totalMB": 1514,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1004,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1004,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 27,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 2,
+    "totalMB": 2112,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1012,
+     "gpu": 145,
+     "utility": 108,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 152,
+     "render:thumbs": 159,
+     "render:book+render:layouts": 277
+    },
+    "main": {
+     "rss": 1012,
+     "heapUsed": 21,
+     "heapTotal": 82,
+     "external": 41,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 3,
+    "totalMB": 1514,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1004,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1004,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 31,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 3,
+    "totalMB": 2109,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1012,
+     "gpu": 145,
+     "utility": 108,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 152,
+     "render:thumbs": 157,
+     "render:book+render:layouts": 276
+    },
+    "main": {
+     "rss": 1012,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 36,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 4,
+    "totalMB": 1514,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1004,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1004,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 31,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 4,
+    "totalMB": 2118,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1012,
+     "gpu": 145,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 152,
+     "render:thumbs": 157,
+     "render:book+render:layouts": 284
+    },
+    "main": {
+     "rss": 1012,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 36,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 5,
+    "totalMB": 1514,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1004,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1004,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 31,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 5,
+    "totalMB": 2109,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1013,
+     "gpu": 145,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 152,
+     "render:thumbs": 157,
+     "render:book+render:layouts": 274
+    },
+    "main": {
+     "rss": 1013,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 24,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 6,
+    "totalMB": 1515,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1005,
+     "gpu": 143,
+     "utility": 108,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1005,
+     "heapUsed": 21,
+     "heapTotal": 82,
+     "external": 16,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 6,
+    "totalMB": 2115,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1013,
+     "gpu": 145,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 153,
+     "render:thumbs": 158,
+     "render:book+render:layouts": 278
+    },
+    "main": {
+     "rss": 1013,
+     "heapUsed": 21,
+     "heapTotal": 82,
+     "external": 24,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 7,
+    "totalMB": 1517,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1006,
+     "gpu": 143,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1006,
+     "heapUsed": 21,
+     "heapTotal": 82,
+     "external": 31,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 7,
+    "totalMB": 2114,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1014,
+     "gpu": 145,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 151,
+     "render:thumbs": 157,
+     "render:book+render:layouts": 279
+    },
+    "main": {
+     "rss": 1014,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 36,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 8,
+    "totalMB": 1517,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1006,
+     "gpu": 143,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1006,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 31,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 8,
+    "totalMB": 2114,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1014,
+     "gpu": 146,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 152,
+     "render:thumbs": 157,
+     "render:book+render:layouts": 277
+    },
+    "main": {
+     "rss": 1014,
+     "heapUsed": 22,
+     "heapTotal": 82,
+     "external": 36,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 9,
+    "totalMB": 1517,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1006,
+     "gpu": 143,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1006,
+     "heapUsed": 21,
+     "heapTotal": 82,
+     "external": 16,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 9,
+    "totalMB": 2115,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1014,
+     "gpu": 146,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 152,
+     "render:thumbs": 158,
+     "render:book+render:layouts": 277
+    },
+    "main": {
+     "rss": 1014,
+     "heapUsed": 22,
+     "heapTotal": 82,
+     "external": 36,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   },
+   {
+    "phase": "closed",
+    "index": 10,
+    "totalMB": 1517,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1006,
+     "gpu": 143,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127
+    },
+    "main": {
+     "rss": 1006,
+     "heapUsed": 21,
+     "heapTotal": 83,
+     "external": 31,
+     "arrayBuffers": 0
+    },
+    "dom": null
+   },
+   {
+    "phase": "reopened",
+    "index": 10,
+    "totalMB": 2112,
+    "syncMB": 47,
+    "byLabel": {
+     "main": 1014,
+     "gpu": 146,
+     "utility": 109,
+     "editor/start": 132,
+     "editor/sync": 127,
+     "editor": 151,
+     "render:thumbs": 158,
+     "render:book+render:layouts": 275
+    },
+    "main": {
+     "rss": 1014,
+     "heapUsed": 22,
+     "heapTotal": 83,
+     "external": 36,
+     "arrayBuffers": 0
+    },
+    "dom": {
+     "documents": 2,
+     "frames": 5,
+     "nodes": 1012,
+     "listeners": 400,
+     "heapMB": 7,
+     "heapTotalMB": 7,
+     "iframes": 3
+    }
+   }
+  ]
  }
 }

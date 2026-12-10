@@ -13,19 +13,24 @@
 // The summary compares the median of the first rounds after warm-up with the last ones, per process. A leak shows as a
 // steady climb in `total` or in one process, or as render frames and documents that keep accumulating.
 // --only limits each round to some of edits, spreads, markdown, assets and presentation, to find what memory follows.
+// --sync syncs the book through the folder backend (IMAGEFLOW_SYNC_FOLDER=1, a temporary folder, never iCloud) and waits
+//   after each round until it is in sync; the samples add the folder's size.
+// --mcp connects an agent through the app's MCP bridge, as smoke-mcp does, which makes five title changes per round.
 // --app runs an installed ImageFlow.app (or its executable) instead of the staged build.
 // --visible shows the window; hidden windows do not paint, so GPU memory is understated.
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { _electron } from 'playwright-core';
 import { benchBook, launchTarget } from './bench-book.mjs';
-import { closeApp, menuAction, nextPresentation, nextWindow, testBook } from './ui-actions.mjs';
+import { agentSettings, closeApp, closeSettings, menuAction, nextPresentation, nextWindow, testBook } from './ui-actions.mjs';
 
 const { values } = parseArgs({ options: {
   spreads: { type: 'string', default: '21' }, rounds: { type: 'string', default: '20' }, reopen: { type: 'string', default: '10' },
-  idle: { type: 'string', default: '3000' }, only: { type: 'string', default: 'edits,spreads,markdown,assets,presentation' }, out: { type: 'string' }, app: { type: 'string' }, visible: { type: 'boolean' }, keep: { type: 'boolean' },
+  idle: { type: 'string', default: '3000' }, only: { type: 'string', default: 'edits,spreads,markdown,assets,presentation' }, out: { type: 'string' }, app: { type: 'string' }, sync: { type: 'boolean' }, mcp: { type: 'boolean' }, visible: { type: 'boolean' }, keep: { type: 'boolean' },
 } });
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'soak-'));
@@ -35,8 +40,9 @@ const book = await benchBook(project, { spreads: Number(values.spreads), unique:
 // --expose-gc lets the samples collect garbage in the main process too.
 const app = await _electron.launch({
   ...launchTarget(values.app, root, ['--js-flags=--expose-gc', '--user-data-dir=' + join(work, 'profile')]),
-  env: { ...process.env, ...(values.visible ? {} : { IMAGEFLOW_HIDE_WINDOW: '1' }) },
+  env: { ...process.env, ...(values.visible ? {} : { IMAGEFLOW_HIDE_WINDOW: '1' }), ...(values.sync ? { IMAGEFLOW_SYNC_FOLDER: '1' } : {}) },
 });
+const syncFolder = join(work, 'Sync');
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const views = ['book', 'thumbs', 'layouts'];
 const only = new Set(values.only.split(','));
@@ -117,10 +123,86 @@ async function sample(phase, index, w) {
       heapMB: Math.round(metric.JSHeapUsedSize / 1048576), heapTotalMB: Math.round(metric.JSHeapTotalSize / 1048576), iframes: await w.evaluate(() => document.querySelectorAll('iframe').length) };
     await session.detach();
   }
-  const record = { phase, index, totalMB: processes.reduce((sum, { mb }) => sum + mb, 0), processCount: processes.length, byLabel, main, windows, dom };
+  const syncMB = values.sync ? Math.round(await folderSize(syncFolder) / 1048576) : undefined;
+  const record = { phase, index, syncMB, totalMB: processes.reduce((sum, { mb }) => sum + mb, 0), processCount: processes.length, byLabel, main, windows, dom };
   console.error(phase + ' ' + index + ': ' + record.totalMB + ' MB in ' + processes.length + ' processes' +
-    ', main heap ' + main.heapUsed + ' MB, external ' + main.external + ' MB' + (dom ? ', editor ' + dom.documents + ' documents, ' + dom.iframes + ' iframes, ' + dom.heapMB + ' MB heap' : ''));
+    (syncMB !== undefined ? ', sync folder ' + syncMB + ' MB' : '') + ', main heap ' + main.heapUsed + ' MB, external ' + main.external + ' MB' + (dom ? ', editor ' + dom.documents + ' documents, ' + dom.iframes + ' iframes, ' + dom.heapMB + ' MB heap' : ''));
   return record;
+}
+
+async function folderSize(path) {
+  let total = 0;
+  for (const entry of await readdir(path, { withFileTypes: true }).catch(() => [])) {
+    const child = join(path, entry.name);
+    total += entry.isDirectory() ? await folderSize(child) : (await stat(child).catch(() => ({ size: 0 }))).size;
+  }
+  return total;
+}
+
+// Sync through a temporary folder, as smoke-sync sets it up: choose the folder, then Start Syncing.
+async function startSync(w) {
+  await mkdir(syncFolder, { recursive: true });
+  await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, syncFolder);
+  // The benchmark book was not made in this profile: Start Syncing asks to trust it first.
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async (...args) => {
+      const { buttons = [] } = args.at(-1);
+      return { response: Math.max(0, buttons.findIndex((button) => /^Trust/.test(button))), checkboxChecked: false };
+    };
+  });
+  const chosen = await w.evaluate(() => window.imageflow.chooseSyncFolder());
+  if (!chosen.value) throw new Error('No sync folder: ' + JSON.stringify(chosen));
+  for (let attempt = 0; !await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('sync-start')?.enabled); attempt++) {
+    if (attempt > 400) throw new Error('Start Syncing stayed disabled');
+    await wait(50);
+  }
+  for (const page of app.windows()) if (page.url() === 'imageflow://editor/sync') await page.close();
+  const started = await syncAction(w, 'start');
+  if ('error' in started) throw new Error('Start Syncing failed: ' + started.error);
+  await inSync(w);
+}
+async function syncAction(w, action) {
+  for (let attempt = 0; ; attempt++) {
+    const result = await w.evaluate((action) => window.imageflow.syncAction(action), action);
+    if (!('error' in result) || !/finishing another operation/.test(result.error) || attempt > 100) return result;
+    await wait(100);
+  }
+}
+async function inSync(w) {
+  const state = () => w.evaluate(() => ({ state: document.querySelector('.sync-status')?.getAttribute('data-state'), title: document.querySelector('.sync-status')?.getAttribute('title') }));
+  for (const end = Date.now() + 120000; Date.now() < end; await wait(100)) if ((await state()).state === 'in-sync') return;
+  throw new Error('The book did not sync within 2 minutes: ' + JSON.stringify(await state()));
+}
+
+// An agent on the app's own bridge, configured as Settings → Agents shows it.
+let client, agentProject, agentEdits = 0;
+async function connectAgent() {
+  const settings = await agentSettings(app);
+  await settings.getByRole('checkbox', { name: 'Allow agents to use open books', exact: true }).check();
+  await settings.getByText('Claude Code and other agents').click();
+  const configuration = settings.getByRole('textbox', { name: 'MCP connection configuration' });
+  await configuration.waitFor();
+  const config = JSON.parse(await configuration.inputValue()).mcpServers.imageflow;
+  await closeSettings(app);
+  client = new Client({ name: 'ImageFlow memory soak', version: '1.0.0' });
+  await client.connect(new StdioClientTransport({ ...config, stderr: 'pipe' }));
+  agentProject = (await agent('list_books')).projects[0].project;
+}
+async function agent(name, args = {}) {
+  const response = await client.callTool({ name, arguments: args }, { timeout: 110000 });
+  const data = response.structuredContent ?? JSON.parse(response.content.find((content) => content.type === 'text').text);
+  return response.isError ? { error: data } : data;
+}
+// A title change, retried while the book is busy with the editor's own save or a sync.
+async function agentEdit() {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const revision = (await agent('list_books')).projects.find(({ project }) => project === agentProject)?.revision;
+    const result = await agent('apply_book_changes', { project: agentProject, expectedRevision: revision, idempotencyKey: 'soak-' + ++agentEdits,
+      label: 'Soak title', operations: [{ op: 'set_title', title: 'Soak ' + agentEdits }] });
+    if (!result.error) return;
+    await wait(200);
+  }
+  throw new Error('The agent edit kept failing');
 }
 
 const samples = [];
@@ -129,6 +211,8 @@ try {
   w.setDefaultTimeout(120000);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
   await rendered(w, {});
+  if (values.sync) await startSync(w);
+  if (values.mcp) await connectAgent();
   samples.push(await sample('session', 0, w));
 
   for (let round = 1; round <= Number(values.rounds); round++) {
@@ -170,6 +254,9 @@ try {
       await closed;
     }
 
+    if (values.mcp) for (let i = 0; i < 5; i++) { await agentEdit(); await wait(300); }
+    if (values.sync) { await wait(1000); await inSync(w); }
+
     samples.push(await sample('session', round, w));
   }
 
@@ -182,6 +269,7 @@ try {
     samples.push(await sample('reopened', cycle, w));
   }
 } finally {
+  await client?.close().catch(() => {});
   await closeApp(app);
   if (!values.keep) await rm(work, { recursive: true, force: true });
 }
@@ -201,7 +289,7 @@ function trend(list) {
     renderFrames: row((s) => s.windows.reduce((sum, { renderFrames }) => sum + renderFrames, 0)),
   };
 }
-const summary = { book, rounds: Number(values.rounds), reopen: Number(values.reopen),
+const summary = { book, sync: !!values.sync, mcp: !!values.mcp, rounds: Number(values.rounds), reopen: Number(values.reopen),
   session: trend(samples.filter(({ phase }) => phase === 'session')),
   closed: trend(samples.filter(({ phase }) => phase === 'closed')),
   reopened: trend(samples.filter(({ phase }) => phase === 'reopened')) };

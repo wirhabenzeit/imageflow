@@ -1,0 +1,1153 @@
+{
+ "app": "/Applications/ImageFlow.app 1.0.0-beta.45",
+ "command": "node scripts/trace-visible.mjs --app /Applications/ImageFlow.app",
+ "display": "built-in 120 Hz",
+ "runs": [
+  [
+   {
+    "name": "idle",
+    "ms": 3001,
+    "gpuMB": {
+     "before": 123,
+     "after": 125
+    },
+    "documents": {
+     "host": {
+      "frames": 357,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 24,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 358,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 24,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 358,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 24,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 359,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 24,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "scroll-canvas",
+    "ms": 5009,
+    "gpuMB": {
+     "before": 125,
+     "after": 212
+    },
+    "documents": {
+     "host": {
+      "frames": 602,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 602,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 603,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 603,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "select-map-spread",
+    "ms": 2535,
+    "gpuMB": {
+     "before": 212,
+     "after": 148
+    },
+    "documents": {
+     "host": {
+      "frames": 305,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 306,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 304,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 18,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 300,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 18,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "open-map-editor",
+    "ms": 3886,
+    "gpuMB": {
+     "before": 148,
+     "after": 139
+    },
+    "documents": {
+     "host": {
+      "frames": 465,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9,
+      "max": 26,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 468,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 463,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 25,
+      "over17": 3,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 455,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 25,
+      "over17": 3,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 451,
+      "fps": 119,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 25,
+      "over17": 2,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "pan-map",
+    "ms": 8434,
+    "gpuMB": {
+     "before": 139,
+     "after": 345
+    },
+    "documents": {
+     "host": {
+      "frames": 1012,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.8,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 886,
+      "fps": 105,
+      "p50": 8.3,
+      "p95": 9.3,
+      "max": 75,
+      "over17": 29,
+      "over33": 22,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 157,
+      "fps": 110,
+      "p50": 8.3,
+      "p95": 9.2,
+      "max": 50,
+      "over17": 4,
+      "over33": 3,
+      "over100": 0
+     },
+     "book": {
+      "frames": 143,
+      "fps": 101,
+      "p50": 8.3,
+      "p95": 16.6,
+      "max": 67,
+      "over17": 6,
+      "over33": 4,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 130,
+      "fps": 103,
+      "p50": 8.3,
+      "p95": 9.3,
+      "max": 67,
+      "over17": 4,
+      "over33": 3,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "zoom-map",
+    "ms": 3200,
+    "gpuMB": {
+     "before": 345,
+     "after": 172
+    },
+    "documents": {
+     "host": {
+      "frames": 384,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.8,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 385,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.8,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 385,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.8,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 386,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.8,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 386,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.8,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "close-map-editor",
+    "ms": 2210,
+    "gpuMB": {
+     "before": 172,
+     "after": 155
+    },
+    "documents": {
+     "host": {
+      "frames": 266,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 266,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 266,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 267,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 8.9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   }
+  ],
+  [
+   {
+    "name": "idle",
+    "ms": 3001,
+    "gpuMB": {
+     "before": 124,
+     "after": 125
+    },
+    "documents": {
+     "host": {
+      "frames": 379,
+      "fps": 126,
+      "p50": 8.1,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 380,
+      "fps": 126,
+      "p50": 8.1,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 380,
+      "fps": 126,
+      "p50": 8.1,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 379,
+      "fps": 126,
+      "p50": 8.1,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "scroll-canvas",
+    "ms": 5004,
+    "gpuMB": {
+     "before": 125,
+     "after": 208
+    },
+    "documents": {
+     "host": {
+      "frames": 608,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 11,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 608,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 11,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 609,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 11,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 609,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 11,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "select-map-spread",
+    "ms": 2530,
+    "gpuMB": {
+     "before": 208,
+     "after": 130
+    },
+    "documents": {
+     "host": {
+      "frames": 318,
+      "fps": 126,
+      "p50": 8.2,
+      "p95": 9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 318,
+      "fps": 126,
+      "p50": 8.2,
+      "p95": 8.9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 316,
+      "fps": 125,
+      "p50": 8.2,
+      "p95": 9,
+      "max": 25,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 312,
+      "fps": 125,
+      "p50": 8.2,
+      "p95": 8.9,
+      "max": 25,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "open-map-editor",
+    "ms": 3882,
+    "gpuMB": {
+     "before": 130,
+     "after": 138
+    },
+    "documents": {
+     "host": {
+      "frames": 477,
+      "fps": 123,
+      "p50": 8.3,
+      "p95": 9,
+      "max": 28,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 479,
+      "fps": 123,
+      "p50": 8.3,
+      "p95": 9,
+      "max": 11,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 476,
+      "fps": 122,
+      "p50": 8.3,
+      "p95": 9,
+      "max": 24,
+      "over17": 2,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 468,
+      "fps": 122,
+      "p50": 8.3,
+      "p95": 9,
+      "max": 24,
+      "over17": 2,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 463,
+      "fps": 122,
+      "p50": 8.3,
+      "p95": 9,
+      "max": 24,
+      "over17": 2,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "pan-map",
+    "ms": 8721,
+    "gpuMB": {
+     "before": 138,
+     "after": 332
+    },
+    "documents": {
+     "host": {
+      "frames": 1051,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 11,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 914,
+      "fps": 105,
+      "p50": 8.3,
+      "p95": 9.3,
+      "max": 83,
+      "over17": 33,
+      "over33": 21,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 162,
+      "fps": 113,
+      "p50": 8.3,
+      "p95": 9.2,
+      "max": 50,
+      "over17": 4,
+      "over33": 3,
+      "over100": 0
+     },
+     "book": {
+      "frames": 143,
+      "fps": 100,
+      "p50": 8.3,
+      "p95": 16.7,
+      "max": 75,
+      "over17": 7,
+      "over33": 5,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 128,
+      "fps": 103,
+      "p50": 8.3,
+      "p95": 9.3,
+      "max": 75,
+      "over17": 5,
+      "over33": 4,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "zoom-map",
+    "ms": 3188,
+    "gpuMB": {
+     "before": 332,
+     "after": 170
+    },
+    "documents": {
+     "host": {
+      "frames": 390,
+      "fps": 122,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 391,
+      "fps": 122,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 391,
+      "fps": 122,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 391,
+      "fps": 122,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 391,
+      "fps": 122,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "close-map-editor",
+    "ms": 2206,
+    "gpuMB": {
+     "before": 170,
+     "after": 152
+    },
+    "documents": {
+     "host": {
+      "frames": 279,
+      "fps": 126,
+      "p50": 8.2,
+      "p95": 8.9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 279,
+      "fps": 126,
+      "p50": 8.2,
+      "p95": 8.9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 279,
+      "fps": 126,
+      "p50": 8.2,
+      "p95": 9,
+      "max": 17,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 278,
+      "fps": 126,
+      "p50": 8.2,
+      "p95": 9,
+      "max": 17,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   }
+  ],
+  [
+   {
+    "name": "idle",
+    "ms": 3001,
+    "gpuMB": {
+     "before": 124,
+     "after": 125
+    },
+    "documents": {
+     "host": {
+      "frames": 380,
+      "fps": 126,
+      "p50": 8,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 380,
+      "fps": 126,
+      "p50": 8,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 381,
+      "fps": 126,
+      "p50": 8.1,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 380,
+      "fps": 126,
+      "p50": 8.1,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "scroll-canvas",
+    "ms": 5010,
+    "gpuMB": {
+     "before": 125,
+     "after": 211
+    },
+    "documents": {
+     "host": {
+      "frames": 607,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 608,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 608,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 608,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "select-map-spread",
+    "ms": 2534,
+    "gpuMB": {
+     "before": 211,
+     "after": 130
+    },
+    "documents": {
+     "host": {
+      "frames": 314,
+      "fps": 124,
+      "p50": 8.2,
+      "p95": 9.1,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 315,
+      "fps": 124,
+      "p50": 8.2,
+      "p95": 9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 312,
+      "fps": 122,
+      "p50": 8.2,
+      "p95": 9.1,
+      "max": 24,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 308,
+      "fps": 122,
+      "p50": 8.2,
+      "p95": 9.1,
+      "max": 24,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "open-map-editor",
+    "ms": 3890,
+    "gpuMB": {
+     "before": 130,
+     "after": 138
+    },
+    "documents": {
+     "host": {
+      "frames": 468,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 32,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 471,
+      "fps": 121,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 469,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 17,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 461,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 17,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 455,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.1,
+      "max": 17,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "pan-map",
+    "ms": 8725,
+    "gpuMB": {
+     "before": 138,
+     "after": 331
+    },
+    "documents": {
+     "host": {
+      "frames": 1049,
+      "fps": 120,
+      "p50": 8.3,
+      "p95": 9.3,
+      "max": 18,
+      "over17": 1,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 913,
+      "fps": 104,
+      "p50": 8.3,
+      "p95": 9.3,
+      "max": 117,
+      "over17": 30,
+      "over33": 23,
+      "over100": 1
+     },
+     "thumbs": {
+      "frames": 160,
+      "fps": 112,
+      "p50": 8.3,
+      "p95": 9.3,
+      "max": 58,
+      "over17": 4,
+      "over33": 3,
+      "over100": 0
+     },
+     "book": {
+      "frames": 148,
+      "fps": 103,
+      "p50": 8.3,
+      "p95": 16.7,
+      "max": 58,
+      "over17": 7,
+      "over33": 4,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 131,
+      "fps": 106,
+      "p50": 8.3,
+      "p95": 16.5,
+      "max": 58,
+      "over17": 5,
+      "over33": 3,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "zoom-map",
+    "ms": 3338,
+    "gpuMB": {
+     "before": 331,
+     "after": 170
+    },
+    "documents": {
+     "host": {
+      "frames": 412,
+      "fps": 123,
+      "p50": 8.3,
+      "p95": 9.2,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "editor": {
+      "frames": 413,
+      "fps": 123,
+      "p50": 8.3,
+      "p95": 9.2,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 412,
+      "fps": 123,
+      "p50": 8.3,
+      "p95": 9.2,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 413,
+      "fps": 123,
+      "p50": 8.3,
+      "p95": 9.2,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 413,
+      "fps": 123,
+      "p50": 8.3,
+      "p95": 9.2,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   },
+   {
+    "name": "close-map-editor",
+    "ms": 2208,
+    "gpuMB": {
+     "before": 170,
+     "after": 151
+    },
+    "documents": {
+     "host": {
+      "frames": 277,
+      "fps": 125,
+      "p50": 8.2,
+      "p95": 8.9,
+      "max": 10,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "thumbs": {
+      "frames": 277,
+      "fps": 125,
+      "p50": 8.1,
+      "p95": 8.9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "book": {
+      "frames": 277,
+      "fps": 125,
+      "p50": 8.1,
+      "p95": 8.9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     },
+     "layouts": {
+      "frames": 278,
+      "fps": 125,
+      "p50": 8.2,
+      "p95": 8.9,
+      "max": 9,
+      "over17": 0,
+      "over33": 0,
+      "over100": 0
+     }
+    }
+   }
+  ]
+ ]
+}
