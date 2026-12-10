@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DesktopApi } from './desktop';
 import { TemplatePreview } from './TemplatePreview';
 import { useLibrary } from './useLibrary';
+import { useScrollEdges } from './useScrollEdges';
 import { templateFormatSummary } from './library';
 import type { NewBookStart } from './library';
 
@@ -18,24 +19,7 @@ export function StarterPicker({ api }: { api?: DesktopApi }) {
       { source: 'built-in', title: 'ImageFlow', items: entries.filter(({ source }) => source === 'built-in') }].filter(({ items }) => items.length)
     : [{ source: 'built-in', title: '', items: entries }];
   const usable = groups.flatMap(({ items }) => items).filter(({ unavailable }) => !unavailable);
-  const scroller = useRef<HTMLDivElement>(null);
-  // Overlay scrollbars hide that the list continues; the edges say so instead.
-  const [overflow, setOverflow] = useState({ above: false, below: false });
-  const measure = () => {
-    const element = scroller.current;
-    if (!element) return;
-    const above = element.scrollTop > 1, below = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
-    setOverflow((was) => was.above === above && was.below === below ? was : { above, below });
-  };
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    for (const child of element.children) observer.observe(child);
-    return () => observer.disconnect();
-  }, [entries]);
+  const scroller = useScrollEdges<HTMLDivElement>([entries]);
   useEffect(() => {
     if (entries && !usable.some(({ id }) => id === selected)) setSelected(usable[0]?.id);
   }, [entries]);
@@ -56,8 +40,8 @@ export function StarterPicker({ api }: { api?: DesktopApi }) {
     if (event.key === 'Escape' && !busy) void api?.chooseStarter();
   }}>
     <header><h1>New Book</h1></header>
-    <div className={'starter-list' + (overflow.below ? ' more-below' : '')}>
-    <div ref={scroller} onScroll={measure} className={'starter-choices' + (overflow.above ? ' more-above' : '') + (overflow.below ? ' more-below' : '')}
+    <div className={'starter-list' + (scroller.below ? ' more-below' : '')}>
+    <div ref={scroller.ref} onScroll={scroller.measure} className={'starter-choices' + scroller.className}
       role="listbox" aria-label="Template" aria-busy={busy}>
       {!entries && !error && <p className="muted">Loading templates…</p>}
       {error && <p className="error-text">{error}</p>}
@@ -89,8 +73,8 @@ export function StarterPicker({ api }: { api?: DesktopApi }) {
       </section>)}
     </div>
     {/* A pointer shortcut; the keyboard moves through every template with the arrows already. */}
-    {overflow.below && <button type="button" className="starter-more" tabIndex={-1} aria-hidden="true"
-      onClick={() => scroller.current?.scrollBy({ top: scroller.current.clientHeight * .8, behavior: 'smooth' })}>More templates ↓</button>}
+    {scroller.below && <button type="button" className="starter-more" tabIndex={-1} aria-hidden="true"
+      onClick={() => scroller.ref.current?.scrollBy({ top: scroller.ref.current.clientHeight * .8, behavior: 'smooth' })}>More templates ↓</button>}
     </div>
     <div className="starter-notice" role="status">{failure || error}{manage && <button className="link" onClick={() => void api?.showTemplates()}>Manage Templates…</button>}</div>
     <footer>
