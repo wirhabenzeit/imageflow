@@ -1,6 +1,7 @@
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import electron from 'electron';
 import { copySample } from '../desktop/sample-book.mjs';
 
 // The benchmark book: the starter, its middle spreads repeated to `spreads` spreads. With `unique`, every photo box gets
@@ -31,4 +32,13 @@ export async function benchBook(project, { spreads = 15, unique = false } = {}) 
   }
   await writeFile(join(project, 'project.json'), JSON.stringify(data, null, 2));
   return { spreads: data.spreads.length, pages: 2 + body.length * 2, photos };
+}
+
+// What Playwright launches: the staged build in .build/desktop, or an installed app given as its .app bundle or its
+// executable. The installed app starts with a fresh profile (`args` names it), so it has no sync backend and none of
+// the user's books, settings or approvals.
+export function launchTarget(app, root, args) {
+  if (!app) return { executablePath: electron, args: [join(root, '.build/desktop'), ...args] };
+  const executablePath = app.endsWith('.app') || app.endsWith('.app/') ? join(app, 'Contents/MacOS/ImageFlow') : app;
+  return { executablePath, args };
 }

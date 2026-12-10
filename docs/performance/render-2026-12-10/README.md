@@ -80,17 +80,31 @@ The same soak with one kind of work per round (`--only`, 15 rounds), for the edi
 | 3 Add Spread, 3 Undo | 180 → 221 MB | 767 → 670 MB | 16 → 17 MB |
 | Markdown, Assets, presentation | 168 → 168 MB | 665 → 675 MB | 15 → 16 MB |
 
+## The installed release (1.0.0-beta.45)
+
+The same benchmarks on the signed, notarized beta.45 from `/Applications`, with `--app` (a fresh profile, so no sync backend and none of the user's books). Release builds leave out the render-step marks. Data in [installed-beta45.json](installed-beta45.json).
+
+| Spreads | Views ready | Thumbnails on screen drawn | Reopen | Edit until shown (book / layout picker) | Idle / peak memory |
+|---:|---:|---:|---:|---:|---:|
+| 21 | 0.97 s | 1.04 s | 0.51 s | 158 / 217 ms | 1.58 / 1.75 GB |
+| 61 | 1.06 s | 1.10 s | 0.57 s | 182 / 249 ms | 1.83 / 1.99 GB |
+| 151 | 1.24 s | 1.29 s | 0.86 s | 326 / 404 ms | 1.87 / 2.26 GB |
+
+Within a few percent of the development build above. Five rapid edits read 93–164 ms instead of 191–416 ms: beta.45 does not have the fix in finding 3, so some of the five clicks are never sent and fewer edits render.
+
+The soak (20 rounds, 10 reopens) matches as well: the editor window grows from 155 MB to 274 MB over the session (#485), the main process levels off at 780–790 MB (#486), and after closing and reopening the book returns to 1.13 GB closed and 1.72–1.76 GB open every time.
+
 ## Not covered yet
 
 - The soak with sync on and an agent making edits over MCP (#338, part 2).
 - A visible-window Chrome Performance trace of map panning and canvas scrolling (#338, part 3). All runs here used hidden windows, which do not paint, so GPU memory and compositing are understated.
-- These ran on a development build of the release commit (`npm run build`, `IMAGEFLOW_PROFILE=1` for the render steps), not the signed package.
+- The heavy-book edits and the Kyrgyzstan insert ran on the development build only; `bench-edits` and `bench-insert` have no `--app` yet.
 
 ## Changes in this pass
 
 - `src/Fields.tsx`: a field compares a new value with the last value it sent, while that save is on the way, instead of only the saved value (finding 3). `scripts/smoke-draft.mjs` switches Page numbers on and off within one task and checks the book ends without them.
 - `scripts/soak-memory.mjs` (new): the long-session soak, with `--rounds`, `--reopen`, `--only`, `--idle` and `--out`.
-- `scripts/bench-book.mjs` (new): builds the benchmark book, shared by `bench-render` and `soak-memory`.
+- `scripts/bench-book.mjs` (new): builds the benchmark book, shared by `bench-render` and `soak-memory`, and the launch target for their new `--app` option, which runs an installed ImageFlow.app.
 - `scripts/bench-render.mjs`: reports when the thumbnails on screen are drawn (`thumbsShownMs`); clicks the Page numbers switch itself rather than at its coordinates, which landed on the spread list while Book settings opened; waits for each of the five rapid edits to show on the switch, not for its render.
 
 ## Method and limits
@@ -106,5 +120,7 @@ node scripts/bench-edits.mjs --profile                                         #
 node scripts/bench-insert.mjs --book <a copy of a real book> --repeat 3
 node scripts/soak-memory.mjs --rounds 20 --reopen 10 --out .build/soak.json
 node scripts/soak-memory.mjs --rounds 15 --reopen 0 --only edits               # spreads; markdown,assets,presentation
+node scripts/bench-render.mjs --app /Applications/ImageFlow.app --spreads 61 --unique --repeat 5 --settle 20000
+node scripts/soak-memory.mjs --app /Applications/ImageFlow.app --rounds 20 --reopen 10
 npm run build && node scripts/stage-desktop.mjs                                # restore the normal build
 ```

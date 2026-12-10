@@ -10,20 +10,20 @@
 // --spreads   spread count (15 ≈ 28 pages, 51 ≈ 100 pages, 151 ≈ 300 pages)
 // --unique    copy a photo file per photo box, as in a real book
 // --visible   show the window; hidden windows skip painting and can understate the cost
+// --app       an installed ImageFlow.app (or its executable) instead of the staged build; render steps need a profiling build
 // --repeat    timed single edits, reported as the median (default 1)
 // --settle    milliseconds to wait after opening before editing, for background work such as the cover (default 1500)
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { benchBook } from './bench-book.mjs';
+import { benchBook, launchTarget } from './bench-book.mjs';
 import { testBook } from './ui-actions.mjs';
 
 const { values } = parseArgs({ options: {
   spreads: { type: 'string', default: '15' }, unique: { type: 'boolean' }, visible: { type: 'boolean' },
-  repeat: { type: 'string', default: '1' }, settle: { type: 'string', default: '1500' },
+  repeat: { type: 'string', default: '1' }, settle: { type: 'string', default: '1500' }, app: { type: 'string' },
 } });
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'bench-'));
@@ -31,7 +31,7 @@ const project = join(work, 'Book.imageflow');
 const { spreads, pages, photos } = await benchBook(project, { spreads: Number(values.spreads), unique: values.unique });
 
 const app = await _electron.launch({
-  executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
+  ...launchTarget(values.app, root, ['--user-data-dir=' + join(work, 'profile')]),
   env: { ...process.env, ...(values.visible ? {} : { IMAGEFLOW_HIDE_WINDOW: '1' }) },
 });
 // Render step timings and long tasks, by frame. Recorded only while `marks` is set.

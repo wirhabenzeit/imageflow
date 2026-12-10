@@ -13,19 +13,19 @@
 // The summary compares the median of the first rounds after warm-up with the last ones, per process. A leak shows as a
 // steady climb in `total` or in one process, or as render frames and documents that keep accumulating.
 // --only limits each round to some of edits, spreads, markdown, assets and presentation, to find what memory follows.
+// --app runs an installed ImageFlow.app (or its executable) instead of the staged build.
 // --visible shows the window; hidden windows do not paint, so GPU memory is understated.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { benchBook } from './bench-book.mjs';
+import { benchBook, launchTarget } from './bench-book.mjs';
 import { closeApp, menuAction, nextPresentation, nextWindow, testBook } from './ui-actions.mjs';
 
 const { values } = parseArgs({ options: {
   spreads: { type: 'string', default: '21' }, rounds: { type: 'string', default: '20' }, reopen: { type: 'string', default: '10' },
-  idle: { type: 'string', default: '3000' }, only: { type: 'string', default: 'edits,spreads,markdown,assets,presentation' }, out: { type: 'string' }, visible: { type: 'boolean' }, keep: { type: 'boolean' },
+  idle: { type: 'string', default: '3000' }, only: { type: 'string', default: 'edits,spreads,markdown,assets,presentation' }, out: { type: 'string' }, app: { type: 'string' }, visible: { type: 'boolean' }, keep: { type: 'boolean' },
 } });
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'soak-'));
@@ -34,7 +34,7 @@ const book = await benchBook(project, { spreads: Number(values.spreads), unique:
 
 // --expose-gc lets the samples collect garbage in the main process too.
 const app = await _electron.launch({
-  executablePath: electron, args: ['--js-flags=--expose-gc', join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
+  ...launchTarget(values.app, root, ['--js-flags=--expose-gc', '--user-data-dir=' + join(work, 'profile')]),
   env: { ...process.env, ...(values.visible ? {} : { IMAGEFLOW_HIDE_WINDOW: '1' }) },
 });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
