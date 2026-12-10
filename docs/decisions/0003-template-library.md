@@ -10,6 +10,7 @@ Changes made while planning #63, which override the text below where they differ
 - **Previews (#97).** New Book and Manage Templates share cached cover previews of the sample or first opening spread. Templates that cannot produce a preview keep a neutral placeholder. A selectable list has a fixed detail pane for packages, formats and network permissions.
 - **Starting content.** Books may have no spreads. A template may declare `openingSpreads`, and a book made from it starts with them. The shipped Photobook and Wall calendar templates offer *Include sample content*.
 - **Commands (#97).** *Templates → Manage Templates…* opens a standalone library window, reached from the Templates menu. New Book shows a Manage Templates link only for a library error. Settings holds global defaults. The editing window has no template-authoring dialog. Format and template-provided controls share one sidebar section, while the book’s file name identifies the document.
+- **Sync (2026-12-10).** Imported entries, updates and removals sync through the account-level iCloud backend ([ADR 0012](0012-sync-backend-and-library.md#6-imported-template-library-sync)). Built-ins still ship with the app, and books still keep independent template copies. Validation caches, previews, SDK snapshots and network trust are derived or approved per Mac rather than synced.
 
 ## Context
 

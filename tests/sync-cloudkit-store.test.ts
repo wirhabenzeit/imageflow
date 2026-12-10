@@ -42,6 +42,8 @@ test('cloudkit store: keys map onto a zone per book and the index zone', () => {
   // The tombstone outlives the book's zone.
   assert.deepEqual(store.locate('books/' + book + '/deleted.json'), { zone: 'index', name: 'books/' + book + '/deleted.json' });
   assert.deepEqual(store.locate('remote.json'), { zone: 'index', name: 'remote.json' });
+  assert.deepEqual(store.locate('templates/operations/travel/1-3d4f201c-b1e9-4bd1-97c1-e849811a39bc.json'),
+    { zone: 'index', name: 'templates/operations/travel/1-3d4f201c-b1e9-4bd1-97c1-e849811a39bc.json' }, 'account-level templates share the index zone');
   assert.deepEqual(store.locate('books/index/content/x'), { zone: 'index', name: 'books/index/content/x' }, 'a book segment cannot be the index zone');
   assert.deepEqual(store.locate('books/a b/content/x'), { zone: 'index', name: 'books/a b/content/x' }, 'nor a name CloudKit refuses');
   assert.deepEqual(make({ namespace: 'test-1-' }).store.locate('books/' + book + '/content/x'), { zone: 'test-1-' + book, name: 'content/x' });

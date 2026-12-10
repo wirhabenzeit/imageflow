@@ -6,7 +6,7 @@ import { libraryRows } from './book-library';
 import type { LibraryRow } from './book-library';
 import { DownloadProgress } from './DownloadProgress';
 import { RowTitleField } from './RowTitleField';
-import type { BookDownload, BookStorage, DesktopApi, LibraryAction, LibraryBook, LibraryRemote, PopupItem, RecentDocument, SyncBook, SyncCleanUpPlan, SyncStatus, UnusedStorage } from './desktop';
+import type { BookDownload, BookStorage, DesktopApi, LibraryAction, LibraryBook, LibraryRemote, PopupItem, RecentDocument, SyncBook, SyncCleanUpPlan, SyncStatus, TemplateSyncStatus, UnusedStorage } from './desktop';
 import type { AppSettings } from './settings';
 import { syncPlace, syncRows, syncRowState, syncSwitch } from './sync-rows';
 import type { SyncRowState } from './sync-rows';
@@ -41,6 +41,7 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   const [unused, setUnused] = useState<Record<string, UnusedStorage | null | { error: string }>>({});
   const [switching, setSwitching] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
+  const [templates, setTemplates] = useState<TemplateSyncStatus>();
   // The book on this Mac whose title is being edited in its row (#441).
   const [renaming, setRenaming] = useState<string>();
   // Bumped when the list is read again: rows ask for what they show of the remote again, and keep it until it is here.
@@ -59,9 +60,12 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
       setRemote('error' in listed ? { error: listed.error } : listed.value);
       setReload((count) => count + 1);
     };
-    const readBooks = () => void api.syncBooks().then((result) => {
-      if (mounted && 'value' in result) setActive(Object.fromEntries(result.value.map((book) => [book.id, book])));
-    });
+    const readBooks = () => {
+      void api.syncBooks().then((result) => {
+        if (mounted && 'value' in result) setActive(Object.fromEntries(result.value.map((book) => [book.id, book])));
+      });
+      void api.syncTemplates().then((result) => { if (mounted && 'value' in result) setTemplates(result.value); }, () => {});
+    };
     void api.getSettings().then((result) => { if (mounted && 'value' in result) setSettings(result.value); });
     let heard = false;
     void api.downloads().then((value) => { if (mounted && !heard) setDownloads(value); });
@@ -222,11 +226,32 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
         {recents && remote !== undefined && !rows.length && <p className="sync-empty">No books on this Mac or in {name}.</p>}
       </div>
     </div>
+    <TemplateProblem status={templates} here={api ? async () => {
+      const result = await api.syncTemplatesHere();
+      if ('value' in result) setTemplates(result.value);
+    } : undefined} />
     <footer className="sync-foot">
       <CleanUp key={backend} api={api} disabled={!listing} summary={error || (remote && 'error' in remote ? remote.error : '') || summary} problem={!!error || (!!remote && 'error' in remote)}
         cleaned={() => { counted.current.clear(); for (const bookId of onRemote) { counted.current.add(bookId); recount(bookId); } }} />
     </footer>
   </main>;
+}
+
+/** The imported template library syncs with the account, not with a book: its problems get one line of their own. */
+function TemplateProblem({ status, here }: { status?: TemplateSyncStatus; here?: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  if (!status || (!status.problem && !status.templates.length)) return null;
+  const skipped = status.templates;
+  const text = status.paused === 'remote' ? 'Template sync is paused: this Mac’s library last synced with another account or sync folder.'
+    : status.problem ? 'Templates: ' + status.problem
+    : skipped.length === 1 ? 'The template “' + skipped[0].id + '” was not synced. ' + skipped[0].message
+    : skipped.length + ' templates were not synced: ' + skipped.map(({ id }) => '“' + id + '”').join(', ') + '.';
+  return <p className="sync-templates sync-state-problem" role="alert" title={skipped.map(({ id, message }) => id + ': ' + message).join('\n') || status.problem || text}>
+    <span>{text}</span>
+    {status.paused === 'remote' && here && <button disabled={busy}
+      title="Merges this Mac’s imported templates with the ones synced through this account or folder."
+      onClick={() => { setBusy(true); void here().finally(() => setBusy(false)); }}>Sync Templates Here</button>}
+  </p>;
 }
 
 function Row({ row, place, details, size, unused, look, download, state, disabled, turn, act, renaming, cancel, menu, updateLabel }: { row: LibraryRow; place: string; details?: LibraryBook | { error: string };

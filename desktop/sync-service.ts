@@ -8,15 +8,18 @@ import { newBookHistory, syncBook, uploadOriginals } from './sync-engine';
 import type { SyncOptions, UploadOutcome } from './sync-engine';
 import { bookSync, readSyncState, startsWithSetup, startSyncing, stopSyncing, updateSyncState } from './sync-pull';
 import type { BookSync } from './sync-pull';
-import { BookDeleteError, BookNotDeletedError, remoteCommits } from './sync-remote';
+import { BookDeleteError, BookNotDeletedError, remoteCommits, StoreRemote } from './sync-remote';
 import type { SyncRemote } from './sync-remote';
+import type { SyncStore } from './sync-store';
 import { NewerSyncFormatError } from '../src/sync-snapshot';
 import { StoreAccessError } from './sync-store';
 import type { StoreAccessReason } from './sync-store';
 import { folderRemote } from './sync-store-folder';
 
 /** The configured remote, with its identity and the name the app shows for it. */
-export type SyncConnection = { remote: SyncRemote; remoteId: string; name: string };
+export type SyncConnection = { remote: SyncRemote; remoteId: string; name: string;
+  /** Account-level objects and the account guard for their writes (the imported template library). */
+  objects: { store: SyncStore; beforeWrite?: () => Promise<void> } };
 /**
  * How a book stands on this Mac: as `bookSync` says against the configured remote, or `unconfigured` without a
  * backend, or `unavailable` for a book that syncs while the remote cannot be read (`error` says why).
@@ -30,7 +33,7 @@ type Backend = { name: string;
    * The remote, ready to use: throws when it cannot be used now (a folder that is not there, an unavailable iCloud
    * account). Sends no request; reading the identity at `connect` is the first.
    */
-  open(): Promise<SyncRemote>;
+  open(): Promise<StoreRemote>;
   /** Whether the backend lies inside a book's folder, which it must not sync through. */
   inside(book: string): Promise<boolean> };
 
@@ -186,7 +189,7 @@ export class SyncService {
     const remoteId = await identity;
     if (this.lastIdentity !== undefined && this.lastIdentity !== remoteId) this.forgetUploads();
     this.lastIdentity = remoteId;
-    return { remote, remoteId, name };
+    return { remote, remoteId, name, objects: remote.accountObjects() };
   }
 
   /** How a book stands with the configured remote. Never throws: a remote that cannot be read is reported. */

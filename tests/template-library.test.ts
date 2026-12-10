@@ -295,6 +295,20 @@ test('entries carry the preview image, a saved render of the opening spread, and
   } finally { await rm(work, { recursive: true, force: true }); }
 });
 
+test('a conditional removal cannot delete a replacement with another hash', async () => {
+  const { work, library, done } = await setup();
+  try {
+    await library.import(await template(work, 'v1', { id: 'travel', version: '1' }), no);
+    const first = (await library.list()).find(({ id }) => id === 'travel')!;
+    await library.import(await template(work, 'v2', { id: 'travel', version: '2' }), no);
+    const second = (await library.list()).find(({ id }) => id === 'travel')!;
+    assert.equal(await library.removeImported('travel', first.hash), 'conflict');
+    assert.equal((await library.list()).find(({ id }) => id === 'travel')!.hash, second.hash);
+    assert.equal(await library.removeImported('travel', second.hash), 'removed');
+    assert.equal(await library.removeImported('travel', second.hash), 'missing');
+  } finally { await done(); }
+});
+
 test('a book with a built-in template validates only that built-in for its network sites, once per app version', async () => {
   const work = await mkdtemp(join(tmpdir(), 'imageflow-library-'));
   try {

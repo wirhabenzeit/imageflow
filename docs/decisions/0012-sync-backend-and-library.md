@@ -1,6 +1,6 @@
 # 0012: One sync backend per Mac, sync by source reach, and a book library
 
-Status: implemented, 2026-11-23 (accepted with the implementation: #278–#285; see [What the implementation settled](#what-the-implementation-settled)). Proposed the same day, revised after review and amended after the CloudKit spike (#286). Amended 2026-11-24: Download asks where a book goes, and there is no folder for downloaded books (#303); which books sync, storage and Clean Up are managed in a Sync window, where each book is turned on, instead of a list asked once in Settings (#306, #307). Amended 2026-12-09: the S3-compatible bucket backend was removed before 1.0.0 (#461) so v1 ships with iCloud sync alone while keeping `SyncStore` generic for future backends. Builds on [0010](0010-sync-revisions-and-cloud-assets.md) (snapshots, `SyncRemote`, the folder transport) and [0011](0011-lightroom-classic.md) (source providers). Supersedes 0010's choice of a synced folder as the first transport, its per-book sync folder, and its untrusted-remote rule for a user's own backend (with the matching wording of [0006](0006-template-capabilities.md) about templates that arrive over sync); the snapshot model, the engine and the fast-forward-or-keep-both policy stay as they are.
+Status: implemented, 2026-11-23 (accepted with the implementation: #278–#285; see [What the implementation settled](#what-the-implementation-settled)). Proposed the same day, revised after review and amended after the CloudKit spike (#286). Amended 2026-11-24: Download asks where a book goes, and there is no folder for downloaded books (#303); which books sync, storage and Clean Up are managed in a Sync window, where each book is turned on, instead of a list asked once in Settings (#306, #307). Amended 2026-12-09: the S3-compatible bucket backend was removed before 1.0.0 (#461) so v1 ships with iCloud sync alone while keeping `SyncStore` generic for future backends. Amended 2026-12-10: imported template-library sync is account-level data beside books (section 6). Builds on [0010](0010-sync-revisions-and-cloud-assets.md) (snapshots, `SyncRemote`, the folder transport) and [0011](0011-lightroom-classic.md) (source providers). Supersedes 0010's choice of a synced folder as the first transport, its per-book sync folder, and its untrusted-remote rule for a user's own backend (with the matching wording of [0006](0006-template-capabilities.md) about templates that arrive over sync); the snapshot model, the engine and the fast-forward-or-keep-both policy stay as they are.
 
 ## Problem
 
@@ -147,8 +147,37 @@ deleted/<bookId>.json
 
 **Settings → Sync.** Sync is off at first. The choice is Off, iCloud (listed when this build can use it) or an S3-compatible bucket, with neither backend preselected. Off and iCloud take one click; a bucket has its fields and connection test in a sheet. Beside it are *Keep originals* and *Sync automatically*. The pane keeps one height in every state (#306). While sync is off, the Start window offers *Set Up Sync…*. Which books sync, storage and Clean Up are in the Sync window.
 
+## 6. Imported template library sync
+
+(Added 2026-12-10.) The template library for **New Book** is account-level data beside the per-book object layout. Once a backend is configured, imported entries, replacements and removals reconcile without a per-book switch. Built-in templates ship with the app and have no remote records. Existing books are unaffected: their own `template/` copies continue to sync only in their book snapshots.
+
+### Remote records and reconciliation
+
+```
+templates/archives/<archiveSha256>
+templates/operations/<templateId>/<revision>-<operationUUID>.json
+remote.json
+books/…                         # unchanged
+```
+
+An archive is the deterministic `.imageflow-template` source archive without a generated SDK snapshot. Operations are immutable because `SyncStore` never replaces an object; one names a template source hash and archive digest, or a deletion tombstone. Its revision is one more than the remote revision it was based on. Concurrent operations have the same revision and converge by store modification time, then operation ID. Causal revision order comes before timestamp so a successor cannot lose to its parent when both receive the same timestamp. Every Mac lists current operations but downloads only the winning archive it needs.
+
+The app keeps a per-remote baseline of the last reconciled state. Local versus baseline identifies an offline import/removal; baseline versus remote identifies a fast-forward. A new empty Mac therefore downloads instead of deleting the remote library. Remote updates and deletions apply through the template library's write queue with the expected local hash, so a local edit that lands during a download is not overwritten. Archive and source digests and the declared template ID are verified before import.
+
+**Conflict scope:** concurrent same-ID edits currently have a deterministic last-reconciled winner, not a conflict UI. The losing immutable operation remains on the remote, but is not offered as a local conflict copy. Historical operations, tombstones and archives are retained; book **Clean Up** does not prune them yet.
+
+### Trust, identity and scheduling
+
+- Sync carries authored source and vendored dependencies only. Validation metadata, saved renders and SDK snapshots are local derivatives; previews are rendered again after a synced import. Network grants stay per Mac and are neither synced nor granted by a remote import.
+- The remote identity is checked like a book's. A Mac that last reconciled with another Apple Account or remote does not upload its library there merely because an account notification arrived; choosing the backend again in Settings, or **Sync Templates Here** in the Sync window (needed when iCloud stays the setting while its account changes), explicitly adopts it. The book commit's iCloud account guard also runs immediately before archive and operation writes.
+- The existing database-wide CloudKit subscription covers `templates/` in the index zone. A separate app-wide controller reconciles at launch, after library edits, on focus, wake and network recovery, on pushes and periodically, including with no book open. **Sync automatically** gates these runs (turning it back on starts one), and book **Sync Now** forces one. Operation records are immutable, so the controller keeps those it has read, by key, for the current remote: a pass whose winners did not change lists the operations and reads none. After a failed pass (offline, CloudKit unavailable), automatic runs back off from 30 seconds to 15 minutes, as a book's AutoSync does; wake, network recovery and **Sync Now** retry at once.
+- A newer operation format stops template-library sync without changing the local library and pauses automatic library runs, since retrying cannot help before ImageFlow is updated; book sync remains independent.
+- Failures are per template where they can be. A template this Mac cannot validate (for example, one using a newer template API), export or verify keeps its previous baseline and is retried at the next pass; the rest of the library still syncs. A winning operation that is listed but cannot be read yet holds its template for the pass rather than counting as "no remote record", which would re-upload an older local state over it. Store failures, the account guard and aborts stop the whole pass.
+- Book **Sync Now** starts a library pass but does not wait for it or take its result. Library problems are logged once while they last and shown on a line of the Sync window. A changed remote identity pauses automatic library runs until the backend is chosen again or **Sync Templates Here** is clicked; quitting does not wait for a stalled library run.
+
 ## Deferred
 
+- Pruning historical template-library operations, tombstones and unreferenced archives, and preserving concurrent versions in a conflict UI.
 - Removing the local copy of a synced book from inside the app. Finder does it; doing it in the app needs proof that everything was pushed.
 - Pruning history beyond the blob sweep.
 - Client-side encryption. It conflicts with a web companion that serves previews.
