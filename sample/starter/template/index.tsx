@@ -1,5 +1,5 @@
 import { box, defineTemplate, FormattedText, geometry, issue, mm, p, plainText, printFormat, pt, Page, Spread } from 'imageflow';
-import type { BookSpread, DesignCanvas, FlowPosition, ImageFlowElement, ImageFlowNode, Photo, PhotoBoxState, PhotoRender, PhotoSetItem, Rect, RenderContext, ResolvedFormat } from 'imageflow';
+import type { BookSpread, DesignCanvas, FlowPosition, ImageFlowElement, ImageFlowNode, Photo, PhotoBoxState, PhotoRender, PhotoSetItem, Rect, RenderContext, ResolvedFormat, Values } from 'imageflow';
 import './styles.css';
 import { insetMapParameters, MapEditor, mapEditorParameters, mapOrigin, mapParameters, MapView, placesBeside } from './map';
 import { elevationOrigin, mapCredits } from './map-styles';
@@ -53,8 +53,40 @@ const gaps = { tight: 2.5, regular: 6, airy: 11 } as const;
 // The context shared helpers need, typed with the same document parameters the template declares.
 type Context = RenderContext<{ label: string }, typeof documentParameters>;
 
-/** The theme's classes on a spread, or on an inline editor that draws page artwork. */
+/** The theme's classes on a spread, cover, or inline editor that draws page artwork. */
 const bookClass = (document: Pick<Document, 'theme' | 'headingFont'>) => 'field-book theme-' + document.theme + ' headings-' + document.headingFont;
+const coverClass = (document: Values) => bookClass({
+  theme: document.theme === 'dark' ? 'dark' : 'light',
+  headingFont: document.headingFont === 'sans' ? 'sans' : 'serif',
+});
+
+/**
+ * Measures the framed boxes and elements on the facing page (ignoring full-bleed backgrounds that span the whole trim
+ * height) so a page layout can line its top, bottom or mirrored horizontal inset up across the fold via `ctx.facing()`.
+ */
+function facingBand(ctx: Pick<Context, 'facing' | 'format' | 'geometry'>, minHeight: number, maxBottom: number) {
+  const facing = ctx.facing();
+  if (!facing) return undefined;
+  const trimH = ctx.format.trim.height;
+  const safe = ctx.geometry.page('safe');
+  const rects = [
+    ...Object.values(facing.boxes).map((entry) => entry.rect),
+    ...Object.values(facing.elements).map((entry) => entry.rect),
+  ].filter((rect) => !(rect.y <= 0.5 && rect.y + rect.height >= trimH - 0.5));
+  if (!rects.length) return undefined;
+  const top = Math.max(safe.y, Math.min(...rects.map((rect) => rect.y)));
+  const bottom = Math.min(maxBottom, Math.max(...rects.map((rect) => rect.y + rect.height)));
+  if (bottom - top < minHeight) return undefined;
+  // When the facing page frames a single box or element, mirror it horizontally across the fold (`ctx.geometry.mirror`).
+  let mirrored: { x: number; width: number } | undefined;
+  if (rects.length === 1 && rects[0].width >= ctx.format.trim.width * 0.4) {
+    const opposite = ctx.geometry.mirror(rects[0]);
+    const left = Math.max(safe.x, opposite.x);
+    const right = Math.min(safe.x + safe.width, opposite.x + opposite.width);
+    if (right - left >= ctx.format.trim.width * 0.4) mirrored = { x: left, width: right - left };
+  }
+  return { top, bottom, mirrored };
+}
 
 /** Paper, folios, and spread root. Pass `bled` for pages covered by a photo, which get no page number. */
 function Paper({ context, bled = {}, children }: {
@@ -102,8 +134,14 @@ const sourceTitle = (text: FlowPosition | null) => typeof text?.meta.title === '
 // the spread switches back to a layout that draws captions.
 const caption = p.boolean({ label: 'Show caption', default: false, shows: 'caption', description: 'Prints the caption saved with the photo. To edit it, click it on the page, select the photo and choose Caption…, or right-click it and choose Edit Caption….' });
 const captioned = (label: string) => box.photo(label, { caption });
+const alignFacing = p.enum({
+  label: 'Alignment',
+  default: 'own',
+  options: { own: 'Own', facing: 'Level with facing page' },
+  description: 'Level with facing page lines up with the framed photos, text or map on the opposite page; falls back to Own on a single page or beside a blank or full-bleed page.',
+});
 const columns = p.enum({ label: 'Columns', default: '1', options: ['1', '2', '3'], labels: { 1: 'Full width', 2: '2 columns', 3: '3 columns' } });
-const body = (label: string, flowOrder = 1) => box.markdown(label, { flowOrder, parameters: { columns } });
+const body = (label: string, flowOrder = 1) => box.markdown(label, { flowOrder, composition: 'story', parameters: { columns } });
 
 // A shaped photo, drawn by a PhotoBox render callback: the photo goes exactly where the user's crop puts it
 // (`photo.image`), clipped by an arch or a circle. The box clips everything else to its rectangle.
@@ -415,7 +453,7 @@ const compass = <svg viewBox="0 0 100 100" aria-hidden="true">
 
 export default defineTemplate({
   id: 'imageflow-starter',
-  version: '0.15.0',
+  version: '0.16.0',
   label: 'Photobook',
   description: 'A travel journal with full-bleed photographs, stories, grids, maps and a picture list, in a light or a dark theme.',
   preview: './preview.jpg',
@@ -430,35 +468,78 @@ export default defineTemplate({
     blurbJacket: blurb.format,
   },
   defaultFormat: 'square',
+  // Composes a Markdown story's blocks: an optional YAML `date:` opens the text, and `##` section headings stay with
+  // the paragraph after them (`data-keep-next`) and span multi-column boxes.
+  compositions: {
+    story: ({ blocks, meta }) => <>
+      {typeof meta.date === 'string' && meta.date.trim() && <p className="eyebrow story-date" data-keep-next>{meta.date.trim()}</p>}
+      {blocks.map((block) => block.type === 'heading' && block.depth === 2
+        ? <h2 key={block.key} className="section-head" data-keep-next>{block.content}</h2>
+        : block.node)}
+    </>,
+  },
   coverFormats: { square: whiteWall.coverFormat, blurbJacket: blurb.coverFormat },
   coverLayouts: {
     wrapPhoto: {
       label: 'Photo wrap',
       parameters: {
-        title: p.string({ label: 'Cover title', default: '' }),
+        title: p.string({ label: 'Cover title', default: '', markdown: 'inline' }),
         spineTitle: p.string({ label: 'Spine title', default: '' }),
-        backText: p.string({ label: 'Back cover text', default: '', multiline: true }),
-        backFlapText: p.string({ label: 'Back flap text', default: '', multiline: true }),
-        frontFlapText: p.string({ label: 'Front flap text', default: '', multiline: true }),
+        backText: p.string({ label: 'Back cover text', default: '', multiline: true, markdown: 'inline' }),
+        backFlapText: p.string({ label: 'Back flap text', default: '', multiline: true, markdown: 'inline' }),
+        frontFlapText: p.string({ label: 'Front flap text', default: '', multiline: true, markdown: 'inline' }),
       },
-      boxes: { hero: { type: 'photo', label: 'Cover photo' } },
-      render: ({ cover, PhotoBox, Text }) => {
+      boxes: { hero: box.photo('Cover photo') },
+      render: ({ cover, document, geometry: g, PhotoBox, Text }) => {
         const { sheet, safe, regions } = cover;
         const front = safe.front, back = safe.back, spine = safe.spine;
         const picture = { ...regions.front, x: regions.front.x + 14, y: 48, width: regions.front.width - 28, height: regions.front.height - 70 };
-        return <div style={{ ...geometry.css(sheet), background: '#eeebe2', color: '#2b322b', fontFamily: 'Field Serif' }}>
-          <div style={{ ...geometry.css({ ...cover.trim, x: -sheet.x, y: -sheet.y }) }}>
+        return <div className={coverClass(document) + ' cover-sheet'} style={g.css(sheet)}>
+          <div style={g.css({ ...cover.trim, x: -sheet.x, y: -sheet.y })}>
             <PhotoBox id="hero" rect={picture} />
-            {front && <Text presentation="inline" parameter="title" as="h1" rect={{ ...front, x: front.x + 12, y: 19, width: front.width - 24, height: 20 }}
-              style={{ fontSize: '32pt', margin: 0, lineHeight: 1.15 }} />}
-            {back && <Text presentation="inline" parameter="backText" rect={{ ...back, x: back.x + 16, y: 36, width: back.width - 32, height: 70 }}
-              style={{ fontSize: '14pt', lineHeight: 1.4, margin: 0, whiteSpace: 'pre-line' }} />}
-            {spine && <Text parameter="spineTitle" rect={{ ...spine, y: spine.y + 15, height: spine.height - 30 }}
-              style={{ writingMode: 'vertical-rl', fontSize: '11pt', margin: 0, lineHeight: 1, display: 'grid', placeItems: 'center' }} />}
-            {safe.backFlap && <Text presentation="inline" parameter="backFlapText" rect={geometry.inset(safe.backFlap, 7)}
-              style={{ fontSize: '12pt', lineHeight: 1.4, margin: 0, whiteSpace: 'pre-line' }} />}
-            {safe.frontFlap && <Text presentation="inline" parameter="frontFlapText" rect={geometry.inset(safe.frontFlap, 7)}
-              style={{ fontSize: '12pt', lineHeight: 1.4, margin: 0, whiteSpace: 'pre-line' }} />}
+            {front && <Text presentation="inline" parameter="title" as="h1" className="cover-heading"
+              rect={{ ...front, x: front.x + 12, y: 19, width: front.width - 24, height: 20 }} />}
+            {back && <Text presentation="inline" paragraphs parameter="backText" className="cover-copy"
+              rect={{ ...back, x: back.x + 16, y: 36, width: back.width - 32, height: 70 }} />}
+            {spine && <Text parameter="spineTitle" className="cover-spine"
+              rect={{ ...spine, y: spine.y + 15, height: spine.height - 30 }} />}
+            {safe.backFlap && <Text presentation="inline" paragraphs parameter="backFlapText" className="cover-flap"
+              rect={g.inset(safe.backFlap, 7)} />}
+            {safe.frontFlap && <Text presentation="inline" paragraphs parameter="frontFlapText" className="cover-flap"
+              rect={g.inset(safe.frontFlap, 7)} />}
+          </div>
+        </div>;
+      },
+    },
+    jacket: {
+      label: 'Dust jacket',
+      formats: ['blurbJacket'],
+      parameters: {
+        title: p.string({ label: 'Cover title', default: '', markdown: 'inline' }),
+        spineTitle: p.string({ label: 'Spine title', default: '' }),
+      },
+      boxes: {
+        hero: box.photo('Cover photo'),
+        backText: box.markdown('Back cover text'),
+        backFlap: box.markdown('Back flap text'),
+        frontFlap: box.markdown('Front flap text'),
+      },
+      render: ({ cover, document, geometry: g, PhotoBox, MarkdownBox, Text }) => {
+        const { sheet, safe, regions } = cover;
+        const front = safe.front, back = safe.back, spine = safe.spine;
+        const picture = { ...regions.front, x: regions.front.x + 14, y: 48, width: regions.front.width - 28, height: regions.front.height - 70 };
+        const textSize = typeof document.textSize === 'number' ? document.textSize : 10.5;
+        return <div className={coverClass(document) + ' cover-sheet'} style={{ ...g.css(sheet), '--text-size': textSize + 'pt' }}>
+          <div style={g.css({ ...cover.trim, x: -sheet.x, y: -sheet.y })}>
+            <PhotoBox id="hero" rect={picture} />
+            {front && <Text presentation="inline" parameter="title" as="h1" className="cover-heading"
+              rect={{ ...front, x: front.x + 12, y: 19, width: front.width - 24, height: 20 }} />}
+            {back && <MarkdownBox id="backText" className="reading cover-copy"
+              rect={{ ...back, x: back.x + 16, y: 36, width: back.width - 32, height: 110 }} />}
+            {spine && <Text parameter="spineTitle" className="cover-spine"
+              rect={{ ...spine, y: spine.y + 15, height: spine.height - 30 }} />}
+            {safe.backFlap && <MarkdownBox id="backFlap" className="reading cover-flap" rect={g.inset(safe.backFlap, 7)} />}
+            {safe.frontFlap && <MarkdownBox id="frontFlap" className="reading cover-flap" rect={g.inset(safe.frontFlap, 7)} />}
           </div>
         </div>;
       },
@@ -542,12 +623,22 @@ export default defineTemplate({
       },
     }),
     photoFramed: pageLayout({
-      label: 'Framed photo', family: 'pagePhoto', variant: { style: 'framed' }, boxes: { hero: captioned('Photo') },
+      label: 'Framed photo', family: 'pagePhoto', variant: { style: 'framed' }, parameters: { align: alignFacing }, boxes: { hero: captioned('Photo') },
       render: ctx => {
         const at = ctx.geometry.design(canvas);
+        const defaultPhoto = at.page(30, 44, 230, 190);
+        const hasCaption = ctx.boxes.hero.params.caption;
+        // Call `ctx.facing()` only when asked so pages using Own skip the second pass and cannot form a cycle.
+        const band = ctx.params.align === 'facing' ? facingBand(ctx, at.height(80), at.height(hasCaption ? 252 : 266)) : undefined;
+        const photoRect = band
+          ? { x: band.mirrored?.x ?? defaultPhoto.x, y: band.top, width: band.mirrored?.width ?? defaultPhoto.width, height: band.bottom - band.top }
+          : defaultPhoto;
+        const captionRect = band
+          ? { x: photoRect.x, y: photoRect.y + photoRect.height + at.height(4), width: photoRect.width, height: at.height(12) }
+          : at.page(30, 240, 230, 20);
         return <PagePaper context={ctx}>
-          <ctx.PhotoBox id="hero" rect={at.page(30, 44, 230, 190)} />
-          <ctx.Caption box="hero" className="caption" rect={at.page(30, 240, 230, 20)} />
+          <ctx.PhotoBox id="hero" rect={photoRect} />
+          <ctx.Caption box="hero" className="caption" rect={captionRect} />
         </PagePaper>;
       },
     }),
@@ -568,31 +659,71 @@ export default defineTemplate({
         const title = oneLine(params.heading) || (boxes.body.text?.part === 1 ? sourceTitle(boxes.body.text) : '');
         return title ? [{ id: 'section', title }] : [];
       },
+      title: (ctx) => oneLine(ctx.params.heading) || sourceTitle(ctx.boxes.body.text) || undefined,
       render: ctx => {
         const at = ctx.geometry.design(canvas);
-        // A page without a heading of its own takes its text's title: as the heading where the text starts, and as a
-        // running header where it continues.
+        // A page without a heading of its own takes its text's title: as an editable fallback heading where the text
+        // starts, and as a running header where it continues.
         const own = !!oneLine(ctx.params.heading);
         const text = ctx.boxes.body.text;
         const title = own ? '' : sourceTitle(text);
         const opening = !!title && text?.part === 1;
         const titled = own || opening;
         return <PagePaper context={ctx}>
-          {own && <ctx.Text presentation="inline" parameter="heading" as="h2" rect={at.page(margin, 36, 230, 42)} />}
-          {opening && <h2 style={ctx.geometry.css(at.page(margin, 36, 230, 42))}>{title}</h2>}
+          <ctx.Text presentation="inline" parameter="heading" as="h2" rect={at.page(margin, 36, 230, 42)}
+            fallback={opening ? title : undefined} fallbackLabel="Story title" hidden={!titled} />
           {title && !opening && <p className="eyebrow running-head" style={ctx.geometry.css(at.page(margin, 20, 230, 8))}>{title}</p>}
           <ctx.MarkdownBox id="body" {...ctx.edit('document.textSize')} className="reading" columns={ctx.boxes.body.params.columns}
             rect={at.page(margin, titled ? 90 : 36, 230, titled ? 172 : 226)} />
         </PagePaper>;
       },
     }),
+    storySpread: spread({
+      label: 'Story spread', parameters: { heading }, boxes: { body: body('Story') },
+      anchors: ({ params, boxes }) => {
+        const title = oneLine(params.heading) || (boxes.body.text?.part === 1 ? sourceTitle(boxes.body.text) : '');
+        return title ? [{ id: 'section', title, side: 'left' }] : [];
+      },
+      title: (ctx) => oneLine(ctx.params.heading) || sourceTitle(ctx.boxes.body.text) || undefined,
+      render: (ctx) => {
+        const at = ctx.geometry.design(canvas);
+        const own = !!oneLine(ctx.params.heading);
+        const text = ctx.boxes.body.text;
+        const title = own ? '' : sourceTitle(text);
+        const opening = !!title && text?.part === 1;
+        const titled = own || opening;
+        const top = titled ? 90 : 36;
+        const height = titled ? 172 : 226;
+        return <Paper context={ctx}>
+          <ctx.Text presentation="inline" parameter="heading" as="h2" rect={at.left(margin, 36, 230, 42)}
+            fallback={opening ? title : undefined} fallbackLabel="Story title" hidden={!titled} />
+          {title && !opening && <p className="eyebrow running-head" style={ctx.geometry.css(at.left(margin, 20, 230, 8))}>{title}</p>}
+          {/* One Markdown box across both pages: a section head opening the left page keeps the right page level below it. */}
+          <ctx.MarkdownBox id="body" {...ctx.edit('document.textSize')} className="reading" columns={ctx.boxes.body.params.columns}
+            rects={[at.left(margin, top, 230, height), at.right(margin, top, 230, height)]} alignHeads />
+        </Paper>;
+      },
+    }),
     notePage: pageLayout({
-      label: 'Notes', parameters: { heading, note },
+      label: 'Notes', parameters: { heading, note, align: alignFacing },
+      title: (ctx) => oneLine(ctx.params.heading) || undefined,
       render: ctx => {
         const at = ctx.geometry.design(canvas);
+        const band = ctx.params.align === 'facing' ? facingBand(ctx, at.height(80), at.height(266)) : undefined;
+        const noteHeight = at.height(42);
+        const headingHeight = at.height(58);
+        const gap = at.height(12);
+        const safe = ctx.geometry.page('safe');
+        const noteY = band ? Math.max(safe.y + headingHeight + gap, band.bottom - noteHeight) : at.page(margin, 220, 220, 42).y;
+        const headingRect = band
+          ? { x: at.page(margin, 150, 230, 58).x, y: noteY - gap - headingHeight, width: at.width(230), height: headingHeight }
+          : at.page(margin, 150, 230, 58);
+        const noteRect = band
+          ? { x: at.page(margin, 220, 220, 42).x, y: noteY, width: at.width(220), height: noteHeight }
+          : at.page(margin, 220, 220, 42);
         return <PagePaper context={ctx}>
-          <ctx.Text presentation="inline" parameter="heading" as="h2" rect={at.page(margin, 150, 230, 58)} />
-          <ctx.Text presentation="inline" parameter="note" className="note" rect={at.page(margin, 220, 220, 42)} />
+          <ctx.Text presentation="inline" parameter="heading" as="h2" rect={headingRect} />
+          <ctx.Text presentation="inline" paragraphs parameter="note" className="note" rect={noteRect} />
         </PagePaper>;
       },
     }),
@@ -659,6 +790,7 @@ export default defineTemplate({
       },
       boxes: { hero: box.photo('Chapter photo') },
       anchors: ({ params }) => [{ id: 'chapter', title: oneLine(params.heading), side: 'left' }],
+      title: (ctx) => oneLine(ctx.params.heading) || undefined,
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
         const all = ctx.geometry.spread('bleed');
@@ -731,6 +863,7 @@ export default defineTemplate({
     // A photo set, one row per day (see dayLayout). The two share the set and the title, so switching keeps both.
     dayByDay: spread({
       label: 'Day by day', parameters: { dayTitle }, boxes: { days: dayPhotos(60) },
+      title: (ctx) => oneLine(ctx.params.dayTitle) || undefined,
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
         return <Paper context={ctx}>
@@ -741,6 +874,7 @@ export default defineTemplate({
     }),
     dayByDayPage: pageLayout({
       label: 'Days', parameters: { dayTitle }, boxes: { days: dayPhotos(36) },
+      title: (ctx) => oneLine(ctx.params.dayTitle) || undefined,
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
         return <PagePaper context={ctx}>

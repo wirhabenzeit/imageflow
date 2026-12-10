@@ -5,6 +5,24 @@ an earlier version can bring over what it wants. A book's template is its own co
 it. Compare the two with the `read_library_template` agent tool, port the parts you want by hand, and then raise
 `basedOn.version` in your template.
 
+## 0.16.0
+
+- **Level with facing page** (`ctx.facing()` and `ctx.geometry.mirror()`): **Framed photo** (`photoFramed`) and
+  **Notes** (`notePage`) add an **Alignment** setting (`Own` or `Level with facing page`) that lines their framed edges
+  up with the boxes or elements on the opposite page and mirrors a single framed box across the fold.
+- **Story spread** (`storySpread`): a new spread layout that flows one Markdown box across both pages (`rects`) and
+  keeps the right page's columns level below an opening section heading (`alignHeads`), sharing the `body` box with
+  **Story** (`textPage`).
+- **Text composition** (`compositions.story`): story Markdown boxes compose `##` section headings with `data-keep-next`
+  and `column-span: all`, and print an optional YAML `date:` header at the start of the text.
+- **Dust jacket cover with Markdown boxes** (`coverLayouts.jacket`, `formats: ['blurbJacket']`): back cover and flap
+  texts are cover Markdown boxes (`box.markdown` / `<MarkdownBox>`). Both cover layouts follow the book's light/dark
+  theme and heading typeface, and **Photo wrap** uses `paragraphs` on its multiline cover texts.
+- **Multi-paragraph notes & editable story titles**: **Notes** uses `paragraphs` on `ctx.Text`; **Story** uses
+  `fallback` and `fallbackLabel` on its heading so an inherited YAML title can be clicked to override; **Chapter
+  opener**, **Story**, **Story spread**, **Notes**, **Day by day** and **Days** declare `title(ctx)` so the spread list
+  names each page after its heading.
+
 ## 0.15.0
 
 - New layouts **Day by day** (a spread) and **Days** (a page), the worked example of a photo set (`box.photoSet`): any

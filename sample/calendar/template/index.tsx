@@ -221,7 +221,7 @@ function MarkedDaysGrid({ values, set, context, readOnly, Control }: DocumentEdi
 
 export default defineTemplate({
   id: 'imageflow-calendar',
-  version: '1.5.0',
+  version: '1.5.1',
   label: 'Wall calendar',
   description: 'A landscape wall calendar: one full-bleed photo a month, with the place and the days on a dark strip.',
   // New Book shows a month page instead of a render of the cover, the first opening spread.
@@ -233,6 +233,11 @@ export default defineTemplate({
   },
   defaultFormat: 'a3',
   parameters: documentParameters,
+  controls: [
+    { group: 'Calendar', controls: ['firstMonth', 'language'] },
+    { group: 'Look', controls: ['strip', 'highlight'] },
+    { group: 'Marked days', controls: ['markedFile'] },
+  ],
   editors: {
     markedDays: { label: 'Marked days', parameters: ['markedDates'], component: MarkedDaysEditor, presentation: 'inline' },
   },
@@ -258,6 +263,7 @@ export default defineTemplate({
       label: 'Month',
       parameters: { place: p.string({ label: 'Place', default: '', maxLength: 40, placeholder: "The photo's caption" }),
         showPlace: p.boolean({ label: 'Show place', default: true }) },
+      controls: ['showPlace', { parameter: 'place', when: { showPlace: true } }],
       boxes: { hero: box.photo('Photo') },
       // Every month page declares an anchor, so a page knows how many months come before it. Adding, removing or
       // moving pages renumbers the months.

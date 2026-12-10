@@ -163,18 +163,26 @@
 .field-book .cover-title { display: flex; flex-direction: column; justify-content: flex-end; gap: 5mm; }
 .field-book .eyebrow { font: 500 9pt/1 "Field Sans"; letter-spacing: .14em; text-transform: uppercase; }
 .field-book h2.opener { font-size: 44pt; line-height: 1.02; display: flex; align-items: flex-start; }
-.field-book h2.closing { text-align: center; font-size: 26pt; }
 .field-book .running-head { color: var(--muted); }
+
+/* Exterior covers follow the book's colour theme and heading typeface. */
+.field-book.cover-sheet { background: var(--paper); color: var(--ink); font-family: "Field Serif"; }
+.field-book.cover-sheet .cover-heading { font-size: 32pt; line-height: 1.15; }
+.field-book.cover-sheet .cover-copy { font: 400 13pt/1.45 "Field Serif"; }
+.field-book.cover-sheet .cover-flap { font: 400 11pt/1.45 "Field Serif"; }
+.field-book.cover-sheet :is(.cover-copy, .cover-flap) p + p { margin-top: .65em; }
+.field-book.cover-sheet .cover-spine { writing-mode: vertical-rl; font: 400 11pt/1 "Field Serif"; display: grid; place-items: center; }
 
 /* Stories, notes and quotes. The text size is a book setting, passed in as --text-size. */
 .field-book .reading { font: 400 var(--text-size, 10.5pt)/1.5 "Field Serif"; column-gap: 6mm; hyphens: auto; }
-.field-book .reading h2 { font: 500 9pt/1.3 "Field Sans"; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin: 0 0 3mm; white-space: normal; }
+.field-book .reading h2, .field-book .reading h2.section-head { font: 500 9pt/1.3 "Field Sans"; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin: 0 0 3mm; white-space: normal; column-span: all; }
+.field-book .reading .story-date { color: var(--muted); margin: 0 0 3mm; column-span: all; }
 .field-book .reading p { margin: 0 0 .65em; }
 .field-book .reading strong { font-weight: 600; }
 .field-book .reading :is(ul, ol) { margin: 0 0 .65em; padding-left: 1.3em; }
 .field-book .reading li::marker { color: var(--accent); }
-.field-book .note { font: italic 400 var(--text-size, 10.5pt)/1.5 "Field Serif"; color: var(--muted); white-space: pre-line; }
-.field-book .note.large { font-size: 13pt; color: var(--ink); }
+.field-book .note { font: italic 400 var(--text-size, 10.5pt)/1.5 "Field Serif"; color: var(--muted); }
+.field-book .note p + p { margin-top: .65em; }
 .field-book .statement { display: flex; flex-direction: column; justify-content: center; gap: 6mm; }
 .field-book .statement .rule { width: 24mm; height: .6mm; }
 .field-book .quote { font: italic 400 24pt/1.25 "Field Serif"; letter-spacing: -.01em; white-space: pre-line; }

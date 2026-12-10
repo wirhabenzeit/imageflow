@@ -3,7 +3,7 @@
   "title": "Along the coast 2027",
   "template": {
     "id": "imageflow-calendar",
-    "version": "1.5.0"
+    "version": "1.5.1"
   },
   "params": {
     "markedDates": "17.05, 24.12, 25.12, 26.12, 31.12"
