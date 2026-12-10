@@ -238,10 +238,11 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
 function TemplateProblem({ status, settings }: { status?: TemplateSyncStatus; settings: () => void }) {
   if (!status || (!status.problem && !status.templates.length)) return null;
   const skipped = status.templates;
-  const text = status.problem ? 'Templates: ' + status.problem
+  const text = status.paused ? 'Template sync is paused: this Mac’s library last synced with another account or sync folder.'
+    : status.problem ? 'Templates: ' + status.problem
     : skipped.length === 1 ? 'The template “' + skipped[0].id + '” was not synced. ' + skipped[0].message
     : skipped.length + ' templates were not synced: ' + skipped.map(({ id }) => '“' + id + '”').join(', ') + '.';
-  return <p className="sync-templates sync-state-problem" role="alert" title={skipped.map(({ id, message }) => id + ': ' + message).join('\n') || text}>
+  return <p className="sync-templates sync-state-problem" role="alert" title={skipped.map(({ id, message }) => id + ': ' + message).join('\n') || status.problem || text}>
     <span>{text}</span>
     {status.paused && <button onClick={settings}>Open Sync Settings…</button>}
   </p>;
