@@ -5,8 +5,8 @@ export const runtimeExports = [
   'geometry', 'box', 'issue', 'capabilities', 'RenderedImage', 'FormattedText', 'plainText', 'Choice', 'fonts',
 ] as const;
 
-// Contract-1 baseline, open until the first public release (ADR 0008). Templates need no `requires` entries
-// for these features. Freeze this list at that release; later additions are extensions.
+// Contract-1 baseline, frozen at v1.0.0, the first public release (ADR 0008). Templates need no `requires` entries
+// for these features. Never change or extend this list: later features are extensions, appended to `capabilities`.
 export const contract1Capabilities = [
   'anchors', 'geometry', 'box-helpers', 'template-issues', 'typed-components',
   // `spreads: ({ spread }) => …`, `ctx.geometry` with `rect` props, `ctx.Text`, `printFormat`, and `box.photos`.
@@ -85,8 +85,7 @@ export const contract1Capabilities = [
   // the cover, such as a flap text, assigned and checked as on a page; `cover: true` on its `ctx.book.texts` placement.
   'cover-text',
 ] as const;
-// All supported features, including the baseline names accepted in older templates' `requires` lists. Until the
-// first public release the baseline stays open and new features join it (ADR 0008); after it, additive extensions
-// go here, and templates using them declare them in `requires`.
+// All supported features, including the baseline names accepted in older templates' `requires` lists. Since v1.0.0
+// additive extensions are appended here only, and templates using them declare them in `requires` (ADR 0007, 0008).
 export const capabilities = [...contract1Capabilities] as const;
 export type Capability = typeof capabilities[number];

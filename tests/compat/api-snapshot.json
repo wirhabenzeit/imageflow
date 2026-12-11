@@ -1,6 +1,6 @@
 {
   "bookFormat": {
-    "schemaVersion": 6,
+    "schemaVersion": 7,
     "project.json": {
       "type": "object",
       "properties": {
@@ -12,7 +12,8 @@
             3,
             4,
             5,
-            6
+            6,
+            7
           ]
         },
         "title": {
@@ -67,16 +68,10 @@
           "additionalProperties": {
             "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "number"
-                  }
+                "type": [
+                  "string",
+                  "boolean",
+                  "number"
                 ]
               },
               {
@@ -87,16 +82,10 @@
                     "type": "string"
                   },
                   "additionalProperties": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "number"
-                      }
+                    "type": [
+                      "string",
+                      "boolean",
+                      "number"
                     ]
                   }
                 }
@@ -208,16 +197,10 @@
               "additionalProperties": {
                 "anyOf": [
                   {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "number"
-                      }
+                    "type": [
+                      "string",
+                      "boolean",
+                      "number"
                     ]
                   },
                   {
@@ -228,16 +211,10 @@
                         "type": "string"
                       },
                       "additionalProperties": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "boolean"
-                          },
-                          {
-                            "type": "number"
-                          }
+                        "type": [
+                          "string",
+                          "boolean",
+                          "number"
                         ]
                       }
                     }
@@ -338,16 +315,10 @@
                     "additionalProperties": {
                       "anyOf": [
                         {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "boolean"
-                            },
-                            {
-                              "type": "number"
-                            }
+                          "type": [
+                            "string",
+                            "boolean",
+                            "number"
                           ]
                         },
                         {
@@ -358,16 +329,10 @@
                               "type": "string"
                             },
                             "additionalProperties": {
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "boolean"
-                                },
-                                {
-                                  "type": "number"
-                                }
+                              "type": [
+                                "string",
+                                "boolean",
+                                "number"
                               ]
                             }
                           }
@@ -399,16 +364,10 @@
                     "additionalProperties": {
                       "anyOf": [
                         {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "boolean"
-                            },
-                            {
-                              "type": "number"
-                            }
+                          "type": [
+                            "string",
+                            "boolean",
+                            "number"
                           ]
                         },
                         {
@@ -419,16 +378,10 @@
                               "type": "string"
                             },
                             "additionalProperties": {
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "boolean"
-                                },
-                                {
-                                  "type": "number"
-                                }
+                              "type": [
+                                "string",
+                                "boolean",
+                                "number"
                               ]
                             }
                           }
@@ -469,16 +422,10 @@
                 "additionalProperties": {
                   "anyOf": [
                     {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "boolean"
-                        },
-                        {
-                          "type": "number"
-                        }
+                      "type": [
+                        "string",
+                        "boolean",
+                        "number"
                       ]
                     },
                     {
@@ -489,16 +436,10 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "boolean"
-                            },
-                            {
-                              "type": "number"
-                            }
+                          "type": [
+                            "string",
+                            "boolean",
+                            "number"
                           ]
                         }
                       }
@@ -599,16 +540,10 @@
                       "additionalProperties": {
                         "anyOf": [
                           {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "boolean"
-                              },
-                              {
-                                "type": "number"
-                              }
+                            "type": [
+                              "string",
+                              "boolean",
+                              "number"
                             ]
                           },
                           {
@@ -619,16 +554,10 @@
                                 "type": "string"
                               },
                               "additionalProperties": {
-                                "anyOf": [
-                                  {
-                                    "type": "string"
-                                  },
-                                  {
-                                    "type": "boolean"
-                                  },
-                                  {
-                                    "type": "number"
-                                  }
+                                "type": [
+                                  "string",
+                                  "boolean",
+                                  "number"
                                 ]
                               }
                             }
@@ -660,16 +589,10 @@
                       "additionalProperties": {
                         "anyOf": [
                           {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "boolean"
-                              },
-                              {
-                                "type": "number"
-                              }
+                            "type": [
+                              "string",
+                              "boolean",
+                              "number"
                             ]
                           },
                           {
@@ -680,16 +603,10 @@
                                 "type": "string"
                               },
                               "additionalProperties": {
-                                "anyOf": [
-                                  {
-                                    "type": "string"
-                                  },
-                                  {
-                                    "type": "boolean"
-                                  },
-                                  {
-                                    "type": "number"
-                                  }
+                                "type": [
+                                  "string",
+                                  "boolean",
+                                  "number"
                                 ]
                               }
                             }
@@ -699,6 +616,21 @@
                     }
                   },
                   "additionalProperties": {}
+                }
+              },
+              "sets": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+                },
+                "additionalProperties": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+                  }
                 }
               },
               "pages": {
@@ -721,16 +653,10 @@
                         "additionalProperties": {
                           "anyOf": [
                             {
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "boolean"
-                                },
-                                {
-                                  "type": "number"
-                                }
+                              "type": [
+                                "string",
+                                "boolean",
+                                "number"
                               ]
                             },
                             {
@@ -741,16 +667,10 @@
                                   "type": "string"
                                 },
                                 "additionalProperties": {
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
-                                    },
-                                    {
-                                      "type": "boolean"
-                                    },
-                                    {
-                                      "type": "number"
-                                    }
+                                  "type": [
+                                    "string",
+                                    "boolean",
+                                    "number"
                                   ]
                                 }
                               }
@@ -851,16 +771,10 @@
                               "additionalProperties": {
                                 "anyOf": [
                                   {
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "number"
-                                      }
+                                    "type": [
+                                      "string",
+                                      "boolean",
+                                      "number"
                                     ]
                                   },
                                   {
@@ -871,16 +785,10 @@
                                         "type": "string"
                                       },
                                       "additionalProperties": {
-                                        "anyOf": [
-                                          {
-                                            "type": "string"
-                                          },
-                                          {
-                                            "type": "boolean"
-                                          },
-                                          {
-                                            "type": "number"
-                                          }
+                                        "type": [
+                                          "string",
+                                          "boolean",
+                                          "number"
                                         ]
                                       }
                                     }
@@ -912,16 +820,10 @@
                               "additionalProperties": {
                                 "anyOf": [
                                   {
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "number"
-                                      }
+                                    "type": [
+                                      "string",
+                                      "boolean",
+                                      "number"
                                     ]
                                   },
                                   {
@@ -932,16 +834,10 @@
                                         "type": "string"
                                       },
                                       "additionalProperties": {
-                                        "anyOf": [
-                                          {
-                                            "type": "string"
-                                          },
-                                          {
-                                            "type": "boolean"
-                                          },
-                                          {
-                                            "type": "number"
-                                          }
+                                        "type": [
+                                          "string",
+                                          "boolean",
+                                          "number"
                                         ]
                                       }
                                     }
@@ -951,6 +847,21 @@
                             }
                           },
                           "additionalProperties": {}
+                        }
+                      },
+                      "sets": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+                        },
+                        "additionalProperties": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+                          }
                         }
                       }
                     },
@@ -973,16 +884,10 @@
                         "additionalProperties": {
                           "anyOf": [
                             {
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "boolean"
-                                },
-                                {
-                                  "type": "number"
-                                }
+                              "type": [
+                                "string",
+                                "boolean",
+                                "number"
                               ]
                             },
                             {
@@ -993,16 +898,10 @@
                                   "type": "string"
                                 },
                                 "additionalProperties": {
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
-                                    },
-                                    {
-                                      "type": "boolean"
-                                    },
-                                    {
-                                      "type": "number"
-                                    }
+                                  "type": [
+                                    "string",
+                                    "boolean",
+                                    "number"
                                   ]
                                 }
                               }
@@ -1103,16 +1002,10 @@
                               "additionalProperties": {
                                 "anyOf": [
                                   {
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "number"
-                                      }
+                                    "type": [
+                                      "string",
+                                      "boolean",
+                                      "number"
                                     ]
                                   },
                                   {
@@ -1123,16 +1016,10 @@
                                         "type": "string"
                                       },
                                       "additionalProperties": {
-                                        "anyOf": [
-                                          {
-                                            "type": "string"
-                                          },
-                                          {
-                                            "type": "boolean"
-                                          },
-                                          {
-                                            "type": "number"
-                                          }
+                                        "type": [
+                                          "string",
+                                          "boolean",
+                                          "number"
                                         ]
                                       }
                                     }
@@ -1164,16 +1051,10 @@
                               "additionalProperties": {
                                 "anyOf": [
                                   {
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "number"
-                                      }
+                                    "type": [
+                                      "string",
+                                      "boolean",
+                                      "number"
                                     ]
                                   },
                                   {
@@ -1184,16 +1065,10 @@
                                         "type": "string"
                                       },
                                       "additionalProperties": {
-                                        "anyOf": [
-                                          {
-                                            "type": "string"
-                                          },
-                                          {
-                                            "type": "boolean"
-                                          },
-                                          {
-                                            "type": "number"
-                                          }
+                                        "type": [
+                                          "string",
+                                          "boolean",
+                                          "number"
                                         ]
                                       }
                                     }
@@ -1203,6 +1078,21 @@
                             }
                           },
                           "additionalProperties": {}
+                        }
+                      },
+                      "sets": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+                        },
+                        "additionalProperties": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+                          }
                         }
                       }
                     },
@@ -1318,16 +1208,10 @@
                           "additionalProperties": {
                             "anyOf": [
                               {
-                                "anyOf": [
-                                  {
-                                    "type": "string"
-                                  },
-                                  {
-                                    "type": "boolean"
-                                  },
-                                  {
-                                    "type": "number"
-                                  }
+                                "type": [
+                                  "string",
+                                  "boolean",
+                                  "number"
                                 ]
                               },
                               {
@@ -1338,16 +1222,10 @@
                                     "type": "string"
                                   },
                                   "additionalProperties": {
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "number"
-                                      }
+                                    "type": [
+                                      "string",
+                                      "boolean",
+                                      "number"
                                     ]
                                   }
                                 }
@@ -1483,7 +1361,11 @@
       "template-lineage",
       "book-language",
       "text-paragraphs",
-      "physical-covers"
+      "physical-covers",
+      "photo-sets",
+      "page-titles",
+      "facing-page",
+      "cover-text"
     ],
     "capabilities": [
       "anchors",
@@ -1523,7 +1405,11 @@
       "template-lineage",
       "book-language",
       "text-paragraphs",
-      "physical-covers"
+      "physical-covers",
+      "photo-sets",
+      "page-titles",
+      "facing-page",
+      "cover-text"
     ],
     "declarations": {
       "imageflow.d.ts": {
@@ -1583,6 +1469,7 @@
         "ControlItem": "export type ControlItem<K extends string = string> = K | { parameter: K; label?: string; description?: string; when?: Condition<K>; } | { group: string; description?: string; controls: readonly ControlItem<K>[]; when?: Condition<K>; };",
         "Controls": "export type Controls<K extends string = string> = readonly ControlItem<K>[];",
         "BoxDeclaration": "export type BoxDeclaration = { type: 'photo' | 'markdown'; label: string; parameters?: Parameters; flowOrder?: number; composition?: string; controls?: Controls; };",
+        "PhotoSetDeclaration": "export type PhotoSetDeclaration = { type: 'photoSet'; label: string; parameters?: Parameters; min?: number; max?: number; controls?: Controls; };",
         "ElementEditorProps": "export type ElementEditorProps<P extends Parameters = Parameters, K extends keyof P & string = keyof P & string, D extends Parameters = Parameters, S extends Parameters = Parameters, SK extends keyof S & string = keyof S & string> = { values: ParameterValues<P>; set: EditorFunction<K, EditorChanges<P, K>, void>; spread: ParameterValues<S>; setSpread: EditorFunction<SK, EditorChanges<S, SK>, void>; document: ParameterValues<D>; format: ResolvedFormat; context: EditorContext<SpreadDeclaration, D>; readOnly: boolean; commit(): void; cancel(): void; presentation: EditorPresentation; waitUntil(until: Promise<unknown>): void; Control: EditorFunction<K, ControlProps<P, K, { scope?: 'element'; }>, ImageFlowElement> & EditorFunction<SK, ControlProps<S, SK, { scope: 'spread'; }>, ImageFlowElement>; importFile(accept: readonly string[]): Promise<string | undefined>; };",
         "ListFields": "type ListFields<T> = T extends { type: 'list'; item: infer I; } ? keyof I & string : never;",
         "ControlProps": "type ControlProps<P, K extends string, Extra> = K extends K ? { parameter: K; label?: string; } & Extra & ({ itemId?: undefined; field?: undefined; } | ([ ListFields<P[K & keyof P]> ] extends [ never ] ? never : { itemId: string; field: ListFields<P[K & keyof P]>; })) : never;",
@@ -1594,10 +1481,11 @@
         "ElementEditor": "export type ElementEditor<K extends string = string, P extends Parameters = Parameters, Owned extends keyof P & string = K & keyof P & string, D extends Parameters = Parameters, S extends Parameters = Parameters, OwnedSpread extends keyof S & string = keyof S & string> = { label?: string; parameters: readonly K[]; spread?: readonly (keyof S & string)[]; component: EditorFunction<Owned, ElementEditorProps<P, Owned, D, S, OwnedSpread>, ImageFlowNode>; presentation?: EditorPresentation; };",
         "EditorPresentation": "export type EditorPresentation = 'dialog' | 'inline';",
         "EditorContext": "export type EditorContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = Pick<RenderContext<S, D>, 'params' | 'document' | 'boxes' | 'pageNumbers' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'> & { elements: SpreadDeclaration extends S ? Record<string, { params: Values; rect: Rect | null; }> : { [K in keyof RenderContext<S, D>['elements']]: RenderContext<S, D>['elements'][K] & { rect: Rect | null; }; }; };",
+        "TitleContext": "export type TitleContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = Pick<RenderContext<S, D>, 'params' | 'document' | 'boxes' | 'pageNumbers' | 'format' | 'formatId' | 'book' | 'spread' | 'layout' | 'side'>;",
         "DocumentEditorProps": "export type DocumentEditorProps<D extends Parameters = Parameters, K extends keyof D & string = keyof D & string> = { values: ParameterValues<Pick<D, K>>; set: EditorFunction<K, EditorChanges<D, K>, void>; context: EditorContext<SpreadDeclaration, D>; format: ResolvedFormat; readOnly: boolean; commit(): void; cancel(): void; presentation: EditorPresentation; waitUntil(until: Promise<unknown>): void; Control: EditorFunction<K, ControlProps<D, K, {}>, ImageFlowElement>; importFile(accept: readonly string[]): Promise<string | undefined>; };",
         "DocumentEditor": "export type DocumentEditor<D extends Parameters = Parameters, K extends keyof D & string = keyof D & string> = { label?: string; parameters: readonly K[]; component: EditorFunction<K, DocumentEditorProps<D, K>, ImageFlowNode>; presentation?: EditorPresentation; };",
         "ElementDeclaration": "export type ElementDeclaration = { label: string; parameters?: Parameters; controls?: Controls; editor?: ElementEditor; };",
-        "SpreadDeclaration": "export type SpreadDeclaration = { label: string; span?: Span; sides?: readonly ('left' | 'right')[]; parameters?: Parameters; controls?: Controls; boxes?: Record<string, BoxDeclaration>; elements?: Record<string, ElementDeclaration>; family?: string; variant?: VariantTags; };",
+        "SpreadDeclaration": "export type SpreadDeclaration = { label: string; span?: Span; sides?: readonly ('left' | 'right')[]; parameters?: Parameters; controls?: Controls; boxes?: Record<string, BoxDeclaration | PhotoSetDeclaration>; elements?: Record<string, ElementDeclaration>; family?: string; variant?: VariantTags; };",
         "VariantTags": "export type VariantTags = Record<string, string | number | boolean>;",
         "LayoutVariant": "export type LayoutVariant = { id: string; label: string; variant: VariantTags; };",
         "LayoutPickerProps": "export type LayoutPickerProps = { variants: readonly LayoutVariant[]; current: string; saved: string; choose(id: string): void; find(tags: VariantTags): string | undefined; document: Values; format: ResolvedFormat; readOnly: boolean; commit(): void; cancel(): void; };",
@@ -1607,17 +1495,17 @@
         "ParametersChecked": "type ParametersChecked<P> = { [K in keyof P]: Exact<P[K], Extract<Parameter, { type: P[K] extends { type: infer T; } ? T : never; }>>; };",
         "OwnParametersChecked": "type OwnParametersChecked<T> = T extends { parameters: infer P; } ? { parameters: ParametersChecked<P>; } : unknown;",
         "ElementsChecked": "type ElementsChecked<E, D extends Parameters = Parameters, S extends Parameters = Parameters> = { [K in keyof E]: { controls?: Controls<ParameterKeys<E[K]>>; editor?: ElementEditor<ParameterKeys<E[K]>, ParametersOf<E[K]>, EditorKeys<E[K]> & keyof ParametersOf<E[K]> & string, D, S, EditorSpreadKeys<E[K]> & keyof S & string>; } & Exact<E[K], ElementDeclaration> & OwnParametersChecked<E[K]>; };",
-        "BoxesChecked": "type BoxesChecked<B> = { [K in keyof B]: { controls?: Controls<ParameterKeys<B[K]>>; } & (B[K] extends { type: 'photo'; } ? { composition?: never; } : unknown) & Exact<B[K], BoxDeclaration> & OwnParametersChecked<B[K]>; };",
+        "BoxesChecked": "type BoxesChecked<B> = { [K in keyof B]: { controls?: Controls<ParameterKeys<B[K]>>; } & (B[K] extends { type: 'photo'; } ? { composition?: never; } : unknown) & Exact<B[K], B[K] extends { type: 'photoSet'; } ? PhotoSetDeclaration : BoxDeclaration> & OwnParametersChecked<B[K]>; };",
         "AnchorDeclaration": "export type AnchorDeclaration = { id: string; title?: string; side?: 'left' | 'right'; };",
         "Anchor": "export type Anchor = { id: string; title?: string; spread: string; page: number; side: 'left' | 'right' | 'page'; };",
         "BookPhotoPlacement": "export type BookPhotoPlacement = { readonly side?: 'left' | 'right'; readonly box: string; readonly photoId: string | null; readonly photo: Readonly<Photo> | null; };",
         "BookSpread": "export type BookSpread = { readonly id: string; readonly layout?: string; readonly pages?: Readonly<Partial<Record<'left' | 'right', { readonly layout?: string; readonly photos: readonly BookPhotoPlacement[]; }>>>; readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number; }>; readonly photos: readonly BookPhotoPlacement[]; };",
-        "BookTextPlacement": "export type BookTextPlacement = { readonly spread: string; readonly side?: 'left' | 'right'; readonly box: string; readonly part: number; readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number; }>; };",
+        "BookTextPlacement": "export type BookTextPlacement = { readonly spread: string; readonly cover?: true; readonly side?: 'left' | 'right'; readonly box: string; readonly part: number; readonly pageNumbers: Readonly<{ left?: number; right?: number; number?: number; }>; };",
         "BookText": "export type BookText = { readonly id: string; readonly title?: string; readonly meta: Readonly<TextMeta>; readonly boxes: readonly BookTextPlacement[]; };",
         "BookContext": "export type BookContext = { pageCount: number; spreads: readonly BookSpread[]; texts: readonly BookText[]; anchor(id: string): Anchor | undefined; anchors(id?: string): Anchor[]; credits: readonly Credit[]; };",
         "CreditDeclaration": "export type CreditDeclaration = { id: string; text: string; url?: string; side?: 'left' | 'right'; };",
         "Credit": "export type Credit = { readonly id: string; readonly text: string; readonly url?: string; readonly pages: readonly number[]; readonly spreads: readonly string[]; };",
-        "CreditContext": "export type CreditContext<P = Values, D = Values, E = Record<string, { params: Values; }>, B = Record<string, { params: Values; photo?: Photo | null; }>> = { params: P; document: D; elements: E; boxes: B; };",
+        "CreditContext": "export type CreditContext<P = Values, D = Values, E = Record<string, { params: Values; }>, B = Record<string, { params: Values; photo?: Photo | null; items?: readonly PhotoSetItem[]; }>> = { params: P; document: D; elements: E; boxes: B; };",
         "Photo": "export type Photo = { width: number; height: number; caption?: string; title?: string; credit?: string; altText?: string; captured?: { dateTime: string; offset: string | null; }; location?: { latitude: number; longitude: number; }; camera?: { make?: string; model?: string; }; };",
         "TextMetaValue": "export type TextMetaValue = string | number | boolean | null | TextMetaValue[] | { [key: string]: TextMetaValue; };",
         "TextMeta": "export type TextMeta = { [key: string]: TextMetaValue; };",
@@ -1625,16 +1513,19 @@
         "ListItemValues": "export type ListItemValues = { id: string; [field: string]: string | number | boolean; };",
         "Values": "export type Values = Record<string, string | number | boolean | ListItemValues[]>;",
         "ValuesOf": "type ValuesOf<T> = T extends { parameters: infer P; } ? ParameterValues<P> : {};",
-        "BoxContext": "type BoxContext<B> = B extends { type: 'photo'; } ? { params: ValuesOf<B>; photo: Photo | null; } : { params: ValuesOf<B>; text: FlowPosition | null; };",
-        "BoxIds": "type BoxIds<S extends SpreadDeclaration, T extends 'photo' | 'markdown'> = { [K in keyof S['boxes'] & string]: NonNullable<S['boxes']>[K] extends { type: T; } ? K : never; }[keyof S['boxes'] & string];",
+        "PhotoSetItem": "export type PhotoSetItem<P = Values> = { readonly id: string; readonly photo: Photo | null; readonly params: P; };",
+        "BoxContext": "type BoxContext<B> = B extends { type: 'photo'; } ? { params: ValuesOf<B>; photo: Photo | null; } : B extends { type: 'photoSet'; } ? { items: readonly PhotoSetItem<ValuesOf<B>>[]; } : { params: ValuesOf<B>; text: FlowPosition | null; };",
+        "BoxIds": "type BoxIds<S extends SpreadDeclaration, T extends 'photo' | 'markdown' | 'photoSet'> = { [K in keyof S['boxes'] & string]: NonNullable<S['boxes']>[K] extends { type: T; } ? K : never; }[keyof S['boxes'] & string];",
         "Columns": "export type Columns = number | `${number}`;",
         "ParameterKeys": "type ParameterKeys<T> = T extends { parameters?: infer P; } ? keyof NonNullable<P> & string : never;",
         "NestedPaths": "type NestedPaths<Group extends string, R> = { [K in keyof R & string]: `${Group}.${K}.${ParameterKeys<R[K]>}`; }[keyof R & string];",
-        "EditPath": "export type EditPath<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = ParameterKeys<S> | `document.${keyof D & string}` | NestedPaths<'elements', NonNullable<S['elements']>> | NestedPaths<'boxes', NonNullable<S['boxes']>>;",
+        "BoxPaths": "type BoxPaths<R> = { [K in keyof R & string]: `boxes.${R[K] extends { type: 'photoSet'; } ? string : K}.${ParameterKeys<R[K]>}`; }[keyof R & string];",
+        "EditPath": "export type EditPath<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = ParameterKeys<S> | `document.${keyof D & string}` | NestedPaths<'elements', NonNullable<S['elements']>> | BoxPaths<NonNullable<S['boxes']>>;",
         "StringKeys": "type StringKeys<P> = { [K in keyof P & string]: P[K] extends { type: 'string'; } ? K : never; }[keyof P & string];",
         "StringParameterKeys": "type StringParameterKeys<T> = T extends { parameters?: infer P; } ? StringKeys<NonNullable<P>> : never;",
         "NestedStringPaths": "type NestedStringPaths<Group extends string, R> = { [K in keyof R & string]: `${Group}.${K}.${StringParameterKeys<R[K]>}`; }[keyof R & string];",
-        "TextPath": "export type TextPath<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = StringParameterKeys<S> | `document.${StringKeys<D>}` | NestedStringPaths<'elements', NonNullable<S['elements']>> | NestedStringPaths<'boxes', NonNullable<S['boxes']>>;",
+        "BoxStringPaths": "type BoxStringPaths<R> = { [K in keyof R & string]: `boxes.${R[K] extends { type: 'photoSet'; } ? string : K}.${StringParameterKeys<R[K]>}`; }[keyof R & string];",
+        "TextPath": "export type TextPath<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = StringParameterKeys<S> | `document.${StringKeys<D>}` | NestedStringPaths<'elements', NonNullable<S['elements']>> | BoxStringPaths<NonNullable<S['boxes']>>;",
         "EditMarker": "export type EditMarker = { 'data-edit'?: string; };",
         "IssueMarker": "export type IssueMarker = { 'data-issue'?: string; 'data-issue-info'?: string; };",
         "Decorative": "export type Decorative = { decorative?: boolean; };",
@@ -1643,27 +1534,31 @@
         "TextTag": "export type TextTag = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'p' | 'span' | 'div' | 'blockquote' | 'figcaption';",
         "ParagraphContainerTag": "export type ParagraphContainerTag = 'div' | 'blockquote' | 'figcaption';",
         "TextProps": "export type TextProps<Path extends string = string> = Styling & Placement & IssueMarker & Decorative & Language & { parameter: Path; presentation?: EditorPresentation; placeholder?: string; fallback?: string; fallbackLabel?: string; hidden?: boolean; } & ({ paragraphs?: false; as?: TextTag; } | { paragraphs: true; as?: ParagraphContainerTag; });",
-        "CaptionProps": "export type CaptionProps<Box extends string = string> = Styling & Placement & IssueMarker & Decorative & Language & { box: Box; as?: TextTag; placeholder?: string; };",
-        "BoundGeometry": "export type BoundGeometry = { page(side: 'left' | 'right', area?: Area): Rect; page(area?: Area): Rect; spread(area?: Area): Rect; design(canvas: { width: number; height: number; }): DesignCanvas; inset: typeof geometry.inset; grid: typeof geometry.grid; css: typeof geometry.css; };",
+        "CaptionProps": "export type CaptionProps<Box extends string = string> = Styling & Placement & IssueMarker & Decorative & Language & { box: Box; item?: string; as?: TextTag; placeholder?: string; };",
+        "PhotoSetTargetProps": "export type PhotoSetTargetProps<Set extends string = string> = Styling & Placement & { id: Set; };",
+        "FacingBox": "export type FacingBox = { readonly kind: 'photo' | 'markdown'; readonly rect: Rect; readonly rects?: readonly Rect[]; readonly captionRect?: Rect; readonly photo?: Readonly<Photo> | null; readonly params: Values; };",
+        "FacingElement": "export type FacingElement = { readonly rect: Rect; readonly params: Values; };",
+        "FacingPage": "export type FacingPage = { readonly layout: string; readonly side: 'left' | 'right'; readonly params: Values; readonly boxes: Readonly<Record<string, FacingBox>>; readonly elements: Readonly<Record<string, FacingElement>>; };",
+        "BoundGeometry": "export type BoundGeometry = { page(side: 'left' | 'right', area?: Area): Rect; page(area?: Area): Rect; spread(area?: Area): Rect; design(canvas: { width: number; height: number; }): DesignCanvas; mirror(rect: Rect): Rect; inset: typeof geometry.inset; grid: typeof geometry.grid; css: typeof geometry.css; };",
         "RenderView": "export type RenderView = 'canvas' | 'thumbnail' | 'layout-preview' | 'export';",
-        "RenderContext": "export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = { params: ValuesOf<S>; document: ParameterValues<D>; boxes: { [K in keyof S['boxes']]: BoxContext<S['boxes'][K]>; }; elements: { [K in keyof S['elements']]: { params: ValuesOf<S['elements'][K]>; }; }; pageNumbers: { left?: number; right?: number; number?: number; }; side?: 'left' | 'right' | 'page'; format: ResolvedFormat; formatId: string; spread: string; layout: string; mode: 'edit' | 'export'; view: RenderView; edit(...paths: EditPath<S, D>[]): EditMarker; book: BookContext; geometry: BoundGeometry; PhotoBox<I extends BoxIds<S, 'photo'>>(props: Styling & Placement & EditMarker & IssueMarker & Decorative & { id: I; children?: (photo: PhotoRender, box: PhotoBoxState<I, ValuesOf<S['boxes'][I]>>) => ImageFlowNode; }): ImageFlowElement; MarkdownBox(props: Styling & Placement & EditMarker & IssueMarker & Decorative & Language & { id: BoxIds<S, 'markdown'>; columns?: Columns; rects?: readonly Rect[]; alignHeads?: boolean; }): ImageFlowElement; Element(props: Styling & Placement & EditMarker & IssueMarker & Decorative & Language & { id: keyof S['elements'] & string; children?: ImageFlowNode; }): ImageFlowElement; Text(props: TextProps<TextPath<S, D>>): ImageFlowElement; Caption(props: CaptionProps<BoxIds<S, 'photo'>>): ImageFlowElement; };",
-        "UntypedRenderContext": "export type UntypedRenderContext = { params: Values; document: Values; boxes: Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null; }>; elements: Record<string, { params: Values; }>; pageNumbers: { left?: number; right?: number; number?: number; }; side?: 'left' | 'right' | 'page'; format: ResolvedFormat; formatId: string; spread: string; layout: string; mode: 'edit' | 'export'; view: RenderView; edit(...paths: string[]): EditMarker; book: BookContext; geometry: BoundGeometry; PhotoBox: typeof PhotoBox; MarkdownBox: typeof MarkdownBox; Element: typeof Element; Text(props: TextProps): ImageFlowElement; Caption(props: CaptionProps): ImageFlowElement; };",
-        "AnchorContext": "export type AnchorContext<P = Values, D = Values, B = Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null; }>> = { params: P; document: D; boxes: B; spread: string; side?: 'left' | 'right'; book: { readonly texts: readonly BookText[]; }; };",
-        "FirstStatement #122": "declare const typedDocument: unique symbol;",
-        "FirstStatement #123": "declare const typedFamily: unique symbol;",
-        "FirstStatement #124": "declare const typedCompositions: unique symbol;",
+        "RenderContext": "export type RenderContext<S extends SpreadDeclaration = SpreadDeclaration, D extends Parameters = Parameters> = { params: ValuesOf<S>; document: ParameterValues<D>; boxes: { [K in keyof S['boxes']]: BoxContext<S['boxes'][K]>; }; elements: { [K in keyof S['elements']]: { params: ValuesOf<S['elements'][K]>; }; }; pageNumbers: { left?: number; right?: number; number?: number; }; side?: 'left' | 'right' | 'page'; format: ResolvedFormat; formatId: string; spread: string; layout: string; mode: 'edit' | 'export'; view: RenderView; edit(...paths: EditPath<S, D>[]): EditMarker; book: BookContext; facing(): FacingPage | undefined; geometry: BoundGeometry; PhotoBox<I extends BoxIds<S, 'photo'> | BoxIds<S, 'photoSet'>>(props: Styling & Placement & EditMarker & IssueMarker & Decorative & { id: I; children?: (photo: PhotoRender, box: PhotoBoxState<I extends BoxIds<S, 'photoSet'> ? string : I, ValuesOf<S['boxes'][I]>>) => ImageFlowNode; } & (I extends BoxIds<S, 'photoSet'> ? { item: string; } : { item?: never; })): ImageFlowElement; MarkdownBox(props: Styling & Placement & EditMarker & IssueMarker & Decorative & Language & { id: BoxIds<S, 'markdown'>; columns?: Columns; rects?: readonly Rect[]; alignHeads?: boolean; }): ImageFlowElement; Element(props: Styling & Placement & EditMarker & IssueMarker & Decorative & Language & { id: keyof S['elements'] & string; children?: ImageFlowNode; }): ImageFlowElement; Text(props: TextProps<TextPath<S, D>>): ImageFlowElement; Caption(props: (CaptionProps<BoxIds<S, 'photo'>> & { item?: never; }) | (CaptionProps<BoxIds<S, 'photoSet'>> & { item: string; })): ImageFlowElement; PhotoSetTarget(props: PhotoSetTargetProps<BoxIds<S, 'photoSet'>>): ImageFlowElement; };",
+        "UntypedRenderContext": "export type UntypedRenderContext = { params: Values; document: Values; boxes: Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null; items?: readonly PhotoSetItem[]; }>; elements: Record<string, { params: Values; }>; pageNumbers: { left?: number; right?: number; number?: number; }; side?: 'left' | 'right' | 'page'; format: ResolvedFormat; formatId: string; spread: string; layout: string; mode: 'edit' | 'export'; view: RenderView; edit(...paths: string[]): EditMarker; book: BookContext; facing(): FacingPage | undefined; geometry: BoundGeometry; PhotoBox: typeof PhotoBox; MarkdownBox: typeof MarkdownBox; Element: typeof Element; Text(props: TextProps): ImageFlowElement; Caption(props: CaptionProps): ImageFlowElement; PhotoSetTarget(props: PhotoSetTargetProps): ImageFlowElement; };",
+        "AnchorContext": "export type AnchorContext<P = Values, D = Values, B = Record<string, { params: Values; photo?: Photo | null; text?: FlowPosition | null; items?: readonly PhotoSetItem[]; }>> = { params: P; document: D; boxes: B; spread: string; side?: 'left' | 'right'; book: { readonly texts: readonly BookText[]; }; };",
+        "FirstStatement #131": "declare const typedDocument: unique symbol;",
+        "FirstStatement #132": "declare const typedFamily: unique symbol;",
+        "FirstStatement #133": "declare const typedCompositions: unique symbol;",
         "BoxCompositions": "type BoxCompositions<B> = { [K in keyof B]: B[K] extends { composition: infer C extends string; } ? C : never; }[keyof B];",
-        "SpreadDefinition": "export type SpreadDefinition<D extends Parameters = Parameters, F extends string = string, C extends string = never> = SpreadDeclaration & { render(context: UntypedRenderContext): ImageFlowNode; anchors?(context: AnchorContext): readonly AnchorDeclaration[]; credits?(context: CreditContext): readonly CreditDeclaration[]; readonly [typedDocument]?: D; readonly [typedFamily]?: F; readonly [typedCompositions]?: C; };",
-        "Capability": "export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' | 'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' | 'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' | 'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' | 'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers';",
-        "FirstStatement #128": "export const capabilities: readonly Capability[];",
-        "CoverRenderContext": "export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'geometry' | 'MarkdownBox'> & { cover: ResolvedCover; interiorPageCount: number; geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>; };",
-        "CoverLayout": "export type CoverLayout = { label: string; formats?: string[]; parameters?: Parameters; controls?: Controls; boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls; }>; elements?: Record<string, ElementDeclaration>; render: (context: CoverRenderContext) => ImageFlowNode; };",
+        "SpreadDefinition": "export type SpreadDefinition<D extends Parameters = Parameters, F extends string = string, C extends string = never> = SpreadDeclaration & { render(context: UntypedRenderContext): ImageFlowNode; anchors?(context: AnchorContext): readonly AnchorDeclaration[]; credits?(context: CreditContext): readonly CreditDeclaration[]; title?(context: TitleContext): string | undefined; readonly [typedDocument]?: D; readonly [typedFamily]?: F; readonly [typedCompositions]?: C; };",
+        "Capability": "export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' | 'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' | 'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' | 'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' | 'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text';",
+        "FirstStatement #137": "export const capabilities: readonly Capability[];",
+        "CoverRenderContext": "export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'PhotoSetTarget'> & { cover: ResolvedCover; interiorPageCount: number; geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>; };",
+        "CoverLayout": "export type CoverLayout<C extends string = string> = { label: string; formats?: string[]; parameters?: Parameters; controls?: Controls; boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls; } | { type: 'markdown'; label: string; composition?: C; flowOrder?: undefined; parameters?: Parameters; controls?: Controls; }>; elements?: Record<string, ElementDeclaration>; render: (context: CoverRenderContext) => ImageFlowNode; };",
         "TemplateDeclaration": "export type TemplateDeclaration = { id: string; version: string; label?: string; description?: string; basedOn?: { id: string; version: string; }; preview?: string; language?: string; contract: 1; requires?: readonly Capability[]; network?: readonly string[]; format?: PrintFormat; formats?: Record<string, PrintFormat>; defaultFormat?: string; parameters?: Parameters; controls?: Controls; layoutFamilies?: Record<string, LayoutFamily>; spreads: Record<string, SpreadDefinition>; openingSpreads?: readonly OpeningSpread[]; coverFormats?: Record<string, CoverFormat>; coverLayouts?: Record<string, CoverLayout>; editors?: Record<string, DocumentEditor>; compositions?: Record<string, (text: TextComposition) => ImageFlowNode>; };",
         "OpeningPage": "export type OpeningPage<L extends string = string> = { layout?: L; params?: Values; };",
         "OpeningSpread": "export type OpeningSpread<L extends string = string> = { layout: L; params?: Values; } | { pages: { left?: OpeningPage<L>; right?: OpeningPage<L>; }; };",
-        "SpreadBuilder": "export type SpreadBuilder<D extends Parameters, IsPage extends boolean = false> = <const P extends Parameters = {}, const B extends Record<string, BoxDeclaration> = {}, const E extends Record<string, ElementDeclaration> = {}, const F extends string = never>(definition: { label: string; span?: IsPage extends true ? never : Span; sides?: readonly ('left' | 'right')[]; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string>; boxes?: B & BoxesChecked<B>; elements?: E & ElementsChecked<E, D, P>; render(context: RenderContext<{ label: string; parameters: P; boxes: B; elements: E; }, D> & (IsPage extends true ? { side: 'left' | 'right' | 'page'; } : {})): ImageFlowNode; anchors?(context: AnchorContext<ParameterValues<P>, ParameterValues<D>, { [K in keyof B]: BoxContext<B[K]>; }>): readonly AnchorDeclaration[]; credits?(context: CreditContext<ParameterValues<P>, ParameterValues<D>, { [K in keyof E]: { params: ValuesOf<E[K]>; }; }, { [K in keyof B]: B[K] extends { type: 'photo'; } ? { params: ValuesOf<B[K]>; photo: Photo | null; } : { params: ValuesOf<B[K]>; }; }>): readonly CreditDeclaration[]; family?: F; variant?: VariantTags; }) => SpreadDefinition<D, F, BoxCompositions<B>>;",
+        "SpreadBuilder": "export type SpreadBuilder<D extends Parameters, IsPage extends boolean = false> = <const P extends Parameters = {}, const B extends Record<string, BoxDeclaration | PhotoSetDeclaration> = {}, const E extends Record<string, ElementDeclaration> = {}, const F extends string = never>(definition: { label: string; span?: IsPage extends true ? never : Span; sides?: readonly ('left' | 'right')[]; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string>; boxes?: B & BoxesChecked<B>; elements?: E & ElementsChecked<E, D, P>; render(context: RenderContext<{ label: string; parameters: P; boxes: B; elements: E; }, D> & (IsPage extends true ? { side: 'left' | 'right' | 'page'; } : {})): ImageFlowNode; anchors?(context: AnchorContext<ParameterValues<P>, ParameterValues<D>, { [K in keyof B]: BoxContext<B[K]>; }>): readonly AnchorDeclaration[]; credits?(context: CreditContext<ParameterValues<P>, ParameterValues<D>, { [K in keyof E]: { params: ValuesOf<E[K]>; }; }, { [K in keyof B]: B[K] extends { type: 'photo'; } ? { params: ValuesOf<B[K]>; photo: Photo | null; } : B[K] extends { type: 'photoSet'; } ? { items: readonly PhotoSetItem<ValuesOf<B[K]>>[]; } : { params: ValuesOf<B[K]>; }; }>): readonly CreditDeclaration[]; title?(context: TitleContext<{ label: string; parameters: P; boxes: B; elements: E; }, D>): string | undefined; family?: F; variant?: VariantTags; }) => SpreadDefinition<D, F, BoxCompositions<B>>;",
         "TemplateTools": "export type TemplateTools<D extends Parameters> = { spread: SpreadBuilder<D>; page: SpreadBuilder<D, true>; };",
-        "TemplateBase": "type TemplateBase<D extends Parameters, L extends string = string, C extends string = string> = { id: string; version: string; label?: string; description?: string; basedOn?: { id: string; version: string; }; preview?: string; language?: string; contract: 1; requires?: readonly Capability[]; network?: readonly string[]; parameters?: D & ParametersChecked<D>; controls?: Controls<keyof D & string>; layoutFamilies?: { [K in L]: LayoutFamily; }; editors?: Record<string, DocumentEditor<D, any>>; compositions?: { [K in C]: (text: TextComposition<D>) => ImageFlowNode; }; coverFormats?: Record<string, CoverFormat>; coverLayouts?: Record<string, CoverLayout>; };",
+        "TemplateBase": "type TemplateBase<D extends Parameters, L extends string = string, C extends string = string> = { id: string; version: string; label?: string; description?: string; basedOn?: { id: string; version: string; }; preview?: string; language?: string; contract: 1; requires?: readonly Capability[]; network?: readonly string[]; parameters?: D & ParametersChecked<D>; controls?: Controls<keyof D & string>; layoutFamilies?: { [K in L]: LayoutFamily; }; editors?: Record<string, DocumentEditor<D, any>>; compositions?: { [K in C]: (text: TextComposition<D>) => ImageFlowNode; }; coverFormats?: Record<string, CoverFormat>; coverLayouts?: Record<string, CoverLayout<NoInfer<C>>>; };",
         "Opening": "type Opening<L extends string> = { openingSpreads?: readonly OpeningSpread<L>[]; };",
         "OpeningLayouts": "type OpeningLayouts<S, L extends string> = { [K in Exclude<L, keyof S>]: SpreadDefinition<any>; };",
         "FormatChoice": "type FormatChoice<F extends string> = { format: PrintFormat; formats?: never; defaultFormat?: never; } | { formats: { [K in F]: PrintFormat; }; defaultFormat?: NoInfer<F>; format?: never; };",
@@ -1687,23 +1582,23 @@
         "Spread": "export function Spread(props: Styling & IssueMarker & Language & { children?: ImageFlowNode; }): ImageFlowElement;",
         "PhotoRender": "export type PhotoRender = { src: string; alt: string; box: { width: number; height: number; }; image: { x: number; y: number; width: number; height: number; }; style: CSSProperties; crop: { x: number; y: number; width: number; height: number; }; placement: { centerX: number; centerY: number; zoom: number; }; ppi: number; };",
         "PhotoBoxState": "export type PhotoBoxState<I extends string = string, P = Values> = { id: I; uid: string; params: P; photo: Photo | null; };",
-        "PhotoBox": "export function PhotoBox(props: Styling & Placement & EditMarker & IssueMarker & Decorative & { id: string; children?: (photo: PhotoRender, box: PhotoBoxState) => ImageFlowNode; }): ImageFlowElement;",
+        "PhotoBox": "export function PhotoBox(props: Styling & Placement & EditMarker & IssueMarker & Decorative & { id: string; item?: string; children?: (photo: PhotoRender, box: PhotoBoxState) => ImageFlowNode; }): ImageFlowElement;",
         "TextBlock": "export type TextBlock = { readonly type: 'paragraph' | 'heading' | 'blockquote' | 'list' | 'rule'; readonly depth?: 1 | 2 | 3 | 4 | 5 | 6; readonly ordered?: boolean; readonly text: string; readonly key: string; readonly node: ImageFlowElement; readonly content: ImageFlowElement; };",
         "TextComposition": "export type TextComposition<D extends Parameters = Parameters> = { readonly blocks: readonly TextBlock[]; readonly meta: Readonly<TextMeta>; readonly document: Readonly<ParameterValues<D>>; };",
         "MarkdownBox": "export function MarkdownBox(props: Styling & Placement & EditMarker & IssueMarker & Decorative & Language & { id: string; columns?: Columns; rects?: readonly Rect[]; alignHeads?: boolean; }): ImageFlowElement;",
         "Element": "export function Element(props: Styling & Placement & EditMarker & IssueMarker & Decorative & Language & { id: string; children?: ImageFlowNode; }): ImageFlowElement;",
-        "FirstStatement #165": "export const box: { photo<const P extends Parameters = {}>(label: string, parameters?: P & ParametersChecked<P>, options?: { controls?: Controls<keyof P & string>; }): { type: 'photo'; label: string; parameters: P; controls?: Controls<keyof P & string>; }; markdown<const P extends Parameters = {}, const C extends string = never>(label: string, options?: { flowOrder?: number; composition?: C; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string>; }): { type: 'markdown'; label: string; parameters: P; flowOrder?: number; controls?: Controls<keyof P & string>; } & ([ C ] extends [ never ] ? { composition?: undefined; } : { composition: C; }); photos<const K extends string, const P extends Parameters = {}>(ids: readonly K[], label: (id: K, index: number) => string, parameters?: P & ParametersChecked<P>): { [Id in K]: { type: 'photo'; label: string; parameters: P; }; }; };",
+        "FirstStatement #174": "export const box: { photo<const P extends Parameters = {}>(label: string, parameters?: P & ParametersChecked<P>, options?: { controls?: Controls<keyof P & string>; }): { type: 'photo'; label: string; parameters: P; controls?: Controls<keyof P & string>; }; markdown<const P extends Parameters = {}, const C extends string = never, const O extends number = never>(label: string, options?: { flowOrder?: O; composition?: C; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string>; }): { type: 'markdown'; label: string; parameters: P; controls?: Controls<keyof P & string>; } & ([ NoInfer<C> ] extends [ never ] ? { composition?: undefined; } : { composition: NoInfer<C>; }) & ([ NoInfer<O> ] extends [ never ] ? { flowOrder?: undefined; } : { flowOrder: NoInfer<O>; }); photos<const K extends string, const P extends Parameters = {}>(ids: readonly K[], label: (id: K, index: number) => string, parameters?: P & ParametersChecked<P>): { [Id in K]: { type: 'photo'; label: string; parameters: P; }; }; photoSet<const P extends Parameters = {}>(label: string, options?: { min?: number; max?: number; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string>; }): { type: 'photoSet'; label: string; parameters: P; min?: number; max?: number; controls?: Controls<keyof P & string>; }; };",
         "Rect": "export type Rect = { x: number; y: number; width: number; height: number; };",
         "Area": "export type Area = 'trim' | 'safe' | 'bleed';",
         "DesignCanvas": "export type DesignCanvas = { left(x: number, y: number, width: number, height: number): Rect; right(x: number, y: number, width: number, height: number): Rect; page(x: number, y: number, width: number, height: number): Rect; width(value: number): number; height(value: number): number; scaleX: number; scaleY: number; length(value: number, unit: 'mm' | 'pt' | 'px', axis: 'x' | 'y' | 'min' | 'max'): string; };",
-        "FirstStatement #169": "export const geometry: { page(format: ResolvedFormat, side: 'left' | 'right', area?: Area): Rect; page(format: ResolvedFormat, area?: Area): Rect; spread(format: ResolvedFormat, area?: Area): Rect; inset(rect: Rect, by: number | { top?: number; right?: number; bottom?: number; left?: number; }): Rect; grid(rect: Rect, options: { columns: number; rows?: number; gap?: number; columnGap?: number; rowGap?: number; }): Rect[]; design(format: ResolvedFormat, canvas: { width: number; height: number; }): DesignCanvas; css(rect: Rect): CSSProperties; };",
+        "FirstStatement #178": "export const geometry: { page(format: ResolvedFormat, side: 'left' | 'right', area?: Area): Rect; page(format: ResolvedFormat, area?: Area): Rect; spread(format: ResolvedFormat, area?: Area): Rect; inset(rect: Rect, by: number | { top?: number; right?: number; bottom?: number; left?: number; }): Rect; grid(rect: Rect, options: { columns: number; rows?: number; gap?: number; columnGap?: number; rowGap?: number; }): Rect[]; design(format: ResolvedFormat, canvas: { width: number; height: number; }): DesignCanvas; css(rect: Rect): CSSProperties; mirror(format: ResolvedFormat, rect: Rect): Rect; };",
         "TemplateIssue": "export type TemplateIssue = { code: string; message: string; severity?: 'error' | 'warning'; box?: string; element?: string; parameter?: string; file?: string; details?: Record<string, string | number>; suggestion?: string; };",
         "issue": "export function issue(found: TemplateIssue): Required<IssueMarker>;",
         "asset": "export function asset(path: string): string;",
         "file": "export function file(id: string): { name: string; extension: string; text: string; } | undefined;",
         "BundledFont": "export type BundledFont = { family: string; weight: number | [ number, number ]; style: 'normal' | 'italic'; };",
         "FontQuery": "export type FontQuery = { family: string | readonly string[]; weight?: number; style?: 'normal' | 'italic'; };",
-        "FirstStatement #176": "export const fonts: { list(): BundledFont[]; missing(text: string, font: FontQuery): string[]; settable(text: string, font: FontQuery): string; };",
+        "FirstStatement #185": "export const fonts: { list(): BundledFont[]; missing(text: string, font: FontQuery): string[]; settable(text: string, font: FontQuery): string; };",
         "RenderTarget": "export type RenderTarget = { width: number; height: number; pixelRatio: number; mode: 'preview' | 'check' | 'export'; signal: AbortSignal; };",
         "RenderedImageProps": "export type RenderedImageProps = { draw: (target: RenderTarget) => Promise<Blob | HTMLCanvasElement | OffscreenCanvas | SVGSVGElement | string>; output?: 'vector' | 'raster'; inputs: unknown; label?: string; alt?: string; className?: string; style?: CSSProperties; layoutPreview?: 'stand-in' | 'draw'; standIn?: ImageFlowNode; };",
         "RenderedImage": "export function RenderedImage(props: RenderedImageProps): ImageFlowElement;",
@@ -1713,7 +1608,7 @@
         "ChoiceProps": "export type ChoiceProps<V extends ChoiceValue = ChoiceValue> = { label: string; value: V | undefined; options: readonly ChoiceOption<V>[]; onChange(value: V): void; disabled?: boolean; hideLabel?: boolean; };",
         "Choice": "export function Choice<V extends ChoiceValue>(props: ChoiceProps<V>): ImageFlowElement;",
         "plainText": "export function plainText(value: string): string;",
-        "ExportDeclaration #186": "export {};"
+        "ExportDeclaration #195": "export {};"
       },
       "jsx-runtime.d.ts": {
         "ImportDeclaration #0": "import type { CSSProperties, ImageFlowElement, ImageFlowNode } from './imageflow';",
@@ -2365,10 +2260,10 @@
             ]
           },
           "offset": {
-            "default": 0,
             "type": "integer",
             "minimum": 0,
-            "maximum": 9007199254740991
+            "maximum": 9007199254740991,
+            "default": 0
           },
           "limit": {
             "type": "integer",
@@ -2439,24 +2334,24 @@
             "type": "object",
             "properties": {
               "columns": {
-                "default": 6,
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 8
+                "maximum": 8,
+                "default": 6
               },
               "maxEdge": {
-                "default": 1600,
                 "type": "integer",
                 "minimum": 400,
-                "maximum": 1600
+                "maximum": 1600,
+                "default": 1600
               },
               "format": {
-                "default": "jpeg",
                 "type": "string",
                 "enum": [
                   "png",
                   "jpeg"
-                ]
+                ],
+                "default": "jpeg"
               }
             },
             "additionalProperties": false
@@ -2970,13 +2865,13 @@
                         "const": true
                       },
                       "box": {
-                        "$ref": "#/$defs/__schema3"
+                        "$ref": "#/$defs/__schema1"
                       },
                       "element": {
-                        "$ref": "#/$defs/__schema3"
+                        "$ref": "#/$defs/__schema1"
                       },
                       "paddingMm": {
-                        "$ref": "#/$defs/__schema4"
+                        "$ref": "#/$defs/__schema2"
                       }
                     },
                     "required": [
@@ -2998,10 +2893,10 @@
                         ]
                       },
                       "box": {
-                        "$ref": "#/$defs/__schema3"
+                        "$ref": "#/$defs/__schema1"
                       },
                       "paddingMm": {
-                        "$ref": "#/$defs/__schema4"
+                        "$ref": "#/$defs/__schema2"
                       }
                     },
                     "required": [
@@ -3024,10 +2919,10 @@
                         ]
                       },
                       "element": {
-                        "$ref": "#/$defs/__schema3"
+                        "$ref": "#/$defs/__schema1"
                       },
                       "paddingMm": {
-                        "$ref": "#/$defs/__schema4"
+                        "$ref": "#/$defs/__schema2"
                       }
                     },
                     "required": [
@@ -3054,10 +2949,10 @@
                         "const": true
                       },
                       "family": {
-                        "$ref": "#/$defs/__schema3"
+                        "$ref": "#/$defs/__schema1"
                       },
                       "current": {
-                        "$ref": "#/$defs/__schema3"
+                        "$ref": "#/$defs/__schema1"
                       },
                       "choose": {
                         "type": "string",
@@ -3083,10 +2978,10 @@
                         }
                       },
                       "columns": {
-                        "default": 3,
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 4
+                        "maximum": 4,
+                        "default": 3
                       }
                     },
                     "required": [
@@ -3097,34 +2992,34 @@
                 ]
               },
               "bounds": {
-                "default": "trim",
                 "type": "string",
                 "enum": [
                   "trim",
                   "bleed"
-                ]
+                ],
+                "default": "trim"
               },
               "maxEdge": {
-                "default": 1000,
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 1600
+                "maximum": 1600,
+                "default": 1000
               },
               "format": {
-                "default": "png",
                 "type": "string",
                 "enum": [
                   "png",
                   "jpeg"
-                ]
+                ],
+                "default": "png"
               },
               "guides": {
-                "default": false,
-                "type": "boolean"
+                "type": "boolean",
+                "default": false
               },
               "labels": {
-                "default": false,
-                "type": "boolean"
+                "type": "boolean",
+                "default": false
               }
             },
             "required": [
@@ -3136,7 +3031,7 @@
             "type": "object",
             "properties": {
               "spread": {
-                "$ref": "#/$defs/__schema1"
+                "$ref": "#/$defs/__schema3"
               },
               "cover": {
                 "type": "boolean",
@@ -3150,22 +3045,22 @@
                 ]
               },
               "box": {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema1"
               },
               "element": {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema1"
               },
               "offset": {
-                "default": 0,
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 9007199254740991
+                "maximum": 9007199254740991,
+                "default": 0
               },
               "limit": {
-                "default": 30,
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 100
+                "maximum": 100,
+                "default": 30
               }
             },
             "additionalProperties": false
@@ -3208,7 +3103,7 @@
                           "const": "select_format"
                         },
                         "format": {
-                          "$ref": "#/$defs/__schema2"
+                          "$ref": "#/$defs/__schema1"
                         }
                       },
                       "required": [
@@ -3225,25 +3120,25 @@
                           "const": "set_parameter"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "scope": {
-                          "$ref": "#/$defs/__schema10"
+                          "$ref": "#/$defs/__schema7"
                         },
                         "owner": {
-                          "$ref": "#/$defs/__schema11"
+                          "$ref": "#/$defs/__schema8"
                         },
                         "key": {
-                          "$ref": "#/$defs/__schema12"
+                          "$ref": "#/$defs/__schema9"
                         },
                         "value": {
-                          "$ref": "#/$defs/__schema13"
+                          "$ref": "#/$defs/__schema10"
                         }
                       },
                       "required": [
@@ -3262,22 +3157,22 @@
                           "const": "reset_parameter"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "scope": {
-                          "$ref": "#/$defs/__schema10"
+                          "$ref": "#/$defs/__schema7"
                         },
                         "owner": {
-                          "$ref": "#/$defs/__schema11"
+                          "$ref": "#/$defs/__schema8"
                         },
                         "key": {
-                          "$ref": "#/$defs/__schema12"
+                          "$ref": "#/$defs/__schema9"
                         }
                       },
                       "required": [
@@ -3295,30 +3190,30 @@
                           "const": "insert_list_item"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "scope": {
-                          "$ref": "#/$defs/__schema10"
+                          "$ref": "#/$defs/__schema7"
                         },
                         "owner": {
-                          "$ref": "#/$defs/__schema11"
+                          "$ref": "#/$defs/__schema8"
                         },
                         "key": {
-                          "$ref": "#/$defs/__schema12"
+                          "$ref": "#/$defs/__schema9"
                         },
                         "item": {
-                          "$ref": "#/$defs/__schema15"
+                          "$ref": "#/$defs/__schema11"
                         },
                         "after": {
                           "anyOf": [
                             {
-                              "$ref": "#/$defs/__schema2"
+                              "$ref": "#/$defs/__schema1"
                             },
                             {
                               "type": "null"
@@ -3342,28 +3237,28 @@
                           "const": "update_list_item"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "scope": {
-                          "$ref": "#/$defs/__schema10"
+                          "$ref": "#/$defs/__schema7"
                         },
                         "owner": {
-                          "$ref": "#/$defs/__schema11"
+                          "$ref": "#/$defs/__schema8"
                         },
                         "key": {
-                          "$ref": "#/$defs/__schema12"
+                          "$ref": "#/$defs/__schema9"
                         },
                         "id": {
-                          "$ref": "#/$defs/__schema16"
+                          "$ref": "#/$defs/__schema12"
                         },
                         "values": {
-                          "$ref": "#/$defs/__schema15"
+                          "$ref": "#/$defs/__schema11"
                         }
                       },
                       "required": [
@@ -3383,25 +3278,25 @@
                           "const": "remove_list_item"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "scope": {
-                          "$ref": "#/$defs/__schema10"
+                          "$ref": "#/$defs/__schema7"
                         },
                         "owner": {
-                          "$ref": "#/$defs/__schema11"
+                          "$ref": "#/$defs/__schema8"
                         },
                         "key": {
-                          "$ref": "#/$defs/__schema12"
+                          "$ref": "#/$defs/__schema9"
                         },
                         "id": {
-                          "$ref": "#/$defs/__schema16"
+                          "$ref": "#/$defs/__schema12"
                         }
                       },
                       "required": [
@@ -3420,30 +3315,30 @@
                           "const": "move_list_item"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "scope": {
-                          "$ref": "#/$defs/__schema10"
+                          "$ref": "#/$defs/__schema7"
                         },
                         "owner": {
-                          "$ref": "#/$defs/__schema11"
+                          "$ref": "#/$defs/__schema8"
                         },
                         "key": {
-                          "$ref": "#/$defs/__schema12"
+                          "$ref": "#/$defs/__schema9"
                         },
                         "id": {
-                          "$ref": "#/$defs/__schema16"
+                          "$ref": "#/$defs/__schema12"
                         },
                         "after": {
                           "anyOf": [
                             {
-                              "$ref": "#/$defs/__schema2"
+                              "$ref": "#/$defs/__schema1"
                             },
                             {
                               "type": "null"
@@ -3468,23 +3363,23 @@
                           "const": "insert_spread"
                         },
                         "definition": {
-                          "$ref": "#/$defs/__schema17"
+                          "$ref": "#/$defs/__schema13"
                         },
                         "ref": {
-                          "$ref": "#/$defs/__schema18"
+                          "$ref": "#/$defs/__schema14"
                         },
                         "after": {
-                          "$ref": "#/$defs/__schema19"
+                          "$ref": "#/$defs/__schema15"
                         },
                         "params": {
                           "default": {},
-                          "$ref": "#/$defs/__schema20"
+                          "$ref": "#/$defs/__schema16"
                         },
                         "boxes": {
-                          "$ref": "#/$defs/__schema21"
+                          "$ref": "#/$defs/__schema17"
                         },
                         "elements": {
-                          "$ref": "#/$defs/__schema26"
+                          "$ref": "#/$defs/__schema18"
                         }
                       },
                       "required": [
@@ -3501,19 +3396,19 @@
                           "const": "insert_page_pair"
                         },
                         "ref": {
-                          "$ref": "#/$defs/__schema18"
+                          "$ref": "#/$defs/__schema14"
                         },
                         "after": {
-                          "$ref": "#/$defs/__schema19"
+                          "$ref": "#/$defs/__schema15"
                         },
                         "pages": {
                           "type": "object",
                           "properties": {
                             "left": {
-                              "$ref": "#/$defs/__schema27"
+                              "$ref": "#/$defs/__schema19"
                             },
                             "right": {
-                              "$ref": "#/$defs/__schema27"
+                              "$ref": "#/$defs/__schema19"
                             }
                           },
                           "additionalProperties": false
@@ -3533,7 +3428,7 @@
                           "const": "clear_page"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema7"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
                           "type": "string",
@@ -3558,7 +3453,7 @@
                           "const": "swap_pages"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema7"
+                          "$ref": "#/$defs/__schema4"
                         }
                       },
                       "required": [
@@ -3575,13 +3470,13 @@
                           "const": "duplicate_spread"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema7"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "ref": {
-                          "$ref": "#/$defs/__schema18"
+                          "$ref": "#/$defs/__schema14"
                         },
                         "after": {
-                          "$ref": "#/$defs/__schema19"
+                          "$ref": "#/$defs/__schema15"
                         }
                       },
                       "required": [
@@ -3598,12 +3493,12 @@
                           "const": "move_spread"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema7"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "after": {
                           "anyOf": [
                             {
-                              "$ref": "#/$defs/__schema1"
+                              "$ref": "#/$defs/__schema3"
                             },
                             {
                               "type": "null"
@@ -3626,7 +3521,7 @@
                           "const": "remove_spread"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema7"
+                          "$ref": "#/$defs/__schema4"
                         }
                       },
                       "required": [
@@ -3643,16 +3538,16 @@
                           "const": "switch_layout"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "definition": {
-                          "$ref": "#/$defs/__schema17"
+                          "$ref": "#/$defs/__schema13"
                         }
                       },
                       "required": [
@@ -3669,16 +3564,16 @@
                           "const": "assign_source"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "box": {
-                          "$ref": "#/$defs/__schema28"
+                          "$ref": "#/$defs/__schema20"
                         },
                         "kind": {
                           "type": "string",
@@ -3688,7 +3583,7 @@
                           ]
                         },
                         "source": {
-                          "$ref": "#/$defs/__schema2"
+                          "$ref": "#/$defs/__schema1"
                         }
                       },
                       "required": [
@@ -3707,10 +3602,10 @@
                           "const": "replace_source"
                         },
                         "source": {
-                          "$ref": "#/$defs/__schema2"
+                          "$ref": "#/$defs/__schema1"
                         },
                         "with": {
-                          "$ref": "#/$defs/__schema2"
+                          "$ref": "#/$defs/__schema1"
                         }
                       },
                       "required": [
@@ -3740,7 +3635,7 @@
                           "maxItems": 1000,
                           "type": "array",
                           "items": {
-                            "$ref": "#/$defs/__schema2"
+                            "$ref": "#/$defs/__schema1"
                           }
                         }
                       },
@@ -3759,16 +3654,16 @@
                           "const": "clear_box"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "box": {
-                          "$ref": "#/$defs/__schema28"
+                          "$ref": "#/$defs/__schema20"
                         }
                       },
                       "required": [
@@ -3785,10 +3680,10 @@
                           "const": "swap_content"
                         },
                         "from": {
-                          "$ref": "#/$defs/__schema29"
+                          "$ref": "#/$defs/__schema21"
                         },
                         "to": {
-                          "$ref": "#/$defs/__schema29"
+                          "$ref": "#/$defs/__schema21"
                         }
                       },
                       "required": [
@@ -3806,25 +3701,25 @@
                           "const": "set_crop"
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema6"
+                          "$ref": "#/$defs/__schema4"
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema5"
                         },
                         "cover": {
-                          "$ref": "#/$defs/__schema9"
+                          "$ref": "#/$defs/__schema6"
                         },
                         "box": {
-                          "$ref": "#/$defs/__schema28"
+                          "$ref": "#/$defs/__schema20"
                         },
                         "centerX": {
                           "$ref": "#/$defs/__schema22"
                         },
                         "centerY": {
-                          "$ref": "#/$defs/__schema24"
+                          "$ref": "#/$defs/__schema23"
                         },
                         "zoom": {
-                          "$ref": "#/$defs/__schema25"
+                          "$ref": "#/$defs/__schema24"
                         },
                         "rotation": {
                           "type": "number",
@@ -3853,10 +3748,113 @@
                       "properties": {
                         "op": {
                           "type": "string",
+                          "const": "add_set_items"
+                        },
+                        "spread": {
+                          "$ref": "#/$defs/__schema4"
+                        },
+                        "page": {
+                          "$ref": "#/$defs/__schema5"
+                        },
+                        "box": {
+                          "$ref": "#/$defs/__schema20"
+                        },
+                        "sources": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/$defs/__schema1"
+                          }
+                        },
+                        "before": {
+                          "$ref": "#/$defs/__schema25"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "spread",
+                        "box",
+                        "sources"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "op": {
+                          "type": "string",
+                          "const": "remove_set_item"
+                        },
+                        "spread": {
+                          "$ref": "#/$defs/__schema4"
+                        },
+                        "page": {
+                          "$ref": "#/$defs/__schema5"
+                        },
+                        "box": {
+                          "$ref": "#/$defs/__schema20"
+                        },
+                        "item": {
+                          "$ref": "#/$defs/__schema25"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "spread",
+                        "box",
+                        "item"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "op": {
+                          "type": "string",
+                          "const": "move_set_item"
+                        },
+                        "spread": {
+                          "$ref": "#/$defs/__schema4"
+                        },
+                        "page": {
+                          "$ref": "#/$defs/__schema5"
+                        },
+                        "box": {
+                          "$ref": "#/$defs/__schema20"
+                        },
+                        "item": {
+                          "$ref": "#/$defs/__schema25"
+                        },
+                        "before": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/__schema25"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "spread",
+                        "box",
+                        "item",
+                        "before"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "op": {
+                          "type": "string",
                           "const": "set_photo_metadata"
                         },
                         "photo": {
-                          "$ref": "#/$defs/__schema2"
+                          "$ref": "#/$defs/__schema1"
                         },
                         "values": {
                           "type": "object",
@@ -3929,7 +3927,7 @@
                 "maxItems": 24,
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/__schema30"
+                  "$ref": "#/$defs/__schema1"
                 }
               },
               "formats": {
@@ -3943,7 +3941,7 @@
                     "maxItems": 4,
                     "type": "array",
                     "items": {
-                      "$ref": "#/$defs/__schema30"
+                      "$ref": "#/$defs/__schema1"
                     }
                   }
                 ]
@@ -3953,20 +3951,20 @@
                 "maxItems": 6,
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/__schema31"
+                  "$ref": "#/$defs/__schema26"
                 }
               },
               "params": {
-                "$ref": "#/$defs/__schema32"
+                "$ref": "#/$defs/__schema27"
               },
               "document": {
-                "$ref": "#/$defs/__schema32"
+                "$ref": "#/$defs/__schema27"
               },
               "cover": {
                 "type": "object",
                 "properties": {
                   "layout": {
-                    "$ref": "#/$defs/__schema30"
+                    "$ref": "#/$defs/__schema1"
                   },
                   "pages": {
                     "type": "integer",
@@ -3974,7 +3972,7 @@
                     "maximum": 9007199254740991
                   },
                   "format": {
-                    "$ref": "#/$defs/__schema30"
+                    "$ref": "#/$defs/__schema1"
                   }
                 },
                 "required": [
@@ -3987,7 +3985,7 @@
                 "type": "object",
                 "properties": {
                   "printFormat": {
-                    "$ref": "#/$defs/__schema30"
+                    "$ref": "#/$defs/__schema1"
                   },
                   "cells": {
                     "minItems": 1,
@@ -3997,10 +3995,10 @@
                       "type": "object",
                       "properties": {
                         "layout": {
-                          "$ref": "#/$defs/__schema30"
+                          "$ref": "#/$defs/__schema1"
                         },
                         "case": {
-                          "$ref": "#/$defs/__schema31"
+                          "$ref": "#/$defs/__schema26"
                         }
                       },
                       "required": [
@@ -4011,40 +4009,40 @@
                     }
                   },
                   "columns": {
-                    "default": 3,
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 4
+                    "maximum": 4,
+                    "default": 3
                   },
                   "bounds": {
-                    "default": "trim",
                     "type": "string",
                     "enum": [
                       "trim",
                       "bleed"
-                    ]
+                    ],
+                    "default": "trim"
                   },
                   "maxEdge": {
-                    "default": 1200,
                     "type": "integer",
                     "minimum": 128,
-                    "maximum": 1600
+                    "maximum": 1600,
+                    "default": 1200
                   },
                   "format": {
-                    "default": "png",
                     "type": "string",
                     "enum": [
                       "png",
                       "jpeg"
-                    ]
+                    ],
+                    "default": "png"
                   },
                   "guides": {
-                    "default": false,
-                    "type": "boolean"
+                    "type": "boolean",
+                    "default": false
                   },
                   "labels": {
-                    "default": false,
-                    "type": "boolean"
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "additionalProperties": false
@@ -4059,12 +4057,22 @@
         "additionalProperties": false,
         "$defs": {
           "__schema0": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema3"
           },
           "__schema1": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+          },
+          "__schema2": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 20,
+            "default": 2
+          },
+          "__schema3": {
             "anyOf": [
               {
-                "$ref": "#/$defs/__schema2"
+                "$ref": "#/$defs/__schema1"
               },
               {
                 "type": "string",
@@ -4072,42 +4080,21 @@
               }
             ]
           },
-          "__schema2": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
-          },
-          "__schema3": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
-          },
           "__schema4": {
-            "default": 2,
-            "type": "number",
-            "minimum": 0,
-            "maximum": 20
+            "$ref": "#/$defs/__schema3"
           },
           "__schema5": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
-          },
-          "__schema6": {
-            "$ref": "#/$defs/__schema7"
-          },
-          "__schema7": {
-            "$ref": "#/$defs/__schema1"
-          },
-          "__schema8": {
             "type": "string",
             "enum": [
               "left",
               "right"
             ]
           },
-          "__schema9": {
+          "__schema6": {
             "type": "boolean",
             "const": true
           },
-          "__schema10": {
+          "__schema7": {
             "type": "string",
             "enum": [
               "document",
@@ -4117,16 +4104,26 @@
               "element"
             ]
           },
-          "__schema11": {
-            "$ref": "#/$defs/__schema2"
+          "__schema8": {
+            "$ref": "#/$defs/__schema1"
           },
-          "__schema12": {
-            "$ref": "#/$defs/__schema2"
+          "__schema9": {
+            "$ref": "#/$defs/__schema1"
           },
-          "__schema13": {
+          "__schema10": {
             "anyOf": [
               {
-                "$ref": "#/$defs/__schema14"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
               },
               {
                 "type": "array",
@@ -4136,85 +4133,91 @@
                     "type": "string"
                   },
                   "additionalProperties": {
-                    "$ref": "#/$defs/__schema14"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ]
                   }
                 }
               }
             ]
           },
-          "__schema14": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "number"
-              }
-            ]
-          },
-          "__schema15": {
+          "__schema11": {
             "type": "object",
             "propertyNames": {
-              "$ref": "#/$defs/__schema2"
+              "$ref": "#/$defs/__schema1"
             },
             "additionalProperties": {
-              "$ref": "#/$defs/__schema14"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "number"
+                }
+              ]
             }
           },
-          "__schema16": {
-            "$ref": "#/$defs/__schema2"
+          "__schema12": {
+            "$ref": "#/$defs/__schema1"
           },
-          "__schema17": {
-            "$ref": "#/$defs/__schema2"
+          "__schema13": {
+            "$ref": "#/$defs/__schema1"
           },
-          "__schema18": {
-            "$ref": "#/$defs/__schema2"
+          "__schema14": {
+            "$ref": "#/$defs/__schema1"
           },
-          "__schema19": {
+          "__schema15": {
             "anyOf": [
               {
-                "$ref": "#/$defs/__schema1"
+                "$ref": "#/$defs/__schema3"
               },
               {
                 "type": "null"
               }
             ]
           },
-          "__schema20": {
+          "__schema16": {
             "type": "object",
             "propertyNames": {
-              "$ref": "#/$defs/__schema2"
+              "$ref": "#/$defs/__schema1"
             },
             "additionalProperties": {
-              "$ref": "#/$defs/__schema13"
+              "$ref": "#/$defs/__schema10"
             }
           },
-          "__schema21": {
-            "default": {},
+          "__schema17": {
             "type": "object",
             "propertyNames": {
-              "$ref": "#/$defs/__schema2"
+              "$ref": "#/$defs/__schema1"
             },
             "additionalProperties": {
               "type": "object",
               "properties": {
                 "photo": {
-                  "$ref": "#/$defs/__schema2"
+                  "$ref": "#/$defs/__schema1"
                 },
                 "text": {
-                  "$ref": "#/$defs/__schema2"
+                  "$ref": "#/$defs/__schema1"
                 },
                 "params": {
                   "default": {},
-                  "$ref": "#/$defs/__schema20"
+                  "$ref": "#/$defs/__schema16"
                 },
                 "crops": {
                   "type": "object",
                   "propertyNames": {
-                    "$ref": "#/$defs/__schema2"
+                    "$ref": "#/$defs/__schema1"
                   },
                   "additionalProperties": {
                     "type": "object",
@@ -4223,10 +4226,10 @@
                         "$ref": "#/$defs/__schema22"
                       },
                       "centerY": {
-                        "$ref": "#/$defs/__schema24"
+                        "$ref": "#/$defs/__schema23"
                       },
                       "zoom": {
-                        "$ref": "#/$defs/__schema25"
+                        "$ref": "#/$defs/__schema24"
                       }
                     },
                     "required": [
@@ -4244,7 +4247,7 @@
                       "$ref": "#/$defs/__schema22"
                     },
                     "centerY": {
-                      "$ref": "#/$defs/__schema24"
+                      "$ref": "#/$defs/__schema23"
                     }
                   },
                   "required": [
@@ -4255,77 +4258,62 @@
                 }
               },
               "additionalProperties": false
-            }
+            },
+            "default": {}
           },
-          "__schema22": {
-            "$ref": "#/$defs/__schema23"
-          },
-          "__schema23": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "__schema24": {
-            "$ref": "#/$defs/__schema23"
-          },
-          "__schema25": {
-            "type": "number",
-            "minimum": 1,
-            "maximum": 20
-          },
-          "__schema26": {
-            "default": {},
+          "__schema18": {
             "type": "object",
             "propertyNames": {
-              "$ref": "#/$defs/__schema2"
+              "$ref": "#/$defs/__schema1"
             },
             "additionalProperties": {
               "type": "object",
               "properties": {
                 "params": {
                   "default": {},
-                  "$ref": "#/$defs/__schema20"
+                  "$ref": "#/$defs/__schema16"
                 }
               },
               "additionalProperties": false
-            }
+            },
+            "default": {}
           },
-          "__schema27": {
+          "__schema19": {
             "type": "object",
             "properties": {
               "definition": {
-                "$ref": "#/$defs/__schema17"
+                "$ref": "#/$defs/__schema13"
               },
               "params": {
                 "default": {},
-                "$ref": "#/$defs/__schema20"
+                "$ref": "#/$defs/__schema16"
               },
               "boxes": {
-                "$ref": "#/$defs/__schema21"
+                "$ref": "#/$defs/__schema17"
               },
               "elements": {
-                "$ref": "#/$defs/__schema26"
+                "$ref": "#/$defs/__schema18"
               }
             },
             "additionalProperties": false
           },
-          "__schema28": {
-            "$ref": "#/$defs/__schema2"
+          "__schema20": {
+            "$ref": "#/$defs/__schema1"
           },
-          "__schema29": {
+          "__schema21": {
             "type": "object",
             "properties": {
               "spread": {
-                "$ref": "#/$defs/__schema6"
+                "$ref": "#/$defs/__schema4"
               },
               "page": {
-                "$ref": "#/$defs/__schema8"
+                "$ref": "#/$defs/__schema5"
               },
               "cover": {
-                "$ref": "#/$defs/__schema9"
+                "$ref": "#/$defs/__schema6"
               },
               "box": {
-                "$ref": "#/$defs/__schema28"
+                "$ref": "#/$defs/__schema20"
               }
             },
             "required": [
@@ -4333,11 +4321,25 @@
             ],
             "additionalProperties": false
           },
-          "__schema30": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+          "__schema22": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
           },
-          "__schema31": {
+          "__schema23": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "__schema24": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "__schema25": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "__schema26": {
             "type": "string",
             "enum": [
               "typical",
@@ -4348,10 +4350,10 @@
               "alternate-files"
             ]
           },
-          "__schema32": {
+          "__schema27": {
             "type": "object",
             "propertyNames": {
-              "$ref": "#/$defs/__schema30"
+              "$ref": "#/$defs/__schema1"
             },
             "additionalProperties": {
               "anyOf": [
@@ -4572,46 +4574,58 @@
                 "type": "object",
                 "properties": {
                   "width": {
-                    "$ref": "#/$defs/__schema0"
+                    "type": "number"
                   },
                   "height": {
-                    "$ref": "#/$defs/__schema1"
+                    "type": "number"
                   },
                   "widthMm": {
-                    "$ref": "#/$defs/__schema2"
+                    "type": "number"
                   },
                   "heightMm": {
-                    "$ref": "#/$defs/__schema3"
+                    "type": "number"
                   },
                   "bounds": {
-                    "$ref": "#/$defs/__schema4"
+                    "type": "string",
+                    "enum": [
+                      "trim",
+                      "bleed"
+                    ]
                   },
                   "spread": {
-                    "$ref": "#/$defs/__schema5"
+                    "type": "string"
                   },
                   "side": {
-                    "$ref": "#/$defs/__schema6"
+                    "type": "string",
+                    "enum": [
+                      "left",
+                      "right",
+                      "spread",
+                      "page"
+                    ]
                   },
                   "page": {
-                    "$ref": "#/$defs/__schema7"
+                    "$ref": "#/$defs/__schema0"
                   },
                   "detail": {
-                    "$ref": "#/$defs/__schema8"
+                    "$ref": "#/$defs/__schema1"
                   },
                   "guides": {
-                    "$ref": "#/$defs/__schema9"
+                    "type": "boolean",
+                    "const": true
                   },
                   "labels": {
-                    "$ref": "#/$defs/__schema10"
+                    "type": "boolean",
+                    "const": true
                   },
                   "mimeType": {
-                    "$ref": "#/$defs/__schema11"
+                    "$ref": "#/$defs/__schema2"
                   },
                   "draft": {
-                    "$ref": "#/$defs/__schema12"
+                    "$ref": "#/$defs/__schema3"
                   },
                   "fixture": {
-                    "$ref": "#/$defs/__schema13"
+                    "$ref": "#/$defs/__schema4"
                   }
                 },
                 "required": [
@@ -4641,37 +4655,43 @@
                     "type": "number"
                   },
                   "width": {
-                    "$ref": "#/$defs/__schema0"
+                    "type": "number"
                   },
                   "height": {
-                    "$ref": "#/$defs/__schema1"
+                    "type": "number"
                   },
                   "widthMm": {
-                    "$ref": "#/$defs/__schema2"
+                    "type": "number"
                   },
                   "heightMm": {
-                    "$ref": "#/$defs/__schema3"
+                    "type": "number"
                   },
                   "bounds": {
-                    "$ref": "#/$defs/__schema4"
+                    "type": "string",
+                    "enum": [
+                      "trim",
+                      "bleed"
+                    ]
                   },
                   "detail": {
-                    "$ref": "#/$defs/__schema8"
+                    "$ref": "#/$defs/__schema1"
                   },
                   "guides": {
-                    "$ref": "#/$defs/__schema9"
+                    "type": "boolean",
+                    "const": true
                   },
                   "labels": {
-                    "$ref": "#/$defs/__schema10"
+                    "type": "boolean",
+                    "const": true
                   },
                   "mimeType": {
-                    "$ref": "#/$defs/__schema11"
+                    "$ref": "#/$defs/__schema2"
                   },
                   "draft": {
-                    "$ref": "#/$defs/__schema12"
+                    "$ref": "#/$defs/__schema3"
                   },
                   "fixture": {
-                    "$ref": "#/$defs/__schema13"
+                    "$ref": "#/$defs/__schema4"
                   }
                 },
                 "required": [
@@ -4739,37 +4759,49 @@
                       "type": "object",
                       "properties": {
                         "width": {
-                          "$ref": "#/$defs/__schema0"
+                          "type": "number"
                         },
                         "height": {
-                          "$ref": "#/$defs/__schema1"
+                          "type": "number"
                         },
                         "widthMm": {
-                          "$ref": "#/$defs/__schema2"
+                          "type": "number"
                         },
                         "heightMm": {
-                          "$ref": "#/$defs/__schema3"
+                          "type": "number"
                         },
                         "bounds": {
-                          "$ref": "#/$defs/__schema4"
+                          "type": "string",
+                          "enum": [
+                            "trim",
+                            "bleed"
+                          ]
                         },
                         "spread": {
-                          "$ref": "#/$defs/__schema5"
+                          "type": "string"
                         },
                         "side": {
-                          "$ref": "#/$defs/__schema6"
+                          "type": "string",
+                          "enum": [
+                            "left",
+                            "right",
+                            "spread",
+                            "page"
+                          ]
                         },
                         "page": {
-                          "$ref": "#/$defs/__schema7"
+                          "$ref": "#/$defs/__schema0"
                         },
                         "detail": {
-                          "$ref": "#/$defs/__schema8"
+                          "$ref": "#/$defs/__schema1"
                         },
                         "guides": {
-                          "$ref": "#/$defs/__schema9"
+                          "type": "boolean",
+                          "const": true
                         },
                         "labels": {
-                          "$ref": "#/$defs/__schema10"
+                          "type": "boolean",
+                          "const": true
                         },
                         "x": {
                           "type": "number"
@@ -4798,13 +4830,13 @@
                     }
                   },
                   "mimeType": {
-                    "$ref": "#/$defs/__schema11"
+                    "$ref": "#/$defs/__schema2"
                   },
                   "draft": {
-                    "$ref": "#/$defs/__schema12"
+                    "$ref": "#/$defs/__schema3"
                   },
                   "fixture": {
-                    "$ref": "#/$defs/__schema13"
+                    "$ref": "#/$defs/__schema4"
                   }
                 },
                 "required": [
@@ -4903,13 +4935,13 @@
                     }
                   },
                   "mimeType": {
-                    "$ref": "#/$defs/__schema11"
+                    "$ref": "#/$defs/__schema2"
                   },
                   "draft": {
-                    "$ref": "#/$defs/__schema12"
+                    "$ref": "#/$defs/__schema3"
                   },
                   "fixture": {
-                    "$ref": "#/$defs/__schema13"
+                    "$ref": "#/$defs/__schema4"
                   }
                 },
                 "required": [
@@ -5042,37 +5074,6 @@
         "additionalProperties": {},
         "$defs": {
           "__schema0": {
-            "type": "number"
-          },
-          "__schema1": {
-            "type": "number"
-          },
-          "__schema2": {
-            "type": "number"
-          },
-          "__schema3": {
-            "type": "number"
-          },
-          "__schema4": {
-            "type": "string",
-            "enum": [
-              "trim",
-              "bleed"
-            ]
-          },
-          "__schema5": {
-            "type": "string"
-          },
-          "__schema6": {
-            "type": "string",
-            "enum": [
-              "left",
-              "right",
-              "spread",
-              "page"
-            ]
-          },
-          "__schema7": {
             "type": "object",
             "properties": {
               "left": {
@@ -5087,7 +5088,7 @@
             },
             "additionalProperties": {}
           },
-          "__schema8": {
+          "__schema1": {
             "type": "object",
             "properties": {
               "box": {
@@ -5109,26 +5110,18 @@
             ],
             "additionalProperties": {}
           },
-          "__schema9": {
-            "type": "boolean",
-            "const": true
-          },
-          "__schema10": {
-            "type": "boolean",
-            "const": true
-          },
-          "__schema11": {
+          "__schema2": {
             "type": "string",
             "enum": [
               "image/png",
               "image/jpeg"
             ]
           },
-          "__schema12": {
+          "__schema3": {
             "type": "boolean",
             "const": true
           },
-          "__schema13": {
+          "__schema4": {
             "type": "boolean",
             "const": true
           }
@@ -5210,22 +5203,22 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "scope": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema4"
                     },
                     "owner": {
-                      "$ref": "#/$defs/__schema7"
+                      "$ref": "#/$defs/__schema5"
                     },
                     "key": {
-                      "$ref": "#/$defs/__schema8"
+                      "$ref": "#/$defs/__schema6"
                     },
                     "value": {
-                      "$ref": "#/$defs/__schema9"
+                      "$ref": "#/$defs/__schema7"
                     }
                   },
                   "required": [
@@ -5247,19 +5240,19 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "scope": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema4"
                     },
                     "owner": {
-                      "$ref": "#/$defs/__schema7"
+                      "$ref": "#/$defs/__schema5"
                     },
                     "key": {
-                      "$ref": "#/$defs/__schema8"
+                      "$ref": "#/$defs/__schema6"
                     }
                   },
                   "required": [
@@ -5280,22 +5273,22 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "scope": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema4"
                     },
                     "owner": {
-                      "$ref": "#/$defs/__schema7"
+                      "$ref": "#/$defs/__schema5"
                     },
                     "key": {
-                      "$ref": "#/$defs/__schema8"
+                      "$ref": "#/$defs/__schema6"
                     },
                     "item": {
-                      "$ref": "#/$defs/__schema11"
+                      "$ref": "#/$defs/__schema8"
                     },
                     "after": {
                       "anyOf": [
@@ -5327,25 +5320,25 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "scope": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema4"
                     },
                     "owner": {
-                      "$ref": "#/$defs/__schema7"
+                      "$ref": "#/$defs/__schema5"
                     },
                     "key": {
-                      "$ref": "#/$defs/__schema8"
+                      "$ref": "#/$defs/__schema6"
                     },
                     "id": {
-                      "$ref": "#/$defs/__schema12"
+                      "$ref": "#/$defs/__schema9"
                     },
                     "values": {
-                      "$ref": "#/$defs/__schema11"
+                      "$ref": "#/$defs/__schema8"
                     }
                   },
                   "required": [
@@ -5368,22 +5361,22 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "scope": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema4"
                     },
                     "owner": {
-                      "$ref": "#/$defs/__schema7"
+                      "$ref": "#/$defs/__schema5"
                     },
                     "key": {
-                      "$ref": "#/$defs/__schema8"
+                      "$ref": "#/$defs/__schema6"
                     },
                     "id": {
-                      "$ref": "#/$defs/__schema12"
+                      "$ref": "#/$defs/__schema9"
                     }
                   },
                   "required": [
@@ -5405,22 +5398,22 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "scope": {
-                      "$ref": "#/$defs/__schema6"
+                      "$ref": "#/$defs/__schema4"
                     },
                     "owner": {
-                      "$ref": "#/$defs/__schema7"
+                      "$ref": "#/$defs/__schema5"
                     },
                     "key": {
-                      "$ref": "#/$defs/__schema8"
+                      "$ref": "#/$defs/__schema6"
                     },
                     "id": {
-                      "$ref": "#/$defs/__schema12"
+                      "$ref": "#/$defs/__schema9"
                     },
                     "after": {
                       "anyOf": [
@@ -5450,23 +5443,23 @@
                       "const": "insert_spread"
                     },
                     "definition": {
-                      "$ref": "#/$defs/__schema13"
+                      "$ref": "#/$defs/__schema10"
                     },
                     "ref": {
-                      "$ref": "#/$defs/__schema14"
+                      "$ref": "#/$defs/__schema11"
                     },
                     "after": {
-                      "$ref": "#/$defs/__schema15"
+                      "$ref": "#/$defs/__schema12"
                     },
                     "params": {
                       "default": {},
-                      "$ref": "#/$defs/__schema16"
+                      "$ref": "#/$defs/__schema13"
                     },
                     "boxes": {
-                      "$ref": "#/$defs/__schema17"
+                      "$ref": "#/$defs/__schema14"
                     },
                     "elements": {
-                      "$ref": "#/$defs/__schema22"
+                      "$ref": "#/$defs/__schema15"
                     }
                   },
                   "required": [
@@ -5483,19 +5476,19 @@
                       "const": "insert_page_pair"
                     },
                     "ref": {
-                      "$ref": "#/$defs/__schema14"
+                      "$ref": "#/$defs/__schema11"
                     },
                     "after": {
-                      "$ref": "#/$defs/__schema15"
+                      "$ref": "#/$defs/__schema12"
                     },
                     "pages": {
                       "type": "object",
                       "properties": {
                         "left": {
-                          "$ref": "#/$defs/__schema23"
+                          "$ref": "#/$defs/__schema16"
                         },
                         "right": {
-                          "$ref": "#/$defs/__schema23"
+                          "$ref": "#/$defs/__schema16"
                         }
                       },
                       "additionalProperties": false
@@ -5515,7 +5508,7 @@
                       "const": "clear_page"
                     },
                     "spread": {
-                      "$ref": "#/$defs/__schema2"
+                      "$ref": "#/$defs/__schema1"
                     },
                     "page": {
                       "type": "string",
@@ -5540,7 +5533,7 @@
                       "const": "swap_pages"
                     },
                     "spread": {
-                      "$ref": "#/$defs/__schema2"
+                      "$ref": "#/$defs/__schema1"
                     }
                   },
                   "required": [
@@ -5557,13 +5550,13 @@
                       "const": "duplicate_spread"
                     },
                     "spread": {
-                      "$ref": "#/$defs/__schema2"
+                      "$ref": "#/$defs/__schema1"
                     },
                     "ref": {
-                      "$ref": "#/$defs/__schema14"
+                      "$ref": "#/$defs/__schema11"
                     },
                     "after": {
-                      "$ref": "#/$defs/__schema15"
+                      "$ref": "#/$defs/__schema12"
                     }
                   },
                   "required": [
@@ -5580,12 +5573,12 @@
                       "const": "move_spread"
                     },
                     "spread": {
-                      "$ref": "#/$defs/__schema2"
+                      "$ref": "#/$defs/__schema1"
                     },
                     "after": {
                       "anyOf": [
                         {
-                          "$ref": "#/$defs/__schema3"
+                          "$ref": "#/$defs/__schema17"
                         },
                         {
                           "type": "null"
@@ -5608,7 +5601,7 @@
                       "const": "remove_spread"
                     },
                     "spread": {
-                      "$ref": "#/$defs/__schema2"
+                      "$ref": "#/$defs/__schema1"
                     }
                   },
                   "required": [
@@ -5628,13 +5621,13 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "definition": {
-                      "$ref": "#/$defs/__schema13"
+                      "$ref": "#/$defs/__schema10"
                     }
                   },
                   "required": [
@@ -5654,13 +5647,13 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "box": {
-                      "$ref": "#/$defs/__schema24"
+                      "$ref": "#/$defs/__schema18"
                     },
                     "kind": {
                       "type": "string",
@@ -5744,13 +5737,13 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "box": {
-                      "$ref": "#/$defs/__schema24"
+                      "$ref": "#/$defs/__schema18"
                     }
                   },
                   "required": [
@@ -5767,10 +5760,10 @@
                       "const": "swap_content"
                     },
                     "from": {
-                      "$ref": "#/$defs/__schema25"
+                      "$ref": "#/$defs/__schema19"
                     },
                     "to": {
-                      "$ref": "#/$defs/__schema25"
+                      "$ref": "#/$defs/__schema19"
                     }
                   },
                   "required": [
@@ -5791,22 +5784,22 @@
                       "$ref": "#/$defs/__schema1"
                     },
                     "page": {
-                      "$ref": "#/$defs/__schema4"
+                      "$ref": "#/$defs/__schema2"
                     },
                     "cover": {
-                      "$ref": "#/$defs/__schema5"
+                      "$ref": "#/$defs/__schema3"
                     },
                     "box": {
-                      "$ref": "#/$defs/__schema24"
-                    },
-                    "centerX": {
                       "$ref": "#/$defs/__schema18"
                     },
-                    "centerY": {
+                    "centerX": {
                       "$ref": "#/$defs/__schema20"
                     },
-                    "zoom": {
+                    "centerY": {
                       "$ref": "#/$defs/__schema21"
+                    },
+                    "zoom": {
+                      "$ref": "#/$defs/__schema22"
                     },
                     "rotation": {
                       "type": "number",
@@ -5827,6 +5820,109 @@
                     "centerX",
                     "centerY",
                     "zoom"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "add_set_items"
+                    },
+                    "spread": {
+                      "$ref": "#/$defs/__schema1"
+                    },
+                    "page": {
+                      "$ref": "#/$defs/__schema2"
+                    },
+                    "box": {
+                      "$ref": "#/$defs/__schema18"
+                    },
+                    "sources": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/__schema0"
+                      }
+                    },
+                    "before": {
+                      "$ref": "#/$defs/__schema23"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "spread",
+                    "box",
+                    "sources"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "remove_set_item"
+                    },
+                    "spread": {
+                      "$ref": "#/$defs/__schema1"
+                    },
+                    "page": {
+                      "$ref": "#/$defs/__schema2"
+                    },
+                    "box": {
+                      "$ref": "#/$defs/__schema18"
+                    },
+                    "item": {
+                      "$ref": "#/$defs/__schema23"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "spread",
+                    "box",
+                    "item"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "move_set_item"
+                    },
+                    "spread": {
+                      "$ref": "#/$defs/__schema1"
+                    },
+                    "page": {
+                      "$ref": "#/$defs/__schema2"
+                    },
+                    "box": {
+                      "$ref": "#/$defs/__schema18"
+                    },
+                    "item": {
+                      "$ref": "#/$defs/__schema23"
+                    },
+                    "before": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/__schema23"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "spread",
+                    "box",
+                    "item",
+                    "before"
                   ],
                   "additionalProperties": false
                 },
@@ -5898,8 +5994,8 @@
             }
           },
           "dryRun": {
-            "default": false,
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -5916,34 +6012,20 @@
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
           },
           "__schema1": {
-            "$ref": "#/$defs/__schema2"
+            "$ref": "#/$defs/__schema17"
           },
           "__schema2": {
-            "$ref": "#/$defs/__schema3"
-          },
-          "__schema3": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/__schema0"
-              },
-              {
-                "type": "string",
-                "pattern": "^\\$.*"
-              }
-            ]
-          },
-          "__schema4": {
             "type": "string",
             "enum": [
               "left",
               "right"
             ]
           },
-          "__schema5": {
+          "__schema3": {
             "type": "boolean",
             "const": true
           },
-          "__schema6": {
+          "__schema4": {
             "type": "string",
             "enum": [
               "document",
@@ -5953,16 +6035,26 @@
               "element"
             ]
           },
+          "__schema5": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "__schema6": {
+            "$ref": "#/$defs/__schema0"
+          },
           "__schema7": {
-            "$ref": "#/$defs/__schema0"
-          },
-          "__schema8": {
-            "$ref": "#/$defs/__schema0"
-          },
-          "__schema9": {
             "anyOf": [
               {
-                "$ref": "#/$defs/__schema10"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
               },
               {
                 "type": "array",
@@ -5972,64 +6064,70 @@
                     "type": "string"
                   },
                   "additionalProperties": {
-                    "$ref": "#/$defs/__schema10"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ]
                   }
                 }
               }
             ]
           },
-          "__schema10": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "number"
-              }
-            ]
-          },
-          "__schema11": {
+          "__schema8": {
             "type": "object",
             "propertyNames": {
               "$ref": "#/$defs/__schema0"
             },
             "additionalProperties": {
-              "$ref": "#/$defs/__schema10"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "number"
+                }
+              ]
             }
           },
+          "__schema9": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "__schema10": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "__schema11": {
+            "$ref": "#/$defs/__schema0"
+          },
           "__schema12": {
-            "$ref": "#/$defs/__schema0"
-          },
-          "__schema13": {
-            "$ref": "#/$defs/__schema0"
-          },
-          "__schema14": {
-            "$ref": "#/$defs/__schema0"
-          },
-          "__schema15": {
             "anyOf": [
               {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema17"
               },
               {
                 "type": "null"
               }
             ]
           },
-          "__schema16": {
+          "__schema13": {
             "type": "object",
             "propertyNames": {
               "$ref": "#/$defs/__schema0"
             },
             "additionalProperties": {
-              "$ref": "#/$defs/__schema9"
+              "$ref": "#/$defs/__schema7"
             }
           },
-          "__schema17": {
-            "default": {},
+          "__schema14": {
             "type": "object",
             "propertyNames": {
               "$ref": "#/$defs/__schema0"
@@ -6045,7 +6143,7 @@
                 },
                 "params": {
                   "default": {},
-                  "$ref": "#/$defs/__schema16"
+                  "$ref": "#/$defs/__schema13"
                 },
                 "crops": {
                   "type": "object",
@@ -6056,13 +6154,13 @@
                     "type": "object",
                     "properties": {
                       "centerX": {
-                        "$ref": "#/$defs/__schema18"
-                      },
-                      "centerY": {
                         "$ref": "#/$defs/__schema20"
                       },
-                      "zoom": {
+                      "centerY": {
                         "$ref": "#/$defs/__schema21"
+                      },
+                      "zoom": {
+                        "$ref": "#/$defs/__schema22"
                       }
                     },
                     "required": [
@@ -6077,10 +6175,10 @@
                   "type": "object",
                   "properties": {
                     "centerX": {
-                      "$ref": "#/$defs/__schema18"
+                      "$ref": "#/$defs/__schema20"
                     },
                     "centerY": {
-                      "$ref": "#/$defs/__schema20"
+                      "$ref": "#/$defs/__schema21"
                     }
                   },
                   "required": [
@@ -6091,26 +6189,10 @@
                 }
               },
               "additionalProperties": false
-            }
+            },
+            "default": {}
           },
-          "__schema18": {
-            "$ref": "#/$defs/__schema19"
-          },
-          "__schema19": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "__schema20": {
-            "$ref": "#/$defs/__schema19"
-          },
-          "__schema21": {
-            "type": "number",
-            "minimum": 1,
-            "maximum": 20
-          },
-          "__schema22": {
-            "default": {},
+          "__schema15": {
             "type": "object",
             "propertyNames": {
               "$ref": "#/$defs/__schema0"
@@ -6120,54 +6202,84 @@
               "properties": {
                 "params": {
                   "default": {},
-                  "$ref": "#/$defs/__schema16"
+                  "$ref": "#/$defs/__schema13"
                 }
               },
               "additionalProperties": false
-            }
+            },
+            "default": {}
           },
-          "__schema23": {
+          "__schema16": {
             "type": "object",
             "properties": {
               "definition": {
-                "$ref": "#/$defs/__schema13"
+                "$ref": "#/$defs/__schema10"
               },
               "params": {
                 "default": {},
-                "$ref": "#/$defs/__schema16"
+                "$ref": "#/$defs/__schema13"
               },
               "boxes": {
-                "$ref": "#/$defs/__schema17"
+                "$ref": "#/$defs/__schema14"
               },
               "elements": {
-                "$ref": "#/$defs/__schema22"
+                "$ref": "#/$defs/__schema15"
               }
             },
             "additionalProperties": false
           },
-          "__schema24": {
+          "__schema17": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/__schema0"
+              },
+              {
+                "type": "string",
+                "pattern": "^\\$.*"
+              }
+            ]
+          },
+          "__schema18": {
             "$ref": "#/$defs/__schema0"
           },
-          "__schema25": {
+          "__schema19": {
             "type": "object",
             "properties": {
               "spread": {
                 "$ref": "#/$defs/__schema1"
               },
               "page": {
-                "$ref": "#/$defs/__schema4"
+                "$ref": "#/$defs/__schema2"
               },
               "cover": {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema3"
               },
               "box": {
-                "$ref": "#/$defs/__schema24"
+                "$ref": "#/$defs/__schema18"
               }
             },
             "required": [
               "box"
             ],
             "additionalProperties": false
+          },
+          "__schema20": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "__schema21": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "__schema22": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "__schema23": {
+            "$ref": "#/$defs/__schema0"
           }
         }
       },
@@ -6320,10 +6432,10 @@
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "limit": {
-            "default": 20,
             "type": "integer",
             "minimum": 1,
-            "maximum": 100
+            "maximum": 100,
+            "default": 20
           },
           "include": {
             "maxItems": 1,
@@ -7156,12 +7268,12 @@
             "maxLength": 128
           },
           "defaultSide": {
-            "default": "remote",
             "type": "string",
             "enum": [
               "local",
               "remote"
-            ]
+            ],
+            "default": "remote"
           },
           "choices": {
             "type": "object",
@@ -7182,8 +7294,8 @@
             "type": "boolean"
           },
           "dryRun": {
-            "default": false,
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [

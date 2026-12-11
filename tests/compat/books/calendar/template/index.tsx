@@ -1,4 +1,4 @@
-import { box, defineTemplate, file, geometry as geometryHelpers, inch, issue, mm, p, printFormat, pt, Spread } from 'imageflow';
+import { box, defineTemplate, file, geometry as geometryHelpers, inch, issue, mm, p, Page, printFormat, pt } from 'imageflow';
 import type { DocumentEditorProps, ImageFlowNode, Rect, RenderContext, ResolvedFormat } from 'imageflow';
 import { changeMark, daysIn, fileDays, markedDays, markedEntries, markOf, monthFor, parseCalendarFile } from './marks';
 import './styles.css';
@@ -75,6 +75,9 @@ const clean = (name: string) => name.replace(/\./g, '').trim();
 // "NOV", "MÄR": the short month name, capitalised like the printed strip.
 const monthName = (month: Date, language: Language) =>
   clean(new Intl.DateTimeFormat(language, { timeZone: 'UTC', month: 'short' }).format(month)).slice(0, 3).toLocaleUpperCase(language);
+// "November 2027", "März 2028": the month a page shows, as the editor names the page and the day picker heads it.
+const monthTitle = (month: Date, language: Language) =>
+  new Intl.DateTimeFormat(language, { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(month);
 // "Su", "Mo", "Di": two letters of the short weekday name.
 const weekdayName = (date: Date, language: Language) => {
   const name = clean(new Intl.DateTimeFormat(language, { timeZone: 'UTC', weekday: 'short' }).format(date)).slice(0, 2);
@@ -90,15 +93,15 @@ function pageStyle(document: Context['document'], format: ResolvedFormat) {
 }
 
 /** The page: the photo fills everything left of the strip, both reaching into the bleed. */
-function Page({ context, className, children }: { context: Pick<Context, 'document' | 'geometry' | 'format'>; className: string; children?: ImageFlowNode }) {
+function CalendarPage({ context, className, children }: { context: Pick<Context, 'document' | 'geometry' | 'format'>; className: string; children?: ImageFlowNode }) {
   const { document, geometry } = context;
   const at = geometry.design(canvas);
   const bleed = geometry.page('bleed');
   const left = at.page(strip.x, 0, 0, 0).x;
-  return <Spread className={'wall-calendar ' + className} style={pageStyle(document, context.format)}>
+  return <Page className={'wall-calendar ' + className} style={pageStyle(document, context.format)} lang={document.language}>
     <div className="strip" style={geometry.css({ ...bleed, x: left, width: bleed.x + bleed.width - left })} />
     {children}
-  </Spread>;
+  </Page>;
 }
 
 /** The photo box, from the left bleed to the strip. */
@@ -153,7 +156,7 @@ function DaysOnPage({ values, set, context, readOnly }: DocumentEditorProps<type
     if (yearly) set({ markedDates: changeMark(marked, month, day, { yearly: !mark.yearly }) });
     else if (!mark.yearly) set({ markedDates: changeMark(marked, month, day, { once: !mark.once }) });
   };
-  const monthLabel = new Intl.DateTimeFormat(language, { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(month);
+  const monthLabel = monthTitle(month, language);
   return <div className="wall-calendar days-on-page" style={pageStyle(context.document, context.format)}>
     <ol className="days" aria-label={'Marked days in ' + monthLabel}>
       {Array.from({ length: daysIn(month) }, (_, i) => {
@@ -185,7 +188,7 @@ function MarkedDaysGrid({ values, set, context, readOnly, Control }: DocumentEdi
   const language = context.document.language;
   const marked = values.markedDates;
   const year = month.getUTCFullYear();
-  const monthLabel = new Intl.DateTimeFormat(language, { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(month);
+  const monthLabel = monthTitle(month, language);
   // Weeks start on Monday; 1 January 2024 was a Monday.
   const offset = (month.getUTCDay() + 6) % 7;
   const weekdays = Array.from({ length: 7 }, (_, i) => weekdayName(new Date(Date.UTC(2024, 0, 1 + i)), language));
@@ -218,7 +221,7 @@ function MarkedDaysGrid({ values, set, context, readOnly, Control }: DocumentEdi
 
 export default defineTemplate({
   id: 'imageflow-calendar',
-  version: '1.3.1',
+  version: '1.5.1',
   label: 'Wall calendar',
   description: 'A landscape wall calendar: one full-bleed photo a month, with the place and the days on a dark strip.',
   // New Book shows a month page instead of a render of the cover, the first opening spread.
@@ -230,11 +233,16 @@ export default defineTemplate({
   },
   defaultFormat: 'a3',
   parameters: documentParameters,
+  controls: [
+    { group: 'Calendar', controls: ['firstMonth', 'language'] },
+    { group: 'Look', controls: ['strip', 'highlight'] },
+    { group: 'Marked days', controls: ['markedFile'] },
+  ],
   editors: {
     markedDays: { label: 'Marked days', parameters: ['markedDates'], component: MarkedDaysEditor, presentation: 'inline' },
   },
-  spreads: ({ spread }) => ({
-    cover: spread({
+  spreads: ({ page }) => ({
+    cover: page({
       label: 'Cover',
       parameters: {
         title: p.string({ label: 'Title', default: 'A year outside', maxLength: 40, placeholder: 'Written down the strip' }),
@@ -243,22 +251,25 @@ export default defineTemplate({
       boxes: { hero: box.photo('Cover photo') },
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
-        return <Page context={ctx} className="cover">
+        return <CalendarPage context={ctx} className="cover">
           <ctx.PhotoBox id="hero" rect={photoRect(ctx)} />
           <ctx.Text parameter="title" placeholder="Title" className="place title" rect={at.page(strip.x, 8, strip.width, rule - 14)} />
           <Rule context={ctx} />
           <ctx.Text parameter="year" className="year" rect={at.page(strip.x, rule + 6, strip.width, 297 - rule - 14)} />
-        </Page>;
+        </CalendarPage>;
       },
     }),
-    month: spread({
+    month: page({
       label: 'Month',
       parameters: { place: p.string({ label: 'Place', default: '', maxLength: 40, placeholder: "The photo's caption" }),
         showPlace: p.boolean({ label: 'Show place', default: true }) },
+      controls: ['showPlace', { parameter: 'place', when: { showPlace: true } }],
       boxes: { hero: box.photo('Photo') },
       // Every month page declares an anchor, so a page knows how many months come before it. Adding, removing or
       // moving pages renumbers the months.
       anchors: () => [{ id: 'month' }],
+      // The spread list and the canvas name each page after its month, such as "Page 10 · October 2027".
+      title: (ctx) => monthTitle(monthFor(ctx), ctx.document.language),
       render: (ctx) => {
         const at = ctx.geometry.design(canvas);
         const index = Math.max(0, ctx.book.anchors('month').findIndex((anchor) => anchor.page === ctx.pageNumbers.number));
@@ -277,7 +288,7 @@ export default defineTemplate({
           message: 'Marked days: ' + rejected.join(', ') + (rejected.length === 1 ? ' is not a date' : ' are not dates') + ' and ' +
             (rejected.length === 1 ? 'is' : 'are') + ' not shown.',
           suggestion: 'Write 25.12 for every year or 2027-04-16 for one date, separated by commas.' }) : {};
-        return <Page context={ctx} className="month">
+        return <CalendarPage context={ctx} className="month">
           <ctx.PhotoBox id="hero" rect={photoRect(ctx)} />
           <ctx.Text parameter="place" fallback={ctx.boxes.hero.photo?.caption?.trim() || ctx.boxes.hero.photo?.title?.trim()}
             fallbackLabel="photo caption or title" hidden={!ctx.params.showPlace} placeholder="Place" className="place"
@@ -287,7 +298,7 @@ export default defineTemplate({
           {fileFinding && <span hidden {...fileFinding} />}
           <Days month={month} language={language} marked={marked} imported={imported} edit={ctx.edit('document.markedDates')} finding={finding}
             rect={at.page(strip.x, rule + 20, strip.width, 297 - rule - 26)} geometry={ctx.geometry} />
-        </Page>;
+        </CalendarPage>;
       },
     }),
   }),

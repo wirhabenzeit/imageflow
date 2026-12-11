@@ -3,8 +3,8 @@
   "title": "Typography",
   "template": {
     "id": "imageflow-typography",
-    "version": "0.1.0",
-    "hash": "9319255d3efb570b78e1f9b014f8c59cceaf65a8b2a0919024f8d6690093f494"
+    "version": "0.2.1",
+    "hash": "a7941d5244bc7634faaaccc58d09de2cf1b2bf4021d15cfe8e74d97ec0d4f73d"
   },
   "params": {},
   "texts": {
@@ -39,6 +39,12 @@
           "photo": "sunset"
         }
       }
+    },
+    {
+      "id": "cropped",
+      "definition": "cropped",
+      "params": {},
+      "boxes": {}
     },
     {
       "id": "vertical",

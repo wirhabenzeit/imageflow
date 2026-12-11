@@ -4,6 +4,8 @@ Status: accepted, 2026-11-13. Implements #92 C–I.
 
 Amended by [0008](0008-baseline-freeze-at-release.md): the baseline is fixed at the first public release, not at this record, and has changed since.
 
+Frozen at `v1.0.0` (#77): the first public release is ImageFlow 1.0.0, tagged `v1.0.0`, not the public betas before it; `contract1Capabilities` at that tag is the frozen baseline. Later features are extensions, appended to `capabilities` and declared in `requires`, as this record describes.
+
 Amended 2026-11-30 (#371): the deprecated `output.fonts` field described below was removed before the 1.0.0 freeze. It is no longer accepted.
 
 ## Decision

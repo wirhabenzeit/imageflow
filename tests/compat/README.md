@@ -1,8 +1,8 @@
 # Compatibility checks
 
-These checks show when a change affects books, templates or agents that already exist. **Nothing here is frozen yet.**
-Contract 1 and the book format stay open until the first public release (ADR 0008, #77). Until then the checks make
-changes visible. They don't stop design changes.
+These checks keep books, templates and agents made for ImageFlow 1.0.0 working. Contract 1 and the book format were
+frozen at `v1.0.0`, the first public release (ADR 0008, #77): from then on they change only by addition, and these
+checks fail when something existing books rely on is removed or changed.
 
 ## Compatibility books
 
@@ -15,8 +15,9 @@ are byte-identical to the samples', so git stores them only once. They were last
 were fixed for 1.0.0 (`ctx.pageNumbers`, `pageCount`, `min`/`max` in the print output; see
 [compatibility](../../docs/template-api/compatibility.md#persistence-and-evolution)): a template with the old names no
 longer loads, on purpose, so the books of before could not stay; and written again when the deprecated template
-features were removed and the starter's `vendor/LICENSES/` was completed. They were written once more when a format's `maxFileSize` became a number. They hold Photobook starter 0.14.2, with its
-cover and page layouts and the sample's recorded route, Wall calendar 1.3.1 and Typography 0.2.0.
+features were removed and the starter's `vendor/LICENSES/` was completed. They were written once more when a format's `maxFileSize` became a number, and a final time from the `v1.0.0` release
+commit. They hold Photobook starter 0.16.0, with its cover and page layouts and the sample's recorded route, Wall
+calendar 1.5.1 and Typography 0.2.1.
 
 - `tests/compat-books.test.ts` (unit tests, every CI run): each book opens with the current schema, resolves every
   source, bundles its own template copy with the recorded hash, and is not changed by opening. A book with a newer
@@ -29,9 +30,9 @@ cover and page layouts and the sample's recorded route, Wall calendar 1.3.1 and 
 If one of these fails, the app no longer opens an existing book the way it did. Fix the app. Recreating the books
 hides the break from every book people have already made.
 
-Until the release, recreate the books when a starter changes in a way you want covered, and update `expected.json`
-in the same commit. At the release, recreate them a final time from the release commit
-([1.0 freeze](../../docs/releasing.md#10-freeze)). From then on they don't change.
+The books were recreated a final time from the `v1.0.0` release commit ([1.0 freeze](../../docs/releasing.md#10-freeze))
+and never change again. When a starter changes, these books stay as they are: they stand for the books people made
+with 1.0.0.
 
 ## Compatibility surface
 
@@ -44,13 +45,13 @@ left out:
 - **MCP tools:** each tool's read-only flag and its argument and result schemas.
 
 `npm run compat:report` compares the current code with the snapshot. CI runs it after the unit tests. When something
-differs, CI lists what was removed, changed or added as a warning and in the job summary. It never fails the build.
-When the change is intended, run `npm run compat:snapshot` and commit the updated `api-snapshot.json` with it, so the
-pull request diff shows the API change.
+differs, CI lists what was removed, changed or added in the job summary. A removed or changed entry fails the build;
+an addition is reported. When an addition is intended, run `npm run compat:snapshot` and commit the updated
+`api-snapshot.json` with it, so the pull request diff shows the API change.
 
 Removed or changed entries are the ones that can break existing books, templates or agents. Added entries are usually
 safe extensions.
 
-`npm run compat:report -- --strict` exits with an error when an entry was removed or changed, and still only reports
-additions. CI does not use it yet: it is switched on with the 1.0.0 release commit, when the surface is frozen
-([1.0 freeze](../../docs/releasing.md#10-freeze)).
+CI runs `npm run compat:report -- --strict`, which exits with an error when an entry was removed or changed and only
+reports additions. It was switched on with the `v1.0.0` release commit, when the surface was frozen
+([1.0 freeze](../../docs/releasing.md#10-freeze)). Plain `npm run compat:report` reports without failing.

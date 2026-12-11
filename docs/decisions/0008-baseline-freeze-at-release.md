@@ -2,6 +2,8 @@
 
 Status: accepted, 2026-11-14. Amends [0007](0007-template-v1-baseline.md). Discussed in #115.
 
+Carried out at `v1.0.0` (#77): the first public release is ImageFlow 1.0.0, tagged `v1.0.0`, not the public betas before it; `contract1Capabilities` at that tag is the frozen baseline.
+
 ## Context
 
 ADR 0007 fixed the contract-1 baseline at once, so every later feature became an extension that templates declare in `requires`. `inline-editors` (#102) was the first. No version of ImageFlow had been released: there were no release tags, and the only templates were the bundled samples and documentation examples. The freeze protected no template, while each new feature added a `requires` entry, `capabilities` bookkeeping and documentation about extensions.

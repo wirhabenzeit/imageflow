@@ -147,7 +147,7 @@ A split spread is still one sheet. The platform draws both pages into the ordina
 
 ### 8. Contract
 
-The contract-1 baseline is open until the first public release ([ADR 0008](0008-baseline-freeze-at-release.md)). Page layouts join `contract1Capabilities` as `page-layouts`, with no `requires` entry needed. The runtime, authoring declarations and documentation list the same capability.
+The contract-1 baseline was open until the first public release, ImageFlow 1.0.0, and was frozen at `v1.0.0` ([ADR 0008](0008-baseline-freeze-at-release.md)). Page layouts joined it before then: they are in `contract1Capabilities` as `page-layouts`, with no `requires` entry needed. The runtime, authoring declarations and documentation list the same capability.
 
 ## Alternatives considered
 
