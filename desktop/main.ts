@@ -2614,6 +2614,37 @@ function showSettings(pane?: SettingsPane) {
   void preferences.loadURL(settingsURL).catch((error: unknown) => console.error('ImageFlow could not open Settings', error));
 }
 
+// These integrations can install software or request system access. Only the Settings window
+// owns these commands. Book windows have separate access to source icons and plugin update hints.
+function registerSettingsIntegrations() {
+  async function fromSettings<T>(event: IpcMainInvokeEvent, run: () => Promise<T>): Promise<Result<T>> {
+    if (!settingsOwner(event)) return { error: 'Request is only available to Settings.' };
+    try { return { value: await run() }; }
+    catch (error) { return { error: errorMessage(error) }; }
+  }
+
+  ipcMain.handle(channels.mcpInstall, (event, target: McpClientTarget) => fromSettings(event, () => installMcp(target)));
+  ipcMain.handle(channels.lightroom, (event) => fromSettings(event, lightroomState));
+  ipcMain.handle(channels.lightroomLaunch, (event) => fromSettings(event, launchLightroom));
+  ipcMain.handle(channels.lightroomInstall, (event) => fromSettings(event, async () => {
+    const locations = lightroomLocations();
+    const before = await pluginStatus(locations);
+    const after = await installPlugin(locations);
+    // A running Lightroom keeps the plugin it loaded at start until it is restarted.
+    const running = !!lightroom?.connection || await lightroomRunning();
+    return { state: await lightroomState(), message: installMessage(before, after, running) };
+  }));
+  // The Apple Photos card of Settings → Sources (ADR 0013).
+  ipcMain.handle(channels.photosAccess, (event, request?: 'ask' | 'settings') => fromSettings(event, async () => {
+    const library = photosLibrary();
+    const before = library?.status();
+    if (request === 'ask' && before === 'notDetermined') await library!.requestAccess();
+    if (request === 'settings') await shell.openExternal(photosPrivacySettings);
+    const after = library?.status() ?? 'unsupported-build';
+    if (after === 'authorized' && before !== 'authorized') photosAccessGiven();
+    return after;
+  }));
+}
 
 void app.whenReady().then(async () => {
   systemNetwork = browserSession.fromPartition('imageflow-system-network');
@@ -3620,51 +3651,13 @@ void app.whenReady().then(async () => {
       return { value: mcpSettings() };
     } catch (error) { return { error: errorMessage(error) }; }
   });
-  ipcMain.handle(channels.mcpInstall, async (event, target: McpClientTarget) => {
-    if (!settingsOwner(event)) return { error: 'Request is only available to Settings.' };
-    try { return { value: await installMcp(target) }; }
-    catch (error) { return { error: errorMessage(error) }; }
-  });
-  ipcMain.handle(channels.lightroom, async (event) => {
-    if (!settingsOwner(event)) return { error: 'Request is only available to Settings.' };
-    try { return { value: await lightroomState() }; }
-    catch (error) { return { error: errorMessage(error) }; }
-  });
+  registerSettingsIntegrations();
   ipcMain.handle(channels.lightroomOutdated, (event) => !!(editorOwner(event) ?? assetsOwner(event)) && lightroomOutdated());
-  ipcMain.handle(channels.lightroomInstall, async (event) => {
-    if (!settingsOwner(event)) return { error: 'Request is only available to Settings.' };
-    try {
-      const locations = lightroomLocations();
-      const before = await pluginStatus(locations);
-      const after = await installPlugin(locations);
-      // A running Lightroom keeps the plugin it loaded at start until it is restarted.
-      const running = !!lightroom?.connection || await lightroomRunning();
-      return { value: { state: await lightroomState(), message: installMessage(before, after, running) } };
-    } catch (error) { return { error: errorMessage(error) }; }
-  });
   // The icons of the apps photos come from, for asset badges and Settings' cards; each falls back to a drawn mark.
   ipcMain.handle(channels.sourceIcons, async (event) => {
     if (!(editorOwner(event) ?? assetsOwner(event) ?? settingsOwner(event))) return { error: 'Request is only available to ImageFlow windows.' };
     const [lightroom, photos] = await Promise.all([appIcon(lightroomAppPath), appIcon(photosAppPath)]);
     return { value: { ...(lightroom ? { lightroom } : {}), ...(photos ? { photos } : {}) } };
-  });
-  // The Apple Photos card of Settings → Sources (ADR 0013): whether ImageFlow may read the library, and asking for it.
-  ipcMain.handle(channels.photosAccess, async (event, request?: 'ask' | 'settings') => {
-    if (!settingsOwner(event)) return { error: 'Request is only available to Settings.' };
-    try {
-      const library = photosLibrary();
-      const before = library?.status();
-      if (request === 'ask' && before === 'notDetermined') await library!.requestAccess();
-      if (request === 'settings') await shell.openExternal(photosPrivacySettings);
-      const after = library?.status() ?? 'unsupported-build';
-      if (after === 'authorized' && before !== 'authorized') photosAccessGiven();
-      return { value: after };
-    } catch (error) { return { error: errorMessage(error) }; }
-  });
-  ipcMain.handle(channels.lightroomLaunch, async (event) => {
-    if (!settingsOwner(event)) return { error: 'Request is only available to Settings.' };
-    try { await launchLightroom(); return { value: undefined }; }
-    catch (error) { return { error: errorMessage(error) }; }
   });
   ipcMain.on(channels.agentLeaseReply, (event, id: string, reply: AgentLeaseReply) => { editorOwner(event)?.replyLease(id, reply); });
   ipcMain.on(channels.rendered, (event, id: unknown) => { if (typeof id === 'string') editorOwner(event)?.noteRendered(id); });

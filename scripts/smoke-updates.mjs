@@ -49,6 +49,12 @@ try {
   }
   assert.ok(settings, 'Settings window opened');
   await settings.getByText('Updates are available in the signed macOS release of ImageFlow.', { exact: true }).waitFor();
+  // Read status without requesting Photos access or starting Lightroom.
+  const integrationStatus = () => Promise.all([window.imageflow.lightroomState(), window.imageflow.photosAccess()]);
+  for (const result of await page.evaluate(integrationStatus)) {
+    assert.deepEqual(result, { error: 'Request is only available to Settings.' });
+  }
+  for (const result of await settings.evaluate(integrationStatus)) assert.ok('value' in result, result.error);
   const automatic = settings.getByRole('checkbox', { name: 'Check automatically' });
   assert.equal(await automatic.isChecked(), true);
   assert.equal(await automatic.isDisabled(), true);

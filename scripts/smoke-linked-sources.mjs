@@ -357,7 +357,6 @@ try {
   }, portable);
   const before = new Set(app.windows());
   await menuAction(app, 'Save a Copy…');
-  await page.waitForFunction(() => !document.querySelector('.save-copy-dialog'));
   for (let attempt = 0; !app.windows().some((page) => !before.has(page) && page.url() === 'imageflow://editor/'); attempt++) {
     assert.ok(attempt < 300, 'Duplicate opens the copied book');
     await new Promise((resolve) => setTimeout(resolve, 50));
