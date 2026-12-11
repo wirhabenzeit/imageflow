@@ -1,3 +1,4 @@
+import { appliesOnReturn, composingKey } from './editor-keys';
 import { compactParameter } from './compact-controls';
 import { CloseButton, DiscardPrompt, DoneButton } from './EditingBar';
 import { createPortal } from 'react-dom';
@@ -171,14 +172,14 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   }
 
   function keys(event: KeyboardEvent) {
-    if (event.nativeEvent.isComposing) return;
+    if (composingKey(event.nativeEvent)) return;
     const multiline = (event.target as HTMLElement).tagName === 'TEXTAREA';
     if (event.key === 'Escape') {
       event.preventDefault();
       if (asking) { keepEditing(); return; }
       leave();
     } else if (blocked) return;
-    else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
+    else if (appliesOnReturn(event, multiline)) {
       // Plain Return on a button, a menu or a link presses it, as anywhere else.
       if (!event.metaKey && !event.ctrlKey && (event.target as HTMLElement).closest('button, select, summary, a[href]')) return;
       event.preventDefault();

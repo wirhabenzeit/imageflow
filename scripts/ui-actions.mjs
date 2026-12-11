@@ -329,3 +329,15 @@ export async function bookShows(page, { since, timeout = 30000 } = {}) {
     await new Promise((resolve) => setTimeout(resolve, 40));
   }
 }
+
+// Simulate keys owned by the input method, including the final Chromium key after composition ends.
+export async function checkCompositionKeys(control) {
+  await control.evaluate((node) => {
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      for (const key of ['Enter', 'Escape']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...composition });
+        if (!node.dispatchEvent(event)) throw new Error('The editor consumed ' + key + ' during composition');
+      }
+    }
+  });
+}

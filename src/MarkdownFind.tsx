@@ -1,3 +1,4 @@
+import { composingKey } from './editor-keys';
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps, KeyboardEvent, ReactNode, Ref } from 'react';
 import { Icon } from './Icon';
@@ -60,7 +61,7 @@ export function FindableTextarea({ handle, value, onKeyDown, ...props }: Omit<Co
     const found = findMatches(text, nextQuery, { caseSensitive: nextCase }).matches;
     go(found[matchFrom(found, area.current?.selectionStart ?? 0, 1)]);
   };
-  const close = () => { setOpen(false); area.current?.focus(); };
+  const close = () => { setOpen(false); area.current?.focus({ preventScroll: true }); };
 
   useImperativeHandle(handle, () => ({
     command(command) {
@@ -125,17 +126,18 @@ export function FindableTextarea({ handle, value, onKeyDown, ...props }: Omit<Co
   }
   const total = matches.length + (capped ? '+' : '');
   const count = !query ? '' : !matches.length ? 'No matches' : index < 0 ? total + ' matches' : (index + 1) + ' of ' + total;
-  const fieldKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
+  const findKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (composingKey(event.nativeEvent)) return;
+    if (event.key === 'Enter' && event.target === field.current) { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
     else if (event.key === 'Escape') { event.preventDefault(); close(); }
   };
   // Buttons keep the focus in the find field, as in a Mac find bar.
   const keepFocus = (event: { preventDefault(): void }) => event.preventDefault();
 
   return <>
-    {open && <div className="markdown-find" role="search" aria-label="Find in text">
+    {open && <div className="markdown-find" role="search" aria-label="Find in text" onKeyDown={findKeys}>
       <input ref={field} aria-label="Find" placeholder="Find" spellCheck={false} value={query}
-        onChange={(event) => search(event.target.value, caseSensitive)} onKeyDown={fieldKeys} />
+        onChange={(event) => search(event.target.value, caseSensitive)} />
       <span className="markdown-find-count" role="status" aria-live="polite">{count}</span>
       <button type="button" className={'markdown-find-case' + (caseSensitive ? ' active' : '')} aria-pressed={caseSensitive} aria-label="Match Case" title="Match Case"
         onMouseDown={keepFocus} onClick={() => search(query, !caseSensitive)}>Aa</button>
@@ -148,6 +150,7 @@ export function FindableTextarea({ handle, value, onKeyDown, ...props }: Omit<Co
     <div className="markdown-find-text" data-find={open || undefined}>
       {mirrored && <div ref={mirror} className="markdown-find-mirror" aria-hidden="true">{parts}</div>}
       <textarea ref={area} value={value} {...props} onKeyDown={(event) => {
+        if (composingKey(event.nativeEvent)) return;
         if (open && event.key === 'Escape') { event.preventDefault(); setOpen(false); return; }
         onKeyDown?.(event);
       }} />

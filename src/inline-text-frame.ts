@@ -1,3 +1,4 @@
+import { appliesOnReturn, composingKey } from './editor-keys';
 import { formattedEditing } from './inline-format';
 import { plainText, splitParagraphs } from './inline-text';
 import type { Parameter } from './parameters';
@@ -242,8 +243,9 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
   }, true);
   node.addEventListener('keydown', (event) => {
     event.stopPropagation();
+    if (composing || composingKey(event)) return;
     const command = (event.metaKey || event.ctrlKey) && !event.altKey ? event.key.toLowerCase() : '';
-    if (rich && command && !composing && !event.isComposing) {
+    if (rich && command) {
       const mark = command === 'b' && !event.shiftKey ? 'bold' : command === 'i' && !event.shiftKey ? 'italic' : command === 'x' && event.shiftKey ? 'strike' : undefined;
       if (mark) { event.preventDefault(); rich.toggle(mark); return; }
       if (command === 'z' || command === 'y') {
@@ -253,9 +255,8 @@ export function inlineTextFrame(root: HTMLElement, node: HTMLElement, param: Ext
       }
     }
     if (['b', 'i', 'u'].includes(command)) { event.preventDefault(); return; }
-    if (composing || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') { event.preventDefault(); post({ type: 'editor-cancel' }); }
-    else if (event.key === 'Enter' && (!param.multiline || event.metaKey || event.ctrlKey)) { event.preventDefault(); finish(); }
+    else if (appliesOnReturn(event, !!param.multiline)) { event.preventDefault(); finish(); }
     else if (event.key === 'Tab') {
       event.preventDefault();
       post({ type: 'editor-step', direction: event.shiftKey ? -1 : 1, values: values() });

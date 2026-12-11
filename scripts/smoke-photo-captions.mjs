@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { clickPage, closeApp, popupAction, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, clickPage, closeApp, popupAction, testBook } from './ui-actions.mjs';
 
 // The 25 November evening beta findings in the app: a photo only set aside is not marked used (UI-016), a choice too
 // wide for the Inspector becomes a menu instead of scrolling it sideways (UI-015), and a placed photo's caption is
@@ -106,6 +106,7 @@ try {
   await until(async () => await field.count() === 1 && await field.evaluate((node) => node === document.activeElement), 'the caption field opens in focus');
   assert.equal(await field.evaluate((node) => getComputedStyle(node).resize), 'vertical', 'the field has the app’s field styles');
   await field.fill('Discarded');
+  await checkCompositionKeys(field);
   await page.keyboard.press('Escape');
   // Escape asks before it discards a typed caption, as it does on the page; Escape again keeps editing.
   const discardCaption = page.getByRole('alertdialog', { name: 'Discard changes' });
@@ -134,6 +135,7 @@ try {
   await page.keyboard.press('Escape');
   await until(async () => await field.count() === 0, 'Escape closes an unchanged caption');
   assert.equal(await toolbar.count(), 1, 'Escape closed the caption, not the photo toolbar');
+  assert.ok(await toolbar.getByRole('button', { name: 'Caption…' }).evaluate((node) => node === document.activeElement), 'Escape restores the caption trigger');
   assert.equal((await current(page)).photoIndex.shown.caption, 'At the pass');
   // A request is used up: selecting the photo again later opens its toolbar without the caption.
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
@@ -185,5 +187,12 @@ try {
   await page.getByText('This layout doesn’t print captions.').waitFor();
   assert.deepEqual(errors, []);
   await page.screenshot({ path: join(work, 'captions.png') });
+  // Edit Caption… can open a panel even on layouts without a Caption button.
+  await page.keyboard.press('Escape');
+  await page.getByRole('textbox', { name: 'Caption of grid' }).waitFor({ state: 'detached' });
+  assert.ok(await toolbar.evaluate((node) => node.contains(document.activeElement) && document.activeElement.matches('button:enabled')),
+    'a layout without a Caption button returns focus to an enabled toolbar button');
+  await page.keyboard.press('Escape');
+  await toolbar.waitFor({ state: 'detached' });
   console.log('Set-aside photos, overflowing choices and captions passed:', work);
 } finally { await closeApp(app); }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { closeApp, describeBookFrames, menuAction, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, closeApp, describeBookFrames, menuAction, testBook } from './ui-actions.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build/ui-details-'));
 const folder = join(work, 'Details.imageflow');
@@ -297,7 +297,10 @@ try {
   await ready(page);
   // Escape asks before it discards a value typed in this bar, and the field losing focus to the question applies nothing.
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
-  await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('14');
+  const sizeField = toolbar.getByRole('spinbutton', { name: 'Body size', exact: true });
+  await sizeField.fill('14');
+  await checkCompositionKeys(sizeField);
+  assert.ok(await sizeField.evaluate((node) => node === document.activeElement), 'composition keeps the draft in focus');
   await page.keyboard.press('Escape');
   await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard Changes', exact: true }).click();
   await toolbar.waitFor({ state: 'detached' });

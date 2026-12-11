@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { execFileSync } from 'node:child_process';
 import { _electron } from 'playwright-core';
-import { closeApp, copySpreadStarter, testBook, clickPage } from './ui-actions.mjs';
+import { checkCompositionKeys, closeApp, copySpreadStarter, testBook, clickPage } from './ui-actions.mjs';
 import { copySample } from '../desktop/sample-book.mjs';
 
 // A real desktop session: editing typography/occurrences, pending typing, composition, plain paste, fallback,
@@ -96,6 +96,7 @@ try {
   });
   assert.deepEqual(await styles(input()), await styles(occurrence(1)), 'same typography, width and line wrapping');
   await input().fill('Pending heading');
+  await checkCompositionKeys(input());
   assert.equal(await saved(), baseline, 'typing stays pending');
   if (process.env.INLINE_TEXT_SCREENSHOT) await w.screenshot({ path: process.env.INLINE_TEXT_SCREENSHOT });
   assert.equal(await occurrence(0).innerText(), baseline, 'other occurrence stays confirmed');

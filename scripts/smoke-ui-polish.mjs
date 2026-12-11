@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { closeApp, menuAction, reloadBook, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, closeApp, menuAction, reloadBook, testBook } from './ui-actions.mjs';
 import { createRouteFixture } from './route-fixture.mjs';
 import { bookStateFile } from './book-state.mjs';
 
@@ -68,6 +68,7 @@ try {
   await ready();
   await page.locator('.inspector').getByRole('button', { name: 'Edit Route map', exact: true }).click();
   const viewport = page.frameLocator('.element-editor-frame').getByRole('application', { name: 'Route viewport', exact: true });
+  await checkCompositionKeys(viewport);
   await viewport.press('Backspace');
   assert.equal((await current(page)).project.spreads.length, spreadCount, 'Backspace inside the custom editor stays in the editor');
   await viewport.press('Escape');
