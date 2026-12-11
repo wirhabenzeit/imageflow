@@ -1,0 +1,37 @@
+/* App windows and the standalone update notice. Book frames have their own stylesheet. */
+.studio, .if-editor {
+  --type-body: 13px;
+  --type-control: 12px;
+  --type-caption: 11px;
+  --space-control: 8px;
+  --space-section: 12px;
+  --focus-outline: 3px solid var(--focus-ring);
+  --focus-inset: 2px solid var(--focus-ring);
+}
+
+:is(.studio, .update-notice) button {
+  min-height: 24px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--button-fill);
+  color: var(--text);
+  font: 400 var(--type-control)/16px var(--ui-font);
+  cursor: default;
+  box-shadow: var(--button-shadow);
+}
+:is(.studio, .update-notice) button:active:not(:disabled) { background: var(--button-pressed); }
+:is(.studio, .update-notice) button:disabled { opacity: .4; cursor: default; }
+:is(.studio, .update-notice) button:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
+:is(.studio, .update-notice) button.primary { background: var(--button-primary); color: #fff; box-shadow: 0 0 0 .5px #00000026, 0 .5px 1.5px #0000002e; font-weight: 500; }
+:is(.studio, .update-notice) button.primary:active:not(:disabled) { background: var(--button-primary); filter: brightness(.92); }
+
+/* Source tabs and parameter choices share a surface and selection treatment. */
+.segmented { display: inline-flex; }
+.pc-segmented { display: flex; }
+.studio .pc-segmented button { flex: 1; white-space: nowrap; }
+.studio :is(.segmented, .pc-segmented) { padding: 2px; gap: 1px; border: 1px solid #00000005; border-radius: 6px; background: var(--segment-surface); }
+.studio :is(.segmented, .pc-segmented) button { min-height: 22px; padding: 2px var(--space-control); border: 0; border-radius: 4px; background: transparent; box-shadow: none; font-size: var(--type-caption); font-weight: 400; }
+.studio :is(.segmented, .pc-segmented) button[aria-selected="true"],
+.studio :is(.segmented, .pc-segmented) button[aria-checked="true"] { background: var(--segment-selected); color: var(--text); box-shadow: 0 1px 3px #0000001a, 0 0 0 1px #00000005; font-weight: 500; }
+.studio :is(.segmented, .pc-segmented) button:hover:not(:disabled):not([aria-selected="true"]):not([aria-checked="true"]) { background: var(--segment-hover); }

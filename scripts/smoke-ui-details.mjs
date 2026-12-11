@@ -272,7 +272,26 @@ try {
   await updated(13);
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
   await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('12.5');
-  await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
+  // Exercise keyboard focus in both palettes and the actual pressed state before committing the edit.
+  await page.keyboard.press('Tab');
+  await doneButton.focus();
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    const focus = await doneButton.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [node.matches(':focus-visible'), style.outlineStyle, style.outlineWidth, style.fontSize];
+    });
+    assert.deepEqual(focus, [true, 'solid', '3px', '12px']);
+    await toolbar.screenshot({ path: join(work, 'controls-' + colorScheme + '.png') });
+  }
+  await page.emulateMedia({ colorScheme: null });
+  const fill = () => doneButton.evaluate((node) => getComputedStyle(node).backgroundColor);
+  const normal = await fill();
+  await doneButton.hover();
+  await page.mouse.down();
+  assert.ok(await doneButton.evaluate((node) => node.matches(':active')));
+  assert.equal(await fill(), normal, 'Done retains its primary colour while pressed');
+  await page.mouse.up();
   await updated(12.5);
   assert.equal((await current(page)).project.spreads[0].boxes.body.params.columns, '2');
   await ready(page);
