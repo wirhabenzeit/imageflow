@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildUpdateFeeds } from '../src/update-feed.ts';
+import { buildDownloads, buildUpdateFeeds } from '../src/update-feed.ts';
 
 export async function publishedReleases(repo, request = fetch) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Invalid repository.');
@@ -34,6 +34,8 @@ export async function generateUpdateFeeds(releases, destination, repo = 'wirhabe
       await writeFile(join(folder, 'update.json'), JSON.stringify(release, null, 2) + '\n');
     }
   }
+  const arm = platforms.find((p) => p.platform === 'darwin-arm64');
+  await writeFile(join(destination, 'updates', 'downloads.json'), JSON.stringify(buildDownloads(releases, arm, repo), null, 2) + '\n');
   await writeFile(join(destination, '.nojekyll'), '');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -2,7 +2,7 @@
   "name": "imageflow",
   "version": "1.0.0-beta.45",
   "description": "A macOS app for designing photobooks and wall calendars from photos, Markdown and editable templates.",
-  "homepage": "https://wirhabenzeit.github.io/imageflow/",
+  "homepage": "https://imageflow.uk/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wirhabenzeit/imageflow.git"

@@ -7,7 +7,7 @@
 
 ImageFlow is a macOS app for designing photobooks and wall calendars from photos, Markdown and editable templates. Arrange spreads, crop photos and edit text on the page, check the book as you work, and export PDFs.
 
-[Documentation](https://wirhabenzeit.github.io/imageflow/) · [Getting started](https://wirhabenzeit.github.io/imageflow/guide/getting-started) · [Writing templates](https://wirhabenzeit.github.io/imageflow/templates/)
+[Documentation](https://imageflow.uk/) · [Getting started](https://imageflow.uk/guide/getting-started) · [Writing templates](https://imageflow.uk/templates/)
 
 ![Spreads of the Photobook starter in its light theme](docs/images/photobook-starter-light.jpg)
 
@@ -19,7 +19,7 @@ ImageFlow includes Photobook, Wall calendar and Typography templates. Each `.ima
 
 ImageFlow runs on Macs with Apple silicon and macOS 13 or later. Download the `.dmg` of the latest release from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**.
 
-See [Getting started](https://wirhabenzeit.github.io/imageflow/guide/getting-started) for your first book and [updates](https://wirhabenzeit.github.io/imageflow/guide/getting-started#updates) for automatic updates and Stable/Beta channels. Open only books and templates you trust: templates run code.
+See [Getting started](https://imageflow.uk/guide/getting-started) for your first book and [updates](https://imageflow.uk/guide/getting-started#updates) for automatic updates and Stable/Beta channels. Open only books and templates you trust: templates run code.
 
 ## Develop
 
@@ -43,7 +43,7 @@ Desktop tests require Poppler (`brew install poppler`). See [Setup](docs/develop
 
 ## Documentation
 
-The [documentation site](https://wirhabenzeit.github.io/imageflow/) is built from [`docs/`](docs):
+The [documentation site](https://imageflow.uk/) is built from [`docs/`](docs):
 
 - [User guide](docs/guide/getting-started.md): books, assets, editing, the workspace and PDF export.
 - [Template authoring](docs/templates/index.md): layouts, parameters, editors and the template API.

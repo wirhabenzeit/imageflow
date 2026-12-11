@@ -10,7 +10,7 @@ hero:
   text: Design photobooks and calendars
   tagline: Designed in code. Composed by eye.
   actions:
-    - theme: brand
+    - theme: alt
       text: Get started
       link: /guide/getting-started
     - theme: alt

@@ -5,7 +5,7 @@
 ```sh
 cd site
 npm ci
-npm run dev       # preview at http://localhost:5173/imageflow/
+npm run dev       # preview at http://localhost:5173/
 npm run build     # build and check links
 ```
 
@@ -50,11 +50,16 @@ The navigation uses the light/dark ImageFlow wordmarks from `resources/brand/log
 
 The shared **Pages** workflow (`.github/workflows/pages.yml`) builds every pull request and push to `main`. VitePress rejects missing page links; `site/scripts/check-links.mjs` checks internal links and anchors in the built page content. Pull requests never deploy.
 
-On pushes to `main`, published-release changes and manual runs from `main`, the workflow publishes one combined artifact to [GitHub Pages](https://wirhabenzeit.github.io/imageflow/). It copies `site/.vitepress/dist/` into `.build/pages/`, then generates the stable/beta update feeds under `.build/pages/updates/`. Release-triggered builds check out current `main`, so refreshing feeds also retains the current documentation. A failed docs build, link check or feed/API request stops deployment and leaves the existing site intact.
+On pushes to `main`, published-release changes and manual runs from `main`, the workflow publishes to two addresses:
 
-Keep the shared workflow as the only Pages deployment workflow: a separate docs-only or feeds-only deployment would replace the other component. Every production deployment includes both documentation and update feeds. Production runs share one concurrency group across all triggers.
+- **[imageflow.uk](https://imageflow.uk)** (Cloudflare Pages project `imageflow`): `site/.vitepress/dist/` with the stable/beta update feeds generated under `updates/`. ImageFlow 1.0.0 and later read their feeds here.
+- **[wirhabenzeit.github.io/imageflow](https://wirhabenzeit.github.io/imageflow/)** (GitHub Pages): the same `updates/` folder, for builds before 1.0.0, which read their feeds here and refuse redirects. Every documentation page there is a stub that forwards to the same page on imageflow.uk (`scripts/pages-redirects.mjs`). Never give this GitHub Pages site a custom domain: GitHub would then redirect the feeds too.
 
-Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. Keep the `github-pages` environment open to `main` and `v*` tags, because release events run in the release tag's context. The production URL and `/imageflow/` base path must stay stable: the updater uses `https://wirhabenzeit.github.io/imageflow/updates` and refuses redirects. `DOCS_BASE` is available for local previews; adding a production custom domain requires a coordinated app update to its feed URL.
+imageflow.uk deploys first and GitHub Pages only after it succeeds, so the old address never forwards to a site that is not there. Release-triggered builds check out current `main`, so refreshing feeds also retains the current documentation. A failed docs build, link check or feed/API request stops deployment and leaves both sites intact. The verify job checks the live feeds at both addresses.
+
+Keep the shared workflow as the only deployment workflow for either address: a separate docs-only or feeds-only deployment would replace the other component. Production runs share one concurrency group across all triggers.
+
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. Keep the `github-pages` environment open to `main` and `v*` tags, because release events run in the release tag's context. The Cloudflare deployment needs the repository secret `CLOUDFLARE_API_TOKEN` (an account API token with *Cloudflare Pages: Edit*) and the repository variable `CLOUDFLARE_ACCOUNT_ID`. The site is built for the root path; `DOCS_BASE` sets another base path for previews.
 
 ## Template screenshots
 

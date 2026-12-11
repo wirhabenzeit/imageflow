@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 // Checks every internal link and anchor in the built site. VitePress already fails the build on links to missing
 // pages; this also catches missing anchors and links into the base path that VitePress does not resolve.
 const dist = fileURLToPath(new URL('../.vitepress/dist/', import.meta.url));
-const base = process.env.DOCS_BASE ?? '/imageflow/';
+const base = process.env.DOCS_BASE ?? '/';
 
 async function htmlFiles(folder) {
   const entries = await readdir(folder, { withFileTypes: true });

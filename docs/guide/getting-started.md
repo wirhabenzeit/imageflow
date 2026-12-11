@@ -4,7 +4,7 @@ ImageFlow is a Mac app for designing photobooks and wall calendars with photos, 
 
 ## Requirements and installation
 
-ImageFlow runs on Macs with Apple silicon and macOS 13 or later. Download the `.dmg` from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**.
+ImageFlow runs on Macs with Apple silicon and macOS 13 or later. Download the `.dmg` with **Download for Mac** on the [imageflow.uk](https://imageflow.uk) or from [GitHub Releases](https://github.com/wirhabenzeit/imageflow/releases), open it and drag **ImageFlow** to **Applications**.
 
 ## Updates
 

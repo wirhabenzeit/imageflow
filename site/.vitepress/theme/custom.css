@@ -19,3 +19,7 @@
 .home-shot img { width: 100%; height: auto; border-radius: 12px; box-shadow: var(--vp-shadow-3); }
 
 .VPNavBarTitle .logo { width: auto; margin-right: 0; }
+
+.download { padding-top: 24px; }
+.download-detail { margin: 8px 0 0; font-size: 14px; color: var(--vp-c-text-2); }
+@media (max-width: 959px) { .VPHero.has-image .download { text-align: center; } }
