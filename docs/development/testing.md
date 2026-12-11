@@ -53,12 +53,13 @@ node scripts/bench-edits.mjs --book ~/Books/Trip.imageflow   # a copy of your ow
 
 For each edit it reports the first painted frame that shows it (*feedback*), when the book view shows its render (*shown*), and when the window stops changing (*settled*). With a profiling build (`IMAGEFLOW_PROFILE=1 npx vite build`), `--profile` adds the render steps and every picture drawn. A benchmark that shows no photos fails, rather than measuring a book without them.
 
-Older benchmarks are kept beside it; none of them runs in CI. `bench-insert.mjs`, `bench-render.mjs` and `profile-editor.mjs` say how to run them in their header; the table says it for the other two:
+Older benchmarks are kept beside it; none of them runs in CI. `bench-insert.mjs`, `bench-render.mjs`, `soak-memory.mjs` and `profile-editor.mjs` say how to run them in their header; the table says it for the other two:
 
 | Script | Measures |
 | --- | --- |
 | `scripts/bench-insert.mjs --book <book>` | Adding a spread to a copy of an existing book, until the book view and thumbnails show it; `--double` for two in a row, `--profile` for CPU profiles of the new render frames. `bench-edits.mjs` covers the same edit on the heavy book. |
 | `scripts/bench-render.mjs` | One edit until every book frame is ready, memory, and rapid consecutive edits, on a book built from the starter's spreads. |
+| `scripts/soak-memory.mjs` | Memory per process over a long session (edits, spreads, Markdown and Assets windows, presentations) and over closing and reopening a book; `--only` limits the rounds to some of that work. Results are in [`docs/performance/render-2026-12-10`](../performance/render-2026-12-10/README.md). |
 | `scripts/bench-authoring.mjs` | The MCP authoring calls on a 300-photo book. Its commands are `prepare`, `prepare-baseline` and `run --app <staged desktop> --label <baseline\|current>`; the [large-book authoring benchmark](../authoring-performance.md) gives the full sequence under *Reproduce*. |
 | `scripts/profile-editor.mjs`, `scripts/summarize-editor-profile.mjs` | React commits in the editor, by scenario and component; `profile-editor.mjs` prints the folder it wrote its recordings to, and `node scripts/summarize-editor-profile.mjs <that folder>` prints a line per scenario and writes `summary.json` there. Results of two passes are in [`docs/performance`](../performance/editor-2026-11-15/README.md). |
 

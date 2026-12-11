@@ -1,0 +1,203 @@
+{
+ "machine": "Apple M4 Pro, 14 cores, 48 GB, macOS 27.2.1; Node 22.22.0, Electron 45.2.3, React 19.2.3; hidden windows (IMAGEFLOW_HIDE_WINDOW=1)",
+ "commit": "12f7ebb6",
+ "edits": {
+  "edits": {
+   "add": [
+    {
+     "feedback": 103,
+     "shown": 971,
+     "settled": 1891
+    },
+    {
+     "feedback": 85,
+     "shown": 583,
+     "settled": 1591
+    },
+    {
+     "feedback": 88,
+     "shown": 703,
+     "settled": 1958
+    }
+   ],
+   "delete": [
+    {
+     "feedback": 91,
+     "shown": 998,
+     "settled": 2031
+    },
+    {
+     "feedback": 89,
+     "shown": 554,
+     "settled": 29435
+    },
+    {
+     "feedback": 77,
+     "shown": 1089,
+     "settled": 2354
+    }
+   ],
+   "move": [
+    {
+     "feedback": 79,
+     "shown": 1068,
+     "settled": 2276
+    },
+    {
+     "feedback": 78,
+     "shown": 856,
+     "settled": 1726
+    },
+    {
+     "feedback": 80,
+     "shown": 748,
+     "settled": 2409
+    }
+   ],
+   "duplicate": [
+    {
+     "feedback": 82,
+     "shown": 1161,
+     "settled": 2400
+    },
+    {
+     "feedback": 79,
+     "shown": 517,
+     "settled": 1688
+    },
+    {
+     "feedback": 72,
+     "shown": 763,
+     "settled": 2518
+    }
+   ]
+  },
+  "edits --photo": {
+   "add": [
+    {
+     "feedback": 92,
+     "shown": 637,
+     "settled": 1808
+    },
+    {
+     "feedback": 86,
+     "shown": 824,
+     "settled": 1784
+    },
+    {
+     "feedback": 89,
+     "shown": 700,
+     "settled": 1927
+    }
+   ],
+   "delete": [
+    {
+     "feedback": 90,
+     "shown": 974,
+     "settled": 5052
+    },
+    {
+     "feedback": 86,
+     "shown": 910,
+     "settled": 29805
+    },
+    {
+     "feedback": 85,
+     "shown": 1124,
+     "settled": 2405
+    }
+   ],
+   "move": [
+    {
+     "feedback": 67,
+     "shown": 1095,
+     "settled": 2280
+    },
+    {
+     "feedback": 94,
+     "shown": 862,
+     "settled": 1700
+    },
+    {
+     "feedback": 72,
+     "shown": 1337,
+     "settled": 30027
+    }
+   ],
+   "duplicate": [
+    {
+     "feedback": 86,
+     "shown": 1130,
+     "settled": 2355
+    },
+    {
+     "feedback": 84,
+     "shown": 857,
+     "settled": 1928
+    },
+    {
+     "feedback": 91,
+     "shown": 1497,
+     "settled": 2653
+    }
+   ],
+   "remove photo": [
+    {
+     "feedback": null,
+     "shown": 809,
+     "settled": 2058
+    },
+    {
+     "feedback": null,
+     "shown": 799,
+     "settled": 1950
+    },
+    {
+     "feedback": null,
+     "shown": 714,
+     "settled": 1978
+    }
+   ],
+   "undo remove": [
+    {
+     "feedback": null,
+     "shown": 1159,
+     "settled": 2897
+    },
+    {
+     "feedback": null,
+     "shown": 1107,
+     "settled": 2709
+    },
+    {
+     "feedback": null,
+     "shown": 959,
+     "settled": 2470
+    }
+   ]
+  },
+  "insert (Kyrgyzstan, 68 spreads)": {
+   "openMs": 1004,
+   "runs": [
+    {
+     "book": 886,
+     "thumbs": 887,
+     "react": 354,
+     "longtaskMs": 821
+    },
+    {
+     "book": 927,
+     "thumbs": 927,
+     "react": 337,
+     "longtaskMs": 882
+    },
+    {
+     "book": 913,
+     "thumbs": 913,
+     "react": 326,
+     "longtaskMs": 888
+    }
+   ]
+  }
+ }
+}
