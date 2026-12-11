@@ -4,7 +4,7 @@ import { SourceBadge, sourceOrigin } from './SourceBadge';
 import { asidePlace, usageLabel } from './asset-usage';
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { commandLabel } from './commands';
-import { renderOrigin } from './desktop';
+import { photoPreviewUrl } from './desktop';
 import type { ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
 import type { SourceUsage } from './editing';
 import { sheetLayoutLabel } from './layouts';
@@ -94,7 +94,7 @@ export function SourceInspector({ summary, source, template, render, usage, writ
       </div>
       {summary.photos[source.id]
         ? <button type="button" className="si-preview" title="Quick Look (Space)" onClick={quickLook}>
-            <img src={renderOrigin + '/render/' + summary.id + '/photo/' + source.id} alt={photo.altText || photo.title || ''} />
+            <img src={photoPreviewUrl(summary, source.id)} alt={photo.altText || photo.title || ''} />
           </button>
         : status?.pending ? null : <p className="error-text">{file ? 'The photo file is missing from photos/.' : 'No preview of this photo is on this Mac.'}</p>}
       {(date || size || marks.length > 0) && <dl className="si-facts">

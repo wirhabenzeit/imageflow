@@ -92,6 +92,7 @@ import type { ProjectLock, SaveCheckpoint } from './persistence';
 import type { AuthoringCheckRequest } from '../src/authoring-check';
 import type { McpToolArguments, McpToolName } from '../src/mcp-contract';
 import { renderIdleMs } from '../src/render-budget';
+import type { PhotoScopes } from './photo-route';
 import { previewPictures } from './preview-picture-cache';
 import { unreadableNotice } from '../src/away-originals';
 // A missing linked original is looked for under another name again after this long, should it turn up only later.
@@ -229,6 +230,10 @@ export class DocumentSession {
   private agentLeases = new Map<string, (reply: AgentLeaseReply) => void>();
   private conflictPrompts = new Map<string, (reply: SyncConflictResolution | undefined) => void>();
   private renderIds = new Set<string>();
+  // Per-document secret scope and reload epoch for editor thumbnail/preview URLs (#485). Kept out of render frames so
+  // template frames cannot read another book's photos, and bumped on Reload/Retry so failed images are re-fetched.
+  private readonly photoScope = randomUUID();
+  private photoEpoch = 0;
   // This window's share of the pictures cache all book windows use; closing the book releases it.
   private previewPictures = previewPictures.view(randomUUID());
   // The origins this book's frames may reach (ADR 0006), and the template hash they were last decided for. They
@@ -295,7 +300,7 @@ export class DocumentSession {
   private readonly renderThrottle: RenderUnthrottler;
   constructor(readonly window: BrowserWindow, book: OpenProject, private cache: string,
     private renders: RenderSessions, private unlockProject: ProjectLock | undefined,
-    private changed?: (book: OpenProject) => void) {
+    private changed?: (book: OpenProject) => void, private photoScopes: PhotoScopes = new Map()) {
     this.unthrottled = new UnthrottledHolds({
       isDestroyed: () => this.window.isDestroyed(),
       getBackgroundThrottling: () => this.window.webContents.getBackgroundThrottling(),
@@ -326,6 +331,17 @@ export class DocumentSession {
         return next;
       },
     });
+    this.photoScopes.set(this.photoScope, (photoId, key) => {
+      const current = this.book.photos.get(photoId);
+      if (current?.key === key) return current;
+      const active = this.active?.book.photos.get(photoId);
+      if (active?.key === key) return active;
+      for (const id of this.renderIds) {
+        const photo = this.renders.get(id)?.book.photos.get(photoId);
+        if (photo?.key === key) return photo;
+      }
+      return undefined;
+    });
     this.previewSource(book.folder);
     this.guardNavigation(window);
     // Watch from the moment the book was read, so edits made while the editor is still loading are not missed.
@@ -354,7 +370,7 @@ export class DocumentSession {
 
   get book() { return this.projectSession.book; }
   get summary(): ProjectSummary {
-    return { ...projectSummary(this.marked(this.book), this.active.id), handle: this.projectSession.handle, history: this.projectSession.history,
+    return { ...projectSummary(this.marked(this.book), this.active.id, { scope: this.photoScope, epoch: this.photoEpoch }), handle: this.projectSession.handle, history: this.projectSession.history,
       network: [...this.networkOrigins], pageLabels: this.menuState?.pageLabels, coverBoxIds: this.menuState?.coverBoxIds, layoutBoxes: this.menuState?.layoutBoxes };
   }
   /** Keeps this editor window unthrottled until the returned release function is called (ref-counted, #235). */
@@ -1424,6 +1440,7 @@ export class DocumentSession {
   /** Stops a download of originals; those downloaded so far are kept. */
   cancelDownload() { this.downloadJob?.abort(); }
   async reload() {
+    this.photoEpoch++;
     const next = await loadProject(this.book.folder, this.cache);
     const summary = this.activate(next, true);
     if (!this.watcher) this.watchProject(next);
@@ -1583,6 +1600,7 @@ export class DocumentSession {
       finally {
         this.unlockProject = undefined;
         for (const id of this.renderIds) this.renders.delete(id);
+        this.photoScopes.delete(this.photoScope);
         this.previewPictures.clear();
         await this.projectSession.close();
       }
@@ -1942,7 +1960,7 @@ export class DocumentSession {
     return [...groups.values()].reduce((sum, refs) => sum + refs.length, 0);
   }
   /** Retry asks again for previews that failed before. */
-  retryPreviews() { this.previewRequests.clear(); }
+  retryPreviews() { this.previewRequests.clear(); this.photoEpoch++; }
 
   // Photos from Lightroom Classic edited in Develop keep their older picture, out of date, until Lightroom has their
   // preview again, which may be only once the user is back in Library (ADR 0011). Where the user looks at them, they
