@@ -28,6 +28,13 @@ export const thumbsOrigin = desktopScheme + '://thumbs';
 export const renderOrigins: readonly string[] = [renderOrigin, thumbsOrigin];
 export const isRenderOrigin = (origin: string) => renderOrigins.includes(origin);
 
+// Preview-sized URL for a photo in the editor UI: derived from `summary.photos[id]` so it shares the photo's stable
+// rendition-key path across edits (#485).
+export function photoPreviewUrl(summary: Pick<ProjectSummary, 'id' | 'photos'>, photoId: string) {
+  const thumb = summary.photos[photoId];
+  return thumb ? thumb.replace(/\/thumb\/([\w-]+)$/, '/photo/$1') : renderOrigin + '/render/' + summary.id + '/photo/' + photoId;
+}
+
 export const channels = {
   updateState: 'app:update-state', updateChanged: 'app:update-changed', checkUpdates: 'app:check-updates', restartUpdate: 'app:restart-update', dismissUpdate: 'app:dismiss-update',
   prepareQuit: 'app:prepare-quit', prepareQuitAck: 'app:prepare-quit-ack', prepareQuitReply: 'app:prepare-quit-reply', cancelQuit: 'app:cancel-quit',

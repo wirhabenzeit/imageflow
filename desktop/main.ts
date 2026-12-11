@@ -305,6 +305,23 @@ async function serve(request: Request) {
     }
     return new Response(null, { status: 404 });
   }
+  // Editor thumbnails and previews by the photo's rendition key (projectSummary): any open edit session holding that
+  // photo key serves the same pixels, so unchanged photos keep one URL across edits (#485).
+  const keyedPhoto = renderHost && /^\/render\/([a-f0-9]{64})\/(?:turned\/(\d+m?)\/)?(photo|thumb)\/([\w-]+)$/.exec(pathname);
+  if (keyedPhoto) {
+    const [, key, turned, kind, photoId] = keyedPhoto;
+    const orientation = turned === undefined ? upright : parseOrientation(turned);
+    if (orientation) {
+      for (const session of sessions.values()) {
+        const photo = session.mode === 'edit' ? session.book.photos.get(photoId) : undefined;
+        if (photo?.key === key) {
+          const rendition = kind === 'thumb' ? 'thumb' : 'preview';
+          return net.fetch(pathToFileURL(await photoFile(photo, rendition, undefined, rendition === 'preview' ? 0 : 1, orientation)).href);
+        }
+      }
+    }
+    return new Response(null, { status: 404 });
+  }
   const match = renderHost ? viewPath.exec(pathname) : null;
   if (!match && devServer) return net.fetch(devServer + pathname + new URL(request.url).search);
   if (!match) return new Response(null, { status: 404 });

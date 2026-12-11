@@ -17,7 +17,7 @@ import { useFilmstripAnchor, useFilmstripListAnchor } from './filmstrip-anchor';
 import { Icon } from './Icon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, KeyboardEvent } from 'react';
-import { renderOrigin } from './desktop';
+import { photoPreviewUrl } from './desktop';
 import type { ProjectSummary, SourceAction } from './desktop';
 import type { SourcePlace, SourceUsage } from './editing';
 import { markdownToHtml } from './markdown';
@@ -340,7 +340,7 @@ export function QuickLook({ view, summary, source, usage, navigate, close, jump,
       </header>
       {source.kind === 'photo'
         ? <div className="ql-body ql-photo">{summary.photos[source.id]
-          ? <img key={source.id} src={renderOrigin + '/render/' + summary.id + '/photo/' + source.id} alt={photo?.altText || item.title} />
+          ? <img key={source.id} src={photoPreviewUrl(summary, source.id)} alt={photo?.altText || item.title} />
           : <p className="missing">The photo file is missing.</p>}</div>
         : <div className="ql-body ql-text">{html === undefined
           ? <p className="missing">The Markdown file is missing.</p>
