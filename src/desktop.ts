@@ -147,7 +147,7 @@ export type SyncConflictResolution = {
 export type CanvasLayout = { mode: 'vertical' | 'grid'; columns: number };
 export const gridColumns = [1, 2, 3, 4] as const;
 export type LayoutCommand = 'layout-vertical' | 'layout-grid' | `grid-columns-${typeof gridColumns[number]}`;
-export const spreadCommands = ['add-spread', 'duplicate-spread', 'move-spread-up', 'move-spread-down', 'delete-spread'] as const;
+export const spreadCommands = ['add-spread', 'duplicate-spread', 'move-spread-up', 'move-spread-down', 'delete-spread', 'move-spread-start', 'move-spread-end', 'swap-pages'] as const;
 export type SpreadCommand = typeof spreadCommands[number];
 export type ActiveBookEditor = { label: string; spread?: string; page?: PageSide; field?: string };
 // What the editor answers an agent's request to save: yes, the editor the user has open, or what the app is busy with
@@ -157,7 +157,7 @@ export type LayoutBoxIds = Record<string, { boxes: Record<string, { type: 'photo
 export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, boolean>; editing: boolean; textEditing: boolean;
   writable: boolean; busy: boolean; history?: HistoryState; canExport: boolean;
   // The design proof leaves the cover out: it needs only a rendered book with spreads, in either view.
-  canProof?: boolean; canSwapPages?: boolean; activeEditor?: ActiveBookEditor;
+  canProof?: boolean; activeEditor?: ActiveBookEditor;
   sidebar?: boolean; inspector?: boolean; sources?: boolean; guides?: boolean; layout?: CanvasLayout; zoom?: number; photoView?: PhotoView;
   selectionCount?: number; selectedSpread?: string; saving?: boolean; importMode?: ImportMode; pageLabels?: Record<string, string>;
   view?: 'content' | 'cover'; coverBoxIds?: string[]; layoutBoxes?: LayoutBoxIds;
@@ -171,7 +171,7 @@ export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, 
   // Set by the app, not the editor: the book's window the menu bar serves when it is not the book window itself: its
   // Assets window, or another (a Markdown editor, a presentation).
   window?: 'assets' | 'other' };
-export type Command = PhotoViewCommand | SpreadCommand | 'swap-pages' | 'book-check' | OpenAction | 'toggle-project' | 'toggle-inspector' | 'toggle-sources' | 'toggle-guides' | 'toggle-cover' | LayoutCommand | 'export' | 'export-proof' | 'import' | 'copy-assets' | 'presentation' | 'presentation-start' | 'manage-sources' | 'save-copy' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit' | 'revert-opened' | 'move-spread-start' | 'move-spread-end';
+export type Command = PhotoViewCommand | SpreadCommand | 'book-check' | OpenAction | 'toggle-project' | 'toggle-inspector' | 'toggle-sources' | 'toggle-guides' | 'toggle-cover' | LayoutCommand | 'export' | 'export-proof' | 'import' | 'copy-assets' | 'presentation' | 'presentation-start' | 'manage-sources' | 'save-copy' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit' | 'revert-opened';
 export type ProjectSummary = ProjectFiles & {
   id: string; folder: string;
   handle?: string; history?: HistoryState; viewKey?: string;

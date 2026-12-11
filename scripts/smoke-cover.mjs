@@ -94,7 +94,7 @@ try {
   await window.locator('.cover-thumb').click();
   await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
   // With the cover selected no spread is: the Spreads bar's buttons for the selected spread rest, as the Book menu's do.
-  for (const name of ['Duplicate', 'Move spread up', 'Move spread down', 'Delete']) {
+  for (const name of ['Add', 'Duplicate', 'Move spread up', 'Move spread down', 'Delete']) {
     assert.equal(await window.locator('.spread-bar').getByRole('button', { name, exact: true }).isDisabled(), true, name + ' while the cover is selected');
   }
   await window.keyboard.press('ArrowDown');
@@ -157,6 +157,7 @@ try {
   await waitCover((cover) => cover?.definition === 'wrapPhoto', 'The layout dropped on the cover was not chosen.');
   await undoBook(window, 'undo', false);
   await waitCover((cover) => cover === undefined, 'Undo did not take the cover layout back.');
+  await window.getByRole('button', { name: 'Choose a cover layout', exact: true }).waitFor();
   await window.locator(coverReady).waitFor();
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true }).click();
   await onCover(window, '[data-box="hero"]').waitFor();

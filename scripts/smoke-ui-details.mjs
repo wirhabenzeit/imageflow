@@ -376,6 +376,9 @@ try {
   await page.locator('.spread-thumb[data-spread="one"]').click();
   await page.locator('.spread-thumb[data-spread="two"]').click({ modifiers: ['Shift'] });
   assert.equal(await page.locator('.spread-thumb[aria-pressed="true"]').count(), 2);
+  for (const name of ['Duplicate', 'Delete']) {
+    assert.equal(await page.locator('.spread-bar').getByRole('button', { name, exact: true }).getAttribute('title'), name + ' 2 Spreads');
+  }
   await popup('duplicate-spread');
   await page.locator('.spread-thumb[data-spread="two"]').click({ button: 'right' });
   await until(async () => (await current(page)).project.spreads.length === 4);

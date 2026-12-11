@@ -26,6 +26,9 @@ import { assetUsage, fileExtensions } from './asset-usage';
 import { applySourcePlan, dropSet, placementNotice, plannedCount, sourcePlan } from './source-placement';
 import { importFeedback } from './import-feedback';
 import { commandState } from './commands';
+import { composingKey } from './editor-keys';
+import { SpreadBar } from './SpreadBar';
+import { canSwapPagesOf, insertionAfter, isSpreadCommand, spreadCommandState } from './spread-commands';
 import type { ActiveBookEditor, BookMenuState, TaskProgress } from './desktop';
 import { TaskStatus, taskProgress } from './TaskStatus';
 import { bookName, bookTitle } from './book-name';
@@ -35,10 +38,10 @@ import type { ImportMode } from './source-locations';
 import { showsInLightroom, showsInPhotos } from './asset-menu';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, KeyboardEvent } from 'react';
-import { bookLayout, gridColumns, isRenderOrigin, photoPreviewUrl, renderOrigin, spreadCommands, thumbsOrigin } from './desktop';
+import { bookLayout, gridColumns, isRenderOrigin, photoPreviewUrl, renderOrigin, thumbsOrigin } from './desktop';
 import { resolveTarget, targetAnchor, targetKey } from './edit-targets';
 import type { TargetAnchor } from './edit-targets';
-import type { BookGeometry, CanvasLayout, Command, ImportRequest, Issue, PreviewProgress, ProjectChange, ProjectSummary, Rect, RenderStatus, SourceAction, TemplateInfo } from './desktop';
+import type { BookGeometry, CanvasLayout, Command, SpreadCommand, ImportRequest, Issue, PreviewProgress, ProjectChange, ProjectSummary, Rect, RenderStatus, SourceAction, TemplateInfo } from './desktop';
 import { editorMinimumSize, PanelDivider, useCanvasLayout, useCoverShown, usePanels, useSectionOpen } from './panels';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
@@ -79,7 +82,7 @@ import { filteredSourceList, filterShowing, fitStripFilters, noStripFilters, qui
 import type { StripFilters } from './photo-filter';
 import type { PhotoFilter } from './source-properties';
 import type { SourceKind, SourceRef, SourcesTab } from './source-items';
-import { hasFacingPages, hasSingleEnds, pageNumbers, pageLabel, pageSequence, pagesText, resolveFormat, sheetPages } from './format';
+import { pageNumbers, pageLabel, pageSequence, pagesText, resolveFormat, sheetPages } from './format';
 import type { ResolvedFormat } from './format';
 import type { ProjectFiles, SpreadState } from './project';
 import { useListSelection } from './list-selection';
@@ -568,29 +571,11 @@ export function App() {
   const canChangeBook = writable && !busy && !exporting;
   const canReorder = canChangeBook && !!template;
   const canMoveSpread = (id: string, target: number) => !!template && !!spreadOrder(spreads, id, target, template);
-  function canSwapPagesOf(id: string) {
-    const at = spreads.findIndex(item => item.id === id);
-    return at >= 0 && !!template && hasFacingPages(template.format) && sequence?.spreads[at]?.span === 'spread' && canSwapPages(spreads[at], template.spreads);
-  }
-  function insertionAfter(item: SpreadState, list: SpreadState[]) {
-    const position = list.findIndex(entry => entry.id === item.id);
-    const currentItem = list[position];
-    const footprint = template && currentItem && layoutFootprint(currentItem, template.spreads);
-    const closing = template && hasSingleEnds(template.format) && position === list.length - 1 && list.length > 1 && footprint?.span === 'page';
-    return closing ? position : position + 1;
-  }
-  const addLayouts = template ? spread ? editorLayoutsAt(template.spreads, template.format,
-    { index: insertionAfter(spread, spreads), count: spreads.length + 1 }) : firstEditorLayouts(template.spreads, template.format) : [];
-  const canAdd = canChangeBook && addLayouts.length > 0;
-  // While the cover is selected no spread shows as selected, so the commands on the selected spreads rest: in the
-  // Spreads bar as in the Book menu and by their shortcuts.
-  const spreadsChosen = spreadSelected && !!spread && !coverActive;
-  // A single opening or closing page cannot be duplicated where the format requires one of each.
-  const canDuplicate = canChangeBook && !!template && spreadsChosen &&
-    !selectedSpreads.some((id) => hasSingleEnds(template.format) && ['left', 'right'].includes(sequence?.spreads[spreads.findIndex((spread) => spread.id === id)]?.span ?? ''));
-  const canDelete = canChangeBook && spreadsChosen;
-  const canMoveUp = canReorder && spreadsChosen && (selectedSpreads.length > 1 ? !!spreadSelectionOrder(spreads, selectedSpreads, 'up', template!) : canMoveSpread(spread!.id, index - 1));
-  const canMoveDown = canReorder && spreadsChosen && (selectedSpreads.length > 1 ? !!spreadSelectionOrder(spreads, selectedSpreads, 'down', template!) : canMoveSpread(spread!.id, index + 1));
+  const bookOrder = { spreads, template, sequence };
+  const commandIds = spreadSelected && !coverActive ? selectedSpreads : [];
+  // Selection arrays are rebuilt on every render. Recheck placement only when their contents or the book change.
+  const spreadState = useMemo(() => spreadCommandState(bookOrder, spread, commandIds, coverActive),
+    [spreads, template, sequence, spread, JSON.stringify(commandIds), coverActive]);
   // This is the render-session ID, regenerated by DocumentSession.activate() on save, history and reload.
   const reorder = useSpreadReorder({ list: thumbList, revision: summary?.id, enabled: canReorder && !panels.leftHidden,
     canMove: canMoveSpread, move: moveTo, sheet: (id) => thumbs?.sheets.find(({ spread }) => spread === id), swap: (id, page) => swapPagesOf(id, page) });
@@ -856,29 +841,8 @@ export function App() {
         : command === 'presentation-start' ? summary?.project.spreads[0]?.id ?? '' : spreadId);
       return;
     }
-    if (command === 'swap-pages') {
-      if (coverActive) return;
-      if (!controlFocused && !editing && !cropping && !elementEditor && !quick && selectedSpreads.length <= 1) swapSelectedPages();
-      return;
-    }
+    if (isSpreadCommand(command)) { runSpread(command, 'menu'); return; }
     if (command === 'book-check') { setCheckScope(coverActive ? coverInstance : undefined); setCheckRequest((value) => value + 1); return; }
-    if (command === 'move-spread-start' || command === 'move-spread-end') {
-      if (coverActive || controlFocused || editing || cropping || elementEditor || quick) return;
-      if (command === 'move-spread-start' ? canMoveUp : canMoveDown) moveSelected(selectedSpreads, command === 'move-spread-start' ? 'start' : 'end');
-      return;
-    }
-    if ((spreadCommands as readonly string[]).includes(command)) {
-      if (coverActive) return;
-      // Native accelerators must never delete/reorder a spread while a field or another editor owns the keyboard.
-      if (controlFocused || editing || cropping || elementEditor || quick) return;
-      if (command === 'add-spread' && canAdd) add();
-      if (command === 'duplicate-spread' && canDuplicate) { if (selectedSpreads.length > 1) duplicateSelected(selectedSpreads); else add(true); }
-      if (command === 'move-spread-up' && canMoveUp) { if (selectedSpreads.length > 1) moveSelected(selectedSpreads, 'up'); else move(-1); }
-      if (command === 'move-spread-down' && canMoveDown) { if (selectedSpreads.length > 1) moveSelected(selectedSpreads, 'down'); else move(1); }
-      if (command === 'delete-spread' && canDelete && spreadFocused) deleteSelected(selectedSpreads);
-      return;
-    }
-
     if (command === 'manage-sources' || command === 'save-copy') {
       enqueue(async () => { if (command === 'manage-sources') await showAssets(); else { const result = await api?.saveCopy(); if (result && 'error' in result) setError(result.error); } });
       return;
@@ -1460,7 +1424,7 @@ export function App() {
       if (!duplicate) start(firstEditorLayouts(template.spreads, template.format)[0]);
       return;
     }
-    const position = { index: insertionAfter(spread, spreads), count: spreads.length + 1 };
+    const position = { index: insertionAfter(spread, spreads, template), count: spreads.length + 1 };
     const eligible = editorLayoutsAt(template.spreads, template.format, position);
     const definition = eligible.find(id => template.spreads[id].span === 'spread') ?? eligible[0];
     // A new spread continues the selected one's layout where it fits, and otherwise takes the first layout that does.
@@ -1469,7 +1433,7 @@ export function App() {
     if (!next) return;
     edit(({ project }) => {
       if (!project.spreads.some(item => item.id === spread.id)) return false;
-      const insert = insertionAfter(spread, project.spreads);
+      const insert = insertionAfter(spread, project.spreads, template);
       if (insertionProblem(project.spreads, insert, layoutFootprint(next, template.spreads).span, template, layoutFootprint(next, template.spreads).sides)) return false;
       project.spreads.splice(insert, 0, next);
     }, duplicate ? 'Spread duplicated' : 'Spread added', next.id);
@@ -1497,31 +1461,19 @@ export function App() {
     if (!selected || !api || !template) return;
     select(id, false, side);
     const at = spreads.indexOf(selected);
-    // A split sheet's two pages swap from here too, not only from the Book menu (F-047).
-    const swappable = canChangeBook && ids.length === 1 && hasFacingPages(template.format) && sequence?.spreads[at]?.span === 'spread' && canSwapPages(selected, template.spreads);
-    const state: BookMenuState = { ...menuState, editing: false, canSwapPages: swappable, selectionCount: ids.length, enabled: {
-      'add-spread': canAdd, 'delete-spread': canChangeBook,
-      'duplicate-spread': canChangeBook && !ids.some((id) => hasSingleEnds(template.format) && ['left', 'right'].includes(sequence?.spreads[spreads.findIndex((spread) => spread.id === id)]?.span ?? '')),
-      'move-spread-up': canReorder && !!spreadSelectionOrder(spreads, ids, 'up', template), 'move-spread-down': canReorder && !!spreadSelectionOrder(spreads, ids, 'down', template),
-    } };
+    const state = targetSpreadState(spreadBarState, selected, ids);
+    const swappable = commandState('swap-pages', state).enabled;
     const choices = editorLayoutPreviews(template.spreads, selected, template.layoutFamilies ?? {}, template.format, { index: at, count: spreads.length }, side);
     // Grouped as the Book menu is: create, move, layout, check, delete.
-    const result = await api.showContextMenu(['add-spread', { command: 'duplicate-spread', label: ids.length > 1 ? 'Duplicate ' + ids.length + ' Spreads' : undefined },
+    const result = await api.showContextMenu(['add-spread', 'duplicate-spread',
       { type: 'separator' }, 'move-spread-up', 'move-spread-down', 'move-spread-start', 'move-spread-end', ...(swappable ? ['swap-pages' as const] : []),
       ...(choices.length > 1 && ids.length === 1 ? [{ type: 'separator' as const }, { command: 'change-layout' as const, items: choices.map((value) => ({ command: 'change-layout' as const, value, label: template.spreads[value].label, checked: value === (selected.split ? selected.pages?.[side ?? 'left']?.definition : selected.definition) })) }] : []),
       ...(spreadIssues.has(id) ? [{ type: 'separator' as const }, { command: 'book-check' as const, label: 'Check This Spread' }] : []),
-      { type: 'separator' }, { command: 'delete-spread', label: ids.length > 1 ? 'Delete ' + ids.length + ' Spreads' : undefined }], state);
+      { type: 'separator' }, 'delete-spread'], state);
     if (current.current?.id !== summary?.id) return;
     const command = result?.command;
     if (command === 'change-layout' && result?.value && choices.includes(result.value)) applyEditorLayout(id, result.value, side);
-    else if (command === 'add-spread') add(false, selected);
-    else if (command === 'duplicate-spread') { if (ids.length > 1) duplicateSelected(ids); else add(true, selected); }
-    else if (command === 'delete-spread') deleteSelected(ids);
-    else if (command === 'move-spread-up') moveSelected(ids, 'up');
-    else if (command === 'move-spread-down') moveSelected(ids, 'down');
-    else if (command === 'move-spread-start') moveSelected(ids, 'start');
-    else if (command === 'move-spread-end') moveSelected(ids, 'end');
-    else if (command === 'swap-pages' && swappable) swapSelectedPages();
+    else if (command && isSpreadCommand(command)) runSpread(command, 'context', { id, ids });
     else if (command === 'book-check') { setCheckScope(id); setCheckRequest((value) => value + 1); }
   }
   async function canvasMenu(event: Pick<React.MouseEvent, 'clientX' | 'clientY' | 'preventDefault'>) {
@@ -1650,12 +1602,9 @@ export function App() {
   const chooseInspectorLayout = useLiveCallback((definition?: string) => {
     if (activeSheet) applyEditorLayout(activeSheet.id, definition, activeSide);
   });
-  const swapSelectedPages = useLiveCallback(() => {
-    if (spread) swapPagesOf(spread.id);
-  });
   // `dragged` is the page dragged onto its facing page in the thumbnails; it stays selected on its new side.
   function swapPagesOf(id: string, dragged?: PageSide) {
-    if (!template || !writable || !canSwapPagesOf(id)) return;
+    if (!template || !writable || !canSwapPagesOf(bookOrder, id)) return;
     edit(({ project }) => {
       const sheet = project.spreads.find(item => item.id === id);
       if (!sheet || !canSwapPages(sheet, template.spreads)) return false;
@@ -2266,9 +2215,7 @@ export function App() {
     if (!['Backspace', 'Delete'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.defaultPrevented) return;
     const target = event.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]') || !target.closest('.spread-thumb, .canvas')) return;
-    if (!canDelete || editing || cropping || elementEditor || quick) return;
-    event.preventDefault();
-    deleteSelected(selectedSpreads);
+    if (!composingKey(event.nativeEvent) && runSpread('delete-spread', 'menu')) event.preventDefault();
   }
 
   const canvasGestures = useCanvasGestures({ canvas, instance: projectInstance,
@@ -2322,10 +2269,10 @@ export function App() {
     }
     // The Book menu's proposed move shortcuts (#50) also work while a thumbnail has focus.
     if (event.metaKey && event.altKey && !event.shiftKey && !event.ctrlKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
-      event.preventDefault();
+      if (composingKey(event.nativeEvent)) return;
       const focused = (event.target as HTMLElement).closest<HTMLElement>('.spread-thumb')?.dataset.spread;
-      if (selectedSpreads.length > 1) moveSelected(selectedSpreads, event.key === 'ArrowUp' ? 'up' : 'down');
-      else if (focused) move(event.key === 'ArrowUp' ? -1 : 1, focused);
+      const target = focused && selectedSpreads.length <= 1 ? { id: focused, ids: [focused] } : undefined;
+      if (runSpread(event.key === 'ArrowUp' ? 'move-spread-up' : 'move-spread-down', 'menu', target)) event.preventDefault();
       return;
     }
     if (event.metaKey || event.altKey || event.ctrlKey) return;
@@ -2402,14 +2349,49 @@ export function App() {
     activeEditor = { label: 'crop editor', spread: cropping.spread, page: cropping.page, field: cropping.box };
   } else if (focusedEditor) activeEditor = { label: focusedEditor };
   const photoProviders = useMemo(() => summary && bookPhotoProviders(summary), [summary?.sources, summary?.photoIndex]);
-  const menuState: BookMenuState = { importMode: summary?.project.importMode, document: !!summary, enabled: { 'add-spread': !coverActive && canAdd, 'duplicate-spread': !coverActive && canDuplicate,
-    'move-spread-up': !coverActive && canMoveUp, 'move-spread-down': !coverActive && canMoveDown, 'delete-spread': !coverActive && canDelete && spreadFocused },
-    editing: controlFocused || !!editing || !!cropping || !!elementEditor || !!quick, textEditing,
+  const editorOpen = !!editing || !!cropping || !!elementEditor || !!quick;
+  const menuState: BookMenuState = { importMode: summary?.project.importMode, document: !!summary, ...spreadState,
+    enabled: { ...spreadState.enabled, 'delete-spread': spreadState.enabled['delete-spread'] && spreadFocused },
+    editing: controlFocused || editorOpen, textEditing,
     writable, busy: !!busy || exporting || reloadBlocks || !!agentWorking, history: summary?.history,
-    canExport, canProof, canSwapPages: !coverActive && !!spread && !!template && hasFacingPages(template.format) && sequence?.spreads[index]?.span === 'spread' && canSwapPages(spread, template.spreads),
-    sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value, selectionCount: selectedSpreads.length,
-    saving, activeEditor, photoProviders, canPresent: !editing && !cropping && !elementEditor && !quick, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
+    canExport, canProof,
+    sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value,
+    saving, activeEditor, photoProviders, canPresent: !editorOpen, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
     pageLabels: Object.fromEntries(spreads.map(({ id }, i) => [id, pageLabels[i]])) };
+  // Clicking a spread action is intentional even when a field had focus. Active editors and Quick Look
+  // still own their edits. Native shortcuts additionally require keyboard focus to be outside fields.
+  const spreadBarState = { ...menuState, ...spreadState, editing: editorOpen };
+  function targetSpreadState(base: BookMenuState, anchor: SpreadState, ids: string[]) {
+    return { ...base, ...spreadCommandState(bookOrder, anchor, ids), selectedSpread: anchor.id };
+  }
+
+  // Native menus can return after another render. Keep the clicked target, but recheck eligibility against
+  // the live book and editor state. Relative moves still resolve against the latest queued edit.
+  const runSpread = useLiveCallback((command: SpreadCommand, source: 'menu' | 'bar' | 'context', target?: { id: string; ids: string[] }) => {
+    const ids = target?.ids ?? commandIds;
+    const anchor = target ? spreads.find(({ id }) => id === target.id) : spread;
+    if (target && !anchor) return false;
+    const base = source === 'menu' ? menuState : spreadBarState;
+    const state = target && anchor ? targetSpreadState(base, anchor, ids) : base;
+    if (!commandState(command, state).enabled) return false;
+    switch (command) {
+      case 'add-spread': add(false, anchor); break;
+      case 'duplicate-spread':
+        if (ids.length > 1) duplicateSelected(ids);
+        else add(true, spreads.find(({ id }) => id === ids[0]));
+        break;
+      case 'delete-spread': deleteSelected(ids); break;
+      case 'move-spread-up':
+      case 'move-spread-down':
+        if (ids.length === 1) move(command === 'move-spread-up' ? -1 : 1, ids[0]);
+        else moveSelected(ids, command === 'move-spread-up' ? 'up' : 'down');
+        break;
+      case 'move-spread-start': moveSelected(ids, 'start'); break;
+      case 'move-spread-end': moveSelected(ids, 'end'); break;
+      case 'swap-pages': swapPagesOf(ids[0]); break;
+    }
+    return true;
+  });
   const menuKey = JSON.stringify(menuState);
   useEffect(() => { void api?.setBookMenuState(menuState); }, [api, menuKey]);
   // An agent's save beside an open editor leaves the toolbar as it was: Undo, Redo, Export and Book settings wait for
@@ -2604,18 +2586,7 @@ export function App() {
         </PanelSection>}
         {summary && template && bookSettings[0] && <PanelDivider side="settings" size={settingsHeight} maximum={settingsMaximum} resize={resizeSettings} onResizing={setResizing} />}
         <>
-          <div className="spread-bar">
-            <span className="eyebrow">Spreads</span>
-            <div className="icon-actions">
-              <button aria-label="Add" title="New Spread" disabled={!canAdd} onClick={() => add()}><Icon name="add" /></button>
-              <button aria-label="Duplicate" title={selectedSpreads.length > 1 ? `Duplicate ${selectedSpreads.length} Spreads` : 'Duplicate Spread'} disabled={!canDuplicate}
-                onClick={() => { if (selectedSpreads.length > 1) duplicateSelected(selectedSpreads); else add(true); }}><Icon name="duplicate" /></button>
-              <button aria-label="Move spread up" title="Move Up (⌥⌘↑)" disabled={!canMoveUp} onClick={() => moveSelected(selectedSpreads, 'up')}><Icon name="up" /></button>
-              <button aria-label="Move spread down" title="Move Down (⌥⌘↓)" disabled={!canMoveDown} onClick={() => moveSelected(selectedSpreads, 'down')}><Icon name="down" /></button>
-              <button aria-label="Delete" title={selectedSpreads.length > 1 ? `Delete ${selectedSpreads.length} Spreads` : 'Delete Spread'} disabled={!canDelete}
-                onClick={() => deleteSelected(selectedSpreads)}><Icon name="delete" /></button>
-            </div>
-          </div>
+          <SpreadBar state={spreadBarState} run={(command) => runSpread(command, 'bar')} />
           {summary && <div ref={thumbScroll} className="thumbs-scroll" onScroll={measureThumbnails} onDragOver={reorder.over} onDragLeave={reorder.leave} onDrop={reorder.drop}>
             <div ref={thumbList} className={(thumbPlaces ? 'spread-thumbs placed' : 'spread-thumbs') + (opening ? ' opening' : '')} style={{ height: thumbPlaces?.height }}
               role="group" aria-label="Spreads" onKeyDown={thumbKeys}>
@@ -2654,8 +2625,8 @@ export function App() {
                   aria-pressed={spreadSelected && !coverActive && (awaitingSelection ? id === outlined : selectedSpreads.includes(id))} aria-current={spreadSelected && !coverActive && index === i ? 'page' : undefined} aria-label={displayedLabel}
                   title={displayedLabel + (level ? ' · ' + (level === 'error' ? 'Has errors' : 'Has warnings') : '')}
                   className={'spread-thumb' + (reorder.dragging === id ? ' reordering' : '')} tabIndex={index === i ? 0 : -1}
-                  draggable={selectedSpreads.length <= 1 && canReorder && (canMoveSpread(id, i - 1) || canMoveSpread(id, i + 1) || canSwapPagesOf(id))}
-                  onDragStart={(event) => reorder.start(event, id, canSwapPagesOf(id) ? thumbPageAt(id, event) : undefined)} onDragEnd={reorder.end}
+                  draggable={selectedSpreads.length <= 1 && canReorder && (canMoveSpread(id, i - 1) || canMoveSpread(id, i + 1) || canSwapPagesOf(bookOrder, id))}
+                  onDragStart={(event) => reorder.start(event, id, canSwapPagesOf(bookOrder, id) ? thumbPageAt(id, event) : undefined)} onDragEnd={reorder.end}
                   style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + 30 } : undefined}
                   onContextMenu={(event) => { const ids = spreadSelection.context(id, event); void spreadMenu(id, ids); }}
                   onKeyDown={(event) => {
