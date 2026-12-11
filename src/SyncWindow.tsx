@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
+import { useBookLibrary } from './useBookLibrary';
 import { libraryUpdateLabel, useUpdateState } from './useUpdateState';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { bookTitle } from './book-name';
-import { libraryRows } from './book-library';
+import { libraryRows, remoteAction, remoteActionLabel, remoteTitle } from './book-library';
 import type { LibraryRow } from './book-library';
 import { DownloadProgress } from './DownloadProgress';
 import { RowTitleField } from './RowTitleField';
-import type { BookDownload, BookStorage, DesktopApi, LibraryAction, LibraryBook, LibraryRemote, PopupItem, RecentDocument, SyncBook, SyncCleanUpPlan, SyncStatus, TemplateSyncStatus, UnusedStorage } from './desktop';
+import type { BookDownload, BookStorage, DesktopApi, LibraryAction, LibraryBook, PopupItem, SyncBook, SyncCleanUpPlan, SyncStatus, TemplateSyncStatus, UnusedStorage } from './desktop';
 import type { AppSettings } from './settings';
 import { syncPlace, syncRows, syncRowState, syncSwitch } from './sync-rows';
 import type { SyncRowState } from './sync-rows';
 import { cleanUpText, formatStorage, storageText } from './sync-storage-text';
 import bookIcon from '../resources/brand/book.svg';
 
-type Remote = LibraryRemote | { error: string } | null | undefined;
 const failed = { error: 'ImageFlow could not complete the request.' };
 const keyOf = (row: LibraryRow) => (row.kind === 'remote' ? row.bookId : row.book.id);
 const bookIdOf = (row: LibraryRow) => (row.kind === 'remote' ? row.bookId : row.book.bookId);
@@ -30,36 +30,18 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   // Names the Update action by what it does now (libraryUpdateLabel).
   const updateLabel = libraryUpdateLabel(useUpdateState(api));
   const [settings, setSettings] = useState<AppSettings>();
-  const [recents, setRecents] = useState<RecentDocument[]>();
-  const [remote, setRemote] = useState<Remote>();
-  const [downloads, setDownloads] = useState<BookDownload[]>([]);
+  const { recents, remote, listing, load, details, downloads, error, setError, savingTitle, renaming, setRenaming, rename } = useBookLibrary(api, 'sync');
   const [active, setActive] = useState<Record<string, SyncBook>>({});
   const [statuses, setStatuses] = useState<Record<string, SyncStatus | null>>({});
-  const [details, setDetails] = useState<Record<string, LibraryBook | { error: string }>>({});
   const [sizes, setSizes] = useState<Record<string, BookStorage | 'unknown'>>({});
   // What each book no longer uses, for its size's tooltip: read once the pointer or the focus is on its row.
   const [unused, setUnused] = useState<Record<string, UnusedStorage | null | { error: string }>>({});
   const [switching, setSwitching] = useState<Record<string, boolean>>({});
-  const [error, setError] = useState('');
   const [templates, setTemplates] = useState<TemplateSyncStatus>();
-  // The book on this Mac whose title is being edited in its row (#441).
-  const [renaming, setRenaming] = useState<string>();
-  // Bumped when the list is read again: rows ask for what they show of the remote again, and keep it until it is here.
-  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!api) return;
-    let mounted = true, lastRefresh = Date.now(), reading = 0;
-    const read = async (refresh = false) => {
-      const turn = ++reading;
-      const local = await api.recentDocuments().catch(() => failed);
-      if (!mounted || turn !== reading) return;
-      if ('error' in local) setError(local.error); else setRecents(local.value);
-      const listed = await api.libraryRemote(refresh).catch(() => failed);
-      if (!mounted || turn !== reading) return;
-      setRemote('error' in listed ? { error: listed.error } : listed.value);
-      setReload((count) => count + 1);
-    };
+    let mounted = true;
     const readBooks = () => {
       void api.syncBooks().then((result) => {
         if (mounted && 'value' in result) setActive(Object.fromEntries(result.value.map((book) => [book.id, book])));
@@ -67,19 +49,11 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
       void api.syncTemplates().then((result) => { if (mounted && 'value' in result) setTemplates(result.value); }, () => {});
     };
     void api.getSettings().then((result) => { if (mounted && 'value' in result) setSettings(result.value); });
-    let heard = false;
-    void api.downloads().then((value) => { if (mounted && !heard) setDownloads(value); });
-    const stops = [api.onRecentsChanged(() => void read()), api.onSyncBooksChanged(readBooks), api.onAppError(setError), api.onSettingsChanged(setSettings),
-      api.onDownloadsChanged((value) => { heard = true; setDownloads(value); })];
-    // Coming back to the window reads the remote again, at most twice a minute.
-    const focus = () => { if (Date.now() - lastRefresh > 30_000) { lastRefresh = Date.now(); void read(true); } };
-    window.addEventListener('focus', focus);
-    void read(true);
+    const stops = [api.onSyncBooksChanged(readBooks), api.onSettingsChanged(setSettings)];
     readBooks();
-    return () => { mounted = false; for (const stop of stops) stop(); window.removeEventListener('focus', focus); };
+    return () => { mounted = false; for (const stop of stops) stop(); };
   }, [api]);
 
-  const listing = remote && 'books' in remote ? remote : undefined;
   const icloud = settings?.sync?.kind === 'icloud';
   const name = icloud ? 'iCloud' : listing?.name ? '“' + listing.name + '”' : 'sync';
   const rows = syncRows(libraryRows(recents ?? [], remote));
@@ -94,15 +68,13 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
     for (const row of rows) {
       const bookId = bookIdOf(row);
       if (bookId && offered(row)) {
-        void api.libraryBook(bookId).catch(() => failed).then((result) => { if (current) setDetails((all) => ({ ...all,
-          // A row that could be read before keeps what it showed when reading it again fails.
-          [bookId]: 'value' in result ? result.value : all[bookId] && 'title' in all[bookId] ? all[bookId] : { error: result.error } })); });
+        load?.(bookId);
       } else if (row.kind === 'local' && syncSwitch(row) && !active[row.book.id]?.open) {
         void api.syncBookStatus(row.book.id).catch(() => failed).then((result) => { if (current && 'value' in result) setStatuses((all) => ({ ...all, [row.book.id]: result.value })); });
       }
     }
     return () => { current = false; };
-  }, [api, reload, rows.map((row) => keyOf(row) + (busyWith(row) ? '+' : '')).join()]);
+  }, [api, load, rows.map((row) => keyOf(row) + (busyWith(row) ? '+' : '')).join()]);
 
   // What each book takes up: counted once the list is there, again when an upload of it ended, never waited for.
   const counted = useRef(new Set<string>());
@@ -128,7 +100,7 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   }
   // Counted again: what it no longer uses is another too, and is read when it is next asked for.
   const recount = (bookId: string) => { size(bookId, true); looked.current.delete(bookId); setUnused(({ [bookId]: _old, ...rest }) => rest); };
-  useEffect(() => { shown.current = backend; counted.current.clear(); looked.current.clear(); setSizes({}); setUnused({}); setDetails({}); setStatuses({}); }, [backend]);
+  useEffect(() => { shown.current = backend; counted.current.clear(); looked.current.clear(); setSizes({}); setUnused({}); setStatuses({}); }, [backend]);
   useEffect(() => { for (const bookId of onRemote) if (!counted.current.has(bookId)) { counted.current.add(bookId); size(bookId); } }, [onRemote.join(), backend]);
   useEffect(() => {
     for (const row of rows) {
@@ -154,20 +126,8 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
     const bookId = bookIdOf(row);
     if (action === 'settings') void api?.showSettings('sync');
     else if (action === 'manage-storage') void api?.manageSyncStorage().then((result) => { if ('error' in result) setError(result.error); });
+    else if (action === 'retry') { if (bookId) load?.(bookId); }
     else if (bookId) void library({ action, bookId });
-  }
-
-  /** Renames the book, open or closed, by its title: its file keeps its name. The row shows the new title at once. */
-  async function rename(book: RecentDocument, title: string | undefined) {
-    setRenaming(undefined);
-    const next = title?.trim();
-    if (!api || !next || next === book.title) return;
-    setError('');
-    setRecents((current) => current?.map((entry) => entry.id === book.id ? { ...entry, title: next } : entry));
-    const result = await api.renameRecent(book.id, next).catch(() => failed);
-    if ('error' in result) setError(result.error);
-    const local = await api.recentDocuments().catch(() => failed);
-    if ('value' in local) setRecents(local.value);
   }
 
   /** The other actions of a row, in its context menu. */
@@ -177,28 +137,32 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
     const bookId = bookIdOf(row);
     if (downloading(row)) items.push({ id: 'cancel-download', label: 'Cancel Download' });
     else if (row.kind === 'remote' || row.state === 'missing') {
-      const newer = (row.kind === 'remote' && row.state === 'newer') || (!!bookId && !!(details[bookId] as LibraryBook | undefined)?.newer);
-      // A book a newer ImageFlow synced is not this version's to delete: only Update.
-      if (newer) items.push({ id: 'update', label: updateLabel });
-      else items.push({ id: 'download', label: 'Download…' }, { type: 'separator' }, { id: 'delete', label: 'Delete from Sync…' });
+      const action = remoteAction(row, bookId ? details[bookId] : undefined);
+      if (!action) return;
+      items.push({ id: action, label: remoteActionLabel(action, updateLabel) });
+      if (action === 'download') items.push({ type: 'separator' }, { id: 'delete', label: 'Delete from Sync…' });
     } else {
       const on = syncSwitch(row);
       if (row.state === 'removed') items.push({ id: 'keep-here', label: 'Keep Here Only' }, { id: 'sync-again', label: 'Sync Again' });
       else items.push(on ? { id: 'stop', label: 'Stop Syncing on This Mac…' } : { id: 'start', label: 'Start Syncing' });
-      if (row.onRemote && row.state !== 'newer') items.push({ id: 'delete', label: 'Delete from Sync…' });
+      if (row.state === 'newer') items.push({ id: 'update', label: updateLabel });
+      else if (row.onRemote) items.push({ id: 'delete', label: 'Delete from Sync…' });
       items.push({ type: 'separator' }, { id: 'open', label: 'Open' }, { id: 'reveal', label: 'Show in Finder' },
         // A book a newer ImageFlow synced is that version's to rename, so it waits until sync has said which those are.
         { id: 'rename', label: 'Rename…', enabled: row.state !== 'newer' && row.state !== 'checking' });
     }
     const chosen = await api.popupMenu(items, point);
     if (!chosen) return;
-    if (chosen === 'rename' && row.kind === 'local') setRenaming(row.book.id);
+    if (chosen === 'retry' || chosen === 'update' || chosen === 'download') act(row, chosen);
+    else if (chosen === 'rename' && row.kind === 'local') setRenaming(row.book.id);
     else if (chosen === 'open' || chosen === 'reveal') {
       const result = await api.recentDocument(keyOf(row), chosen).catch(() => failed);
       if ('error' in result) setError(result.error);
-    } else if (chosen === 'cancel-download' || chosen === 'download' || chosen === 'update' || row.kind === 'remote') { if (bookId) void library({ action: chosen as 'download', bookId }); }
-    else if (chosen === 'delete') void library(bookId ? { action: 'delete', bookId } : { action: 'delete', id: row.book.id });
-    else void library({ action: chosen as 'start', id: row.book.id }, row.book.id);
+    } else if (chosen === 'cancel-download' && bookId) void library({ action: chosen, bookId });
+    else if (chosen === 'delete' && bookId) void library({ action: chosen, bookId });
+    else if (row.kind === 'local' && (chosen === 'start' || chosen === 'stop' || chosen === 'sync-again' || chosen === 'keep-here')) {
+      void library({ action: chosen, id: row.book.id }, row.book.id);
+    }
   }
 
   const total = onRemote.reduce((sum, bookId) => sum + (typeof sizes[bookId] === 'object' ? sizes[bookId].bytes : 0), 0);
@@ -231,7 +195,7 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
       if ('value' in result) setTemplates(result.value);
     } : undefined} />
     <footer className="sync-foot">
-      <CleanUp key={backend} api={api} disabled={!listing} summary={error || (remote && 'error' in remote ? remote.error : '') || summary} problem={!!error || (!!remote && 'error' in remote)}
+      <CleanUp key={backend} api={api} disabled={!listing} summary={error || (savingTitle ? 'Renaming…' : '') || (remote && 'error' in remote ? remote.error : '') || summary} problem={!!error || (!!remote && 'error' in remote)}
         cleaned={() => { counted.current.clear(); for (const bookId of onRemote) { counted.current.add(bookId); recount(bookId); } }} />
     </footer>
   </main>;
@@ -260,13 +224,14 @@ function Row({ row, place, details, size, unused, look, download, state, disable
   renaming?: (title: string | undefined) => void; cancel: () => void;
   menu: (point?: { x: number; y: number }) => void; updateLabel: string }) {
   const loaded = details && 'title' in details ? details : undefined;
-  const title = row.kind === 'local' ? bookTitle(row.book.title, row.book.path) : loaded ? (loaded.newer ? 'A book from a newer ImageFlow' : loaded.title || 'Untitled') : details ? 'Cannot be read now' : 'Loading…';
+  const title = row.kind === 'local' ? bookTitle(row.book.title, row.book.path) : remoteTitle(state.action === 'update', details);
   const cover = row.kind === 'local' ? row.book.cover : loaded?.cover;
   // A book that is being downloaded will sync here.
   const on = syncSwitch(row) ?? (download ? true : undefined);
   const onContextMenu = (event: MouseEvent) => { event.preventDefault(); menu({ x: Math.round(event.clientX), y: Math.round(event.clientY) }); };
   const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); menu(); } };
-  const labels = { download: 'Download…', update: updateLabel, 'manage-storage': 'Manage Storage…', settings: 'Settings…' };
+  const label = state.action === 'manage-storage' ? 'Manage Storage…' : state.action === 'settings' ? 'Settings…'
+    : remoteActionLabel(state.action, updateLabel);
   const storage = typeof size === 'object' ? size : undefined;
   const about = storage && storageText(storage, unused);
   // Moves too: the size may come, or be counted again, while the pointer rests on the row.
@@ -280,7 +245,7 @@ function Row({ row, place, details, size, unused, look, download, state, disable
       {download ? <DownloadProgress download={download} title={title} cancel={cancel} /> : <>
         {state.bar && <progress className="task-status-bar" max={state.bar.total || 1} value={Math.min(state.bar.done, state.bar.total)} aria-label={state.text} />}
         {state.text && <span>{state.text}</span>}
-        {state.action && <button onClick={() => act(state.action!)}>{labels[state.action]}</button>}</>}
+        {state.action && <button onClick={() => act(state.action!)}>{label}</button>}</>}
     </span>
     <span className="sync-switch-cell" role="cell">{on !== undefined && <button className="sync-switch" role="switch" aria-checked={on} aria-label={'Sync ' + title} disabled={disabled || !!download} onClick={turn} />}</span>
   </div>;

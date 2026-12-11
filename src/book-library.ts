@@ -1,4 +1,4 @@
-import type { LibraryRemote, RecentDocument } from './desktop';
+import type { LibraryBook, LibraryRemote, RecentDocument } from './desktop';
 
 /**
  * The Start window as the library (ADR 0012, section 5; #283): the books on this Mac and the books on the remote in one
@@ -19,7 +19,7 @@ import type { LibraryRemote, RecentDocument } from './desktop';
  */
 export type LocalLibraryState = 'synced' | 'unsynced' | 'not-syncing' | 'removed' | 'newer' | 'checking' | 'unavailable' | 'missing';
 export type LibraryRow =
-  | { kind: 'local'; book: RecentDocument; state: LocalLibraryState; onRemote: boolean }
+  | { kind: 'local'; book: RecentDocument; state: LocalLibraryState; onRemote: boolean; remoteNewer?: boolean }
   | { kind: 'remote'; bookId: string; state: 'remote' | 'newer' };
 
 /** Whether this Mac's sync record says the book syncs here, with the remote `remoteId` when given. */
@@ -40,7 +40,7 @@ export function libraryRows(local: readonly RecentDocument[], remote?: LibraryRe
   };
   const rows = local.map((book): LibraryRow => {
     const there = book.bookId ? byId.get(book.bookId) : undefined;
-    return { kind: 'local', book, state: state(book), onRemote: !!there && !there.deleted };
+    return { kind: 'local', book, state: state(book), onRemote: !!there && !there.deleted, remoteNewer: !book.available && !!there?.newer && !there.deleted };
   });
   const here = new Set(local.flatMap((book) => (book.bookId ? [book.bookId] : [])));
   const remoteOnly = (listing?.books ?? []).filter((book) => !book.deleted && !here.has(book.bookId))
@@ -55,3 +55,20 @@ export const libraryStateLabels: Record<LocalLibraryState | 'remote', string> = 
   synced: 'Synced', unsynced: 'Not synced yet', 'not-syncing': 'Not syncing', removed: 'Removed from sync', newer: 'Needs an update', checking: 'Synced',
   unavailable: 'Sync unavailable', missing: 'Not found', remote: 'Not on this Mac',
 };
+
+/** A listing can flag a newer format before details arrive, or the detail read can discover it first. */
+export function remoteAction(row: LibraryRow, details?: LibraryBook | { error: string }) {
+  if (row.state === 'newer' || (row.kind === 'local' && row.remoteNewer) || (details && 'newer' in details && details.newer)) return 'update';
+  return !details ? undefined : 'error' in details ? 'retry' : 'download';
+}
+
+export type RemoteAction = NonNullable<ReturnType<typeof remoteAction>>;
+export function remoteActionLabel(action: RemoteAction | undefined, updateLabel: string) {
+  return action === 'update' ? updateLabel : action === 'retry' ? 'Retry' : 'Download…';
+}
+
+export function remoteTitle(newer: boolean, details?: LibraryBook | { error: string }) {
+  if (newer) return 'A book synced by a newer ImageFlow';
+  if (!details) return 'Loading…';
+  return 'error' in details ? 'Cannot be read now' : details.title || 'Untitled';
+}
