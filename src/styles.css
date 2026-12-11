@@ -1257,11 +1257,19 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .photo-strip-group { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 24px minmax(0, 1fr); flex: none; min-width: 0; height: 100%; }
 .photo-strip-group + .photo-strip-group::before { content: ''; position: absolute; left: -12px; top: 24px; bottom: 0; width: 1px; background: var(--edge); pointer-events: none; }
 .photo-group-items { display: flex; gap: 8px; min-height: 0; }
-.photo-group-heading-track { width: 0; min-width: 100%; }
+.photo-group-heading-track { container-type: inline-size; width: 0; min-width: 100%; }
 .studio .photo-group-heading { position: sticky; left: 12px; justify-self: start; align-self: start; display: flex; align-items: baseline;
   width: max-content; max-width: 100%; min-width: 0; min-height: 20px; padding: 0 0 4px; border: 0; border-radius: 0;
   background: var(--sources-surface); box-shadow: none; font-size: 11px; text-align: left; white-space: nowrap; overflow: hidden; }
-.photo-group-heading > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Keep the label on line one. A count that cannot fit wraps out of view as a whole. */
+.studio .photo-group-heading { flex-wrap: wrap; height: 20px; line-height: 16px; row-gap: 4px; }
+.photo-group-heading > span { flex: none; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.photo-group-heading .compact-group-label { display: none; }
+@container (width < 100px) {
+  .photo-group-heading:has(.compact-group-label) > span:first-child { display: none; }
+  .photo-group-heading .compact-group-label { display: block; }
+  .photo-group-heading small { display: none; }
+}
 .photo-group-heading small { flex: none; color: var(--muted); font-weight: 400; white-space: pre; }
 /* The bottom of a thumbnail (ADR 0014, section 4): the status pill above the marks at the start, the capture time at
    the end, in one row so they never overlap. Where a portrait tile is too narrow for both, the row wraps upwards and the

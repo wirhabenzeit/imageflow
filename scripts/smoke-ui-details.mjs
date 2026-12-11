@@ -135,6 +135,11 @@ try {
   await page.locator('.sources-bar').getByRole('button', { name: 'Remove filter: Only photos not placed in the book' }).click();
   await until(async () => await page.locator('.source-photo[data-id="late"]').count() === 1);
   const strip = page.locator('.source-items-photo');
+  const singleDay = strip.locator('.photo-strip-group').filter({ has: page.locator('[data-id="early"]') });
+  await singleDay.locator('.photo-group-heading').waitFor();
+  const dayLabel = singleDay.locator('.photo-group-heading > span:visible');
+  assert.equal(await dayLabel.count(), 1);
+  assert.ok(await dayLabel.evaluate((node) => node.scrollWidth <= node.clientWidth));
   await divider.focus();
   for (let i = 0; i < 13; i++) await page.keyboard.press('ArrowUp');
   assert.ok(await strip.evaluate((node) => node.scrollWidth > node.clientWidth + 100));
@@ -170,6 +175,19 @@ try {
   const gap = page.getByRole('dialog', { name: 'Group photos by time gap' });
   await gap.getByRole('spinbutton').fill('15'); await gap.getByRole('button', { name: 'Group Photos' }).click();
   await until(async () => await page.locator('.photo-group-heading').count() === 5);
+  // A portrait group has room for the time alone. Keep the full description available without widening the tile.
+  const portraitHeading = strip.locator('.photo-strip-group').filter({ has: page.locator('[data-id="late"]') }).locator('.photo-group-heading');
+  const compact = portraitHeading.locator('.compact-group-label');
+  await compact.waitFor();
+  assert.equal(await compact.textContent(), '08:00');
+  assert.ok(await compact.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  assert.equal(await portraitHeading.getAttribute('aria-label'), 'Select ' + await portraitHeading.getAttribute('title'));
+  assert.equal(await portraitHeading.locator('small').isVisible(), false);
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await strip.screenshot({ path: join(work, 'compact-groups-' + colorScheme + '.png') });
+  }
+  await page.emulateMedia({ colorScheme: null });
   // A custom gap is none of the presets, as in the strip's View menu.
   await until(async () => await groupChecks() === '', 'no preset is checked with a custom gap: ' + await groupChecks());
   await menuAction(app, 'Assets…');
