@@ -14,6 +14,8 @@ import type { FixtureMarking, PhotoIndex, Project, ProjectFile, ProjectFiles, Re
 import { renderOrigin } from '../src/desktop';
 import type { ImportCounts, ImportRequest, LayoutBoxIds, ProjectSummary } from '../src/desktop';
 import { isHeic } from '../src/import-feedback';
+import { editorThumbUrl } from './photo-route';
+import type { EditorPhotoRouteOptions } from './photo-route';
 import { importPhotoDetails, photoDetails, photoExtensions } from './photos';
 import { importablePhotoExtensions } from './photo-decode';
 import { renditionCacheFor } from './rendition-cache';
@@ -849,14 +851,10 @@ export async function importProvidedPhotos(book: OpenProject, locators: readonly
   return { book: next, imported, counts };
 }
 
-export function projectSummary(book: OpenProject, id: string): ProjectSummary {
-  const base = renderOrigin + '/render/' + id;
-  // Photos are addressed by their rendition key where they have one, not by the render session, so unchanged
-  // thumbnails and previews keep the same URL across edits instead of re-fetching into Chromium's image cache (#485).
-  const photoBase = (key: string) => /^[a-f0-9]{64}$/.test(key) ? renderOrigin + '/render/' + key : base;
+export function projectSummary(book: OpenProject, id: string, photoRoute?: EditorPhotoRouteOptions): ProjectSummary {
   return {
     id, folder: basename(book.folder), viewKey: book.viewKey ?? createHash('sha256').update(book.folder).digest('hex'), project: book.project, photoIndex: book.photoIndex,
-    photos: Object.fromEntries([...book.photos].map(([photoId, photo]) => [photoId, photoBase(photo.key) + '/thumb/' + photoId])),
+    photos: Object.fromEntries([...book.photos].map(([photoId, photo]) => [photoId, editorThumbUrl(id, photoId, photo.key, photoRoute)])),
     photoRevisions: Object.fromEntries([...book.photos].map(([id, photo]) => [id, photo.key])),
     photoDates: Object.fromEntries([...Object.entries(book.unavailablePhotos ?? {}), ...book.photos].flatMap(([id, photo]) => { const date = photoDate(photo); return date ? [[id, date]] : []; })),
     photoSizes: Object.fromEntries([...Object.entries(book.unavailablePhotos ?? {}), ...book.photos].map(([photo, { width, height }]) => [photo, { width, height }])),

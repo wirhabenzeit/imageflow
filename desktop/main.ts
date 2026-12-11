@@ -49,6 +49,8 @@ import type { ProjectFiles } from '../src/project';
 import { renderPolicy } from './csp';
 import { assetTypes, loadProject, renderData, TemplateCompileError, updateProject } from './project';
 import type { OpenProject } from './project';
+import { resolveKeyedPhoto } from './photo-route';
+import type { PhotoScopes } from './photo-route';
 import { photoFile } from './photos';
 import { captureBookPreview, checkBookRender } from './preview';
 import { maxPreviewEdge, PreviewError } from '../src/preview';
@@ -179,6 +181,7 @@ let templateSync: TemplateLibrarySyncController | undefined;
 // Hashes of the built-in templates every release shipped (`sample/released-templates.json`).
 let releasedTemplates: Promise<ReleasedTemplates> = Promise.resolve(new ReleasedTemplates());
 const sessions: RenderSessions = new Map();
+const photoScopes: PhotoScopes = new Map();
 // The network below the pages (desktop/network-gate.ts): no page's WebRTC leaves this Mac unproxied, and the windows'
 // session reaches only the origins the open books' render sessions allow, by the system's own route to each.
 app.on('web-contents-created', (_event, contents) => contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'));
@@ -305,23 +308,10 @@ async function serve(request: Request) {
     }
     return new Response(null, { status: 404 });
   }
-  // Editor thumbnails and previews by the photo's rendition key (projectSummary): any open edit session holding that
-  // photo key serves the same pixels, so unchanged photos keep one URL across edits (#485).
-  const keyedPhoto = renderHost && /^\/render\/([a-f0-9]{64})\/(?:turned\/(\d+m?)\/)?(photo|thumb)\/([\w-]+)$/.exec(pathname);
-  if (keyedPhoto) {
-    const [, key, turned, kind, photoId] = keyedPhoto;
-    const orientation = turned === undefined ? upright : parseOrientation(turned);
-    if (orientation) {
-      for (const session of sessions.values()) {
-        const photo = session.mode === 'edit' ? session.book.photos.get(photoId) : undefined;
-        if (photo?.key === key) {
-          const rendition = kind === 'thumb' ? 'thumb' : 'preview';
-          return net.fetch(pathToFileURL(await photoFile(photo, rendition, undefined, rendition === 'preview' ? 0 : 1, orientation)).href);
-        }
-      }
-    }
-    return new Response(null, { status: 404 });
-  }
+  // Editor thumbnails and previews scoped to their open book and photo rendition key (projectSummary, #485).
+  const keyedPhoto = renderHost ? await resolveKeyedPhoto(pathname, photoScopes, async (photo, rendition, priority, orientation) =>
+    net.fetch(pathToFileURL(await photoFile(photo, rendition, undefined, priority, orientation)).href)) : undefined;
+  if (keyedPhoto) return keyedPhoto;
   const match = renderHost ? viewPath.exec(pathname) : null;
   if (!match && devServer) return net.fetch(devServer + pathname + new URL(request.url).search);
   if (!match) return new Response(null, { status: 404 });
@@ -796,7 +786,7 @@ async function openDocument(path: string): Promise<DocumentSession | undefined> 
           // the book it sends; leaving the window makes it at once.
           scheduleCover(document, next, coverIdleMs);
         }
-      });
+      }, photoScopes);
       document.networkTrust = bookNetworkTrust;
       document.keepOriginals = () => settings.value.keepOriginals !== false;
       const tracked = document;
