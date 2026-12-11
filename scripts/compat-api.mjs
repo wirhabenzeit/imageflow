@@ -7,11 +7,12 @@ import { build } from 'esbuild';
 // photos.json), the template API (runtime exports, contract-1 capabilities, shipped declarations) and the MCP tools'
 // argument and result shapes. They are compared with tests/compat/api-snapshot.json.
 //
-//   node scripts/compat-api.mjs           Report differences as CI warnings. Never fails on a difference: the API is
-//                                         not frozen yet (#77), so a design change only has to be visible.
+// The surface is frozen at v1.0.0 (#77, docs/releasing.md "1.0 freeze"): a removed or changed entry breaks books,
+// templates or agents made for 1.0.0, so CI runs this strictly. Additions extend the surface and are only reported.
+//
+//   node scripts/compat-api.mjs           Report differences as warnings, without failing.
 //   node scripts/compat-api.mjs --strict  Fail when an entry of the snapshot was removed or changed; additions are
-//                                         still only reported. For CI from the 1.0.0 release commit on, when the
-//                                         surface is frozen (docs/releasing.md, "1.0 freeze"); not used before.
+//                                         still only reported. What CI runs.
 //   node scripts/compat-api.mjs --write   Accept the current surface as the new snapshot.
 //
 // `--snapshot=<file>` compares with (or writes) another snapshot file, for this script's own test.
@@ -55,7 +56,7 @@ const advice = failed
   ? 'The surface is checked strictly: an entry that existing books, templates or agents rely on was removed or changed. Restore it, or extend the surface ' +
     'without changing what is there. Only a deliberate, documented break updates the snapshot (`node scripts/compat-api.mjs --write`).'
   : 'If the change is intended, run `node scripts/compat-api.mjs --write` and commit tests/compat/api-snapshot.json. ' +
-    (strict ? 'Additions extend the surface and do not fail the check.' : 'Not frozen yet (#77), so this is a notice, not a failure.');
+    (strict ? 'Additions extend the surface and do not fail the check.' : 'Without --strict this is a notice; CI checks strictly and fails on a removed or changed entry.');
 console.log('The compatibility surface differs from tests/compat/api-snapshot.json.\n\n' + lines.join('\n') + '\n\n' + advice);
 if (process.env.GITHUB_ACTIONS) {
   for (const { section, added, removed, changed } of changes) {

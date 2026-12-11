@@ -166,7 +166,7 @@ node scripts/upgrade-fixtures.mjs untrust
 
 ## 1.0 freeze
 
-1.0.0 is the release at which ImageFlow starts keeping its promises: the contract-1 baseline is fixed ([ADR 0008](decisions/0008-baseline-freeze-at-release.md)), and the book format, the template API and the MCP tools change only by addition (#77). Until then nothing is frozen; the public betas are not that release. The freeze is one PR, the release-preparation PR of 1.0.0 ([Prepare and tag](#prepare-and-tag)), so that the commit tagged `v1.0.0` is the commit the frozen files describe. Do the steps in this order; after step 1, merge nothing else into `main` before the tag.
+The freeze was carried out in the release-preparation PR of 1.0.0, in December 2026: the commit tagged `v1.0.0` is the commit the frozen files describe. Since then the contract-1 baseline is fixed ([ADR 0008](decisions/0008-baseline-freeze-at-release.md)), the compatibility books never change, and the book format, the template API and the MCP tools change only by addition (#77): CI fails a pull request that removes or changes an entry of the surface. The steps are kept as a record, and as the model for a later contract.
 
 1. On the release-preparation branch, after `npm version 1.0.0 --no-git-tag-version` and `node scripts/released-templates.mjs`, with every change meant for 1.0.0 already on `main`.
 2. Recreate the compatibility books from the built-in starters as they ship, and record what they are:
@@ -210,10 +210,6 @@ node scripts/upgrade-fixtures.mjs untrust
 
 After the freeze, a pull request that removes or changes an entry of the surface fails `check`. Extending the surface (a new optional field, a new capability in `capabilities`, a new tool) is reported, and the pull request updates the snapshot with `npm run compat:snapshot`.
 
-## Remaining release-candidate checks
+## Release-candidate checks for 1.0.0
 
-Clean-Mac Gatekeeper acceptance (#73) and live auto-update / signed-upgrade workflow verification (#74) are complete. Before tagging `v1.0.0`, complete the remaining packaged-app checks tracked under the 1.0 release checklist (#464):
-
-- **Real print verification (#78):** order and verify a print from a release candidate and record findings in `docs/print-targets.md`.
-- **Packaged MCP check (#79):** exercise a real desktop MCP client against the packaged app, including inline Map editing and client reconnection after an auto-update.
-- **Compatibility rejections (#77):** verify newer-schema and unknown-capability rejection paths in the packaged app.
+Clean-Mac Gatekeeper acceptance (#73), live auto-update and the signed-upgrade workflow (#74), a real print (#78), a real MCP client against the packaged app (#79), the rendering and memory profile (#338) and real iCloud sync were checked on the betas before 1.0.0; #464 records the results. The rejections of a newer book format, a later template contract and an unknown required capability (#77) are checked in the signed app by every release: `scripts/smoke-compat-books.mjs --packaged` is part of `npm run test:packaged:existing`.

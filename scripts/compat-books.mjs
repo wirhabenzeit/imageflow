@@ -6,8 +6,9 @@ import { copySample } from '../desktop/sample-book.mjs';
 
 // Recreates the compatibility books in tests/compat/books/ from the built-in starters' complete sample books (photos and
 // texts included, which File › New no longer copies), with the template copy and the template's hash. Photos and
-// template files are byte-identical to the samples', so git stores them once. Run it deliberately, because it replaces books that
-// CI expects to keep opening unchanged: `node scripts/compat-books.mjs --write`. See tests/compat/README.md.
+// template files are byte-identical to the samples', so git stores them once. The books were written a final time from the
+// v1.0.0 release commit and never change again: do not run this. A new contract or book format gets books of its own
+// beside them. See tests/compat/README.md.
 const root = fileURLToPath(new URL('../', import.meta.url));
 if (!process.argv.includes('--write')) {
   console.error('This replaces tests/compat/books/. Run it with --write once you mean to (see tests/compat/README.md).');

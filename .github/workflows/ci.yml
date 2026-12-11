@@ -28,9 +28,10 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:unit
-      # Reports (never fails on) changes to the book format, template API and MCP shapes; see tests/compat/README.md.
+      # Frozen at v1.0.0: a removed or changed entry of the book format, template API or MCP shapes fails; additions
+      # are reported. See tests/compat/README.md.
       - name: Report compatibility surface changes
-        run: npm run compat:report
+        run: npm run compat:report -- --strict
 
   changes:
     # Pull requests that only touch files no desktop smoke script reads (the site, decision records, benchmarks)

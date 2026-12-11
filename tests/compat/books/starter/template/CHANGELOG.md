@@ -5,6 +5,36 @@ an earlier version can bring over what it wants. A book's template is its own co
 it. Compare the two with the `read_library_template` agent tool, port the parts you want by hand, and then raise
 `basedOn.version` in your template.
 
+## 0.16.0
+
+- **Level with facing page** (`ctx.facing()` and `ctx.geometry.mirror()`): **Framed photo** (`photoFramed`) and
+  **Notes** (`notePage`) add an **Alignment** setting (`Own` or `Level with facing page`) that lines their framed edges
+  up with the boxes or elements on the opposite page and mirrors a single framed box across the fold.
+- **Story spread** (`storySpread`): a new spread layout that flows one Markdown box across both pages (`rects`) and
+  keeps the right page's columns level below an opening section heading (`alignHeads`), sharing the `body` box with
+  **Story** (`textPage`).
+- **Text composition** (`compositions.story`): story Markdown boxes compose `##` section headings with `data-keep-next`
+  and `column-span: all`, and print an optional YAML `date:` header at the start of the text.
+- **Dust jacket cover with Markdown boxes** (`coverLayouts.jacket`, `formats: ['blurbJacket']`): back cover and flap
+  texts are cover Markdown boxes (`box.markdown` / `<MarkdownBox>`). Both cover layouts follow the book's light/dark
+  theme and heading typeface, and **Photo wrap** uses `paragraphs` on its multiline cover texts.
+- **Multi-paragraph notes & editable story titles**: **Notes** uses `paragraphs` on `ctx.Text`; **Story** uses
+  `fallback` and `fallbackLabel` on its heading so an inherited YAML title can be clicked to override; **Chapter
+  opener**, **Story**, **Story spread**, **Notes**, **Day by day** and **Days** declare `title(ctx)` so the spread list
+  names each page after its heading.
+
+## 0.15.0
+
+- New layouts **Day by day** (a spread) and **Days** (a page), the worked example of a photo set (`box.photoSet`): any
+  number of photos, sorted by when they were taken and set one row per day, with the day beside each row and the time
+  under each photo. Both declare the set `days`, so switching between them keeps the photos; the page shows the first
+  36 and the spread the first 60. Dropping photos anywhere on the set adds them. To bring them into a template copied
+  from an earlier starter, copy `dayTitle`, `dayPhotos`, `dayGrid`, `photoDays`, `dayLabel`, `dayLayout` and `DayRows`
+  with the two layouts from `index.tsx`, and the Day by day rules from `styles.css`. They need ImageFlow with photo sets
+  (book format 7).
+- The template declares `language: 'en'`, the language pages were already rendered in; the Day by day layouts write
+  their dates in it. Change it, and the dates follow.
+
 ## 0.14.2
 
 - A format's `output.maxFileSize` is one number of bytes, the limit of its content PDF, as a cover format's always

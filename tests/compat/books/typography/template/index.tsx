@@ -20,9 +20,10 @@ const ink = '#1d1b18';
 
 export default defineTemplate({
   id: 'imageflow-typography',
-  version: '0.2.0',
+  version: '0.2.1',
   label: 'Typography',
   description: 'A photobook built around title typography: two-tone, cropped, stacked, fitted and effect type, with photo and story pages.',
+  language: 'en',
   contract: 1,
   format,
   parameters: { accent: p.color({ label: 'Accent colour', default: '#b4472b' }) },
@@ -83,8 +84,8 @@ export default defineTemplate({
       label: 'Cropped display title',
       parameters: { word: p.string({ label: 'Word', default: 'Photobook', maxLength: 14 }) },
       render: (ctx) => <Spread style={{ background: paper, color: ink, '--accent': ctx.document.accent, '--paper': paper }}>
-        {/* Starts before the left trim and runs past the right bleed: the page edges cut it. */}
-        <ctx.Text parameter="word" presentation="inline" as="h1" className="type-title cropped"
+        {/* Starts before the left trim and runs past the right bleed: `decorative` tells the Book check the crop is intentional. */}
+        <ctx.Text parameter="word" presentation="inline" decorative as="h1" className="type-title cropped"
           rect={{ x: -30, y: 55, width: 460, height: 90 }} />
       </Spread>,
     }),
@@ -152,8 +153,7 @@ export default defineTemplate({
     }),
   }),
   // The stroked layout is left out: a book that contains it cannot be exported for print.
-  // Cropped display title is also left out: its type deliberately runs off the page, which the Book check reports.
   openingSpreads: [
-    { layout: 'twotone' }, { layout: 'story' }, { layout: 'plate' }, { layout: 'vertical' }, { layout: 'fit' }, { layout: 'effects' },
+    { layout: 'twotone' }, { layout: 'story' }, { layout: 'plate' }, { layout: 'cropped' }, { layout: 'vertical' }, { layout: 'fit' }, { layout: 'effects' },
   ],
 });
