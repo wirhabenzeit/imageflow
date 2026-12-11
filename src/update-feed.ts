@@ -1,7 +1,8 @@
 import semver from 'semver';
 
 export type UpdateChannel = 'stable' | 'beta';
-export const updateBaseURL = 'https://wirhabenzeit.github.io/imageflow/updates';
+// Builds before 1.0.0 read https://wirhabenzeit.github.io/imageflow/updates, which the Pages workflow keeps publishing.
+export const updateBaseURL = 'https://imageflow.uk/updates';
 export type UpdateRelease = { version: string; url: string; name: string; notes: string; pub_date: string; sha256: string; size: number };
 export type UpdateFeed = { schemaVersion: 1; channel: UpdateChannel; platform: string; release: UpdateRelease | null };
 export type PublishedRelease = { tag_name: string; draft: boolean; prerelease: boolean; published_at: string | null;
@@ -56,4 +57,19 @@ export function buildUpdateFeeds(releases: PublishedRelease[], platform = 'darwi
   const feed = (channel: UpdateChannel): UpdateFeed => ({ schemaVersion: 1, channel, platform,
     release: all.find((r) => channel === 'beta' || releaseChannel(r.version) === 'stable') ?? null });
   return { stable: feed('stable'), beta: feed('beta'), releases: all };
+}
+
+export type Download = { version: string; url: string; size: number };
+export type Downloads = { schemaVersion: 1; stable: Download | null; beta: Download | null };
+/** The disk image of each channel's head, for the documentation's download button. A head without one has no link. */
+export function buildDownloads(releases: PublishedRelease[], feeds: { stable: UpdateFeed; beta: UpdateFeed }, repo = 'wirhabenzeit/imageflow'): Downloads {
+  const download = ({ release }: UpdateFeed): Download | null => {
+    if (!release) return null;
+    const tag = 'v' + release.version, name = `ImageFlow-${release.version}-arm64.dmg`;
+    const expected = `https://github.com/${repo}/releases/download/${tag}/${name}`;
+    const asset = releases.find((r) => r.tag_name === tag && !r.draft)?.assets
+      .find((a) => a.name === name && (!a.state || a.state === 'uploaded') && a.browser_download_url === expected);
+    return asset ? { version: release.version, url: expected, size: asset.size } : null;
+  };
+  return { schemaVersion: 1, stable: download(feeds.stable), beta: download(feeds.beta) };
 }

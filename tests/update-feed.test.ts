@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildUpdateFeeds, nativeUpdateURL, selectUpdate } from '../src/update-feed';
+import { buildDownloads, buildUpdateFeeds, nativeUpdateURL, selectUpdate } from '../src/update-feed';
 import type { PublishedRelease, UpdateRelease } from '../src/update-feed';
 import { checkUpdateFeed, readUpdateJSON, updateTestConfiguration } from '../desktop/update-feed';
 
@@ -13,6 +13,11 @@ const version = (value: string, options: Partial<PublishedRelease> = {}): Publis
     browser_download_url: `https://github.com/wirhabenzeit/imageflow/releases/download/v${value}/ImageFlow-${value}-mac-arm64.zip`,
     size: 1000, digest: 'sha256:' + 'a'.repeat(64), state: 'uploaded' }], ...options,
 });
+const withDMG = (release: PublishedRelease): PublishedRelease => {
+  const value = release.tag_name.slice(1), name = `ImageFlow-${value}-arm64.dmg`;
+  return { ...release, assets: [...release.assets, { name, size: 2000, state: 'uploaded',
+    browser_download_url: `https://github.com/wirhabenzeit/imageflow/releases/download/v${value}/${name}` }] };
+};
 const feed = (release: UpdateRelease | null, channel = 'beta') => ({ schemaVersion: 1, channel, platform: 'darwin-arm64', release });
 
 test('stable excludes prereleases, beta includes stable, and release order is semantic rather than publication order', () => {
@@ -82,6 +87,17 @@ test('offline, oversized and changed metadata fail before installation', async (
     current: () => assert.fail('Unexpected no-update result'), native: { setFeedURL: () => assert.fail('Unexpected installation'), checkForUpdates: () => assert.fail('Unexpected check') } }), /metadata changed/);
 });
 
+test('downloads link the disk image of each channel head, and a head without a matching one has no link', () => {
+  const releases = [withDMG(version('1.0.0-beta.2')), version('1.0.0-beta.3')];
+  assert.deepEqual(buildDownloads(releases, buildUpdateFeeds(releases)), { schemaVersion: 1, stable: null, beta: null });
+  const tagged = [withDMG(version('1.0.0-beta.2')), withDMG(version('1.0.0-beta.3'))];
+  assert.deepEqual(buildDownloads(tagged, buildUpdateFeeds(tagged)).beta, { version: '1.0.0-beta.3', size: 2000,
+    url: 'https://github.com/wirhabenzeit/imageflow/releases/download/v1.0.0-beta.3/ImageFlow-1.0.0-beta.3-arm64.dmg' });
+  const moved = withDMG(version('1.0.0'));
+  moved.assets[1] = { ...moved.assets[1], browser_download_url: 'https://example.com/ImageFlow-1.0.0-arm64.dmg' };
+  assert.equal(buildDownloads([moved], buildUpdateFeeds([moved])).stable, null);
+});
+
 test('generator preserves documentation while adding feeds, and API errors never publish an empty replacement', () => {
   const generator = pathToFileURL(resolve('scripts/generate-update-feeds.mjs')).href;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
@@ -94,13 +110,15 @@ test('generator preserves documentation while adding feeds, and API errors never
       await mkdir(join(folder, 'assets'));
       await writeFile(join(folder, 'index.html'), '<h1>Documentation</h1>');
       await writeFile(join(folder, 'assets/docs.css'), 'body { color: black }');
-      await generateUpdateFeeds(${JSON.stringify([version('1.0.0-beta.1'), version('0.9.0')])}, folder);
+      await generateUpdateFeeds(${JSON.stringify([version('1.0.0-beta.1'), withDMG(version('0.9.0'))])}, folder);
       assert.equal(await readFile(join(folder, 'index.html'), 'utf8'), '<h1>Documentation</h1>');
       assert.equal(await readFile(join(folder, 'assets/docs.css'), 'utf8'), 'body { color: black }');
       const beta = JSON.parse(await readFile(join(folder, 'updates/beta/darwin-arm64/RELEASES.json')));
       assert.equal(beta.release.version, '1.0.0-beta.1');
       assert.equal(JSON.parse(await readFile(join(folder, 'updates/releases/1.0.0-beta.1/darwin-arm64/update.json'))).version, beta.release.version);
       assert.equal(JSON.parse(await readFile(join(folder, 'updates/stable/darwin-x64/RELEASES.json'))).release, null);
+      assert.deepEqual(JSON.parse(await readFile(join(folder, 'updates/downloads.json'))), { schemaVersion: 1, beta: null,
+        stable: { version: '0.9.0', url: 'https://github.com/wirhabenzeit/imageflow/releases/download/v0.9.0/ImageFlow-0.9.0-arm64.dmg', size: 2000 } });
       await assert.rejects(publishedReleases('wirhabenzeit/imageflow', async () => new Response('', {status:503})), /Existing feeds must not be replaced/);
     } finally { await rm(folder, {recursive:true,force:true}); }
   `], { encoding: 'utf8', timeout: 20000 });

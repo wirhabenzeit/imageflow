@@ -13,7 +13,7 @@ const repo = 'https://github.com/wirhabenzeit/imageflow';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const docs = join(root, 'docs');
 const site = join(root, 'site');
-const base = process.env.DOCS_BASE ?? '/imageflow/';
+const base = process.env.DOCS_BASE ?? '/';
 
 type Topic = { id: string; title: string; summary: string };
 const topics: Topic[] = JSON.parse(readFileSync(join(docs, 'template-api/topics.json'), 'utf8'));

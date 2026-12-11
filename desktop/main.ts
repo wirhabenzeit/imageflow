@@ -2065,7 +2065,7 @@ function readTrust(document: DocumentSession) {
     if (!document.closing) updateMenus();
   }, () => {});
 }
-const site = 'https://wirhabenzeit.github.io/imageflow/';
+const site = 'https://imageflow.uk/';
 function installMenu() {
   const registered = (id: RegisteredCommand, command: Command | undefined = id as Command, type?: 'checkbox' | 'radio'): MenuItemConstructorOptions => {
     const item = commandState(id, emptyMenuState);
