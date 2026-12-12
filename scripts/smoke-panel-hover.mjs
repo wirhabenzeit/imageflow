@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { closeApp, testBook } from './ui-actions.mjs';
+import { closeApp, menuAction, testBook } from './ui-actions.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'panel-hover-'));
 const env = { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
@@ -46,4 +46,80 @@ try {
   await page.mouse.move(5, 5);
   assert.equal(await page.locator('.sheet-hover').count(), 0);
   console.log('Panel persistence, keyboard sizing, canvas hover and selection passed.');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const setMode = async (name, mode) => {
+    await app.evaluate(({ Menu }, { name, mode }) => {
+      Menu.prototype.popup = function ({ callback }) {
+        const choice = this.items.find(item => item.label === name)?.submenu?.items.find(item => item.label === mode);
+        if (!choice?.enabled) throw new Error('Missing workspace option ' + name + ' / ' + mode);
+        choice.click(choice);
+        callback?.();
+      };
+    }, { name, mode });
+    await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+  };
+  const modes = [['left', 'Sidebar'], ['right', 'Inspector'], ['bottom', 'Assets']];
+  for (const [side, name] of modes) {
+    await setMode(name, 'Compact');
+    await page.locator('[data-panel="' + side + '"][data-mode="compact"]').waitFor();
+  }
+  await page.waitForFunction(() => window.panelWrites.length === 6);
+  await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: join(work, 'compact.png') });
+  const canvasSize = () => page.locator('.canvas').evaluate(node => [node.offsetLeft, node.offsetTop, node.clientWidth, node.clientHeight,
+    node.scrollLeft, node.scrollTop, document.querySelector('.canvas-zoom-value').textContent]);
+  const before = await canvasSize();
+  for (const [side, name] of modes) {
+    const overlay = page.locator('[data-panel="' + side + '"][data-preview]');
+    await page.getByRole('button', { name: 'Reveal ' + name }).hover();
+    await overlay.waitFor({ timeout: 3000 });
+    await page.waitForTimeout(350);
+    assert.deepEqual(await canvasSize(), before, name + ' preview keeps the canvas fixed');
+    await page.screenshot({ path: join(work, side + '.png') });
+    await page.mouse.move(5, 5);
+    await overlay.waitFor({ state: 'detached', timeout: 3000 });
+  }
+  assert.equal(await page.evaluate(() => window.panelWrites.length), 6, 'previews do not change preferences');
+  // Keyboard reveal hands focus to the overlay and Escape returns it to the rail.
+  const revealAssets = page.getByRole('button', { name: 'Reveal Assets' });
+  await revealAssets.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Pin Assets');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Reveal Assets');
+  const drag = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.setData('application/x-imageflow-photo', 'one');
+    return data;
+  });
+  await revealAssets.dispatchEvent('dragenter', { dataTransfer: drag });
+  await page.locator('.sources-host[data-preview]').waitFor({ timeout: 3000 });
+  await page.locator('.sources-host').dispatchEvent('dragleave', { dataTransfer: drag });
+  await page.locator('.sources-host[data-preview]').waitFor({ state: 'detached', timeout: 3000 });
+  await drag.dispose();
+  await menuAction(app, 'Focus Mode');
+  await page.locator('.workspace[data-focus-mode]').waitFor();
+  assert.equal(await page.locator('[data-mode="hidden"]').count(), 3);
+  await page.screenshot({ path: join(work, 'focus.png') });
+  await page.getByRole('button', { name: 'Reveal Inspector' }).hover();
+  await page.getByRole('button', { name: 'Pin Inspector' }).waitFor({ timeout: 3000 });
+  await page.mouse.move(5, 5);
+  await menuAction(app, 'Focus Mode');
+  await page.locator('.workspace[data-focus-mode]').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('[data-mode="compact"]').count(), 3);
+  assert.equal(await page.evaluate(() => window.panelWrites.length), 6, 'focus restores the workspace without a preference write');
+  await page.getByRole('button', { name: 'Reveal Inspector' }).click();
+  await page.getByRole('button', { name: 'Pin Inspector' }).click();
+  await page.getByRole('separator', { name: 'Resize Inspector' }).waitFor();
+  assert.equal(await page.locator('[data-mode="expanded"]').count(), 1);
+  await setMode('Assets', 'Hidden');
+  await page.waitForFunction(() => window.panelWrites.at(-1)?.bottomHidden);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  assert.equal(await page.locator('[data-panel="left"]').getAttribute('data-mode'), 'compact');
+  assert.equal(await page.locator('[data-panel="right"]').getAttribute('data-mode'), 'expanded');
+  assert.equal(await page.locator('[data-panel="bottom"]').getAttribute('data-mode'), 'hidden');
+  await menuAction(app, 'Show Assets');
+  await page.locator('[data-panel="bottom"][data-mode="compact"]').waitFor();
+  console.log('Compact panels, hover overlays, pinning and Focus Mode passed', work);
 } finally { await closeApp(app); }

@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ActionMenu, Submenu } from './ActionMenu';
+import { Icon } from './Icon';
 import { gridColumns } from './desktop';
 import type { CanvasLayout } from './desktop';
 import type { PointerEvent } from 'react';
@@ -9,7 +11,22 @@ export function adjustsInspector(target: EventTarget | null) {
 }
 
 // `settings` is the height of Book settings above the spread list, inside the project panel.
-type Side = 'left' | 'right' | 'bottom' | 'settings';
+const edges = ['left', 'right', 'bottom'] as const;
+type Edge = typeof edges[number];
+type Side = Edge | 'settings';
+type Mode = 'expanded' | 'compact' | 'hidden';
+const compactSize = { left: 72, right: 36, bottom: 72 };
+const names = { left: 'Sidebar', right: 'Inspector', bottom: 'Assets' };
+type Preferences = typeof initial & Partial<Record<`${Edge}Compact`, boolean>>;
+const hiddenKey = (side: Edge) => `${side}Hidden` as const;
+const compactKey = (side: Edge) => `${side}Compact` as const;
+export function panelMode(panels: Preferences, side: Edge): Mode {
+  return panels[hiddenKey(side)] ? 'hidden' : panels[compactKey(side)] ? 'compact' : 'expanded';
+}
+export function panelSpace(panels: Preferences, side: Edge) {
+  const mode = panelMode(panels, side);
+  return mode === 'hidden' ? 0 : mode === 'compact' ? compactSize[side] : panels[side];
+}
 const defaults = { left: 232, right: 276, bottom: 170, settings: 260 };
 const limits = { left: [220, 420], right: [260, 520], bottom: [170, 600], settings: [80, 1200] };
 // What the editor window's minimum size keeps room for: the canvas column at least `canvas` wide, or with Assets shown
@@ -19,14 +36,15 @@ const limits = { left: [220, 420], right: [260, 520], bottom: [170, 600], settin
 const minimum = { canvas: 240, assetsBar: 440, toolbar: 300, canvasHeight: 200, divider: 6, narrow: 1100, shrink: { left: 0.24, right: 0.29 } };
 /** The smallest content size, in CSS px, at which the editor's shown panels fit. `chrome` is the height of the toolbar
  *  and status bar. Collapsed panels need no room, so collapsing them lets the window get smaller. */
-export function editorMinimumSize(panels: typeof initial, chrome: number) {
-  const center = panels.bottomHidden ? minimum.canvas : minimum.assetsBar;
-  const side = (key: 'left' | 'right', width: number) => panels[key + 'Hidden' as 'leftHidden' | 'rightHidden'] ? 0
+export function editorMinimumSize(panels: Preferences, chrome: number) {
+  const bottom = panelMode(panels, 'bottom');
+  const center = bottom === 'expanded' ? minimum.assetsBar : minimum.canvas;
+  const side = (key: 'left' | 'right', width: number) => panelMode(panels, key) !== 'expanded' ? panelSpace(panels, key)
     : (width > minimum.narrow ? panels[key] : Math.min(panels[key], minimum.shrink[key] * width)) + minimum.divider;
   // Every width from `narrow` down to the first that does not fit fits too: past it, the panels only grow.
   let width = minimum.narrow;
   while (width > minimum.toolbar && width - 1 - side('left', width - 1) - side('right', width - 1) >= center) width--;
-  return { width, height: Math.ceil(chrome) + minimum.canvasHeight + (panels.bottomHidden ? 0 : limits.bottom[0] + minimum.divider) };
+  return { width, height: Math.ceil(chrome) + minimum.canvasHeight + (bottom === 'expanded' ? limits.bottom[0] + minimum.divider : panelSpace(panels, 'bottom')) };
 }
 // Which way a drag or arrow key grows a panel: the side panels and Book settings grow away from their edge, Sources
 // grows upwards.
@@ -37,13 +55,14 @@ const initial = { ...defaults, leftHidden: false, rightHidden: false, bottomHidd
 function bounded(side: Side, value: number) {
   return Math.max(limits[side][0], Math.min(limits[side][1], value));
 }
-function restore() {
+function restore(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
     return { left: Number.isFinite(saved.left) ? bounded('left', saved.left) : initial.left,
       right: Number.isFinite(saved.right) ? bounded('right', saved.right) : initial.right,
       bottom: Number.isFinite(saved.bottom) ? bounded('bottom', saved.bottom) : initial.bottom,
       settings: Number.isFinite(saved.settings) ? bounded('settings', saved.settings) : initial.settings,
+      leftCompact: saved.leftCompact === true, rightCompact: saved.rightCompact === true, bottomCompact: saved.bottomCompact === true,
       leftHidden: saved.leftHidden === true, rightHidden: saved.rightHidden === true, bottomHidden: saved.bottomHidden === true };
   } catch { return initial; }
 }
@@ -60,14 +79,114 @@ export function usePanels(resizing = false) {
     if (resizing) return;
     try { localStorage.setItem(key, JSON.stringify(panels)); } catch { /* Preferences are optional. */ }
   }, [panels, resizing]);
-  const hiddenKey = (side: Exclude<Side, 'settings'>) => (side + 'Hidden') as 'leftHidden' | 'rightHidden' | 'bottomHidden';
-  const toggle = (side: Exclude<Side, 'settings'>) => setPanels((value) => ({ ...value, [hiddenKey(side)]: !value[hiddenKey(side)] }));
-  const show = (side: Exclude<Side, 'settings'>) => setPanels((value) => value[hiddenKey(side)] ? { ...value, [hiddenKey(side)]: false } : value);
+  // Focus and previews never overwrite the window's saved workspace.
+  const [focusMode, setFocusMode] = useState(false);
+  const [preview, setPreview] = useState<Edge>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const keyboard = useRef(false);
+  const cancel = () => clearTimeout(timer.current);
+  const dismiss = () => { cancel(); setPreview(undefined); };
+  useEffect(() => cancel, []);
+  useEffect(() => {
+    if (!preview) return;
+    const selector = '[data-panel="' + preview + '"]';
+    if (keyboard.current) document.querySelector<HTMLElement>(selector + ' .panel-peek-head button')?.focus({ preventScroll: true });
+    // Let fields, popovers and inline editors consume their own Escape first.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      dismiss();
+      if (keyboard.current) requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>(selector + '[data-mode="compact"] .panel-handle')?.focus({ preventScroll: true }));
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [preview]);
+  const focus = () => { dismiss(); setFocusMode(value => !value); };
+  const choose = (side: Edge, mode: Mode) => {
+    dismiss();
+    setFocusMode(false);
+    setPanels(value => panelMode(value, side) === mode ? value : { ...value, [hiddenKey(side)]: mode === 'hidden',
+      [compactKey(side)]: mode === 'hidden' ? value[compactKey(side)] : mode === 'compact' });
+  };
+  const toggle = (side: Edge) => {
+    const reveal = focusMode || panels[hiddenKey(side)];
+    choose(side, reveal ? (panels[compactKey(side)] ? 'compact' : 'expanded') : 'hidden');
+  };
+  const show = (side: Edge) => choose(side, 'expanded');
+  const effective = { ...panels, bottom: Math.min(panels.bottom, bottomMaximum),
+    ...(focusMode ? { leftHidden: true, rightHidden: true, bottomHidden: true } : {}) };
+  function surface(side: Edge) {
+    const mode = panelMode(effective, side);
+    const peeking = preview === side;
+    const visible = peeking || mode === 'expanded' || (mode === 'compact' && side !== 'right');
+    const reveal = (fromKeyboard = false) => {
+      cancel();
+      keyboard.current = fromKeyboard;
+      setPreview(side);
+    };
+    const hover = () => {
+      cancel();
+      timer.current = setTimeout(() => {
+        // Passing the pointer across an edge must never take a draft away from its field.
+        if (document.activeElement?.matches('input, textarea, select, [contenteditable], iframe')) return;
+        reveal();
+      }, 280);
+    };
+    const leave = (host: HTMLElement) => {
+      cancel();
+      if (!peeking) return;
+      timer.current = setTimeout(() => {
+        const active = document.activeElement;
+        if (active && host.contains(active) && active.matches('input, select, textarea, [contenteditable], :focus-visible')) return;
+        setPreview(current => current === side ? undefined : current);
+      }, 250);
+    };
+    const props = {
+      'data-panel': side, 'data-mode': mode, 'data-preview': peeking || undefined,
+      onMouseEnter: () => { if (peeking) cancel(); },
+      onMouseLeave: (event: React.MouseEvent<HTMLElement>) => leave(event.currentTarget),
+      onBlur: (event: React.FocusEvent<HTMLElement>) => {
+        if (peeking && !event.currentTarget.matches(':hover') && !event.currentTarget.contains(event.relatedTarget)) leave(event.currentTarget);
+      },
+      onDragLeave: (event: React.DragEvent<HTMLElement>) => {
+        if (peeking && !event.currentTarget.contains(event.relatedTarget as Node | null)) leave(event.currentTarget);
+      },
+      onDragOver: () => { if (peeking) cancel(); },
+    };
+    const handle = peeking ? <div className="panel-peek-head" data-adjust-inspector={side === 'right' || undefined}>
+      <strong>{names[side]}</strong>
+      <button type="button" aria-label={'Pin ' + names[side]} title="Keep open" onClick={() => show(side)}><Icon name="pin" /> Pin</button>
+      <button type="button" aria-label={'Dismiss ' + names[side]} title="Dismiss" onClick={dismiss}><Icon name="close" /></button>
+    </div> : mode !== 'expanded' ? <button type="button" className="panel-handle" aria-label={'Reveal ' + names[side]}
+      data-adjust-inspector={side === 'right' || undefined} title={'Reveal ' + names[side]} tabIndex={mode === 'hidden' ? -1 : 0}
+      onMouseEnter={hover} onMouseLeave={cancel} onClick={event => reveal(event.detail === 0)}
+      onDragEnter={hover} onDragLeave={cancel} onDragOver={event => event.preventDefault()}>
+      <Icon name={side === 'left' ? 'sidebarLeft' : side === 'right' ? 'sidebarRight' : 'chevronUp'} size={16} />
+      {mode === 'compact' && side === 'right' && <span>Inspector</span>}
+    </button> : null;
+    return { props, handle, visible, expanded: mode === 'expanded' };
+  }
   const resize = (side: Side, size: number) => setPanels((value) => {
     const next = side === 'bottom' ? Math.min(bottomMaximum, bounded(side, size)) : bounded(side, size);
     return value[side] === next ? value : { ...value, [side]: next };
   });
-  return { panels: { ...panels, bottom: Math.min(panels.bottom, bottomMaximum) }, bottomMaximum, toggle, show, resize };
+  return { panels: effective, bottomMaximum, toggle, show, resize, choose, focus, focusMode, surface };
+}
+
+export function WorkspaceMenu({ panels, focusMode, focus, choose }: {
+  panels: Preferences; focusMode: boolean; focus: () => void; choose: (side: Edge, mode: Mode) => void;
+}) {
+  return <div data-adjust-inspector title="Workspace">
+    <ActionMenu className="workspace-menu" label={<><Icon name="workspace" size={17} /><span className="visually-hidden">Workspace</span></>}>
+      {edges.map(side => <Submenu key={side} label={names[side]}>
+        {(['expanded', 'compact', 'hidden'] as const).map(mode => <button key={mode} aria-checked={panelMode(panels, side) === mode}
+          onClick={() => choose(side, mode)}>{mode === 'expanded' ? 'Expanded' : mode === 'compact' ? 'Compact' : 'Hidden'}</button>)}
+      </Submenu>)}
+      <hr />
+      <button aria-checked={focusMode} onClick={focus}>Focus Mode</button>
+    </ActionMenu>
+  </div>;
 }
 export function PanelDivider({ side, size, maximum = limits[side][1], resize, onResizing }: {
   side: Side; size: number; maximum?: number; resize: (side: Side, size: number) => void; onResizing: (active: boolean) => void;

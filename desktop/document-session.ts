@@ -291,6 +291,7 @@ export class DocumentSession {
   sidebar = true;
   inspector = true;
   sources = true;
+  focusMode = false;
   guides = false;
   menuState?: BookMenuState;
   layout: CanvasLayout = { mode: 'vertical', columns: 2 };

@@ -19,3 +19,30 @@ test('collapsing panels lowers the editor minimum, down to what the toolbar need
   assert.deepEqual(editorMinimumSize({ ...open, leftHidden: true, rightHidden: true, bottomHidden: true }, chrome), { width: 300, height: chrome + 200 });
   assert.equal(editorMinimumSize({ ...open, bottomHidden: true }, chrome).width, Math.ceil((240 + 12) / 0.47));
 });
+
+test('compact side panels contribute their fixed widths without dividers', () => {
+  assert.equal(editorMinimumSize({ ...open, leftCompact: true, rightHidden: true }, chrome).width, 440 + 72);
+  assert.equal(editorMinimumSize({ ...open, leftHidden: true, rightCompact: true }, chrome).width, 440 + 36);
+});
+
+test('compact Assets needs 72 px of height and only the canvas width', () => {
+  assert.deepEqual(editorMinimumSize({ ...open, leftCompact: true, rightCompact: true, bottomCompact: true }, chrome), {
+    width: 240 + 72 + 36,
+    height: chrome + 200 + 72,
+  });
+  assert.equal(editorMinimumSize({ ...open, leftHidden: true, rightHidden: true, bottomCompact: true }, chrome).width, 300);
+});
+
+test('hidden panels take precedence over compact panels', () => {
+  assert.equal(editorMinimumSize({ ...open, leftHidden: true, leftCompact: true, rightCompact: true }, chrome).width, 440 + 36);
+  assert.equal(editorMinimumSize({ ...open, rightHidden: true, leftCompact: true, rightCompact: true }, chrome).width, 440 + 72);
+  assert.deepEqual(editorMinimumSize({
+    ...open,
+    leftHidden: true,
+    rightHidden: true,
+    bottomHidden: true,
+    leftCompact: true,
+    rightCompact: true,
+    bottomCompact: true,
+  }, chrome), { width: 300, height: chrome + 200 });
+});

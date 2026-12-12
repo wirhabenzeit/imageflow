@@ -20,6 +20,8 @@ const icons = {
   spreadLayout: 'M2 3h12v10H2z',
   pageLayout: 'M4.5 3h7v10h-7z',
   pageLayouts: 'M1.5 3h5.25v10H1.5zM9.25 3h5.25v10H9.25z',
+  workspace: 'M1.5 2.5h13v11h-13zM5 3v10M11 3v10M5 10h6',
+  pin: 'M8 2l6 6-2 1-2-1-3 4-3-3 4-3-1-2zM5.5 10.5L2 14',
   sidebarLeft: 'M3 3h10v10H3zM6 3v10',
   sidebarRight: 'M3 3h10v10H3zM10 3v10',
   // The editor panel under the canvas.

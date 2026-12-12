@@ -576,8 +576,6 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .workspace > .panel-divider:nth-child(4), .workspace > div:nth-child(4) { grid-column: 4; }
 .inspector-host { grid-column: 5; min-width: 0; min-height: 0; overflow: clip; }
 .inspector-host > .inspector { width: var(--right-content, 276px); height: 100%; transition: opacity 160ms, transform 220ms; border: 0; background: var(--inspector-surface); }
-.project-panel.is-collapsed .project-panel-content { opacity: 0; transform: translateX(-16px); }
-.inspector-host.is-collapsed > .inspector { opacity: 0; transform: translateX(16px); }
 .panel-divider { cursor: col-resize; touch-action: none; background: var(--segment-surface); min-height: 0; border-inline: 1px solid var(--edge); }
 .panel-divider:hover, .panel-divider:focus-visible { background: var(--selection-border); outline: none; }
 .inspector, .thumbs-scroll, .canvas, .document-settings > .panel-section-body { scrollbar-gutter: stable; }
@@ -1005,7 +1003,6 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 
 /* The Sources panel grows upward; its fixed-size tiles wrap into additional rows. */
 .sources-host { min-width: 0; min-height: 0; }
-.sources-host[aria-hidden="true"] { visibility: hidden; pointer-events: none; }
 .sources-host > .sources { height: 100%; min-height: 0; }
 .panel-divider-bottom { cursor: row-resize; border-inline: 0; border-block: 1px solid var(--edge); }
 /* Transient status has a reserved home; normal operation stays quiet. */
@@ -1495,3 +1492,70 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .selection-editor .text-source-menu svg:last-child { margin-left: auto; }
 .selection-editor .photo-settings { margin-top: 12px; border-top: 1px solid var(--edge); padding-top: 4px; }
 .studio .selection-editor .inspect-caption { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Only the saved panel mode sets the grid tracks. Previews overhang their own track. */
+.workspace, .workspace-center { position: relative; }
+.workspace { grid-template-rows: minmax(0, 1fr); }
+.workspace > [data-panel] { grid-row: 1; }
+.sources-host { grid-row: 3; }
+[data-panel] { position: relative; box-sizing: border-box; }
+.studio .workspace-menu button, .studio .panel-handle, .studio .panel-peek-head button {
+  display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--icon-color);
+  background: transparent; box-shadow: none; border: 0; min-height: 0; padding: 0;
+}
+.studio .workspace-menu button { width: 30px; height: 30px; }
+.studio .workspace-menu button:hover, .studio .panel-peek-head button:hover, .studio .panel-handle:hover { background: var(--subtle-hover); color: var(--text); }
+@media (max-width: 540px) {
+  .toolbar { padding-inline: 6px; gap: 4px; }
+  .toolbar-actions { gap: 2px; }
+  .toolbar .history { margin-left: 2px; padding-left: 2px; }
+  .toolbar .project-identity { display: none; }
+}
+[data-panel][data-mode="hidden"]:not([data-preview]) { overflow: visible; z-index: 9; }
+[data-panel][data-mode="hidden"]:not([data-preview]) > :not(.panel-handle),
+.inspector-host[data-mode="compact"]:not([data-preview]) > :not(.panel-handle) { visibility: hidden; pointer-events: none; opacity: 0; }
+.studio [data-mode="hidden"] > .panel-handle { position: absolute; top: 0; height: 100%; width: 5px; opacity: 0; }
+[data-panel="left"] > .panel-handle { left: 0; }
+[data-panel="right"] > .panel-handle { right: 0; }
+.studio [data-panel="bottom"][data-mode="hidden"] > .panel-handle { top: auto; bottom: 0; left: 0; width: 100%; height: 5px; }
+[data-panel][data-mode="compact"]:not([data-preview]) { background: var(--sidebar-surface); }
+.studio [data-mode="compact"] > .panel-handle { position: absolute; top: 0; width: 100%; height: 32px; border-radius: 0; }
+.panel-handle svg { flex-shrink: 0; pointer-events: none; }
+.project-panel[data-mode="compact"]:not([data-preview]) { padding-top: 32px; border-right: 1px solid var(--edge); }
+.project-panel[data-mode="compact"]:not([data-preview]) .project-panel-content { width: 100%; }
+.project-panel[data-mode="compact"]:not([data-preview]) .project-panel-content > :not(.thumbs-scroll),
+.project-panel[data-mode="compact"]:not([data-preview]) .spread-thumb-label .name { display: none; }
+.project-panel[data-mode="compact"]:not([data-preview]) .thumbs-scroll { scrollbar-gutter: auto; scrollbar-width: none; }
+.project-panel[data-mode="compact"]:not([data-preview]) .spread-thumb-label { justify-content: center; font-size: 10px; gap: 2px; }
+.studio .inspector-host[data-mode="compact"] > .panel-handle { height: 100%; flex-direction: column; justify-content: start; padding-top: 10px; gap: 10px; border-left: 1px solid var(--edge); }
+.inspector-host .panel-handle span { writing-mode: vertical-rl; font-size: 11px; font-weight: 500; pointer-events: none; }
+.sources-host[data-mode="compact"]:not([data-preview]) { padding-left: 32px; overflow: clip; }
+.studio .sources-host[data-mode="compact"] > .panel-handle { width: 32px; height: 100%; left: 0; }
+.sources-host[data-mode="compact"]:not([data-preview]) .sources { grid-template-rows: minmax(0, 1fr); }
+.sources-host[data-mode="compact"]:not([data-preview]) :is(.sources-bar, .photo-group-heading-track, .asset-status-bar, .source-marks, .asset-filter-tokens) { display: none; }
+.sources-host[data-mode="compact"]:not([data-preview]) .photo-strip-group { grid-template-rows: minmax(0, 1fr); }
+.sources-host[data-mode="compact"]:not([data-preview]) .source-items { gap: 8px; padding: 6px; scrollbar-width: thin; }
+.sources-host[data-mode="compact"]:not([data-preview]) .photo-group-items { gap: 5px; }
+.sources-host[data-mode="compact"]:not([data-preview]) .source-photo { min-width: 32px; max-width: 120px; }
+[data-panel][data-preview] {
+  z-index: 12; box-shadow: 0 3px 24px #0003, 0 0 0 1px var(--edge); padding-top: 34px;
+  background: var(--sidebar-surface);
+}
+.project-panel[data-preview] { justify-self: start; width: min(var(--left-content), 100vw); }
+.inspector-host[data-preview] { justify-self: end; width: min(var(--right-content), 100vw); }
+.sources-host[data-preview] { align-self: end; height: min(calc(var(--bottom-content) + 34px), 80vh); }
+[data-preview] > .project-panel-content, [data-preview] > .inspector { width: 100%; }
+[data-preview] > .selection-inspector { top: 34px; }
+.panel-peek-head { position: absolute; inset: 0 0 auto; height: 34px; border-bottom: 1px solid var(--edge);
+  display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; font-size: 12px; }
+.panel-peek-head strong { margin-right: auto; }
+.studio .panel-peek-head button { min-width: 24px; padding: 0 5px; height: 24px; }
+/* A preview can be opened in a narrower canvas than the expanded Assets minimum.
+   Keep the filter popover free to open above the bar. */
+@container (max-width: 439px) {
+  .sources-host[data-preview] .sources-bar { flex-wrap: wrap; height: auto; min-height: 38px; gap: 4px; padding: 4px 8px; }
+  .sources-host[data-preview] .sources-bar > .segmented { flex-basis: 100%; }
+}
+.sources-host[data-preview] .sources { grid-template-rows: auto minmax(0, 1fr); }
+.sources-host[data-preview] .sources-bar { min-height: 38px; }
+.workspace[data-focus-mode] .panel-handle { cursor: default; }
