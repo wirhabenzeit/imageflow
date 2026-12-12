@@ -172,7 +172,9 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
 
   if (remote === null) return <main className="studio sync-window sync-window-off" aria-label="Synced Books">
     <p>Sync is off on this Mac.</p><button onClick={() => void api?.showSettings('sync')}>Set Up Sync…</button></main>;
-  return <main className="studio sync-window" aria-label="Synced Books" aria-busy={recents === undefined || remote === undefined}>
+  const loading = remote === undefined || (recents === undefined && !error);
+  const emptyMessage = loading ? 'Looking for books…' : !listing || !recents ? 'Couldn’t load the book list.' : `No books on this Mac or in ${name}.`;
+  return <main className="studio sync-window" aria-label="Synced Books" aria-busy={loading}>
     <div className="sync-table" role="table" aria-label="Synced books">
       <div className="sync-row sync-head" role="row">
         <span role="columnheader" aria-label="Cover" /><span role="columnheader">Book</span><span role="columnheader" className="sync-size">{icloud ? 'In iCloud' : 'In sync'}</span>
@@ -187,7 +189,7 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
           disabled={!settings || (row.kind === 'local' && (switching[row.book.id] || row.state === 'checking'))} turn={() => { if (row.kind === 'local') void turn(row); }}
           act={(action) => act(row, action)}
           renaming={row.kind === 'local' && renaming === row.book.id ? (title) => void rename(row.book, title) : undefined} cancel={() => { const bookId = bookIdOf(row); if (bookId) void library({ action: 'cancel-download', bookId }); }} menu={(point) => void menu(row, point)} />)}
-        {recents && remote !== undefined && !rows.length && <p className="sync-empty">No books on this Mac or in {name}.</p>}
+        {!rows.length && <p className="sync-empty" role="status">{emptyMessage}</p>}
       </div>
     </div>
     <TemplateProblem status={templates} here={api ? async () => {
