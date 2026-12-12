@@ -33,6 +33,11 @@ try {
   await page.keyboard.press('Home');
   await page.waitForFunction(() => window.panelWrites.length === 3);
   assert.equal(Number(await divider.getAttribute('aria-valuenow')), 232);
+  // Keyboard resizing animates the grid. Wait for its final width before measuring click coordinates.
+  await page.locator('.workspace').evaluate(async workspace => {
+    workspace.getBoundingClientRect();
+    await Promise.all(workspace.getAnimations().map(animation => animation.finished));
+  });
   // data-current marks the newest frame, which may still be loading behind the shown one; hover a rendered one.
   await page.waitForSelector('.book-frame-book[data-current][data-ready]', { state: 'attached', timeout: 30000 });
   const sheet = page.frameLocator('.book-frame-book[data-current]').locator('.if-spread-container[data-spread]').nth(2);
@@ -47,6 +52,13 @@ try {
   assert.equal(await page.locator('.sheet-hover').count(), 0);
   console.log('Panel persistence, keyboard sizing, canvas hover and selection passed.');
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const capture = async name => {
+    for (const colorScheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await page.screenshot({ path: join(work, name + '-' + colorScheme + '.png') });
+    }
+  };
+  await capture('expanded');
   const setMode = async (name, mode) => {
     await app.evaluate(({ Menu }, { name, mode }) => {
       Menu.prototype.popup = function ({ callback }) {
@@ -66,7 +78,7 @@ try {
   await page.waitForFunction(() => window.panelWrites.length === 6);
   await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
   await page.waitForTimeout(600);
-  await page.screenshot({ path: join(work, 'compact.png') });
+  await capture('compact');
   const canvasSize = () => page.locator('.canvas').evaluate(node => [node.offsetLeft, node.offsetTop, node.clientWidth, node.clientHeight,
     node.scrollLeft, node.scrollTop, document.querySelector('.canvas-zoom-value').textContent]);
   const before = await canvasSize();
@@ -121,5 +133,19 @@ try {
   assert.equal(await page.locator('[data-panel="bottom"]').getAttribute('data-mode'), 'hidden');
   await menuAction(app, 'Show Assets');
   await page.locator('[data-panel="bottom"][data-mode="compact"]').waitFor();
+  // All controls, including the cover export menu and zoom, must fit in Focus Mode.
+  await menuAction(app, 'Focus Mode');
+  await page.locator('.workspace[data-focus-mode]').waitFor();
+  const editorWindow = await app.browserWindow(page);
+  await editorWindow.evaluate(w => w.setSize(300, w.getSize()[1]));
+  await page.waitForFunction(() => innerWidth === 300);
+  await page.locator('.toolbar').screenshot({ path: join(work, 'toolbar-minimum.png') });
+  const buttons = await page.locator('.toolbar button:visible').evaluateAll(nodes => nodes.map(node => {
+    const { left, right } = node.getBoundingClientRect();
+    return { left, right, label: node.getAttribute('aria-label') || node.textContent };
+  }));
+  assert.ok(buttons.every(({ left, right }) => left >= 0 && right <= 300), JSON.stringify(buttons));
+  const zoomIn = buttons.find(button => button.label === 'Zoom book in');
+  assert.ok(zoomIn.right <= buttons.find(button => button.label === 'Presentation').left, JSON.stringify(buttons));
   console.log('Compact panels, hover overlays, pinning and Focus Mode passed', work);
 } finally { await closeApp(app); }

@@ -24,6 +24,7 @@
   --segment-selected: #fff;
   --segment-hover: #ffffff50;
   --selection-surface: #e0eaf5;
+  --selection-ink: #0054ad;
   --selection-border: #aec3d9;
   --in-view: #b0c1d4;
   --focus-ring: #0069d9;
@@ -83,6 +84,7 @@
     --segment-selected: #626262;
     --segment-hover: #ffffff14;
     --selection-surface: #244c70;
+    --selection-ink: #a4d4ff;
     --selection-border: #5795d2;
     --in-view: #54799c;
     --focus-ring: #76bdff;

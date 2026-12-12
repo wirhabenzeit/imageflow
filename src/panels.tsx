@@ -177,8 +177,9 @@ export function usePanels(resizing = false) {
 export function WorkspaceMenu({ panels, focusMode, focus, choose }: {
   panels: Preferences; focusMode: boolean; focus: () => void; choose: (side: Edge, mode: Mode) => void;
 }) {
-  return <div data-adjust-inspector title="Workspace">
-    <ActionMenu className="workspace-menu" label={<><Icon name="workspace" size={17} /><span className="visually-hidden">Workspace</span></>}>
+  return <div className="workspace-picker" data-adjust-inspector data-focus-mode={focusMode || undefined} title="Workspace">
+    <ActionMenu className="workspace-menu" label={<><Icon name="workspace" size={17} /><span className="visually-hidden">Workspace</span>
+      <span className="workspace-label" aria-hidden="true">{focusMode ? 'Focus Mode' : 'Workspace'} <Icon name="chevron" size={12} /></span></>}>
       {edges.map(side => <Submenu key={side} label={names[side]}>
         {(['expanded', 'compact', 'hidden'] as const).map(mode => <button key={mode} aria-checked={panelMode(panels, side) === mode}
           onClick={() => choose(side, mode)}>{mode === 'expanded' ? 'Expanded' : mode === 'compact' ? 'Compact' : 'Hidden'}</button>)}

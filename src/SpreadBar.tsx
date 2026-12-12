@@ -12,7 +12,7 @@ const buttons = [
 
 export function SpreadBar({ state, run }: { state: BookMenuState; run: (command: SpreadCommand) => void }) {
   return <div className="spread-bar">
-    <span className="eyebrow">Spreads</span>
+    <strong>Spreads</strong>
     <div className="icon-actions">
       {buttons.map(([id, name, icon, shortcut]) => {
         const { label, enabled } = commandState(id, state);

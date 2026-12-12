@@ -2577,6 +2577,16 @@ export function App() {
           <button aria-label="Undo" title={undoCommand.label} disabled={!undoCommand.enabled} onClick={() => undo('undo')}><Icon name="undo" /></button>
           <button aria-label="Redo" title={redoCommand.label} disabled={!redoCommand.enabled} onClick={() => undo('redo')}><Icon name="redo" /></button>
         </div>}
+        {summary && <div className="canvas-zoom-controls" role="toolbar" aria-label="Book zoom">
+          <button type="button" aria-label="Zoom book out" title="Zoom Out (⌘−)" disabled={!(canvasReady || agentRendering) || zoom <= .3}
+            onClick={() => setZoom((value) => value / 1.2)}><Icon name="minus" /></button>
+          <button type="button" className="canvas-zoom-value" aria-label={zoom === 1 ? 'Fit' : 'Return to Fit'}
+            aria-description={zoom === 1 ? undefined : Math.round(zoom * 100) + '% of Fit'}
+            title={zoom === 1 ? 'Book fits the view' : 'Return to Fit (⌘9) · Hold Space and drag to pan'}
+            disabled={zoom === 1} onClick={() => setZoom(1)}>{zoom === 1 ? 'Fit' : Math.round(zoom * 100) + '%'}</button>
+          <button type="button" aria-label="Zoom book in" title="Zoom In (⌘+)" disabled={!(canvasReady || agentRendering) || zoom >= 3}
+            onClick={() => setZoom((value) => value * 1.2)}><Icon name="plus" /></button>
+        </div>}
       </div>
       <div className="toolbar-actions">
         <button className="toolbar-icon" aria-label="Presentation" title="Presentation (⇧W)" disabled={!commandState('presentation', menuState).enabled} onClick={() => act('presentation')}><Icon name="play" /></button>
@@ -2700,14 +2710,6 @@ export function App() {
       {leftPanel.expanded ? <PanelDivider side="left" size={panels.left} resize={resizePanel} onResizing={setResizing} /> : <div />}
       <div className="workspace-center">
         <div ref={canvasWrap} className="canvas-wrap">
-          {summary && <div className="canvas-zoom-controls" role="toolbar" aria-label="Book zoom">
-            <button type="button" aria-label="Zoom book out" title="Zoom Out (⌘−)" disabled={!(canvasReady || agentRendering) || zoom <= .3}
-              onClick={() => setZoom((value) => value / 1.2)}><Icon name="minus" /></button>
-            <span className="canvas-zoom-value" title={zoom > 1 ? 'Zoom relative to Fit. Hold Space and drag to pan.' : 'Zoom relative to the fitted view'}>{zoom === 1 ? 'Fit' : Math.round(zoom * 100) + '%'}</span>
-            <button type="button" aria-label="Zoom book in" title="Zoom In (⌘+)" disabled={!(canvasReady || agentRendering) || zoom >= 3}
-              onClick={() => setZoom((value) => value * 1.2)}><Icon name="plus" /></button>
-            {zoom !== 1 && <button type="button" className="canvas-return-fit" onClick={() => setZoom(1)} title="Restore the fitted view and reading position (⌘9)">Return to Fit</button>}
-          </div>}
           <main ref={canvas} className={'canvas' + (geometry?.columns ? ' canvas-grid' : '')} aria-label="Book preview" tabIndex={0} aria-busy={updating || undefined} data-zoomed={zoom > 1 || undefined}
             data-pan-ready={canvasGestures.panReady || undefined} data-panning={canvasGestures.panning || undefined} onScroll={() => { rememberViewAnchor(); measureView(); }}
             onContextMenu={(event) => void canvasMenu(event)} onBlur={(event) => { delete event.currentTarget.dataset.pointerFocus; }} onKeyDown={(event) => {
