@@ -399,6 +399,9 @@ try {
   await ready(page);
   await menuAction(app, 'Show Inspector');
   await layouts.waitFor();
+  // Hovering an Inspector row outlines its box. On a hosted runner the real pointer can rest over a row once the
+  // Inspector shows, so put the pointer on the canvas before checking the drop outline.
+  await page.locator('.canvas').hover({ position: { x: 4, y: 4 } });
   // A group drop replaces its explicit target, reports a partial placement, and clears the drag outline.
   const dropPhoto = await page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();
   const dataTransfer = await page.evaluateHandle(() => {
