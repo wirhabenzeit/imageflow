@@ -155,12 +155,12 @@ try {
   assert.equal(await instance(), 'first', 'the editor was not remounted by saving');
   const camera = await inline.locator('body').evaluate(() => document.querySelector('.maplibregl-canvas') !== null);
   assert.ok(camera);
-  // The page's other map settings are in the toolbar; changing one keeps the same editor and its view.
+  // The page's other map settings are in the inspector; changing one keeps the same editor and its view.
   const toolbar = w.getByRole('toolbar', { name: 'Edit map' });
-  await toolbar.getByRole('combobox', { name: 'Map style' }).selectOption('bright');
+  await w.locator('.selection-editor').getByRole('combobox', { name: 'Map style' }).selectOption('bright');
   for (let i = 0; i < 50 && (await saved()).style !== 'bright'; i++) await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal((await saved()).style, 'bright');
-  assert.equal(await instance(), 'first', 'a toolbar control keeps the editor');
+  assert.equal(await instance(), 'first', 'an inspector control keeps the editor');
   const view = await saved();
   assert.equal(view.longitude, zoomed.longitude, 'the style change kept the view');
 

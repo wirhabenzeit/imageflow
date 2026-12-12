@@ -1,3 +1,4 @@
+import { adjustsInspector } from './panels';
 import { composingKey } from './editor-keys';
 import { DoneButton } from './EditingBar';
 import { Icon } from './Icon';
@@ -19,9 +20,9 @@ import type { Dimensions, Placement, Turn } from './spread';
 // A box the template draws with a render callback (`custom`) is not covered by a plain copy of the photo: the book frame
 // draws the gesture's placement through the template (`preview`), and the frame here only takes the gestures, so the
 // template's mask or artwork follows the crop. The faded photo still shows around the frame.
-export function CropEditor({ label, frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, custom = false, preview, children }: {
+export function CropEditor({ label, frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, inspectorHost, inspector, custom = false, preview, children }: {
   // The box's label, which names the toolbar as the other bars are named: "Edit Main photo".
-  label: string;
+  label: string; inspectorHost?: HTMLElement | null; inspector?: ReactNode;
   frame: Rect; photo: Dimensions; src: string; placement?: Placement; toolbarHost?: HTMLElement | null;
   // Backspace or Delete: takes the photo out of its box (UI-020), as Remove photo does.
   remove?: () => void;
@@ -39,6 +40,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   latest.current = placement;
   const window_ = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
+  const controls = (node: Node) => toolbar.current?.contains(node) || inspectorHost?.contains(node);
   const drag = useRef<{ x: number; y: number; start: Placement } | undefined>(undefined);
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -65,7 +67,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
     // A value being typed in one of the toolbar's fields applies, as it does on leaving the field. A press outside
     // gets here before the field loses focus, and the field is gone before it would.
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && toolbar.current?.contains(focused)) focused.blur();
+    if (focused instanceof HTMLElement && controls(focused)) focused.blur();
     if (pending.current) commit();
     close();
   }
@@ -166,7 +168,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
       return;
     }
     if (control) {
-      if (event.key === 'Escape' && toolbar.current?.contains(control)) {
+      if (event.key === 'Escape' && controls(control)) {
         event.preventDefault();
         event.stopPropagation();
         // Escape is Done here.
@@ -207,7 +209,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   // Pressing anywhere outside the photo and its toolbar deselects it; what was pressed then handles the click.
   const outside = useEffectEvent((event: PointerEvent) => {
     const target = event.target as Node;
-    if (settling || window_.current?.contains(target) || toolbar.current?.contains(target)) return;
+    if (settling || adjustsInspector(target) || window_.current?.contains(target) || controls(target)) return;
     finish();
   });
   useEffect(() => {
@@ -239,6 +241,11 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
       {!custom && <img src={src} alt="" draggable={false} style={{ left: left - frame.x, top: top - frame.y, ...image }} />}
     </div>
+    {!settling && inspectorHost && createPortal(<section className="inspector selection-editor" aria-label={'Edit ' + label}
+      onPointerDown={event => event.stopPropagation()}>
+      <div className="ep-head"><span>{label}</span><button type="button" className="primary" onClick={finish}>Done</button></div>
+      {inspector}
+    </section>, inspectorHost)}
     {!settling && toolbarHost && createPortal(<div ref={toolbar} className="item-controls editing-bar crop-toolbar" role="toolbar" aria-label={'Edit ' + label}
       onPointerDown={(event) => event.stopPropagation()}>
       <button type="button" aria-label="Zoom out" title="Zoom Out (−)" onClick={zoomButton(1 / 1.25)}><Icon name="minus" /></button>

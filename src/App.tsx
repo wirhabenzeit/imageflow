@@ -181,6 +181,7 @@ function EmptyBook({ template, writable, start }: { template?: TemplateInfo; wri
 
 export function App() {
   const api = window.imageflow;
+  const [inspectorHost, setInspectorHost] = useState<HTMLElement | null>(null);
   const [resizing, setResizing] = useState(false);
   const { panels, bottomMaximum, toggle: togglePanelState, show: showPanelState, resize: resizePanelState } = usePanels(resizing);
   const [summary, setSummary] = useState<ProjectSummary>();
@@ -1255,7 +1256,13 @@ export function App() {
     viewAnchor.current = captureViewAnchor(geometry.sheets, { x: range.left, y: range.top, width: range.right - range.left, height: range.bottom - range.top }, spreadId,
       Object.fromEntries(Object.entries(pageMap()).map(([id, pages]) => [id, pages[0]])));
   }
-  const togglePanel: typeof togglePanelState = (side) => { preserveViewAnchor(); togglePanelState(side); };
+  const togglePanel: typeof togglePanelState = (side) => {
+    // A keyboard toggle can move a field between the toolbar and inspector before it gets a blur.
+    const focused = document.activeElement;
+    if (side === 'right' && focused instanceof HTMLElement && focused.closest('.selection-editor, .crop-params, .inline-editor-fields')) focused.blur();
+    preserveViewAnchor();
+    togglePanelState(side);
+  };
   const showPanel: typeof showPanelState = (side) => { preserveViewAnchor(); showPanelState(side); };
   const resizePanel: typeof resizePanelState = (side, size) => { preserveViewAnchor(); resizePanelState(side, size); };
   // Book settings take the height the user gives them above the spread list, up to what leaves the list usable.
@@ -2503,13 +2510,32 @@ export function App() {
   // wait: they share the book view's render process, and would hold up the book they preview.
   const awaitingFirstRender = !lastReady && render?.state !== 'error';
   // Keep the inspector tied to the open editor without passing changing canvas geometry into the panel.
-  const currentEditor = cropping ?? editing;
+  const selectedCrop = cropping?.settling ? undefined : cropping;
+  const currentEditor = selectedCrop ?? editing;
   let currentContent: string | undefined;
   if (currentEditor && currentEditor.spread === activeSheet?.id && currentEditor.page === activePage) {
-    if (cropping) currentContent = 'photo:' + cropping.box;
+    if (selectedCrop) currentContent = 'photo:' + selectedCrop.box;
     else if (editing?.owner) currentContent = editing.owner.type + ':' + editing.owner.id;
-    else if (editTarget) currentContent = 'field:' + editTarget.edits.join(' ');
+    else if (inline) currentContent = 'field:' + inline.target.edits.join(' ');
   }
+  // Keep the layout picker mounted underneath the selection so returning to the page preserves
+  // its previews, scroll position and expanded sections. A hidden inspector uses the canvas controls.
+  const dock = !panels.rightHidden && currentContent && !selectedSource ? inspectorHost : null;
+  const cropSettings = cropping && summary && <>
+    {cropBox && Object.keys(cropBox.parameters).length > 0 && <div className={dock ? 'photo-settings' : 'crop-params'}>
+      <Fields compact={!dock} schema={cropBox.parameters} controls={cropBox.controls} values={cropState?.params ?? {}} update={(key, value) => edit(({ project }) => {
+        const state = editableSpread(sheetIn(project, cropping.spread), cropping.page);
+        if (state?.definition !== cropping.layout || state.boxes[cropping.box]?.photo !== cropPhoto) return;
+        state.boxes[cropping.box].params[key] = value;
+      }, cropBox.parameters[key].label + ' updated')} />
+    </div>}
+    {cropAttached.length > 0 && <div className={dock ? 'photo-settings' : 'crop-params'}>
+      <MarkedFields compact={!dock} project={summary.project} spread={sheetById(cropping.spread)!} page={cropping.page} template={templateOf(cropping.spread)!}
+        edits={cropAttached} edit={(change, notice) => edit((files) => {
+          if (editableSpread(sheetIn(files.project, cropping.spread), cropping.page)?.definition === cropping.layout) change(files);
+        }, notice)} />
+    </div>}
+  </>;
   const inspectorPanel = useMemo(() => (summary && activeSheet && <Inspector summary={summary} writable={writable}
         spread={activeSheet} page={activeSide} source={selectedSource} template={templateOf(activeSheet.id)} render={render ?? lastReady}
         usage={usage} quickLook={quickSource} focus={focusBox}
@@ -2564,7 +2590,7 @@ export function App() {
             <button disabled={!coverExportable} onClick={() => act('export', 'cover')}>Export Cover PDF…</button>
           </ActionMenu>}
         </div>
-        <button className="toolbar-icon" aria-label="Toggle Inspector" aria-pressed={!panels.rightHidden} title="Toggle Inspector (⌥⌘I)" disabled={!summary} onClick={() => togglePanel('right')}><Icon name="sidebarRight" /></button>
+        <button className="toolbar-icon" data-adjust-inspector aria-label="Toggle Inspector" aria-pressed={!panels.rightHidden} title="Toggle Inspector (⌥⌘I)" disabled={!summary} onClick={() => togglePanel('right')}><Icon name="sidebarRight" /></button>
       </div>
     </header>
     <div ref={workspace} inert={agentWorking === 'exclusive'} key={projectInstance} className="workspace"
@@ -2789,6 +2815,16 @@ export function App() {
                 inchesPerPixel={cropPrint && cropSheet ? cropPrint.width / cropSheet.width / 25.4 : undefined}
                 resolution={cropPrint?.resolution} save={saveCrop} close={deselectPhoto} remove={cropPhoto && writable ? removeCroppedPhoto : undefined}
                 custom={!!cropFrame.custom} preview={(placement) => setCropPreview(placement && { spread: cropping.spread, box: cropping.box, page: cropping.page, placement })}
+                inspectorHost={dock} inspector={<>
+                  <PhotoContent summary={summary} spread={scopeSpread(sheetById(cropping.spread), cropping.page)!} box={cropping.box}
+                    label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} inspect={source => { deselectPhoto(); choose(source); }} cropping
+                    change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />
+                  {summary.photoIndex[cropPhoto] && captionPrinted(cropping.layout, cropping.box, cropping.spread, cropping.page) !== false &&
+                    <button type="button" className="inspect-caption" aria-label="Edit caption" title={summary.photoIndex[cropPhoto].caption || 'Add caption…'} onClick={() => setCaptionRequest(last => ({
+                      spread: cropping.spread, page: cropping.page, box: cropping.box, at: (last?.at ?? 0) + 1
+                    }))}>{summary.photoIndex[cropPhoto].caption || 'Add caption…'}</button>}
+                  {cropSettings}
+                </>}
                 toolbarHost={canvasWrap.current}>
                 {/* The box's photo and its own parameters (such as Show caption) sit with the selected photo. Replacing or
                     removing the photo ends the selection. */}
@@ -2797,29 +2833,17 @@ export function App() {
                     label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} turn={turnCropped}
                     change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />
                 </div>}
-                {cropBox && Object.keys(cropBox.parameters).length > 0 && <div className="crop-params">
-                  <Fields compact schema={cropBox.parameters} controls={cropBox.controls} values={cropState?.params ?? {}} update={(key, value) => edit(({ project }) => {
-                    const state = editableSpread(sheetIn(project, cropping.spread), cropping.page);
-                    if (state?.definition !== cropping.layout || state.boxes[cropping.box]?.photo !== cropPhoto) return;
-                    state.boxes[cropping.box].params[key] = value;
-                  }, cropBox.parameters[key].label + ' updated')} />
-                </div>}
+                {!dock && cropSettings}
                 {cropPhoto && summary.photoIndex[cropPhoto] && <CaptionButton key={cropPhoto} summary={summary} photo={cropPhoto} usage={usage}
                   request={captionAsked(cropping.spread, cropping.box, cropping.page)} printed={captionPrinted(cropping.layout, cropping.box, cropping.spread, cropping.page)}
                   save={(text) => saveCaption({ spread: cropping.spread, box: cropping.box, page: cropping.page, layout: cropping.layout }, cropPhoto, text)} />}
-                {cropAttached.length > 0 && <div className="crop-params">
-                  <MarkedFields compact project={summary.project} spread={sheetById(cropping.spread)!} page={cropping.page} template={templateOf(cropping.spread)!}
-                    edits={cropAttached} edit={(change, notice) => edit((files) => {
-                      if (editableSpread(sheetIn(files.project, cropping.spread), cropping.page)?.definition === cropping.layout) change(files);
-                    }, notice)} />
-                </div>}
               </CropEditor>}
               {editing && inline && summary && textInline && <InlineTextEditor key={editing.session}
                 projectId={summary.id} book={summary.viewKey ?? summary.folder} project={summary.project} spread={editSpread ?? { ...inline.spread, definition: '' }} template={editTemplate ?? inline.template} target={inline.target}
                 zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={canvasReady} blocked={blockedInline || undefined}
                 edit={edit} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} />}
               {editing && inline && summary && !textInline && <EditPopover key={editing.session}
-                compact={editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={canvasWrap.current}
+                docked={!!dock} compact={!dock && editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={dock ?? canvasWrap.current}
                 textFallback={inline.target.textFallback}
                 blocked={blockedInline || undefined}
                 edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}
@@ -2858,11 +2882,12 @@ export function App() {
       </div>
       {!panels.rightHidden ? <PanelDivider side="right" size={panels.right} resize={resizePanel} onResizing={setResizing} /> : <div />}
       <div className={'inspector-host' + (panels.rightHidden ? ' is-collapsed' : '')} inert={panels.rightHidden} aria-hidden={panels.rightHidden || !summary}>
+        <aside className="selection-inspector" aria-label="Inspector" ref={setInspectorHost} />
         {inspectorPanel || <aside className="inspector" aria-label="Inspector" aria-busy={!summary || undefined} />}
       </div>
     </div>
     {summary && template && elementEditor && !editorTargetGone(summary.project, elementEditor) &&
-      <ElementEditorDialog host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} template={templateOf(elementEditor.spread)!}
+      <ElementEditorDialog inspectorHost={panels.rightHidden ? null : inspectorHost} host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} template={templateOf(elementEditor.spread)!}
         presentation={elementEditor.presentation} placement={placement} click={elementEditor.click} stage={stage.current} shown={setInlineShown}
         spread={sheetById(elementEditor.spread)!} params={summary.project.params} target={elementEditor}
         // A quiet reload (texts, photos or files changed outside the app) leaves the editor usable: its saves wait for the

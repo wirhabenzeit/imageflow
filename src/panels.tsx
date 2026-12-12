@@ -3,6 +3,11 @@ import { gridColumns } from './desktop';
 import type { CanvasLayout } from './desktop';
 import type { PointerEvent } from 'react';
 
+// Changing the space available for the current editor is not a click away from its selection.
+export function adjustsInspector(target: EventTarget | null) {
+  return target instanceof Element && !!target.closest('[data-adjust-inspector]');
+}
+
 // `settings` is the height of Book settings above the spread list, inside the project panel.
 type Side = 'left' | 'right' | 'bottom' | 'settings';
 const defaults = { left: 232, right: 276, bottom: 170, settings: 260 };
@@ -73,7 +78,7 @@ export function PanelDivider({ side, size, maximum = limits[side][1], resize, on
     if (drag) resize(side, drag.size + ((horizontal ? event.clientY : event.clientX) - drag.at) * growth[side]);
   };
   return <div className={'panel-divider' + (horizontal ? ' panel-divider-bottom' : '') + (side === 'settings' ? ' panel-divider-settings' : '')} role="separator" tabIndex={0}
-    aria-label={labels[side]}
+    data-adjust-inspector={side === 'right' || undefined} aria-label={labels[side]}
     aria-orientation={horizontal ? 'horizontal' : 'vertical'} aria-valuemin={limits[side][0]} aria-valuemax={maximum} aria-valuenow={Math.min(size, maximum)}
     onPointerDown={(event) => { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); onResizing(true);
       setDrag({ at: horizontal ? event.clientY : event.clientX, size }); }}

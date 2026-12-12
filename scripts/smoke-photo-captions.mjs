@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { checkCompositionKeys, clickPage, closeApp, popupAction, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, clickPage, closeApp, menuAction, popupAction, testBook } from './ui-actions.mjs';
 
 // The 25 November evening beta findings in the app: a photo only set aside is not marked used (UI-016), a choice too
 // wide for the Inspector becomes a menu instead of scrolling it sideways (UI-015), and a placed photo's caption is
@@ -80,6 +80,12 @@ try {
   assert.match(await toolbar.getByRole('button', { name: 'Reset Crop', exact: true }).getAttribute('title'), /^Fit the photo to its frame/);
   await toolbar.getByRole('button', { name: 'Reset Crop', exact: true }).click();
   await until(async () => (await status()).startsWith('Crop reset'), 'Reset Crop says “Crop reset”');
+  const photoPanel = page.locator('.selection-editor');
+  await photoPanel.getByRole('textbox', { name: 'Credit' }).waitFor();
+  await photoPanel.screenshot({ path: join(work, 'photo-inspector.png') });
+  await photoPanel.getByRole('textbox', { name: 'Credit' }).fill('Edited in the inspector');
+  await menuAction(app, 'Hide Inspector');
+  await until(async () => (await current(page)).project.spreads[0].boxes.hero.params.credit === 'Edited in the inspector', 'the photo settings save without ending the crop');
   // The box's settings that do not fit the row are under More settings, a cog; More photo actions is three dots.
   const more = toolbar.getByRole('button', { name: 'More settings', exact: true });
   const glyphs = await Promise.all([more, toolbar.locator('.crop-more .action-menu-trigger')].map((button) => button.locator('svg path').getAttribute('d')));
@@ -92,7 +98,8 @@ try {
   await settings.waitFor({ state: 'detached' });
   assert.equal(await toolbar.count(), 1, 'Escape closed More settings, not the photo toolbar');
   await until(async () => (await current(page)).project.spreads[0].boxes.hero.params.credit === 'Anna', 'the typed setting is applied');
-  await toolbar.getByRole('button', { name: 'Caption…' }).click();
+  await menuAction(app, 'Show Inspector');
+  await photoPanel.locator('.inspect-caption').click();
   await toolbar.getByRole('textbox', { name: 'Caption of shown' }).fill('At the pass');
   await page.locator('.spread-thumb[data-spread="one"]').click();
   await until(async () => (await current(page)).photoIndex.shown.caption === 'At the pass', 'the caption is saved when the photo is deselected');

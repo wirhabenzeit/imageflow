@@ -1469,3 +1469,29 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
   box-shadow: 0 4px 16px #0004; font: 12px/1.4 var(--ui-font); white-space: nowrap; }
 .drop-mode-action { font-weight: 600; }
 .drop-mode-option { color: var(--muted); }
+
+/* A selection takes the place of the page inspector without unmounting the layout previews. */
+.inspector-host { position: relative; }
+.selection-inspector:empty { display: none; }
+/* Retiring preview iframes set their own visibility. Hide the whole layer, including those frames. */
+.selection-inspector:not(:empty) + .inspector { visibility: hidden; opacity: 0; transition: none; pointer-events: none; }
+.selection-inspector { position: absolute; inset: 0; z-index: 2; background: var(--inspector-surface); }
+.studio .selection-editor {
+  height: 100%; width: 100%; max-height: none; padding: 0 14px 14px; border: 0; border-radius: 0;
+  background: var(--inspector-surface); box-shadow: none; animation: none; font-size: 12px;
+}
+.selection-editor .ep-head {
+  position: sticky; top: 0; z-index: 1; background: var(--inspector-surface); color: var(--text);
+  padding: 12px 0; margin-bottom: 12px; border-bottom: 1px solid var(--edge); font-size: 13px; font-weight: 600;
+}
+.selection-editor .ep-head span { overflow-wrap: anywhere; }
+.selection-editor .ep-head button { flex: none; }
+.selection-editor.edit-popover > fieldset { gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.selection-editor .ep-field { gap: 6px; min-width: 0; }
+.selection-editor .ep-label { font-size: 12px; color: var(--text); }
+.selection-editor .text-source-menu .action-menu-trigger { max-width: none; width: 100%; display: flex; align-items: center; gap: 6px; }
+.selection-editor .text-source-menu { min-width: 0; }
+.selection-editor .text-source-menu span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selection-editor .text-source-menu svg:last-child { margin-left: auto; }
+.selection-editor .photo-settings { margin-top: 12px; border-top: 1px solid var(--edge); padding-top: 4px; }
+.studio .selection-editor .inspect-caption { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

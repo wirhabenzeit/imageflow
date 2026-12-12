@@ -26,7 +26,7 @@ type Change<T = SpreadState> = (update: (spread: T) => void, notice?: string) =>
 type PhotoLayout = Pick<SpreadState, 'definition' | 'boxes'>;
 
 // Choose, replace or remove the photo of a box from the keyboard; the canvas and photo strip are drag-only.
-export function PhotoContent({ summary, spread, box, label, change, inspect, adjustCrop, values = false, compact = false, assigned: reassigned, caption, turn }: {
+export function PhotoContent({ summary, spread, box, label, change, inspect, adjustCrop, cropping, values = false, compact = false, assigned: reassigned, caption, turn }: {
   summary: ProjectSummary; spread: PhotoLayout; box: string; label: string; change: Change<PhotoLayout>;
   // Called after the photo is replaced or removed, such as to end a selection that showed the old photo.
   assigned?: () => void;
@@ -41,7 +41,7 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
   // In the crop toolbar, where the photo itself is on screen: no thumbnail, name or crop summary.
   compact?: boolean;
   // The crop as numbers, for frames the template rotates, where dragging the photo is not available.
-  values?: boolean;
+  cropping?: boolean; values?: boolean;
 }) {
   const state = spread.boxes[box];
   const assigned = state?.photo;
@@ -95,7 +95,7 @@ export function PhotoContent({ summary, spread, box, label, change, inspect, adj
         {remove}
       </div>
     </div>
-    {assigned && <div className="crop-controls">
+    {assigned && !cropping && <div className="crop-controls">
       <p className="muted crop-summary">{[placement.zoom !== 1 ? 'Zoomed ' + placement.zoom.toFixed(1) + '×' : '',
         moved ? 'Moved' : '', moved && !ownCrop ? 'From another layout' : ''].filter(Boolean).join(' · ')}</p>
       <div className="box-actions">

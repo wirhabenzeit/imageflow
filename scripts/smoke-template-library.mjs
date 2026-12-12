@@ -188,6 +188,9 @@ try {
   await clickPage(editor, mapBox.x + mapBox.width * .4, mapBox.y + mapBox.height / 2);
   // The map is framed on the page; its toolbar is the editor's chrome.
   await editor.getByRole('toolbar', { name: 'Edit map' }).waitFor();
+  const mapSettings = editor.locator('.selection-editor');
+  await mapSettings.getByRole('combobox', { name: 'Map style' }).waitFor();
+  await mapSettings.screenshot({ path: join(work, 'map-inspector.png') });
   // Whether the open map editor's frame may reach the map server: a request its policy blocks reports a violation.
   const editorReach = async () => {
     await editor.locator('iframe.element-editor-frame').waitFor();
