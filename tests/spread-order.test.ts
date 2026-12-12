@@ -111,3 +111,14 @@ test('separated spreads can be grouped at either end even when a one-step move w
       direction === 'start' ? ['s0', 's1', 's3', 's2', 's4'] : ['s0', 's2', 's1', 's3', 's4']);
   }
 });
+
+test('an edge move cannot fall back to the opposite end when the selection includes a fixed page', () => {
+  for (const [direction, ids] of [['end', ['s0', 's2']], ['start', ['s2', 's4']]] as const) {
+    const { enabled } = spreadCommandState({ spreads, template }, spreads[2], [...ids]);
+    assert.equal(enabled[`move-spread-${direction}`], false);
+    assert.equal(spreadSelectionOrder(spreads, ids, direction, template), undefined);
+    // With one unselected spread there is no interior slot.
+    const short = direction === 'end' ? spreads.slice(0, 3) : spreads.slice(-3);
+    assert.equal(spreadSelectionOrder(short, ids, direction, template), undefined);
+  }
+});

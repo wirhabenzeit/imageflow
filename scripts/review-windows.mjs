@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { closeApp, menuAction, nextWindow, testBook } from './ui-actions.mjs';
+import { closeApp, menuAction, nextWindow, popupAction, testBook } from './ui-actions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build/window-review-'));
@@ -105,6 +105,21 @@ try {
   await sync.locator('.sync-row[data-state]').first().waitFor();
   assert.equal(await sync.locator('.sync-empty').count(), 0);
   await capture(sync, 'sync-local-error');
+  // Hold the local rename open while the remote is unavailable. Only the failure is an alert.
+  await app.evaluate(({ ipcMain }) => {
+    const rename = ipcMain._invokeHandlers.get('app:rename-recent');
+    const ready = new Promise(resolve => { globalThis.finishRename = resolve; });
+    ipcMain.removeHandler('app:rename-recent');
+    ipcMain.handle('app:rename-recent', async (...args) => { await ready; return rename(...args); });
+  });
+  await popupAction(app, sync, sync.locator('.sync-row[data-state]').first(), 'Rename…', { button: 'right' });
+  const title = sync.getByRole('textbox', { name: 'Book title' });
+  await title.fill('Coastal photographs');
+  await title.press('Enter');
+  await sync.locator('.sync-summary[role=status]', { hasText: 'Renaming…' }).waitFor();
+  assert.equal(await sync.locator('.sync-summary.sync-state-problem').count(), 0);
+  await app.evaluate(() => globalThis.finishRename());
+  await sync.locator('.sync-summary[role=alert]', { hasText: 'The sync folder is unavailable.' }).waitFor();
 } finally {
   await closeApp(app);
 }

@@ -172,6 +172,7 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
 
   if (remote === null) return <main className="studio sync-window sync-window-off" aria-label="Synced Books">
     <p>Sync is off on this Mac.</p><button onClick={() => void api?.showSettings('sync')}>Set Up Sync…</button></main>;
+  const problem = error || (!savingTitle && remote && 'error' in remote ? remote.error : '');
   const loading = remote === undefined || (recents === undefined && !error);
   const emptyMessage = loading ? 'Looking for books…' : !listing || !recents ? 'Couldn’t load the book list.' : `No books on this Mac or in ${name}.`;
   return <main className="studio sync-window" aria-label="Synced Books" aria-busy={loading}>
@@ -197,7 +198,7 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
       if ('value' in result) setTemplates(result.value);
     } : undefined} />
     <footer className="sync-foot">
-      <CleanUp key={backend} api={api} disabled={!listing} summary={error || (savingTitle ? 'Renaming…' : '') || (remote && 'error' in remote ? remote.error : '') || summary} problem={!!error || (!!remote && 'error' in remote)}
+      <CleanUp key={backend} api={api} disabled={!listing} summary={problem || (savingTitle ? 'Renaming…' : summary)} problem={!!problem}
         cleaned={() => { counted.current.clear(); for (const bookId of onRemote) { counted.current.add(bookId); recount(bookId); } }} />
     </footer>
   </main>;

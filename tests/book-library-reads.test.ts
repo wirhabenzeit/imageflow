@@ -95,6 +95,9 @@ test('failed book reads can retry and a failed refresh keeps known details on th
   await settled();
   assert.equal(shown.title, 'offline');
   shown.load('id');
+  assert.equal(shown.title, '', 'retry clears the error while the request is pending');
+  shown.load('id');
+  assert.equal(reads.length, 2, 'only one retry is in flight');
   reads[1].resolve(book('Title'));
   await settled();
   void reader.read(true);
@@ -102,6 +105,7 @@ test('failed book reads can retry and a failed refresh keeps known details on th
   lists[1].resolve(listing('A'));
   await settled();
   shown.load('id');
+  assert.equal(shown.title, 'Title', 'refresh keeps known details while the request is pending');
   reads[2].resolve({ error: 'offline' });
   await settled();
   assert.equal(shown.title, 'Title');

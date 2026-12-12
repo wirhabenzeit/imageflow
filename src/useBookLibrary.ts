@@ -37,6 +37,11 @@ export function followLibrary(api: LibraryApi, sync: boolean, show: {
     show.listing(remote, async (id) => {
       if (stopped || current !== generation || !listing || asked.has(id)) return;
       asked.add(id);
+      if (details[id] && 'error' in details[id]) {
+        details = { ...details };
+        delete details[id];
+        show.details(details);
+      }
       const book = await api.libraryBook(id).catch(() => failed);
       if (stopped || current !== generation) return;
       // Keep a known title and cover through a transient failure on this same remote.

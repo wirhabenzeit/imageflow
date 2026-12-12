@@ -61,9 +61,9 @@ export function spreadSelectionOrder(spreads: SpreadState[], ids: readonly strin
     // Position rules distinguish only the opening, interior and closing. All interior insertions
     // leave the same two ends in place, so test only the nearest one, even for a long book.
     const last = remaining.length;
-    const positions = direction === 'start' ? [0, 1, last] : [last, last - 1, 0];
+    const positions = direction === 'start' ? [0] : [last];
+    if (last > 1) positions.push(direction === 'start' ? 1 : last - 1);
     for (const i of positions) {
-      if (i < 0 || i > last) continue;
       ordered = [...remaining.slice(0, i), ...moving, ...remaining.slice(i)];
       if (valid(ordered)) break;
     }

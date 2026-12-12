@@ -126,8 +126,10 @@ try {
     let first = true;
     globalThis.bookActions = [];
     ipcMain.removeHandler('books:book');
-    ipcMain.handle('books:book', (_, bookId) => {
+    const retry = new Promise(resolve => { globalThis.finishRetry = resolve; });
+    ipcMain.handle('books:book', async (_, bookId) => {
       if (first) { first = false; return { error: 'Temporary failure' }; }
+      await retry;
       return { value: { bookId, title: '', newer: true, versions: 0 } };
     });
     ipcMain.removeHandler('books:action');
@@ -145,6 +147,10 @@ try {
   });
   await start.reload();
   await row.getByRole('button', { name: 'Retry', exact: true }).click();
+  await row.getByText('Loading…', { exact: true }).waitFor();
+  assert.ok(await row.locator('.recent-open').isDisabled());
+  assert.ok(await row.locator('.recent-actions button').isDisabled());
+  await app.evaluate(() => globalThis.finishRetry());
   const update = row.getByRole('button', { name: 'Update ImageFlow…', exact: true });
   await update.click();
   await row.locator('.recent-open').click();
