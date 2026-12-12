@@ -199,7 +199,7 @@ export function TextContent({ summary, spread, box, label, change, importText, i
     const present = !!assigned && summary.sources?.['markdown:' + assigned]?.state === 'available';
     const linked = !!assigned && sourceEntries(summary).some((entry) => entry.key === 'markdown:' + assigned && entry.kind === 'markdown' && entry.linked);
     const others = textMenuChoices(summary).filter(({ id }) => id !== assigned);
-    return <ActionMenu className="text-source-menu" label={<>Aa <span>{name}</span>{flow && flow.parts > 1 && <small>{flow.part}/{flow.parts}</small>}<Icon name="chevron" /></>}>
+    return <ActionMenu className="text-source-menu" label={<><Icon name="document" /><span title={name}>{name}</span>{flow && flow.parts > 1 && <small>{flow.part}/{flow.parts}</small>}<Icon name="chevron" /></>}>
       {assigned && <button disabled={!readable} onClick={() => void editText(assigned)}>Edit Text…</button>}
       <Submenu label={assigned ? 'Replace Text' : 'Choose Text'}>
         {others.map(({ id, title, file }) => <button key={id} title={file} onClick={() => assign(id)}>{title}</button>)}

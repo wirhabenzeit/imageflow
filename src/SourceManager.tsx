@@ -177,11 +177,10 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
     {fileDrop.hint}
     <header className={embedded ? 'sources-bar asset-toolbar' : 'asset-toolbar'}>
       {tabs}
-      <input type="search" aria-label="Search assets" placeholder="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} />
-      {!embedded && <NewMarkdown api={api} disabled={locked} />}
-      <button type="button" className="new-markdown" disabled={locked || readOnly || (embedded && !fileTypes.length)} onClick={() => bring()}
-        title={embedded ? fileTypes.length ? 'Import ' + fileTypes.join(', ') + ' files' : 'This template has no file parameters' : 'Import photos, texts and files for the template\'s file parameters'}><Icon name="down" /> Import…</button>
-      {!embedded && <PhotoViewMenu view={view.value} update={view.update} custom={view.custom} providers={bookPhotoProviders(summary)} />}
+      <label className="asset-search">
+        <Icon name="search" />
+        <input type="search" aria-label="Search assets" placeholder="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} />
+      </label>
       {/* At the top of the Assets window the popover opens downwards; in the bottom panel upwards, as the strip's. The
           bottom panel's list holds only files, so it has no Kind. */}
       <FilterPopover filter={fitted} change={setFilter} sources={pillSources} providers={photoSources} noun="assets" direction={embedded ? 'up' : 'down'}
@@ -191,6 +190,10 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
         tail={<section className="pf-section" aria-label="Needs attention">
           <label className="pc-switch pf-toggle"><input type="checkbox" checked={attention} onChange={(event) => setAttention(event.target.checked)} />Needs attention only</label>
           <p className="pf-note">Unavailable, or out of date in its source.</p></section>} />
+      {!embedded && <PhotoViewMenu view={view.value} update={view.update} custom={view.custom} providers={bookPhotoProviders(summary)} />}
+      {!embedded && <NewMarkdown api={api} disabled={locked} />}
+      <button type="button" className="source-import" disabled={locked || readOnly || (embedded && !fileTypes.length)} onClick={() => bring()}
+        title={embedded ? fileTypes.length ? 'Import ' + fileTypes.join(', ') + ' files' : 'This template has no file parameters' : 'Import photos, texts and files for the template\'s file parameters'}>Import…</button>
     </header>
     <FilterChips chips={chips} className="filter-chips asset-filter-tokens" />
     <div className="source-manager-list" role="listbox" aria-label="Assets" aria-multiselectable="true" onKeyDown={(event) => {

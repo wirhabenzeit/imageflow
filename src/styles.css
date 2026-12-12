@@ -322,16 +322,14 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .ep-label { font-size: var(--type-caption); color: var(--muted); }
 
 /* Parameter controls, shared by the Inspector and the popover */
-:is(.inspector, .document-settings, .edit-popover, .bar-flyout) :is(input:not([type]), input[type="text"], input[type="number"], input[type="date"], input[type="month"], select, textarea) {
+:is(.inspector, .document-settings, .edit-popover, .bar-flyout) :is(input:not([type]), input[type="text"], input[type="date"], input[type="month"], select, textarea) {
   width: 100%; min-width: 0;
 }
 :is(.inspector, .document-settings, .edit-popover, .bar-flyout) textarea { resize: vertical; }
 .field-name { font-size: var(--type-control); color: var(--muted); }
 .pc-count { justify-self: end; font-size: var(--type-caption); color: var(--muted); }
 .pc-row { display: flex; align-items: center; gap: var(--space-control); min-width: 0; }
-.pc-row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
-.studio .pc-row input.pc-number { width: 64px; flex: none; }
-.pc-unit { font-size: var(--type-control); color: var(--muted); }
+.pc-row input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
 .pc-row input[type="color"] { width: 40px; height: 28px; padding: 0 2px; border: 1px solid var(--control-border); border-radius: 5px; background: var(--field-surface); }
 /* A row too wide for its place is measured and becomes a menu (FittingChoice); it never widens the panel. */
 .pc-choice { min-width: 0; }
@@ -424,10 +422,12 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .crop-editor.settling .crop-window { outline-color: transparent; box-shadow: none; }
 /* The bars shown while editing on the page (photo, text, element and Markdown box; see EditingBar.tsx) share one
    surface. Their buttons keep the size of the app's push buttons, so neighbours in a bar are the same height. */
-.editing-bar { display: flex; align-items: center; gap: 6px; padding: 5px 7px;
+.editing-bar { display: flex; align-items: center; gap: var(--space-control); padding: 6px;
   pointer-events: auto; border-radius: 9px; background: var(--control-surface); border: 1px solid var(--control-border); box-shadow: 0 8px 26px #0003;
   white-space: nowrap; font-size: 12px; }
-.studio .crop-toolbar button[aria-label^="Zoom"] { width: 24px; padding: 0; }
+.studio .editing-bar button:where(:not([role="radio"], .bar-flyout *)) { min-height: 26px; }
+.studio .editing-bar > .primary { flex: none; }
+.studio .crop-toolbar button[aria-label^="Zoom"] { width: 26px; padding: 0; }
 .crop-toolbar input[type="range"] { width: 110px; accent-color: var(--accent); }
 .crop-params { display: flex; align-items: center; gap: 10px; padding-left: 4px; border-left: 1px solid var(--control-border); }
 /* An inline element editor: its frame on the page at the element's printed size, scaled like the sheet, above the
@@ -461,7 +461,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
   border-left: 2px solid var(--edge); color: var(--muted); font-size: 12px; }
 /* The key on the primary Done button: white on translucent white in either appearance, not the light control surface. */
 /* It is no taller than the button's own line, so Done is as high as its neighbours. */
-.bar-shortcut { margin-left: 4px; padding-block: 0; font: inherit; font-size: 11px; line-height: 14px; color: inherit; background: #ffffff2e; border-color: #ffffff66; }
+.bar-shortcut { margin-left: 1px; padding-block: 0; font: inherit; font-size: 11px; line-height: 14px; color: inherit; background: #ffffff2e; border-color: #ffffff66; }
 /* Formatting buttons for `markdown: 'inline'` text: each letter shows its own style. */
 .inline-text-format { display: flex; flex: none; gap: 2px; }
 .inline-text-format button { min-width: 26px; padding-inline: 6px; font-family: Georgia, serif; }
@@ -477,7 +477,6 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .inline-editor-fields .field-name { color: var(--muted); }
 .inline-editor-fields :is(.pc-row, .pc-segmented) { flex-wrap: nowrap; }
 .inline-editor-fields input[type="range"] { width: 80px; }
-.inline-editor-fields .pc-number { width: 52px; }
 .inline-editor-fields .pc-file { display: flex; align-items: center; gap: 6px; margin: 0; }
 .inline-editor-fields .pc-file .content-file-icon { display: none; }
 .inline-editor-fields .pc-file .box-photo-info { display: flex; align-items: center; gap: 8px; }
@@ -612,7 +611,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 /* The same small control family in the Inspector, source strip, popovers and sheets. */
 .studio :is(.toolbar-icon, .spread-thumb, .cover-thumb, .layout-option, .ep-close, .book-check-toggle, .link),
 .studio .icon-actions button { box-shadow: none; }
-.studio :is(.inspector, .document-settings, .edit-popover, .bar-flyout, .agent-settings, .settings-form) :is(input:not([type]), input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="month"], select, textarea) {
+.studio :is(.inspector, .document-settings, .edit-popover, .bar-flyout, .agent-settings, .settings-form) :is(input:not([type]), input[type="text"], input[type="password"], input[type="date"], input[type="month"], select, textarea) {
   min-height: 26px; padding: 4px 7px; border: 1px solid var(--control-border); border-radius: 5px;
   background-color: var(--field-surface); color: var(--text); font: var(--type-control)/1.4 var(--ui-font); box-shadow: inset 0 1px 2px #00000004;
 }
@@ -969,7 +968,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .sync-conflict-backup { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: default; }
 .sync-conflict-actions { display: flex; gap: 8px; flex: none; }
 .source-manager { display: flex; flex-direction: column; gap: 12px; height: 100%; }
-.asset-toolbar { flex: none; display: flex; gap: 12px; }
+.asset-toolbar { flex: none; display: flex; align-items: center; gap: var(--space-control); }
 .asset-toolbar .segmented { flex-wrap: wrap; }
 .asset-toolbar .count { opacity: .6; margin-left: 3px; }
 .source-manager-list { flex: 1; min-height: 0; overflow: auto; }
@@ -1180,7 +1179,14 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .source-items-photo .source-photo { width: auto; height: 100%; grid-template-rows: minmax(0, 1fr); }
 .source-items-photo .source-photo .source-title { display: none; }
 .source-items-photo .source-photo .source-storage { max-width: 100%; box-sizing: border-box; padding: 2px 5px; border-radius: 3px; background: #000a; color: white; }
-.asset-toolbar input[type="search"] { flex: 1; min-width: 100px; }
+.asset-search { position: relative; flex: 1; min-width: 100px; color: var(--muted); }
+.asset-search > svg { position: absolute; top: 50%; left: 7px; transform: translateY(-50%); pointer-events: none; }
+.asset-search input {
+  appearance: none; width: 100%; height: 26px; padding: 0 6px 0 26px; border: 1px solid var(--control-border); border-radius: 6px;
+  background: var(--field-surface); color: var(--text); font: var(--type-control) var(--ui-font);
+}
+.asset-search input::placeholder { color: var(--muted); }
+.asset-search input:focus { outline: var(--focus-outline); }
 .asset-filter-tokens { flex-wrap: wrap; }
 .asset-leftovers { flex: none; display: grid; justify-items: start; gap: 6px; max-height: 45%; padding-top: 8px; border-top: 1px solid var(--subtle-border); font-size: 12px; }
 .studio .asset-leftovers-title { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 2px 4px; margin-left: -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--muted); font-size: 12px; font-weight: 400; }
@@ -1259,12 +1265,10 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .time-gap-dialog input { width: 84px; }
 .time-gap-dialog form > div { margin-top: 20px; display: flex; justify-content: flex-end; gap: 8px; }
 /* A Markdown box's settings: a bar like the photo's (.editing-bar), at the same place, not the popover's column. */
-.edit-popover-compact { width: max-content; min-width: 0; max-height: none; overflow: visible; }
-.edit-popover-compact > fieldset.ep-compact-row { display: flex; flex-direction: row; align-items: center; gap: 10px; min-width: 0; margin: 0; padding: 0; }
-.edit-popover-compact .ep-field { margin: 0; min-width: 0; }
-.compact-field .pc-row { display: flex; align-items: center; gap: 3px; }
+.edit-popover-compact { flex-wrap: nowrap; width: max-content; min-width: 0; max-height: none; overflow: visible; }
+.edit-popover-compact > fieldset.ep-compact-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; margin: 0; padding: 0; }
+.edit-popover-compact .ep-field { margin: 0; min-width: 0; max-width: 100%; }
 .compact-field .pc-row input[type="range"] { width: 90px; min-width: 60px; flex: 0 1 90px; }
-.compact-field .pc-number { width: 46px; min-width: 40px; }
 .text-source-menu .action-menu-trigger { display: flex; align-items: center; gap: 5px; max-width: 230px; white-space: nowrap; }
 .text-source-menu .action-menu-trigger > span { overflow: hidden; text-overflow: ellipsis; }
 .text-source-menu small { color: var(--muted); }
@@ -1272,7 +1276,24 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .compact-fields .field { margin: 0; }
 /* More settings: the cog at the end of a bar's row, and its flyout with the controls that do not fit the row. */
 .bar-overflow { position: relative; }
-.studio .bar-overflow-trigger { display: inline-grid; place-items: center; width: 28px; padding: 0; }
+/* File and settings open menus. Keep their surfaces quiet until the menu is in use. */
+.studio .editing-bar :is(.action-menu-trigger, .bar-overflow-trigger) {
+  padding: 0 6px; background: transparent; box-shadow: none;
+}
+.studio .editing-bar :is(.action-menu-trigger, .bar-overflow-trigger):hover:not(:disabled) { background: var(--hover-surface); }
+.studio .editing-bar .bar-overflow-trigger[aria-expanded="true"] { background: var(--segment-surface); }
+.studio .editing-bar :is(.crop-more .action-menu-trigger, .bar-overflow-trigger) { display: inline-grid; place-items: center; width: 28px; padding: 0; color: var(--icon-color); }
+.ep-compact-row > .text-source-menu { min-width: 0; padding-right: 8px; border-right: 1px solid var(--edge); }
+.ep-compact-row > .text-source-menu .action-menu-trigger { max-width: min(230px, 30cqw); }
+/* Keep the value, filename and Done on one line at the standard minimum canvas width.
+   On smaller canvases let whole field groups wrap together beside Done. */
+@container (max-width: 530px) {
+  .edit-popover-compact, .edit-popover-compact > fieldset.ep-compact-row { gap: 6px; }
+  .ep-compact-row > .text-source-menu { padding-right: 5px; }
+  .ep-compact-row > .text-source-menu .action-menu-trigger { max-width: 82px; }
+  .ep-compact-row .text-source-menu svg:first-child, .edit-popover-compact .bar-shortcut { display: none; }
+  .ep-compact-row .pc-row input[type="range"] { width: 60px; flex-basis: 60px; }
+}
 .bar-overflow-panel { right: 0; width: 260px; max-height: 60vh; overflow: auto; display: grid; gap: 8px; }
 .bar-overflow-panel .field { margin: 0; display: grid; gap: 3px; }
 .studio :is(.spread-thumb, .cover-thumb)[aria-pressed="true"] { background: var(--selection-surface); outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -1288,8 +1309,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 /* The Assets tab of the bottom panel: the tab buttons share the toolbar, and every row shows its document icon. */
 .source-manager-embedded { display: flex; flex-direction: column; gap: 0; }
 .source-manager-embedded > .asset-toolbar { gap: 6px; }
-.source-manager-embedded .asset-toolbar input[type="search"] { flex: 0 1 220px; min-width: 90px; margin-left: auto; }
-.source-manager-embedded .asset-toolbar input[type="search"] { height: 26px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 6px; background: var(--control-fill); color: var(--text); font: inherit; font-size: 12px; }
+.source-manager-embedded .asset-search { flex: 0 1 220px; min-width: 90px; margin-left: auto; }
 .source-manager-embedded .source-manager-list { padding: 0 8px; }
 .source-manager-embedded .asset-filter-tokens { padding: 4px 12px 0; }
 .source-manager-embedded .asset-status-bar { padding: 3px 12px; border-top: 1px solid var(--subtle-border); }

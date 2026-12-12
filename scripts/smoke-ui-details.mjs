@@ -247,7 +247,25 @@ try {
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
   const toolbar = page.locator('.edit-popover-compact');
   await toolbar.waitFor();
-  assert.ok((await toolbar.boundingBox()).height < 90, 'Markdown toolbar stays one row');
+  // The source, exact size and Done should still fit one line at the editor's minimum width.
+  const editorWindow = await app.browserWindow(page);
+  const normalSize = await editorWindow.evaluate(w => w.getSize());
+  const minimumWidth = await editorWindow.evaluate(w => w.getMinimumSize()[0]);
+  await editorWindow.evaluate((w, width) => w.setSize(width, w.getSize()[1]), minimumWidth);
+  await page.waitForFunction(width => outerWidth === width, minimumWidth);
+  await settledStrip();
+  const compactSize = toolbar.getByRole('spinbutton', { name: 'Body size', exact: true });
+  await toolbar.locator('.pc-unit').click();
+  assert.ok(await compactSize.evaluate(node => document.activeElement === node), 'clicking the unit focuses its number');
+  assert.equal(await compactSize.getAttribute('aria-description'), 'pt');
+  const field = toolbar.locator('.pc-value');
+  assert.ok((await field.boundingBox()).width < 64, 'size and unit together fit the old input width');
+  assert.ok(await toolbar.evaluate(node => node.offsetHeight < 50 && node.scrollWidth <= node.clientWidth),
+    'Markdown controls and Done fit one row without overflow');
+  await toolbar.screenshot({ path: join(work, 'controls-minimum.png') });
+  await editorWindow.evaluate((w, size) => w.setSize(...size), normalSize);
+  await page.waitForFunction(width => outerWidth === width, normalSize[0]);
+  await settledStrip();
   // It is a toolbar at the bottom centre of the canvas, where the photo, text and element bars sit, not beside its box.
   assert.equal(await page.getByRole('toolbar', { name: 'Edit Story', exact: true }).count(), 1);
   const [bar, wrap] = [await toolbar.boundingBox(), await page.locator('.canvas-wrap').boundingBox()];
@@ -266,7 +284,10 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 400));
     assert.match(await status.innerText(), /updated/, 'the notice of the edit stays');
   };
-  await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('13');
+  await compactSize.fill('12.5');
+  await compactSize.press('ArrowUp');
+  assert.equal(await compactSize.inputValue(), '13', 'native number steps still apply');
+  assert.equal(await toolbar.getByRole('slider', { name: 'Body size slider' }).inputValue(), '13');
   await page.keyboard.press('Enter');
   await toolbar.waitFor({ state: 'detached' });
   await updated(13);

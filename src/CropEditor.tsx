@@ -1,6 +1,7 @@
 import { composingKey } from './editor-keys';
 import { DoneButton } from './EditingBar';
 import { Icon } from './Icon';
+import { Slider } from './Slider';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
@@ -241,7 +242,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
     {!settling && toolbarHost && createPortal(<div ref={toolbar} className="item-controls editing-bar crop-toolbar" role="toolbar" aria-label={'Edit ' + label}
       onPointerDown={(event) => event.stopPropagation()}>
       <button type="button" aria-label="Zoom out" title="Zoom Out (−)" onClick={zoomButton(1 / 1.25)}><Icon name="minus" /></button>
-      <input type="range" aria-label="Zoom" min={0} max={Math.log(maxZoom)} step={0.01} value={Math.log(placement.zoom)}
+      <Slider aria-label="Zoom" min={0} max={Math.log(maxZoom)} step={0.01} value={Math.log(placement.zoom)}
         onChange={(event) => {
           zoomAround(Math.exp(event.target.valueAsNumber) / latest.current.zoom);
           // Keys and drags on the slider save after a pause, so a run of steps is one Undo step.

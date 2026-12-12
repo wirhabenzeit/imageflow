@@ -1,4 +1,5 @@
 const icons = {
+  search: 'M11.5 6.5a5 5 0 1 1-10 0 5 5 0 1 1 10 0M10 10l4.5 4.5',
   pencil: 'M3 10.5L10.5 3l2.5 2.5L5.5 13H3zM9 4.5L11.5 7',
   check: 'M3 8l3 3 7-7',
   warning: 'M8 2l6 11H2zM8 6v3M8 11v.1',
