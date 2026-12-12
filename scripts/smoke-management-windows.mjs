@@ -51,6 +51,9 @@ try {
     const title = await native.evaluate(w => w.getTitle());
     if (path === 'assets') assert.match(title, /Norway/);
     if (path === 'templates') await view.locator('.template-library-row[aria-selected="true"]').waitFor({ timeout: 5000 });
+    const readyImages = () => view.locator('.asset-icon img, .template-hero img, .sync-cover img')
+      .evaluateAll(images => Promise.all(images.map(image => image.decode())));
+    await readyImages();
     await view.screenshot({ path: join(work, path + '.png') });
     if (path === 'assets') {
       const search = view.getByRole('searchbox', { name: 'Search assets' });
@@ -67,6 +70,15 @@ try {
       await search.fill('calendar');
       await view.getByRole('option', { selected: true, name: /Wall calendar/ }).waitFor();
       assert.equal(await view.getByRole('option').count(), 1);
+      await app.evaluate(({ dialog }) => {
+        dialog.showSaveDialog = async (_owner, options) => {
+          globalThis.managementSaveTitle = options.title;
+          return { canceled: true };
+        };
+      });
+      await view.getByRole('button', { name: 'New Book…' }).click();
+      await view.locator('.template-settings button.primary:enabled').waitFor({ timeout: 12000 });
+      assert.equal(await app.evaluate(() => globalThis.managementSaveTitle), 'New Book');
       await search.fill('no-such-template');
       assert.ok(await view.getByRole('button', { name: 'New Book…' }).isDisabled());
       await view.getByRole('button', { name: 'Clear Search' }).click();
@@ -81,6 +93,7 @@ try {
     const width = await native.evaluate(w => { const size = w.getMinimumSize(); w.setSize(...size); return size[0]; });
     await view.waitForFunction(width => outerWidth === width, width, { timeout: 5000 });
     await view.emulateMedia({ colorScheme: 'dark' });
+    await readyImages();
     await view.screenshot({ path: join(work, path + '-minimum.png') });
     const clipped = await view.evaluate(() => [...document.querySelectorAll('main, .window-toolbar, .window-footer')]
       .filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className));
