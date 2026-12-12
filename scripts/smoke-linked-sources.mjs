@@ -288,11 +288,12 @@ try {
     const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
     return value.sources['photo:' + id].state === 'available' && frame?.dataset.revision === value.id;
   }, unusedId);
-  // Linked assets carry a chain, and the native context menu copies only the selected original into this book.
+  // Linked assets show their Linked file badge, and the native context menu copies only the selected original into this book.
   await menuAction(app, 'Assets…');
   const linkedWindow = await assetWindow();
   const linkedRow = linkedWindow.locator('[data-source="photo:' + unusedId + '"]');
-  await linkedRow.getByRole('img', { name: 'Linked file' }).waitFor();
+  const linkedBadge = linkedRow.locator('.source-origin-linked').getByText('Linked file', { exact: true });
+  await linkedBadge.waitFor();
   await app.evaluate(({ Menu, dialog }) => {
     // Copy into Book asks first: it cuts the photo off from its original.
     dialog.showMessageBox = async () => ({ response: 0 });
@@ -305,7 +306,7 @@ try {
   await linkedRow.click({ button: 'right' });
   await waitForPage(linkedWindow, async (id) => !(await window.imageflow.currentProject()).value.photoIndex[id].linked, unusedId);
   assert.deepEqual(await app.evaluate(() => globalThis.assetMenuLabels), ['Quick Look', 'Place on Current Spread', '', 'Show in Finder', 'Copy into Book…', '', 'Remove from Book']);
-  await linkedRow.getByRole('img', { name: 'Linked file' }).waitFor({ state: 'detached' });
+  await linkedBadge.waitFor({ state: 'detached' });
   await stat(unused);
   await linkedWindow.close();
   // A shared manifest cannot approve a local file, even when its extension is valid for a parameter.
