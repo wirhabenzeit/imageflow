@@ -64,6 +64,9 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
     return action === 'download' ? transfer(action, bookId) : library({ action, bookId });
   };
   const configured = remote !== null;
+  // The local read finishes before the remote listing, even when recents fails.
+  const loading = !!api && remote === undefined && !error;
+  const unavailable = !recents || !!(remote && 'error' in remote);
   const status = operation === 'update' && update?.status === 'ready' ? 'Restarting…'
     : operation ? progressLabels[operation] : savingTitle ? 'Renaming…' : '';
   // Which books sync, and what sync does with them, is managed in the Sync window (#307); this one opens and downloads.
@@ -169,14 +172,14 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
           : <button disabled={!api || busy || remote === undefined} onClick={() => void api?.showSync()}><Icon name="sync" />Synced Books</button>}
       </nav>
     </aside>
-    <section className="recent-books" aria-labelledby="recent-heading" aria-busy={remote === undefined}>
+    <section className="recent-books" aria-labelledby="recent-heading" aria-busy={loading}>
       <h2 id="recent-heading">{configured ? 'Books' : 'Recent books'}{configured && remote && 'error' in remote && <span className="library-note" role="status" title={remote.error}> · Sync unavailable</span>}
-        {configured && remote === undefined && <span className="library-note" role="status"> · Looking at sync…</span>}</h2>
+        {loading && <span className="library-note" role="status"> · Looking at sync…</span>}</h2>
       {rows.length ? <ul>{rows.map((row) => row.kind === 'local' ? localRow(row)
         : <RemoteRow key={row.bookId} row={row} book={books[row.bookId]} name={listing?.name} load={load!} action={remoteAction(row, books[row.bookId])} busy={busy} handlers={menuHandlers(row)}
           progress={downloading(row.bookId)} cancel={() => cancelDownload(row.bookId)} open={(action) => void openRemote(action, row.bookId)} updateLabel={updateLabel} />)}</ul>
-        : <div className="recent-empty"><img src={bookIcon} alt="" /><h3>{remote === undefined || !recents ? 'Looking for books…' : 'No books yet'}</h3>
-          {remote !== undefined && recents && <p>Create a new book from a template or open an existing book to see it here.</p>}</div>}
+        : <div className="recent-empty"><img src={bookIcon} alt="" /><h3>{loading ? 'Looking for books…' : unavailable ? 'Couldn’t load the book list.' : 'No books yet'}</h3>
+          {!loading && !unavailable && <p>Create a new book from a template or open an existing book to see it here.</p>}</div>}
     </section>
     <div className="start-status" role={error ? 'alert' : 'status'}>{error || status}</div>
   </main>;

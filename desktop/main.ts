@@ -2966,6 +2966,10 @@ void app.whenReady().then(async () => {
     try { return await serve(request); }
     catch (error) { console.error('ImageFlow could not serve a document resource', error); return new Response(null, { status: 404 }); }
   });
+  const menuPosition = (point: unknown) => {
+    const at = point as { x?: unknown; y?: unknown };
+    return Number.isInteger(at?.x) && Number.isInteger(at?.y) ? { x: Number(at.x), y: Number(at.y) } : {};
+  };
   ipcMain.handle(channels.popupMenu, async (event, items: unknown, point: unknown) => {
     const owner = appOwner(event) ?? pickerOwner(event) ?? assetsWindows.get(assetsOwner(event)!)?.window;
     if (!owner || !Array.isArray(items) || items.length > 80) return null;
@@ -2987,12 +2991,10 @@ void app.whenReady().then(async () => {
         ...(typeof item.checked === 'boolean' ? { type: 'checkbox' as const, checked: item.checked } : {}), click: () => { selected = id; } }];
     });
     const entries = build(items as Item[]);
-    const at = point as { x?: unknown; y?: unknown };
-    const position = Number.isInteger(at?.x) && Number.isInteger(at?.y) ? { x: Number(at.x), y: Number(at.y) } : {};
-    await new Promise<void>((resolve) => Menu.buildFromTemplate(entries).popup({ window: owner, ...position, callback: resolve }));
+    await new Promise<void>((resolve) => Menu.buildFromTemplate(entries).popup({ window: owner, ...menuPosition(point), callback: resolve }));
     return selected;
   });
-  ipcMain.handle(channels.contextMenu, async (event, input: unknown, snapshot?: BookMenuState) => {
+  ipcMain.handle(channels.contextMenu, async (event, input: unknown, snapshot?: BookMenuState, point?: unknown) => {
     const document = editorOwner(event) ?? assetsOwner(event);
     const owner = document ? (assetsOwner(event) ? assetsWindows.get(document)?.window : document.window) : templatesOwner(event) ?? startOwner(event);
     if (!owner || document?.closing || !Array.isArray(input) || input.length > 100) return null;
@@ -3016,7 +3018,7 @@ void app.whenReady().then(async () => {
           click: () => { if (request.command === 'issue-copy' && typeof request.value === 'string') clipboard.writeText(request.value); chosen = { command: request.command, ...(typeof request.value === 'string' ? { value: request.value } : {}) }; } }];
       });
     };
-    await new Promise<void>((resolve) => Menu.buildFromTemplate(build(input)).popup({ window: owner, callback: resolve }));
+    await new Promise<void>((resolve) => Menu.buildFromTemplate(build(input)).popup({ window: owner, ...menuPosition(point), callback: resolve }));
     return chosen;
   });
   ipcMain.handle(channels.presentation, (event, spread: unknown) => {

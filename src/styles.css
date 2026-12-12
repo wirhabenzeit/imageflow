@@ -1565,6 +1565,8 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 :is(.assets-window .asset-row, .template-library-row)[aria-selected="true"] { background: var(--selection-surface); color: var(--text);
   box-shadow: inset 0 0 0 1px var(--selection-border); }
 .assets-window .asset-row[aria-selected="true"] .muted { color: var(--selection-ink); }
+.window-inactive :is(.assets-window .asset-row, .template-library-row)[aria-selected="true"] { background: var(--subtle-hover); box-shadow: none; }
+.window-inactive .assets-window .asset-row[aria-selected="true"] .muted { color: var(--muted); }
 .assets-window .source-manager { gap: 0; }
 .assets-window .source-manager-list { padding: 4px 8px; }
 .assets-window .source-manager-list[data-show-source] .asset-row { grid-template-columns: 32px minmax(0, 1fr) 132px minmax(110px, 26%); }

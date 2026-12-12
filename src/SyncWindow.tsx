@@ -198,10 +198,6 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   });
   const transfers = entries.filter(({ transferring }) => transferring).length;
   const issues = entries.filter(({ state }) => state.tone === 'problem' || state.action === 'update').length;
-  const health = [
-    transfers ? `${transfers} transferring` : '',
-    issues ? `${issues} ${issues === 1 ? 'needs' : 'need'} attention` : '',
-  ].filter(Boolean).join(' · ');
   const remoteCount = `${onRemote.length} ${onRemote.length === 1 ? 'book' : 'books'} in sync storage`;
 
   return <main className="studio sync-window" aria-label="Synced Books" aria-busy={loading}>
@@ -209,7 +205,8 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
       <div className="sync-overview">
         <h1>{listing ? (icloud ? 'iCloud' : listing.name || 'Sync storage') : 'Sync overview'}</h1>
         <p>{loading ? 'Checking sync…' : listing ? remoteCount : 'Sync storage unavailable'}
-          {health && <span className={issues ? 'sync-state-problem' : undefined}> · {health}</span>}
+          {transfers > 0 && <span> · {transfers} transferring</span>}
+          {issues > 0 && <span className="sync-state-problem"> · {issues} {issues === 1 ? 'needs' : 'need'} attention</span>}
         </p>
       </div>
       {api && <button type="button" onClick={openSettings}>Sync Settings…</button>}

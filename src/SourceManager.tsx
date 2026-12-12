@@ -119,9 +119,11 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
   // Quick Look steps through the list as it is filtered here: the IDs of the shown assets of the opened one's kind.
   const look = (item: { kind: string; id: string }) => quickLook?.({ kind: item.kind === 'photo' ? 'photo' : 'text', id: item.id },
     shownEntries.current.filter((entry) => entry.kind === item.kind).map(({ id }) => id));
-  async function menu(keys: string[]) {
+  async function menu(keys: string[], anchor?: HTMLElement) {
     if (busy || disabled || !keys.length) return;
-    const result = await api.showContextMenu(assetMenu(summary, keys, true), assetMenuState(busy || disabled));
+    const rect = anchor?.getBoundingClientRect();
+    const result = await api.showContextMenu(assetMenu(summary, keys, true), assetMenuState(busy || disabled),
+      rect && { x: Math.round(rect.left), y: Math.round(rect.bottom) });
     if (!result) return;
     if (result.command === 'asset-preview') {
       const item = sourceEntries(summary).find(({ key }) => key === keys[0]);
@@ -200,7 +202,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
     <div className="source-manager-list" data-show-source={view.value.showSource || undefined} role="listbox" aria-label="Assets" aria-multiselectable="true" onKeyDown={(event) => {
       if (event.key === ' ') { event.preventDefault(); preview(); }
       else if (event.key === 'Backspace' || event.key === 'Delete') { event.preventDefault(); if (!locked && list.selected.length) void act({ action: 'remove', keys: list.selected }); }
-      else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); void menu(list.selected); }
+      else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); void menu(list.selected, event.target as HTMLElement); }
       else if (event.key === 'Enter' && !locked && list.selected.length) void act({ action: 'reveal', keys: list.selected });
       else list.key(event);
     }}>
@@ -281,7 +283,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
     <Footer className="asset-status-bar">
       {progress ? <span className="asset-progress" role="status"><TaskStatus progress={progress} cancel={progress.cancel ? () => void api.cancelExport() : undefined} /></span>
         : <span className="muted">{shown.length} of {entries.length}{chosen.length ? ' · ' + chosen.length + ' selected' : !embedded && !loading ? ' · ' + shown.filter(entry => !placements(entry).length).length + ' unused' : ''}{loading ? ' · ' + loading + (loading === 1 ? ' preview' : ' previews') + ' loading' : ''}</span>}
-      {!embedded && chosen.length > 0 && <button disabled={locked} aria-haspopup="menu" onClick={() => void menu(list.selected)}>Actions <Icon name="chevron" size={12} /></button>}
+      {!embedded && chosen.length > 0 && <button disabled={locked} aria-haspopup="menu" onClick={event => void menu(list.selected, event.currentTarget)}>Actions <Icon name="chevron" size={12} /></button>}
       {missing > 0 && <button disabled={locked} onClick={() => void act({ action: 'locate-folder', keys: everyKey(({ key }) => offers(key, 'locate-folder')) })}>Locate Folder…</button>}
       {outOfDate.length > 0 && <button disabled={locked} title={outOfDateNote(outOfDate.every((entry) => sourceProvider(entry) === 'lightroom') ? outOfDate[0] : outOfDate.find((entry) => sourceProvider(entry) !== 'lightroom'))}
         onClick={() => void act({ action: 'refresh', keys: outOfDate.map(({ key }) => key) })}>

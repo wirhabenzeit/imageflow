@@ -339,7 +339,7 @@ export type DesktopApi = {
   markdownAction(request: MarkdownAction): Promise<Result<MarkdownState>>;
   onMarkdownPrepareClose(listener: () => void): () => void;
   onMarkdownChanged(listener: (state: MarkdownState) => void): () => void;
-  showContextMenu(items: ContextMenuItem[], state?: BookMenuState): Promise<ContextMenuResult | null>;
+  showContextMenu(items: ContextMenuItem[], state?: BookMenuState, point?: { x: number; y: number }): Promise<ContextMenuResult | null>;
   onSourceCommand(listener: (command: SourceCommand) => void): () => void;
   templateAction(id: string, action: 'reveal' | 'new'): Promise<Result<void>>;
   popupMenu(items: PopupItem[], point?: { x: number; y: number }): Promise<string | null>;

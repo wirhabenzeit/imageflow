@@ -22,7 +22,10 @@ export function TemplateSettings({ api, library }: { api?: DesktopApi; library: 
   const selected = list.selected[0] ?? shown?.[0]?.id;
   const entry = entries?.find(({ id }) => id === selected);
   const detail = useScrollEdges<HTMLElement>([entry]);
-  useLayoutEffect(() => { detail.ref.current?.scrollTo(0, 0); }, [selected]);
+  useLayoutEffect(() => {
+    detail.ref.current?.scrollTo(0, 0);
+    detail.measure();
+  }, [selected]);
   async function run(task: () => Promise<void>) {
     setBusy(true); setMessage(''); setResults([]);
     try { await task(); } catch { setMessage('Could not update the library. Please try again.'); } finally { setBusy(false); }
