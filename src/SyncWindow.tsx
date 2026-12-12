@@ -7,6 +7,9 @@ import { libraryRows, remoteAction, remoteActionLabel, remoteTitle } from './boo
 import type { LibraryRow } from './book-library';
 import { DownloadProgress } from './DownloadProgress';
 import { RowTitleField } from './RowTitleField';
+import { Icon } from './Icon';
+import { WindowFooter, WindowToolbar } from './WindowChrome';
+import './SyncWindow.css';
 import type { BookDownload, BookStorage, DesktopApi, LibraryAction, LibraryBook, PopupItem, SyncBook, SyncCleanUpPlan, SyncStatus, TemplateSyncStatus, UnusedStorage } from './desktop';
 import type { AppSettings } from './settings';
 import { syncPlace, syncRows, syncRowState, syncSwitch } from './sync-rows';
@@ -122,9 +125,10 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   /** The switch: Start Syncing or Stop Syncing on This Mac, and Sync Again for a book removed on another Mac. */
   const turn = (row: Extract<LibraryRow, { kind: 'local' }>) =>
     library({ action: syncSwitch(row) ? 'stop' : row.state === 'removed' ? 'sync-again' : 'start', id: row.book.id }, row.book.id);
+  const openSettings = () => void api?.showSettings('sync').catch(() => setError(failed.error));
   function act(row: LibraryRow, action: NonNullable<SyncRowState['action']>) {
     const bookId = bookIdOf(row);
-    if (action === 'settings') void api?.showSettings('sync');
+    if (action === 'settings') openSettings();
     else if (action === 'manage-storage') void api?.manageSyncStorage().then((result) => { if ('error' in result) setError(result.error); });
     else if (action === 'retry') { if (bookId) load?.(bookId); }
     else if (bookId) void library({ action, bookId });
@@ -171,36 +175,80 @@ export function SyncWindow({ api }: { api?: DesktopApi }) {
   const summary = !listing ? '' : counting ? (total ? formatStorage(total) + ' so far…' : 'Counting…') : !onRemote.length ? 'Nothing in ' + name + ' yet' : formatStorage(total) + ' in ' + name + (unknown ? ', without what cannot be read now' : '');
 
   if (remote === null) return <main className="studio sync-window sync-window-off" aria-label="Synced Books">
-    <p>Sync is off on this Mac.</p><button onClick={() => void api?.showSettings('sync')}>Set Up Sync…</button></main>;
-  const problem = error || (!savingTitle && remote && 'error' in remote ? remote.error : '');
-  const loading = remote === undefined || (recents === undefined && !error);
-  const emptyMessage = loading ? 'Looking for books…' : !listing || !recents ? 'Couldn’t load the book list.' : `No books on this Mac or in ${name}.`;
-  return <main className="studio sync-window" aria-label="Synced Books" aria-busy={loading}>
-    <div className="sync-table" role="table" aria-label="Synced books">
-      <div className="sync-row sync-head" role="row">
-        <span role="columnheader" aria-label="Cover" /><span role="columnheader">Book</span><span role="columnheader" className="sync-size">{icloud ? 'In iCloud' : 'In sync'}</span>
-        <span role="columnheader">State</span><span role="columnheader" className="sync-size">Sync</span>
-      </div>
-      <div className="sync-rows" role="rowgroup">
-        {rows.map((row) => <Row key={keyOf(row)} row={row} updateLabel={updateLabel} place={syncPlace(row, name, !!downloading(row))} details={row.kind === 'remote' ? details[row.bookId] : undefined}
-          size={onRemote.includes(bookIdOf(row) ?? '') ? sizes[bookIdOf(row)!] ?? 'counting' : undefined}
-          unused={unused[bookIdOf(row) ?? '']} look={(again) => lookOnce(bookIdOf(row)!, again)} download={downloading(row)}
-          state={syncRowState(row, { download: downloading(row), view: busyWith(row)?.view, status: row.kind === 'local' ? statuses[row.book.id] : undefined,
-            details: offered(row) ? details[bookIdOf(row) ?? ''] : undefined, switching: row.kind === 'local' && switching[row.book.id] })}
-          disabled={!settings || (row.kind === 'local' && (switching[row.book.id] || row.state === 'checking'))} turn={() => { if (row.kind === 'local') void turn(row); }}
-          act={(action) => act(row, action)}
-          renaming={row.kind === 'local' && renaming === row.book.id ? (title) => void rename(row.book, title) : undefined} cancel={() => { const bookId = bookIdOf(row); if (bookId) void library({ action: 'cancel-download', bookId }); }} menu={(point) => void menu(row, point)} />)}
-        {!rows.length && <p className="sync-empty" role="status">{emptyMessage}</p>}
-      </div>
+    <div className="sync-empty">
+      <img src={bookIcon} alt="" />
+      <h1>Sync is off on this Mac.</h1>
+      <p>Choose where to sync your books in Settings.</p>
+      {error && <p className="sync-notice" role="alert">{error}</p>}
+      <button className="primary" onClick={openSettings}>Set Up Sync…</button>
     </div>
-    <TemplateProblem status={templates} here={api ? async () => {
-      const result = await api.syncTemplatesHere();
-      if ('value' in result) setTemplates(result.value);
-    } : undefined} />
-    <footer className="sync-foot">
-      <CleanUp key={backend} api={api} disabled={!listing} summary={problem || (savingTitle ? 'Renaming…' : summary)} problem={!!problem}
+  </main>;
+
+  const problem = error || (!savingTitle && remote && 'error' in remote ? remote.error : '');
+  const loading = !!api && (remote === undefined || (recents === undefined && !error));
+  const emptyMessage = loading ? 'Looking for books…' : !listing || !recents ? 'Couldn’t load the book list.' : `No books on this Mac or in ${name}.`;
+  const entries = rows.map((row) => {
+    const bookId = bookIdOf(row);
+    const download = downloading(row);
+    const view = busyWith(row)?.view;
+    const bookDetails = bookId ? details[bookId] : undefined;
+    const state = syncRowState(row, { download, view, status: row.kind === 'local' ? statuses[row.book.id] : undefined,
+      details: offered(row) ? bookDetails : undefined, switching: row.kind === 'local' && switching[row.book.id] });
+    return { row, bookId, download, bookDetails, state, transferring: !!(download || state.bar || view?.syncing) };
+  });
+  const transfers = entries.filter(({ transferring }) => transferring).length;
+  const issues = entries.filter(({ state }) => state.tone === 'problem' || state.action === 'update').length;
+  const health = [
+    transfers ? `${transfers} transferring` : '',
+    issues ? `${issues} ${issues === 1 ? 'needs' : 'need'} attention` : '',
+  ].filter(Boolean).join(' · ');
+  const remoteCount = `${onRemote.length} ${onRemote.length === 1 ? 'book' : 'books'} in sync storage`;
+
+  return <main className="studio sync-window" aria-label="Synced Books" aria-busy={loading}>
+    <WindowToolbar className="sync-toolbar">
+      <div className="sync-overview">
+        <h1>{listing ? (icloud ? 'iCloud' : listing.name || 'Sync storage') : 'Sync overview'}</h1>
+        <p>{loading ? 'Checking sync…' : listing ? remoteCount : 'Sync storage unavailable'}
+          {health && <span className={issues ? 'sync-state-problem' : undefined}> · {health}</span>}
+        </p>
+      </div>
+      {api && <button type="button" onClick={openSettings}>Sync Settings…</button>}
+    </WindowToolbar>
+    <div className="sync-content">
+      {problem && <p className="sync-notice" role="alert">{problem}</p>}
+      <TemplateProblem status={templates} here={api ? async () => {
+        const result = await api.syncTemplatesHere().catch(() => failed);
+        if ('value' in result) setTemplates(result.value);
+        else setError(result.error);
+      } : undefined} />
+      {entries.length > 0 ? <div className="sync-table" role="table" aria-label="Synced books">
+        <div className="sync-row sync-head" role="row">
+          <span role="columnheader" aria-label="Cover" /><span role="columnheader">Book</span>
+          <span role="columnheader" className="sync-size">Storage</span>
+          <span role="columnheader">Status</span><span role="columnheader" className="sync-head-toggle">Sync</span>
+          <span role="columnheader" aria-label="Actions" />
+        </div>
+        <div className="sync-rows" role="rowgroup">
+          {entries.map(({ row, bookId, download, bookDetails, state }) => <Row key={keyOf(row)} row={row} updateLabel={updateLabel}
+            place={syncPlace(row, name, !!download)} details={row.kind === 'remote' ? bookDetails : undefined}
+            size={bookId && onRemote.includes(bookId) ? sizes[bookId] ?? 'counting' : undefined}
+            unused={bookId ? unused[bookId] : undefined} look={(again) => { if (bookId) lookOnce(bookId, again); }} download={download}
+            state={state} disabled={!settings || (row.kind === 'local' && (switching[row.book.id] || row.state === 'checking'))}
+            turn={() => { if (row.kind === 'local') void turn(row); }} act={(action) => act(row, action)}
+            renaming={row.kind === 'local' && renaming === row.book.id ? (title) => void rename(row.book, title) : undefined}
+            cancel={() => { if (bookId) void library({ action: 'cancel-download', bookId }); }}
+            menu={api && (download || !offered(row) || remoteAction(row, bookDetails)) ? (point) => void menu(row, point) : undefined} />)}
+        </div>
+      </div> : <div className="sync-empty" role="status">
+        {!loading && !problem && <img src={bookIcon} alt="" />}
+        <h2>{emptyMessage}</h2>
+        {!loading && listing && recents && <p>Books appear here when you open them on this Mac or sync them from another Mac.</p>}
+      </div>}
+    </div>
+    <WindowFooter className="sync-foot">
+      <CleanUp key={backend} api={api} disabled={!listing} summary={savingTitle ? 'Renaming…' : summary}
         cleaned={() => { counted.current.clear(); for (const bookId of onRemote) { counted.current.add(bookId); recount(bookId); } }} />
-    </footer>
+    </WindowFooter>
   </main>;
 }
 
@@ -225,14 +273,14 @@ function Row({ row, place, details, size, unused, look, download, state, disable
   size?: BookStorage | 'unknown' | 'counting'; unused?: UnusedStorage | null | { error: string }; look: (again: boolean) => void; download?: BookDownload; state: SyncRowState; disabled: boolean; turn: () => void; act: (action: NonNullable<SyncRowState['action']>) => void;
   /** Set while the book's title is edited in the row; told the new title, or `undefined` for none. */
   renaming?: (title: string | undefined) => void; cancel: () => void;
-  menu: (point?: { x: number; y: number }) => void; updateLabel: string }) {
+  menu?: (point?: { x: number; y: number }) => void; updateLabel: string }) {
   const loaded = details && 'title' in details ? details : undefined;
   const title = row.kind === 'local' ? bookTitle(row.book.title, row.book.path) : remoteTitle(state.action === 'update', details);
   const cover = row.kind === 'local' ? row.book.cover : loaded?.cover;
   // A book that is being downloaded will sync here.
   const on = syncSwitch(row) ?? (download ? true : undefined);
-  const onContextMenu = (event: MouseEvent) => { event.preventDefault(); menu({ x: Math.round(event.clientX), y: Math.round(event.clientY) }); };
-  const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); menu(); } };
+  const onContextMenu = (event: MouseEvent) => { if (!menu) return; event.preventDefault(); menu({ x: Math.round(event.clientX), y: Math.round(event.clientY) }); };
+  const onKeyDown = (event: KeyboardEvent) => { if (menu && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) { event.preventDefault(); menu(); } };
   const label = state.action === 'manage-storage' ? 'Manage Storage…' : state.action === 'settings' ? 'Settings…'
     : remoteActionLabel(state.action, updateLabel);
   const storage = typeof size === 'object' ? size : undefined;
@@ -243,7 +291,8 @@ function Row({ row, place, details, size, unused, look, download, state, disable
     <span className="sync-cover" role="cell">{cover ? <img src={cover} alt="" /> : <img className="sync-cover-icon" src={bookIcon} alt="" />}</span>
     <span className="sync-book" role="cell">{renaming ? <RowTitleField title={title} done={renaming} />
       : <strong title={row.kind === 'local' ? row.book.path : undefined}>{title}</strong>}<span>{place}</span></span>
-    <span className="sync-size" role="cell" title={about} aria-label={about}>{storage ? formatStorage(storage.bytes) : size === 'counting' ? '' : '–'}</span>
+    <span className="sync-size" role="cell" title={about ?? (size === 'unknown' ? 'Storage could not be read' : undefined)} aria-label={about}>
+      {storage ? formatStorage(storage.bytes) : size ? <span className="sync-size-pending">{size === 'counting' ? 'Counting…' : 'Unknown'}</span> : '–'}</span>
     <span className={'sync-state' + (state.tone ? ' sync-state-' + state.tone : '')} role="cell" title={state.detail}>
       {download ? <DownloadProgress download={download} title={title} cancel={cancel} /> : <>
         {state.bar && <progress className="task-status-bar" max={state.bar.total || 1} value={Math.min(state.bar.done, state.bar.total)} aria-label={state.text} />}
@@ -251,11 +300,16 @@ function Row({ row, place, details, size, unused, look, download, state, disable
         {state.action && <button onClick={() => act(state.action!)}>{label}</button>}</>}
     </span>
     <span className="sync-switch-cell" role="cell">{on !== undefined && <button className="sync-switch" role="switch" aria-checked={on} aria-label={'Sync ' + title} disabled={disabled || !!download} onClick={turn} />}</span>
+    <span className="sync-actions" role="cell">{menu && <button type="button" aria-label={'More actions for ' + title}
+      aria-haspopup="menu" title="More actions" onClick={(event) => {
+        const { right, bottom } = event.currentTarget.getBoundingClientRect();
+        menu({ x: Math.round(right), y: Math.round(bottom) });
+      }}><Icon name="more" size={16} /></button>}</span>
   </div>;
 }
 
 /** The footer: what the books take up, and Clean Up (#285), which says what it would free and asks before it deletes. */
-function CleanUp({ api, disabled, summary, problem, cleaned }: { api?: DesktopApi; disabled: boolean; summary: string; problem: boolean; cleaned: () => void }) {
+function CleanUp({ api, disabled, summary, cleaned }: { api?: DesktopApi; disabled: boolean; summary: string; cleaned: () => void }) {
   const [state, setState] = useState<{ at: 'looking' } | { at: 'found' | 'cleaning'; plan: SyncCleanUpPlan } | { at: 'done'; text: string; error?: boolean }>();
   async function look() {
     if (!api) return;
@@ -275,8 +329,8 @@ function CleanUp({ api, disabled, summary, problem, cleaned }: { api?: DesktopAp
     cleaned();
   }
   const planned = state && (state.at === 'found' || state.at === 'cleaning') ? state : undefined;
-  const text = problem ? summary : planned ? cleanUpText(planned.plan) : state?.at === 'looking' ? 'Looking for what no book uses…' : state?.at === 'done' ? state.text : summary;
-  const wrong = problem || (state?.at === 'done' && !!state.error);
+  const text = planned ? cleanUpText(planned.plan) : state?.at === 'looking' ? 'Looking for what no book uses…' : state?.at === 'done' ? state.text : summary;
+  const wrong = state?.at === 'done' && !!state.error;
   return <>
     <span className={'sync-summary' + (wrong ? ' sync-state-problem' : '')} role={wrong ? 'alert' : 'status'} title={text}>{text}</span>
     {planned ? <><button disabled={planned.at === 'cleaning'} onClick={() => setState(undefined)}>Cancel</button>

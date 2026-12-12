@@ -16,7 +16,7 @@ Choose **iCloud** in **Settings → Sync**. There is nothing else to set up: the
 
 ### Which books sync
 
-You turn on each book you want to sync. When you set up sync, the **Synced Books** window opens with the books on this Mac and the books already in your sync; the books on this Mac are switched off, and nothing is uploaded until you turn one on. Open the window again at any time with **Window → Synced Books**, **Manage Synced Books…** in **Settings → Sync**, or by right-clicking the sync status in a book's status bar.
+You turn on each book you want to sync. When you set up sync, the **Synced Books** window opens with the books on this Mac and the books already in your sync; the books on this Mac are switched off, and nothing is uploaded until you turn one on. Open the window again at any time with **Window → Synced Books** (⌃⌘4), **Manage Synced Books…** in **Settings → Sync**, or by right-clicking the sync status in a book's status bar.
 
 - Turn a book on to sync it. It does not have to be open. Turn it off to stop syncing it on this Mac. **File → Sync → Start Syncing** and **Stop Syncing on This Mac…** do the same for the open book.
 - A book you make while sync is set up syncs from the start, as does a duplicate of a book that syncs. A book that was on this Mac before never starts by itself.
@@ -71,7 +71,7 @@ The Welcome window (**Window → Welcome to ImageFlow**) lists the books on this
 | Deleted from sync on another Mac | **Removed from sync** | Keep Here Only, Sync Again |
 | Synced by a newer ImageFlow | **Needs an update** | Update ImageFlow…, or Restart to Update |
 
-Right-click a book (or press Shift-F10) for its actions; **Manage Synced Books…** opens the Synced Books window, which lists the same books to turn them on and off. Right-click a book there for **Delete from Sync…** and the rest.
+Right-click a book or press Shift-F10 for its actions. **Manage Synced Books…** opens the Synced Books window, which lists the same books to turn them on and off. Right-click a book there for **Delete from Sync…** and the rest.
 
 - **Download…** asks where to save the book, with its title as the name, and opens it. It never replaces a book: if the name is taken there, choose another. A book Macs changed at once asks first which version to download. The book's row shows how much has arrived, with a button to cancel; a cancelled download leaves nothing on your Mac. The book arrives trusted; the first time its template loads maps or data, ImageFlow names the sites once.
 - **Stop Syncing on This Mac…** leaves the book and its copy in your sync as they are; your other Macs keep syncing it.

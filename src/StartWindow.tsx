@@ -6,6 +6,7 @@ import { bookTitle } from './book-name';
 import { libraryRows, libraryStateLabels, remoteAction, remoteActionLabel, remoteTitle } from './book-library';
 import type { LibraryRow, RemoteAction } from './book-library';
 import { DownloadProgress } from './DownloadProgress';
+import { Icon } from './Icon';
 import { RowTitleField } from './RowTitleField';
 import type { BookDownload, DesktopApi, LibraryAction, LibraryBook, PopupItem } from './desktop';
 import brandMark from '../resources/brand/logo/imageflow-mark.svg';
@@ -161,8 +162,12 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
       <p>Designed in code.<br />Composed by eye.</p>
       <button className="primary" disabled={!api || busy} onClick={() => void act('new')}>New Book…</button>
       <button disabled={!api || busy} onClick={() => void act('open')}>Open…</button>
-      {/* Sync is off: where one looks for the books of another Mac (#306). */}
-      {remote === null && <button className="start-sync" onClick={() => void api?.showSettings('sync')}>Set Up Sync…</button>}
+      <nav className="start-library" aria-label="Library">
+        <button disabled={!api || busy} onClick={() => void api?.showTemplates()}><Icon name="templates" />Templates</button>
+        {remote === null
+          ? <button disabled={busy} onClick={() => void api?.showSettings('sync')}><Icon name="sync" />Set Up Sync…</button>
+          : <button disabled={!api || busy || remote === undefined} onClick={() => void api?.showSync()}><Icon name="sync" />Synced Books</button>}
+      </nav>
     </aside>
     <section className="recent-books" aria-labelledby="recent-heading" aria-busy={remote === undefined}>
       <h2 id="recent-heading">{configured ? 'Books' : 'Recent books'}{configured && remote && 'error' in remote && <span className="library-note" role="status" title={remote.error}> · Sync unavailable</span>}
@@ -170,7 +175,8 @@ export function StartWindow({ api }: { api?: DesktopApi }) {
       {rows.length ? <ul>{rows.map((row) => row.kind === 'local' ? localRow(row)
         : <RemoteRow key={row.bookId} row={row} book={books[row.bookId]} name={listing?.name} load={load!} action={remoteAction(row, books[row.bookId])} busy={busy} handlers={menuHandlers(row)}
           progress={downloading(row.bookId)} cancel={() => cancelDownload(row.bookId)} open={(action) => void openRemote(action, row.bookId)} updateLabel={updateLabel} />)}</ul>
-        : <div className="recent-empty"><img src={bookIcon} alt="" /><h3>A place for your stories</h3></div>}
+        : <div className="recent-empty"><img src={bookIcon} alt="" /><h3>{remote === undefined || !recents ? 'Looking for books…' : 'No books yet'}</h3>
+          {remote !== undefined && recents && <p>Create a new book from a template or open an existing book to see it here.</p>}</div>}
     </section>
     <div className="start-status" role={error ? 'alert' : 'status'}>{error || status}</div>
   </main>;
