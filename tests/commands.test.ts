@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { commandRegistry, commandState, emptyMenuState, photoGroupRadios, photoGroupRests } from '../src/commands';
-import type { BookMenuState } from '../src/desktop';
+import { spreadCommands, type BookMenuState } from '../src/desktop';
 
 const book: BookMenuState = { ...emptyMenuState, document: true, writable: true,
   history: { undo: 'Move photo' }, canExport: true,
-  enabled: { 'add-spread': true, 'duplicate-spread': true, 'delete-spread': true, 'move-spread-up': false, 'move-spread-down': true } };
+  enabled: { ...emptyMenuState.enabled, 'add-spread': true, 'duplicate-spread': true, 'delete-spread': true, 'move-spread-up': false, 'move-spread-down': true } };
 
 test('document commands are unavailable without a document', () => {
   for (const id of Object.keys(commandRegistry) as (keyof typeof commandRegistry)[]) {
@@ -28,8 +28,12 @@ test('after a sync pull ended the history, Undo says why it is unavailable (LOG-
   assert.equal(commandState('undo', { ...book, history: { reset: 'outside-change' } }).label, 'Undo');
 });
 test('typing, busy and read-only states protect spread operations', () => {
-  for (const patch of [{ editing: true }, { busy: true }, { writable: false }]) {
-    for (const id of ['delete-spread', 'duplicate-spread', 'add-spread'] as const) assert.equal(commandState(id, { ...book, ...patch }).enabled, false);
+  for (const id of spreadCommands) {
+    const eligible = { ...book, enabled: { ...book.enabled, [id]: true } };
+    assert.equal(commandState(id, eligible).enabled, true, id);
+    for (const patch of [{ editing: true }, { busy: true }, { writable: false }, { window: 'assets' as const }, { window: 'other' as const }]) {
+      assert.equal(commandState(id, { ...eligible, ...patch }).enabled, false, id);
+    }
   }
   assert.equal(commandState('move-spread-up', book).enabled, false);
   assert.equal(commandState('move-spread-down', book).enabled, true);
@@ -38,12 +42,10 @@ test('typing, busy and read-only states protect spread operations', () => {
 });
 
 
-test('Swap Pages requires one eligible page pair and protects editing states', () => {
-  const pair = { ...book, canSwapPages: true };
-  assert.equal(commandState('swap-pages', pair).enabled, true);
-  for (const patch of [{ canSwapPages: false }, { selectionCount: 2 }, { editing: true }, { busy: true }, { writable: false }]) {
-    assert.equal(commandState('swap-pages', { ...pair, ...patch }).enabled, false);
-  }
+test('selection labels match the number of spreads affected', () => {
+  const pair = { ...book, selectionCount: 2 };
+  assert.equal(commandState('duplicate-spread', pair).label, 'Duplicate 2 Spreads');
+  assert.equal(commandState('delete-spread', pair).label, 'Delete 2 Spreads');
 });
 
 test('View shows each provider\'s marks as checkboxes that follow the book\'s view and the properties\' defaults', () => {
@@ -74,10 +76,10 @@ test('Zoom to Fit has ⌘9 beside Actual Size on ⌘0, and is unavailable while 
   assert.equal(commandState('zoom-fit', { ...book, zoom: 1.2 }).enabled, true);
   assert.equal(commandState('zoom-actual', { ...book, zoom: 1 }).enabled, true);
 });
-test('Move to Start and Move to End follow Move Up and Move Down', () => {
-  assert.equal(commandState('move-spread-start', book).enabled, false);
-  assert.equal(commandState('move-spread-end', book).enabled, true);
-  assert.equal(commandState('move-spread-end', { ...book, editing: true }).enabled, false);
+test('edge moves use their own legal destinations independently of one-step moves', () => {
+  const state = { ...book, enabled: { ...book.enabled, 'move-spread-start': true, 'move-spread-end': false } };
+  assert.equal(commandState('move-spread-start', state).enabled, true);
+  assert.equal(commandState('move-spread-end', state).enabled, false);
 });
 test('from a book’s other windows only the commands that make sense there are available', () => {
   const open = { ...book, zoom: 1.2, sidebar: true, canProof: true };

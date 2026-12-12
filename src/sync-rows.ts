@@ -1,5 +1,5 @@
 import type { BookDownload, LibraryBook, SyncStatus, SyncView } from './desktop';
-import type { LibraryRow } from './book-library';
+import { remoteAction, type LibraryRow } from './book-library';
 
 /**
  * The Sync window's rows (#307), pure so what they say is tested without a window: which books are listed, whether the
@@ -18,7 +18,7 @@ export function syncSwitch(row: LibraryRow): boolean | undefined {
 
 /** What a row says: `bar` for a transfer, `problem` in the color of errors, `action` as a button in its place. */
 export type SyncRowState = { text?: string; detail?: string; tone?: 'muted' | 'problem'; bar?: { done: number; total: number };
-  action?: 'download' | 'update' | 'manage-storage' | 'settings' };
+  action?: 'retry' | 'download' | 'update' | 'manage-storage' | 'settings' };
 
 const statusTexts: Record<SyncStatus['state'], SyncRowState> = {
   'in-sync': { text: 'Up to date' },
@@ -49,9 +49,10 @@ export function syncRowState(row: LibraryRow, { download, view, status, details,
   details?: LibraryBook | { error: string }; switching?: boolean } = {}): SyncRowState {
   if (download) return { bar: { done: download.done ?? 0, total: download.total ?? 0 }, text: download.waiting ? 'Waiting…' : download.total === undefined ? 'Starting…' : count(download.done ?? 0, download.total) };
   if (row.kind === 'remote' || row.state === 'missing') {
-    if ((row.kind === 'remote' && row.state === 'newer') || (details && 'newer' in details && details.newer)) return statusTexts.newer;
-    if (details && 'error' in details) return { text: 'Cannot be read now', tone: 'problem', detail: details.error };
-    return { action: 'download' };
+    const action = remoteAction(row, details);
+    if (action === 'update') return statusTexts.newer;
+    if (details && 'error' in details) return { text: 'Cannot be read now', tone: 'problem', detail: details.error, action: 'retry' };
+    return action ? { action } : { text: 'Loading…', tone: 'muted' };
   }
   if (switching) return { text: 'One moment…', tone: 'muted' };
   if (row.state === 'not-syncing') return { text: 'Not syncing', tone: 'muted' };

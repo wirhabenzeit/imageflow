@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CaptionField } from './CaptionField';
 import type { ReactNode } from 'react';
-import { CloseButton } from './EditingBar';
+import { CloseButton, useBarFlyout } from './EditingBar';
 import { Icon } from './Icon';
 import { ActionMenu, Submenu } from './ActionMenu';
 import { commandLabel } from './commands';
@@ -123,20 +123,13 @@ function CropPhotoActions({ summary, assigned, label, choose, remove, fields, tu
   const [open, setOpen] = useState<'photos' | 'values'>();
   function close() {
     setOpen(undefined);
-    root.current?.querySelector<HTMLElement>('.action-menu-trigger')?.focus();
+    root.current?.querySelector<HTMLElement>('.action-menu-trigger')?.focus({ preventScroll: true });
   }
   useEffect(() => {
     if (!open) return;
-    (panel.current?.querySelector<HTMLElement>('.crop-photo-choices button:not(:disabled), input') ?? panel.current?.querySelector('button'))?.focus();
-    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(undefined); };
-    // Numeric fields blur after Enter; Escape must still close the panel when focus has returned to the page.
-    const keys = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', keys, true);
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keys, true); };
+    (panel.current?.querySelector<HTMLElement>('.crop-photo-choices button:not(:disabled), input') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
   }, [open]);
+  useBarFlyout(!!open, root, (escape) => { if (escape) close(); else setOpen(undefined); });
   return <div ref={root} className="crop-actions">
     <ActionMenu className="crop-more" label={<><Icon name="more" size={16} /><span className="visually-hidden">More photo actions</span></>}>
       <button type="button" onClick={() => setOpen('photos')}>Replace Photo…</button>

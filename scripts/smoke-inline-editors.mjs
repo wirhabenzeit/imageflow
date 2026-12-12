@@ -235,6 +235,8 @@ try {
   await w.keyboard.press('Escape');
   await list.waitFor({ state: 'detached' });
   assert.equal(await editor.count(), 1, 'the editor stays open');
+  assert.ok(await toolbar.getByRole('button', { name: 'Tracks (2)' }).evaluate((node) => node === document.activeElement),
+    'Escape returns focus to the list trigger');
   await toolbar.getByRole('button', { name: 'Done' }).click();
   await w.locator('.inline-editor').waitFor({ state: 'detached' });
   page = w.frameLocator(ready);

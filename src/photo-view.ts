@@ -82,12 +82,14 @@ export function orderedPhotos(summary: ProjectSummary, view: PhotoView = default
     return name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' });
   });
 }
-export type PhotoGroup = { id: string; label: string; ids: string[]; total: number };
+export type PhotoGroup = { id: string; label: string; compactLabel?: string; ids: string[]; total: number };
 export function photoGroups(summary: ProjectSummary, ids: string[], view: PhotoView): PhotoGroup[] {
   if (view.group === 'none') return [{ id: 'all', label: '', ids, total: ids.length }];
   const all = orderedPhotos(summary, view);
   const groups: PhotoGroup[] = [];
   const byDay = new Map<string, PhotoGroup>();
+  const fullDate = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const shortDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'numeric', timeZone: 'UTC' });
   let previous: number | undefined;
   let gap: PhotoGroup | undefined;
   const undated: string[] = [];
@@ -96,14 +98,14 @@ export function photoGroups(summary: ProjectSummary, ids: string[], view: PhotoV
     const captured = captureWallTime(date?.captured, date?.capturedEstimated), time = captureMillis(captured);
     if (!captured || time === undefined) { undated.push(id); continue; }
     const day = captured.slice(0, 10);
-    const label = new Date(day + 'T12:00:00Z').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+    const noon = new Date(day + 'T12:00:00Z');
     let group: PhotoGroup;
     if (view.group === 'day') {
-      group = byDay.get(day) ?? { id: day, label, ids: [], total: 0 };
+      group = byDay.get(day) ?? { id: day, label: fullDate.format(noon), compactLabel: shortDate.format(noon), ids: [], total: 0 };
       if (!byDay.has(day)) { byDay.set(day, group); groups.push(group); }
     } else {
       if (!gap || previous === undefined || Math.abs(time - previous) > view.gapMinutes * 60000) {
-        gap = { id: 'gap-' + id, label: label + ' · ' + captured.slice(11, 16), ids: [], total: 0 }; groups.push(gap);
+        gap = { id: 'gap-' + id, label: fullDate.format(noon) + ' · ' + captured.slice(11, 16), compactLabel: captured.slice(11, 16), ids: [], total: 0 }; groups.push(gap);
       }
       group = gap;
     }

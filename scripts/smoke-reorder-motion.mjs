@@ -79,18 +79,17 @@ try {
   await ready();
   const shownBefore = await page.locator('.book-frame-book[data-ready]:not(.book-frame-pending)').getAttribute('data-revision');
   const thumbsBefore = await page.locator('.spread-thumb').count();
-  await page.evaluate(() => {
+  await page.evaluate((before) => {
     window.provisionalSample = new Promise((resolve) => {
       const sample = () => {
         const thumbs = document.querySelectorAll('.spread-thumb').length;
-        if (thumbs !== window.thumbsBefore) resolve({ thumbs, labels: document.querySelectorAll('.sheet-label').length,
+        if (thumbs !== before) resolve({ thumbs, labels: document.querySelectorAll('.sheet-label').length,
           revision: document.querySelector('.book-frame-book[data-ready]:not(.book-frame-pending)')?.dataset.revision });
         else requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
     });
-  });
-  await page.evaluate((count) => { window.thumbsBefore = count; }, thumbsBefore);
+  }, thumbsBefore);
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   const provisional = await page.evaluate(() => window.provisionalSample);
   assert.equal(provisional.thumbs, thumbsBefore + 1, 'the added spread shows in the sidebar');

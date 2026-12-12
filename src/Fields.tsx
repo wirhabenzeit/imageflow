@@ -1,3 +1,4 @@
+import { appliesOnReturn, composingKey } from './editor-keys';
 import { createContext, Fragment, useContext, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { FittingChoice } from './choice';
@@ -7,7 +8,7 @@ import type { ControlItem, ControlNode } from './controls';
 import type { Values } from './project';
 import type { ListItem, ListParameter, Parameter, Parameters, ScalarParameter } from './parameters';
 import { isParameterValue, newItemId, resolveParams, resolveValue, sameValue } from './parameters';
-import { OverflowFlyout } from './EditingBar';
+import { OverflowFlyout, useBarFlyout } from './EditingBar';
 import { Icon } from './Icon';
 import { sourcePath } from './source-locations';
 import type { SourceReference, ImportMode } from './source-locations';
@@ -106,22 +107,10 @@ function ListControl({ param, value, apply, autoFocus }: { param: ListParameter;
 function CompactList(props: { param: ListParameter; value: ListItem[]; apply: (value: ListItem[]) => void; autoFocus: boolean }) {
   const [open, setOpen] = useState(false);
   const holder = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => { if (!holder.current?.contains(event.target as Node)) setOpen(false); };
-    // Escape closes the list first, not the editor around it, also when focus left the list (a button that was
-    // clicked became disabled, such as moving the first item up).
-    const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setOpen(false);
-      holder.current?.querySelector<HTMLElement>('.pc-list-toggle')?.focus();
-    };
-    document.addEventListener('pointerdown', outside, true);
-    window.addEventListener('keydown', escape, true);
-    return () => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('keydown', escape, true); };
-  }, [open]);
+  useBarFlyout(open, holder, (escape) => {
+    setOpen(false);
+    if (escape) holder.current?.querySelector<HTMLElement>('.pc-list-toggle')?.focus({ preventScroll: true });
+  });
   return <div ref={holder} className="pc-list-compact">
     <button type="button" className="pc-list-toggle" aria-haspopup="dialog" aria-expanded={open} data-autofocus={props.autoFocus || undefined}
       onClick={() => setOpen(!open)}>{props.param.label} ({props.value.length})<Icon name="chevron" size={12} /></button>
@@ -185,7 +174,7 @@ export function ParamControl({ param, value, draft, setDraft, apply, autoFocus =
   const commit = () => { if (draft !== undefined) apply(draft); };
   const blur = commitOnBlur ? commit : undefined;
   const enter = commitOnBlur ? (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Enter' && (event.currentTarget.tagName !== 'TEXTAREA' || event.metaKey || event.ctrlKey)) {
+    if (!composingKey(event.nativeEvent) && appliesOnReturn(event, event.currentTarget.tagName === 'TEXTAREA')) {
       event.preventDefault();
       event.currentTarget.blur();
     }

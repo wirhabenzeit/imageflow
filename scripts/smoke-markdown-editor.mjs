@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { once } from 'node:events';
 import { _electron } from 'playwright-core';
-import { closeApp, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, closeApp, testBook } from './ui-actions.mjs';
 import { copySample } from '../desktop/sample-book.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -123,6 +123,8 @@ try {
   const first = shared.indexOf('Markdown editor'), paragraph = 'A shared story from the Markdown editor.\n\n'.length;
   assert.deepEqual((await selection()).slice(0, 2), [first, first + 15]);
   assert.equal(await editor.locator('.markdown-find-mirror mark').count(), 120);
+  await checkCompositionKeys(findBar.getByRole('textbox', { name: 'Find' }));
+  assert.equal(await findCount(), '1 of 120');
   await findBar.getByRole('textbox', { name: 'Find' }).press('Enter');
   await until(async () => await findCount() === '2 of 120', 'Enter finds the next match');
   assert.deepEqual((await selection()).slice(0, 2), [first + paragraph, first + paragraph + 15]);
@@ -141,7 +143,7 @@ try {
   await findBar.getByRole('button', { name: 'Match Case' }).click();
   await until(async () => await findCount() !== 'No matches');
   await menuFind('find-next');
-  await findBar.getByRole('textbox', { name: 'Find' }).press('Escape');
+  await findBar.getByRole('button', { name: 'Match Case' }).press('Escape');
   await findBar.waitFor({ state: 'detached' });
   assert.equal(await editor.evaluate(() => document.activeElement?.tagName), 'TEXTAREA');
   assert.equal(await textBox(editor).inputValue(), shared);

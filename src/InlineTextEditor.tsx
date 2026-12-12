@@ -1,3 +1,4 @@
+import { composingKey } from './editor-keys';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderOrigin } from './desktop';
@@ -209,7 +210,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     aria-label={'Edit ' + opened.param.label} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
       event.stopPropagation();
-      if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+      if (event.key !== 'Escape' || composingKey(event.nativeEvent)) return;
       event.preventDefault();
       if (confirming) keepEditing(); else requestDiscard();
     }}>

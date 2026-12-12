@@ -267,10 +267,12 @@ function SourceStrip({ view, summary, tab, setTab, selected, choose, usage, writ
           (unused ? ' unused' : group.ids.length === 1 && group.total === 1 ? ' photo' : ' photos');
         return <div className="photo-strip-group" key={group.id} role="group" aria-label={group.label}>
           <div className="photo-group-heading-track">
-            <button className="photo-group-heading" aria-label={'Select ' + group.label} title={group.label + ' · ' + count}
+            <button className="photo-group-heading" aria-label={'Select ' + group.label + ' · ' + count} title={group.label + ' · ' + count}
               onClick={() => { selection.setSelection(group.ids); choose({ kind: 'photo', id: group.ids[0] }); }} draggable={writable}
               onDragStart={(event) => { selection.setSelection(group.ids); event.dataTransfer.setData(photoMime, group.ids[0]); event.dataTransfer.setData(photosMime, JSON.stringify(group.ids)); }}>
-              <span>{group.label}</span><small> · {count}</small>
+              <span>{group.label}</span>
+              {group.compactLabel && <span className="compact-group-label">{group.compactLabel}</span>}
+              <small> · {count}</small>
             </button>
           </div>
           <div className="photo-group-items">{group.ids.map((id) => tiles.get(id))}</div>

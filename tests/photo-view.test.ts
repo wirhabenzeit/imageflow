@@ -46,11 +46,14 @@ test('mixed camera offsets, unknown offsets, and estimated mtimes use consistent
 test('day groups keep camera dates and filtered group counts, with undated photos trailing', () => {
   const view = { ...defaultPhotoView, group: 'day' as const };
   const groups = photoGroups(summary, ['b', 'no'], view);
+  assert.equal(groups[0].compactLabel, new Date('2026-11-03T12:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'numeric', timeZone: 'UTC' }));
+  assert.equal(groups[1].compactLabel, undefined);
   assert.deepEqual(groups.map(({ id, ids, total }) => ({ id, ids, total })), [{ id: '2026-11-03', ids: ['b'], total: 2 }, { id: 'undated', ids: ['no'], total: 1 }]);
   assert.deepEqual(sourceList(summary, 'photo', view).map(({ id }) => id), ['a', 'b', 'c', 'no']);
 });
 test('time gaps can join an outing across midnight, and custom view options are bounded', () => {
   const groups = photoGroups(summary, ['a', 'b', 'c', 'no'], { ...defaultPhotoView, group: 'gap' });
+  assert.deepEqual(groups.map(group => group.compactLabel), ['23:50', '07:00', undefined]);
   assert.deepEqual(groups.map(({ ids }) => ids), [['a', 'b'], ['c'], ['no']]);
   assert.deepEqual(photoViewChange('photos-gap-360', defaultPhotoView), { group: 'gap', gapMinutes: 360 });
   assert.deepEqual(photoViewChange('photos-sort-name', defaultPhotoView), { sort: 'name' });

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { closeApp, describeBookFrames, menuAction, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, closeApp, describeBookFrames, menuAction, testBook } from './ui-actions.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build/ui-details-'));
 const folder = join(work, 'Details.imageflow');
@@ -135,6 +135,11 @@ try {
   await page.locator('.sources-bar').getByRole('button', { name: 'Remove filter: Only photos not placed in the book' }).click();
   await until(async () => await page.locator('.source-photo[data-id="late"]').count() === 1);
   const strip = page.locator('.source-items-photo');
+  const singleDay = strip.locator('.photo-strip-group').filter({ has: page.locator('[data-id="early"]') });
+  await singleDay.locator('.photo-group-heading').waitFor();
+  const dayLabel = singleDay.locator('.photo-group-heading > span:visible');
+  assert.equal(await dayLabel.count(), 1);
+  assert.ok(await dayLabel.evaluate((node) => node.scrollWidth <= node.clientWidth));
   await divider.focus();
   for (let i = 0; i < 13; i++) await page.keyboard.press('ArrowUp');
   assert.ok(await strip.evaluate((node) => node.scrollWidth > node.clientWidth + 100));
@@ -170,6 +175,19 @@ try {
   const gap = page.getByRole('dialog', { name: 'Group photos by time gap' });
   await gap.getByRole('spinbutton').fill('15'); await gap.getByRole('button', { name: 'Group Photos' }).click();
   await until(async () => await page.locator('.photo-group-heading').count() === 5);
+  // A portrait group has room for the time alone. Keep the full description available without widening the tile.
+  const portraitHeading = strip.locator('.photo-strip-group').filter({ has: page.locator('[data-id="late"]') }).locator('.photo-group-heading');
+  const compact = portraitHeading.locator('.compact-group-label');
+  await compact.waitFor();
+  assert.equal(await compact.textContent(), '08:00');
+  assert.ok(await compact.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  assert.equal(await portraitHeading.getAttribute('aria-label'), 'Select ' + await portraitHeading.getAttribute('title'));
+  assert.equal(await portraitHeading.locator('small').isVisible(), false);
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await strip.screenshot({ path: join(work, 'compact-groups-' + colorScheme + '.png') });
+  }
+  await page.emulateMedia({ colorScheme: null });
   // A custom gap is none of the presets, as in the strip's View menu.
   await until(async () => await groupChecks() === '', 'no preset is checked with a custom gap: ' + await groupChecks());
   await menuAction(app, 'Assets…');
@@ -254,13 +272,35 @@ try {
   await updated(13);
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
   await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('12.5');
-  await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
+  // Exercise keyboard focus in both palettes and the actual pressed state before committing the edit.
+  await page.keyboard.press('Tab');
+  await doneButton.focus();
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    const focus = await doneButton.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [node.matches(':focus-visible'), style.outlineStyle, style.outlineWidth, style.fontSize];
+    });
+    assert.deepEqual(focus, [true, 'solid', '3px', '12px']);
+    await toolbar.screenshot({ path: join(work, 'controls-' + colorScheme + '.png') });
+  }
+  await page.emulateMedia({ colorScheme: null });
+  const fill = () => doneButton.evaluate((node) => getComputedStyle(node).backgroundColor);
+  const normal = await fill();
+  await doneButton.hover();
+  await page.mouse.down();
+  assert.ok(await doneButton.evaluate((node) => node.matches(':active')));
+  assert.equal(await fill(), normal, 'Done retains its primary colour while pressed');
+  await page.mouse.up();
   await updated(12.5);
   assert.equal((await current(page)).project.spreads[0].boxes.body.params.columns, '2');
   await ready(page);
   // Escape asks before it discards a value typed in this bar, and the field losing focus to the question applies nothing.
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
-  await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('14');
+  const sizeField = toolbar.getByRole('spinbutton', { name: 'Body size', exact: true });
+  await sizeField.fill('14');
+  await checkCompositionKeys(sizeField);
+  assert.ok(await sizeField.evaluate((node) => node === document.activeElement), 'composition keeps the draft in focus');
   await page.keyboard.press('Escape');
   await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard Changes', exact: true }).click();
   await toolbar.waitFor({ state: 'detached' });
@@ -336,6 +376,9 @@ try {
   await page.locator('.spread-thumb[data-spread="one"]').click();
   await page.locator('.spread-thumb[data-spread="two"]').click({ modifiers: ['Shift'] });
   assert.equal(await page.locator('.spread-thumb[aria-pressed="true"]').count(), 2);
+  for (const name of ['Duplicate', 'Delete']) {
+    assert.equal(await page.locator('.spread-bar').getByRole('button', { name, exact: true }).getAttribute('title'), name + ' 2 Spreads');
+  }
   await popup('duplicate-spread');
   await page.locator('.spread-thumb[data-spread="two"]').click({ button: 'right' });
   await until(async () => (await current(page)).project.spreads.length === 4);

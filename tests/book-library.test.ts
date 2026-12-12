@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { libraryRows, libraryStateLabels } from '../src/book-library';
+import { libraryRows, libraryStateLabels, remoteAction } from '../src/book-library';
 import { syncPlace, syncRows, syncRowState, syncSwitch } from '../src/sync-rows';
 import { channels } from '../src/desktop';
 import type { LibraryRemote, RecentDocument } from '../src/desktop';
@@ -69,7 +69,10 @@ test('the Sync window lists books here and on the remote together, switched on o
   assert.equal(syncRowState(neverRow).text, 'Not syncing');
   assert.equal(syncRowState(madeRow).text, 'Not synced yet');
   assert.equal(syncRowState(removedRow).text, 'Removed on another Mac');
-  for (const row of [remoteRow, awayRow]) assert.equal(syncRowState(row).action, 'download');
+  for (const row of [remoteRow, awayRow]) {
+    assert.equal(syncRowState(row).action, undefined, 'wait for details before offering a download');
+    assert.equal(syncRowState(row, { details: { bookId: remoteOnly, title: 'Book', versions: 1 } }).action, 'download');
+  }
   assert.equal(syncRowState(remoteRow, { details: { bookId: remoteOnly, title: '', versions: 0, newer: true } }).action, 'update');
   assert.equal(syncRowState(awayRow, { details: { bookId: remoteOnly, title: '', versions: 0, newer: true } }).action, 'update');
   assert.equal(syncRowState(remoteRow, { details: { error: 'offline' } }).text, 'Cannot be read now');
@@ -310,4 +313,20 @@ test('reading a row again fetches no cover it has, and rows are read four at a t
   let running = 0, most = 0;
   await Promise.all(Array.from({ length: 12 }, () => limit(async () => { running++; most = Math.max(most, running); await new Promise((resolve) => setTimeout(resolve, 5)); running--; })));
   assert.equal(most, 4);
+});
+
+test('remote actions agree for remote-only and missing local books, whichever read detects a newer format', () => {
+  const bookId = randomUUID();
+  const details = { bookId, title: 'Book', versions: 1 };
+  for (const local of [[], [book({ available: false, bookId })]]) {
+    const [row] = libraryRows(local, listing([{ bookId }]));
+    const [newer] = libraryRows(local, listing([{ bookId, newer: true }]));
+    for (const [entry, info, action] of [
+      [row, undefined, undefined], [row, details, 'download'], [row, { error: 'offline' }, 'retry'],
+      [row, { ...details, newer: true }, 'update'], [newer, details, 'update'], [newer, undefined, 'update'],
+    ] as const) {
+      assert.equal(remoteAction(entry, info), action);
+      assert.equal(syncRowState(entry, { details: info }).action, action);
+    }
+  }
 });

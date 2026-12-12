@@ -117,6 +117,54 @@ try {
   await row.waitFor();
   await row.locator('strong', { hasText: 'Field Notes' }).waitFor();
   assert.match(await row.textContent(), /In Sync · changed/);
+  // The listing looked compatible, but the detail read failed and a retry found a newer book.
+  // Record the actual IPC actions without opening an updater or downloading a book.
+  await app.evaluate(({ ipcMain, Menu }) => {
+    const detail = ipcMain._invokeHandlers.get('books:book');
+    const action = ipcMain._invokeHandlers.get('books:action');
+    const popup = Menu.prototype.popup;
+    let first = true;
+    globalThis.bookActions = [];
+    ipcMain.removeHandler('books:book');
+    const retry = new Promise(resolve => { globalThis.finishRetry = resolve; });
+    ipcMain.handle('books:book', async (_, bookId) => {
+      if (first) { first = false; return { error: 'Temporary failure' }; }
+      await retry;
+      return { value: { bookId, title: '', newer: true, versions: 0 } };
+    });
+    ipcMain.removeHandler('books:action');
+    ipcMain.handle('books:action', (_, request) => { globalThis.bookActions.push(request); return { value: null }; });
+    Menu.prototype.popup = function ({ callback }) {
+      globalThis.bookMenu = this.items.map((item) => item.label);
+      this.items[0].click(this.items[0]);
+      callback?.();
+    };
+    globalThis.restoreLibrary = () => {
+      Menu.prototype.popup = popup;
+      ipcMain.removeHandler('books:book'); ipcMain.handle('books:book', detail);
+      ipcMain.removeHandler('books:action'); ipcMain.handle('books:action', action);
+    };
+  });
+  await start.reload();
+  await row.getByRole('button', { name: 'Retry', exact: true }).click();
+  await row.getByText('Loading…', { exact: true }).waitFor();
+  assert.ok(await row.locator('.recent-open').isDisabled());
+  assert.ok(await row.locator('.recent-actions button').isDisabled());
+  await app.evaluate(() => globalThis.finishRetry());
+  const update = row.getByRole('button', { name: 'Update ImageFlow…', exact: true });
+  await update.click();
+  await row.locator('.recent-open').click();
+  await waitForPage(start, () => !document.querySelector('.recent-open').disabled);
+  await row.locator('.recent-open').click({ button: 'right' });
+  for (let i = 0; (await app.evaluate(() => globalThis.bookActions.length)) < 3; i++) {
+    if (i === 100) assert.fail(JSON.stringify(await app.evaluate(() => [globalThis.bookActions, globalThis.bookMenu])));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.deepEqual(await app.evaluate(() => globalThis.bookMenu), ['Update ImageFlow…']);
+  assert.deepEqual(await app.evaluate(() => globalThis.bookActions), Array(3).fill({ action: 'update', bookId }));
+  await app.evaluate(() => globalThis.restoreLibrary());
+  await start.reload();
+  await row.locator('strong', { hasText: 'Field Notes' }).waitFor();
   const before = new Set(app.windows());
   // Its save panel names the book; the user picks the folder (#303).
   await app.evaluate(({ dialog }, folder) => {

@@ -40,9 +40,9 @@ export const commandRegistry = {
   'delete-spread': { label: s => (s.selectionCount ?? 1) > 1 ? 'Delete ' + s.selectionCount + ' Spreads' : 'Delete Spread', accelerator: 'Backspace', registerAccelerator: false, enabled: spread('delete-spread') },
   'move-spread-up': { label: 'Move Up', accelerator: 'Alt+CmdOrCtrl+Up', enabled: spread('move-spread-up') },
   'move-spread-down': { label: 'Move Down', accelerator: 'Alt+CmdOrCtrl+Down', enabled: spread('move-spread-down') },
-  'move-spread-start': { label: 'Move to Start', enabled: spread('move-spread-up') },
-  'move-spread-end': { label: 'Move to End', enabled: spread('move-spread-down') },
-  'swap-pages': { label: 'Swap Pages', enabled: s => writable(s) && !s.editing && !!s.canSwapPages && (s.selectionCount ?? 1) <= 1 },
+  'move-spread-start': { label: 'Move to Start', enabled: spread('move-spread-start') },
+  'move-spread-end': { label: 'Move to End', enabled: spread('move-spread-end') },
+  'swap-pages': { label: 'Swap Pages', enabled: spread('swap-pages') },
   'book-check': { label: 'Check Book', accelerator: 'CmdOrCtrl+Shift+K', enabled: s => s.document },
   sidebar: { label: s => s.sidebar ? 'Hide Sidebar' : 'Show Sidebar', accelerator: 'Ctrl+Command+S', enabled: s => s.document },
   inspector: { label: s => s.inspector ? 'Hide Inspector' : 'Show Inspector', accelerator: 'Alt+CmdOrCtrl+I', enabled: s => s.document },
@@ -146,7 +146,8 @@ export function commandState(id: RegisteredCommand, state: BookMenuState) {
     accelerator: spec.accelerator, registerAccelerator: spec.registerAccelerator, enabled: spec.enabled(state) && reaches(id, state.window), checked: spec.checked?.(state) };
 }
 export const emptyMenuState: BookMenuState = { document: false, writable: false, busy: false, editing: false, textEditing: false,
-  canExport: false, enabled: { 'add-spread': false, 'duplicate-spread': false, 'delete-spread': false, 'move-spread-up': false, 'move-spread-down': false } };
+  canExport: false, enabled: { 'add-spread': false, 'duplicate-spread': false, 'delete-spread': false, 'move-spread-up': false, 'move-spread-down': false,
+    'move-spread-start': false, 'move-spread-end': false, 'swap-pages': false } };
 // The label of a command, for a popup that offers the same action. Only for a label that does not depend on the book:
 // one that does has no state to follow here.
 type FixedLabelCommand = { [K in RegisteredCommand]: (typeof commandRegistry)[K]['label'] extends string ? K : never }[RegisteredCommand];

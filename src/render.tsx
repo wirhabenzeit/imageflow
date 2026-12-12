@@ -1,3 +1,4 @@
+import { appliesOnReturn, composingKey } from './editor-keys';
 import { textAssignments } from './text-assignments';
 import type { TextTarget } from './text-assignments';
 import { layoutFootprint, shownLayoutStates, planLayoutChange, sheetLayoutLabel } from './layouts';
@@ -1901,6 +1902,20 @@ function filesKey(book: RenderProject) {
   }));
 }
 
+// Custom editors and layout pickers live in their own frames. Let a control consume the key first.
+function editorFrameKeys(commit: () => void, cancel: () => void) {
+  window.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || composingKey(event)) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      cancel();
+    } else if (appliesOnReturn(event, true)) {
+      event.preventDefault();
+      commit();
+    }
+  });
+}
+
 function renderEditor(root: HTMLElement, book: RenderProject, template: Template, spreadId: string, target: { element: string } | { editor: string }, readOnly: boolean,
   presentation: EditorPresentation, page?: import('./project').PageSide) {
   // The sheet the editor was opened from, a spread or the cover, with the layouts it reads (sheetTemplate).
@@ -2158,15 +2173,7 @@ function renderEditor(root: HTMLElement, book: RenderProject, template: Template
     fail(event.error ?? event.message);
   });
   window.addEventListener('unhandledrejection', (event) => fail(event.reason));
-  window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      cancel();
-    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      commit();
-    }
-  });
+  editorFrameKeys(commit, cancel);
   if (presentation !== 'inline') new ResizeObserver(() => post({ type: 'editor-size', height: Math.ceil(root.getBoundingClientRect().height) })).observe(root);
   const react = createRoot(root, { onUncaughtError: fail, onCaughtError: fail });
   flushSync(() => react.render(React.createElement(Host)));
@@ -2257,15 +2264,7 @@ function renderLayoutPicker(root: HTMLElement, book: RenderProject, template: Te
     fail(event.error ?? event.message);
   });
   window.addEventListener('unhandledrejection', (event) => fail(event.reason));
-  window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      cancel();
-    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      commit();
-    }
-  });
+  editorFrameKeys(commit, cancel);
   new ResizeObserver(() => post({ type: 'editor-size', height: Math.ceil(root.getBoundingClientRect().height) })).observe(root);
   const react = createRoot(root, { onUncaughtError: fail, onCaughtError: fail });
   flushSync(() => react.render(React.createElement(Host)));

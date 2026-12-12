@@ -27,8 +27,6 @@
   --selection-border: #aec3d9;
   --in-view: #b0c1d4;
   --focus-ring: #0069d9;
-  --primary-fill: linear-gradient(#1992ff, #007aff);
-  --primary-border: #0070ed;
   --menu-highlight: #007aff;
   --editor-marked-surface: #0069d9;
   --error-text: #7c2720;
@@ -88,8 +86,6 @@
     --selection-border: #5795d2;
     --in-view: #54799c;
     --focus-ring: #76bdff;
-    --primary-fill: linear-gradient(#1271db, #0a5bc5);
-    --primary-border: #338ce8;
     --menu-highlight: #1768bc;
     --editor-marked-surface: #1768bc;
     --error-text: #ffb5aa;

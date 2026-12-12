@@ -540,13 +540,14 @@ test('a changed account pauses automatic template sync, is reported once, and re
   try {
     const a = await mac(work, 'a', first, remoteId);
     await a.import('travel', '1.0.0');
+    const stateFile = join(a.root, 'sync-state.json');
     const controller = new TemplateLibrarySyncController({
       library: a.library,
       connect: async (): Promise<SyncConnection> => {
         connects++;
         return { remote: {} as SyncConnection['remote'], remoteId: connection.remoteId, name: 'test', objects: { store: connection.store } };
       },
-      stateFile: join(a.root, 'sync-state.json'), scratchFolder: a.root, backendKey: () => 'icloud', automatic: () => true,
+      stateFile, scratchFolder: a.root, backendKey: () => 'icloud', automatic: () => true,
       onError: (error) => errors.push(error), onStatus: (status) => statuses.push(status),
       timings: { saved: 0, poll: 60_000, focus: 0 },
     });
@@ -566,7 +567,13 @@ test('a changed account pauses automatic template sync, is reported once, and re
     assert.equal(errors.length, 1, 'the same problem is reported once');
     controller.backendChanged();
     assert.equal(controller.status().paused, undefined);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The scheduled merge records the remote only after uploading. Wait for that write without
+    // forcing a manual sync, which would hide a failure to resume automatically.
+    const deadline = Date.now() + 5000;
+    while (JSON.parse(await readFile(stateFile, 'utf8')).lastRemoteId !== otherRemote) {
+      assert.ok(Date.now() < deadline, 'automatic sync did not adopt the chosen backend');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     assert.equal((await second.list(templateLibraryOperationsPrefix)).length, 1, 'the chosen backend was adopted');
     assert.deepEqual(controller.status(), { templates: [] });
     assert.ok(statuses.length >= 2);

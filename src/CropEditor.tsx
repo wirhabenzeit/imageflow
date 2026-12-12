@@ -1,3 +1,4 @@
+import { composingKey } from './editor-keys';
 import { DoneButton } from './EditingBar';
 import { Icon } from './Icon';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -144,7 +145,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   // Enter, Space and arrow keys. Escape and Enter deselect the photo, as Done does: every gesture is already saved as
   // its own Undo step, so there is nothing for Escape to discard. Escape does so from the toolbar too.
   const keys = useEffectEvent((event: KeyboardEvent) => {
-    if (settling || event.defaultPrevented || event.isComposing) return;
+    if (settling || event.defaultPrevented || composingKey(event)) return;
     // A flyout open above the toolbar (photo actions, the caption, More settings, a list) handles Escape first, before
     // it can end crop editing.
     if (event.key === 'Escape' && toolbar.current?.querySelector('[role="dialog"]')) return;

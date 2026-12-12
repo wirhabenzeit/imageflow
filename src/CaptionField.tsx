@@ -1,3 +1,4 @@
+import { appliesOnReturn, composingKey } from './editor-keys';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CloseButton, DiscardPrompt } from './EditingBar';
 import type { ProjectSummary } from './desktop';
@@ -81,7 +82,7 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
     held.current = false;
     setAsking(false);
     if (!keep) type(undefined);
-    if (!keep && done) done(); else field.current?.focus();
+    if (!keep && done) done(); else field.current?.focus({ preventScroll: true });
   };
   const commit = () => {
     if (held.current) return;
@@ -98,7 +99,7 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
       data-autofocus={autoFocus || undefined} onFocus={autoFocus ? (event) => event.target.select() : undefined}
       onChange={(event) => { held.current = false; setAsking(false); type(event.target.value); }} onBlur={commit}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
+        if (composingKey(event.nativeEvent)) return;
         if (event.key === 'Escape') {
           // Escape again keeps editing, from the field as from the question.
           if (asking) { event.preventDefault(); event.stopPropagation(); answer(true); return; }
@@ -110,7 +111,7 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
           setAsking(true);
         }
         // ⌘Return saves; it closes the caption's own panel, or is left to the editor around the field, which closes then.
-        else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        else if (appliesOnReturn(event, true)) {
           commit();
           if (done) { event.preventDefault(); event.stopPropagation(); done(); }
         }
@@ -135,19 +136,19 @@ export function CaptionButton({ summary, photo, usage, save, request, printed }:
   // Focus goes back to Caption…, or, at a box without one, to the toolbar's first other control, as the panel goes away.
   const close = () => {
     const own = root.current?.querySelector<HTMLElement>('button[aria-expanded]');
-    const other = [...root.current?.parentElement?.querySelectorAll<HTMLElement>('button') ?? []].find((button) => !root.current!.contains(button));
+    const other = [...root.current?.parentElement?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? []].find((button) => !root.current!.contains(button));
     setOpen(false);
-    (own ?? other)?.focus();
+    (own ?? other)?.focus({ preventScroll: true });
   };
   useEffect(() => { if (request !== undefined) setOpen(true); }, [request]);
   useEffect(() => {
     if (!open) return;
-    root.current?.querySelector('textarea')?.focus();
+    root.current?.querySelector('textarea')?.focus({ preventScroll: true });
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
     // After the field's own handler, which keeps Escape to itself while there is typing to ask about. While the field
     // asks, Escape from anywhere else in the panel keeps editing too: closing would save the caption being asked about.
     const keys = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
+      if (event.key !== 'Escape' || composingKey(event)) return;
       event.preventDefault();
       event.stopPropagation();
       const keep = root.current?.querySelector<HTMLElement>('[role="alertdialog"] button');

@@ -58,10 +58,15 @@ export function spreadSelectionOrder(spreads: SpreadState[], ids: readonly strin
     for (let i = ordered.length - 2; i >= 0; i--) if (selected.has(ordered[i].id) && !selected.has(ordered[i + 1].id)) [ordered[i + 1], ordered[i]] = [ordered[i], ordered[i + 1]];
   } else {
     const moving = spreads.filter(({ id }) => selected.has(id)), remaining = spreads.filter(({ id }) => !selected.has(id));
-    const positions = Array.from({ length: remaining.length + 1 }, (_, i) => direction === 'start' ? i : remaining.length - i);
-    const candidate = positions.map((i) => [...remaining.slice(0, i), ...moving, ...remaining.slice(i)]).find(valid);
-    if (!candidate) return;
-    ordered = candidate;
+    // Position rules distinguish only the opening, interior and closing. All interior insertions
+    // leave the same two ends in place, so test only the nearest one, even for a long book.
+    const last = remaining.length;
+    const positions = direction === 'start' ? [0] : [last];
+    if (last > 1) positions.push(direction === 'start' ? 1 : last - 1);
+    for (const i of positions) {
+      ordered = [...remaining.slice(0, i), ...moving, ...remaining.slice(i)];
+      if (valid(ordered)) break;
+    }
   }
   if (!valid(ordered) || ordered.every((spread, i) => spread.id === spreads[i].id)) return;
   return ordered;

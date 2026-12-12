@@ -1,4 +1,4 @@
-import { closeApp, copySpreadStarter, menuAction, popupAction, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, closeApp, copySpreadStarter, menuAction, popupAction, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -70,12 +70,17 @@ try {
     await openBox(box);
     const toolbar = w.locator('.crop-toolbar');
     await popupAction(app, w, toolbar.locator('.crop-more .action-menu-trigger'), 'Crop Values…');
+    const panel = toolbar.getByRole('dialog', { name: 'Crop values' });
+    await checkCompositionKeys(panel.getByRole('spinbutton').first());
     for (const [label, value] of Object.entries(values)) {
       await rerendered(async () => {
         await toolbar.getByRole('spinbutton', { name: label, exact: true }).fill(String(value));
         await toolbar.getByRole('spinbutton', { name: label, exact: true }).press('Enter');
       });
     }
+    await w.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+    assert.ok(await toolbar.locator('.crop-more .action-menu-trigger').evaluate((node) => node === document.activeElement), 'Escape restores photo actions');
     await closeBox();
   };
   const kept = () => w.locator('.inspector').getByText(/^Set aside/).textContent();

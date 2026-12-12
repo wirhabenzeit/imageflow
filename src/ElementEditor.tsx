@@ -1,3 +1,4 @@
+import { appliesOnReturn, composingKey } from './editor-keys';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ImportMode } from './source-locations';
@@ -282,8 +283,9 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
     onDragLeave: (event: React.DragEvent) => event.stopPropagation(),
     onDrop: (event: React.DragEvent) => { event.preventDefault(); event.stopPropagation(); },
     onKeyDown: (event: React.KeyboardEvent) => {
+      if (composingKey(event.nativeEvent)) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); requestClose(); }
+      else if (appliesOnReturn(event, true)) { event.preventDefault(); requestClose(); }
     },
   };
   const disabled = failed || stale || !!blocked || saveRejected;
