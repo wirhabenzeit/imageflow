@@ -6,19 +6,18 @@ Command-click the document name in the title bar to see its location. The toolba
 
 | Menu | Commands |
 | --- | --- |
-| ImageFlow | About ImageFlow, Check for Updates…, Restart to Update, Settings… ⌘, |
+| ImageFlow | About ImageFlow, Check for Updates…, Restart to Update, Settings… (⌘,), Connect an Agent… |
 | File | New Book… ⌘N, Open… ⌘O, Open Recent, Close Window ⌘W, Duplicate… ⇧⌘S, Rename…, Move To…, Show in Finder, Revert To (Last Opened, Version on Disk), Export PDF… ⌘E, Export Proof… ⌥⌘E, Sync (see [Syncing books between Macs](sync.md)) |
 | Edit | Undo ⌘Z, Redo ⇧⌘Z, Cut, Copy, Paste, Delete, Select All, Find (Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G in Markdown editors) |
-| Book | New Spread ⇧⌘N, Duplicate Spread ⌘D, Delete Spread ⌫, Move Up ⌥⌘↑, Move Down ⌥⌘↓, Move to Start, Move to End, Swap Pages, Check Book ⇧⌘K, Rebuild Template Dependencies, Stop Trusting This Book’s Template… |
-| Assets | Import… ⇧⌘I, Import Selected from Lightroom Classic…, Import from Photos…, Copy Imported Files into Book, Manage Assets… |
-| Templates | Manage Templates… |
-| View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Focus Mode ⌥⌘0, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Photos (Sort Photos By, Group Photos, Show Capture Time, Show Source Indicators), Presentation ⇧W, Present from Beginning ⌥⇧W |
-| Window | Minimize, Zoom, Welcome to ImageFlow ⇧⌘1, Bring All to Front |
-| Help | ImageFlow Help, Keyboard Shortcuts, Template Authoring Guide, Report an Issue…, Show Sync Log, Connect an Agent…, Acknowledgements |
+| Book | New Spread ⇧⌘N, Duplicate Spread ⌘D, Delete Spread ⌫, Move Up ⌥⌘↑, Move Down ⌥⌘↓, Move to Start, Move to End, Swap Pages, Check Book ⇧⌘K, Template (Rebuild Template Dependencies, Stop Trusting This Book’s Template…) |
+| Assets | Import… ⇧⌘I, Import Selected from Lightroom Classic…, Import from Photos…, Copy Imported Files into Book, Photos (sorting, grouping and indicators), Manage Assets… |
+| View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Focus Mode ⌥⌘0, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Presentation ⇧W, Present from Beginning ⌥⇧W |
+| Window | Minimize, Zoom, Welcome to ImageFlow ⇧⌘1, Assets ⌃⌘2, Templates ⌃⌘3, Synced Books ⌃⌘4, Bring All to Front |
+| Help | ImageFlow Help, Keyboard Shortcuts, Template Authoring Guide, Report an Issue…, Show Sync Log, Acknowledgements |
 
-In a book with a cover, **Export PDF…** reads **Export Cover PDF…** while the cover is selected and **Export Content PDF…** otherwise. While the book holds photos from Lightroom Classic or Apple Photos, **View → Photos** also has a submenu for that source's marks. **Presentation** is unavailable while an editor is open on the page, and **Stop Trusting This Book’s Template…** applies only to a book you trust. **File → Sync** shows **Set Up Sync…** until sync is set up and **Manage Synced Books…** afterwards.
+In a book with a cover, **Export PDF…** reads **Export Cover PDF…** while the cover is selected and **Export Content PDF…** otherwise. While the book holds photos from Lightroom Classic or Apple Photos, **Assets → Photos** also has a submenu for that source's marks. **Presentation** is unavailable while an editor is open on the page, and **Stop Trusting This Book’s Template…** applies only to a book you trust. **File → Sync** controls the current book. **Window → Synced Books** shows all books or opens Sync settings for first-time setup.
 
-The book's other windows (Manage Assets, a Markdown editor, a presentation) share the menu bar. Commands that change what the book window shows, or ask a question in it, are available only while the book window is in front.
+**Window → Assets** opens the current book’s asset browser. **Window → Templates** and **Window → Synced Books** are available even with no book open. Welcome also links to both libraries. Commands that change what the book window shows, or ask a question in it, are available only while the book window is in front.
 
 Text fields use the system's text Undo. Other edits use the book's Undo history.
 
@@ -34,7 +33,7 @@ A temporary panel floats over the book without shifting the page. Move away to l
 
 The sidebar, on the left, holds the spread list and book settings. The Inspector on the right shows the layout gallery and settings for the selected page or spread. Select a photo, Markdown box or editable element to see its controls. When the Inspector is hidden, editing controls remain available on the canvas. Toggle them with the toolbar buttons or **View → Show/Hide Sidebar** (⌃⌘S) and **Show/Hide Inspector** (⌥⌘I).
 
-The Assets strip at the bottom holds the book's assets in its **Photos**, **Texts** and **Files** tabs. Toggle it with **View → Show/Hide Assets** (⌥⌘3). **Files**, shown when the template has file parameters or the book holds files, is a plain list of those files, such as GPX tracks, each with its macOS document icon. It has the same search, filters and actions as **Assets → Manage Assets…**, which lists every asset, and **Import…** or a drop from Finder adds files of the types the template accepts. Select an asset and press Space, or double-click it, for Quick Look. **View → Photos → Sort Photos By** and **Group Photos**, in the menu bar or the strip's **View** menu, control the photo list. On the **Texts** tab the strip's **View** menu has **Sort Texts By**: **Name**, or **Import Order**, the order the texts were added in. **Filter** narrows the list, for instance to unused photos or to Lightroom photos of four stars or more (see [Marks and filters](books-and-sources.md#marks-and-filters)).
+The Assets strip at the bottom holds the book's assets in its **Photos**, **Texts** and **Files** tabs. Toggle it with **View → Show/Hide Assets** (⌥⌘3). **Files**, shown when the template has file parameters or the book holds files, is a plain list of those files, such as GPX tracks, each with its macOS document icon. It has the same search, filters and actions as **Assets → Manage Assets…**, which lists every asset, and **Import…** or a drop from Finder adds files of the types the template accepts. Select an asset and press Space, or double-click it, for Quick Look. **Assets → Photos → Sort Photos By** and **Group Photos**, in the menu bar or the strip's **View** menu, control the photo list. On the **Texts** tab the strip's **View** menu has **Sort Texts By**: **Name**, or **Import Order**, the order the texts were added in. **Filter** narrows the list, for instance to unused photos or to Lightroom photos of four stars or more (see [Marks and filters](books-and-sources.md#marks-and-filters)).
 
 Drag dividers to resize panels. With a divider focused, use arrow keys to resize or Home to reset; double-clicking also resets it. Sizes are remembered on this Mac.
 

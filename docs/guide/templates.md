@@ -1,7 +1,8 @@
 # Template library
 
-**Templates → Manage Templates…** lists the templates available for new books. Select one to see its preview, formats, layouts, bundled packages and network permissions.
+**Window → Templates** (⌃⌘3) lists the templates available for new books. Search by name or template ID. Select one to see its preview, formats, layouts, bundled packages and network permissions.
 
+- **New Book…** creates a book from the selected template with its opening spreads.
 - **Import:** choose **Import…**, drop a template folder or `.imageflow-template` file into the window, or open a template file in Finder. Imports with packages or network access require confirmation.
 - **Export:** share any entry, including built-in templates, as an `.imageflow-template` file.
 - **Remove:** select an imported template and press Delete to move it to the Trash.

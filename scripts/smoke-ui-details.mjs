@@ -115,7 +115,7 @@ try {
   assert.deepEqual((await ids()).slice(0, 3), ['early', 'night', 'late']);
   await menuAction(app, 'By Day');
   await page.locator('.photo-group-heading').first().waitFor();
-  // View → Photos → Group Photos checks the one item that says how the photos are grouped, across its two radio groups.
+  // Assets → Photos → Group Photos checks the one item that says how the photos are grouped, across its two radio groups.
   const groupChecks = () => app.evaluate(({ Menu }) => ['photos-group-none', 'photos-group-day', 'photos-gap-30', 'photos-gap-120', 'photos-gap-360']
     .filter((id) => Menu.getApplicationMenu().getMenuItemById(id).checked).join());
   await until(async () => await groupChecks() === 'photos-group-day', 'By Day alone is checked');

@@ -89,7 +89,7 @@ async function readDescriptor(path: string): Promise<McpDescriptor> {
     return parsed.data;
   } catch (error) {
     if (error instanceof McpConnectionError) throw error;
-    throw new McpConnectionError('CONNECTION_UNAVAILABLE', 'ImageFlow is not accepting agents: it is not running, or agent access is off. Open ImageFlow and select Allow agents to use open books in Settings → Agents (Help → Connect an Agent…).');
+    throw new McpConnectionError('CONNECTION_UNAVAILABLE', 'ImageFlow is not accepting agents: it is not running, or agent access is off. Open ImageFlow and select Allow agents to use open books in Settings → Agents (ImageFlow → Connect an Agent…).');
   } finally {
     await file?.close();
   }

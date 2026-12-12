@@ -1,3 +1,4 @@
+import { WindowToolbar, WindowFooter, WindowSearch } from './WindowChrome';
 import { awayBadge, unreadableHelp } from './away-originals';
 import { EditMarkdown, NewMarkdown } from './MarkdownActions';
 import { Fragment, useEffect, useRef, useState } from 'react';
@@ -118,9 +119,11 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
   // Quick Look steps through the list as it is filtered here: the IDs of the shown assets of the opened one's kind.
   const look = (item: { kind: string; id: string }) => quickLook?.({ kind: item.kind === 'photo' ? 'photo' : 'text', id: item.id },
     shownEntries.current.filter((entry) => entry.kind === item.kind).map(({ id }) => id));
-  async function menu(keys: string[]) {
+  async function menu(keys: string[], anchor?: HTMLElement) {
     if (busy || disabled || !keys.length) return;
-    const result = await api.showContextMenu(assetMenu(summary, keys, true), assetMenuState(busy || disabled));
+    const rect = anchor?.getBoundingClientRect();
+    const result = await api.showContextMenu(assetMenu(summary, keys, true), assetMenuState(busy || disabled),
+      rect && { x: Math.round(rect.left), y: Math.round(rect.bottom) });
     if (!result) return;
     if (result.command === 'asset-preview') {
       const item = sourceEntries(summary).find(({ key }) => key === keys[0]);
@@ -158,6 +161,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
   const groups = photoGroups(summary, shown.filter((entry) => entry.kind === 'photo').map(({ id }) => id), view.value);
   const headers = new Map(groups.filter((group) => group.label).map((group) => [group.ids[0], group]));
   const list = useListSelection(shown.map(({ key }) => key), (key) => entries.find((entry) => entry.key === key)!.name);
+  const focusKey = shown.find(item => item.key === list.focused)?.key ?? shown[0]?.key;
   const chosen = entries.filter(({ key }) => list.selected.includes(key));
   // Copy into Book takes whatever the package does not own: a linked file is copied, a photo without a file is
   // materialized by its provider first (as in asset-menu.ts).
@@ -171,16 +175,15 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
     if (item?.kind === 'file') void act({ action: 'preview', key: item.key });
     else if (item) look(item);
   };
+  const Toolbar = embedded ? 'header' : WindowToolbar;
+  const Footer = embedded ? 'footer' : WindowFooter;
   return <section className={embedded ? 'sources source-manager source-manager-embedded' : 'source-manager'} aria-label="Assets" aria-busy={busy || disabled}
     onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); if (!locked) fileDrop.over(event); } }}
     onDrop={(event) => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); fileDrop.done(); if (!locked) bring([...event.dataTransfer.files], optionDropMode(event, summary.project.importMode)); }}>
     {fileDrop.hint}
-    <header className={embedded ? 'sources-bar asset-toolbar' : 'asset-toolbar'}>
+    <Toolbar className={embedded ? 'sources-bar asset-toolbar' : 'asset-toolbar'}>
       {tabs}
-      <label className="asset-search">
-        <Icon name="search" />
-        <input type="search" aria-label="Search assets" placeholder="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} />
-      </label>
+      <WindowSearch label="Search assets" value={search} onChange={setSearch} />
       {/* At the top of the Assets window the popover opens downwards; in the bottom panel upwards, as the strip's. The
           bottom panel's list holds only files, so it has no Kind. */}
       <FilterPopover filter={fitted} change={setFilter} sources={pillSources} providers={photoSources} noun="assets" direction={embedded ? 'up' : 'down'}
@@ -194,12 +197,12 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
       {!embedded && <NewMarkdown api={api} disabled={locked} />}
       <button type="button" className="source-import" disabled={locked || readOnly || (embedded && !fileTypes.length)} onClick={() => bring()}
         title={embedded ? fileTypes.length ? 'Import ' + fileTypes.join(', ') + ' files' : 'This template has no file parameters' : 'Import photos, texts and files for the template\'s file parameters'}>Import…</button>
-    </header>
+    </Toolbar>
     <FilterChips chips={chips} className="filter-chips asset-filter-tokens" />
-    <div className="source-manager-list" role="listbox" aria-label="Assets" aria-multiselectable="true" onKeyDown={(event) => {
+    <div className="source-manager-list" data-show-source={view.value.showSource || undefined} role="listbox" aria-label="Assets" aria-multiselectable="true" onKeyDown={(event) => {
       if (event.key === ' ') { event.preventDefault(); preview(); }
       else if (event.key === 'Backspace' || event.key === 'Delete') { event.preventDefault(); if (!locked && list.selected.length) void act({ action: 'remove', keys: list.selected }); }
-      else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); void menu(list.selected); }
+      else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); void menu(list.selected, event.target as HTMLElement); }
       else if (event.key === 'Enter' && !locked && list.selected.length) void act({ action: 'reveal', keys: list.selected });
       else list.key(event);
     }}>
@@ -217,7 +220,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
           {group && <button className="asset-group-heading" onClick={() => list.setSelection(group.ids.map((id) => 'photo:' + id))}>
             {group.label} · {group.ids.length === group.total ? group.total : group.ids.length + ' of ' + group.total}</button>}
           <div role="option" aria-selected={list.selected.includes(entry.key)} key={entry.key} data-source={entry.key} data-list-id={entry.key}
-          className="asset-row" tabIndex={(list.focused ?? shown[0]?.key) === entry.key ? 0 : -1} draggable={!locked && !absent && renaming !== entry.key && (!embedded || entry.kind === 'file')}
+          className="asset-row" tabIndex={focusKey === entry.key ? 0 : -1} draggable={!locked && !absent && renaming !== entry.key && (!embedded || entry.kind === 'file')}
           onClick={(event) => list.choose(entry.key, event)}
           onContextMenu={(event) => void menu(list.context(entry.key, event))}
           onDragStart={(event) => {
@@ -247,14 +250,20 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
               }} />
             : <strong>{entry.name}</strong>}
             {(file?.linked || problem) && sourceFolderName(entry) && <span className="muted">{sourceFolderName(entry)}</span>}</span></span>
+          {!embedded && view.value.showSource && <SourceBadge origin={sourceOrigin(entry)!} labelled className="asset-storage muted" />}
           <span className="asset-status">{entry.kind === 'markdown' && <EditMarkdown api={api} id={entry.id} name={entry.name} disabled={locked || absent} failure={(message) => setError({ message })} />}{entry.kind === 'photo' && view.value.showTime && <span className="muted" title={photoDate(summary, entry.id)?.capturedEstimated ? 'Estimated from file modification time' : undefined}>{captureLabel(photoDate(summary, entry.id)?.captured, photoDate(summary, entry.id)?.capturedEstimated)}{photoDate(summary, entry.id)?.capturedEstimated ? ' ≈' : ''}</span>}{entry.kind === 'photo' && <SourceMarks marks={shownMarks(view.value, bookPhotoMarks(summary, entry.id))} />}<span className="muted" title={placements(entry).length ? undefined : aside(entry)}>{placements(entry).length ? placements(entry).length + '×' : aside(entry) ? 'Set aside' : 'Not used'}</span>{badge && <span className={'source-badge' + (status?.pending || status?.away ? '' : ' warning')} title={status?.outOfDate ? outOfDateNote(status) : [status?.problem, unreadableHelp(status)].filter(Boolean).join(' ')}>{badge}</span>}
-            {view.value.showSource ? <SourceBadge origin={sourceOrigin(entry)!} className="asset-origin" />
+            {view.value.showSource ? embedded && <SourceBadge origin={sourceOrigin(entry)!} className="asset-origin" />
               : file?.linked && <span className="asset-linked" role="img" aria-label="Linked to original file" title="Linked to original file"><Icon name="link" size={16} /></span>}
           </span>
         </div></Fragment>;
       })}
 
-      {!shown.length && <p className="asset-empty muted">{entries.length ? 'No matching assets' : 'No assets'}</p>}
+      {!shown.length && (embedded ? <p className="asset-empty muted">{entries.length ? 'No matching assets' : 'No assets'}</p>
+        : <div className="window-empty">
+          <strong>{entries.length ? 'No matching assets' : 'No assets'}</strong>
+          {entries.length ? <button onClick={() => { setSearch(''); setFilter({}); setAttention(false); setKind('all'); }}>Clear Search and Filters</button>
+            : <span>Drop files here or choose Import… to add them to this book.</span>}
+        </div>)}
     </div>
     {leftovers.length > 0 && <section className="asset-leftovers" aria-label="Files the book no longer uses">
       <button type="button" className="asset-leftovers-title" aria-expanded={leftoversOpen} onClick={() => setLeftoversOpen(!leftoversOpen)}>
@@ -271,9 +280,10 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
           Move {leaving.length === 1 ? '1 File' : leaving.length + ' Files'} to Trash…</button>
       </>}
     </section>}
-    <footer className="asset-status-bar">
+    <Footer className="asset-status-bar">
       {progress ? <span className="asset-progress" role="status"><TaskStatus progress={progress} cancel={progress.cancel ? () => void api.cancelExport() : undefined} /></span>
-        : <span className="muted">{shown.length} of {entries.length}{chosen.length ? ' · ' + chosen.length + ' selected' : ''}{loading ? ' · ' + loading + (loading === 1 ? ' preview' : ' previews') + ' loading' : ''}</span>}
+        : <span className="muted">{shown.length} of {entries.length}{chosen.length ? ' · ' + chosen.length + ' selected' : !embedded && !loading ? ' · ' + shown.filter(entry => !placements(entry).length).length + ' unused' : ''}{loading ? ' · ' + loading + (loading === 1 ? ' preview' : ' previews') + ' loading' : ''}</span>}
+      {!embedded && chosen.length > 0 && <button disabled={locked} aria-haspopup="menu" onClick={event => void menu(list.selected, event.currentTarget)}>Actions <Icon name="chevron" size={12} /></button>}
       {missing > 0 && <button disabled={locked} onClick={() => void act({ action: 'locate-folder', keys: everyKey(({ key }) => offers(key, 'locate-folder')) })}>Locate Folder…</button>}
       {outOfDate.length > 0 && <button disabled={locked} title={outOfDateNote(outOfDate.every((entry) => sourceProvider(entry) === 'lightroom') ? outOfDate[0] : outOfDate.find((entry) => sourceProvider(entry) !== 'lightroom'))}
         onClick={() => void act({ action: 'refresh', keys: outOfDate.map(({ key }) => key) })}>
@@ -282,7 +292,7 @@ export function SourceManager({ view, api, summary, adopt, disabled = false, qui
       {allowable.length > 0 && <button disabled={locked} onClick={() => void act({ action: 'allow', keys: allowable.map(({ key }) => key) })}>Allow Access to Photos…</button>}
       {linked > 0 && <button disabled={locked || (chosen.length > 0 && !copyCount)} onClick={() => void act({ action: 'collect', keys: copyKeys })}>
         {chosen.length ? 'Copy ' + copyCount + ' Selected into Book…' : 'Copy All ' + linked + ' into Book…'}</button>}
-    </footer>
+    </Footer>
     {error && <p role="alert" data-error-code={error.code} className="error-text">{error.message}</p>}{notice && <p role="status">{notice}</p>}
   </section>;
 }
