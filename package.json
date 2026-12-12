@@ -1,6 +1,6 @@
 {
   "name": "imageflow",
-  "version": "1.0.0",
+  "version": "1.1.0-beta.1",
   "description": "A macOS app for designing photobooks and wall calendars from photos, Markdown and editable templates.",
   "homepage": "https://imageflow.uk/",
   "repository": {
