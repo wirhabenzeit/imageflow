@@ -122,9 +122,9 @@ try {
   assert.equal(await toolbar.count(), 1, 'Escape closed More settings, not the photo toolbar');
   await until(async () => (await current(page)).project.spreads[0].boxes.hero.params.credit === 'Anna', 'the typed setting is applied');
   await page.mouse.move(5, 5);
-  await page.getByRole('button', { name: 'Reveal Inspector' }).hover();
+  await page.getByRole('button', { name: 'Reveal Inspector' }).click();
   await page.locator('.inspector-host[data-preview]').waitFor({ timeout: 3000 });
-  assert.equal(await photoPanel.count(), 0, 'hovering the Inspector keeps crop controls on the canvas');
+  assert.equal(await photoPanel.count(), 0, 'previewing the Inspector keeps crop controls on the canvas');
   await more.waitFor();
   await page.getByRole('button', { name: 'Pin Inspector' }).hover();
   await page.mouse.move(5, 5);

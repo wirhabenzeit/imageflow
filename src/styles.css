@@ -1348,7 +1348,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .canvas:not([data-zoomed]) { overflow-x: hidden; }
 .canvas[data-pan-ready], .canvas[data-pan-ready] .stage { cursor: grab; user-select: none; }
 .canvas[data-panning], .canvas[data-panning] .stage { cursor: grabbing; }
-.canvas-zoom-controls, .workspace-picker { display: flex; align-items: center; padding-left: 8px; border-left: 1px solid var(--edge); }
+.canvas-zoom-controls { display: flex; align-items: center; padding-left: 8px; border-left: 1px solid var(--edge); }
 .studio .canvas-zoom-controls button { display: grid; place-items: center; width: 28px; height: 30px; min-height: 0; padding: 0;
   border: 0; border-radius: 5px; box-shadow: none; background: transparent; color: var(--icon-color); }
 .studio .canvas-zoom-controls button:hover:not(:disabled) { background: var(--subtle-hover); }
@@ -1466,18 +1466,11 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .workspace > [data-panel] { grid-row: 1; }
 .sources-host { grid-row: 3; }
 [data-panel] { position: relative; box-sizing: border-box; }
-.studio .workspace-menu button, .studio .panel-handle, .studio .panel-peek-head button {
+.studio .panel-handle, .studio .panel-peek-head button {
   display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--icon-color);
   background: transparent; box-shadow: none; border: 0; min-height: 0; padding: 0;
 }
-.studio .workspace-menu button { width: 30px; height: 30px; }
-.studio .workspace-menu button:hover, .studio .panel-peek-head button:hover, .studio .panel-handle:hover { background: var(--subtle-hover); color: var(--text); }
-.workspace-label { display: none; }
-.studio .workspace-picker[data-focus-mode] button { background: var(--selection-surface); color: var(--selection-ink); }
-@media (min-width: 800px) {
-  .studio .workspace-menu button { width: auto; padding-inline: 7px; font-size: 12px; font-weight: 500; }
-  .workspace-label { display: flex; align-items: center; gap: 5px; }
-}
+.studio .panel-peek-head button:hover, .studio .panel-handle:hover { background: var(--subtle-hover); color: var(--text); }
 @media (max-width: 660px) {
   .toolbar .project-identity { display: none; }
 }
@@ -1485,12 +1478,12 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
   .toolbar { padding-inline: 6px; gap: 4px; }
   .toolbar-actions { gap: 2px; }
   .toolbar .history { margin-left: 2px; padding-left: 2px; }
-  .canvas-zoom-controls, .workspace-picker { padding-left: 2px; }
+  .canvas-zoom-controls { padding-left: 2px; }
 }
 @media (max-width: 380px) {
   .toolbar { padding-inline: 2px; gap: 0; }
   .toolbar-actions, .toolbar .history { gap: 0; }
-  .studio .toolbar-icon, .toolbar .history button, .studio .workspace-menu button,
+  .studio .toolbar-icon, .toolbar .history button,
   .studio .canvas-zoom-controls button { width: 25px; }
   .studio .canvas-zoom-controls .canvas-zoom-value { width: 40px; }
 }
@@ -1499,28 +1492,63 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
   [data-panel][data-preview] > .panel-peek-head { animation: peek-heading 120ms ease-out; }
 }
 @keyframes peek-heading { from { opacity: 0; } }
+/* A panel's toolbar button shows its mode; the arrow beside it chooses one. */
+.panel-toggle { flex: none; display: flex; align-items: center; }
+.studio .toolbar .panel-toggle .toolbar-icon { width: 28px; }
+.studio .toolbar .panel-toggle .toolbar-icon[aria-pressed="true"] { color: var(--text); }
+.studio .toolbar .panel-toggle-menu .action-menu-trigger { display: grid; place-items: center; width: 14px; height: 30px; min-height: 30px; margin-left: -3px;
+  padding: 0; background: transparent; box-shadow: none; color: var(--icon-color); border-radius: 5px; }
+.studio .toolbar .panel-toggle-menu .action-menu-trigger:hover:not(:disabled) { background: var(--subtle-hover); }
+.studio .toolbar .panel-toggle-menu .action-menu-trigger svg { width: 11px; height: 11px; margin: 0; }
+/* In a narrow window the modes stay in the View menu and on each panel's edge. */
+@media (max-width: 460px) {
+  .studio .toolbar .panel-toggle-menu, .studio .toolbar [data-panel-toggle="bottom"] { display: none; }
+}
 [data-panel][data-mode="hidden"]:not([data-preview]) { overflow: visible; z-index: 9; }
-[data-panel][data-mode="hidden"]:not([data-preview]) > :not(.panel-handle),
-.inspector-host[data-mode="compact"]:not([data-preview]) > :not(.panel-handle) { visibility: hidden; pointer-events: none; opacity: 0; }
-/* A hidden panel's handle fills the track App reserves beside the canvas (dividerSpace), never the canvas's scrollbars. */
-.studio [data-mode="hidden"] > .panel-handle { position: absolute; top: 0; height: 100%; width: 5px; opacity: 0; }
+[data-panel][data-mode="hidden"]:not([data-preview]) > :not(.panel-handle) { visibility: hidden; pointer-events: none; opacity: 0; }
+/* A hidden panel's bar fills the track App reserves beside the canvas (dividerSpace), never the canvas's scrollbars; a
+   compact rail's lies along its inner edge. Both say there is more with an arrow, and drag the panel's mode. */
+.studio .panel-edge { position: absolute; z-index: 3; top: 0; height: 100%; width: 12px; border-radius: 0; cursor: col-resize; touch-action: none; color: var(--muted); }
+.studio [data-mode="hidden"] > .panel-edge { background: var(--sidebar-surface); }
+.studio [data-panel="left"][data-mode="hidden"] > .panel-edge { border-right: 1px solid var(--edge); }
+.studio [data-panel="right"][data-mode="hidden"] > .panel-edge { border-left: 1px solid var(--edge); }
+.studio [data-panel="bottom"][data-mode="hidden"] > .panel-edge { border-top: 1px solid var(--edge); }
+.studio [data-mode="compact"] > .panel-edge { width: 10px; }
+.studio [data-mode="compact"] > .panel-edge svg { opacity: 0; }
+.studio .panel-edge:hover svg, .studio .panel-edge:focus-visible svg { opacity: 1; }
+.studio .panel-edge:hover { background: var(--subtle-hover); color: var(--text); }
+.studio [data-panel="bottom"] > .panel-edge { cursor: row-resize; top: auto; bottom: auto; left: 0; width: 100%; height: 12px; }
+.studio [data-panel="bottom"][data-mode="hidden"] > .panel-edge { bottom: 0; }
+.studio [data-panel="bottom"][data-mode="compact"] > .panel-edge { top: 0; height: 10px; }
+.panel-edge, .panel-divider, .panel-peek-edge { user-select: none; -webkit-user-select: none; }
+/* A kept preview holds its place, without its heading, while its column opens beneath it. */
+[data-panel][data-preview][data-settling] { padding-top: 0; box-shadow: none; }
+.sources-host[data-preview][data-settling] { height: min(var(--bottom-content), 80vh); }
+[data-settling] > .selection-inspector { top: 0; }
+/* A preview's edge looks like the divider it becomes when kept, and reaches a little past the preview, so a slightly
+   wide grab still finds it and does not close the preview. */
+[data-panel][data-preview] { overflow: visible; }
+.panel-peek-edge { position: absolute; z-index: 13; top: 0; bottom: 0; width: 11px; cursor: col-resize; touch-action: none; }
+.panel-peek-edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 5px; width: 1px; background: var(--edge); transition: background-color 120ms, width 120ms, left 120ms; }
+.panel-peek-edge:hover::after { left: 3px; width: 5px; background: var(--selection-border); }
+[data-panel="left"] > .panel-peek-edge { right: -6px; }
+[data-panel="right"] > .panel-peek-edge { left: -6px; }
+[data-panel="bottom"] > .panel-peek-edge { inset: -6px 0 auto; width: auto; height: 11px; cursor: row-resize; }
+[data-panel="bottom"] > .panel-peek-edge::after { inset: 5px 0 auto; width: auto; height: 1px; }
+[data-panel="bottom"] > .panel-peek-edge:hover::after { top: 3px; left: 0; width: auto; height: 5px; }
 .panel-track { min-width: 0; min-height: 0; background: var(--canvas-surface); }
-[data-panel="left"] > .panel-handle { left: 0; }
-[data-panel="right"] > .panel-handle { right: 0; }
-.studio [data-panel="bottom"][data-mode="hidden"] > .panel-handle { top: auto; bottom: 0; left: 0; width: 100%; height: 5px; }
+[data-panel="left"][data-mode="hidden"] > .panel-handle { left: 0; }
+[data-panel="left"][data-mode="compact"] > .panel-handle { right: 0; }
+[data-panel="right"][data-mode="hidden"] > .panel-handle { right: 0; }
 [data-panel][data-mode="compact"]:not([data-preview]) { background: var(--sidebar-surface); }
-.studio [data-mode="compact"] > .panel-handle { position: absolute; top: 0; width: 100%; height: 32px; border-radius: 0; }
 .panel-handle svg { flex-shrink: 0; pointer-events: none; }
-.project-panel[data-mode="compact"]:not([data-preview]) { padding-top: 32px; border-right: 1px solid var(--edge); }
+.project-panel[data-mode="compact"]:not([data-preview]) { padding-top: 8px; border-right: 1px solid var(--edge); }
 .project-panel[data-mode="compact"]:not([data-preview]) .project-panel-content { width: 100%; }
 .project-panel[data-mode="compact"]:not([data-preview]) .project-panel-content > :not(.thumbs-scroll),
 .project-panel[data-mode="compact"]:not([data-preview]) .spread-thumb-label .name { display: none; }
 .project-panel[data-mode="compact"]:not([data-preview]) .thumbs-scroll { scrollbar-gutter: auto; scrollbar-width: none; }
 .project-panel[data-mode="compact"]:not([data-preview]) .spread-thumb-label { justify-content: center; font-size: 10px; gap: 2px; }
-.studio .inspector-host[data-mode="compact"] > .panel-handle { height: 100%; flex-direction: column; justify-content: start; padding-top: 10px; gap: 10px; border-left: 1px solid var(--edge); }
-.inspector-host .panel-handle span { writing-mode: vertical-rl; font-size: 11px; font-weight: 500; pointer-events: none; }
-.sources-host[data-mode="compact"]:not([data-preview]) { padding-left: 32px; overflow: clip; }
-.studio .sources-host[data-mode="compact"] > .panel-handle { width: 32px; height: 100%; left: 0; }
+.sources-host[data-mode="compact"]:not([data-preview]) { overflow: clip; border-top: 1px solid var(--edge); }
 .sources-host[data-mode="compact"]:not([data-preview]) .sources { grid-template-rows: minmax(0, 1fr); }
 .sources-host[data-mode="compact"]:not([data-preview]) :is(.sources-bar, .photo-group-heading-track, .asset-status-bar, .source-marks, .asset-filter-tokens) { display: none; }
 .sources-host[data-mode="compact"]:not([data-preview]) .photo-strip-group { grid-template-rows: minmax(0, 1fr); }
@@ -1549,6 +1577,10 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .sources-host[data-preview] .sources { grid-template-rows: auto minmax(0, 1fr); }
 .sources-host[data-preview] .sources-bar { min-height: 38px; }
 .workspace[data-focus-mode] .panel-handle { cursor: default; }
+/* While an edge is dragged, its cursor holds everywhere and nothing is selected. */
+:root[data-panel-drag] * { user-select: none; }
+:root[data-panel-drag="column"] * { cursor: col-resize !important; }
+:root[data-panel-drag="row"] * { cursor: row-resize !important; }
 
 /* Shared chrome for the book's Assets window and the two application libraries. */
 .window-toolbar, .window-footer {

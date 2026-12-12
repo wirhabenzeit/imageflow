@@ -43,7 +43,7 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'nod
 import { basename, dirname, extname, join, isAbsolute, parse, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
-import { channels, popupShortcuts, gridColumns, spreadCommands, desktopScheme, editorURL, renderOrigin, renderOrigins, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
+import { channels, popupShortcuts, gridColumns, panelEdges, panelModes, spreadCommands, desktopScheme, editorURL, renderOrigin, renderOrigins, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
 import type { AgentLeaseReply, BookMenuState, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
 import type { ProjectFiles } from '../src/project';
 import { renderPolicy } from './csp';
@@ -2175,6 +2175,14 @@ function installMenu() {
     ] },
     { label: 'View', submenu: [
       registered('sidebar', 'toggle-project'), registered('inspector', 'toggle-inspector'), registered('sources', 'toggle-sources'),
+      // How each panel shows, as dragging its edge chooses it. The Inspector has no compact mode (src/panels.tsx).
+      ...panelEdges.map((edge) => ({ label: panelNames[edge], id: 'panel-' + edge, submenu: panelModes.filter((mode) => edge !== 'right' || mode !== 'compact').map((mode) => ({ id: `panel-${edge}-${mode}`,
+        label: mode === 'expanded' ? 'Expanded' : mode === 'compact' ? 'Compact' : 'Hidden', type: 'radio' as const,
+        click: (_item: Electron.MenuItem, from?: BaseWindow) => {
+          const owner = from ?? BrowserWindow.getFocusedWindow();
+          const document = focusedDocument(owner);
+          if (document && !bookWindow(document, owner)) document.window.webContents.send(channels.command, `panel-${edge}-${mode}`);
+        } })) })),
       registered('toggle-focus-mode', 'toggle-focus-mode', 'checkbox'),
       { type: 'separator' },
       { label: 'Canvas Layout', id: 'canvas-layout', submenu: [registered('layout-vertical', 'layout-vertical', 'radio'), registered('layout-grid', 'layout-grid', 'radio'),
@@ -2218,6 +2226,7 @@ async function showSyncLog() {
   if (await stat(file).catch(() => undefined)) shell.showItemInFolder(file);
   else { await mkdir(dirname(file), { recursive: true }).catch(() => {}); await shell.openPath(dirname(file)); }
 }
+const panelNames = { left: 'Sidebar', right: 'Inspector', bottom: 'Assets' } as const;
 function updateMenus() {
   const document = focusedDocument();
   const owner = BrowserWindow.getFocusedWindow() ?? document?.window;
@@ -2288,6 +2297,14 @@ function updateMenus() {
     ['photos-view', state.document && (inBook || inAssets)],
   ] as const) {
     const item = menu?.getMenuItemById(id); if (item) item.enabled = enabled;
+  }
+  for (const edge of panelEdges) {
+    const submenu = menu?.getMenuItemById('panel-' + edge);
+    if (submenu) submenu.enabled = state.document && inBook;
+    for (const mode of panelModes) {
+      const item = menu?.getMenuItemById(`panel-${edge}-${mode}`);
+      if (item && state.panelModes?.[edge] === mode) item.checked = true;
+    }
   }
   for (const columns of gridColumns) {
     const item = menu?.getMenuItemById('grid-columns-' + columns);

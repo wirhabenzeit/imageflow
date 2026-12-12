@@ -146,6 +146,12 @@ export type SyncConflictResolution = {
 // The main canvas shows spreads in one vertical column, or a row-by-row grid with this many columns.
 export type CanvasLayout = { mode: 'vertical' | 'grid'; columns: number };
 export const gridColumns = [1, 2, 3, 4] as const;
+// The panels at the window's edges, the Sidebar, Inspector and Assets, and how each shows (src/panels.tsx).
+export const panelEdges = ['left', 'right', 'bottom'] as const;
+export type PanelEdge = typeof panelEdges[number];
+export const panelModes = ['expanded', 'compact', 'hidden'] as const;
+export type PanelMode = typeof panelModes[number];
+export type PanelCommand = `panel-${PanelEdge}-${PanelMode}`;
 export type LayoutCommand = 'layout-vertical' | 'layout-grid' | `grid-columns-${typeof gridColumns[number]}`;
 export const spreadCommands = ['add-spread', 'duplicate-spread', 'move-spread-up', 'move-spread-down', 'delete-spread', 'move-spread-start', 'move-spread-end', 'swap-pages'] as const;
 export type SpreadCommand = typeof spreadCommands[number];
@@ -158,7 +164,7 @@ export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, 
   writable: boolean; busy: boolean; history?: HistoryState; canExport: boolean;
   // The design proof leaves the cover out: it needs only a rendered book with spreads, in either view.
   canProof?: boolean; activeEditor?: ActiveBookEditor;
-  focusMode?: boolean; sidebar?: boolean; inspector?: boolean; sources?: boolean; guides?: boolean; layout?: CanvasLayout; zoom?: number; photoView?: PhotoView;
+  focusMode?: boolean; panelModes?: Record<PanelEdge, PanelMode>; sidebar?: boolean; inspector?: boolean; sources?: boolean; guides?: boolean; layout?: CanvasLayout; zoom?: number; photoView?: PhotoView;
   selectionCount?: number; selectedSpread?: string; saving?: boolean; importMode?: ImportMode; pageLabels?: Record<string, string>;
   view?: 'content' | 'cover'; coverBoxIds?: string[]; layoutBoxes?: LayoutBoxIds;
   // Whether the canvas shows the cover (View > Show Cover); undefined when the book's format has none.
@@ -171,7 +177,7 @@ export type BookMenuState = { document: boolean; enabled: Record<SpreadCommand, 
   // Set by the app, not the editor: the book's window the menu bar serves when it is not the book window itself: its
   // Assets window, or another (a Markdown editor, a presentation).
   window?: 'assets' | 'other' };
-export type Command = PhotoViewCommand | SpreadCommand | 'book-check' | OpenAction | 'toggle-project' | 'toggle-inspector' | 'toggle-sources' | 'toggle-focus-mode' | 'toggle-guides' | 'toggle-cover' | LayoutCommand | 'export' | 'export-proof' | 'import' | 'copy-assets' | 'presentation' | 'presentation-start' | 'manage-sources' | 'save-copy' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit' | 'revert-opened';
+export type Command = PhotoViewCommand | SpreadCommand | 'book-check' | OpenAction | 'toggle-project' | 'toggle-inspector' | 'toggle-sources' | 'toggle-focus-mode' | PanelCommand | 'toggle-guides' | 'toggle-cover' | LayoutCommand | 'export' | 'export-proof' | 'import' | 'copy-assets' | 'presentation' | 'presentation-start' | 'manage-sources' | 'save-copy' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'zoom-actual' | 'zoom-fit' | 'revert-opened';
 export type ProjectSummary = ProjectFiles & {
   id: string; folder: string;
   handle?: string; history?: HistoryState; viewKey?: string;
