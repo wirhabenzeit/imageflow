@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { closeApp, menuAction, testBook } from './ui-actions.mjs';
+import { closeApp, menuAction, popupAction, testBook } from './ui-actions.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'panel-hover-'));
 const env = { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
@@ -114,7 +114,19 @@ try {
   assert.equal(await page.locator('[data-mode="hidden"]').count(), 3);
   await page.screenshot({ path: join(work, 'focus.png') });
   await page.getByRole('button', { name: 'Reveal Inspector' }).hover();
-  await page.getByRole('button', { name: 'Pin Inspector' }).waitFor({ timeout: 3000 });
+  await page.getByRole('button', { name: 'Pin Inspector' }).click({ timeout: 3000 });
+  await page.locator('.workspace[data-focus-mode] .inspector-host[data-mode="expanded"]').waitFor({ timeout: 3000 });
+  assert.equal(await page.locator('[data-mode="hidden"]').count(), 2, 'pinning leaves the other panels hidden');
+  // The left page of Contents is a placed photo. Navigation should reveal just the compact strip.
+  await sheet.scrollIntoViewIfNeeded();
+  const placed = await sheet.boundingBox();
+  const canvas = page.locator('.canvas');
+  const view = await canvas.boundingBox();
+  await popupAction(app, page, canvas, 'Show in Assets', { button: 'right', position: {
+    x: placed.x + placed.width / 4 - view.x, y: Math.max(30, placed.y - view.y + 60),
+  } });
+  await page.locator('.workspace[data-focus-mode] .sources-host[data-mode="compact"] .source-photo[aria-selected="true"]').waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('[data-mode="hidden"]').count(), 1);
   await page.mouse.move(5, 5);
   await menuAction(app, 'Focus Mode');
   await page.locator('.workspace[data-focus-mode]').waitFor({ state: 'detached' });

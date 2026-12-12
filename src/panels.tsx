@@ -80,7 +80,9 @@ export function usePanels(resizing = false) {
     try { localStorage.setItem(key, JSON.stringify(panels)); } catch { /* Preferences are optional. */ }
   }, [panels, resizing]);
   // Focus and previews never overwrite the window's saved workspace.
-  const [focusMode, setFocusMode] = useState(false);
+  const [revealed, setRevealed] = useState<Partial<Record<Edge, boolean>>>({});
+  const [focusPanels, setFocusPanels] = useState<Partial<Record<Edge, Exclude<Mode, 'hidden'>>>>();
+  const focusMode = !!focusPanels;
   const [preview, setPreview] = useState<Edge>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const keyboard = useRef(false);
@@ -102,20 +104,36 @@ export function usePanels(resizing = false) {
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
   }, [preview]);
-  const focus = () => { dismiss(); setFocusMode(value => !value); };
+  const effective = { ...panels, bottom: Math.min(panels.bottom, bottomMaximum) };
+  for (const side of edges) {
+    if (focusPanels) {
+      effective[hiddenKey(side)] = !focusPanels[side];
+      if (focusPanels[side]) effective[compactKey(side)] = focusPanels[side] === 'compact';
+    } else if (revealed[side]) effective[hiddenKey(side)] = false;
+  }
+  const focus = () => { dismiss(); setFocusPanels(value => value ? undefined : {}); };
   const choose = (side: Edge, mode: Mode) => {
     dismiss();
-    setFocusMode(false);
+    setFocusPanels(undefined);
+    setRevealed(value => value[side] ? { ...value, [side]: false } : value);
     setPanels(value => panelMode(value, side) === mode ? value : { ...value, [hiddenKey(side)]: mode === 'hidden',
       [compactKey(side)]: mode === 'hidden' ? value[compactKey(side)] : mode === 'compact' });
   };
   const toggle = (side: Edge) => {
-    const reveal = focusMode || panels[hiddenKey(side)];
-    choose(side, reveal ? (panels[compactKey(side)] ? 'compact' : 'expanded') : 'hidden');
+    choose(side, effective[hiddenKey(side)] ? (panels[compactKey(side)] ? 'compact' : 'expanded') : 'hidden');
   };
-  const show = (side: Edge) => choose(side, 'expanded');
-  const effective = { ...panels, bottom: Math.min(panels.bottom, bottomMaximum),
-    ...(focusMode ? { leftHidden: true, rightHidden: true, bottomHidden: true } : {}) };
+  // Navigation reveals the saved mode for this window without rewriting the workspace.
+  const show = (side: Edge) => {
+    if (!effective[hiddenKey(side)]) return;
+    dismiss();
+    if (focusMode) setFocusPanels(value => ({ ...value, [side]: panels[compactKey(side)] ? 'compact' : 'expanded' }));
+    else setRevealed(value => ({ ...value, [side]: true }));
+  };
+  const pin = (side: Edge) => {
+    if (!focusMode) return choose(side, 'expanded');
+    dismiss();
+    setFocusPanels(value => ({ ...value, [side]: 'expanded' }));
+  };
   function surface(side: Edge) {
     const mode = panelMode(effective, side);
     const peeking = preview === side;
@@ -156,7 +174,7 @@ export function usePanels(resizing = false) {
     };
     const handle = peeking ? <div className="panel-peek-head" data-adjust-inspector={side === 'right' || undefined}>
       <strong>{names[side]}</strong>
-      <button type="button" aria-label={'Pin ' + names[side]} title="Keep open" onClick={() => show(side)}><Icon name="pin" /> Pin</button>
+      <button type="button" aria-label={'Pin ' + names[side]} title="Keep open" onClick={() => pin(side)}><Icon name="pin" /> Pin</button>
       <button type="button" aria-label={'Dismiss ' + names[side]} title="Dismiss" onClick={dismiss}><Icon name="close" /></button>
     </div> : mode !== 'expanded' ? <button type="button" className="panel-handle" aria-label={'Reveal ' + names[side]}
       data-adjust-inspector={side === 'right' || undefined} title={'Reveal ' + names[side]} tabIndex={mode === 'hidden' ? -1 : 0}
@@ -165,7 +183,7 @@ export function usePanels(resizing = false) {
       <Icon name={side === 'left' ? 'sidebarLeft' : side === 'right' ? 'sidebarRight' : 'chevronUp'} size={16} />
       {mode === 'compact' && side === 'right' && <span>Inspector</span>}
     </button> : null;
-    return { props, handle, visible, expanded: mode === 'expanded' };
+    return { props, handle, reveal, visible, expanded: mode === 'expanded' };
   }
   const resize = (side: Side, size: number) => setPanels((value) => {
     const next = side === 'bottom' ? Math.min(bottomMaximum, bounded(side, size)) : bounded(side, size);

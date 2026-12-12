@@ -82,6 +82,29 @@ try {
   await until(async () => (await status()).startsWith('Crop reset'), 'Reset Crop says “Crop reset”');
   const photoPanel = page.locator('.selection-editor');
   await photoPanel.getByRole('textbox', { name: 'Credit' }).waitFor();
+  await menuAction(app, 'Focus Mode');
+  await toolbar.getByRole('button', { name: 'More settings', exact: true }).click();
+  await toolbar.getByRole('textbox', { name: 'Credit' }).fill('From the canvas');
+  await menuAction(app, 'Show Sidebar');
+  await until(async () => (await current(page)).project.spreads[0].boxes.hero.params.credit === 'From the canvas',
+    'leaving Focus Mode via Sidebar commits the canvas field before docking');
+  await photoPanel.getByRole('textbox', { name: 'Credit' }).waitFor();
+  // Model a template flyout with its own Escape handler. Crop listens in capture phase,
+  // so the event must reach the dialog even when focus is on one of its buttons.
+  await photoPanel.evaluate(panel => {
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const button = document.createElement('button');
+    dialog.append(button);
+    panel.append(dialog);
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); dialog.remove(); }
+    });
+    button.focus();
+  });
+  await page.keyboard.press('Escape');
+  assert.equal(await photoPanel.getByRole('dialog').count(), 0);
+  assert.equal(await toolbar.count(), 1, 'Escape in an Inspector dialog leaves crop editing active');
   await photoPanel.screenshot({ path: join(work, 'photo-inspector.png') });
   await photoPanel.getByRole('textbox', { name: 'Credit' }).fill('Edited in the inspector');
   await menuAction(app, 'Hide Inspector');
@@ -98,6 +121,14 @@ try {
   await settings.waitFor({ state: 'detached' });
   assert.equal(await toolbar.count(), 1, 'Escape closed More settings, not the photo toolbar');
   await until(async () => (await current(page)).project.spreads[0].boxes.hero.params.credit === 'Anna', 'the typed setting is applied');
+  await page.mouse.move(5, 5);
+  await page.getByRole('button', { name: 'Reveal Inspector' }).hover();
+  await page.locator('.inspector-host[data-preview]').waitFor({ timeout: 3000 });
+  assert.equal(await photoPanel.count(), 0, 'hovering the Inspector keeps crop controls on the canvas');
+  await more.waitFor();
+  await page.getByRole('button', { name: 'Pin Inspector' }).hover();
+  await page.mouse.move(5, 5);
+  await page.locator('.inspector-host[data-preview]').waitFor({ state: 'detached' });
   await menuAction(app, 'Show Inspector');
   await photoPanel.locator('.inspect-caption').click();
   await toolbar.getByRole('textbox', { name: 'Caption of shown' }).fill('At the pass');

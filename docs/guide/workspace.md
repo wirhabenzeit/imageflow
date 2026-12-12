@@ -30,7 +30,7 @@ Open **Workspace** beside the Inspector button in the toolbar to choose a mode i
 - **Compact** keeps miniature spreads, the Inspector tab or a thin asset strip in view. You can select and drag thumbnails directly. Hover over the panel handle or click it to reveal the full panel.
 - **Hidden** frees the panel’s space. Pause at the corresponding edge of the workspace to reveal it.
 
-A temporary panel floats over the book without shifting the page. Move away to let it close, or use **Pin** to keep it expanded. Press **⌥⌘0** for **View → Focus Mode** to hide all three panels together. Press it again to restore the previous arrangement.
+A temporary panel floats over the book without shifting the page. Move away to let it close, or use **Pin** to keep it expanded. Press **⌥⌘0** for **View → Focus Mode** to hide all three panels together. In Focus Mode, **Pin** keeps just that panel open and **Show in Assets** reveals the strip at its previous size. Press **⌥⌘0** again to restore the previous arrangement.
 
 The sidebar, on the left, holds the spread list and book settings. The Inspector on the right shows the layout gallery and settings for the selected page or spread. Select a photo, Markdown box or editable element to see its controls. When the Inspector is hidden, editing controls remain available on the canvas. Toggle them with the toolbar buttons or **View → Show/Hide Sidebar** (⌃⌘S) and **Show/Hide Inspector** (⌥⌘I).
 

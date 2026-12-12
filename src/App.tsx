@@ -1262,12 +1262,12 @@ export function App() {
   function beforePanelChange(side: Parameters<typeof togglePanelState>[0]) {
     // A keyboard toggle can move a field between the toolbar and inspector before it gets a blur.
     const focused = document.activeElement;
-    if (side === 'right' && focused instanceof HTMLElement && focused.closest('.selection-editor, .crop-params, .inline-editor-fields')) focused.blur();
+    if ((side === 'right' || focusMode) && focused instanceof HTMLElement && focused.closest('.selection-editor, .crop-params, .inline-editor-fields')) focused.blur();
     preserveViewAnchor();
   }
   const toggleFocus = () => { beforePanelChange('right'); focus(); };
   const togglePanel: typeof togglePanelState = side => { beforePanelChange(side); togglePanelState(side); };
-  const showPanel: typeof showPanelState = (side) => { preserveViewAnchor(); showPanelState(side); };
+  const showPanel: typeof showPanelState = side => { beforePanelChange(side); showPanelState(side); };
   const resizePanel: typeof resizePanelState = (side, size) => { preserveViewAnchor(); resizePanelState(side, size); };
   // Book settings take the height the user gives them above the spread list, up to what leaves the list usable.
   const bookSettings = useSectionOpen('project.settings', false);
@@ -2516,15 +2516,19 @@ export function App() {
   // Keep the inspector tied to the open editor without passing changing canvas geometry into the panel.
   const selectedCrop = cropping?.settling ? undefined : cropping;
   const currentEditor = selectedCrop ?? editing;
+  const onActivePage = (editor: { spread: string; page?: PageSide }) =>
+    editor.spread === activeSheet?.id && editor.page === activePage;
   let currentContent: string | undefined;
-  if (currentEditor && currentEditor.spread === activeSheet?.id && currentEditor.page === activePage) {
+  if (currentEditor && onActivePage(currentEditor)) {
     if (selectedCrop) currentContent = 'photo:' + selectedCrop.box;
     else if (editing?.owner) currentContent = editing.owner.type + ':' + editing.owner.id;
     else if (inline) currentContent = 'field:' + inline.target.edits.join(' ');
   }
   // Keep the layout picker mounted underneath the selection so returning to the page preserves
   // its previews, scroll position and expanded sections. A hidden inspector uses the canvas controls.
-  const dock = rightPanel.visible && currentContent && !selectedSource ? inspectorHost : null;
+  // Temporary previews must never reparent a live editor.
+  const editorDock = rightPanel.expanded && !focusMode && !selectedSource ? inspectorHost : null;
+  const dock = currentContent ? editorDock : null;
   const cropSettings = cropping && summary && <>
     {cropBox && Object.keys(cropBox.parameters).length > 0 && <div className={dock ? 'photo-settings' : 'crop-params'}>
       <Fields compact={!dock} schema={cropBox.parameters} controls={cropBox.controls} values={cropState?.params ?? {}} update={(key, value) => edit(({ project }) => {
@@ -2806,7 +2810,12 @@ export function App() {
                 left: activeSpreadPage.x, top: activeSpreadPage.y, width: activeSpreadPage.width, height: activeSpreadPage.height }} />}
               {coverGeometry && !coverDefinition && coverPlace && <button type="button" className="cover-choose" data-canvas-spread={coverInstance}
                 style={{ left: coverPlace.x + coverPlace.width / 2, top: coverPlace.y + coverPlace.height / 2 }}
-                onClick={(event) => { event.stopPropagation(); select(coverInstance, false); showPanelState('right'); }}>Choose a cover layout</button>}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  select(coverInstance, false);
+                  showPanel('right');
+                  if (panels.rightCompact) rightPanel.reveal();
+                }}>Choose a cover layout</button>}
               {showGuides && geometry?.sheets.map((sheet) => sheet.spread === coverInstance
                 ? coverGeometry && coverDefinition && <CoverGuides key={sheet.spread} sheet={sheet} geometry={coverGeometry.geometry} />
                 : format && <Guides key={sheet.spread} sheet={sheet} format={format} />)}
@@ -2898,7 +2907,7 @@ export function App() {
       </div>
     </div>
     {summary && template && elementEditor && !editorTargetGone(summary.project, elementEditor) &&
-      <ElementEditorDialog inspectorHost={rightPanel.visible ? inspectorHost : null} host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} template={templateOf(elementEditor.spread)!}
+      <ElementEditorDialog inspectorHost={onActivePage(elementEditor) ? editorDock : null} host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} template={templateOf(elementEditor.spread)!}
         presentation={elementEditor.presentation} placement={placement} click={elementEditor.click} stage={stage.current} shown={setInlineShown}
         spread={sheetById(elementEditor.spread)!} params={summary.project.params} target={elementEditor}
         // A quiet reload (texts, photos or files changed outside the app) leaves the editor usable: its saves wait for the
