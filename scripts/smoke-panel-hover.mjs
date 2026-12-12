@@ -229,6 +229,21 @@ try {
   assert.equal(await sidebarButton.getAttribute('aria-pressed'), 'false');
   await sidebarButton.click();
   await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
+  // Resizing a panel pinned in Focus Mode keeps its saved mode.
+  await setMode('Inspector', 'Hidden');
+  await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
+  await menuAction(app, 'Focus Mode');
+  await page.locator('.workspace[data-focus-mode]').waitFor();
+  await page.getByRole('button', { name: 'Reveal Inspector' }).hover();
+  await page.getByRole('button', { name: 'Pin Inspector' }).click({ timeout: 3000 });
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('imageflow.workspace.v1')));
+  const width = (await saved()).right;
+  await dragBy(page.getByRole('separator', { name: 'Resize Inspector' }), -30, 0);
+  await page.waitForFunction(width => JSON.parse(localStorage.getItem('imageflow.workspace.v1')).right !== width, width);
+  assert.equal((await saved()).rightHidden, true, 'a Focus Mode resize keeps the Inspector hidden');
+  await menuAction(app, 'Focus Mode');
+  await page.locator('.workspace[data-focus-mode]').waitFor({ state: 'detached' });
+  await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
   // All controls, including the cover export menu and zoom, must fit in Focus Mode.
   await menuAction(app, 'Focus Mode');
   await page.locator('.workspace[data-focus-mode]').waitFor();

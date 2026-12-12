@@ -11,7 +11,7 @@ Command-click the document name in the title bar to see its location. The toolba
 | Edit | Undo ⌘Z, Redo ⇧⌘Z, Cut, Copy, Paste, Delete, Select All, Find (Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G in Markdown editors) |
 | Book | New Spread ⇧⌘N, Duplicate Spread ⌘D, Delete Spread ⌫, Move Up ⌥⌘↑, Move Down ⌥⌘↓, Move to Start, Move to End, Swap Pages, Check Book ⇧⌘K, Template (Rebuild Template Dependencies, Stop Trusting This Book’s Template…) |
 | Assets | Import… ⇧⌘I, Import Selected from Lightroom Classic…, Import from Photos…, Copy Imported Files into Book, Photos (sorting, grouping and indicators), Manage Assets… |
-| View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Sidebar, Inspector and Assets (Expanded, Compact, Hidden), Focus Mode ⌥⌘0, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Presentation ⇧W, Present from Beginning ⌥⇧W |
+| View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Sidebar and Assets (Expanded, Compact, Hidden), Inspector (Expanded, Hidden), Focus Mode ⌥⌘0, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Presentation ⇧W, Present from Beginning ⌥⇧W |
 | Window | Minimize, Zoom, Welcome to ImageFlow ⇧⌘1, Assets ⌃⌘2, Templates ⌃⌘3, Synced Books ⌃⌘4, Bring All to Front |
 | Help | ImageFlow Help, Keyboard Shortcuts, Template Authoring Guide, Report an Issue…, Show Sync Log, Acknowledgements |
 

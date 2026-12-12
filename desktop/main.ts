@@ -2303,7 +2303,9 @@ function updateMenus() {
     if (submenu) submenu.enabled = state.document && inBook;
     for (const mode of panelModes) {
       const item = menu?.getMenuItemById(`panel-${edge}-${mode}`);
-      if (item && state.panelModes?.[edge] === mode) item.checked = true;
+      if (!item) continue;
+      item.enabled = state.document && inBook;
+      if (state.panelModes?.[edge] === mode) item.checked = true;
     }
   }
   for (const columns of gridColumns) {

@@ -1579,6 +1579,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .workspace[data-focus-mode] .panel-handle { cursor: default; }
 /* While an edge is dragged, its cursor holds everywhere and nothing is selected. */
 :root[data-panel-drag] * { user-select: none; }
+:root[data-panel-drag] iframe { pointer-events: none; }
 :root[data-panel-drag="column"] * { cursor: col-resize !important; }
 :root[data-panel-drag="row"] * { cursor: row-resize !important; }
 

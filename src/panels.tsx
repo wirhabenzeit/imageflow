@@ -97,6 +97,9 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
   const [dragging, setDragging] = useState(false);
   // Set from the press on an edge to the release: no preview opens meanwhile.
   const pressed = useRef(false);
+  // Ends the drag in progress, if any: on release, when the window loses focus, or when the panels go away.
+  const stopDrag = useRef<() => void>(undefined);
+  useEffect(() => () => stopDrag.current?.(), []);
   const [windowHeight, setWindowHeight] = useState(() => innerHeight);
   useEffect(() => {
     const resized = () => setWindowHeight(innerHeight);
@@ -199,8 +202,11 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
     // The press starts no text selection or focus change: the pointer is moving a panel.
     if (event.pointerType === 'mouse') event.preventDefault();
     getSelection()?.removeAllRanges();
+    stopDrag.current?.();
     pressed.current = true;
     const horizontal = side === 'bottom';
+    // From the press on, frames such as an element editor's map cannot take the pointer, or its release, from the drag.
+    document.documentElement.dataset.panelDrag = horizontal ? 'row' : 'column';
     const at = horizontal ? event.clientY : event.clientX;
     const extent = mode === 'expanded' || fromPreview ? effective[side] : mode === 'compact' ? compactSize[side] : 0;
     const saved = { size: panels[side], compact: panels[compactKey(side)] };
@@ -214,14 +220,14 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
         setPreview(undefined);
         setDragging(true);
         setRevealed(value => value[side] ? { ...value, [side]: false } : value);
-        document.documentElement.dataset.panelDrag = horizontal ? 'row' : 'column';
       }
       const target = focusMode ? { mode: 'expanded' as const, size: extent + offset } : draggedMode(side, extent + offset);
       const size = target.size === undefined ? saved.size
         : side === 'bottom' ? Math.min(bottomMaximum, bounded(side, target.size)) : bounded(side, target.size);
       before.current?.(side);
+      // Focus Mode shows a pinned panel over the saved workspace: a drag there resizes it and keeps the saved mode.
       setPanels(value => {
-        const next = { ...value, [side]: size, [hiddenKey(side)]: target.mode === 'hidden',
+        const next = focusMode ? { ...value, [side]: size } : { ...value, [side]: size, [hiddenKey(side)]: target.mode === 'hidden',
           [compactKey(side)]: target.mode === 'hidden' ? saved.compact : target.mode === 'compact' };
         return edges.every(edge => next[edge] === value[edge] && next[hiddenKey(edge)] === value[hiddenKey(edge)]
           && !!next[compactKey(edge)] === !!value[compactKey(edge)]) ? value : next;
@@ -229,20 +235,24 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
     };
     const end = () => {
       pressed.current = false;
+      stopDrag.current = undefined;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
-      if (!moved) return;
+      window.removeEventListener('blur', end);
       delete document.documentElement.dataset.panelDrag;
+      if (!moved) return;
       setDragging(false);
       // The press ended a drag, not a click on the handle under it.
       const swallow = (click: MouseEvent) => { click.stopPropagation(); click.preventDefault(); };
       window.addEventListener('click', swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener('click', swallow, { capture: true }));
     };
+    stopDrag.current = end;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
+    window.addEventListener('blur', end);
   };
   // Arrow keys step through the same modes as a drag: past the smallest size into compact, then hidden, and back.
   const step = (side: Edge, grow: boolean) => {
