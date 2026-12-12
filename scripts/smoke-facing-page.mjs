@@ -218,8 +218,8 @@ export default defineTemplate({
   await selectSide('aligned', 'left');
   await w.getByRole('button', { name: 'Edit Upper photo', exact: true }).click();
   const toolbar = w.locator('.crop-toolbar');
-  await toolbar.getByRole('checkbox', { name: 'Show caption', exact: true }).waitFor();
-  await rerendered(() => toolbar.getByRole('checkbox', { name: 'Show caption', exact: true }).click());
+  await inspector.getByRole('checkbox', { name: 'Show caption', exact: true }).waitFor();
+  await rerendered(() => inspector.getByRole('checkbox', { name: 'Show caption', exact: true }).click());
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
 
   const bottomWithCaption = Number(await alignedPage.getAttribute('data-photo-bottom'));

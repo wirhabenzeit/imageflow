@@ -47,6 +47,7 @@ export const commandRegistry = {
   sidebar: { label: s => s.sidebar ? 'Hide Sidebar' : 'Show Sidebar', accelerator: 'Ctrl+Command+S', enabled: s => s.document },
   inspector: { label: s => s.inspector ? 'Hide Inspector' : 'Show Inspector', accelerator: 'Alt+CmdOrCtrl+I', enabled: s => s.document },
   sources: { label: s => s.sources ? 'Hide Assets' : 'Show Assets', accelerator: 'Alt+CmdOrCtrl+3', enabled: s => s.document },
+  'toggle-focus-mode': { label: 'Focus Mode', accelerator: 'CmdOrCtrl+Alt+0', enabled: s => s.document, checked: s => !!s.focusMode },
   'layout-vertical': { label: 'Vertical', enabled: interior, checked: s => s.layout?.mode !== 'grid' },
   'layout-grid': { label: 'Grid', enabled: interior, checked: s => s.layout?.mode === 'grid' },
   'grid-columns': { label: 'Columns', enabled: s => interior(s) && s.layout?.mode === 'grid' },

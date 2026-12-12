@@ -34,7 +34,21 @@ try {
   await row.dragTo(field('Table'));
   await page.waitForTimeout(300);
   assert.equal(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).spreads[0].params?.sheet, undefined);
-  await row.dragTo(field('Stage GPX'));
+  // Reveal the hidden Inspector during the drag. Keep the pointer down until the real field receives the file.
+  await page.getByRole('button', { name: 'Toggle Inspector' }).click();
+  const edge = page.getByRole('button', { name: 'Reveal Inspector' });
+  await edge.waitFor();
+  await page.locator('.workspace').evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
+  const from = await row.boundingBox();
+  const to = await edge.boundingBox();
+  await page.mouse.move(from.x + 30, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 2, to.y + 50, { steps: 12 });
+  await page.mouse.move(to.x + 2, to.y + 52);
+  await field('Stage GPX').waitFor({ timeout: 5000 });
+  const box = await field('Stage GPX').boundingBox();
+  await page.mouse.move(box.x + 15, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
   await page.waitForFunction(() => document.querySelector('.pc-file .box-photo-name')?.textContent === 'Song Kul.gpx');
   for (let i = 0; i < 50 && JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).spreads[0].params?.track !== 'route'; i++) await page.waitForTimeout(100);
   assert.equal(JSON.parse(await readFile(join(folder, 'project.json'), 'utf8')).spreads[0].params.track, 'route');

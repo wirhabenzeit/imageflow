@@ -1,3 +1,4 @@
+import { adjustsInspector } from './panels';
 import { appliesOnReturn, composingKey } from './editor-keys';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -26,10 +27,10 @@ import type { EditorState, EditorTarget } from './editor-session';
 // redraws, scrolls or zooms around it; only its position and scale follow. The element's other parameters, and
 // moving the editor to the panel, sit in a toolbar under the canvas, so no panel covers the artwork.
 export type InlinePlacement = Rect & { zoom: number };
-export function ElementEditorDialog({ project, template, spread: sheet, params, target, blocked, canvasReady, edit, close, importFile, prepare, network = '', host, geometry,
+export function ElementEditorDialog({ project, template, spread: sheet, params, target, blocked, canvasReady, edit, close, importFile, prepare, network = '', host, inspectorHost, geometry,
   presentation = 'dialog', placement, stage, shown, click }: {
   project: string; template: TemplateInfo; spread: SpreadState; params: Values; target: EditorTarget;
-  blocked?: string; canvasReady: boolean; host?: HTMLElement | null;
+  blocked?: string; canvasReady: boolean; host?: HTMLElement | null; inspectorHost?: HTMLElement | null;
   geometry?: BookGeometry;
   presentation?: 'dialog' | 'inline';
   // Inline only: where the frame goes (undefined while the node is not on the page), the stage it is drawn in, whether
@@ -54,6 +55,7 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
   const state: EditorState = { spread: sheet, params };
   const inline = presentation === 'inline';
   const panel = useRef<HTMLDivElement>(null);
+  const inspector = useRef<HTMLElement>(null);
   const inlineBox = useRef<HTMLDivElement>(null);
   const loadingBox = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -138,7 +140,7 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
   latestClose.current = requestClose;
   useEffect(() => {
     const outside = (event: MouseEvent) => {
-      if (replaying.current || panel.current?.contains(event.target as Node) || inlineBox.current?.contains(event.target as Node)) return;
+      if (replaying.current || adjustsInspector(event.target) || inspector.current?.contains(event.target as Node) || panel.current?.contains(event.target as Node) || inlineBox.current?.contains(event.target as Node)) return;
       // A click on the element while its inline editor is still loading belongs to that editor: it must neither close
       // it nor, through the page, open it again from the start.
       if (loadingBox.current?.contains(event.target as Node)) {
@@ -184,7 +186,7 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
   const owned = editor?.parameters ?? [];
   const saved = resolveParams(definition?.parameters ?? {}, spread.elements[element]?.params ?? {});
   const current = { ...saved, ...frameDraft, ...local };
-  // A document editor's other document parameters stay in template controls; an element's appear below its editor.
+  // A document editor's other document parameters stay in template controls.
   const generated = definition ? controlLayout(definition.parameters, definition.controls, current, owned) : [];
 
   async function apply(reported: Values, reportedSpread: Values, generatedValues: Values) {
@@ -312,19 +314,32 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
       return imported?.id;
     }),
   };
-  const fields = generated.length > 0 && <ProjectFilesContext.Provider value={filesForFields}><ControlList nodes={generated} field={(node, param) => <Field key={node.key} param={param} value={current[node.key]}
-    description={inline ? undefined : node.description} change={(next) => {
+  // Keep list flyouts beside the artwork. Move the remaining controls as whole groups so
+  // conditional fields and the template's ordering stay together, with one draft per field.
+  const hasList = (node: typeof generated[number]): boolean =>
+    node.kind === 'field' ? node.param.type === 'list' : node.kind === 'group' && node.children.some(hasList);
+  const inInspector = (node: typeof generated[number]) => inline && !!inspectorHost && !hasList(node);
+  const side = generated.filter(inInspector);
+  const fieldsFor = (nodes: typeof generated, compact: boolean) => nodes.length > 0 && <ProjectFilesContext.Provider value={filesForFields}><ControlList nodes={nodes} field={(node, param) => <Field key={node.key} param={param} value={current[node.key]}
+    description={compact ? undefined : node.description} change={(next) => {
       const updated = { ...local, [node.key]: next };
       setLocal(updated);
       void apply(draft.current, spreadDraft.current, updated);
     }} />} /></ProjectFilesContext.Provider>;
 
+  const fields = fieldsFor(side.length ? generated.filter(node => !inInspector(node)) : generated, inline);
   if (inline) {
     // One line at most, above the toolbar, so a problem never moves the toolbar or the page.
     const problem = saveRejected ? 'The last change could not be saved. Reopen the editor to retry.'
       : stale ? subject + ' changed. Reopen the editor to continue.'
         : error || (blocked ?? '') || (warnings.length ? warnings.length + ' editor warnings: ' + warnings.join(' ') : '');
     return <>
+      {inspectorHost && side.length > 0 && createPortal(<section ref={inspector} className="inspector selection-editor" aria-label={title} {...contain}>
+        <div className="ep-head"><span>{subject}</span>
+          <button type="button" className="primary" disabled={flushing !== undefined} onClick={() => requestClose()}>Done</button>
+        </div>
+        <fieldset disabled={disabled}>{fieldsFor(side, false)}</fieldset>
+      </section>, inspectorHost)}
       {stage && at && createPortal(<div ref={inlineBox} className={'inline-editor' + (showing ? ' showing' : '')} aria-hidden={!showing || undefined} {...contain}
         style={{ left: at.x, top: at.y, width: at.width / at.zoom, height: at.height / at.zoom, transform: 'scale(' + at.zoom + ')',
           '--inline-zoom': at.zoom } as React.CSSProperties}>

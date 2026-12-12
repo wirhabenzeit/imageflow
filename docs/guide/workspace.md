@@ -2,7 +2,7 @@
 
 ## Toolbar and menus
 
-The title bar shows the document name and icon, Undo, Redo and Export. Command-click the name to see its location.
+Command-click the document name in the title bar to see its location. The toolbar groups Undo, Redo and zoom on the left, with Presentation, Export and Workspace on the right.
 
 | Menu | Commands |
 | --- | --- |
@@ -12,7 +12,7 @@ The title bar shows the document name and icon, Undo, Redo and Export. Command-c
 | Book | New Spread ⇧⌘N, Duplicate Spread ⌘D, Delete Spread ⌫, Move Up ⌥⌘↑, Move Down ⌥⌘↓, Move to Start, Move to End, Swap Pages, Check Book ⇧⌘K, Rebuild Template Dependencies, Stop Trusting This Book’s Template… |
 | Assets | Import… ⇧⌘I, Import Selected from Lightroom Classic…, Import from Photos…, Copy Imported Files into Book, Manage Assets… |
 | Templates | Manage Templates… |
-| View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Photos (Sort Photos By, Group Photos, Show Capture Time, Show Source Indicators), Presentation ⇧W, Present from Beginning ⌥⇧W |
+| View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Focus Mode ⌥⌘0, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Photos (Sort Photos By, Group Photos, Show Capture Time, Show Source Indicators), Presentation ⇧W, Present from Beginning ⌥⇧W |
 | Window | Minimize, Zoom, Welcome to ImageFlow ⇧⌘1, Bring All to Front |
 | Help | ImageFlow Help, Keyboard Shortcuts, Template Authoring Guide, Report an Issue…, Show Sync Log, Connect an Agent…, Acknowledgements |
 
@@ -24,7 +24,15 @@ Text fields use the system's text Undo. Other edits use the book's Undo history.
 
 ## Panels and assets
 
-The sidebar, on the left, holds the spread list and book settings. The Inspector is on the right. Toggle them with the toolbar buttons or **View → Show/Hide Sidebar** (⌃⌘S) and **Show/Hide Inspector** (⌥⌘I).
+Open **Workspace** beside the Inspector button in the toolbar to choose a mode independently for the Sidebar, Inspector and Assets. ImageFlow remembers these choices on this Mac.
+
+- **Expanded** keeps the panel open at its saved size.
+- **Compact** keeps miniature spreads, the Inspector tab or a thin asset strip in view. You can select and drag thumbnails directly. Hover over the panel handle or click it to reveal the full panel.
+- **Hidden** frees the panel’s space. Pause at the corresponding edge of the workspace to reveal it.
+
+A temporary panel floats over the book without shifting the page. Move away to let it close, or use **Pin** to keep it expanded. Press **⌥⌘0** for **View → Focus Mode** to hide all three panels together. In Focus Mode, **Pin** keeps just that panel open and **Show in Assets** reveals the strip at its previous size. Press **⌥⌘0** again to restore the previous arrangement.
+
+The sidebar, on the left, holds the spread list and book settings. The Inspector on the right shows the layout gallery and settings for the selected page or spread. Select a photo, Markdown box or editable element to see its controls. When the Inspector is hidden, editing controls remain available on the canvas. Toggle them with the toolbar buttons or **View → Show/Hide Sidebar** (⌃⌘S) and **Show/Hide Inspector** (⌥⌘I).
 
 The Assets strip at the bottom holds the book's assets in its **Photos**, **Texts** and **Files** tabs. Toggle it with **View → Show/Hide Assets** (⌥⌘3). **Files**, shown when the template has file parameters or the book holds files, is a plain list of those files, such as GPX tracks, each with its macOS document icon. It has the same search, filters and actions as **Assets → Manage Assets…**, which lists every asset, and **Import…** or a drop from Finder adds files of the types the template accepts. Select an asset and press Space, or double-click it, for Quick Look. **View → Photos → Sort Photos By** and **Group Photos**, in the menu bar or the strip's **View** menu, control the photo list. On the **Texts** tab the strip's **View** menu has **Sort Texts By**: **Name**, or **Import Order**, the order the texts were added in. **Filter** narrows the list, for instance to unused photos or to Lightroom photos of four stars or more (see [Marks and filters](books-and-sources.md#marks-and-filters)).
 
@@ -34,7 +42,7 @@ Drag dividers to resize panels. With a divider focused, use arrow keys to resize
 
 **View → Canvas Layout → Vertical** stacks spreads in one column. **Grid** uses one to four columns, selected under **Canvas Layout → Columns**. **View → Show Guides** toggles guides. **View → Show Cover** shows or hides the cover's sheet on the canvas and in the spread list; a hidden cover is still checked and exported, and going to one of its Book check findings shows it again. Each book remembers its canvas layout and whether its cover shows on this Mac.
 
-The canvas starts in **Fit**, centred with vertical scrolling. Pinch over the paper, use the **− / +** controls at the lower right, or press **⌘− / ⌘+** to zoom temporarily. The percentage is relative to Fit. When enlarged, scroll in either direction with the trackpad, or hold **Space** and drag to pan with a mouse. **View → Actual Size** (⌘0) shows the selected spread at its actual size. **Return to Fit**, **View → Zoom to Fit** (⌘9), or **Escape** while the canvas is focused restores the fitted view and the reading position where zoom began. Escape closes an open editor first. Zoom is not saved with the book. While cropping a photo, pinching over it continues to adjust that photo's crop.
+The canvas starts in **Fit**, centred with vertical scrolling. Pinch over the paper, use the **− / +** controls beside Redo, or press **⌘− / ⌘+** to zoom temporarily. The percentage is relative to Fit. When enlarged, scroll in either direction with the trackpad, or hold **Space** and drag to pan with a mouse. **View → Actual Size** (⌘0) shows the selected spread at its actual size. Click the percentage to restore the fitted view and the reading position where zoom began. You can also choose **View → Zoom to Fit** (⌘9) or press **Escape** while the canvas is focused. Escape closes an open editor first. Zoom is not saved with the book. While cropping a photo, pinching over it continues to adjust that photo's crop.
 
 Choose **View → Presentation** (⇧W) to present from the current spread, or **Present from Beginning** (⌥⇧W). A book with a cover layout starts with its exterior cover, which also opens the presentation when the cover is selected. Presentation opens a separate fullscreen window on the editor's display. Changes saved meanwhile, by you or an agent, show in it as they render. Pinch, or press **⌘+ / ⌘−**, to enlarge the spread on screen; while enlarged, scroll with two fingers or drag to pan, and a click no longer turns the spread. **⌘0** or **⌘9**, a double-click or **Escape** shows the whole spread again, and each spread you turn to opens whole. When the spread is whole, a two-finger horizontal swipe or a click on either half turns it. Press **?** to list all presentation keys. Escape or Close Window dismisses it and returns to the last viewed spread. Closing the book closes its presentation; starting from another book switches to that book.
 

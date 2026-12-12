@@ -1,4 +1,6 @@
 const icons = {
+  picture: 'M2 2.5h12v11H2zM2 11l4-4 4 4 2-2 2 2M11 5.5a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+  search: 'M11.5 6.5a5 5 0 1 1-10 0 5 5 0 1 1 10 0M10 10l4.5 4.5',
   pencil: 'M3 10.5L10.5 3l2.5 2.5L5.5 13H3zM9 4.5L11.5 7',
   check: 'M3 8l3 3 7-7',
   warning: 'M8 2l6 11H2zM8 6v3M8 11v.1',
@@ -18,6 +20,8 @@ const icons = {
   spreadLayout: 'M2 3h12v10H2z',
   pageLayout: 'M4.5 3h7v10h-7z',
   pageLayouts: 'M1.5 3h5.25v10H1.5zM9.25 3h5.25v10H9.25z',
+  workspace: 'M1.5 2.5h13v11h-13zM5 3v10M11 3v10M5 10h6',
+  pin: 'M8 2l6 6-2 1-2-1-3 4-3-3 4-3-1-2zM5.5 10.5L2 14',
   sidebarLeft: 'M3 3h10v10H3zM6 3v10',
   sidebarRight: 'M3 3h10v10H3zM10 3v10',
   // The editor panel under the canvas.

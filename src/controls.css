@@ -35,3 +35,83 @@
 .studio :is(.segmented, .pc-segmented) button[aria-selected="true"],
 .studio :is(.segmented, .pc-segmented) button[aria-checked="true"] { background: var(--segment-selected); color: var(--text); box-shadow: 0 1px 3px #0000001a, 0 0 0 1px #00000005; font-weight: 500; }
 .studio :is(.segmented, .pc-segmented) button:hover:not(:disabled):not([aria-selected="true"]):not([aria-checked="true"]) { background: var(--segment-hover); }
+
+/* The number and its unit share one hit area and focus ring. Reserve enough space for a
+   decimal value so ordinary slider movements don't shift the controls next to it. */
+:is(.studio, .if-editor .if-control) .pc-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 26px;
+  padding-inline: 7px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--field-surface);
+  color: var(--text);
+  font: var(--type-control)/1 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  cursor: text;
+}
+:is(.studio, .if-editor .if-control) .pc-value:hover { border-color: var(--hover-border); }
+/* A template's editor keeps its own palette, as its other inputs do. */
+.if-editor .if-control .pc-value { border-color: var(--if-editor-border); background: var(--if-editor-control); color: var(--if-editor-text); }
+.if-editor .if-control .pc-value:hover { border-color: var(--if-editor-border); }
+.if-editor .if-control .pc-value:focus-within { outline: 2px solid var(--if-editor-focus); outline-offset: 1px; }
+.pc-value:focus-within { outline: var(--focus-outline); }
+.pc-value:has(:disabled) { opacity: .5; cursor: default; }
+:is(.studio, .if-editor .if-control) .pc-value input.pc-number {
+  field-sizing: content;
+  min-width: 4ch;
+  max-width: 12ch;
+  padding: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  text-align: right;
+  outline: none;
+}
+.pc-value .pc-unit {
+  font-size: var(--type-caption);
+  color: var(--muted);
+  max-width: 10ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+/* A ranged field already has a pointer control. Keep native steppers for standalone numbers. */
+.pc-row input[type="range"] + .pc-value input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+
+/* A thin track with a full-height pointer target. The thumb's centre travels between
+   the two inset ends. Use the system slider in forced colours. */
+@media (forced-colors: none) {
+  input.pc-slider {
+    appearance: none;
+    height: 24px;
+    margin: 0;
+    background: transparent;
+    border-radius: 6px;
+    --fill: calc(7px + (100% - 14px) * var(--position));
+  }
+  input.pc-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) var(--fill), var(--control-border) var(--fill));
+  }
+  input.pc-slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 0 0 1px #0002, 0 1px 3px #0003;
+  }
+  input.pc-slider:active::-webkit-slider-thumb { background: #f2f2f2; box-shadow: 0 0 0 1px var(--accent), 0 1px 3px #0003; }
+  input.pc-slider:disabled { opacity: .5; }
+  input.pc-slider:focus-visible { outline: var(--focus-outline); }
+}

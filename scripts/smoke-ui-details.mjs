@@ -244,10 +244,60 @@ try {
   await page.keyboard.press('Escape');
   // Compact text controls save through the existing Undo path, with longer controls in the gear panel.
   await page.locator('.spread-thumb[data-spread="one"]').click();
-  await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
+  const story = page.getByRole('button', { name: 'Edit Story', exact: true });
+  const layouts = page.locator('.inspector .layout-picker').first();
+  await layouts.waitFor();
+  await story.click();
+  const inspector = page.locator('.selection-editor');
+  await inspector.getByRole('textbox', { name: 'Footnote' }).waitFor();
+  assert.equal(await layouts.isVisible(), false);
+  assert.equal(await inspector.getByRole('spinbutton', { name: 'Body size' }).inputValue(), '11');
+  await inspector.screenshot({ path: join(work, 'story-inspector.png') });
+  const sizeInInspector = inspector.getByRole('spinbutton', { name: 'Body size' });
+  await sizeInInspector.fill('12');
+  await inspector.getByRole('button', { name: 'Done', exact: true }).click();
+  await layouts.waitFor();
+  await until(async () => (await current(page)).project.spreads[0].boxes.body.params.size === 12);
+  await ready(page);
+  await menuAction(app, 'Undo Book Edit');
+  await until(async () => ((await current(page)).project.spreads[0].boxes.body.params?.size ?? 11) === 11);
+  await ready(page);
+  await story.click();
+  await inspector.waitFor();
+  const currentRow = page.locator('.content-item[aria-current="true"]');
+  assert.equal(await currentRow.getAttribute('aria-label'), 'Edit Story');
   const toolbar = page.locator('.edit-popover-compact');
-  await toolbar.waitFor();
-  assert.ok((await toolbar.boundingBox()).height < 90, 'Markdown toolbar stays one row');
+  const hideInspector = async () => {
+    await page.getByRole('button', { name: 'Toggle Inspector' }).click();
+    await toolbar.waitFor();
+  };
+  const openCompact = async () => {
+    await menuAction(app, 'Show Inspector');
+    await layouts.waitFor();
+    await story.click();
+    await inspector.waitFor();
+    await hideInspector();
+  };
+  await hideInspector();
+  // The source, exact size and Done should still fit one line at the editor's minimum width.
+  const editorWindow = await app.browserWindow(page);
+  const normalSize = await editorWindow.evaluate(w => w.getSize());
+  const minimumWidth = await editorWindow.evaluate(w => w.getMinimumSize()[0]);
+  await editorWindow.evaluate((w, width) => w.setSize(width, w.getSize()[1]), minimumWidth);
+  await page.waitForFunction(width => outerWidth === width, minimumWidth);
+  await settledStrip();
+  const compactSize = toolbar.getByRole('spinbutton', { name: 'Body size', exact: true });
+  await toolbar.locator('.pc-unit').click();
+  assert.ok(await compactSize.evaluate(node => document.activeElement === node), 'clicking the unit focuses its number');
+  assert.equal(await compactSize.getAttribute('aria-description'), 'pt');
+  const field = toolbar.locator('.pc-value');
+  assert.ok((await field.boundingBox()).width < 64, 'size and unit together fit the old input width');
+  assert.ok(await toolbar.evaluate(node => node.offsetHeight < 50 && node.scrollWidth <= node.clientWidth),
+    'Markdown controls and Done fit one row without overflow');
+  await toolbar.screenshot({ path: join(work, 'controls-minimum.png') });
+  await editorWindow.evaluate((w, size) => w.setSize(...size), normalSize);
+  await page.waitForFunction(width => outerWidth === width, normalSize[0]);
+  await settledStrip();
   // It is a toolbar at the bottom centre of the canvas, where the photo, text and element bars sit, not beside its box.
   assert.equal(await page.getByRole('toolbar', { name: 'Edit Story', exact: true }).count(), 1);
   const [bar, wrap] = [await toolbar.boundingBox(), await page.locator('.canvas-wrap').boundingBox()];
@@ -266,11 +316,15 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 400));
     assert.match(await status.innerText(), /updated/, 'the notice of the edit stays');
   };
-  await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('13');
+  await compactSize.fill('12.5');
+  await compactSize.press('ArrowUp');
+  assert.equal(await compactSize.inputValue(), '13', 'native number steps still apply');
+  assert.equal(await toolbar.getByRole('slider', { name: 'Body size slider' }).inputValue(), '13');
   await page.keyboard.press('Enter');
   await toolbar.waitFor({ state: 'detached' });
+  assert.equal(await currentRow.count(), 0, 'closing the editor clears the inspector highlight');
   await updated(13);
-  await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
+  await openCompact();
   await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('12.5');
   // Exercise keyboard focus in both palettes and the actual pressed state before committing the edit.
   await page.keyboard.press('Tab');
@@ -296,7 +350,7 @@ try {
   assert.equal((await current(page)).project.spreads[0].boxes.body.params.columns, '2');
   await ready(page);
   // Escape asks before it discards a value typed in this bar, and the field losing focus to the question applies nothing.
-  await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
+  await openCompact();
   const sizeField = toolbar.getByRole('spinbutton', { name: 'Body size', exact: true });
   await sizeField.fill('14');
   await checkCompositionKeys(sizeField);
@@ -304,7 +358,7 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard Changes', exact: true }).click();
   await toolbar.waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
+  await openCompact();
   assert.equal(await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).inputValue(), '12.5', 'Discard Changes keeps the saved size');
   // More settings is a flyout from a cog icon. Escape or a click outside closes it, not the bar, and Escape returns focus.
   const more = toolbar.getByRole('button', { name: 'More settings', exact: true });
@@ -335,7 +389,7 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard Changes', exact: true }).click();
   await toolbar.waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
+  await openCompact();
   await more.click();
   await toolbar.getByRole('textbox', { name: 'Footnote' }).fill('Remember this');
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
@@ -343,6 +397,11 @@ try {
   assert.equal((await current(page)).project.spreads[0].boxes.body.params.size, 12.5, 'the discarded size was never saved');
   assert.equal((await current(page)).project.spreads[0].boxes.body.params.notes, 'Remember this', 'the discarded footnote was never saved');
   await ready(page);
+  await menuAction(app, 'Show Inspector');
+  await layouts.waitFor();
+  // Hovering an Inspector row outlines its box. On a hosted runner the real pointer can rest over a row once the
+  // Inspector shows, so put the pointer on the canvas before checking the drop outline.
+  await page.locator('.canvas').hover({ position: { x: 4, y: 4 } });
   // A group drop replaces its explicit target, reports a partial placement, and clears the drag outline.
   const dropPhoto = await page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();
   const dataTransfer = await page.evaluateHandle(() => {
@@ -361,6 +420,11 @@ try {
   await ready(page);
   // Canvas photo context actions target the clicked box and preserve Undo history.
   await page.locator('.spread-thumb[data-spread="one"]').click();
+  await popup('asset-preview');
+  await page.getByRole('button', { name: 'Edit Hero', exact: true }).press('Shift+F10');
+  await page.getByRole('dialog', { name: /Quick Look/ }).waitFor();
+  assert.equal(await page.locator('.ql-header h2').innerText(), 'C');
+  await page.keyboard.press('Escape');
   await popup('box-remove-photo');
   const photo = await page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();
   await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2, { button: 'right' });

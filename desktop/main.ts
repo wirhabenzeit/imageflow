@@ -2159,6 +2159,7 @@ function installMenu() {
     { label: 'Templates', submenu: [{ label: 'Manage Templates…', click: () => showTemplates() }] },
     { label: 'View', submenu: [
       registered('sidebar', 'toggle-project'), registered('inspector', 'toggle-inspector'), registered('sources', 'toggle-sources'),
+      registered('toggle-focus-mode', 'toggle-focus-mode', 'checkbox'),
       { type: 'separator' },
       { label: 'Canvas Layout', id: 'canvas-layout', submenu: [registered('layout-vertical', 'layout-vertical', 'radio'), registered('layout-grid', 'layout-grid', 'radio'),
         { type: 'separator' }, { label: 'Columns', id: 'grid-columns', submenu: gridColumns.map((columns) => ({ id: 'grid-columns-' + columns,
@@ -2220,7 +2221,7 @@ function updateMenus() {
   const modal = !!document && owner === document.window && document.resolvingSyncConflicts;
   const inBook = !!document && owner === document.window && !modal;
   const state: BookMenuState = { ...emptyMenuState, ...document?.menuState, document: !!document && !document.closing && !modal,
-    sidebar: document?.sidebar, inspector: document?.inspector, sources: document?.sources, guides: document?.guides, layout: document?.layout,
+    focusMode: document?.focusMode, sidebar: document?.sidebar, inspector: document?.inspector, sources: document?.sources, guides: document?.guides, layout: document?.layout,
     window: document && bookWindow(document, owner) };
   if (!inBook) { state.editing = true; state.canExport = false; state.canProof = false; }
   if (modal) { state.busy = true; state.canPresent = false; }
@@ -3740,6 +3741,7 @@ void app.whenReady().then(async () => {
     if (typeof state.sidebar === 'boolean') document.sidebar = state.sidebar;
     if (typeof state.inspector === 'boolean') document.inspector = state.inspector;
     if (typeof state.sources === 'boolean') document.sources = state.sources;
+    if (typeof state.focusMode === 'boolean') document.focusMode = state.focusMode;
     if (typeof state.guides === 'boolean') document.guides = state.guides;
     if (state.layout && (state.layout.mode === 'grid' || state.layout.mode === 'vertical') && gridColumns.includes(state.layout.columns as 1|2|3|4)) document.layout = state.layout;
     updateMenus();

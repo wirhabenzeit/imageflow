@@ -10,6 +10,7 @@ import type { ListItem, ListParameter, Parameter, Parameters, ScalarParameter } 
 import { isParameterValue, newItemId, resolveParams, resolveValue, sameValue } from './parameters';
 import { OverflowFlyout, useBarFlyout } from './EditingBar';
 import { Icon } from './Icon';
+import { Slider } from './Slider';
 import { sourcePath } from './source-locations';
 import type { SourceReference, ImportMode } from './source-locations';
 import { fileExtensionMime, fileMime, fileName } from './source-items';
@@ -213,15 +214,17 @@ export function ParamControl({ param, value, draft, setDraft, apply, autoFocus =
   }
   if (param.type === 'integer' || param.type === 'number') {
     const step = param.step ?? (param.type === 'integer' ? 1 : 'any');
-    const ranged = param.min !== undefined && param.max !== undefined;
+    const { min, max } = param;
     return <div className="pc-row">
-      {ranged && <input type="range" aria-label={param.label + ' slider'} min={param.min} max={param.max}
-        step={step === 'any' ? (param.max! - param.min!) / 100 : step} value={Number(shown)}
+      {min !== undefined && max !== undefined && <Slider aria-label={param.label + ' slider'} min={min} max={max}
+        step={step === 'any' ? (max - min) / 100 : step} value={Number(shown)}
         onChange={(event) => setDraft(event.target.valueAsNumber)} onPointerUp={commit} onKeyUp={commit} />}
-      <input type="number" className="pc-number" aria-label={param.label} value={Number.isFinite(Number(shown)) ? Number(shown) : ''}
-        min={param.min} max={param.max} step={step} data-autofocus={focusMark}
-        onChange={(event) => setDraft(event.target.valueAsNumber)} onBlur={blur} onKeyDown={enter} />
-      {param.unit && <span className="pc-unit">{param.unit}</span>}
+      <label className="pc-value">
+        <input type="number" className="pc-number" aria-label={param.label} aria-description={param.unit}
+          value={Number.isFinite(Number(shown)) ? Number(shown) : ''} min={min} max={max} step={step}
+          data-autofocus={focusMark} onChange={(event) => setDraft(event.target.valueAsNumber)} onBlur={blur} onKeyDown={enter} />
+        {param.unit && <span className="pc-unit" title={param.unit}>{param.unit}</span>}
+      </label>
     </div>;
   }
   const text = String(shown);

@@ -196,7 +196,7 @@ html:has(.if-inline-text-frame), html:has(.if-inline-text-frame) body { overflow
 .if-editor .if-control .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 12px; }
 .if-editor .if-control .pc-choice > select { width: 100%; min-width: 0; }
 .if-editor .if-control :is(.field-name, .pc-unit, .pc-count, .field-description) { color: var(--if-editor-muted); }
-.if-editor .if-control :is(input:not([type="checkbox"], [type="range"], [type="color"]), select, textarea, button) {
+.if-editor .if-control :is(input:not([type="checkbox"], [type="range"], [type="color"], .pc-number), select, textarea, button) {
   font: inherit; color: var(--if-editor-text); background: var(--if-editor-control); border: 1px solid var(--if-editor-border);
   border-radius: 5px; padding: 3px 7px; min-height: 24px; }
 .if-editor .if-control :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--if-editor-focus); outline-offset: 1px; }
@@ -213,7 +213,6 @@ html:has(.if-inline-text-frame), html:has(.if-inline-text-frame) body { overflow
 .if-editor .if-control .pc-list-actions button { border: 0; background: transparent; padding: 2px; }
 .if-editor .if-control .pc-list-fields { display: grid; gap: 8px; padding: 6px 8px 8px; }
 .if-editor .if-control .pc-list-add { margin-top: 6px; }
-.if-editor .if-control input.pc-number { width: 64px; }
 .if-layout-settings { padding: 0; background: transparent; }
 html:has(.if-layout-settings) { background: transparent; }
 .if-layout-settings .if-control { margin: 0; }

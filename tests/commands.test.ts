@@ -76,6 +76,15 @@ test('Zoom to Fit has ⌘9 beside Actual Size on ⌘0, and is unavailable while 
   assert.equal(commandState('zoom-fit', { ...book, zoom: 1.2 }).enabled, true);
   assert.equal(commandState('zoom-actual', { ...book, zoom: 1 }).enabled, true);
 });
+test('Focus Mode has an accelerator and requires an open book', () => {
+  const focusMode = commandState('toggle-focus-mode', book);
+  assert.equal(focusMode.label, 'Focus Mode');
+  assert.equal(focusMode.accelerator, 'CmdOrCtrl+Alt+0');
+  assert.equal(focusMode.enabled, true);
+  assert.equal(focusMode.checked, false);
+  assert.equal(commandState('toggle-focus-mode', { ...book, focusMode: true }).checked, true);
+  assert.equal(commandState('toggle-focus-mode', { ...book, document: false }).enabled, false);
+});
 test('edge moves use their own legal destinations independently of one-step moves', () => {
   const state = { ...book, enabled: { ...book.enabled, 'move-spread-start': true, 'move-spread-end': false } };
   assert.equal(commandState('move-spread-start', state).enabled, true);
@@ -83,7 +92,7 @@ test('edge moves use their own legal destinations independently of one-step move
 });
 test('from a book’s other windows only the commands that make sense there are available', () => {
   const open = { ...book, zoom: 1.2, sidebar: true, canProof: true };
-  const bookOnly = ['sidebar', 'inspector', 'sources', 'layout-vertical', 'layout-grid', 'guides', 'zoom-in', 'zoom-out', 'zoom-actual', 'zoom-fit',
+  const bookOnly = ['sidebar', 'inspector', 'sources', 'toggle-focus-mode', 'layout-vertical', 'layout-grid', 'guides', 'zoom-in', 'zoom-out', 'zoom-actual', 'zoom-fit',
     'import', 'import-lightroom', 'import-photos', 'copy-assets', 'save-copy', 'rename-book', 'move-book', 'revert-opened', 'reload', 'book-check',
     'presentation', 'presentation-start', 'export', 'export-proof'] as const;
   for (const id of bookOnly) {

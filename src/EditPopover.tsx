@@ -1,3 +1,4 @@
+import { adjustsInspector } from './panels';
 import { appliesOnReturn, composingKey } from './editor-keys';
 import { compactParameter } from './compact-controls';
 import { CloseButton, DiscardPrompt, DoneButton } from './EditingBar';
@@ -73,14 +74,14 @@ export function MarkedFields({ project, spread, template, edits, edit, compact =
   return <div className="compact-fields"><CompactRow items={targets} fits={({ param }) => compactParameter(param)} draw={fields} /></div>;
 }
 
-// Edits the selected item from a stable panel at the bottom of the visible canvas: a node the template marked with `ctx.edit(...)` or
+// Edits the selected item in the inspector or, when hidden, at the bottom of the canvas: a node the template marked with `ctx.edit(...)` or
 // `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its photo or text) and `title`
 // names the box. `compact` draws it as a bar in the same place.
-export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, children, textFallback, compact = false, page }: {
+export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, children, textFallback, docked = false, compact = false, page }: {
   page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; host?: HTMLElement | null;
   blocked?: string; edit: (change: Edit, notice?: string) => void; close: () => void; step: (direction: 1 | -1) => void;
   // One row, as a toolbar like the photo's: a Markdown box's text and settings (EditingBar).
-  compact?: boolean; actions?: ReactNode; title?: string; children?: ReactNode;
+  docked?: boolean; compact?: boolean; actions?: ReactNode; title?: string; children?: ReactNode;
   textFallback?: { parameter: string; text: string; label: string };
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -149,7 +150,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   // Clicking outside applies typed values and closes.
   useEffect(() => {
     function outside(event: PointerEvent) {
-      if (paused.current || panel.current?.contains(event.target as Node)) return;
+      if (paused.current || adjustsInspector(event.target) || panel.current?.contains(event.target as Node)) return;
       latest.current();
       close();
     }
@@ -217,7 +218,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     const { target, label, description } = item;
     const first = index++ === 0;
     return <div className={inline ? 'ep-field compact-field' : 'ep-field'} title={inline ? label : undefined} key={target.path}>
-      {!inline && visible.length > 1 && target.param.type !== 'boolean' && <span className="ep-label">{label}
+      {!inline && (visible.length > 1 || (docked && title)) && target.param.type !== 'boolean' && <span className="ep-label">{label}
         {scopeLabel[target.scope] && <span className="muted"> · {scopeLabel[target.scope]}</span>}</span>}
       <ParamControl param={label === target.param.label ? target.param : { ...target.param, label }} value={readEdit(project, spread, target)}
         draft={drafts[target.path]} autoFocus={first} compact={inline} commitOnBlur
@@ -236,7 +237,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
       </small>}
     </div>;
   });
-  return createPortal(<div ref={panel} className={'item-controls edit-popover' + (compact ? ' editing-bar edit-popover-compact' : '')} role={compact ? 'toolbar' : 'dialog'} aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
+  return createPortal(<div ref={panel} className={(docked ? 'inspector selection-editor edit-popover' : 'item-controls edit-popover') + (compact ? ' editing-bar edit-popover-compact' : '')} role={compact ? 'toolbar' : 'dialog'} aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
     onKeyDown={keys} onPointerDown={(event) => { event.stopPropagation(); resume(event.target); }} onFocus={(event) => resume(event.target)}
     onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
     onMouseMove={(event) => event.stopPropagation()} onMouseLeave={(event) => event.stopPropagation()}
@@ -245,8 +246,9 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
     {!compact && <div className="ep-head">
       <span>{heading}</span>
-      <CloseButton close={finish} />
+      {docked ? <button type="button" className="primary" onClick={finish}>{title ? 'Done' : 'Close'}</button> : <CloseButton close={finish} />}
     </div>}
+    {docked && blocked && <p role="status">{blocked}</p>}
     <fieldset className={compact ? 'ep-compact-row' : undefined} disabled={!!blocked}>
       {children}
       {compact ? <CompactRow items={shown} fits={(item) => item.kind === 'field' && compactParameter(item.target.param)} draw={render}
