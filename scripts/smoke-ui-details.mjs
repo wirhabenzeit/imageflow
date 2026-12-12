@@ -247,6 +247,9 @@ try {
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
   const toolbar = page.locator('.edit-popover-compact');
   await toolbar.waitFor();
+  const currentRow = page.locator('.content-item[aria-current="true"]');
+  assert.equal(await currentRow.getAttribute('aria-label'), 'Edit Story');
+  await page.locator('.spread-contents').screenshot({ path: join(work, 'current-content.png') });
   // The source, exact size and Done should still fit one line at the editor's minimum width.
   const editorWindow = await app.browserWindow(page);
   const normalSize = await editorWindow.evaluate(w => w.getSize());
@@ -290,6 +293,7 @@ try {
   assert.equal(await toolbar.getByRole('slider', { name: 'Body size slider' }).inputValue(), '13');
   await page.keyboard.press('Enter');
   await toolbar.waitFor({ state: 'detached' });
+  assert.equal(await currentRow.count(), 0, 'closing the editor clears the inspector highlight');
   await updated(13);
   await page.getByRole('button', { name: 'Edit Story', exact: true }).click();
   await toolbar.getByRole('spinbutton', { name: 'Body size', exact: true }).fill('12.5');
@@ -382,6 +386,11 @@ try {
   await ready(page);
   // Canvas photo context actions target the clicked box and preserve Undo history.
   await page.locator('.spread-thumb[data-spread="one"]').click();
+  await popup('asset-preview');
+  await page.getByRole('button', { name: 'Edit Hero', exact: true }).press('Shift+F10');
+  await page.getByRole('dialog', { name: /Quick Look/ }).waitFor();
+  assert.equal(await page.locator('.ql-header h2').innerText(), 'C');
+  await page.keyboard.press('Escape');
   await popup('box-remove-photo');
   const photo = await page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();
   await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2, { button: 'right' });

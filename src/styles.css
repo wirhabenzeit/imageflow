@@ -136,8 +136,7 @@ body { margin: 0; }
 /* A deleted spread's thumbnail, until the thumbnails without it show: covered at once, above the picture. */
 .studio .spread-thumbs .spread-thumb-removed { z-index: 2; background: var(--sidebar-surface); pointer-events: none; }
 .studio .spread-thumbs .spread-thumb-pending { pointer-events: none; color: var(--muted); }
-.studio :is(.spread-thumb, .cover-thumb):hover:not(:disabled) { background: var(--hover-surface); }
-.studio .spread-thumb[aria-current="page"] { background: var(--selection-surface); box-shadow: inset 0 0 0 1.5px var(--selection-border); }
+.studio :is(.spread-thumb, .cover-thumb):hover:where(:not(:disabled)) { background: var(--hover-surface); }
 .studio :is(.spread-thumb, .cover-thumb):focus-visible { outline-offset: 0; }
 .studio .spread-thumb.reordering { opacity: .5; }
 .spread-insertion { position: absolute; left: 8px; right: 8px; height: 3px; border-radius: 2px;
@@ -262,7 +261,9 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 :is(.inspector, .project-panel) .panel-section { padding: 0 14px; border-top: 1px solid var(--edge); }
 :is(.inspector, .project-panel) .panel-section:first-child { border-top: 0; }
 :is(.inspector, .project-panel) .panel-section > summary { cursor: default; display: flex; align-items: baseline; gap: 7px; padding: 9px 0;
-  list-style: none; font-size: 12px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; border-radius: 4px; }
+  list-style: none; font-size: 12px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; border-radius: 4px; }
+:is(.inspector, .project-panel) .panel-section > summary:hover { background: var(--subtle-hover); }
+:is(.inspector, .project-panel) .panel-section > summary:hover::before { border-color: var(--accent); }
 :is(.inspector, .project-panel) .panel-section > summary::-webkit-details-marker { display: none; }
 :is(.inspector, .project-panel) .panel-section > summary::before { content: ''; flex: none; width: 5px; height: 5px; border-right: 1.3px solid var(--muted);
   border-bottom: 1.3px solid var(--muted); transform: translateY(-1px) rotate(-45deg); transition: transform 120ms; }
@@ -293,8 +294,8 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 }
 .studio .layout-picker:not(.placed) .layout-option { min-height: 30px; border: 1px solid var(--control-border); }
 .studio .layout-picker.placed .layout-option { position: absolute; }
-.studio .layout-option:hover:not(:disabled) { background: var(--hover-surface); }
-.studio .layout-option[aria-checked="true"] { background: var(--selection-surface); box-shadow: inset 0 0 0 1.5px var(--selection-border); font-weight: 500; }
+.studio .layout-option:hover:where(:not(:disabled)) { background: var(--hover-surface); }
+.studio .layout-option[aria-checked="true"] { font-weight: 500; }
 .studio .layout-option:focus-visible { outline-offset: 0; }
 .layout-option-label { display: flex; align-items: center; gap: 4px; width: 100%; height: 18px; }
 .layout-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -585,11 +586,10 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .canvas { background: var(--canvas-surface); }
 .eyebrow, .inspector > .eyebrow { font-size: 10px; letter-spacing: .07em; font-weight: 600; }
 .spread-bar { padding-left: 14px; }
-.studio .spread-thumb[aria-current="page"] { background: var(--selection-surface); box-shadow: inset 0 0 0 1px var(--selection-border); }
 .sheet-selection { outline-width: 2px; }
 
 .source-item[aria-selected="true"] { background: var(--selection-surface); }
-.studio .layout-option[aria-checked="true"] { background: var(--selection-surface); box-shadow: inset 0 0 0 1px var(--selection-border); }
+
 .status-bar { min-width: 0; background: var(--sidebar-surface); }
 .status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 28px; padding: 4px 14px; font-size: var(--type-caption); }
 .book-check-list { min-width: 140px; font-size: 11px; }
@@ -800,13 +800,23 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 /* An item beyond the set's max, which the page does not show, has its Remove beside it. */
 .set-items .set-item-over { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .content-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.studio .content-item { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 9px;
+.studio .content-item { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 36px minmax(0, 1fr) 13px; gap: 8px;
   align-items: center; padding: 4px 6px; border-radius: 6px; cursor: default; }
+.content-item > svg { color: var(--muted); }
+.content-item[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.content-item:not([aria-expanded]) > svg { visibility: hidden; }
+.content-item:not(:disabled):is(:hover, :focus-visible, [aria-current]) > svg { visibility: visible; color: var(--accent); }
 .studio .content-item:hover { background: var(--subtle-hover); }
+.studio :is(.content-item[aria-current="true"], .layout-option[aria-checked="true"], .spread-thumb[aria-current="page"],
+  .spread-thumb[aria-pressed="true"], .cover-thumb[aria-pressed="true"]) {
+  background: var(--selection-surface); box-shadow: inset 0 0 0 1px var(--selection-border);
+}
+.studio :is(.spread-thumb[aria-current="page"], .cover-thumb[aria-pressed="true"]) .pages { color: var(--accent); }
 .studio .content-item:focus-visible { outline: var(--focus-inset); outline-offset: -2px; }
 .content-item.flash { animation: section-flash .9s ease-out; }
 .content-thumb { width: 36px; height: 36px; object-fit: cover; border: 1px solid var(--control-border); border-radius: 4px; display: block; box-sizing: border-box; }
 .content-kind { display: grid; place-items: center; border-style: dashed; font-size: 9px; color: var(--muted); }
+.content-kind.filled { border-style: solid; background: var(--subtle-hover); color: var(--text); }
 .content-text { display: grid; min-width: 0; font-size: 12px; }
 .content-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .content-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
@@ -1296,7 +1306,6 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 }
 .bar-overflow-panel { right: 0; width: 260px; max-height: 60vh; overflow: auto; display: grid; gap: 8px; }
 .bar-overflow-panel .field { margin: 0; display: grid; gap: 3px; }
-.studio :is(.spread-thumb, .cover-thumb)[aria-pressed="true"] { background: var(--selection-surface); outline: 1px solid var(--accent); outline-offset: -1px; }
 
 /* Markdown sources keep their editor in a separate native window. */
 .source-text { position: relative; }

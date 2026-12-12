@@ -2502,10 +2502,18 @@ export function App() {
   // The template is known before the book has rendered once (bookTemplate). Meanwhile the Inspector's layout previews
   // wait: they share the book view's render process, and would hold up the book they preview.
   const awaitingFirstRender = !lastReady && render?.state !== 'error';
+  // Keep the inspector tied to the open editor without passing changing canvas geometry into the panel.
+  const currentEditor = cropping ?? editing;
+  let currentContent: string | undefined;
+  if (currentEditor && currentEditor.spread === activeSheet?.id && currentEditor.page === activePage) {
+    if (cropping) currentContent = 'photo:' + cropping.box;
+    else if (editing?.owner) currentContent = editing.owner.type + ':' + editing.owner.id;
+    else if (editTarget) currentContent = 'field:' + editTarget.edits.join(' ');
+  }
   const inspectorPanel = useMemo(() => (summary && activeSheet && <Inspector summary={summary} writable={writable}
         spread={activeSheet} page={activeSide} source={selectedSource} template={templateOf(activeSheet.id)} render={render ?? lastReady}
         usage={usage} quickLook={quickSource} focus={focusBox}
-        targets={panelTargets}
+        targets={panelTargets} currentContent={currentContent}
         open={openInspectorOwner}
         openTarget={openInspectorTarget} place={placeInspector} chooseLayout={chooseInspectorLayout} showSource={showInspectorSource} editCaption={editInspectorCaption} adopt={adoptSource}
         holdPreviews={(!render && !!lastReady) || awaitingFirstRender} targetsStale={targetsStale}
@@ -2519,7 +2527,7 @@ export function App() {
             readOnly={!writable} blocked={previewNotice || undefined} onShowing={showing} />}
         </HeldPicker>)}
         edit={editFromPanel} highlight={setHighlight} select={selectFromPanel} />),
-    [summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, targetsStale, layoutFamily, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
+    [summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
 
   const nativeDocumentTitle = navigator.platform.includes('Mac');
   return <ProjectFilesContext.Provider value={projectFiles}><div className={(nativeDocumentTitle ? 'studio mac-studio' : 'studio') + (busyCursor ? ' is-busy' : '')}>

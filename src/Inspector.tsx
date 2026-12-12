@@ -2,7 +2,7 @@ import type { InspectorTarget } from './inspector-targets';
 import { plainFormatted } from './formatted-text';
 import { assetMenuState } from './asset-menu';
 import { sourceFileName } from './source-locations';
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Fields } from './Fields';
 import { resolveParams, sameValue } from './parameters';
@@ -160,8 +160,8 @@ function KeptContent({ summary, spread, template, kept, label, settings, writabl
 // items in order, each opening its editor as a photo box's row does (Replace Photo…, Remove). Items beyond the set's
 // `max` are listed too, as not shown: the canvas does not draw them, so this is where the over-max warning is fixed,
 // and each has a Remove of its own beside it, as its editor has no place on the page to open from.
-function SetRow({ summary, spread, template, definition, set, label, flash, items, highlight, open, remove }: {
-  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; definition: TemplateInfo['spreads'][string]; set: string; label: string; flash?: string;
+function SetRow({ summary, spread, template, definition, set, label, currentContent, flash, items, highlight, open, remove }: {
+  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; definition: TemplateInfo['spreads'][string]; set: string; label: string; currentContent?: string; flash?: string;
   items: Map<string, HTMLElement>; highlight: (id?: string) => void; open: (owner: { type: 'photo'; id: string }) => void;
   remove: (key: string, name: string) => void;
 }) {
@@ -173,11 +173,12 @@ function SetRow({ summary, spread, template, definition, set, label, flash, item
     <button type="button" className="content-item" aria-expanded={expanded} aria-label={label + ', ' + keys.length + (keys.length === 1 ? ' photo' : ' photos')}
       onClick={() => setExpanded(!expanded)}>
       {first && summary.photos[first] ? <img className="content-thumb" src={summary.photos[first]} alt="" />
-        : <span className="content-thumb content-kind" aria-hidden="true">Photo</span>}
+        : <span className="content-thumb content-kind" aria-hidden="true"><Icon name="picture" size={18} /></span>}
       <span className="content-text">
         <span className="content-label">{label + ' · ' + keys.length}</span>
         <span className="content-state muted">{keys.length ? (expanded ? 'Hide photos' : 'Show photos') : 'Drop photos on the set to add them'}</span>
       </span>
+      <Icon name="chevron" size={13} />
     </button>
     {expanded && keys.length > 0 && <ul className="content-list set-items">{keys.map((key, index) => {
       const photo = spread.boxes[key]?.photo;
@@ -185,15 +186,17 @@ function SetRow({ summary, spread, template, definition, set, label, flash, item
       const over = max !== undefined && index >= max;
       return <li key={key} className={over ? 'set-item-over' : undefined}>
         <button type="button" className={'content-item' + (flash === key ? ' flash' : '')} aria-label={'Edit ' + name}
+          aria-current={currentContent === 'photo:' + key || undefined}
           ref={(element) => { if (element) items.set(key, element); else items.delete(key); }}
           onMouseEnter={() => highlight(key)} onMouseLeave={() => highlight()} onFocus={() => highlight(key)} onBlur={() => highlight()}
           onClick={() => open({ type: 'photo', id: key })}>
           {photo && summary.photos[photo] ? <img className="content-thumb" src={summary.photos[photo]} alt="" />
-            : <span className="content-thumb content-kind" aria-hidden="true">Photo</span>}
+            : <span className="content-thumb content-kind" aria-hidden="true"><Icon name="picture" size={18} /></span>}
           <span className="content-text">
             <span className="content-label">{name}</span>
             <span className="content-state muted">{over ? 'Not shown: over the limit of ' + max : contentState(summary, spread, key, 'photo', template)}</span>
           </span>
+          <Icon name="pencil" size={13} />
         </button>
         {over && <button type="button" className="link" aria-label={'Remove ' + name} onClick={() => remove(key, name)}>Remove</button>}
       </li>;
@@ -231,13 +234,19 @@ function settingsOnPage(targets: readonly Pick<InspectorTarget, 'owner' | 'edits
   ...Object.values(definition?.elements ?? {}).flatMap(({ editor }) => editor?.spread ?? [])]);
 }
 
+function contextMenuKey(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+  event.preventDefault();
+  event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+}
+
 export function Inspector({ summary, spread, source, template, render, usage, edit, highlight,
-  select, quickLook, focus, targets = [], open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, targetsStale, showSource, editCaption, adopt }: {
+  select, quickLook, focus, targets = [], currentContent, open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, targetsStale, showSource, editCaption, adopt }: {
   summary: ProjectSummary; writable: boolean; spread: SpreadState; page?: PageSide; source?: SourceRef; template?: TemplateInfo; render?: RenderStatus; usage: SourceUsage;
   edit: (change: Edit, notice?: string | (() => string)) => void;
   highlight: (id?: string) => void; select: (spread: string) => void;
   quickLook: () => void; focus?: { box: string; at: number };
-  targets?: InspectorTarget[]; open: (owner: { type: 'photo' | 'markdown' | 'element'; id: string }) => void;
+  targets?: InspectorTarget[]; currentContent?: string; open: (owner: { type: 'photo' | 'markdown' | 'element'; id: string }) => void;
   openTarget: (target: InspectorTarget) => void;
   place: (from: KeptItem, to: ContentTarget) => void;
   chooseLayout?: (definition?: string) => void;
@@ -364,9 +373,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       {/* The selection's own settings, the layout's variant first: a sibling of Layout, so collapsing the layout
           choice leaves them in reach. */}
       {template && definition && (familyPicker || settingsFields) && <PanelSection id="inspector.settings" title={cover ? 'Cover settings' : selectedPage ? 'Page settings' : 'Spread settings'}
-        summaryProps={settingIds.length === 0 ? undefined : { onKeyDown: (event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-          event.preventDefault(); event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
-        } }, onContextMenu: async (event) => {
+        summaryProps={settingIds.length === 0 ? undefined : { onKeyDown: contextMenuKey, onContextMenu: async (event) => {
           event.preventDefault();
           // Only the settings this section shows, and only while one of them differs from its default: what is edited on the page stays.
           const defaults = resolveParams(definition.parameters, {});
@@ -381,29 +388,34 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
         className="spread-contents">
         <ul className="content-list">
           {marked.map(({ target, label, value }) => <li key={spread.id + ':' + target.edits.join(' ')}>
-            <button type="button" className="content-item" aria-label={'Edit ' + label} onClick={() => openTarget(target)}>
+            <button type="button" className="content-item" aria-label={'Edit ' + label}
+              aria-current={currentContent === 'field:' + target.edits.join(' ') || undefined} onClick={() => openTarget(target)}>
               <span className="content-thumb content-kind" aria-hidden="true">Aa</span>
               <span className="content-text">
                 <span className="content-label">{label}</span>
                 <span className="content-state muted">{value || 'Empty'}</span>
               </span>
+              <Icon name="pencil" size={13} />
             </button>
           </li>)}
           {contents.map(({ id, kind, label }) => {
             if (kind === 'photoSet') return <SetRow key={spread.id + ':' + id} summary={summary} spread={spread} template={template} definition={definition!} set={id} label={label}
-              flash={flash} items={items.current} highlight={highlight} open={open}
+              currentContent={currentContent} flash={flash} items={items.current} highlight={highlight} open={open}
               remove={(key, name) => changeSpread((current) => takePhotoOut(current, key), name + ' removed from ' + label)} />;
-            const photo = kind === 'photo' ? spread.boxes[id]?.photo : undefined;
+            const box = spread.boxes[id];
+            const photo = kind === 'photo' ? box?.photo : undefined;
+            const placed: SourceRef | undefined = photo ? { kind: 'photo', id: photo }
+              : kind === 'markdown' && box?.text ? { kind: 'text', id: box.text } : undefined;
             return <li key={spread.id + ':' + id}>
               <button type="button" className={'content-item' + (flash === id ? ' flash' : '')} aria-label={'Edit ' + label}
+                aria-current={currentContent === kind + ':' + id || undefined}
                 ref={(element) => { if (element) items.current.set(id, element); else items.current.delete(id); }}
                 onMouseEnter={() => highlight(id)} onMouseLeave={() => highlight()} onFocus={() => highlight(id)} onBlur={() => highlight()}
                 onClick={() => open({ type: kind, id })}
+                onKeyDown={placed && showSource ? contextMenuKey : undefined}
+                aria-keyshortcuts={placed && showSource ? 'Shift+F10' : undefined}
                 onContextMenu={async (event) => {
                   // Like the canvas's menu for a box: the placed photo or text, in Quick Look or in Assets (UI-003).
-                  const box = spread.boxes[id];
-                  const placed: SourceRef | undefined = kind === 'photo' && box?.photo ? { kind: 'photo', id: box.photo }
-                    : kind === 'markdown' && box?.text ? { kind: 'text', id: box.text } : undefined;
                   if (!placed || !showSource) return;
                   event.preventDefault();
                   const result = await window.imageflow?.showContextMenu([...(placed.kind === 'photo' && editCaption && writable ? ['box-edit-caption' as const] : []), 'asset-preview', 'box-show-assets'], assetMenuState(false));
@@ -413,11 +425,12 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
                 }}>
                 {photo && summary.photos[photo]
                   ? <img className="content-thumb" src={summary.photos[photo]} alt="" />
-                  : <span className="content-thumb content-kind" aria-hidden="true">{kind === 'photo' ? 'Photo' : kind === 'markdown' ? 'Text' : 'Item'}</span>}
+                  : <span className={'content-thumb content-kind' + (placed || kind === 'element' ? ' filled' : '')} aria-hidden="true"><Icon name={kind === 'photo' ? 'picture' : kind === 'markdown' ? 'document' : 'cog'} size={18} /></span>}
                 <span className="content-text">
                   <span className="content-label">{label}</span>
                   <span className="content-state muted">{contentState(summary, spread, id, kind, template, flow?.[spread.id + ':' + (selectedPage ? selectedPage + ':' : '') + id])}</span>
                 </span>
+                <Icon name="pencil" size={13} />
               </button>
             </li>;
           })}
