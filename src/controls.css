@@ -54,6 +54,10 @@
   cursor: text;
 }
 :is(.studio, .if-editor .if-control) .pc-value:hover { border-color: var(--hover-border); }
+/* A template's editor keeps its own palette, as its other inputs do. */
+.if-editor .if-control .pc-value { border-color: var(--if-editor-border); background: var(--if-editor-control); color: var(--if-editor-text); }
+.if-editor .if-control .pc-value:hover { border-color: var(--if-editor-border); }
+.if-editor .if-control .pc-value:focus-within { outline: 2px solid var(--if-editor-focus); outline-offset: 1px; }
 .pc-value:focus-within { outline: var(--focus-outline); }
 .pc-value:has(:disabled) { opacity: .5; cursor: default; }
 :is(.studio, .if-editor .if-control) .pc-value input.pc-number {

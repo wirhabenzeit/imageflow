@@ -42,7 +42,7 @@ import { bookLayout, gridColumns, isRenderOrigin, photoPreviewUrl, renderOrigin,
 import { resolveTarget, targetAnchor, targetKey } from './edit-targets';
 import type { TargetAnchor } from './edit-targets';
 import type { BookGeometry, CanvasLayout, Command, SpreadCommand, ImportRequest, Issue, PreviewProgress, ProjectChange, ProjectSummary, Rect, RenderStatus, SourceAction, TemplateInfo } from './desktop';
-import { editorMinimumSize, PanelDivider, panelSpace, WorkspaceMenu, useCanvasLayout, useCoverShown, usePanels, useSectionOpen } from './panels';
+import { dividerSpace, editorMinimumSize, PanelDivider, panelSpace, WorkspaceMenu, useCanvasLayout, useCoverShown, usePanels, useSectionOpen } from './panels';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
 import { ActionMenu } from './ActionMenu';
@@ -2366,7 +2366,7 @@ export function App() {
     editing: controlFocused || editorOpen, textEditing,
     writable, busy: !!busy || exporting || reloadBlocks || !!agentWorking, history: summary?.history,
     canExport, canProof,
-    focusMode, sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value,
+    focusMode, sidebar: !panels.leftHidden, inspector: rightPanel.expanded, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value,
     saving, activeEditor, photoProviders, canPresent: !editorOpen, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
     pageLabels: Object.fromEntries(spreads.map(({ id }, i) => [id, pageLabels[i]])) };
   // Clicking a spread action is intentional even when a field had focus. Active editors and Quick Look
@@ -2523,11 +2523,18 @@ export function App() {
     if (selectedCrop) currentContent = 'photo:' + selectedCrop.box;
     else if (editing?.owner) currentContent = editing.owner.type + ':' + editing.owner.id;
     else if (inline) currentContent = 'field:' + inline.target.edits.join(' ');
+  } else if (elementEditor && onActivePage(elementEditor)) {
+    // Element and document editors replace `editing`, but their row is still the one being edited.
+    if (elementEditor.kind === 'element') currentContent = 'element:' + elementEditor.element;
+    else if (template) {
+      const row = panelTargets.find(target => documentEditorFor(template, target.edits) === elementEditor.editor);
+      if (row) currentContent = 'field:' + row.edits.join(' ');
+    }
   }
   // Keep the layout picker mounted underneath the selection so returning to the page preserves
   // its previews, scroll position and expanded sections. A hidden inspector uses the canvas controls.
-  // Temporary previews must never reparent a live editor.
-  const editorDock = rightPanel.expanded && !focusMode && !selectedSource ? inspectorHost : null;
+  // Temporary previews must never reparent a live editor; an Inspector pinned in Focus Mode is expanded and hosts it.
+  const editorDock = rightPanel.expanded && !selectedSource ? inspectorHost : null;
   const dock = currentContent ? editorDock : null;
   const cropSettings = cropping && summary && <>
     {cropBox && Object.keys(cropBox.parameters).length > 0 && <div className={dock ? 'photo-settings' : 'crop-params'}>
@@ -2610,14 +2617,14 @@ export function App() {
         </div>
         <WorkspaceMenu panels={panels} focusMode={focusMode} focus={toggleFocus}
           choose={(side, mode) => { beforePanelChange(side); chooseMode(side, mode); }} />
-        <button className="toolbar-icon" data-adjust-inspector aria-label="Toggle Inspector" aria-pressed={!panels.rightHidden} title="Toggle Inspector (⌥⌘I)" disabled={!summary} onClick={() => togglePanel('right')}><Icon name="sidebarRight" /></button>
+        <button className="toolbar-icon" data-adjust-inspector aria-label="Toggle Inspector" aria-pressed={rightPanel.expanded} title="Toggle Inspector (⌥⌘I)" disabled={!summary} onClick={() => togglePanel('right')}><Icon name="sidebarRight" /></button>
       </div>
     </header>
     <div ref={workspace} inert={agentWorking === 'exclusive'} key={projectInstance} className="workspace"
       data-resizing={resizing || undefined} data-focus-mode={focusMode || undefined}
       style={{ '--left-content': panels.left + 'px', '--right-content': panels.right + 'px', '--left-panel': panelSpace(panels, 'left') + 'px', '--right-panel': panelSpace(panels, 'right') + 'px',
-        '--bottom-content': panels.bottom + 'px', '--bottom-panel': panelSpace(panels, 'bottom') + 'px', '--bottom-divider': bottomPanel.expanded ? '6px' : '0px',
-        '--left-divider': leftPanel.expanded ? '6px' : '0px', '--right-divider': rightPanel.expanded ? '6px' : '0px' } as CSSProperties}>
+        '--bottom-content': panels.bottom + 'px', '--bottom-panel': panelSpace(panels, 'bottom') + 'px', '--bottom-divider': dividerSpace(panels, 'bottom') + 'px',
+        '--left-divider': dividerSpace(panels, 'left') + 'px', '--right-divider': dividerSpace(panels, 'right') + 'px' } as CSSProperties}>
       <aside className="project-panel" {...leftPanel.props} aria-label="Sidebar">
         {leftPanel.handle}
         <div inert={!leftPanel.visible} ref={projectContent} className="project-panel-content" style={{ '--settings-height': settingsHeight + 'px' } as CSSProperties}>
@@ -2711,7 +2718,7 @@ export function App() {
         </>
         </div>
       </aside>
-      {leftPanel.expanded ? <PanelDivider side="left" size={panels.left} resize={resizePanel} onResizing={setResizing} /> : <div />}
+      {leftPanel.expanded ? <PanelDivider side="left" size={panels.left} resize={resizePanel} onResizing={setResizing} /> : <div className="panel-track" />}
       <div className="workspace-center">
         <div ref={canvasWrap} className="canvas-wrap">
           <main ref={canvas} className={'canvas' + (geometry?.columns ? ' canvas-grid' : '')} aria-label="Book preview" tabIndex={0} aria-busy={updating || undefined} data-zoomed={zoom > 1 || undefined}
@@ -2893,16 +2900,16 @@ export function App() {
           {openingLong && <div className="preview-message" role="status">Opening book…</div>}
         </div>
         {/* The panels show from the start, before the book has loaded: what they hold fills in as it arrives. */}
-        {bottomPanel.expanded ? <PanelDivider side="bottom" size={panels.bottom} maximum={bottomMaximum} resize={resizePanel} onResizing={setResizing} /> : <div />}
+        {bottomPanel.expanded ? <PanelDivider side="bottom" size={panels.bottom} maximum={bottomMaximum} resize={resizePanel} onResizing={setResizing} /> : <div className="panel-track" />}
         <div className="sources-host" {...bottomPanel.props}>
         {bottomPanel.handle}
         {sourcesPanel || <section className="sources" aria-label="Assets" aria-busy="true"><div className="sources-bar" /></section>}
         </div>
       </div>
-      {rightPanel.expanded ? <PanelDivider side="right" size={panels.right} resize={resizePanel} onResizing={setResizing} /> : <div />}
+      {rightPanel.expanded ? <PanelDivider side="right" size={panels.right} resize={resizePanel} onResizing={setResizing} /> : <div className="panel-track" />}
       <div className="inspector-host" {...rightPanel.props} aria-hidden={!summary || undefined}>
         {rightPanel.handle}
-        <aside className="selection-inspector" aria-label="Inspector" ref={setInspectorHost} />
+        <div className="selection-inspector" ref={setInspectorHost} />
         {inspectorPanel || <aside className="inspector" aria-label="Inspector" aria-busy={!summary || undefined} />}
       </div>
     </div>

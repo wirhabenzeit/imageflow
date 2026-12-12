@@ -316,7 +316,9 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
   };
   // Keep list flyouts beside the artwork. Move the remaining controls as whole groups so
   // conditional fields and the template's ordering stay together, with one draft per field.
-  const inInspector = (node: typeof generated[number]) => inline && !!inspectorHost && !(node.kind === 'field' && node.param.type === 'list');
+  const hasList = (node: typeof generated[number]): boolean =>
+    node.kind === 'field' ? node.param.type === 'list' : node.kind === 'group' && node.children.some(hasList);
+  const inInspector = (node: typeof generated[number]) => inline && !!inspectorHost && !hasList(node);
   const side = generated.filter(inInspector);
   const fieldsFor = (nodes: typeof generated, compact: boolean) => nodes.length > 0 && <ProjectFilesContext.Provider value={filesForFields}><ControlList nodes={nodes} field={(node, param) => <Field key={node.key} param={param} value={current[node.key]}
     description={compact ? undefined : node.description} change={(next) => {

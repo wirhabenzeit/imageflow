@@ -27,6 +27,13 @@ export function panelSpace(panels: Preferences, side: Edge) {
   const mode = panelMode(panels, side);
   return mode === 'hidden' ? 0 : mode === 'compact' ? compactSize[side] : panels[side];
 }
+// The track between a panel and the canvas: the resize divider when expanded, or, when hidden, a thin strip for the
+// reveal handle, so the handle never covers the canvas edge and its scrollbars.
+const handleTrack = 5;
+export function dividerSpace(panels: Preferences, side: Edge) {
+  const mode = panelMode(panels, side);
+  return mode === 'expanded' ? minimum.divider : mode === 'hidden' ? handleTrack : 0;
+}
 const defaults = { left: 232, right: 276, bottom: 170, settings: 260 };
 const limits = { left: [220, 420], right: [260, 520], bottom: [170, 600], settings: [80, 1200] };
 // What the editor window's minimum size keeps room for: the canvas column at least `canvas` wide, or with Assets shown
@@ -39,12 +46,12 @@ const minimum = { canvas: 240, assetsBar: 440, toolbar: 300, canvasHeight: 200, 
 export function editorMinimumSize(panels: Preferences, chrome: number) {
   const bottom = panelMode(panels, 'bottom');
   const center = bottom === 'expanded' ? minimum.assetsBar : minimum.canvas;
-  const side = (key: 'left' | 'right', width: number) => panelMode(panels, key) !== 'expanded' ? panelSpace(panels, key)
+  const side = (key: 'left' | 'right', width: number) => panelMode(panels, key) !== 'expanded' ? panelSpace(panels, key) + dividerSpace(panels, key)
     : (width > minimum.narrow ? panels[key] : Math.min(panels[key], minimum.shrink[key] * width)) + minimum.divider;
   // Every width from `narrow` down to the first that does not fit fits too: past it, the panels only grow.
   let width = minimum.narrow;
   while (width > minimum.toolbar && width - 1 - side('left', width - 1) - side('right', width - 1) >= center) width--;
-  return { width, height: Math.ceil(chrome) + minimum.canvasHeight + (bottom === 'expanded' ? limits.bottom[0] + minimum.divider : panelSpace(panels, 'bottom')) };
+  return { width, height: Math.ceil(chrome) + minimum.canvasHeight + (bottom === 'expanded' ? limits.bottom[0] + minimum.divider : panelSpace(panels, 'bottom') + dividerSpace(panels, 'bottom')) };
 }
 // Which way a drag or arrow key grows a panel: the side panels and Book settings grow away from their edge, Sources
 // grows upwards.
@@ -119,8 +126,11 @@ export function usePanels(resizing = false) {
     setPanels(value => panelMode(value, side) === mode ? value : { ...value, [hiddenKey(side)]: mode === 'hidden',
       [compactKey(side)]: mode === 'hidden' ? value[compactKey(side)] : mode === 'compact' });
   };
+  // A compact Inspector shows none of its content, so toggling it shows the content rather than hiding the rail.
   const toggle = (side: Edge) => {
-    choose(side, effective[hiddenKey(side)] ? (panels[compactKey(side)] ? 'compact' : 'expanded') : 'hidden');
+    const mode = panelMode(effective, side);
+    choose(side, mode === 'hidden' ? (panels[compactKey(side)] ? 'compact' : 'expanded')
+      : mode === 'compact' && side === 'right' ? 'expanded' : 'hidden');
   };
   // Navigation reveals the saved mode for this window without rewriting the workspace.
   const show = (side: Edge) => {
