@@ -53,9 +53,9 @@ Only texts and files the book uses are copied, never the rest of their folder.
 
 ## Marks and filters
 
-Photos from Lightroom Classic and Apple Photos bring the marks you gave them there: Lightroom's star rating, Pick or Reject flag and colour label, and Apple Photos' favourite heart. They show on the photo's thumbnail, in its Manage Assets row and Quick Look, and as **Rating**, **Flag**, **Color label** and **Favorite** in the Inspector. A rejected photo's thumbnail is dimmed, so it stands out before you place it. Marks follow the library within a few seconds, and ImageFlow never changes them. A photo copied into the book leaves its marks behind. Lightroom Classic needs plugin 1.3.0 for marks; with an older one, the **View → Photos → Lightroom Classic** menu offers to update it.
+Photos from Lightroom Classic and Apple Photos bring the marks you gave them there: Lightroom's star rating, Pick or Reject flag and colour label, and Apple Photos' favourite heart. They show on the photo's thumbnail, in its Manage Assets row and Quick Look, and as **Rating**, **Flag**, **Color label** and **Favorite** in the Inspector. A rejected photo's thumbnail is dimmed, so it stands out before you place it. Marks follow the library within a few seconds, and ImageFlow never changes them. A photo copied into the book leaves its marks behind. Lightroom Classic needs plugin 1.3.0 for marks; with an older one, the **Assets → Photos → Lightroom Classic** menu offers to update it.
 
-**Choose which marks show** in **View → Photos → Lightroom Classic** (**Show Stars**, **Show Flags**, **Show Color Labels**) and **View → Photos → Apple Photos** (**Show Favorites**) in the menu bar, or in the same submenus of the strip's **View** menu. Each menu is there while the book holds photos from that source. Colour labels are off at first; each book remembers your choice on this Mac.
+**Choose which marks show** in **Assets → Photos → Lightroom Classic** (**Show Stars**, **Show Flags**, **Show Color Labels**) and **Assets → Photos → Apple Photos** (**Show Favorites**) in the menu bar, or in the same submenus of the strip's **View** menu. Each menu is there while the book holds photos from that source. Colour labels are off at first; each book remembers your choice on this Mac.
 
 **Filter the strip** with **Filter** beside **View**. It stays open while you combine filters, and the strip follows as you go; click elsewhere or press Escape to close it.
 
@@ -133,9 +133,9 @@ A book's `template/` folder contains code, and some templates declare HTTPS site
 - **Books you create here** from a built-in template, a template with no declared sites, or an imported template whose sites you already approved start trusted on this Mac. Books downloaded from your own iCloud sync library also arrive trusted.
 - **Books from elsewhere** whose template connects to the internet ask once before loading remote content (**Trust This Book** / **Not Now**), listing every site the template declares. Trusting a book lets its template reach its declared sites on this Mac without asking again; if its template later adds a new site, ImageFlow records it and shows a notice.
 - **Sync requires trust:** an untrusted book never syncs on its own. Starting sync on one asks once whether to trust it first.
-- **Withdraw trust:** choose **Book → Stop Trusting This Book’s Template…** to revoke trust for the open book. Maps and other remote pictures stop drawing until you trust the book again, and syncing stops for that book on this Mac (other Macs keep syncing it).
+- **Withdraw trust:** choose **Book → Template → Stop Trusting This Book’s Template…** to revoke trust for the open book. Maps and other remote pictures stop drawing until you trust the book again, and syncing stops for that book on this Mac (other Macs keep syncing it).
 
-Trust is remembered on this Mac, never saved inside the book package. To review or manage network permissions for templates in your library, open **Templates → Manage Templates…** (see [Template library](templates.md)).
+Trust is remembered on this Mac, never saved inside the book package. To review or manage network permissions for templates in your library, open **Window → Templates** (see [Template library](templates.md)).
 
 ## Sync between Macs
 

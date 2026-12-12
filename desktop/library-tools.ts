@@ -82,7 +82,7 @@ export async function saveTemplateToLibrary(library: TemplateLibrary, folder: st
   return {
     status: decided?.plan.current ? 'replaced' as const : 'saved' as const, template: saved,
     ...(decided?.plan.current ? { replaced: identity(decided.plan.current) } : {}),
-    ...(network.length ? { notice: 'Saving does not allow the sites this template declares: books made from it ask once, until the user allows them in Templates → Manage Templates….' } : {}),
+    ...(network.length ? { notice: 'Saving does not allow the sites this template declares: books made from it ask once, until the user allows them in Window → Templates.' } : {}),
   };
 }
 

@@ -16,12 +16,12 @@ Choose **iCloud** in **Settings → Sync**. There is nothing else to set up: the
 
 ### Which books sync
 
-You turn on each book you want to sync. When you set up sync, the **Synced Books** window opens with the books on this Mac and the books already in your sync; the books on this Mac are switched off, and nothing is uploaded until you turn one on. Open the window again at any time with **Manage Synced Books…** in **Settings → Sync**, **File → Sync**, or by right-clicking the sync status in a book's status bar.
+You turn on each book you want to sync. When you set up sync, the **Synced Books** window opens with the books on this Mac and the books already in your sync; the books on this Mac are switched off, and nothing is uploaded until you turn one on. Open the window again at any time with **Window → Synced Books**, **Manage Synced Books…** in **Settings → Sync**, or by right-clicking the sync status in a book's status bar.
 
 - Turn a book on to sync it. It does not have to be open. Turn it off to stop syncing it on this Mac. **File → Sync → Start Syncing** and **Stop Syncing on This Mac…** do the same for the open book.
 - A book you make while sync is set up syncs from the start, as does a duplicate of a book that syncs. A book that was on this Mac before never starts by itself.
 - The sample book, template previews and books opened read-only do not sync.
-- A book you did not make on this Mac syncs only once you trust it: turning it on asks once. **Book → Stop Trusting This Book’s Template…** also stops syncing it on this Mac.
+- A book you did not make on this Mac syncs only once you trust it: turning it on asks once. **Book → Template → Stop Trusting This Book’s Template…** also stops syncing it on this Mac.
 
 ### Syncing by itself
 

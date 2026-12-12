@@ -75,7 +75,7 @@ export function PhotoViewMenu({ view, update, custom, photos = true, providers =
   return <ActionMenu className="photo-view-menu" label={<>View <Icon name="chevron" /></>}>
     {children}
     {photos && <>
-      {/* The submenus of View → Photos in the menu bar, with its labels and order. A popup nests one level, so the time gaps follow
+      {/* The submenus of Assets → Photos in the menu bar, with its labels and order. A popup nests one level, so the time gaps follow
           a disabled heading where the menu bar has a third. */}
       <Submenu label="Sort Photos By">
         {(['capture', 'name', 'import'] as const).map((sort) => <button key={sort} aria-checked={view.sort === sort}

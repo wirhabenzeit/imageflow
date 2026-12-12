@@ -74,7 +74,7 @@ try {
   assert.equal(await chooser.getByRole('button', { name: 'Explore a Sample', exact: true }).count(), 0);
   const fixture = join(runDir, 'FieldNotes.imageflow');
   await cp(join(root, 'tests/fixtures/field-notes'), fixture, { recursive: true, filter: (path) => !path.includes('/.imageflow') });
-  // View's Canvas Layout and Photos submenus are available with a book only, like the items in them.
+  // The Canvas Layout and Photos submenus are available with a book only, like the items in them.
   const viewSubmenus = () => instance.evaluate(({ Menu }) => ['canvas-layout', 'photos-view'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.enabled));
   assert.deepEqual(await viewSubmenus(), [false, false]);
   const window = await testBook(instance, fixture);
@@ -96,15 +96,21 @@ try {
   // changes nothing.
   assert.deepEqual(await instance.evaluate(({ Menu }) => ['sync-now', 'sync-start', 'sync-stop', 'sync-setup'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.enabled)),
     [false, false, false, true]);
-  // Only the one that applies shows: Manage Synced Books… takes Set Up Sync…'s place once sync is set up.
-  assert.deepEqual(await instance.evaluate(({ Menu }) => ['sync-setup', 'sync-manage'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.visible)), [true, false]);
-  // The book's own template actions are in Book, the library alone in Templates, and the import setting follows the imports.
+  // Window → Synced Books is available even before setup.
+  assert.deepEqual(await instance.evaluate(({ Menu }) => ['sync-setup', 'sync-manage'].map((id) => Menu.getApplicationMenu().getMenuItemById(id)?.visible)), [true, true]);
+  // The book's own template actions are in Book, the library in Window, and the import setting follows the imports.
   const menuLabels = (menu) => instance.evaluate(({ Menu }, menu) => Menu.getApplicationMenu().items.find(({ label }) => label === menu).submenu.items
     .filter(({ visible }) => visible).map(({ label, type }) => type === 'separator' ? '-' : label), menu);
   assert.deepEqual(await menuLabels('Book'), ['New Spread', 'Duplicate Spread', 'Delete Spread', '-', 'Move Up', 'Move Down', 'Move to Start', 'Move to End', 'Swap Pages',
-    '-', 'Check Book', '-', 'Rebuild Template Dependencies', 'Stop Trusting This Book’s Template…']);
-  assert.deepEqual(await menuLabels('Templates'), ['Manage Templates…']);
-  assert.deepEqual(await menuLabels('Assets'), ['Import…', 'Import Selected from Lightroom Classic…', 'Import from Photos…', 'Copy Imported Files into Book', '-', 'Manage Assets…']);
+    '-', 'Check Book', '-', 'Template']);
+  assert.deepEqual(await instance.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('book-template').submenu.items.map(item => item.label)),
+    ['Rebuild Template Dependencies', 'Stop Trusting This Book’s Template…']);
+  assert.equal(await instance.evaluate(({ Menu }) => Menu.getApplicationMenu().items.some(item => item.label === 'Templates')), false);
+  assert.deepEqual(await instance.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(item => item.role === 'windowmenu').submenu.items
+    .filter(item => ['window-assets', 'window-templates', 'sync-manage'].includes(item.id)).map(item => item.label)),
+    ['Assets', 'Templates', 'Synced Books']);
+  assert.equal((await menuLabels('View')).includes('Photos'), false);
+  assert.deepEqual(await menuLabels('Assets'), ['Import…', 'Import Selected from Lightroom Classic…', 'Import from Photos…', 'Copy Imported Files into Book', '-', 'Photos', 'Manage Assets…']);
   assert.deepEqual((await menuLabels('View')).filter((label) => /Zoom|Size/.test(label)), ['Actual Size', 'Zoom to Fit', 'Zoom In', 'Zoom Out']);
   assert.match((await window.evaluate(() => window.imageflow.syncAction('stop'))).error ?? '', /does not sync on this Mac/);
   assert.match((await window.evaluate(() => window.imageflow.syncAction('download'))).error ?? '', /not set up/);

@@ -510,45 +510,49 @@ function secureWindow(owner: BrowserWindow) {
   followAppearance(owner);
   owner.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 }
-// The windows below keep the title they are opened with, which the Window menu lists: the page's own is the app's name.
+// Keep the native title used by the Window menu. Only editors host navigable book frames.
+function secureUtilityWindow(owner: BrowserWindow) {
+  secureWindow(owner);
+  owner.webContents.on('will-frame-navigate', event => event.preventDefault());
+  owner.on('page-title-updated', event => event.preventDefault());
+}
 function showStart() {
   if (quitting) return;
   if (startWindow && !startWindow.isDestroyed()) { focus(startWindow); return; }
   const owner = new BrowserWindow({ title: 'Welcome to ImageFlow', width: 800, height: 570, minWidth: 680, minHeight: 480,
     show: false, ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : {}), webPreferences: windowOptions() });
   startWindow = owner;
-  secureWindow(owner);
-  owner.webContents.on('will-frame-navigate', (event) => event.preventDefault());
+  secureUtilityWindow(owner);
   owner.once('ready-to-show', () => { if (!hidden) owner.show(); });
-  owner.on('page-title-updated', (event) => event.preventDefault());
   owner.once('closed', () => { if (startWindow === owner) startWindow = null; });
   void owner.loadURL(startURL).catch((error) => console.error('ImageFlow could not open its start window', error));
+}
+// These windows share native chrome and navigation policy. Ownership stays with each
+// caller: one Assets window per book, one library and one sync window for the app.
+function managementWindow(url: string, options: {
+  title: string; width: number; height: number; minWidth: number; minHeight: number; parent?: BrowserWindow;
+}) {
+  const owner = new BrowserWindow({ ...options, show: false, webPreferences: windowOptions() });
+  secureUtilityWindow(owner);
+  owner.once('ready-to-show', () => focus(owner));
+  void owner.loadURL(url).catch(error => report(owner, error));
+  return owner;
 }
 function showTemplates() {
   if (quitting) return;
   if (templatesWindow && !templatesWindow.isDestroyed()) { focus(templatesWindow); return; }
-  const owner = new BrowserWindow({ title: 'Templates', width: 760, height: 560, minWidth: 580, minHeight: 400,
-    show: false, webPreferences: windowOptions() });
+  const owner = managementWindow(templatesURL, { title: 'Templates', width: 760, height: 560, minWidth: 580, minHeight: 400 });
   templatesWindow = owner;
-  secureWindow(owner);
-  owner.webContents.on('will-frame-navigate', (event) => event.preventDefault());
-  owner.once('ready-to-show', () => focus(owner));
-  owner.on('page-title-updated', (event) => event.preventDefault());
   owner.once('closed', () => { if (templatesWindow === owner) templatesWindow = null; });
-  void owner.loadURL(templatesURL).catch((error) => report(owner, error));
 }
 function showAssets(document: DocumentSession, accept: string[]) {
   const current = assetsWindows.get(document);
   if (current && !current.window.isDestroyed()) { current.accept = accept; focus(current.window); return; }
-  const owner = new BrowserWindow({ title: 'Assets — ' + bookTitle(document.book.project.title, document.book.folder), width: 760, height: 480,
-    minWidth: 560, minHeight: 340, show: false, parent: document.window, webPreferences: windowOptions() });
+  const owner = managementWindow(assetsURL, { title: 'Assets — ' + bookTitle(document.book.project.title, document.book.folder), width: 760, height: 480,
+    minWidth: 560, minHeight: 340, parent: document.window });
   assetsWindows.set(document, { window: owner, accept });
-  secureWindow(owner);
-  owner.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   owner.on('focus', () => { lastDocument = document; updateMenus(); });
-  owner.once('ready-to-show', () => focus(owner));
   owner.once('closed', () => { if (assetsWindows.get(document)?.window === owner) assetsWindows.delete(document); });
-  void owner.loadURL(assetsURL).catch((error) => report(owner, error));
 }
 function publishAssets(document: DocumentSession) {
   const owner = assetsWindows.get(document)?.window;
@@ -596,15 +600,9 @@ function showSync() {
   if (quitting) return;
   if (!syncService.configured) { showSettings('sync'); return; }
   if (syncWindow && !syncWindow.isDestroyed()) { focus(syncWindow); return; }
-  const owner = new BrowserWindow({ title: 'Synced Books', width: 720, height: 460, minWidth: 560, minHeight: 300,
-    show: false, webPreferences: windowOptions() });
+  const owner = managementWindow(syncURL, { title: 'Synced Books', width: 720, height: 460, minWidth: 560, minHeight: 300 });
   syncWindow = owner;
-  secureWindow(owner);
-  owner.webContents.on('will-frame-navigate', (event) => event.preventDefault());
-  owner.once('ready-to-show', () => focus(owner));
-  owner.on('page-title-updated', (event) => event.preventDefault());
   owner.once('closed', () => { if (syncWindow === owner) syncWindow = null; });
-  void owner.loadURL(syncURL).catch((error) => report(owner, error));
 }
 // Evicted proxies are fetched again by digest on the next sync.
 async function pruneProxies() {
@@ -2093,6 +2091,8 @@ function installMenu() {
       }
     } };
   };
+  // Shift-Command-3 and -4 are system screenshot shortcuts on macOS.
+  const windowKey = process.platform === 'darwin' ? 'Control+Command+' : 'Ctrl+Shift+';
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu', submenu: [
       { role: 'about' }, { type: 'separator' },
@@ -2100,6 +2100,7 @@ function installMenu() {
       { id: 'restart-update', label: 'Restart to Update', enabled: updates.state.status === 'ready', click: () => updates.restart() },
       { type: 'separator' },
       { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => showSettings() },
+      { label: 'Connect an Agent…', click: () => showSettings('agents') },
       { type: 'separator' }, { role: 'services' }, { type: 'separator' },
       { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
     ] },
@@ -2124,9 +2125,7 @@ function installMenu() {
             const document = focusedDocument(owner);
             if (document && !document.closing) void syncCommand(document, action).catch((error) => report(document.window, error));
           } }]),
-        { type: 'separator' as const },
-        // One of the two, whichever applies (updateMenus): the books that sync once sync is set up, its set-up before.
-        { id: 'sync-manage', label: 'Manage Synced Books…', visible: false, click: () => showSync() },
+        { id: 'sync-setup-separator', type: 'separator' },
         { id: 'sync-setup', label: 'Set Up Sync…', click: () => showSettings('sync') },
       ] },
     ] },
@@ -2148,31 +2147,13 @@ function installMenu() {
       registered('add-spread'), registered('duplicate-spread'), registered('delete-spread'),
       { type: 'separator' }, registered('move-spread-up'), registered('move-spread-down'), registered('move-spread-start'), registered('move-spread-end'), registered('swap-pages'),
       { type: 'separator' }, registered('book-check'),
-      // The book's own template, as opposed to the library in Templates.
-      { type: 'separator' }, { id: 'rebuild-dependencies', label: 'Rebuild Template Dependencies', enabled: false, click: (_item, owner) => void rebuildBookDependencies(owner) },
-      { id: 'stop-trusting-book', label: 'Stop Trusting This Book’s Template…', enabled: false, click: (_item, owner) => void stopTrustingBook(owner) },
+      { type: 'separator' }, { id: 'book-template', label: 'Template', submenu: [
+        { id: 'rebuild-dependencies', label: 'Rebuild Template Dependencies', enabled: false, click: (_item, owner) => void rebuildBookDependencies(owner) },
+        { id: 'stop-trusting-book', label: 'Stop Trusting This Book’s Template…', enabled: false, click: (_item, owner) => void stopTrustingBook(owner) },
+      ] },
     ] },
     { label: 'Assets', submenu: [
       registered('import'), registered('import-lightroom'), registered('import-photos'), registered('copy-assets', 'copy-assets', 'checkbox'),
-      { type: 'separator' }, registered('manage-sources'),
-    ] },
-    { label: 'Templates', submenu: [{ label: 'Manage Templates…', click: () => showTemplates() }] },
-    { label: 'View', submenu: [
-      registered('sidebar', 'toggle-project'), registered('inspector', 'toggle-inspector'), registered('sources', 'toggle-sources'),
-      registered('toggle-focus-mode', 'toggle-focus-mode', 'checkbox'),
-      { type: 'separator' },
-      { label: 'Canvas Layout', id: 'canvas-layout', submenu: [registered('layout-vertical', 'layout-vertical', 'radio'), registered('layout-grid', 'layout-grid', 'radio'),
-        { type: 'separator' }, { label: 'Columns', id: 'grid-columns', submenu: gridColumns.map((columns) => ({ id: 'grid-columns-' + columns,
-          label: columns === 1 ? '1 Column' : columns + ' Columns', type: 'radio' as const,
-          click: (_item: Electron.MenuItem, from?: BaseWindow) => {
-            const owner = from ?? BrowserWindow.getFocusedWindow();
-            const document = focusedDocument(owner);
-            if (document?.layout.mode === 'grid' && !bookWindow(document, owner)) document.window.webContents.send(channels.command, `grid-columns-${columns}`);
-          } })) }] },
-      { type: 'separator' }, registered('guides', 'toggle-guides', 'checkbox'), registered('cover', 'toggle-cover', 'checkbox'), { type: 'separator' },
-      registered('zoom-actual'), registered('zoom-fit'),
-      registered('zoom-in'), { ...registered('zoom-in'), id: 'zoom-in-equals', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true },
-      registered('zoom-out'),
       { type: 'separator' },
       { label: 'Photos', id: 'photos-view', submenu: [
         { label: 'Sort Photos By', submenu: [registered('photos-sort-capture', undefined, 'radio'), registered('photos-sort-name', undefined, 'radio'), registered('photos-sort-import', undefined, 'radio')] },
@@ -2190,12 +2171,34 @@ function installMenu() {
             { id: 'lightroom-update', label: lightroomUpdateLabel, visible: false, click: () => showSettings('sources') }] : [],
         ] })),
       ] },
-      { type: 'separator' }, registered('presentation'), registered('presentation-start'),
+      registered('manage-sources'),
+    ] },
+    { label: 'View', submenu: [
+      registered('sidebar', 'toggle-project'), registered('inspector', 'toggle-inspector'), registered('sources', 'toggle-sources'),
+      registered('toggle-focus-mode', 'toggle-focus-mode', 'checkbox'),
+      { type: 'separator' },
+      { label: 'Canvas Layout', id: 'canvas-layout', submenu: [registered('layout-vertical', 'layout-vertical', 'radio'), registered('layout-grid', 'layout-grid', 'radio'),
+        { type: 'separator' }, { label: 'Columns', id: 'grid-columns', submenu: gridColumns.map((columns) => ({ id: 'grid-columns-' + columns,
+          label: columns === 1 ? '1 Column' : columns + ' Columns', type: 'radio' as const,
+          click: (_item: Electron.MenuItem, from?: BaseWindow) => {
+            const owner = from ?? BrowserWindow.getFocusedWindow();
+            const document = focusedDocument(owner);
+            if (document?.layout.mode === 'grid' && !bookWindow(document, owner)) document.window.webContents.send(channels.command, `grid-columns-${columns}`);
+          } })) }] },
+      { type: 'separator' }, registered('guides', 'toggle-guides', 'checkbox'), registered('cover', 'toggle-cover', 'checkbox'), { type: 'separator' },
+      registered('zoom-actual'), registered('zoom-fit'),
+      registered('zoom-in'), { ...registered('zoom-in'), id: 'zoom-in-equals', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true },
+      registered('zoom-out'),
+      { type: 'separator' },
+      registered('presentation'), registered('presentation-start'),
       // macOS supplies its own full-screen item, including the system keyboard shortcut.
       ...process.platform === 'darwin' ? [] : [{ type: 'separator' as const }, { role: 'togglefullscreen' as const }],
     ] },
     { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' },
       { label: 'Welcome to ImageFlow', accelerator: 'CmdOrCtrl+Shift+1', click: () => showStart() },
+      { ...registered('manage-sources'), id: 'window-assets', label: 'Assets', accelerator: windowKey + '2' },
+      { id: 'window-templates', label: 'Templates', accelerator: windowKey + '3', click: () => showTemplates() },
+      { id: 'sync-manage', label: 'Synced Books', accelerator: windowKey + '4', click: () => showSync() },
       { type: 'separator' }, { role: 'front' }] },
     { role: 'help', submenu: [
       { id: 'help-guide', label: 'ImageFlow Help', click: () => void shell.openExternal(site + 'guide/getting-started') },
@@ -2203,7 +2206,7 @@ function installMenu() {
       { id: 'help-templates', label: 'Template Authoring Guide', click: () => void shell.openExternal(site + 'templates/') },
       { id: 'help-issue', label: 'Report an Issue…', click: () => void shell.openExternal('https://github.com/wirhabenzeit/imageflow/issues/new') },
       { id: 'help-sync-log', label: 'Show Sync Log', click: () => void showSyncLog() },
-      { type: 'separator' }, { label: 'Connect an Agent…', click: () => showSettings('agents') },
+      { type: 'separator' },
       { id: 'acknowledgements', label: 'Acknowledgements', click: () => void showAcknowledgements() },
     ] },
   ]));
@@ -2256,8 +2259,9 @@ function updateMenus() {
     'sync-start': state.document && state.writable && (standing === 'off' || standing === 'stopped' || standing === 'elsewhere'),
     'sync-stop': (syncs && !sync?.syncing) || !!sync?.sending };
   for (const [id, enabled] of Object.entries(syncEnabled)) { const item = menu?.getMenuItemById(id); if (item) item.enabled = enabled; }
-  for (const [id, applies] of [['sync-setup', !syncService.configured], ['sync-manage', syncService.configured]] as const) {
-    const item = menu?.getMenuItemById(id); if (item) { item.visible = applies; item.enabled = applies; }
+  for (const id of ['sync-setup', 'sync-setup-separator']) {
+    const item = menu?.getMenuItemById(id);
+    if (item) item.visible = item.enabled = !syncService.configured;
   }
   const finds = !!owner && markdownWindows.windows().includes(owner);
   for (const id of ['find-menu', 'find', 'find-next', 'find-previous']) { const item = menu?.getMenuItemById(id); if (item) item.enabled = finds; }
@@ -2276,8 +2280,13 @@ function updateMenus() {
   for (const { provider } of sourceProperties) { const item = menu?.getMenuItemById('photos-provider-' + provider); if (item) item.visible = providers.includes(provider); }
   const outdated = lightroomOutdated();
   for (const id of ['lightroom-update-separator', 'lightroom-update']) { const item = menu?.getMenuItemById(id); if (item) item.visible = outdated; }
-  // A submenu whose items are all unavailable is unavailable itself: the canvas's in the book window, the photos' there and in Assets.
-  for (const [id, enabled] of [['canvas-layout', state.document && inBook], ['photos-view', state.document && (inBook || inAssets)]] as const) {
+  // Window → Assets mirrors Manage Assets. Submenus follow the availability of their commands.
+  for (const [id, enabled] of [
+    ['window-assets', commandState('manage-sources', state).enabled],
+    ['book-template', !!rebuild?.enabled || !!stopTrusting?.enabled],
+    ['canvas-layout', state.document && inBook],
+    ['photos-view', state.document && (inBook || inAssets)],
+  ] as const) {
     const item = menu?.getMenuItemById(id); if (item) item.enabled = enabled;
   }
   for (const columns of gridColumns) {
@@ -2581,12 +2590,11 @@ function followAppearance(owner: BrowserWindow) {
 
 function revealSettings(owner: BrowserWindow) {
   const state = settingsPresentation.get(owner);
-  if (state?.painted && state.sized && !process.env.IMAGEFLOW_HIDE_WINDOW) { owner.show(); owner.focus(); }
+  if (state?.painted && state.sized && !hidden) { owner.show(); owner.focus(); }
 }
 
 /** Opens Settings, switching to `pane` when given. Without one, an open window keeps its current pane. */
 function showSettings(pane?: SettingsPane) {
-  const hidden = !!process.env.IMAGEFLOW_HIDE_WINDOW;
   settingsPane = pane ?? (settingsWindow && !settingsWindow.isDestroyed() ? settingsPane : 'general');
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     if (pane) settingsWindow.webContents.send(channels.settingsPane, pane);
@@ -2598,18 +2606,12 @@ function showSettings(pane?: SettingsPane) {
     resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#252525' : '#f5f5f5',
     autoHideMenuBar: true,
-    webPreferences: {
-      sandbox: true, contextIsolation: true, nodeIntegration: false, preload: join(__dirname, 'preload.cjs'),
-      backgroundThrottling: !hidden,
-    },
+    webPreferences: windowOptions(),
   });
   settingsWindow = preferences;
   const presentation = { painted: false, sized: false };
   settingsPresentation.set(preferences, presentation);
-  followAppearance(preferences);
-  preferences.webContents.on('will-frame-navigate', (event) => event.preventDefault());
-  preferences.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  preferences.on('page-title-updated', (event) => event.preventDefault());
+  secureUtilityWindow(preferences);
   preferences.once('ready-to-show', () => { presentation.painted = true; revealSettings(preferences); });
   preferences.once('closed', () => { if (settingsWindow === preferences) settingsWindow = null; });
   void preferences.loadURL(settingsURL).catch((error: unknown) => console.error('ImageFlow could not open Settings', error));

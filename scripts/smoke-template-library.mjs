@@ -71,7 +71,7 @@ try {
   assert.equal(await picker.getByRole('option').count(), 3, 'the built-in photobook, calendar and typography templates');
 
   assert.equal(await picker.getByRole('button', { name: 'Manage Templates…', exact: true }).count(), 0);
-  await menu('Manage Templates…');
+  await menu('Templates');
   const settings = await windowAt(settingsURL);
   const list = settings.getByRole('listbox', { name: 'Templates' });
   await list.getByText('Photobook', { exact: true }).waitFor();

@@ -36,7 +36,7 @@ async function templatesWindow(app) {
   start.setDefaultTimeout(30000);
   await start.locator('.start-window').waitFor();
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap((item) => item.submenu?.items ?? [])
-    .find((item) => item.label === 'Manage Templates…').click());
+    .find((item) => item.id === 'window-templates').click());
   for (let attempt = 0; attempt < 400; attempt++) {
     const page = app.windows().find((candidate) => candidate.url() === 'imageflow://editor/templates');
     if (page) { page.setDefaultTimeout(30000); return page; }

@@ -56,7 +56,7 @@ async function startWindow(app) {
   }
   throw new Error('The Start window did not open.');
 }
-/** The Sync window, as File → Sync → Manage Synced Books… opens it. */
+/** The Sync window, as Window → Synced Books opens it. */
 async function syncWindow(app) {
   await app.evaluate(({ Menu }) => {
     const item = Menu.getApplicationMenu().getMenuItemById('sync-manage');
