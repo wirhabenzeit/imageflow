@@ -4,8 +4,8 @@ import { editorMinimumSize } from '../src/panels';
 
 const open = { left: 232, right: 276, bottom: 170, settings: 260, leftHidden: false, rightHidden: false, bottomHidden: false };
 const chrome = 72;
-// A hidden panel keeps a 5 px track beside the canvas for its reveal handle.
-const track = 5;
+// A hidden panel keeps a 12 px track beside the canvas for its reveal bar.
+const track = 12;
 
 test('the editor minimum fits the shown side panels, which shrink with a narrow window, beside the Assets bar', () => {
   // Below 1100 px the panels show at most 24 % and 29 % of the width: 962 px leaves 440 px for the canvas column.

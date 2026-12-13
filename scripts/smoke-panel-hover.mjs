@@ -59,22 +59,39 @@ try {
     }
   };
   await capture('expanded');
+  // View → Sidebar, Inspector and Assets each choose a mode.
   const setMode = async (name, mode) => {
-    await app.evaluate(({ Menu }, { name, mode }) => {
-      Menu.prototype.popup = function ({ callback }) {
-        const choice = this.items.find(item => item.label === name)?.submenu?.items.find(item => item.label === mode);
-        if (!choice?.enabled) throw new Error('Missing workspace option ' + name + ' / ' + mode);
-        choice.click(choice);
-        callback?.();
-      };
-    }, { name, mode });
-    await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+    const side = { Sidebar: 'left', Inspector: 'right', Assets: 'bottom' }[name];
+    const id = await app.browserWindow(page).then(window => window.evaluate(window => window.id));
+    await app.evaluate(({ Menu, BrowserWindow }, { item, id }) => {
+      const choice = Menu.getApplicationMenu().getMenuItemById(item);
+      if (!choice?.enabled) throw new Error('Missing workspace option ' + item);
+      choice.click(choice, BrowserWindow.fromId(id));
+    }, { item: 'panel-' + side + '-' + mode.toLowerCase(), id });
   };
+  // Dragging the Sidebar's divider past its smallest size snaps it to the compact rail, with one preference write at
+  // the end that keeps its expanded width.
+  const start = await divider.boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 15; i++) await page.mouse.move(start.x + start.width / 2 - i * 10, start.y + start.height / 2);
+  await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
+  assert.equal(await page.evaluate(() => window.panelWrites.length), 3, 'no persistence while dragging through modes');
+  await page.mouse.up();
+  await page.waitForFunction(() => window.panelWrites.length === 4);
+  assert.deepEqual(await page.evaluate(() => [window.panelWrites[3].left, window.panelWrites[3].leftCompact]), [232, true]);
+  // The press that ended a drag is not a click that reveals the panel.
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[data-panel="left"][data-preview]').count(), 0);
+  assert.equal(await page.evaluate(() => getSelection().toString()), '', 'a drag selects no text');
+  await page.mouse.move(5, 300);
   const modes = [['left', 'Sidebar'], ['right', 'Inspector'], ['bottom', 'Assets']];
-  for (const [side, name] of modes) {
-    await setMode(name, 'Compact');
-    await page.locator('[data-panel="' + side + '"][data-mode="compact"]').waitFor();
-  }
+  await setMode('Assets', 'Compact');
+  await page.locator('[data-panel="bottom"][data-mode="compact"]').waitFor();
+  // The Inspector has no compact mode.
+  assert.equal(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('panel-right-compact')), null);
+  await setMode('Inspector', 'Hidden');
+  await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
   await page.waitForFunction(() => window.panelWrites.length === 6);
   await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
   await page.waitForTimeout(600);
@@ -84,7 +101,7 @@ try {
   const before = await canvasSize();
   for (const [side, name] of modes) {
     const overlay = page.locator('[data-panel="' + side + '"][data-preview]');
-    await page.getByRole('button', { name: 'Reveal ' + name }).hover();
+    await page.getByRole('button', { name: 'Reveal ' + name }).click();
     await overlay.waitFor({ timeout: 3000 });
     await page.waitForTimeout(350);
     assert.deepEqual(await canvasSize(), before, name + ' preview keeps the canvas fixed');
@@ -130,7 +147,7 @@ try {
   await page.mouse.move(5, 5);
   await menuAction(app, 'Focus Mode');
   await page.locator('.workspace[data-focus-mode]').waitFor({ state: 'detached' });
-  assert.equal(await page.locator('[data-mode="compact"]').count(), 3);
+  assert.equal(await page.locator('[data-mode="compact"]').count(), 2);
   assert.equal(await page.evaluate(() => window.panelWrites.length), 6, 'focus restores the workspace without a preference write');
   await page.getByRole('button', { name: 'Reveal Inspector' }).click();
   await page.getByRole('button', { name: 'Pin Inspector' }).click();
@@ -145,6 +162,88 @@ try {
   assert.equal(await page.locator('[data-panel="bottom"]').getAttribute('data-mode'), 'hidden');
   await menuAction(app, 'Show Assets');
   await page.locator('[data-panel="bottom"][data-mode="compact"]').waitFor();
+  // Dragging a compact rail's edge out expands it; dragging an expanded edge all the way in hides it, and dragging out of
+  // the hidden edge shows the rail again.
+  const dragBy = async (target, dx, dy) => {
+    const box = await target.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(x + dx * i / 12, y + dy * i / 12);
+    await page.mouse.up();
+  };
+  await dragBy(page.locator('[data-panel="bottom"] > .panel-edge'), 0, -180);
+  await page.locator('[data-panel="bottom"][data-mode="expanded"]').waitFor();
+  await dragBy(page.getByRole('separator', { name: 'Resize Inspector' }), 320, 0);
+  await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
+  // Resting on a hidden bar previews the panel, and dragging the preview's edge keeps it at that size.
+  await page.getByRole('button', { name: 'Reveal Inspector' }).hover();
+  await page.locator('.inspector-host[data-preview]').waitFor({ timeout: 3000 });
+  await dragBy(page.locator('.inspector-host > .panel-peek-edge'), -30, 0);
+  await page.locator('[data-panel="right"][data-mode="expanded"]:not([data-preview])').waitFor();
+  // Pressing a hidden bar straight away drags it: the Inspector, which has no compact mode, expands.
+  await dragBy(page.getByRole('separator', { name: 'Resize Inspector' }), 400, 0);
+  await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
+  await dragBy(page.getByRole('button', { name: 'Reveal Inspector' }), -200, 0);
+  await page.locator('[data-panel="right"][data-mode="expanded"]').waitFor();
+  // Resting on a compact edge, as before a drag, opens no preview; the drag then expands the panel, selecting no text.
+  const leftEdge = await page.getByRole('button', { name: 'Reveal Sidebar' }).boundingBox();
+  const grab = { x: leftEdge.x + leftEdge.width / 2, y: leftEdge.y + 300 };
+  await page.mouse.move(grab.x, grab.y);
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator('[data-preview]').count(), 0, 'resting on a compact edge opens no preview');
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(grab.x + i * 16, grab.y + i * 2);
+  await page.waitForTimeout(700);
+  assert.equal(await page.locator('[data-preview]').count(), 0, 'no preview opens during a drag');
+  await page.mouse.up();
+  await page.locator('[data-panel="left"][data-mode="expanded"]').waitFor();
+  assert.equal(await page.evaluate(() => getSelection().toString()), '', 'dragging selects no text');
+  await dragBy(page.getByRole('separator', { name: 'Resize Sidebar' }), -160, 0);
+  await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
+  // Clicking a preview's edge keeps the panel open.
+  await page.getByRole('button', { name: 'Reveal Sidebar' }).click();
+  await page.locator('.project-panel[data-preview]').waitFor();
+  // The kept panel stays where it floated while its column opens: its width never dips in between.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    window.panelWidths = [];
+    const sample = () => { window.panelWidths.push(document.querySelector('.project-panel').getBoundingClientRect().width);
+      if (window.panelWidths.length < 40) requestAnimationFrame(sample); };
+    requestAnimationFrame(sample);
+  });
+  await page.locator('.project-panel > .panel-peek-edge').click();
+  await page.locator('[data-panel="left"][data-mode="expanded"]:not([data-preview])').waitFor();
+  await page.waitForFunction(() => window.panelWidths.length >= 40);
+  const widths = await page.evaluate(() => window.panelWidths);
+  assert.ok(Math.min(...widths) >= widths[0] - 1, 'no dip while keeping a preview: ' + widths.join(','));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await dragBy(page.getByRole('separator', { name: 'Resize Sidebar' }), -160, 0);
+  await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
+  await page.mouse.move(300, 300);
+  assert.equal(await page.locator('[data-preview]').count(), 0, 'a drag never opens a preview');
+  // A panel's toolbar button shows whether it is shown, and its arrow chooses the mode.
+  const sidebarButton = page.getByRole('button', { name: 'Toggle Sidebar', exact: true });
+  assert.equal(await sidebarButton.getAttribute('aria-pressed'), 'true');
+  await popupAction(app, page, page.locator('[data-panel-toggle="left"] .action-menu-trigger'), 'Hidden');
+  await page.locator('[data-panel="left"][data-mode="hidden"]').waitFor({ state: 'attached' });
+  assert.equal(await sidebarButton.getAttribute('aria-pressed'), 'false');
+  await sidebarButton.click();
+  await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
+  // Resizing a panel pinned in Focus Mode keeps its saved mode.
+  await setMode('Inspector', 'Hidden');
+  await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
+  await menuAction(app, 'Focus Mode');
+  await page.locator('.workspace[data-focus-mode]').waitFor();
+  await page.getByRole('button', { name: 'Reveal Inspector' }).hover();
+  await page.getByRole('button', { name: 'Pin Inspector' }).click({ timeout: 3000 });
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('imageflow.workspace.v1')));
+  const width = (await saved()).right;
+  await dragBy(page.getByRole('separator', { name: 'Resize Inspector' }), -30, 0);
+  await page.waitForFunction(width => JSON.parse(localStorage.getItem('imageflow.workspace.v1')).right !== width, width);
+  assert.equal((await saved()).rightHidden, true, 'a Focus Mode resize keeps the Inspector hidden');
+  await menuAction(app, 'Focus Mode');
+  await page.locator('.workspace[data-focus-mode]').waitFor({ state: 'detached' });
+  await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
   // All controls, including the cover export menu and zoom, must fit in Focus Mode.
   await menuAction(app, 'Focus Mode');
   await page.locator('.workspace[data-focus-mode]').waitFor();
