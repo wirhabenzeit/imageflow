@@ -168,11 +168,13 @@ function EmptyBook({ template, writable, start }: { template?: TemplateInfo; wri
   return <section className="empty-book" aria-labelledby="empty-book-title">
     <div className="empty-book-art" aria-hidden="true"><span /><span /></div>
     <h2 id="empty-book-title">This book has no spreads yet</h2>
-    {!template ? <p className="muted">Loading the template…</p> : !writable ? <p className="muted">Spreads can be added once the book can be edited.</p> : <>
-      {opening.length > 0 && <button className="primary" onClick={() => start()}>
+    {/* While the book cannot be edited, such as during a reload, the choices stay in place, disabled, so the screen
+        does not change and change back. */}
+    {!template ? <p className="muted">Loading the template…</p> : <>
+      {opening.length > 0 && <button className="primary" disabled={!writable} onClick={() => start()}>
         Add {opening.length === 1 ? 'the opening spread' : 'the ' + opening.length + ' opening spreads'}</button>}
       {layouts.length > 0 ? <div className="empty-book-layouts" role="group" aria-label="Layouts for the first spread">
-        {layouts.map((id) => <button key={id} onClick={() => start(id)}>
+        {layouts.map((id) => <button key={id} disabled={!writable} onClick={() => start(id)}>
           {template.spreads[id].label}</button>)}
       </div> : <p className="error-text">This template has no layout that can start a book.</p>}
     </>}

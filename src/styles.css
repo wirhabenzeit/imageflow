@@ -375,6 +375,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .si-syntax fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .si-syntax .pc-segmented { width: fit-content; max-width: 100%; }
 /* Edit Text… and Locate… of a text shown from its copy share a row, as the two ways on from there. */
+.si-action-group { display: contents; }
 .si-actions { display: flex; gap: 4px; }
 .si-actions > button { flex: 1; min-width: 0; }
 .si-header dd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -561,7 +562,9 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .project-head { padding: 14px 14px 12px; }
 .project-head .eyebrow { display: none; }
 .project-panel h1 { font-size: 13px; font-weight: 600; margin: 0 0 3px; }
-.project-panel h1.book-title-static { margin-left: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The same box as the rename field below (line height, 2px padding and 1px border on each side), so the sidebar does
+   not move when the book turns read-only for a reload, such as after a template edit, and back. */
+.project-panel h1.book-title-static { margin-left: 0; padding: 3px 0; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The book's title, renamed in place: it reads as a heading until hovered or focused (#441). */
 .book-title { margin: 0 0 3px -5px; }
 .studio .book-title-field { width: 100%; min-height: 0; margin: 0; padding: 2px 4px; border: 1px solid transparent; border-radius: 5px; background: transparent; box-shadow: none;
