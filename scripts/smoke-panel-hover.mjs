@@ -183,7 +183,7 @@ try {
   await page.locator('.inspector-host[data-preview]').waitFor({ timeout: 3000 });
   await dragBy(page.locator('.inspector-host > .panel-peek-edge'), -30, 0);
   await page.locator('[data-panel="right"][data-mode="expanded"]:not([data-preview])').waitFor();
-  // Pressing a hidden bar straight away drags it: the Inspector, which has no compact mode, expands.
+  // Pressing a hidden bar straight away drags it: dragged past its compact rail, the Inspector expands.
   await dragBy(page.getByRole('separator', { name: 'Resize Inspector' }), 400, 0);
   await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
   await dragBy(page.getByRole('button', { name: 'Reveal Inspector' }), -200, 0);

@@ -1556,9 +1556,15 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .studio .inspector.inspector-compact { padding: 8px 2px 12px 10px; background: var(--sidebar-surface); scrollbar-gutter: auto; scrollbar-width: none; }
 .inspector-compact .layout-picker { margin: 0; }
 .inspector-compact .layout-option-label { display: none; }
+.inspector-compact .layout-option.layout-unavailable::before { inset: 4px; }
+/* Previews that failed to render leave their buttons, named on hover, in a column too. */
+.inspector-compact .layout-picker:not(.placed) { grid-template-columns: minmax(0, 1fr); }
 .inspector-compact .content-list { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--edge); justify-items: center; }
 .studio .inspector-compact .content-item { grid-template-columns: 36px; width: auto; padding: 4px; }
-.inspector-compact .content-item > :not(.content-thumb), .inspector-compact .set-items { display: none; }
+.inspector-compact .content-item > :not(.content-thumb), .inspector-compact .set-item-over > .link { display: none; }
+/* A photo set opens to its photos as icons, beneath it in the rail. */
+.inspector-compact .content-list.set-items { margin: 0; padding: 0; border: 0; }
+.inspector-compact .set-items .set-item-over { display: block; }
 .sources-host[data-mode="compact"]:not([data-preview]) { overflow: clip; border-top: 1px solid var(--edge); }
 .sources-host[data-mode="compact"]:not([data-preview]) .sources { grid-template-rows: minmax(0, 1fr); }
 .sources-host[data-mode="compact"]:not([data-preview]) :is(.sources-bar, .photo-group-heading-track, .asset-status-bar, .source-marks, .asset-filter-tokens) { display: none; }

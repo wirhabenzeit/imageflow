@@ -162,10 +162,12 @@ function KeptContent({ summary, spread, template, kept, label, settings, writabl
 // items in order, each opening its editor as a photo box's row does (Replace Photo…, Remove). Items beyond the set's
 // `max` are listed too, as not shown: the canvas does not draw them, so this is where the over-max warning is fixed,
 // and each has a Remove of its own beside it, as its editor has no place on the page to open from.
-function SetRow({ summary, spread, template, definition, set, label, currentContent, flash, items, highlight, open, remove }: {
+function SetRow({ summary, spread, template, definition, set, label, currentContent, flash, items, highlight, open, remove, compact }: {
   summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; definition: TemplateInfo['spreads'][string]; set: string; label: string; currentContent?: string; flash?: string;
   items: Map<string, HTMLElement>; highlight: (id?: string) => void; open: (owner: { type: 'photo'; id: string }) => void;
   remove: (key: string, name: string) => void;
+  // In the compact Inspector the set and its photos are icons, each named on hover.
+  compact?: boolean;
 }) {
   const keys = setItemKeys(definition, spread, set, { beyondMax: true });
   const max = (definition.boxes[set] as { max?: number }).max;
@@ -173,7 +175,7 @@ function SetRow({ summary, spread, template, definition, set, label, currentCont
   const first = keys.length ? spread.boxes[keys[0]]?.photo : undefined;
   return <li>
     <button type="button" className="content-item" aria-expanded={expanded} aria-label={label + ', ' + keys.length + (keys.length === 1 ? ' photo' : ' photos')}
-      onClick={() => setExpanded(!expanded)}>
+      title={compact ? label + ' · ' + keys.length : undefined} onClick={() => setExpanded(!expanded)}>
       {first && summary.photos[first] ? <img className="content-thumb" src={summary.photos[first]} alt="" />
         : <span className="content-thumb content-kind" aria-hidden="true"><Icon name="picture" size={18} /></span>}
       <span className="content-text">
@@ -188,7 +190,7 @@ function SetRow({ summary, spread, template, definition, set, label, currentCont
       const over = max !== undefined && index >= max;
       return <li key={key} className={over ? 'set-item-over' : undefined}>
         <button type="button" className={'content-item' + (flash === key ? ' flash' : '')} aria-label={'Edit ' + name}
-          aria-current={currentContent === 'photo:' + key || undefined}
+          title={compact ? name : undefined} aria-current={currentContent === 'photo:' + key || undefined}
           ref={(element) => { if (element) items.set(key, element); else items.delete(key); }}
           onMouseEnter={() => highlight(key)} onMouseLeave={() => highlight()} onFocus={() => highlight(key)} onBlur={() => highlight()}
           onClick={() => open({ type: 'photo', id: key })}>
@@ -367,7 +369,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       </button>
     </li>)}
     {contents.map(({ id, kind, label }) => {
-      if (kind === 'photoSet') return <SetRow key={spread.id + ':' + id} summary={summary} spread={spread} template={template} definition={definition!} set={id} label={label}
+      if (kind === 'photoSet') return <SetRow key={spread.id + ':' + id} summary={summary} spread={spread} template={template} definition={definition!} set={id} label={label} compact={compact}
         currentContent={currentContent} flash={flash} items={items.current} highlight={highlight} open={open}
         remove={(key, name) => changeSpread((current) => takePhotoOut(current, key), name + ' removed from ' + label)} />;
       const box = spread.boxes[id];

@@ -2368,7 +2368,7 @@ export function App() {
     editing: controlFocused || editorOpen, textEditing,
     writable, busy: !!busy || exporting || reloadBlocks || !!agentWorking, history: summary?.history,
     canExport, canProof,
-    focusMode, panelModes, sidebar: !panels.leftHidden, inspector: rightPanel.expanded, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value,
+    focusMode, panelModes, sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value,
     saving, activeEditor, photoProviders, canPresent: !editorOpen, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
     pageLabels: Object.fromEntries(spreads.map(({ id }, i) => [id, pageLabels[i]])) };
   // Clicking a spread action is intentional even when a field had focus. Active editors and Quick Look
