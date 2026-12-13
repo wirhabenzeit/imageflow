@@ -71,19 +71,27 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
   const key = layoutPreviewKey(summary, template, spread) + ':' + (page ?? '');
   const [preview, setPreview] = useState(() => ({ key, project: summary.id }));
   if (preview.key !== key) setPreview({ key, project: summary.id });
-  // Keep each mode's frame and geometry mounted once opened, so dragging or peeking between the expanded Inspector and
-  // its compact rail shows the previews already drawn instead of blanking out and jumping while a new frame loads.
-  const [expandedMounted, setExpandedMounted] = useState(!compact);
-  const [compactMounted, setCompactMounted] = useState(!!compact);
-  if (!compact && !expandedMounted) setExpandedMounted(true);
-  if (compact && !compactMounted) setCompactMounted(true);
-  const [expandedGeometry, setExpandedGeometry] = useState<BookGeometry>();
-  const [compactGeometry, setCompactGeometry] = useState<BookGeometry>();
-  const geometry = compact ? compactGeometry : expandedGeometry;
+  // Keep each mode's frame and geometry mounted once ready for the current preview key, so dragging or peeking between
+  // the expanded Inspector and its compact rail shows the previews already drawn instead of blanking out and jumping.
+  // If the preview key changes while a mode is hidden (or before it finished rendering), discard that mode's cache so
+  // switching back never shows stale artwork or clickable buttons from a previous spread.
+  type ModeCache = { mounted: boolean; key?: string; ready: boolean; geometry?: BookGeometry; failed: boolean };
+  const emptyCache: ModeCache = { mounted: false, key: undefined, ready: false, geometry: undefined, failed: false };
+  const [expanded, setExpanded] = useState<ModeCache>(() => ({ mounted: !compact, key: !compact ? key : undefined, ready: false, failed: false }));
+  const [compactMode, setCompactMode] = useState<ModeCache>(() => ({ mounted: !!compact, key: compact ? key : undefined, ready: false, failed: false }));
+  if (!compact) {
+    if (!expanded.mounted) setExpanded({ mounted: true, key, ready: false, geometry: undefined, failed: false });
+    else if (expanded.key !== key) setExpanded((current) => ({ ...current, key, ready: false }));
+    if (compactMode.mounted && (compactMode.key !== key || !compactMode.ready)) setCompactMode(emptyCache);
+  } else {
+    if (!compactMode.mounted) setCompactMode({ mounted: true, key, ready: false, geometry: undefined, failed: false });
+    else if (compactMode.key !== key) setCompactMode((current) => ({ ...current, key, ready: false }));
+    if (expanded.mounted && (expanded.key !== key || !expanded.ready)) setExpanded(emptyCache);
+  }
+  const active = compact ? compactMode : expanded;
+  const geometry = active.geometry;
   // Previews that failed to render leave the named buttons to choose from.
-  const [expandedFailed, setExpandedFailed] = useState(false);
-  const [compactFailed, setCompactFailed] = useState(false);
-  const failed = compact ? compactFailed : expandedFailed;
+  const failed = active.failed;
   const recordEditedOnPage = (next?: BookGeometry) => {
     // Each preview is a sheet of its layout (`spread` is the layout's ID), drawn with this spread's content.
     for (const { spread: definition } of next?.sheets ?? []) {
@@ -126,19 +134,25 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
         </span>
       </button>;
     })}
-    {expandedMounted && <div className="layout-picker-frames" hidden={compact}>
+    {expanded.mounted && <div className="layout-picker-frames" hidden={compact}>
       <BookFrame project={preview.project} view="layouts" hold={hold || compact}
         query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '')}
-        title="Layout previews" onStatus={(status) => setExpandedFailed(status.state === 'error')} onGeometry={(next) => {
-          setExpandedGeometry(next);
+        title="Layout previews"
+        onStatus={(status) => setExpanded((current) => ({ ...current, failed: status.state === 'error' }))}
+        onShown={() => setExpanded((current) => current.key === key ? { ...current, ready: true } : current)}
+        onGeometry={(next) => {
+          setExpanded((current) => ({ ...current, geometry: next }));
           recordEditedOnPage(next);
         }} />
     </div>}
-    {compactMounted && <div className="layout-picker-frames" hidden={!compact}>
+    {compactMode.mounted && <div className="layout-picker-frames" hidden={!compact}>
       <BookFrame project={preview.project} view="layouts" hold={hold || !compact} fit={compactLayouts}
         query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '') + '&compact'}
-        title="Layout previews" onStatus={(status) => setCompactFailed(status.state === 'error')} onGeometry={(next) => {
-          setCompactGeometry(next);
+        title="Layout previews"
+        onStatus={(status) => setCompactMode((current) => ({ ...current, failed: status.state === 'error' }))}
+        onShown={() => setCompactMode((current) => current.key === key ? { ...current, ready: true } : current)}
+        onGeometry={(next) => {
+          setCompactMode((current) => ({ ...current, geometry: next }));
           recordEditedOnPage(next);
         }} />
     </div>}

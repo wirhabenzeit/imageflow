@@ -262,6 +262,16 @@ try {
     true, 'collapsing the Inspector reuses its mounted compact layout previews without reloading');
   assert.equal(await page.evaluate(() => { window.__layoutPickerObserver.disconnect(); return window.__layoutPickerWaiting; }),
     false, 'layout picker never fell back to waiting while switching between expanded and compact');
+  // Changing the selected spread while in Compact discards the hidden Expanded cache so reopening Expanded never shows
+  // the previous spread's previews or clickable buttons.
+  const otherSpread = page.locator('.spread-thumbs .spread-thumb:not([aria-current="page"])').first();
+  await otherSpread.click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-panel="right"] .layout-picker-frames[hidden]').length === 0);
+  await setMode('Inspector', 'Expanded');
+  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.placed').waitFor();
+  await page.locator('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]') !== window.__expandedLayoutFrame),
+    true, 'reopening Expanded after selecting another spread renders fresh previews instead of reusing stale ones');
   // Resizing a panel pinned in Focus Mode keeps its saved mode.
   await setMode('Inspector', 'Hidden');
   await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
