@@ -550,6 +550,8 @@ export const bookLayout: Record<BookView, { pad: number; gap: number; columns?: 
   thumbs: { pad: 12, gap: 34 },
   layouts: { pad: 6, gap: 26, columns: 4, columnGap: 10 },
 };
+// The layout previews in the compact Inspector: one column, without the names beneath.
+export const compactLayouts = { pad: 4, gap: 8, columns: 1, columnGap: 0 };
 export type Rect = { x: number; y: number; width: number; height: number };
 // Posted by a book frame after layout. Coordinates are relative to the frame document. `columns` is set when the
 // book view is laid out as a grid; the frame fits the canvas width and reports the height of all rows.
@@ -560,7 +562,8 @@ export type BookGeometry = {
   // until the frame reports the layout it made for it.
   fitWidth?: number;
   // `zoom` is the preview's scale of the sheet: its rectangle here divided by its printed size in CSS pixels.
-  sheets: (Rect & { spread: string; zoom?: number })[];
+  // `units` is how many of the layout previews' columns a preview spans.
+  sheets: (Rect & { spread: string; zoom?: number; units?: number })[];
   // `upright` is false when template CSS rotates or skews the box, so its rectangle is only a bounding box.
   // `custom` marks a photo box the template draws with a render callback; the crop editor then lets its artwork show.
   // `page` is the page a box or element is on when the spread is shown as page layouts (ADR 0009); IDs repeat across pages.

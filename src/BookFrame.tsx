@@ -29,7 +29,9 @@ const sameSheets = (a?: BookGeometry, b?: BookGeometry) => !!a && !!b && a.sheet
   a.sheets.every((sheet, i) => ['x', 'y', 'width', 'height'].every((key) => sheet[key as 'x'] === b.sheets[i][key as 'x']));
 
 // Keep the displayed frame and its geometry until the latest candidate has finished rendering successfully.
-export function BookFrame({ busy = false, provisional, emptied, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview, onPrepared, onShown, release }: {
+export function BookFrame({ busy = false, provisional, emptied, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview, onPrepared, onShown, release, fit }: {
+  // How the frame lays out its sheets, where it is not the view's own (bookLayout): the compact Inspector's previews.
+  fit?: { pad: number; gap: number; columns?: number; columnGap?: number };
   // Paired views reveal one revision together, on the shared animation clock.
   onPrepared?: (project: string) => void;
   // Called when a revision is shown, paired or not, so the other view does not wait for this one to prepare it again.
@@ -101,9 +103,9 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   // again: the app foretells that layout (refitBookGeometry), and the frame's report of it follows. Its artwork may
   // be missing for a moment then, while it is drawn anew, which is why a frame is not given every width; past `limit`
   // it is given the width at once, before the labels no longer fit. The next revision's frame starts at the width of
-  // its place, unscaled.
-  const layout = view === 'book' || view === 'thumbs' ? bookLayout[view] : undefined;
-  const scaled = view === 'thumbs' ? { rest: [.9, 1.25], limit: [.8, 1.6] } : { rest: [.75, 1.33], limit: [.6, 2] };
+  // its place, unscaled. The Inspector's layout previews do the same, so their names move with them.
+  const layout = view === 'book' || view === 'thumbs' || view === 'layouts' ? fit ?? bookLayout[view] : undefined;
+  const scaled = view === 'book' ? { rest: [.75, 1.33], limit: [.6, 2] } : { rest: [.9, 1.25], limit: [.8, 1.6] };
   const within = (scale: number, [least, most]: number[]) => scale >= least && scale <= most;
   const [hostWidth, setHostWidth] = useState<number>();
   const hostWidthNow = useRef<number>(undefined);

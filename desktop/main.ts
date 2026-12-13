@@ -2175,8 +2175,8 @@ function installMenu() {
     ] },
     { label: 'View', submenu: [
       registered('sidebar', 'toggle-project'), registered('inspector', 'toggle-inspector'), registered('sources', 'toggle-sources'),
-      // How each panel shows, as dragging its edge chooses it. The Inspector has no compact mode (src/panels.tsx).
-      ...panelEdges.map((edge) => ({ label: panelNames[edge], id: 'panel-' + edge, submenu: panelModes.filter((mode) => edge !== 'right' || mode !== 'compact').map((mode) => ({ id: `panel-${edge}-${mode}`,
+      // How each panel shows, as dragging its edge chooses it (src/panels.tsx).
+      ...panelEdges.map((edge) => ({ label: panelNames[edge], id: 'panel-' + edge, submenu: panelModes.map((mode) => ({ id: `panel-${edge}-${mode}`,
         label: mode === 'expanded' ? 'Expanded' : mode === 'compact' ? 'Compact' : 'Hidden', type: 'radio' as const,
         click: (_item: Electron.MenuItem, from?: BaseWindow) => {
           const owner = from ?? BrowserWindow.getFocusedWindow();

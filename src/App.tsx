@@ -2368,7 +2368,7 @@ export function App() {
     editing: controlFocused || editorOpen, textEditing,
     writable, busy: !!busy || exporting || reloadBlocks || !!agentWorking, history: summary?.history,
     canExport, canProof,
-    focusMode, panelModes, sidebar: !panels.leftHidden, inspector: rightPanel.expanded, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value,
+    focusMode, panelModes, sidebar: !panels.leftHidden, inspector: !panels.rightHidden, sources: !panels.bottomHidden, guides: showGuides, layout, zoom, selectedSpread: spreadId, photoView: photoView.value,
     saving, activeEditor, photoProviders, canPresent: !editorOpen, view: coverGeometry ? (coverActive ? 'cover' : 'content') : undefined, coverShown: coverGeometry ? coverShown : undefined, coverBoxIds, layoutBoxes,
     pageLabels: Object.fromEntries(spreads.map(({ id }, i) => [id, pageLabels[i]])) };
   // Clicking a spread action is intentional even when a field had focus. Active editors and Quick Look
@@ -2553,6 +2553,8 @@ export function App() {
         }, notice)} />
     </div>}
   </>;
+  // A compact Inspector shows a rail of its own; a preview of it, the whole Inspector.
+  const inspectorCompact = rightPanel.mode === 'compact' && !rightPanel.props['data-preview'];
   const inspectorPanel = useMemo(() => (summary && activeSheet && <Inspector summary={summary} writable={writable}
         spread={activeSheet} page={activeSide} source={selectedSource} template={templateOf(activeSheet.id)} render={render ?? lastReady}
         usage={usage} quickLook={quickSource} focus={focusBox}
@@ -2569,8 +2571,8 @@ export function App() {
             project={summary.id} template={template} spread={spread} page={selectedPage} chooseLayout={chooseInspectorLayout} params={summary.project.params} family={layoutFamily}
             readOnly={!writable} blocked={previewNotice || undefined} onShowing={showing} />}
         </HeldPicker>)}
-        edit={editFromPanel} highlight={setHighlight} select={selectFromPanel} />),
-    [summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
+        edit={editFromPanel} highlight={setHighlight} select={selectFromPanel} compact={inspectorCompact} />),
+    [inspectorCompact, summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
 
   const nativeDocumentTitle = navigator.platform.includes('Mac');
   return <ProjectFilesContext.Provider value={projectFiles}><div className={(nativeDocumentTitle ? 'studio mac-studio' : 'studio') + (busyCursor ? ' is-busy' : '')}>

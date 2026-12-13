@@ -106,3 +106,34 @@ test('the visible area is told to a scaled frame in its own coordinates', () => 
   assert.deepEqual(frameRange(range, .8), { ...range, top: 10000, bottom: 11000, right: 800 });
   assert.equal(frameRange(range, 0), range);
 });
+
+// The layout previews (bookLayout.layouts): columns `columnGap` apart, rows `gap` apart, a spread's preview two columns.
+function previewLayout(width: number, previews: { id: string; units: number; natural: number; ratio: number }[], columns: number,
+  { pad = 6, gap = 26, columnGap = 10 } = {}): BookGeometry {
+  const column = (width - pad * 2 - columnGap * (columns - 1)) / columns;
+  const sheets: BookGeometry['sheets'] = [];
+  let y = pad, cell = 0, rowHeight = 0;
+  for (const { id, units: wanted, natural, ratio } of previews) {
+    const units = Math.min(wanted, columns);
+    if (cell + units > columns) { y += rowHeight + gap; cell = 0; rowHeight = 0; }
+    const available = column * units + columnGap * (units - 1);
+    const zoom = Math.min(available / natural, 1);
+    const center = pad + cell * (column + columnGap) + available / 2;
+    sheets.push({ spread: id, x: center - natural * zoom / 2, y, width: natural * zoom, height: natural * zoom * ratio, zoom, units });
+    rowHeight = Math.max(rowHeight, natural * zoom * ratio);
+    cell += units;
+  }
+  return { type: 'geometry', width, height: y + rowHeight + gap, fitWidth: width, sheets, boxes: [], targets: [] };
+}
+const previews = [
+  { id: 'spread-a', units: 2, natural: 1600, ratio: .35 }, { id: 'spread-b', units: 2, natural: 1600, ratio: .35 },
+  ...['p1', 'p2', 'p3', 'p4', 'p5'].map((id) => ({ id, units: 1, natural: 800, ratio: 1.4 })),
+];
+test('the Inspector’s layout previews are known at another width before the frame reports them', () => {
+  for (const [from, to] of [[276, 280], [276, 420], [520, 260]]) {
+    close(refitBookGeometry(previewLayout(from, previews, 4), to, { pad: 6, gap: 26, columns: 4, columnGap: 10 })!, previewLayout(to, previews, 4));
+  }
+  // In the compact Inspector's single column a spread's preview spans the one column.
+  const compact = { pad: 4, gap: 8, columnGap: 0 };
+  close(refitBookGeometry(previewLayout(59, previews, 1, compact), 80, { ...compact, columns: 1 })!, previewLayout(80, previews, 1, compact));
+});
