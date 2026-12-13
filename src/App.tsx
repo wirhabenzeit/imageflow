@@ -2553,6 +2553,8 @@ export function App() {
         }, notice)} />
     </div>}
   </>;
+  // A compact Inspector shows a rail of its own; a preview of it, the whole Inspector.
+  const inspectorCompact = rightPanel.mode === 'compact' && !rightPanel.props['data-preview'];
   const inspectorPanel = useMemo(() => (summary && activeSheet && <Inspector summary={summary} writable={writable}
         spread={activeSheet} page={activeSide} source={selectedSource} template={templateOf(activeSheet.id)} render={render ?? lastReady}
         usage={usage} quickLook={quickSource} focus={focusBox}
@@ -2569,8 +2571,8 @@ export function App() {
             project={summary.id} template={template} spread={spread} page={selectedPage} chooseLayout={chooseInspectorLayout} params={summary.project.params} family={layoutFamily}
             readOnly={!writable} blocked={previewNotice || undefined} onShowing={showing} />}
         </HeldPicker>)}
-        edit={editFromPanel} highlight={setHighlight} select={selectFromPanel} />),
-    [summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
+        edit={editFromPanel} highlight={setHighlight} select={selectFromPanel} compact={inspectorCompact} />),
+    [inspectorCompact, summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
 
   const nativeDocumentTitle = navigator.platform.includes('Mac');
   return <ProjectFilesContext.Provider value={projectFiles}><div className={(nativeDocumentTitle ? 'studio mac-studio' : 'studio') + (busyCursor ? ' is-busy' : '')}>

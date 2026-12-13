@@ -12,9 +12,10 @@ test('dragging a panel edge resizes it, then snaps it to compact and hidden towa
   assert.deepEqual(draggedMode('left', 36), { mode: 'compact' });
   assert.deepEqual(draggedMode('left', 35), { mode: 'hidden' });
   assert.deepEqual(draggedMode('left', -40), { mode: 'hidden' });
-  // The Inspector has no compact mode: short of halfway to its smallest size, 260 px, it hides.
-  assert.deepEqual(draggedMode('right', 130), { mode: 'expanded', size: 260 });
-  assert.deepEqual(draggedMode('right', 129), { mode: 'hidden' });
+  // The Inspector is 260–520 px expanded and 72 px compact, like the Sidebar.
+  assert.deepEqual(draggedMode('right', 166), { mode: 'expanded', size: 260 });
+  assert.deepEqual(draggedMode('right', 165), { mode: 'compact' });
+  assert.deepEqual(draggedMode('right', 35), { mode: 'hidden' });
   // Pulled out of a hidden edge, it shows compact, then expands.
   assert.deepEqual(draggedMode('bottom', 50), { mode: 'compact' });
   assert.deepEqual(draggedMode('bottom', 121), { mode: 'expanded', size: 170 });
@@ -23,6 +24,6 @@ test('dragging a panel edge resizes it, then snaps it to compact and hidden towa
 test('View menu panel commands name an edge and a mode', () => {
   assert.deepEqual(panelCommand('panel-bottom-compact'), { side: 'bottom', mode: 'compact' });
   assert.equal(panelCommand('panel-top-compact'), undefined);
-  assert.equal(panelCommand('panel-right-compact'), undefined);
+  assert.deepEqual(panelCommand('panel-right-compact'), { side: 'right', mode: 'compact' });
   assert.equal(panelCommand('toggle-project'), undefined);
 });

@@ -9,6 +9,7 @@ import { resolveParams, sameValue } from './parameters';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
 import type { BookGeometry, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
+import { compactLayouts } from './desktop';
 import { layoutPreviewKey } from './layout-preview';
 import { BookFrame } from './BookFrame';
 import { revealIn } from './reveal';
@@ -29,8 +30,8 @@ export type Edit = (files: ProjectFiles) => void;
 
 // Shows the spread in each layout it can switch to, rendered by the template itself. A family is one preview, named after
 // the family; its controls appear with the selected spread's parameters below the complete layout browser.
-function LayoutPicker({ summary, spread, template, page, choose, hold }: {
-  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; page?: PageSide; choose: (definition?: string) => void; hold?: boolean;
+function LayoutPicker({ summary, spread, template, page, choose, hold, compact }: {
+  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; page?: PageSide; choose: (definition?: string) => void; hold?: boolean; compact?: boolean;
 }) {
   const index = summary.project.spreads.findIndex(({ id }) => id === spread.id), count = summary.project.spreads.length;
   // The choices, and what each would change, depend only on the sheet, its page and position: the Inspector
@@ -59,12 +60,12 @@ function LayoutPicker({ summary, spread, template, page, choose, hold }: {
       allowed: new Set(editorLayoutChoices(template.spreads, spread, template.format, position, page)), consequence };
   }, [template, spread, page, index, count]);
   const current = spread.split ? scopeSpread(spread, page ?? 'left')?.definition : spread.definition;
-  return <LayoutGrid summary={summary} spread={spread} template={template} page={page} hold={hold}
+  return <LayoutGrid summary={summary} spread={spread} template={template} page={page} hold={hold} compact={compact}
     choices={choices} allowed={allowed} current={current} choose={choose} consequence={consequence} />;
 }
 
-function LayoutGrid({ summary, spread, template, page, choices, allowed, current, choose, consequence, hold }: {
-  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; page?: PageSide; hold?: boolean;
+function LayoutGrid({ summary, spread, template, page, choices, allowed, current, choose, consequence, hold, compact }: {
+  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; page?: PageSide; hold?: boolean; compact?: boolean;
   choices: string[]; allowed: ReadonlySet<string>; current?: string; choose: (definition?: string) => void; consequence: (id?: string) => string;
 }) {
   const key = layoutPreviewKey(summary, template, spread) + ':' + (page ?? '');
@@ -99,7 +100,8 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
         aria-description={description || undefined} title={full}
         draggable={!pending && !unavailable} onDragStart={(event) => event.dataTransfer.setData(layoutMime, id)}
         className={'layout-option' + (family ? ' layout-family' : '') + (blank ? ' layout-blank' : '') + (unavailable ? ' layout-unavailable' : '')}
-        style={rect ? { left: rect.x - 4, top: rect.y - 4, width: rect.width + 8, height: rect.height + 25 }
+        // Compact, the previews are a column without names: each name shows on hover only.
+        style={rect ? { left: rect.x - 4, top: rect.y - 4, width: rect.width + 8, height: rect.height + (compact ? 8 : 25) }
           : { gridColumn: item?.span === 'spread' ? 'span 2' : 'span 1' }}
         onClick={() => { if (!checked) choose(blank ? undefined : choices.find((choice) => tile(choice) === tile(id)) ?? id); }}>
         <span className="layout-option-label"><span className="layout-option-name">{blank ? 'Blank' : name(id)}</span>
@@ -107,8 +109,8 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
         </span>
       </button>;
     })}
-    <BookFrame project={preview.project} view="layouts" hold={hold}
-      query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '')}
+    <BookFrame project={preview.project} view="layouts" hold={hold} fit={compact ? compactLayouts : undefined}
+      query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '') + (compact ? '&compact' : '')}
       title="Layout previews" onStatus={(status) => setFailed(status.state === 'error')} onGeometry={(next) => {
         setGeometry(next);
         // Each preview is a sheet of its layout (`spread` is the layout's ID), drawn with this spread's content.
@@ -241,7 +243,7 @@ function contextMenuKey(event: KeyboardEvent<HTMLElement>) {
 }
 
 export function Inspector({ summary, spread, source, template, render, usage, edit, highlight,
-  select, quickLook, focus, targets = [], currentContent, open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, targetsStale, showSource, editCaption, adopt }: {
+  select, quickLook, focus, targets = [], currentContent, open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, targetsStale, showSource, editCaption, adopt, compact = false }: {
   summary: ProjectSummary; writable: boolean; spread: SpreadState; page?: PageSide; source?: SourceRef; template?: TemplateInfo; render?: RenderStatus; usage: SourceUsage;
   edit: (change: Edit, notice?: string | (() => string)) => void;
   highlight: (id?: string) => void; select: (spread: string) => void;
@@ -262,6 +264,9 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   editCaption?: (box: string) => void;
   // Takes the book as an asset action in a source's inspector left it, such as Locate… of a text away from this Mac.
   adopt?: (next: ProjectSummary) => void;
+  // A compact Inspector is a rail, like the Sidebar's: the layout previews in a column, then what is on the spread, as
+  // icons. Each shows its name on hover; the rest, a selected asset's details among it, shows with the panel expanded.
+  compact?: boolean;
 }) {
   const items = useRef(new Map<string, HTMLElement>());
   const heldSettings = useRef<{ key: string; section: ReactNode }>(undefined);
@@ -343,6 +348,69 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   ] : [];
   const header = <>
   </>;
+  const layoutPicker = template && <LayoutPicker summary={summary} spread={sheet} template={template} page={page} hold={holdPreviews} compact={compact} choose={chooseLayout ?? ((next) => {
+    let consequence = '';
+    changeSpread((item) => { consequence = describeLayoutChange(switchLayout(item,
+      editorLayoutTarget(template.spreads, next, template.format, { index: summary.project.spreads.findIndex(({ id }) => id === item.id), count: summary.project.spreads.length }, page), template.spreads));
+    }, () => consequence, true);
+  })} />;
+  const contentList = template && (contents.length > 0 || marked.length > 0) && <ul className="content-list">
+    {marked.map(({ target, label, value }) => <li key={spread.id + ':' + target.edits.join(' ')}>
+      <button type="button" className="content-item" aria-label={'Edit ' + label} title={compact ? label : undefined}
+        aria-current={currentContent === 'field:' + target.edits.join(' ') || undefined} onClick={() => openTarget(target)}>
+        <span className="content-thumb content-kind" aria-hidden="true">Aa</span>
+        <span className="content-text">
+          <span className="content-label">{label}</span>
+          <span className="content-state muted">{value || 'Empty'}</span>
+        </span>
+        <Icon name="pencil" size={13} />
+      </button>
+    </li>)}
+    {contents.map(({ id, kind, label }) => {
+      if (kind === 'photoSet') return <SetRow key={spread.id + ':' + id} summary={summary} spread={spread} template={template} definition={definition!} set={id} label={label}
+        currentContent={currentContent} flash={flash} items={items.current} highlight={highlight} open={open}
+        remove={(key, name) => changeSpread((current) => takePhotoOut(current, key), name + ' removed from ' + label)} />;
+      const box = spread.boxes[id];
+      const photo = kind === 'photo' ? box?.photo : undefined;
+      const placed: SourceRef | undefined = photo ? { kind: 'photo', id: photo }
+        : kind === 'markdown' && box?.text ? { kind: 'text', id: box.text } : undefined;
+      return <li key={spread.id + ':' + id}>
+        <button type="button" className={'content-item' + (flash === id ? ' flash' : '')} aria-label={'Edit ' + label} title={compact ? label : undefined}
+          aria-current={currentContent === kind + ':' + id || undefined}
+          ref={(element) => { if (element) items.current.set(id, element); else items.current.delete(id); }}
+          onMouseEnter={() => highlight(id)} onMouseLeave={() => highlight()} onFocus={() => highlight(id)} onBlur={() => highlight()}
+          onClick={() => open({ type: kind, id })}
+          onKeyDown={placed && showSource ? contextMenuKey : undefined}
+          aria-keyshortcuts={placed && showSource ? 'Shift+F10' : undefined}
+          onContextMenu={async (event) => {
+            // Like the canvas's menu for a box: the placed photo or text, in Quick Look or in Assets (UI-003).
+            if (!placed || !showSource) return;
+            event.preventDefault();
+            const result = await window.imageflow?.showContextMenu([...(placed.kind === 'photo' && editCaption && writable ? ['box-edit-caption' as const] : []), 'asset-preview', 'box-show-assets'], assetMenuState(false));
+            if (result?.command === 'box-edit-caption') editCaption?.(id);
+            else if (result?.command === 'asset-preview') showSource(placed, 'preview');
+            else if (result?.command === 'box-show-assets') showSource(placed, 'assets');
+          }}>
+          {photo && summary.photos[photo]
+            ? <img className="content-thumb" src={summary.photos[photo]} alt="" />
+            : <span className={'content-thumb content-kind' + (placed || kind === 'element' ? ' filled' : '')} aria-hidden="true"><Icon name={kind === 'photo' ? 'picture' : kind === 'markdown' ? 'document' : 'cog'} size={18} /></span>}
+          <span className="content-text">
+            <span className="content-label">{label}</span>
+            <span className="content-state muted">{contentState(summary, spread, id, kind, template, flow?.[spread.id + ':' + (selectedPage ? selectedPage + ':' : '') + id])}</span>
+          </span>
+          <Icon name="pencil" size={13} />
+        </button>
+      </li>;
+    })}
+  </ul>;
+  if (compact) {
+    return <aside className="inspector inspector-compact" aria-label="Inspector">
+      <fieldset disabled={!writable}>
+        {layoutPicker}
+        {contentList}
+      </fieldset>
+    </aside>;
+  }
   if (source) {
     return <aside className="inspector" aria-label="Inspector">
       {header}
@@ -363,12 +431,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
     <fieldset disabled={!writable}>
       {template && <PanelSection id="inspector.layout" title="Layout">
         {!definition && spread.definition && <p className="error-text">{cover ? 'The cover' : 'This spread'} uses a layout the template no longer has: {spread.definition}.</p>}
-        <LayoutPicker summary={summary} spread={sheet} template={template} page={page} hold={holdPreviews} choose={chooseLayout ?? ((next) => {
-          let consequence = '';
-          changeSpread((item) => { consequence = describeLayoutChange(switchLayout(item,
-            editorLayoutTarget(template.spreads, next, template.format, { index: summary.project.spreads.findIndex(({ id }) => id === item.id), count: summary.project.spreads.length }, page), template.spreads));
-          }, () => consequence, true);
-        })} />
+        {layoutPicker}
       </PanelSection>}
       {/* The selection's own settings, the layout's variant first: a sibling of Layout, so collapsing the layout
           choice leaves them in reach. */}
@@ -386,55 +449,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       </PanelSection>}
       {template && (contents.length > 0 || marked.length > 0) && <PanelSection id="inspector.contents" title={cover ? 'On the cover' : selectedPage ? 'On this page' : 'On this spread'}
         className="spread-contents">
-        <ul className="content-list">
-          {marked.map(({ target, label, value }) => <li key={spread.id + ':' + target.edits.join(' ')}>
-            <button type="button" className="content-item" aria-label={'Edit ' + label}
-              aria-current={currentContent === 'field:' + target.edits.join(' ') || undefined} onClick={() => openTarget(target)}>
-              <span className="content-thumb content-kind" aria-hidden="true">Aa</span>
-              <span className="content-text">
-                <span className="content-label">{label}</span>
-                <span className="content-state muted">{value || 'Empty'}</span>
-              </span>
-              <Icon name="pencil" size={13} />
-            </button>
-          </li>)}
-          {contents.map(({ id, kind, label }) => {
-            if (kind === 'photoSet') return <SetRow key={spread.id + ':' + id} summary={summary} spread={spread} template={template} definition={definition!} set={id} label={label}
-              currentContent={currentContent} flash={flash} items={items.current} highlight={highlight} open={open}
-              remove={(key, name) => changeSpread((current) => takePhotoOut(current, key), name + ' removed from ' + label)} />;
-            const box = spread.boxes[id];
-            const photo = kind === 'photo' ? box?.photo : undefined;
-            const placed: SourceRef | undefined = photo ? { kind: 'photo', id: photo }
-              : kind === 'markdown' && box?.text ? { kind: 'text', id: box.text } : undefined;
-            return <li key={spread.id + ':' + id}>
-              <button type="button" className={'content-item' + (flash === id ? ' flash' : '')} aria-label={'Edit ' + label}
-                aria-current={currentContent === kind + ':' + id || undefined}
-                ref={(element) => { if (element) items.current.set(id, element); else items.current.delete(id); }}
-                onMouseEnter={() => highlight(id)} onMouseLeave={() => highlight()} onFocus={() => highlight(id)} onBlur={() => highlight()}
-                onClick={() => open({ type: kind, id })}
-                onKeyDown={placed && showSource ? contextMenuKey : undefined}
-                aria-keyshortcuts={placed && showSource ? 'Shift+F10' : undefined}
-                onContextMenu={async (event) => {
-                  // Like the canvas's menu for a box: the placed photo or text, in Quick Look or in Assets (UI-003).
-                  if (!placed || !showSource) return;
-                  event.preventDefault();
-                  const result = await window.imageflow?.showContextMenu([...(placed.kind === 'photo' && editCaption && writable ? ['box-edit-caption' as const] : []), 'asset-preview', 'box-show-assets'], assetMenuState(false));
-                  if (result?.command === 'box-edit-caption') editCaption?.(id);
-                  else if (result?.command === 'asset-preview') showSource(placed, 'preview');
-                  else if (result?.command === 'box-show-assets') showSource(placed, 'assets');
-                }}>
-                {photo && summary.photos[photo]
-                  ? <img className="content-thumb" src={summary.photos[photo]} alt="" />
-                  : <span className={'content-thumb content-kind' + (placed || kind === 'element' ? ' filled' : '')} aria-hidden="true"><Icon name={kind === 'photo' ? 'picture' : kind === 'markdown' ? 'document' : 'cog'} size={18} /></span>}
-                <span className="content-text">
-                  <span className="content-label">{label}</span>
-                  <span className="content-state muted">{contentState(summary, spread, id, kind, template, flow?.[spread.id + ':' + (selectedPage ? selectedPage + ':' : '') + id])}</span>
-                </span>
-                <Icon name="pencil" size={13} />
-              </button>
-            </li>;
-          })}
-        </ul>
+        {contentList}
       </PanelSection>}
       {template && (kept.length > 0 || keptSettings.length > 0) && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={keptOpen} setExpanded={setKeptOpen} kept={kept} label={keptLabel} settings={keptSettings} writable={writable} place={place}

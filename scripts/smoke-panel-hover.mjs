@@ -88,11 +88,14 @@ try {
   const modes = [['left', 'Sidebar'], ['right', 'Inspector'], ['bottom', 'Assets']];
   await setMode('Assets', 'Compact');
   await page.locator('[data-panel="bottom"][data-mode="compact"]').waitFor();
-  // The Inspector has no compact mode.
-  assert.equal(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('panel-right-compact')), null);
+  // The compact Inspector is a rail of the layout previews, without their names.
+  await setMode('Inspector', 'Compact');
+  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.placed').waitFor();
+  assert.equal(await page.locator('[data-panel="right"] .inspector-compact .layout-option-name').first().isVisible(), false);
+  await page.waitForFunction(() => window.panelWrites.length === 6);
   await setMode('Inspector', 'Hidden');
   await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
-  await page.waitForFunction(() => window.panelWrites.length === 6);
+  await page.waitForFunction(() => window.panelWrites.length === 7);
   await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
   await page.waitForTimeout(600);
   await capture('compact');
@@ -109,7 +112,7 @@ try {
     await page.mouse.move(5, 5);
     await overlay.waitFor({ state: 'detached', timeout: 3000 });
   }
-  assert.equal(await page.evaluate(() => window.panelWrites.length), 6, 'previews do not change preferences');
+  assert.equal(await page.evaluate(() => window.panelWrites.length), 7, 'previews do not change preferences');
   // Keyboard reveal hands focus to the overlay and Escape returns it to the rail.
   const revealAssets = page.getByRole('button', { name: 'Reveal Assets' });
   await revealAssets.press('Enter');
@@ -148,7 +151,7 @@ try {
   await menuAction(app, 'Focus Mode');
   await page.locator('.workspace[data-focus-mode]').waitFor({ state: 'detached' });
   assert.equal(await page.locator('[data-mode="compact"]').count(), 2);
-  assert.equal(await page.evaluate(() => window.panelWrites.length), 6, 'focus restores the workspace without a preference write');
+  assert.equal(await page.evaluate(() => window.panelWrites.length), 7, 'focus restores the workspace without a preference write');
   await page.getByRole('button', { name: 'Reveal Inspector' }).click();
   await page.getByRole('button', { name: 'Pin Inspector' }).click();
   await page.getByRole('separator', { name: 'Resize Inspector' }).waitFor();

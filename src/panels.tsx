@@ -15,13 +15,11 @@ const edges = panelEdges;
 type Edge = PanelEdge;
 type Side = Edge | 'settings';
 type Mode = PanelMode;
-const compactSize = { left: 72, right: 36, bottom: 72 };
+const compactSize = { left: 72, right: 72, bottom: 72 };
 const names = { left: 'Sidebar', right: 'Inspector', bottom: 'Assets' };
 type Preferences = typeof initial & Partial<Record<`${Edge}Compact`, boolean>>;
 const hiddenKey = (side: Edge) => `${side}Hidden` as const;
 const compactKey = (side: Edge) => `${side}Compact` as const;
-// The Inspector has no compact mode: a rail of it would hold nothing to use.
-export const modesOf = (side: Edge): readonly Mode[] => side === 'right' ? ['expanded', 'hidden'] : panelModes;
 export function panelMode(panels: Preferences, side: Edge): Mode {
   return panels[hiddenKey(side)] ? 'hidden' : panels[compactKey(side)] ? 'compact' : 'expanded';
 }
@@ -71,15 +69,14 @@ function restore(): Preferences {
       right: Number.isFinite(saved.right) ? bounded('right', saved.right) : initial.right,
       bottom: Number.isFinite(saved.bottom) ? bounded('bottom', saved.bottom) : initial.bottom,
       settings: Number.isFinite(saved.settings) ? bounded('settings', saved.settings) : initial.settings,
-      // A compact Inspector, from before it had none, showed only its name: it is hidden now.
-      leftCompact: saved.leftCompact === true, rightCompact: false, bottomCompact: saved.bottomCompact === true,
-      leftHidden: saved.leftHidden === true, rightHidden: saved.rightHidden === true || saved.rightCompact === true, bottomHidden: saved.bottomHidden === true };
+      leftCompact: saved.leftCompact === true, rightCompact: saved.rightCompact === true, bottomCompact: saved.bottomCompact === true,
+      leftHidden: saved.leftHidden === true, rightHidden: saved.rightHidden === true, bottomHidden: saved.bottomHidden === true };
   } catch { return initial; }
 }
 // Dragging a panel's edge passes through its modes: below its smallest size it snaps to compact, and towards the window
 // edge it hides. Each mode holds while the drag is nearer to it than to the next.
 export function draggedMode(side: Edge, extent: number): { mode: Mode; size?: number } {
-  const smallest = limits[side][0], compact = side === 'right' ? 0 : compactSize[side];
+  const smallest = limits[side][0], compact = compactSize[side];
   if (extent >= smallest) return { mode: 'expanded', size: extent };
   if (extent >= (compact + smallest) / 2) return { mode: 'expanded', size: smallest };
   return { mode: compact && extent >= compact / 2 ? 'compact' : 'hidden' };
@@ -87,7 +84,7 @@ export function draggedMode(side: Edge, extent: number): { mode: Mode; size?: nu
 const modeNames = { expanded: 'Expanded', compact: 'Compact', hidden: 'Hidden' } as const;
 export function panelCommand(command: string): { side: Edge; mode: Mode } | undefined {
   const [, side, mode] = /^panel-(left|right|bottom)-(expanded|compact|hidden)$/.exec(command) ?? [];
-  return side && modesOf(side as Edge).includes(mode as Mode) ? { side: side as Edge, mode: mode as Mode } : undefined;
+  return side ? { side: side as Edge, mode: mode as Mode } : undefined;
 }
 export type { PanelCommand };
 export function usePanels(resizing = false, beforeChange?: (side: Edge) => void) {
@@ -155,7 +152,6 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
   }
   const focus = () => { dismiss(); setFocusPanels(value => value ? undefined : {}); };
   const choose = (side: Edge, mode: Mode) => {
-    if (!modesOf(side).includes(mode)) return;
     dismiss();
     setFocusPanels(undefined);
     setRevealed(value => value[side] ? { ...value, [side]: false } : value);
@@ -187,7 +183,7 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
     if (!popup) return;
     event.preventDefault();
     const current = panelMode(effective, side);
-    const chosen = await popup(modesOf(side).map(mode => ({ id: mode, label: modeNames[mode], checked: current === mode })),
+    const chosen = await popup(panelModes.map(mode => ({ id: mode, label: modeNames[mode], checked: current === mode })),
       { x: Math.round(event.clientX), y: Math.round(event.clientY) });
     if (chosen === 'expanded' || chosen === 'compact' || chosen === 'hidden') set(side, chosen);
   };
@@ -258,9 +254,8 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
   const step = (side: Edge, grow: boolean) => {
     if (focusMode) return false;
     const mode = panelMode(effective, side);
-    const compact = modesOf(side).includes('compact');
-    const next = grow ? (mode === 'hidden' ? (compact ? 'compact' : 'expanded') : mode === 'compact' ? 'expanded' : undefined)
-      : mode === 'compact' ? 'hidden' : mode === 'expanded' && effective[side] <= limits[side][0] ? (compact ? 'compact' : 'hidden') : undefined;
+    const next = grow ? (mode === 'hidden' ? 'compact' : mode === 'compact' ? 'expanded' : undefined)
+      : mode === 'compact' ? 'hidden' : mode === 'expanded' && effective[side] <= limits[side][0] ? 'compact' : undefined;
     if (!next) return false;
     set(side, next);
     return true;
@@ -366,7 +361,7 @@ export function PanelButton({ side, mode, toggle, choose, shortcut, disabled }: 
     <button className="toolbar-icon" aria-label={'Toggle ' + names[side]} aria-pressed={mode !== 'hidden'} disabled={disabled}
       title={names[side] + ': ' + modeNames[mode] + ' (' + shortcut + ')'} onClick={toggle}><PanelGlyph side={side} mode={mode} /></button>
     <ActionMenu className="panel-toggle-menu" disabled={disabled} label={<><Icon name="chevron" /><span className="visually-hidden">{names[side] + ' mode'}</span></>}>
-      {modesOf(side).map(each => <button key={each} aria-checked={mode === each} onClick={() => choose(each)}>{modeNames[each]}</button>)}
+      {panelModes.map(each => <button key={each} aria-checked={mode === each} onClick={() => choose(each)}>{modeNames[each]}</button>)}
     </ActionMenu>
   </div>;
 }

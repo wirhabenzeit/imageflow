@@ -1548,6 +1548,17 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .project-panel[data-mode="compact"]:not([data-preview]) .spread-thumb-label .name { display: none; }
 .project-panel[data-mode="compact"]:not([data-preview]) .thumbs-scroll { scrollbar-gutter: auto; scrollbar-width: none; }
 .project-panel[data-mode="compact"]:not([data-preview]) .spread-thumb-label { justify-content: center; font-size: 10px; gap: 2px; }
+/* The compact Inspector, like the Sidebar's rail: the layout previews in a column, then what is on the spread, as icons.
+   Its inner edge, the handle, lies over the left of it. */
+[data-panel="right"][data-mode="compact"] > .panel-handle { left: 0; }
+.inspector-host[data-mode="compact"]:not([data-preview]) { border-left: 1px solid var(--edge); }
+.inspector-host[data-mode="compact"]:not([data-preview]) > .inspector { width: 100%; }
+.studio .inspector.inspector-compact { padding: 8px 2px 12px 10px; background: var(--sidebar-surface); scrollbar-gutter: auto; scrollbar-width: none; }
+.inspector-compact .layout-picker { margin: 0; }
+.inspector-compact .layout-option-label { display: none; }
+.inspector-compact .content-list { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--edge); justify-items: center; }
+.studio .inspector-compact .content-item { grid-template-columns: 36px; width: auto; padding: 4px; }
+.inspector-compact .content-item > :not(.content-thumb), .inspector-compact .set-items { display: none; }
 .sources-host[data-mode="compact"]:not([data-preview]) { overflow: clip; border-top: 1px solid var(--edge); }
 .sources-host[data-mode="compact"]:not([data-preview]) .sources { grid-template-rows: minmax(0, 1fr); }
 .sources-host[data-mode="compact"]:not([data-preview]) :is(.sources-bar, .photo-group-heading-track, .asset-status-bar, .source-marks, .asset-filter-tokens) { display: none; }

@@ -1,4 +1,5 @@
 import type { BookGeometry, Rect } from './desktop';
+type FrameLayout = { pad: number; gap: number; columns?: number; columnGap?: number };
 import { coverInstance } from './project';
 
 type Sheet = BookGeometry['sheets'][number];
@@ -41,13 +42,17 @@ export function scaleBookGeometry(geometry: BookGeometry, zoom: number): BookGeo
  *  their sheets to the frame (render.tsx, render.css), so the app can tell where they go before the frame says so. A
  *  resized frame draws its new layout at once, but its report arrives a frame or more later; labels, outlines and the
  *  reading position that waited for it were out of step with the artwork meanwhile, by more the further down the book.
- *  `pad` and `gap` are the view's (bookLayout). Returns the geometry itself at the width it was made for, and nothing
+ *  `pad`, `gap` and the columns are the view's (bookLayout). Returns the geometry itself at the width it was made for, and nothing
  *  when it does not say which width that was. */
-export function refitBookGeometry(geometry: BookGeometry, width: number, { pad, gap }: { pad: number; gap: number }): BookGeometry | undefined {
+export function refitBookGeometry(geometry: BookGeometry, width: number, { pad, gap, columns, columnGap }: FrameLayout): BookGeometry | undefined {
   const from = geometry.fitWidth;
   if (from === width) return geometry;
-  const count = geometry.columns || 1;
-  const column = (frame: number) => (frame - pad * 2 - gap * (count - 1)) / count;
+  // The book view's grid is `gap` apart both ways; the layout previews' columns are `columnGap` apart, rows `gap`.
+  const count = geometry.columns || columns || 1, across = geometry.columns ? gap : columnGap ?? gap;
+  const column = (frame: number) => (frame - pad * 2 - across * (count - 1)) / count;
+  // A layout preview of a spread spans two of the previews' columns, as far as there are.
+  const span = (sheet: Sheet) => Math.min(sheet.units ?? 1, count);
+  const spanned = (one: number, sheet: Sheet) => one * span(sheet) + across * (span(sheet) - 1);
   const before = from ? column(from) : 0, after = column(width);
   if (!from || !(before > 0) || !(after > 0)) return undefined;
   // A hidden cover and spreads that are not laid out take no place; they keep theirs.
@@ -56,7 +61,7 @@ export function refitBookGeometry(geometry: BookGeometry, width: number, { pad, 
   const spread = first && first.width / first.zoom!;
   const fitted = (sheet: Sheet) => {
     const natural = sheet.width / sheet.zoom!;
-    if (sheet.spread !== coverInstance) return Math.max(.01, Math.min(after / natural, 1));
+    if (sheet.spread !== coverInstance) return Math.max(.01, Math.min(spanned(after, sheet) / natural, 1));
     // The cover is as wide as its row, or at the spreads' scale where the row has room for that. A spread tells that
     // scale; without one, the cover stays as it is fitted now.
     const row = (frame: number) => (frame - pad * 2) / natural;
@@ -65,8 +70,8 @@ export function refitBookGeometry(geometry: BookGeometry, width: number, { pad, 
   };
   const center = (sheet: Sheet) => {
     if (count === 1 || sheet.spread === coverInstance) return width / 2;
-    const cell = Math.max(0, Math.min(count - 1, Math.round((sheet.x + sheet.width / 2 - pad - before / 2) / (before + gap))));
-    return pad + cell * (after + gap) + after / 2;
+    const cell = Math.max(0, Math.min(count - span(sheet), Math.round((sheet.x + sheet.width / 2 - pad - spanned(before, sheet) / 2) / (before + across))));
+    return pad + cell * (after + across) + spanned(after, sheet) / 2;
   };
   // Rows keep the gaps between them; each is as tall as its tallest sheet.
   const sheets: Sheet[] = [];

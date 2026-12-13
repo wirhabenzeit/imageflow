@@ -11,7 +11,7 @@ Command-click the document name in the title bar to see its location. The toolba
 | Edit | Undo ⌘Z, Redo ⇧⌘Z, Cut, Copy, Paste, Delete, Select All, Find (Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G in Markdown editors) |
 | Book | New Spread ⇧⌘N, Duplicate Spread ⌘D, Delete Spread ⌫, Move Up ⌥⌘↑, Move Down ⌥⌘↓, Move to Start, Move to End, Swap Pages, Check Book ⇧⌘K, Template (Rebuild Template Dependencies, Stop Trusting This Book’s Template…) |
 | Assets | Import… ⇧⌘I, Import Selected from Lightroom Classic…, Import from Photos…, Copy Imported Files into Book, Photos (sorting, grouping and indicators), Manage Assets… |
-| View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Sidebar and Assets (Expanded, Compact, Hidden), Inspector (Expanded, Hidden), Focus Mode ⌥⌘0, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Presentation ⇧W, Present from Beginning ⌥⇧W |
+| View | Show/Hide Sidebar ⌃⌘S, Show/Hide Inspector ⌥⌘I, Show/Hide Assets ⌥⌘3, Sidebar, Inspector and Assets (Expanded, Compact, Hidden), Focus Mode ⌥⌘0, Canvas Layout (Vertical, Grid, Columns), Show Guides, Show Cover, Actual Size ⌘0, Zoom to Fit ⌘9, Zoom In ⌘+, Zoom Out ⌘−, Presentation ⇧W, Present from Beginning ⌥⇧W |
 | Window | Minimize, Zoom, Welcome to ImageFlow ⇧⌘1, Assets ⌃⌘2, Templates ⌃⌘3, Synced Books ⌃⌘4, Bring All to Front |
 | Help | ImageFlow Help, Keyboard Shortcuts, Template Authoring Guide, Report an Issue…, Show Sync Log, Acknowledgements |
 
@@ -23,7 +23,7 @@ Text fields use the system's text Undo. Other edits use the book's Undo history.
 
 ## Panels and assets
 
-The Sidebar and Assets each show in one of three modes, the Inspector in Expanded or Hidden. Drag a panel’s edge to switch between them: past the panel’s smallest size it snaps to Compact, and further towards the window’s edge it hides. A hidden panel leaves a narrow bar with an arrow at its edge. Drag that bar, or the inner edge of a compact panel, the other way to bring the panel back, or right-click any of them to choose a mode. Each panel’s toolbar button shows its mode: click it to show or hide the panel, or click the arrow beside it to choose a mode. **View → Sidebar**, **Inspector** and **Assets** offer the same choices. In a narrow window the toolbar leaves out the arrows and the Assets button. ImageFlow remembers these choices on this Mac.
+The Sidebar, Inspector and Assets each show in one of three modes. The compact Inspector is a narrow rail of the layout previews and, below them, what is on the spread: click one to switch layout or to edit it, and rest on one to see its name. Drag a panel’s edge to switch between them: past the panel’s smallest size it snaps to Compact, and further towards the window’s edge it hides. A hidden panel leaves a narrow bar with an arrow at its edge. Drag that bar, or the inner edge of a compact panel, the other way to bring the panel back, or right-click any of them to choose a mode. Each panel’s toolbar button shows its mode: click it to show or hide the panel, or click the arrow beside it to choose a mode. **View → Sidebar**, **Inspector** and **Assets** offer the same choices. In a narrow window the toolbar leaves out the arrows and the Assets button. ImageFlow remembers these choices on this Mac.
 
 - **Expanded** keeps the panel open at its saved size.
 - **Compact** keeps miniature spreads or a thin asset strip in view. You can select and drag thumbnails directly.
