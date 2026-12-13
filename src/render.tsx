@@ -83,6 +83,7 @@ const afterPaint = () => new Promise<void>((resolve) => {
   const timer = setTimeout(done, 100);
   requestAnimationFrame(() => requestAnimationFrame(done));
 });
+const isRefit = () => new URLSearchParams(location.search).has('refit');
 function publish(status: RenderStatus) {
   window.imageflowRenderStatus = status;
   (globalThis as { imageflowRenderActivity?: number }).imageflowRenderActivity = Date.now();
@@ -1845,6 +1846,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   if (offerBlank) sheets.push({ spread: '__blank__', sheet: containers[containers.length - 1].querySelector<HTMLElement>('.if-sheet')! });
   layoutBook(root, sheets, 'layouts', format);
   await settleRestoredImages();
+  if (isRefit()) await afterPaint();
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: anchors.anchors });
 }
 
@@ -2537,6 +2539,7 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
     ({ spread: container.dataset.spread!, sheet: container.querySelector<HTMLElement>('.if-cover-sheet')! }));
   layoutBook(root, sheets, 'layouts', { ...resolveFormat(template.format), spreadWidth: cover.geometry.sheet.width });
   await settleRestoredImages();
+  if (isRefit()) await afterPaint();
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: index.anchors });
 }
 
@@ -3191,6 +3194,7 @@ export async function startRender(root: HTMLElement) {
     const units: { side: PrintSide; spread: string; where: string }[] = sequence.spreads.flatMap(({ sides }, i) =>
       sides.map((side) => ({ side, spread: spreads[i].id, where: where[i] })));
     step('output');
+    if (isRefit()) await afterPaint();
     publish({
       state: 'ready', template: info, pages: sequence.count, units, errors, warnings: withoutReported(warnings, errors),
       // The app and agents keep reading `parts`; `partCount` is the template API's name.

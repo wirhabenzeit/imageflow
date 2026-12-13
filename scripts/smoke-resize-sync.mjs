@@ -14,6 +14,13 @@ const work = await mkdtemp(join(root, '.build', 'resize-sync-'));
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
   env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
 try {
+  // Register before BookFrame mounts so tests can intercept cross-origin frame messages before BookFrame receives them.
+  await app.context().addInitScript(() => {
+    window.__interceptBookMessage = null;
+    window.addEventListener('message', (event) => {
+      if (typeof window.__interceptBookMessage === 'function') window.__interceptBookMessage(event);
+    }, true);
+  });
   const page = await testBook(app, join(work, 'Resize.imageflow'), true);
   await page.locator('main.canvas .book-frame-book[data-current][data-ready]').waitFor();
   await page.locator('.spread-thumbs .book-frame-thumbs[data-current][data-ready]').waitFor();
@@ -79,15 +86,106 @@ try {
       assert.ok(Math.abs(label - sheets[view] * place / box) < .01, view + ': the last sheet’s label is ' + (label - sheets[view] * place / box) + 'px from it at ' + place + 'px');
     }
   }
-  // Resized a lot, a frame is given its new width once the window is at rest, and is unscaled again.
+  // Resized a lot, a frame is replaced at its new width once the window is at rest, and is unscaled again.
   await resize(1500);
   await page.waitForFunction(() => {
-    const frame = document.querySelector('main.canvas .book-frame-book[data-current]');
-    return frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
+    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!frame && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
   });
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(100);
   const label = await page.evaluate(() => { const labels = document.querySelectorAll('main.canvas .sheet-label'); return Number.parseFloat(labels[labels.length - 1].style.top) + 26; });
   assert.ok(Math.abs(label - await last('book')) < 1, 'The labels follow the layout the frame made');
+  // Switching Focus Mode on and off refits via an off-screen replacement iframe instead of resizing the visible
+  // iframe in place (which blinked for a frame while the cross-origin frame repainted at its new width).
+  await page.evaluate(() => {
+    const seen = new Map();
+    const log = window.__focusRefitLog = { inPlaceResizes: 0, frameCount: 0 };
+    const track = () => {
+      const shown = document.querySelector('main.canvas .book-frame-book:not(.book-frame-pending)');
+      if (shown) {
+        const previous = seen.get(shown);
+        if (previous === undefined) { seen.set(shown, shown.clientWidth); log.frameCount = seen.size; }
+        else if (previous !== shown.clientWidth) log.inPlaceResizes++;
+      }
+      requestAnimationFrame(track);
+    };
+    requestAnimationFrame(track);
+  });
+  const focusButton = page.getByRole('button', { name: 'Focus Mode' });
+  const beforeFocus = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('src');
+  await focusButton.click();
+  await page.waitForFunction((previous) => {
+    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!frame && frame.getAttribute('src') !== previous && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
+  }, beforeFocus);
+  const inFocus = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('src');
+  await focusButton.click();
+  await page.waitForFunction((previous) => {
+    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!frame && frame.getAttribute('src') !== previous && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
+  }, inFocus);
+  const focusLog = await page.evaluate(() => window.__focusRefitLog);
+  assert.equal(focusLog.inPlaceResizes, 0, 'Visible book iframe is never resized in place during Focus Mode refits');
+  assert.ok(focusLog.frameCount >= 3, 'Focus Mode on/off swapped in refitted replacement frames');
+
+  // P1: A failed refit keeps the active working preview and discards the failed refit so a later resize can retry.
+  const beforeFail = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('src');
+  await page.evaluate(() => {
+    window.__refitFailureSeen = false;
+    window.__interceptBookMessage = (event) => {
+      if (event.data?.state !== 'ready') return;
+      const frame = [...document.querySelectorAll('main.canvas .book-frame-book')].find((node) => node.contentWindow === event.source);
+      if (!frame || !frame.getAttribute('src')?.includes('refit=')) return;
+      window.__refitFailureSeen = true;
+      window.__interceptBookMessage = null;
+      event.stopImmediatePropagation();
+      window.dispatchEvent(new MessageEvent('message', { origin: event.origin, source: event.source, data: { state: 'error', message: 'Simulated refit error' } }));
+    };
+  });
+  await focusButton.click();
+  await page.waitForFunction(() => window.__refitFailureSeen === true);
+  await page.waitForFunction((previous) => {
+    const current = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!current && current.getAttribute('src') === previous && !document.querySelector('main.canvas .book-frame-book.book-frame-pending');
+  }, beforeFail);
+  // A subsequent resize retries and lands unscaled again.
+  await resize(700);
+  await page.waitForFunction((previous) => {
+    const current = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!current && current.getAttribute('src') !== previous &&
+      current.clientWidth === current.parentElement.clientWidth && !current.style.transform;
+  }, beforeFail);
+  await focusButton.click();
+
+  // P2: A resize while a new revision is rendering is not lost once the new revision becomes visible.
+  await resize(1500);
+  await page.waitForFunction(() => {
+    const current = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!current && current.clientWidth === current.parentElement.clientWidth && !current.style.transform;
+  });
+  const beforeRevision = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('data-revision');
+  await page.evaluate((previousRevision) => {
+    window.__heldReady = null;
+    window.__interceptBookMessage = (event) => {
+      if (event.data?.state !== 'ready') return;
+      const frame = [...document.querySelectorAll('main.canvas .book-frame-book')].find((node) => node.contentWindow === event.source);
+      if (!frame || frame.getAttribute('data-revision') === previousRevision) return;
+      window.__interceptBookMessage = null;
+      event.stopImmediatePropagation();
+      window.__heldReady = () => window.dispatchEvent(new MessageEvent('message', { origin: event.origin, source: event.source, data: event.data }));
+    };
+  }, beforeRevision);
+  if (!await page.locator('.document-settings').evaluate((node) => node.open)) await page.locator('.document-settings > summary').click();
+  await page.locator('.document-settings input[type="checkbox"]').first().click();
+  await page.waitForFunction(() => typeof window.__heldReady === 'function');
+  await resize(900);
+  await page.waitForTimeout(350);
+  await page.evaluate(() => { window.__heldReady(); window.__heldReady = null; });
+  await page.waitForFunction((previousRevision) => {
+    const current = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!current && current.getAttribute('data-revision') !== previousRevision &&
+      current.clientWidth === current.parentElement.clientWidth && !current.style.transform;
+  }, beforeRevision);
   console.log('Labels stay with the artwork in every frame of a window resize.');
 } finally {
   await closeApp(app);

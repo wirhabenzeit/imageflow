@@ -73,7 +73,12 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   // (renderPresentation); the first one starts there. Decided once per revision, so the URL never changes under a frame.
   const shownRef = useRef<string>(undefined);
   const replacing = useMemo(() => view === 'present' && !!shownRef.current, [project, view]);
-  const target = hold ? undefined : origin + '/render/' + project + '?view=' + view + (query && '&' + query) + (replacing ? '&replacement' : '');
+  // Refitting a scaled frame loads a fresh iframe at the new width off-screen so the shown frame stays steady and
+  // scaled until the new layout is painted, instead of resizing the live cross-origin iframe in place and blinking.
+  const [refit, setRefit] = useState<{ id: number; forProject: string }>();
+  const refitCounter = useRef(0);
+  const activeRefit = refit?.forProject === project ? refit.id : 0;
+  const target = hold ? undefined : origin + '/render/' + project + '?view=' + view + (query && '&' + query) + (replacing ? '&replacement' : '') + (activeRefit ? '&refit=' + activeRefit : '');
   const [shown, setShown] = useState<string>();
   shownRef.current = shown;
   // The frame shown before `shown`, kept beneath it for a moment. Without it, a tall book's replacement frame showed
@@ -98,12 +103,11 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   // moved the labels, outlines and scroll position around it. They were out of step by more the further down the book,
   // so resizing the window made the canvas and the thumbnails jump. Instead a frame keeps the width it is laid out at
   // (`box`) while the place it fills changes width, and the app scales it to fit: the picture and what is drawn around
-  // it change together, in one frame of the app. Scaled, the gaps between the sheets, which hold their labels, are
-  // scaled too. So a frame scaled further than `rest` is given the new width once the width is at rest, and lays out
-  // again: the app foretells that layout (refitBookGeometry), and the frame's report of it follows. Its artwork may
-  // be missing for a moment then, while it is drawn anew, which is why a frame is not given every width; past `limit`
-  // it is given the width at once, before the labels no longer fit. The next revision's frame starts at the width of
-  // its place, unscaled. The Inspector's layout previews do the same, so their names move with them.
+  // Scaled, the gaps between the sheets, which hold their labels, are scaled too. So a frame scaled further than
+  // `rest` is replaced once the width is at rest by a fresh iframe laid out at the new width (and past `limit` a
+  // replacement starts right away). The shown frame stays scaled on screen until the replacement has painted, so
+  // switching Focus Mode or resizing the window never blinks. The next revision's frame starts at the width of its
+  // place, unscaled. The Inspector's layout previews do the same, so their names move with them.
   const layout = view === 'book' || view === 'thumbs' || view === 'layouts' ? fit ?? bookLayout[view] : undefined;
   const scaled = view === 'book' ? { rest: [.75, 1.33], limit: [.6, 2] } : { rest: [.9, 1.25], limit: [.8, 1.6] };
   const within = (scale: number, [least, most]: number[]) => scale >= least && scale <= most;
@@ -120,17 +124,30 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     if (!geometry || !frame.box || !width || width === frame.box) return geometry;
     return { ...scaleBookGeometry(geometry, width / frame.box), fitWidth: width };
   }
+  function revertRefit() {
+    const shownRefit = shown ? Number(new URL(shown).searchParams.get('refit')) || 0 : 0;
+    setRefit(shownRefit ? { id: shownRefit, forProject: project } : undefined);
+  }
   const resized = useEffectEvent((width: number, settled: boolean) => {
-    const refit = [...latest.current].filter(([, frame]) => frame.box && !within(width / frame.box, settled ? scaled.rest : scaled.limit));
-    // At rest the frames already show at this width: only one scaled too far has anything left to do.
-    if (settled && !refit.length) return;
+    const shownFrame = shown ? latest.current.get(shown) : undefined;
+    const needsRefit = !!shownFrame?.box && !within(width / shownFrame.box, settled ? scaled.rest : scaled.limit);
+    const refitting = !!target && !!shown && target !== shown && projectOf(target) === projectOf(shown);
+    const pendingFrame = refitting ? latest.current.get(target) : undefined;
+    // Start a replacement iframe when the shown frame is scaled too far and no newer revision is already loading;
+    // if an in-flight refit already laid out at a stale width, replace it once the resize settles.
+    const startRefit = needsRefit && (
+      (!refitting && (!target || target === shown)) ||
+      (settled && refitting && !!pendingFrame?.box && !within(width / pendingFrame.box, scaled.rest))
+    );
+    // If the width returned inside `rest` before an in-flight refit finished (e.g. rapid Focus Mode toggle), drop it.
+    const cancelRefit = settled && refitting && !needsRefit;
+    if (settled && !startRefit && !cancelRefit) return;
     // Before this frame of the app is painted, in which the frames are scaled to the new width.
     flushSync(() => {
       setHostWidth(width);
-      for (const [id, frame] of refit) latest.current.set(id, { ...frame, box: width });
-      if (refit.length) setFrames(Object.fromEntries(latest.current));
-      const frame = shown ? latest.current.get(shown) : undefined;
-      if (shown && frame?.geometry) onGeometry?.(displayed(frame), false, undefined, projectOf(shown));
+      if (startRefit) setRefit({ id: ++refitCounter.current, forProject: project });
+      else if (cancelRefit) revertRefit();
+      if (shown && shownFrame?.geometry) onGeometry?.(displayed(shownFrame), false, undefined, projectOf(shown));
     });
   });
   const mounted = ids.length > 0;
@@ -158,7 +175,14 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     // Finish the visible move before replacing it; intermediate candidates may be superseded. A kept frame has already
     // been prepared and published: going back to it must not wait, or clearing `retiring` would leave it hidden for good.
     if (!frame.published && view === 'book' && performance.now() < animationUntil.current) return;
-    if (!frame.published && frame.status?.state === 'ready' && onPrepared && release?.project !== project) {
+    const sameProject = !!shown && shown !== id && projectOf(shown) === projectOf(id);
+    if (sameProject && frame.status?.state === 'error') {
+      // The same revision's working preview is still on show: keep its render status and editors intact, and discard
+      // the failed refit so a later resize can retry.
+      revertRefit();
+      return;
+    }
+    if (!frame.published && frame.status?.state === 'ready' && onPrepared && !sameProject && release?.project !== project) {
       onPrepared(project);
       return;
     }
@@ -170,12 +194,21 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     // A revision this view failed to render must not hold back the other view, which waits to show it together.
     if (frame.status?.state === 'error') onShown?.(project);
     if (frame.status?.state === 'ready') {
-      if (shown && shown !== id && frame.reorder !== 'ready' && keepsPrevious(frame)) setRetiring(shown);
+      // A refit changes the unscaled gaps between sheets, so keeping the old scaled frame beneath would ghost its
+      // shifted edges; the refit frame waits for paint before reporting ready, so it swaps cleanly on its own.
+      if (sameProject) setRetiring(undefined);
+      else if (shown && shown !== id && frame.reorder !== 'ready' && keepsPrevious(frame)) setRetiring(shown);
       setShown(id);
       onGeometry?.(displayed(frame), frame.reorder !== 'skipped', frame.start, project);
       onShown?.(project);
+      // If the canvas resized while this replacement was rendering so it landed outside `scaled.rest`, queue a refit
+      // at the current width now that it is on show.
+      const width = hostWidthNow.current;
+      if (layout && frame.box && width && width > 0 && !within(width / frame.box, scaled.rest)) {
+        setRefit({ id: ++refitCounter.current, forProject: projectOf(id) });
+      }
     }
-    if (frame.status) onStatus?.(frame.status, project);
+    if (frame.status && !sameProject) onStatus?.(frame.status, project);
     if (frame.status?.state === 'ready' && frame.pictures) onPictures?.(frame.pictures, project);
   }
   const skipReorder = useEffectEvent((id: string, element: HTMLIFrameElement | undefined) => {
@@ -202,7 +235,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
       return;
     }
     if ('type' in data && data.type === 'template') {
-      if (id === target) onTemplate?.(data.template, project);
+      if (id === target && (!shown || projectOf(shown) !== project)) onTemplate?.(data.template, project);
       return;
     }
     const element = refs.current.get(id)!;
@@ -253,7 +286,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     } else return;
 
     if (id === target && !frame.published && !frame.hiding && frame.status && (frame.status.state === 'error' || view === 'cover' || frame.geometry)) {
-      const offsets = (view === 'thumbs' || view === 'book') && shown && frame.status.state === 'ready' && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      const offsets = (view === 'thumbs' || view === 'book') && shown && projectOf(shown) !== project && frame.status.state === 'ready' && !matchMedia('(prefers-reduced-motion: reduce)').matches
         ? reorderOffsets(latest.current.get(shown)?.geometry, frame.geometry) : [];
       if (offsets.length && !frame.reorder) {
         // Prepare the hidden candidate at its previous positions before revealing
