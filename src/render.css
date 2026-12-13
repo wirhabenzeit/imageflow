@@ -63,8 +63,9 @@ html:has(.if-book), html:has(.if-book) body { overflow: hidden; }
   box-shadow: 0 6px 28px #0004;
 }
 :is(.if-view-thumbs, .if-view-layouts) .if-spread-container { box-shadow: 0 1px 3px #0005; }
-/* The previous revision's frame, kept beneath the new one for a moment: the new frame draws the shadows (BookFrame). */
+/* The previous revision's frame, kept beneath the new one for a moment: the new frame draws the shadows and empty cover (BookFrame). */
 html.if-retiring .if-spread-container { box-shadow: none; }
+html.if-retiring .if-cover-sheet.if-cover-unset { visibility: hidden; }
 .if-book .if-sheet {
   position: absolute;
   left: 0;
@@ -174,6 +175,13 @@ html:has(.if-artwork), html:has(.if-print-page), .if-sheet { color-scheme: only 
 /* Preview-frame gutters stay transparent so the host's selection and label layers remain visible. */
 html:has(.if-book) { color-scheme: light dark; }
 html:has(.if-book), html:has(.if-book) body { background: transparent; }
+/* The book view sits below all canvas overlays (App: canvas-artwork-clip), so painting the canvas backdrop inside it
+   lets a replacement frame occlude the retiring frame beneath atomically on its first paint — no double drop shadows
+   or cover-placeholder brightening while the retiring frame catches up or waits to unmount. Matches --canvas-surface. */
+html:has(.if-view-book), html:has(.if-view-book) body { background: #dedede; }
+@media (prefers-color-scheme: dark) {
+  html:has(.if-view-book), html:has(.if-view-book) body { background: #1e1e1e; }
+}
 /* An empty ctx.Text or ctx.Caption in the editor: the placeholder takes the template's own type, dimmed. */
 .if-text-placeholder { opacity: .45; }
 /* The text editor uses a full template spread with only its activated occurrence visible. */
