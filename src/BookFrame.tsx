@@ -124,6 +124,10 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     if (!geometry || !frame.box || !width || width === frame.box) return geometry;
     return { ...scaleBookGeometry(geometry, width / frame.box), fitWidth: width };
   }
+  function revertRefit() {
+    const shownRefit = shown ? Number(new URL(shown).searchParams.get('refit')) || 0 : 0;
+    setRefit(shownRefit ? { id: shownRefit, forProject: project } : undefined);
+  }
   const resized = useEffectEvent((width: number, settled: boolean) => {
     const shownFrame = shown ? latest.current.get(shown) : undefined;
     const needsRefit = !!shownFrame?.box && !within(width / shownFrame.box, settled ? scaled.rest : scaled.limit);
@@ -142,10 +146,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     flushSync(() => {
       setHostWidth(width);
       if (startRefit) setRefit({ id: ++refitCounter.current, forProject: project });
-      else if (cancelRefit) {
-        const shownRefit = Number(new URL(shown!).searchParams.get('refit')) || 0;
-        setRefit(shownRefit ? { id: shownRefit, forProject: project } : undefined);
-      }
+      else if (cancelRefit) revertRefit();
       if (shown && shownFrame?.geometry) onGeometry?.(displayed(shownFrame), false, undefined, projectOf(shown));
     });
   });
@@ -175,6 +176,12 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     // been prepared and published: going back to it must not wait, or clearing `retiring` would leave it hidden for good.
     if (!frame.published && view === 'book' && performance.now() < animationUntil.current) return;
     const sameProject = !!shown && shown !== id && projectOf(shown) === projectOf(id);
+    if (sameProject && frame.status?.state === 'error') {
+      // The same revision's working preview is still on show: keep its render status and editors intact, and discard
+      // the failed refit so a later resize can retry.
+      revertRefit();
+      return;
+    }
     if (!frame.published && frame.status?.state === 'ready' && onPrepared && !sameProject && release?.project !== project) {
       onPrepared(project);
       return;
@@ -194,8 +201,14 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
       setShown(id);
       onGeometry?.(displayed(frame), frame.reorder !== 'skipped', frame.start, project);
       onShown?.(project);
+      // If the canvas resized while this replacement was rendering so it landed outside `scaled.rest`, queue a refit
+      // at the current width now that it is on show.
+      const width = hostWidthNow.current;
+      if (layout && frame.box && width && width > 0 && !within(width / frame.box, scaled.rest)) {
+        setRefit({ id: ++refitCounter.current, forProject: projectOf(id) });
+      }
     }
-    if (frame.status && !(sameProject && frame.status.state === 'ready')) onStatus?.(frame.status, project);
+    if (frame.status && !sameProject) onStatus?.(frame.status, project);
     if (frame.status?.state === 'ready' && frame.pictures) onPictures?.(frame.pictures, project);
   }
   const skipReorder = useEffectEvent((id: string, element: HTMLIFrameElement | undefined) => {
