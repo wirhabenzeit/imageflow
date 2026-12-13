@@ -37,7 +37,7 @@ The sidebar, on the left, holds the spread list and book settings. The Inspector
 
 The Assets strip at the bottom holds the book's assets in its **Photos**, **Texts** and **Files** tabs. Toggle it with **View → Show/Hide Assets** (⌥⌘3). **Files**, shown when the template has file parameters or the book holds files, is a plain list of those files, such as GPX tracks, each with its macOS document icon. It has the same search, filters and actions as **Assets → Manage Assets…**, which lists every asset, and **Import…** or a drop from Finder adds files of the types the template accepts. Select an asset and press Space, or double-click it, for Quick Look. **Assets → Photos → Sort Photos By** and **Group Photos**, in the menu bar or the strip's **View** menu, control the photo list. On the **Texts** tab the strip's **View** menu has **Sort Texts By**: **Name**, or **Import Order**, the order the texts were added in. **Filter** narrows the list, for instance to unused photos or to Lightroom photos of four stars or more (see [Marks and filters](books-and-sources.md#marks-and-filters)).
 
-Drag dividers to resize panels. With a divider focused, use arrow keys to resize or Home to reset; double-clicking also resets it. Past the smallest size, an arrow key makes the panel compact; on a compact panel’s handle, arrow keys expand or hide it. Sizes are remembered on this Mac.
+Drag dividers to resize panels. With a divider focused, use arrow keys to resize or Home to reset; double-clicking also resets it. On a compact panel’s edge, arrow keys expand or hide it. Sizes are remembered on this Mac.
 
 ## Canvas and presentation
 

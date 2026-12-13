@@ -254,7 +254,7 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
     window.addEventListener('pointercancel', end);
     window.addEventListener('blur', end);
   };
-  // Arrow keys step through the same modes as a drag: past the smallest size into compact, then hidden, and back.
+  // Arrow keys on a compact or hidden panel's edge step through the same modes as a drag.
   const step = (side: Edge, grow: boolean) => {
     if (focusMode) return false;
     const mode = panelMode(effective, side);
@@ -336,7 +336,7 @@ export function usePanels(resizing = false, beforeChange?: (side: Edge) => void)
         onPointerDown={event => drag(side, event, true)} onContextMenu={event => void menu(side, event)} />}
     </> : edge || null;
     return { props, handle, reveal, visible, expanded: mode === 'expanded', mode,
-      divider: { drag: (event: React.PointerEvent) => drag(side, event), step: (grow: boolean) => step(side, grow),
+      divider: { drag: (event: React.PointerEvent) => drag(side, event),
         menu: (event: React.MouseEvent) => void menu(side, event) } };
   }
   const resize = (side: Side, size: number) => setPanels((value) => {
@@ -370,10 +370,10 @@ export function PanelButton({ side, mode, toggle, choose, shortcut, disabled }: 
     </ActionMenu>
   </div>;
 }
-type DividerModes = { drag: (event: PointerEvent<HTMLDivElement>) => void; step: (grow: boolean) => boolean; menu: (event: React.MouseEvent) => void };
+type DividerModes = { drag: (event: PointerEvent<HTMLDivElement>) => void; menu: (event: React.MouseEvent) => void };
 export function PanelDivider({ side, size, maximum = limits[side][1], resize, onResizing, modes }: {
   side: Side; size: number; maximum?: number; resize: (side: Side, size: number) => void; onResizing: (active: boolean) => void;
-  // For a panel at the window's edge: dragging and arrow keys pass through its modes (usePanels).
+  // For a panel at the window's edge: dragging passes through its modes (usePanels).
   modes?: DividerModes;
 }) {
   const [drag, setDrag] = useState<{ at: number; size: number }>();
@@ -393,13 +393,11 @@ export function PanelDivider({ side, size, maximum = limits[side][1], resize, on
     onContextMenu={modes?.menu}
     onDoubleClick={() => resize(side, defaults[side])} onKeyDown={(event) => {
       if (event.key === 'Home') { event.preventDefault(); resize(side, defaults[side]); }
-      // An arrow key moves the divider its way, as a drag does, and past the smallest size collapses the panel.
+      // An arrow key moves the divider its way, as a drag does. It stops at the smallest size rather than collapse the
+      // panel, which would take the divider, and the keyboard focus, away while the key is held.
       const forward = horizontal ? 'ArrowDown' : 'ArrowRight', back = horizontal ? 'ArrowUp' : 'ArrowLeft';
       if (event.key === forward || event.key === back) {
-        event.preventDefault();
-        const change = (event.key === forward ? 10 : -10) * growth[side];
-        if (change < 0 && modes && Math.min(size, maximum) <= limits[side][0] && modes.step(false)) return;
-        resize(side, Math.min(size, maximum) + change);
+        event.preventDefault(); resize(side, Math.min(size, maximum) + (event.key === forward ? 10 : -10) * growth[side]);
       }
     }} />;
 }
