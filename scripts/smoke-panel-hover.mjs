@@ -232,6 +232,46 @@ try {
   assert.equal(await sidebarButton.getAttribute('aria-pressed'), 'false');
   await sidebarButton.click();
   await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
+  // Switching the Inspector between expanded and compact keeps both modes' layout preview frames mounted so
+  // resizing across the threshold never blanks the previews or jumps the section below them.
+  await setMode('Inspector', 'Expanded');
+  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.placed').waitFor();
+  await page.locator('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]').waitFor();
+  await page.evaluate(() => {
+    window.__expandedLayoutFrame = document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]');
+    window.__layoutPickerWaiting = false;
+    window.__layoutPickerObserver = new MutationObserver(() => {
+      const picker = document.querySelector('[data-panel="right"] .layout-picker');
+      if (picker && !picker.classList.contains('placed')) window.__layoutPickerWaiting = true;
+    });
+    window.__layoutPickerObserver.observe(document.querySelector('[data-panel="right"]'), { subtree: true, attributes: true, attributeFilter: ['class'] });
+  });
+  await setMode('Inspector', 'Compact');
+  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.placed').waitFor();
+  await page.locator('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]').waitFor();
+  await page.evaluate(() => {
+    window.__compactLayoutFrame = document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]');
+  });
+  await setMode('Inspector', 'Expanded');
+  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.placed').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]') === window.__expandedLayoutFrame),
+    true, 'expanding the Inspector reuses its mounted layout previews without reloading');
+  await setMode('Inspector', 'Compact');
+  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.placed').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]') === window.__compactLayoutFrame),
+    true, 'collapsing the Inspector reuses its mounted compact layout previews without reloading');
+  assert.equal(await page.evaluate(() => { window.__layoutPickerObserver.disconnect(); return window.__layoutPickerWaiting; }),
+    false, 'layout picker never fell back to waiting while switching between expanded and compact');
+  // Changing the selected spread while in Compact discards the hidden Expanded cache so reopening Expanded never shows
+  // the previous spread's previews or clickable buttons.
+  const otherSpread = page.locator('.spread-thumbs .spread-thumb:not([aria-current="page"])').first();
+  await otherSpread.click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-panel="right"] .layout-picker-frames[hidden]').length === 0);
+  await setMode('Inspector', 'Expanded');
+  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.placed').waitFor();
+  await page.locator('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]') !== window.__expandedLayoutFrame),
+    true, 'reopening Expanded after selecting another spread renders fresh previews instead of reusing stale ones');
   // Resizing a panel pinned in Focus Mode keeps its saved mode.
   await setMode('Inspector', 'Hidden');
   await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });

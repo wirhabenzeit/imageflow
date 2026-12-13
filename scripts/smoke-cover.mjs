@@ -159,6 +159,18 @@ try {
   await waitCover((cover) => cover === undefined, 'Undo did not take the cover layout back.');
   await window.getByRole('button', { name: 'Choose a cover layout', exact: true }).waitFor();
   await window.locator(coverReady).waitFor();
+  // The book frame paints the canvas backdrop itself so a replacement occludes the retiring frame atomically (no double
+  // drop shadows or cover-placeholder flash), and a retiring frame hides an unset cover placeholder too (for thumbs).
+  const canvasBg = await window.locator('.canvas').evaluate((node) => getComputedStyle(node).backgroundColor);
+  const frameCheck = await window.frameLocator(coverReady).locator('.if-cover-sheet.if-cover-unset').evaluate((node) => {
+    const bodyBg = getComputedStyle(document.body).backgroundColor;
+    document.documentElement.classList.add('if-retiring');
+    const retiringVisibility = getComputedStyle(node).visibility;
+    document.documentElement.classList.remove('if-retiring');
+    return { bodyBg, retiringVisibility };
+  });
+  assert.equal(frameCheck.bodyBg, canvasBg, 'book frame paints the canvas backdrop');
+  assert.equal(frameCheck.retiringVisibility, 'hidden', 'retiring frame hides the unset cover placeholder');
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true }).click();
   await onCover(window, '[data-box="hero"]').waitFor();
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true, checked: true }).waitFor();

@@ -71,9 +71,34 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
   const key = layoutPreviewKey(summary, template, spread) + ':' + (page ?? '');
   const [preview, setPreview] = useState(() => ({ key, project: summary.id }));
   if (preview.key !== key) setPreview({ key, project: summary.id });
-  const [geometry, setGeometry] = useState<BookGeometry>();
+  // Keep each mode's frame and geometry mounted once ready for the current preview key, so dragging or peeking between
+  // the expanded Inspector and its compact rail shows the previews already drawn instead of blanking out and jumping.
+  // If the preview key changes while a mode is hidden (or before it finished rendering), discard that mode's cache so
+  // switching back never shows stale artwork or clickable buttons from a previous spread.
+  type ModeCache = { mounted: boolean; key?: string; ready: boolean; geometry?: BookGeometry; failed: boolean };
+  const emptyCache: ModeCache = { mounted: false, key: undefined, ready: false, geometry: undefined, failed: false };
+  const [expanded, setExpanded] = useState<ModeCache>(() => ({ mounted: !compact, key: !compact ? key : undefined, ready: false, failed: false }));
+  const [compactMode, setCompactMode] = useState<ModeCache>(() => ({ mounted: !!compact, key: compact ? key : undefined, ready: false, failed: false }));
+  if (!compact) {
+    if (!expanded.mounted) setExpanded({ mounted: true, key, ready: false, geometry: undefined, failed: false });
+    else if (expanded.key !== key) setExpanded((current) => ({ ...current, key, ready: false }));
+    if (compactMode.mounted && (compactMode.key !== key || !compactMode.ready)) setCompactMode(emptyCache);
+  } else {
+    if (!compactMode.mounted) setCompactMode({ mounted: true, key, ready: false, geometry: undefined, failed: false });
+    else if (compactMode.key !== key) setCompactMode((current) => ({ ...current, key, ready: false }));
+    if (expanded.mounted && (expanded.key !== key || !expanded.ready)) setExpanded(emptyCache);
+  }
+  const active = compact ? compactMode : expanded;
+  const geometry = active.geometry;
   // Previews that failed to render leave the named buttons to choose from.
-  const [failed, setFailed] = useState(false);
+  const failed = active.failed;
+  const recordEditedOnPage = (next?: BookGeometry) => {
+    // Each preview is a sheet of its layout (`spread` is the layout's ID), drawn with this spread's content.
+    for (const { spread: definition } of next?.sheets ?? []) {
+      if (Object.hasOwn(template.spreads, definition)) editedOnPage.set(layoutKey(summary.templateHash, definition),
+        [...settingsOnPage(next!.targets.filter((target) => target.spread === definition), template.spreads[definition])]);
+    }
+  };
   const families = template.layoutFamilies ?? {};
   const familyOf = (id: string) => pickerFamily(template.spreads, id, families);
   const name = (id: string) => id === '__blank__' ? 'Blank page' : familyOf(id) ? families[familyOf(id)!].label : template.spreads[id].label;
@@ -109,16 +134,28 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
         </span>
       </button>;
     })}
-    <BookFrame project={preview.project} view="layouts" hold={hold} fit={compact ? compactLayouts : undefined}
-      query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '') + (compact ? '&compact' : '')}
-      title="Layout previews" onStatus={(status) => setFailed(status.state === 'error')} onGeometry={(next) => {
-        setGeometry(next);
-        // Each preview is a sheet of its layout (`spread` is the layout's ID), drawn with this spread's content.
-        for (const { spread: definition } of next?.sheets ?? []) {
-          if (Object.hasOwn(template.spreads, definition)) editedOnPage.set(layoutKey(summary.templateHash, definition),
-            [...settingsOnPage(next!.targets.filter((target) => target.spread === definition), template.spreads[definition])]);
-        }
-      }} />
+    {expanded.mounted && <div className="layout-picker-frames" hidden={compact}>
+      <BookFrame project={preview.project} view="layouts" hold={hold || compact}
+        query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '')}
+        title="Layout previews"
+        onStatus={(status) => setExpanded((current) => ({ ...current, failed: status.state === 'error' }))}
+        onShown={() => setExpanded((current) => current.key === key ? { ...current, ready: true } : current)}
+        onGeometry={(next) => {
+          setExpanded((current) => ({ ...current, geometry: next }));
+          recordEditedOnPage(next);
+        }} />
+    </div>}
+    {compactMode.mounted && <div className="layout-picker-frames" hidden={!compact}>
+      <BookFrame project={preview.project} view="layouts" hold={hold || !compact} fit={compactLayouts}
+        query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '') + '&compact'}
+        title="Layout previews"
+        onStatus={(status) => setCompactMode((current) => ({ ...current, failed: status.state === 'error' }))}
+        onShown={() => setCompactMode((current) => current.key === key ? { ...current, ready: true } : current)}
+        onGeometry={(next) => {
+          setCompactMode((current) => ({ ...current, geometry: next }));
+          recordEditedOnPage(next);
+        }} />
+    </div>}
   </div>;
 }
 
@@ -405,15 +442,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       </li>;
     })}
   </ul>;
-  if (compact) {
-    return <aside className="inspector inspector-compact" aria-label="Inspector">
-      <fieldset disabled={!writable}>
-        {layoutPicker}
-        {contentList}
-      </fieldset>
-    </aside>;
-  }
-  if (source) {
+  if (!compact && source) {
     return <aside className="inspector" aria-label="Inspector">
       {header}
       <SourceInspector summary={summary} source={source} template={template} render={render} usage={usage} writable={writable}
@@ -428,16 +457,16 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   // A layout whose page settings are not known yet keeps this spread's fields as they were, not editable.
   // A layout without settings holds nothing: no empty section meanwhile.
   const settingsFields = held !== undefined ? held && <fieldset disabled>{held}</fieldset> : (heldSettings.current = { key: sectionKey, section: fields }).section;
-  return <aside className="inspector" aria-label="Inspector">
-    {header}
+  return <aside className={compact ? 'inspector inspector-compact' : 'inspector'} aria-label="Inspector">
+    {!compact && header}
     <fieldset disabled={!writable}>
-      {template && <PanelSection id="inspector.layout" title="Layout">
-        {!definition && spread.definition && <p className="error-text">{cover ? 'The cover' : 'This spread'} uses a layout the template no longer has: {spread.definition}.</p>}
+      {template && <PanelSection id="inspector.layout" title="Layout" alwaysOpen={compact}>
+        {!compact && !definition && spread.definition && <p className="error-text">{cover ? 'The cover' : 'This spread'} uses a layout the template no longer has: {spread.definition}.</p>}
         {layoutPicker}
       </PanelSection>}
       {/* The selection's own settings, the layout's variant first: a sibling of Layout, so collapsing the layout
           choice leaves them in reach. */}
-      {template && definition && (familyPicker || settingsFields) && <PanelSection id="inspector.settings" title={cover ? 'Cover settings' : selectedPage ? 'Page settings' : 'Spread settings'}
+      {!compact && template && definition && (familyPicker || settingsFields) && <PanelSection id="inspector.settings" title={cover ? 'Cover settings' : selectedPage ? 'Page settings' : 'Spread settings'}
         summaryProps={settingIds.length === 0 ? undefined : { onKeyDown: contextMenuKey, onContextMenu: async (event) => {
           event.preventDefault();
           // Only the settings this section shows, and only while one of them differs from its default: what is edited on the page stays.
@@ -450,13 +479,13 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
         {settingsFields}
       </PanelSection>}
       {template && (contents.length > 0 || marked.length > 0) && <PanelSection id="inspector.contents" title={cover ? 'On the cover' : selectedPage ? 'On this page' : 'On this spread'}
-        className="spread-contents">
+        className="spread-contents" alwaysOpen={compact}>
         {contentList}
       </PanelSection>}
-      {template && (kept.length > 0 || keptSettings.length > 0) && <KeptContent summary={summary} spread={sheet} template={template}
+      {!compact && template && (kept.length > 0 || keptSettings.length > 0) && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={keptOpen} setExpanded={setKeptOpen} kept={kept} label={keptLabel} settings={keptSettings} writable={writable} place={place}
         discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), (item.items ? item.label : name) + ' removed from ' + (cover ? 'the cover' : 'this spread'), true)} />}
-      {template && replaced.length > 0 && <KeptContent summary={summary} spread={sheet} template={template}
+      {!compact && template && replaced.length > 0 && <KeptContent summary={summary} spread={sheet} template={template}
         expanded={replacedOpen} setExpanded={setReplacedOpen} kept={replaced} label={String(replaced.length)} settings={[]} writable={writable} place={place} replaced
         discard={(item, name) => changeSpread((current) => discardKeptContent(current, item), name + ' discarded', true)} />}
 

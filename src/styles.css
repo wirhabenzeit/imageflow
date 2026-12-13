@@ -175,6 +175,9 @@ body { margin: 0; }
 .canvas-artwork-clip { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
 .canvas-artwork { position: absolute; inset: 0 auto auto 0; width: var(--canvas-fit-width);
   transform-origin: top left; transform: scale(var(--canvas-zoom, 1)); }
+.canvas-artwork .book-frame { z-index: 1; }
+/* Prepare replacements and hold the retiring frame behind the displayed book artwork, without tinting it. */
+.canvas-artwork .book-frame-pending { z-index: 0; }
 .sheet-label { position: absolute; display: flex; align-items: center; height: 20px; font-size: 12px; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; }
 .sheet-label.selected { color: var(--selection-ink); font-weight: 500; }
 .sheet-selection, .sheet-hover, .guides, .box-highlight, .active-spread-page { position: absolute; pointer-events: none; }
@@ -282,6 +285,8 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 /* Layout picker: the template renders the spread in each layout; buttons sit under a transparent frame. */
 .layout-picker { position: relative; margin: 0 -6px; }
 .layout-picker:not(.placed) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0 6px; }
+.layout-picker-frames { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.layout-picker-frames[hidden] { display: none; }
 .layout-picker .book-frame { z-index: 1; }
 .layout-picker.waiting .layout-option { visibility: hidden; }
 .layout-picker .book-frame-pending { opacity: 0; }
@@ -1554,6 +1559,9 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .inspector-host[data-mode="compact"]:not([data-preview]) { border-left: 1px solid var(--edge); }
 .inspector-host[data-mode="compact"]:not([data-preview]) > .inspector { width: 100%; }
 .studio .inspector.inspector-compact { padding: 8px 2px 12px 10px; background: var(--sidebar-surface); scrollbar-gutter: auto; scrollbar-width: none; }
+.inspector.inspector-compact .panel-section { padding: 0; border-top: 0; }
+.inspector.inspector-compact .panel-section > summary { display: none; }
+.inspector.inspector-compact .panel-section[open] > :last-child { padding-bottom: 0; }
 .inspector-compact .layout-picker { margin: 0; }
 .inspector-compact .layout-option-label { display: none; }
 .inspector-compact .layout-option.layout-unavailable::before { inset: 4px; }
