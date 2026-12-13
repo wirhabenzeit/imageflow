@@ -173,8 +173,10 @@ export function SourceInspector({ summary, source, template, render, usage, writ
     </details>
     {/* One way to open a text: in the app that owns it, such as Obsidian, or else in the default app. A text shown
         from its copy in the book has no file to open on this Mac: editing it asks to copy it into the book, which gives
-        up the link, so Locate… stands beside it to keep the link on this Mac (ADR 0015). */}
-    {writable && (mirrored ? <div className="si-actions">
+        up the link, so Locate… stands beside it to keep the link on this Mac (ADR 0015). While the book cannot be
+        edited, such as during a reload after a template edit, the actions stay in place, disabled: removing them moved
+        the Preview below up and back. */}
+    <fieldset className="si-action-group" disabled={!writable}>{mirrored ? <div className="si-actions">
       <button type="button" title="The original is not on this Mac" onClick={() => {
         setOpenError('');
         if (window.imageflow) void openMarkdown(window.imageflow, { id: source.id }).then((result) => { if ('error' in result) setOpenError(result.error); }, () => setOpenError('Could not open the Markdown editor.'));
@@ -194,7 +196,7 @@ export function SourceInspector({ summary, source, template, render, usage, writ
     }}>{openInLabel(summary.sources['markdown:' + source.id].openIn!)}</button> : <button type="button" onClick={() => {
       setOpenError('');
       void window.imageflow?.documentAction('text', source.id).then((result) => { if ('error' in result) setOpenError(result.error); });
-    }}>{commandLabel('asset-open')}</button>)}
+    }}>{commandLabel('asset-open')}</button>}</fieldset>
     {openError && <p role="alert" className="error-text">{openError}</p>}
     {html !== undefined && <details open><summary>Preview</summary>
       <TextPreview html={html} quickLook={quickLook} />
