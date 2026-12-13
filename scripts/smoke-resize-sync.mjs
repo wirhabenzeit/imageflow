@@ -79,15 +79,47 @@ try {
       assert.ok(Math.abs(label - sheets[view] * place / box) < .01, view + ': the last sheet’s label is ' + (label - sheets[view] * place / box) + 'px from it at ' + place + 'px');
     }
   }
-  // Resized a lot, a frame is given its new width once the window is at rest, and is unscaled again.
+  // Resized a lot, a frame is replaced at its new width once the window is at rest, and is unscaled again.
   await resize(1500);
   await page.waitForFunction(() => {
-    const frame = document.querySelector('main.canvas .book-frame-book[data-current]');
-    return frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
+    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!frame && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
   });
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(100);
   const label = await page.evaluate(() => { const labels = document.querySelectorAll('main.canvas .sheet-label'); return Number.parseFloat(labels[labels.length - 1].style.top) + 26; });
   assert.ok(Math.abs(label - await last('book')) < 1, 'The labels follow the layout the frame made');
+  // Switching Focus Mode on and off refits via an off-screen replacement iframe instead of resizing the visible
+  // iframe in place (which blinked for a frame while the cross-origin frame repainted at its new width).
+  await page.evaluate(() => {
+    const seen = new Map();
+    const log = window.__focusRefitLog = { inPlaceResizes: 0, frameCount: 0 };
+    const track = () => {
+      const shown = document.querySelector('main.canvas .book-frame-book:not(.book-frame-pending)');
+      if (shown) {
+        const previous = seen.get(shown);
+        if (previous === undefined) { seen.set(shown, shown.clientWidth); log.frameCount = seen.size; }
+        else if (previous !== shown.clientWidth) log.inPlaceResizes++;
+      }
+      requestAnimationFrame(track);
+    };
+    requestAnimationFrame(track);
+  });
+  const focusButton = page.getByRole('button', { name: 'Focus Mode' });
+  const beforeFocus = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('src');
+  await focusButton.click();
+  await page.waitForFunction((previous) => {
+    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!frame && frame.getAttribute('src') !== previous && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
+  }, beforeFocus);
+  const inFocus = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('src');
+  await focusButton.click();
+  await page.waitForFunction((previous) => {
+    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    return !!frame && frame.getAttribute('src') !== previous && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
+  }, inFocus);
+  const focusLog = await page.evaluate(() => window.__focusRefitLog);
+  assert.equal(focusLog.inPlaceResizes, 0, 'Visible book iframe is never resized in place during Focus Mode refits');
+  assert.ok(focusLog.frameCount >= 3, 'Focus Mode on/off swapped in refitted replacement frames');
   console.log('Labels stay with the artwork in every frame of a window resize.');
 } finally {
   await closeApp(app);
