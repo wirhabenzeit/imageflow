@@ -272,6 +272,29 @@ try {
   await page.locator('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]').waitFor();
   assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]') !== window.__expandedLayoutFrame),
     true, 'reopening Expanded after selecting another spread renders fresh previews instead of reusing stale ones');
+  // The compact Sidebar skips page numbers and reuses mounted expanded/compact thumbnail frames without reloading.
+  assert.equal(await page.locator('[data-panel="left"][data-mode="compact"] .spread-thumb-label').first().isVisible(), false,
+    'compact Sidebar hides page numbers and spread names');
+  await page.locator('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]').waitFor();
+  await page.evaluate(() => {
+    window.__compactThumbsFrame = document.querySelector('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]');
+  });
+  await setMode('Sidebar', 'Expanded');
+  await page.locator('[data-panel="left"][data-mode="expanded"] .spread-thumbs.placed').waitFor();
+  await page.locator('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]').waitFor();
+  await page.evaluate(() => {
+    window.__expandedThumbsFrame = document.querySelector('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]');
+  });
+  await setMode('Sidebar', 'Compact');
+  await page.locator('[data-panel="left"][data-mode="compact"] .spread-thumbs.placed').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]') === window.__compactThumbsFrame),
+    true, 'collapsing the Sidebar reuses its mounted compact thumbnail frame without reloading');
+  await setMode('Sidebar', 'Expanded');
+  await page.locator('[data-panel="left"][data-mode="expanded"] .spread-thumbs.placed').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]') === window.__expandedThumbsFrame),
+    true, 'expanding the Sidebar reuses its mounted expanded thumbnail frame without reloading');
+  await setMode('Sidebar', 'Compact');
+  await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
   // Resizing a panel pinned in Focus Mode keeps its saved mode.
   await setMode('Inspector', 'Hidden');
   await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });

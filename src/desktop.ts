@@ -552,6 +552,8 @@ export const bookLayout: Record<BookView, { pad: number; gap: number; columns?: 
 };
 // The layout previews in the compact Inspector: one column, without the names beneath.
 export const compactLayouts = { pad: 4, gap: 8, columns: 1, columnGap: 0 };
+// The spread thumbnails in the compact Sidebar: one column, without the page numbers beneath.
+export const compactThumbs: { pad: number; gap: number; columns?: number; columnGap?: number } = { pad: 8, gap: 10 };
 export type Rect = { x: number; y: number; width: number; height: number };
 // Posted by a book frame after layout. Coordinates are relative to the frame document. `columns` is set when the
 // book view is laid out as a grid; the frame fits the canvas width and reports the height of all rows.
