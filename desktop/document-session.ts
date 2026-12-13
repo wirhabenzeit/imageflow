@@ -2070,7 +2070,9 @@ export class DocumentSession {
       let reported = false;
       try {
         await this.run(async () => {
-          this.notify({ building: true, ...(photos ? { photos } : {}) });
+          // Photos whose previews came or that changed in their source leave the book's files as they were: the editor
+          // keeps its controls as they are while it renders them (quiet), as for texts changed outside the app.
+          this.notify({ building: true, ...(photos ? { photos, quiet: true } : {}) });
           try { this.notify({ value: await this.reload() }); }
           catch (error) { reported = true; this.notify({ error: error instanceof Error ? error.message : String(error) }); throw error; }
         });
