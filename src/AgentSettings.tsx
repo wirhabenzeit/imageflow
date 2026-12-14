@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import type { DesktopApi, McpApps, McpClientTarget, McpInstalled, McpSettings } from './desktop';
 
@@ -15,8 +15,15 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
   const [agentApps, setAgentApps] = useState<McpApps>();
   const [copied, setCopied] = useState(false);
   // Read again on focus: Claude Desktop finishes its install in its own window, and apps can remove ImageFlow.
+  const latestRead = useRef(0);
   const refreshApps = useCallback(() => {
-    void api?.mcpApps().then((result) => { if ('value' in result) setAgentApps(result.value); });
+    const read = ++latestRead.current;
+    void api?.mcpApps().then((result) => {
+      if (read !== latestRead.current) return;
+      // When the apps cannot be read, every row still offers Add.
+      if ('value' in result) setAgentApps(result.value);
+      else setAgentApps((known) => known ?? { installed: {}, icons: {} });
+    });
   }, [api]);
   useEffect(() => {
     refreshApps();
@@ -65,15 +72,15 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
   /** A check for an app that has ImageFlow, and otherwise the one button that gets it there. */
   function state(target: typeof apps[number][0], name: string, installed: McpInstalled) {
     const found = installed[target];
-    const add = 'Add to ' + name;
+    const verb = found === 'outdated' ? 'Update' : found === 'off' ? 'Reinstall' : 'Add';
     // Claude Code's plugin brings the connection itself, so there is nothing to add again.
     if (found === 'plugin') return <span className="agent-check" role="img" aria-label="Plugin installed" title="Installed as a plugin"><Icon name="check" size={16} /></span>;
-    if (found === 'added') return <button className="agent-check" disabled={busy} aria-label={add + ' again'} title="Added. Click to add again."
+    if (found === 'added') return <button className="agent-check" disabled={busy} aria-label={'Add to ' + name + ' again'} title="Added. Click to add again."
       onClick={() => void install(target)}><Icon name="check" size={16} /></button>;
     const problem = found === 'outdated' ? 'Added for another copy of ImageFlow' : found === 'off' ? 'Turned off in Claude Desktop' : undefined;
     return <>
       {problem && <span className="status-dot status-dot-attention" role="img" aria-label={problem} title={problem} />}
-      <button disabled={busy} aria-label={add} title={problem} onClick={() => void install(target)}>{found === 'outdated' ? 'Update' : found === 'off' ? 'Reinstall' : 'Add'}</button>
+      <button disabled={busy} aria-label={verb + (verb === 'Add' ? ' to ' : ' in ') + name} title={problem} onClick={() => void install(target)}>{verb}</button>
     </>;
   }
 

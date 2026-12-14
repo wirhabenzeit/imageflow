@@ -2370,13 +2370,13 @@ async function installMcp(target: McpClientTarget) {
   }
   if (target === 'codex') {
     const codex = await findCodex();
-    if (!codex) throw new Error('Neither the ChatGPT desktop app nor the Codex CLI was found. Install one, or use the configuration under Other agents.');
+    if (!codex) throw new Error('Neither the ChatGPT desktop app nor the Codex CLI was found. Install one, or use the configuration from Other apps.');
     await addToCodex(codex, launch);
     return 'Start a new task to load ImageFlow.';
   }
   if (target === 'claude-code') {
     const claude = await findClaudeCode();
-    if (!claude) throw new Error('Claude Code was not found. Install it, or use the configuration under Other agents.');
+    if (!claude) throw new Error('Claude Code was not found. Install it, or use the configuration from Other apps.');
     await addToClaudeCode(claude, launch);
     return 'Start a new session to load ImageFlow.';
   }

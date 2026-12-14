@@ -43,7 +43,8 @@ test('installed agents are read from each app’s own files', async (t) => {
   await write(manifest, { server: { mcp_config: { args: ['server/imageflow-mcp.sh', launch.command, ...launch.args] } } });
   const toml = (command: string) => `[mcp_servers.imageflow]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(launch.args)}\n\n[mcp_servers.imageflow.env]\nELECTRON_RUN_AS_NODE = "1"\n`;
   await write('.codex/config.toml', toml(launch.command));
-  await write('.claude/plugins/installed_plugins.json', { plugins: { 'imageflow@imageflow': [] } });
+  const plugin = (...scopes: string[]) => write('.claude/plugins/installed_plugins.json', { version: 2, plugins: { 'imageflow@imageflow': scopes.map((scope) => ({ scope })) } });
+  await plugin('user');
   assert.deepEqual(await installedAgents(launch, folders), { claude: 'added', codex: 'added', 'claude-code': 'plugin' });
 
   await write(`appData/Claude/Claude Extensions Settings/${extension}.json`, { isEnabled: false });
@@ -51,6 +52,20 @@ test('installed agents are read from each app’s own files', async (t) => {
   await appendFile(join(home, '.codex/config.toml'), `\n[mcp_servers.other]\ncommand = ${JSON.stringify(launch.command)}\n`);
   await write('.claude.json', { mcpServers: { imageflow: launch } });
   assert.deepEqual(await installedAgents(launch, folders), { claude: 'off', codex: 'outdated', 'claude-code': 'added' });
+
+  // A copy in ~/Applications has the /Applications paths inside its own, and a comment is not an entry.
+  const nested = bridgeLaunch('/Users/me' + launch.command, '/Users/me' + launch.args[0], launch.args[2]);
+  await write('.codex/config.toml', `[mcp_servers.imageflow]\n# ${[launch.command, ...launch.args].map((part) => JSON.stringify(part)).join(' ')}\ncommand = '${nested.command}'\nargs = ${JSON.stringify(nested.args)}\n`);
+  assert.equal((await installedAgents(launch, folders)).codex, 'outdated');
+  assert.equal((await installedAgents(nested, folders)).codex, 'added');
+
+  await write('.claude.json', { mcpServers: { imageflow: { command: launch.command, args: 1 } } });
+  assert.equal((await installedAgents(launch, folders))['claude-code'], 'outdated');
+  await write('.claude.json', {});
+  for (const scopes of [[], ['project', 'local']]) {
+    await plugin(...scopes);
+    assert.equal((await installedAgents(launch, folders))['claude-code'], undefined);
+  }
 });
 
 test('the Claude Desktop extension is a valid archive whose launcher starts the app bridge', async (t) => {

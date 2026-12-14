@@ -16,7 +16,7 @@ A checkmark marks each app that already has ImageFlow, read from the app's own f
 
 **Other apps:** **Copy** puts a generic `mcpServers.imageflow` stdio configuration on the clipboard.
 
-New books carry that skill in `.claude/skills/imageflow-templates/`, so Claude Code started in a book folder finds it without an install. Claude Code can instead install the ImageFlow plugin from this repository (`.claude-plugin/`: the MCP server for an app in `/Applications` or `~/Applications`, plus the [template skill](../skills/imageflow-templates/SKILL.md)):
+New books carry the [template skill](../skills/imageflow-templates/SKILL.md) in `.claude/skills/imageflow-templates/`, so Claude Code started in a book folder finds it without an install. Claude Code can instead install the ImageFlow plugin from this repository (`.claude-plugin/`: the MCP server for an app in `/Applications` or `~/Applications`, plus that skill):
 
 ```
 /plugin marketplace add wirhabenzeit/imageflow
@@ -41,7 +41,7 @@ The configuration contains absolute paths, and `~` above stands for your home fo
 
 **Access:** turn on **Agent access**. No book has to be open for that: agents reach the books that are open when they call, and can change the editable ones. Keep ImageFlow open while using its tools. Settings is a separate window, so the book stays editable while it is open.
 
-The pane shows attached client names. Clearing the checkbox closes their app connections and removes the connection file. Selecting it again creates new credentials at the same path. An installed bridge reads the current connection file before each call, so agents reconnect without being set up again.
+The pane shows attached client names. Turning access off closes their app connections and removes the connection file. Turning it on again creates new credentials at the same path. An installed bridge reads the current connection file before each call, so agents reconnect without being set up again.
 
 Access is remembered until you turn it off. Quitting ImageFlow closes the connection and removes the connection file; the next launch writes a new one with new credentials, and the existing client configuration reconnects. Agents reach only the books open at the time, and each reopened book gets a new book handle. While ImageFlow is not running, or access is off, calls fail with `CONNECTION_UNAVAILABLE`.
 

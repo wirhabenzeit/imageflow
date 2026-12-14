@@ -109,7 +109,7 @@ export function zip(entries: { name: string; data: Buffer; mode?: number }[]) {
 
 function run(file: string, args: string[], timeout = 10000) {
   // A CLI installed through npm finds `node` beside itself; a GUI app's PATH does not include that folder.
-  const env = { ...process.env, PATH: [dirname(file), process.env.PATH].join(delimiter) };
+  const env = { ...process.env, PATH: [dirname(file), process.env.PATH].filter(Boolean).join(delimiter) };
   return new Promise<string>((resolve, reject) => {
     execFile(file, args, { env, timeout, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) reject(new Error((stderr || stdout || error.message).trim()));
@@ -166,6 +166,15 @@ export async function addToClaudeCode(claude: string, launch: McpLaunch) {
 
 // ---- What is already set up ----
 
+/** The string values of a TOML excerpt, outside comments. Whole values, because one app path can contain another. */
+function tomlStrings(text: string) {
+  return (text.match(/"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|#.*/g) ?? []).flatMap((token) => {
+    if (token.startsWith('#')) return [];
+    if (token.startsWith("'")) return [token.slice(1, -1)];
+    try { return [JSON.parse(token) as string]; } catch { return []; }
+  });
+}
+
 const readText = (path: string) => readFile(path, 'utf8').catch(() => '');
 const readJson = async (path: string) => {
   try { return JSON.parse(await readText(path)); } catch { return undefined; }
@@ -187,14 +196,17 @@ export async function installedAgents(launch: McpLaunch, folders: { home: string
 
   const toml = await readText(join(folders.home, '.codex/config.toml'));
   const section = /^\[mcp_servers\.imageflow\][^\n]*\n((?:(?!\[).*(?:\n|$))*)/m.exec(toml)?.[1];
-  if (section !== undefined) installed.codex = expected.every((part) => section.includes(part)) ? 'added' : 'outdated';
+  if (section !== undefined) installed.codex = current(tomlStrings(section)) ? 'added' : 'outdated';
 
   const server = (await readJson(join(folders.home, '.claude.json')))?.mcpServers?.imageflow;
-  if (server) installed['claude-code'] = current([server.command, ...server.args ?? []]) ? 'added' : 'outdated';
+  if (server) installed['claude-code'] = current([server.command, ...Array.isArray(server.args) ? server.args : []]) ? 'added' : 'outdated';
   else {
     const plugins = (await readJson(join(folders.home, '.claude/plugins/installed_plugins.json')))?.plugins;
     const enabled = (await readJson(join(folders.home, '.claude/settings.json')))?.enabledPlugins;
-    if (plugins?.['imageflow@imageflow'] && enabled?.['imageflow@imageflow'] !== false) installed['claude-code'] = 'plugin';
+    const installs: unknown = plugins?.['imageflow@imageflow'];
+    // A plugin installed for one project leaves Claude Code without ImageFlow everywhere else.
+    const everywhere = Array.isArray(installs) && installs.some((install) => install?.scope !== 'project' && install?.scope !== 'local');
+    if (everywhere && enabled?.['imageflow@imageflow'] !== false) installed['claude-code'] = 'plugin';
   }
   return installed;
 }

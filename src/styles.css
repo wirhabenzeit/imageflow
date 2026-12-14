@@ -768,7 +768,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .studio .source-card-foot button.link { min-height: 0; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--accent); font: 400 11px/1.5 var(--ui-font); }
 .source-card-error { margin: 0; padding: 0 14px 10px; font-size: 12px; }
 /* Settings → Agents: the access switch, and one row per agent app with its icon and a check or a button. */
-.studio input.agent-switch { appearance: none; flex: none; position: relative; width: 36px; height: 21px; margin: 0; border-radius: 11px; background: var(--subtle-border); transition: background 120ms; }
+.studio input.agent-switch { appearance: none; flex: none; position: relative; width: 36px; height: 21px; margin: 0; border-radius: 11px; background: var(--edge); transition: background 120ms; }
 .studio input.agent-switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: transform 120ms; }
 .studio input.agent-switch:checked { background: #34c759; }
 .studio input.agent-switch:checked::before { transform: translateX(15px); }
