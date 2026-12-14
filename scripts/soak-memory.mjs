@@ -179,10 +179,7 @@ let client, agentProject, agentEdits = 0;
 async function connectAgent() {
   const settings = await agentSettings(app);
   await settings.getByRole('checkbox', { name: 'Allow agents to use open books', exact: true }).check();
-  await settings.getByText('Claude Code and other agents').click();
-  const configuration = settings.getByRole('textbox', { name: 'MCP connection configuration' });
-  await configuration.waitFor();
-  const config = JSON.parse(await configuration.inputValue()).mcpServers.imageflow;
+  const config = (await settings.evaluate(() => window.imageflow.mcpSettings())).value.launch;
   await closeSettings(app);
   client = new Client({ name: 'ImageFlow memory soak', version: '1.0.0' });
   await client.connect(new StdioClientTransport({ ...config, stderr: 'pipe' }));

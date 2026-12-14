@@ -48,15 +48,17 @@ try {
   await ready();
   const connectionDialog=await agentSettings(app);
   await connectionDialog.getByRole('checkbox', { name: 'Allow agents to use open books', exact: true }).check();
-  await connectionDialog.getByText('Claude Code and other agents').click();
-  const configuration=connectionDialog.getByRole('textbox',{name:'MCP connection configuration'});
-  await configuration.waitFor();
-  const config=JSON.parse(await configuration.inputValue()).mcpServers.imageflow;
+  const config=(await window.evaluate(()=>window.imageflow.mcpSettings())).value.launch;
+  // The copied configuration is what other MCP clients paste; the user's clipboard is put back afterwards.
+  const clipboardText=await app.evaluate(({clipboard})=>clipboard.readText());
+  await connectionDialog.getByRole('button',{name:'Copy MCP Configuration'}).click();
+  await connectionDialog.getByText('Copied', { exact: true }).waitFor();
+  const copied=await app.evaluate(({clipboard},previous)=>{const text=clipboard.readText();clipboard.writeText(previous);return text;},clipboardText);
+  assert.deepEqual(JSON.parse(copied).mcpServers.imageflow,config);
   // Agents start the bridge with ImageFlow's own executable in Node mode; no separate Node installation.
   assert.equal(config.command,executable);
   assert.deepEqual(config.env,{ELECTRON_RUN_AS_NODE:'1'});
-  assert.match(await connectionDialog.getByRole('textbox',{name:'Claude Code command'}).inputValue(),/^claude mcp add --scope user -e ELECTRON_RUN_AS_NODE=1 imageflow -- /);
-  await connectionDialog.getByText('Waiting for an agent to connect.', { exact: true }).waitFor();
+  await connectionDialog.getByText('Waiting for an agent', { exact: true }).waitFor();
   await closeSettings(app);
   await window.getByRole('button', { name: 'No agent connected', exact: true }).waitFor();
   client = new Client({name:'ImageFlow prototype test',version:'1.0.0'});
@@ -593,7 +595,7 @@ try {
   await waiting.click();
   const pane=await reopened;
   await pane.getByRole('checkbox', { name: 'Allow agents to use open books', exact: true }).uncheck();
-  await pane.getByText(/^Agents select an open book to check, preview and edit/).waitFor();
+  await pane.getByText('Off', { exact: true }).waitFor();
   await closeSettings(app);
   await window.getByRole('button', { name: /^(Connected:|No agent connected)/ }).waitFor({ state: 'detached' });
   console.log('ImageFlow MCP authoring prototype passed.');

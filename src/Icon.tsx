@@ -41,6 +41,9 @@ const icons = {
   // Settings toolbar: sliders for General, an open book for Templates, a sparkle for agents.
   templates: 'M2.5 3.5H6.5A1.5 1.5 0 0 1 8 5V13A1.5 1.5 0 0 0 6.5 11.5H2.5ZM13.5 3.5H9.5A1.5 1.5 0 0 0 8 5V13A1.5 1.5 0 0 1 9.5 11.5H13.5Z',
   settings: 'M2.5 5h5.5M11.5 5h2M2.5 11h1.5M7.5 11h6M8 5a1.75 1.75 0 1 0 3.5 0a1.75 1.75 0 1 0-3.5 0M4 11a1.75 1.75 0 1 0 3.5 0a1.75 1.75 0 1 0-3.5 0',
+  // Settings → Agents: a command line, and a plug for any other app.
+  terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10.5h3',
+  plug: 'M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9V7a4.5 4.5 0 0 1-9 0zM8 11.5v3',
   // Sources: a photo in front of another, for the pane of photo sources such as Lightroom Classic.
   sources: 'M4.5 2.5h9v8M2.5 4.5h9v9h-9zM2.5 11.5l2.5-2.5 2 2 1.5-1.5 3 3M8.5 7v.1',
   sync: 'M13 6.5A5 5 0 0 0 3.8 5M3 9.5a5 5 0 0 0 9.2 1.5M3.5 2.5v2.7h2.7M12.5 13.5v-2.7H9.8',

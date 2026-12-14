@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import type { DesktopApi, McpClientTarget, McpSettings } from './desktop';
+import { useCallback, useEffect, useState } from 'react';
+import { Icon } from './Icon';
+import type { DesktopApi, McpApps, McpClientTarget, McpInstalled, McpSettings } from './desktop';
 
-const pluginCommands = '/plugin marketplace add wirhabenzeit/imageflow\n/plugin install imageflow@imageflow';
+const apps = [['claude', 'Claude Desktop'], ['codex', 'ChatGPT & Codex'], ['claude-code', 'Claude Code']] as const;
 
-/** The Agents pane in Settings: access for open books, and one-time setup per agent app. */
+/** The Agents pane in Settings: access for open books, and one row per agent app, in the cards of the Sources pane. */
 export function AgentSettings({ api }: { api?: DesktopApi }) {
   const [settings, setSettings] = useState<McpSettings>();
   const [error, setError] = useState('');
@@ -11,6 +12,17 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
   const [pending, setPending] = useState<'access' | McpClientTarget>();
   // Shows the requested access state while ImageFlow opens or closes the connection.
   const [requested, setRequested] = useState<boolean>();
+  const [agentApps, setAgentApps] = useState<McpApps>();
+  const [copied, setCopied] = useState(false);
+  // Read again on focus: Claude Desktop finishes its install in its own window, and apps can remove ImageFlow.
+  const refreshApps = useCallback(() => {
+    void api?.mcpApps().then((result) => { if ('value' in result) setAgentApps(result.value); });
+  }, [api]);
+  useEffect(() => {
+    refreshApps();
+    window.addEventListener('focus', refreshApps);
+    return () => window.removeEventListener('focus', refreshApps);
+  }, [refreshApps]);
   useEffect(() => {
     if (!api) return;
     void api.mcpSettings().then((result) => {
@@ -37,45 +49,70 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
     setPending(target);
     setError('');
     setNotice('');
+    setCopied(false);
     try {
       const result = await api.installMcp(target);
       if ('error' in result) setError(result.error);
+      else if (target === 'config') setCopied(true);
       else setNotice(result.value);
+      refreshApps();
     } finally { setPending(undefined); }
   }
-  const status = enabled ? clients.length ? 'Connected: ' + clients.map(({ name }) => name).join(', ') : 'Waiting for an agent to connect.'
-    : 'Agents select an open book to check, preview and edit with Undo.';
-  const otherConfig = settings ? JSON.stringify({ mcpServers: { imageflow: settings.launch } }, null, 2) : '';
-  return <div className="settings-form agent-settings">
-    <span className="settings-label" id="agent-access-label">Access:</span>
-    <div className="settings-control" role="group" aria-labelledby="agent-access-label">
-      <label className="pc-switch">
-        <input type="checkbox" checked={requested ?? enabled} disabled={!settings || !!pending} onChange={(event) => void setAccess(event.target.checked)} />
-        Allow agents to use open books
-      </label>
-      {/* One line in every state, so checking the box never resizes the window. */}
-      <p className="settings-note settings-status" role="status" title={status}>{status}</p>
-    </div>
+  const status = !enabled ? 'Off' : clients.length ? 'Connected: ' + clients.map(({ name }) => name).join(', ') : 'Waiting for an agent';
+  const tone = !enabled ? 'off' : clients.length ? 'ok' : 'attention';
+  const busy = !settings || !!pending;
 
-    <span className="settings-label" id="agent-apps-label">Agent apps:</span>
-    <div className="settings-control" role="group" aria-labelledby="agent-apps-label">
-      <div className="settings-buttons">
-        <button disabled={!settings || !!pending} onClick={() => void install('claude')}>Add to Claude Desktop</button>
-        <button disabled={!settings || !!pending} onClick={() => void install('codex')}>Add to ChatGPT &amp; Codex</button>
-        <button disabled={!settings || !!pending} onClick={() => void install('skill')}
-          title="The template API reference and examples as an agent skill, for agents that edit templates">Save Template Skill</button>
+  /** A check for an app that has ImageFlow, and otherwise the one button that gets it there. */
+  function state(target: typeof apps[number][0], name: string, installed: McpInstalled) {
+    const found = installed[target];
+    const add = 'Add to ' + name;
+    // Claude Code's plugin brings the connection itself, so there is nothing to add again.
+    if (found === 'plugin') return <span className="agent-check" role="img" aria-label="Plugin installed" title="Installed as a plugin"><Icon name="check" size={16} /></span>;
+    if (found === 'added') return <button className="agent-check" disabled={busy} aria-label={add + ' again'} title="Added. Click to add again."
+      onClick={() => void install(target)}><Icon name="check" size={16} /></button>;
+    const problem = found === 'outdated' ? 'Added for another copy of ImageFlow' : found === 'off' ? 'Turned off in Claude Desktop' : undefined;
+    return <>
+      {problem && <span className="status-dot status-dot-attention" role="img" aria-label={problem} title={problem} />}
+      <button disabled={busy} aria-label={add} title={problem} onClick={() => void install(target)}>{found === 'outdated' ? 'Update' : found === 'off' ? 'Reinstall' : 'Add'}</button>
+    </>;
+  }
+
+  return <div className="source-cards agent-settings">
+    <section className="source-card" aria-labelledby="agent-access-title">
+      <div className="source-card-head">
+        <span className="source-card-icon source-card-icon-fallback" aria-hidden="true"><Icon name="agent" size={22} /></span>
+        <div className="source-card-title">
+          <h2 id="agent-access-title">Agent access</h2>
+          <p className="source-card-status" role="status" title={status}>
+            <span className={'status-dot status-dot-' + tone} aria-hidden="true" />
+            <span>{status}</span>
+          </p>
+        </div>
+        <input type="checkbox" className="agent-switch" aria-label="Allow agents to use open books" title="Allow agents to use open books"
+          checked={requested ?? enabled} disabled={busy} onChange={(event) => void setAccess(event.target.checked)} />
       </div>
-      {notice && <p className="settings-note" role="status">{notice}</p>}
-      <details className="settings-disclosure">
-        <summary>Claude Code and other agents</summary>
-        <p className="settings-note">Command for Claude Code:</p>
-        <textarea className="settings-code" aria-label="Claude Code command" readOnly rows={5} value={settings?.claudeCode ?? ''} />
-        <p className="settings-note">Or install the ImageFlow plugin, with this connection and the template skill, in Claude Code:</p>
-        <textarea className="settings-code" aria-label="Claude Code plugin commands" readOnly rows={2} wrap="off" value={pluginCommands} />
-        <p className="settings-note">Stdio configuration for other MCP clients:</p>
-        <textarea className="settings-code" aria-label="MCP connection configuration" readOnly rows={11} wrap="off" value={otherConfig} />
-      </details>
-    </div>
-    {error && <p role="alert" className="error-text settings-control">{error}</p>}
+    </section>
+
+    <section className="source-card" aria-label="Agent apps">
+      <ul className="agent-apps">
+        {apps.map(([target, name]) => {
+          const icon = target === 'claude-code' ? undefined : agentApps?.icons[target];
+          return <li key={target}>
+            {icon ? <img src={icon} alt="" /> :
+              <span className="source-card-icon-fallback" aria-hidden="true"><Icon name={target === 'claude-code' ? 'terminal' : 'agent'} size={16} /></span>}
+            <span className="agent-name">{name}</span>
+            {agentApps && state(target, name, agentApps.installed)}
+          </li>;
+        })}
+        <li>
+          <span className="source-card-icon-fallback" aria-hidden="true"><Icon name="plug" size={16} /></span>
+          <span className="agent-name" title="Any other app that supports MCP">Other apps</span>
+          <button disabled={busy} aria-label="Copy MCP Configuration" title="Copy the MCP configuration, to paste into the app’s settings"
+            onClick={() => void install('config')}><Icon name={copied ? 'check' : 'duplicate'} size={12} />{copied ? 'Copied' : 'Copy'}</button>
+        </li>
+      </ul>
+    </section>
+    {notice && <p className="agent-notice" role="status">{notice}</p>}
+    {error && <p role="alert" className="error-text agent-notice">{error}</p>}
   </div>;
 }

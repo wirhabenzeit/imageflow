@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { addToCodex, bridgeLaunch, claudeCodeCommand, claudeExtension, findCodex, skillArchive } from '../desktop/mcp-setup';
+import { addToClaudeCode, addToCodex, bridgeLaunch, claudeExtension, findCodex, installedAgents } from '../desktop/mcp-setup';
 import { mcpTools } from '../src/mcp-contract';
 
 const launch = bridgeLaunch('/Applications/Image Flow.app/Contents/MacOS/ImageFlow', '/Applications/Image Flow.app/Contents/Resources/app.asar.unpacked/mcp-bridge.cjs', "/Users/me/Library/Application Support/ImageFlow/mcp-connection.json");
@@ -12,9 +12,45 @@ const launch = bridgeLaunch('/Applications/Image Flow.app/Contents/MacOS/ImageFl
 test('the bridge launches through the app executable in Node mode', () => {
   assert.deepEqual(launch.env, { ELECTRON_RUN_AS_NODE: '1' });
   assert.deepEqual(launch.args.slice(1), ['--connection', '/Users/me/Library/Application Support/ImageFlow/mcp-connection.json']);
-  assert.equal(claudeCodeCommand(launch),
-    "claude mcp add --scope user -e ELECTRON_RUN_AS_NODE=1 imageflow -- '/Applications/Image Flow.app/Contents/MacOS/ImageFlow' " +
-    "'/Applications/Image Flow.app/Contents/Resources/app.asar.unpacked/mcp-bridge.cjs' --connection '/Users/me/Library/Application Support/ImageFlow/mcp-connection.json'");
+});
+
+test('Claude Code registration replaces an earlier entry and names the server before its variables', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'imageflow-claude-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const claude = join(folder, 'claude');
+  const log = join(folder, 'args.log');
+  await writeFile(claude, `#!/usr/bin/env node\nrequire('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
+  await chmod(claude, 0o755);
+  await addToClaudeCode(claude, launch);
+  assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)), [
+    ['mcp', 'remove', '--scope', 'user', 'imageflow'],
+    ['mcp', 'add', '--scope', 'user', 'imageflow', '-e', 'ELECTRON_RUN_AS_NODE=1', '--', launch.command, ...launch.args],
+  ]);
+});
+
+test('installed agents are read from each app’s own files', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'imageflow-installed-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const folders = { home, appData: join(home, 'appData') };
+  const write = async (file: string, content: unknown) => {
+    await mkdir(join(home, file, '..'), { recursive: true });
+    await writeFile(join(home, file), typeof content === 'string' ? content : JSON.stringify(content));
+  };
+  assert.deepEqual(await installedAgents(launch, folders), {});
+
+  const extension = 'local.mcpb.imageflow.imageflow';
+  const manifest = `appData/Claude/Claude Extensions/${extension}/manifest.json`;
+  await write(manifest, { server: { mcp_config: { args: ['server/imageflow-mcp.sh', launch.command, ...launch.args] } } });
+  const toml = (command: string) => `[mcp_servers.imageflow]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(launch.args)}\n\n[mcp_servers.imageflow.env]\nELECTRON_RUN_AS_NODE = "1"\n`;
+  await write('.codex/config.toml', toml(launch.command));
+  await write('.claude/plugins/installed_plugins.json', { plugins: { 'imageflow@imageflow': [] } });
+  assert.deepEqual(await installedAgents(launch, folders), { claude: 'added', codex: 'added', 'claude-code': 'plugin' });
+
+  await write(`appData/Claude/Claude Extensions Settings/${extension}.json`, { isEnabled: false });
+  await write('.codex/config.toml', toml('/elsewhere/ImageFlow'));
+  await appendFile(join(home, '.codex/config.toml'), `\n[mcp_servers.other]\ncommand = ${JSON.stringify(launch.command)}\n`);
+  await write('.claude.json', { mcpServers: { imageflow: launch } });
+  assert.deepEqual(await installedAgents(launch, folders), { claude: 'off', codex: 'outdated', 'claude-code': 'added' });
 });
 
 test('the Claude Desktop extension is a valid archive whose launcher starts the app bridge', async (t) => {
@@ -56,18 +92,4 @@ test('ChatGPT and Codex registration runs codex mcp add with the launch configur
   await addToCodex(codex, launch);
   assert.deepEqual(JSON.parse(await readFile(log, 'utf8')),
     ['mcp', 'add', 'imageflow', '--env', 'ELECTRON_RUN_AS_NODE=1', '--', launch.command, ...launch.args]);
-});
-
-test('the template skill archive holds the skill folder with its references and examples', async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), 'imageflow-skill-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  const file = join(folder, 'imageflow-templates.zip');
-  await writeFile(file, await skillArchive(resolve('skills/imageflow-templates')));
-  execFileSync('unzip', ['-tq', file]);
-  const names = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).trim().split('\n');
-  assert.ok(names.includes('imageflow-templates/SKILL.md'));
-  assert.ok(names.includes('imageflow-templates/references/authoring-workflow.md'));
-  assert.ok(names.includes('imageflow-templates/examples/minimal.tsx'));
-  assert.ok(names.every((name) => name.startsWith('imageflow-templates/')));
-  await assert.rejects(skillArchive(folder), /missing/);
 });

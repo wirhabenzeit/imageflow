@@ -1,22 +1,15 @@
 import { execFile } from 'node:child_process';
-import { access, constants, readdir, readFile } from 'node:fs/promises';
+import { access, constants, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, relative, sep } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { crc32 } from 'node:zlib';
-import type { McpLaunch } from '../src/desktop';
+import type { McpInstalled, McpLaunch } from '../src/desktop';
 
 /** The bridge runs inside ImageFlow's own executable in Node mode, so agents need no separate Node installation and
  * the bridge always matches the installed app. The connection path is fixed per user; enabling the connection again
  * rotates its credentials without changing this launch configuration. */
 export function bridgeLaunch(executable: string, bridge: string, descriptorPath: string): McpLaunch {
   return { command: executable, args: [bridge, '--connection', descriptorPath], env: { ELECTRON_RUN_AS_NODE: '1' } };
-}
-
-const quote = (value: string) => /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
-
-export function claudeCodeCommand(launch: McpLaunch) {
-  const env = Object.entries(launch.env).flatMap(([key, value]) => ['-e', key + '=' + value]);
-  return ['claude', 'mcp', 'add', '--scope', 'user', ...env, 'imageflow', '--', launch.command, ...launch.args].map(quote).join(' ');
 }
 
 // ---- Claude Desktop extension (.mcpb) ----
@@ -61,17 +54,6 @@ export function claudeExtension(options: { launch: McpLaunch; version: string; t
     { name: 'icon.png', data: options.icon },
     { name: 'server/imageflow-mcp.sh', data: Buffer.from(launcherScript), mode: 0o755 },
   ]);
-}
-
-// ---- Agent skill ----
-
-/** The imageflow-templates skill as an archive of its folder, as Claude's skill upload and ~/.claude/skills expect. */
-export async function skillArchive(folder: string) {
-  const name = basename(folder);
-  const files = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
-    .map((entry) => relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/')).sort();
-  if (!files.includes('SKILL.md')) throw new Error('The ImageFlow skill is missing from this installation.');
-  return zip(await Promise.all(files.map(async (file) => ({ name: name + '/' + file, data: await readFile(join(folder, file)) }))));
 }
 
 /** Minimal stored (uncompressed) ZIP writer for the small extension bundle. */
@@ -123,30 +105,30 @@ export function zip(entries: { name: string; data: Buffer; mode?: number }[]) {
   return Buffer.concat([...local, directory, end]);
 }
 
-// ---- ChatGPT desktop and Codex (shared ~/.codex/config.toml) ----
+// ---- Registration through an agent's own CLI ----
 
 function run(file: string, args: string[], timeout = 10000) {
+  // A CLI installed through npm finds `node` beside itself; a GUI app's PATH does not include that folder.
+  const env = { ...process.env, PATH: [dirname(file), process.env.PATH].join(delimiter) };
   return new Promise<string>((resolve, reject) => {
-    execFile(file, args, { timeout, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(file, args, { env, timeout, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) reject(new Error((stderr || stdout || error.message).trim()));
       else resolve(stdout);
     });
   });
 }
 
-const bundledCodex = 'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+/** Looks for `name` on the user's login-shell PATH, which a GUI app does not inherit. */
+async function onShellPath(name: string) {
+  const shell = process.env.SHELL || '/bin/zsh';
+  const resolved = await run(shell, ['-lc', 'command -v ' + name], 5000).catch(() => '');
+  const path = resolved.trim().split('\n').at(-1)?.trim();
+  return path?.startsWith('/') ? [path] : [];
+}
 
-/** The ChatGPT desktop app ships the Codex CLI. Otherwise look for `codex` on the user's login-shell PATH, which a
- * GUI app does not inherit. Every candidate must answer `--version`. */
-export async function findCodex(candidates?: string[]) {
-  const found = candidates ?? [join('/Applications', bundledCodex), join(homedir(), 'Applications', bundledCodex)];
-  if (!candidates) {
-    const shell = process.env.SHELL || '/bin/zsh';
-    const resolved = await run(shell, ['-lc', 'command -v codex'], 5000).catch(() => '');
-    const path = resolved.trim().split('\n').at(-1)?.trim();
-    if (path?.startsWith('/')) found.push(path);
-  }
-  for (const path of found) {
+/** The first candidate that answers `--version`. */
+async function working(candidates: string[]) {
+  for (const path of candidates) {
     try {
       await access(path, constants.X_OK);
       await run(path, ['--version'], 5000);
@@ -156,8 +138,63 @@ export async function findCodex(candidates?: string[]) {
   return undefined;
 }
 
+const bundledCodex = 'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+
+/** The ChatGPT desktop app ships the Codex CLI. Otherwise look for `codex` on the PATH. */
+export async function findCodex(candidates?: string[]) {
+  return working(candidates ?? [join('/Applications', bundledCodex), join(homedir(), 'Applications', bundledCodex), ...await onShellPath('codex')]);
+}
+
+export async function findClaudeCode(candidates?: string[]) {
+  // The native installer's location also covers shells that add it to PATH only when interactive.
+  return working(candidates ?? [...await onShellPath('claude'), join(homedir(), '.local/bin/claude')]);
+}
+
 /** Writes `[mcp_servers.imageflow]` through the Codex CLI, replacing an earlier ImageFlow entry. */
 export async function addToCodex(codex: string, launch: McpLaunch) {
   const env = Object.entries(launch.env).flatMap(([key, value]) => ['--env', key + '=' + value]);
   await run(codex, ['mcp', 'add', 'imageflow', ...env, '--', launch.command, ...launch.args]);
+}
+
+/** Registers ImageFlow for the user in Claude Code. `mcp add` refuses an existing name, so an earlier entry goes first.
+ * The name precedes `-e`, which otherwise reads it as another variable. */
+export async function addToClaudeCode(claude: string, launch: McpLaunch) {
+  const env = Object.entries(launch.env).flatMap(([key, value]) => ['-e', key + '=' + value]);
+  await run(claude, ['mcp', 'remove', '--scope', 'user', 'imageflow']).catch(() => {});
+  await run(claude, ['mcp', 'add', '--scope', 'user', 'imageflow', ...env, '--', launch.command, ...launch.args]);
+}
+
+// ---- What is already set up ----
+
+const readText = (path: string) => readFile(path, 'utf8').catch(() => '');
+const readJson = async (path: string) => {
+  try { return JSON.parse(await readText(path)); } catch { return undefined; }
+};
+
+/** Reads each agent app's own files. An entry that starts another copy of ImageFlow counts as outdated. */
+export async function installedAgents(launch: McpLaunch, folders: { home: string; appData: string }) {
+  const expected = [launch.command, ...launch.args];
+  const current = (args: unknown) => Array.isArray(args) && expected.every((part) => args.includes(part));
+  const installed: McpInstalled = {};
+
+  const desktop = join(folders.appData, 'Claude');
+  const id = 'local.mcpb.imageflow.imageflow';
+  const manifest = await readJson(join(desktop, 'Claude Extensions', id, 'manifest.json'));
+  if (manifest) {
+    const extension = await readJson(join(desktop, 'Claude Extensions Settings', id + '.json'));
+    installed.claude = !current(manifest.server?.mcp_config?.args) ? 'outdated' : extension?.isEnabled === false ? 'off' : 'added';
+  }
+
+  const toml = await readText(join(folders.home, '.codex/config.toml'));
+  const section = /^\[mcp_servers\.imageflow\][^\n]*\n((?:(?!\[).*(?:\n|$))*)/m.exec(toml)?.[1];
+  if (section !== undefined) installed.codex = expected.every((part) => section.includes(part)) ? 'added' : 'outdated';
+
+  const server = (await readJson(join(folders.home, '.claude.json')))?.mcpServers?.imageflow;
+  if (server) installed['claude-code'] = current([server.command, ...server.args ?? []]) ? 'added' : 'outdated';
+  else {
+    const plugins = (await readJson(join(folders.home, '.claude/plugins/installed_plugins.json')))?.plugins;
+    const enabled = (await readJson(join(folders.home, '.claude/settings.json')))?.enabledPlugins;
+    if (plugins?.['imageflow@imageflow'] && enabled?.['imageflow@imageflow'] !== false) installed['claude-code'] = 'plugin';
+  }
+  return installed;
 }
