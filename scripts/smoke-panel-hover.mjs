@@ -90,7 +90,7 @@ try {
   await page.locator('[data-panel="bottom"][data-mode="compact"]').waitFor();
   // The compact Inspector is a rail of the layout previews, without their names.
   await setMode('Inspector', 'Compact');
-  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.placed').waitFor();
+  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.artwork-grid').waitFor();
   assert.equal(await page.locator('[data-panel="right"] .inspector-compact .layout-option-name').first().isVisible(), false);
   await page.waitForFunction(() => window.panelWrites.length === 6);
   await setMode('Inspector', 'Hidden');
@@ -232,67 +232,100 @@ try {
   assert.equal(await sidebarButton.getAttribute('aria-pressed'), 'false');
   await sidebarButton.click();
   await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
-  // Switching the Inspector between expanded and compact keeps both modes' layout preview frames mounted so
-  // resizing across the threshold never blanks the previews or jumps the section below them.
+  // Switching the Inspector between expanded and compact keeps the same layout artwork mounted, so resizing across the
+  // threshold never blanks the previews or jumps the section below them.
+  const layoutPictures = () => page.evaluate(() => [...document.querySelectorAll('[data-panel="right"] .layout-picker .artwork-preview-image')]
+    .map((image) => image.src));
+  const layoutArtworkReady = (previous = []) => page.waitForFunction((previous) => {
+    const picker = document.querySelector('[data-panel="right"] .layout-picker');
+    if (!picker?.hasAttribute('data-revision') || picker.getAttribute('aria-busy') === 'true') return false;
+    const images = [...picker.querySelectorAll('.artwork-preview-image')];
+    return images.length > 0 && images.every((image) => image.complete && image.naturalWidth > 0) &&
+      (previous.length === 0 || images.some((image) => !previous.includes(image.src)));
+  }, previous);
   await setMode('Inspector', 'Expanded');
-  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.placed').waitFor();
-  await page.locator('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]').waitFor();
+  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.artwork-grid').waitFor();
+  await layoutArtworkReady();
+  assert.equal(await page.locator('[data-panel="right"] iframe.book-frame-layouts').count(), 0,
+    'Layout previews are host artwork, not iframes');
+  assert.equal(await page.locator('[data-panel="left"] iframe.book-frame-thumbs').count(), 0,
+    'Sidebar thumbnails are host artwork, not iframes');
   await page.evaluate(() => {
-    window.__expandedLayoutFrame = document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]');
+    window.__expandedLayoutPicker = document.querySelector('[data-panel="right"] .layout-picker');
+    window.__expandedLayoutPictures = [...document.querySelectorAll('[data-panel="right"] .layout-picker .artwork-preview-image')].map((image) => image.src);
     window.__layoutPickerWaiting = false;
     window.__layoutPickerObserver = new MutationObserver(() => {
       const picker = document.querySelector('[data-panel="right"] .layout-picker');
-      if (picker && !picker.classList.contains('placed')) window.__layoutPickerWaiting = true;
+      if (picker && !picker.classList.contains('artwork-grid')) window.__layoutPickerWaiting = true;
     });
     window.__layoutPickerObserver.observe(document.querySelector('[data-panel="right"]'), { subtree: true, attributes: true, attributeFilter: ['class'] });
   });
   await setMode('Inspector', 'Compact');
-  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.placed').waitFor();
-  await page.locator('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]').waitFor();
-  await page.evaluate(() => {
-    window.__compactLayoutFrame = document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]');
-  });
+  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.artwork-grid').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker') === window.__expandedLayoutPicker),
+    true, 'collapsing the Inspector reuses its mounted layout artwork without reloading');
+  assert.deepEqual(await layoutPictures(), await page.evaluate(() => window.__expandedLayoutPictures),
+    'collapsing the Inspector keeps the same layout artwork');
   await setMode('Inspector', 'Expanded');
-  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.placed').waitFor();
-  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]') === window.__expandedLayoutFrame),
-    true, 'expanding the Inspector reuses its mounted layout previews without reloading');
+  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.artwork-grid').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker') === window.__expandedLayoutPicker),
+    true, 'expanding the Inspector reuses its mounted layout artwork without reloading');
+  assert.deepEqual(await layoutPictures(), await page.evaluate(() => window.__expandedLayoutPictures),
+    'expanding the Inspector keeps the same layout artwork');
   await setMode('Inspector', 'Compact');
-  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.placed').waitFor();
-  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]') === window.__compactLayoutFrame),
-    true, 'collapsing the Inspector reuses its mounted compact layout previews without reloading');
+  await page.locator('[data-panel="right"][data-mode="compact"] .inspector-compact .layout-picker.artwork-grid').waitFor();
   assert.equal(await page.evaluate(() => { window.__layoutPickerObserver.disconnect(); return window.__layoutPickerWaiting; }),
     false, 'layout picker never fell back to waiting while switching between expanded and compact');
-  // Changing the selected spread while in Compact discards the hidden Expanded cache so reopening Expanded never shows
-  // the previous spread's previews or clickable buttons.
+  // Changing the selected spread while in Compact captures that spread's artwork so reopening Expanded never shows the
+  // previous spread's previews or clickable buttons.
+  const previousLayoutPictures = await layoutPictures();
   const otherSpread = page.locator('.spread-thumbs .spread-thumb:not([aria-current="page"])').first();
+  const otherSpreadId = await otherSpread.getAttribute('data-spread');
   await otherSpread.click();
-  await page.waitForFunction(() => document.querySelectorAll('[data-panel="right"] .layout-picker-frames[hidden]').length === 0);
+  await page.waitForFunction((id) => {
+    const picker = document.querySelector('[data-panel="right"] .layout-picker');
+    return picker?.getAttribute('data-spread') === id && picker.getAttribute('aria-busy') !== 'true';
+  }, otherSpreadId);
   await setMode('Inspector', 'Expanded');
-  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.placed').waitFor();
-  await page.locator('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]').waitFor();
-  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="right"] .layout-picker-frames:not([hidden]) .book-frame-layouts[data-current][data-ready]') !== window.__expandedLayoutFrame),
-    true, 'reopening Expanded after selecting another spread renders fresh previews instead of reusing stale ones');
-  // The compact Sidebar skips page numbers and reuses mounted expanded/compact thumbnail frames without reloading.
+  await page.locator('[data-panel="right"][data-mode="expanded"] .layout-picker.artwork-grid').waitFor();
+  await layoutArtworkReady(previousLayoutPictures);
+  assert.notDeepEqual(await layoutPictures(), previousLayoutPictures,
+    'reopening Expanded after selecting another spread shows fresh previews instead of stale ones');
+  // The compact Sidebar skips page numbers and reuses the mounted artwork list without reloading.
   assert.equal(await page.locator('[data-panel="left"][data-mode="compact"] .spread-thumb-label').first().isVisible(), false,
     'compact Sidebar hides page numbers and spread names');
-  await page.locator('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]').waitFor();
+  const thumbPictures = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-panel="left"] .spread-thumb .artwork-preview-image')]
+    .map((image) => [image.closest('[data-spread]').dataset.spread, image.src])));
+  const thumbArtworkReady = () => page.waitForFunction(() => {
+    const list = document.querySelector('[data-panel="left"] .spread-thumbs.artwork-list');
+    const images = [...(list?.querySelectorAll('.spread-thumb .artwork-preview-image') ?? [])];
+    return !!list && images.length > 0 && images.every((image) => image.naturalWidth > 0);
+  });
+  await thumbArtworkReady();
   await page.evaluate(() => {
-    window.__compactThumbsFrame = document.querySelector('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]');
+    window.__compactThumbsList = document.querySelector('[data-panel="left"] .spread-thumbs.artwork-list');
+    window.__compactThumbPictures = Object.fromEntries([...document.querySelectorAll('[data-panel="left"] .spread-thumb .artwork-preview-image')]
+      .map((image) => [image.closest('[data-spread]').dataset.spread, image.src]));
   });
   await setMode('Sidebar', 'Expanded');
-  await page.locator('[data-panel="left"][data-mode="expanded"] .spread-thumbs.placed').waitFor();
-  await page.locator('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]').waitFor();
-  await page.evaluate(() => {
-    window.__expandedThumbsFrame = document.querySelector('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]');
-  });
+  await page.locator('[data-panel="left"][data-mode="expanded"] .spread-thumbs.artwork-list').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="left"] .spread-thumbs.artwork-list') === window.__compactThumbsList),
+    true, 'expanding the Sidebar reuses its mounted thumbnail list without reloading');
+  const expandedPictures = await thumbPictures();
+  assert.ok(Object.entries(await page.evaluate(() => window.__compactThumbPictures)).every(([id, src]) => expandedPictures[id] === src),
+    'expanding the Sidebar keeps the same thumbnail artwork');
   await setMode('Sidebar', 'Compact');
-  await page.locator('[data-panel="left"][data-mode="compact"] .spread-thumbs.placed').waitFor();
-  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]') === window.__compactThumbsFrame),
-    true, 'collapsing the Sidebar reuses its mounted compact thumbnail frame without reloading');
+  await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="left"] .spread-thumbs.artwork-list') === window.__compactThumbsList),
+    true, 'collapsing the Sidebar reuses its mounted thumbnail list without reloading');
+  const compactPictures = await thumbPictures();
+  assert.ok(Object.entries(compactPictures).every(([id, src]) => expandedPictures[id] === src),
+    'collapsing the Sidebar keeps the same thumbnail artwork');
   await setMode('Sidebar', 'Expanded');
-  await page.locator('[data-panel="left"][data-mode="expanded"] .spread-thumbs.placed').waitFor();
-  assert.equal(await page.evaluate(() => document.querySelector('[data-panel="left"] .spread-thumbs-frames:not([hidden]) .book-frame-thumbs[data-current][data-ready]') === window.__expandedThumbsFrame),
-    true, 'expanding the Sidebar reuses its mounted expanded thumbnail frame without reloading');
+  await page.locator('[data-panel="left"][data-mode="expanded"] .spread-thumbs.artwork-list').waitFor();
+  const expandedAgain = await thumbPictures();
+  assert.ok(Object.entries(compactPictures).every(([id, src]) => expandedAgain[id] === src),
+    'expanding the Sidebar again keeps the same thumbnail artwork');
   await setMode('Sidebar', 'Compact');
   await page.locator('[data-panel="left"][data-mode="compact"]').waitFor();
   // Resizing a panel pinned in Focus Mode keeps its saved mode.

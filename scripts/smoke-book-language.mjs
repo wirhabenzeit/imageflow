@@ -1,4 +1,4 @@
-import { closeApp, exportAction, testBook } from './ui-actions.mjs';
+import { closeApp, exportAction, recordCaptures, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -41,6 +41,11 @@ await writeFile(file, JSON.stringify(book, null, 2) + '\n');
 
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
   env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' } });
+// The thumbnails are pixels from an isolated render window now, so read that window's language rather than a frame's.
+const captures = recordCaptures(app, async (page) => {
+  await page.waitForFunction(() => window.imageflowRenderStatus?.state === 'ready', null, { timeout: 60000 });
+  return page.evaluate(() => document.documentElement.lang);
+});
 try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(30000);
@@ -69,9 +74,10 @@ try {
   assert.deepEqual(shown.findings, [['text-lang-invalid', 'wrong']]);
   console.log('Lines of the narrow column: German ' + shown.lines.german + ', no language ' + shown.lines.control);
 
-  // The thumbnails render in the same language.
-  await w.waitForSelector('iframe.book-frame-thumbs[data-current][data-ready]', { state: 'attached' });
-  assert.equal(await w.frameLocator('iframe.book-frame-thumbs[data-current]').locator('html').getAttribute('lang'), 'de-CH');
+  // The thumbnails render in the same language: the isolated capture window that draws them is in the template language.
+  await w.waitForFunction(() => document.querySelector('.artwork-list .spread-thumb img.artwork-preview-image')?.naturalWidth);
+  const thumbnailCapture = await captures.waitFor((record) => record.view === 'thumbs' && record.value === 'de-CH');
+  assert.equal(thumbnailCapture.value, 'de-CH', 'The thumbnails render in the template language');
 
   // The Book check renders the book again in its own frame: the same findings.
   const checked = await w.evaluate(async () => window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {}));
@@ -103,6 +109,7 @@ try {
   assert.match(french, /anticonsti‐?\s*tu/u, 'The French text is hyphenated in French');
   console.log('ImageFlow book language passed.');
 } finally {
+  captures.stop();
   await closeApp(app);
   await rm(work, { recursive: true, force: true });
 }

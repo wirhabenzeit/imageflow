@@ -96,8 +96,11 @@ try {
   sameBox(await editor.boundingBox(), await map.boundingBox(), 'editor over the map');
   // The page hides its own map artwork while the editor shows, so nothing is drawn twice.
   await page.locator('[data-element="map"][data-if-editing]').waitFor({ state: 'attached' });
-  // Only the editing view changes: the sidebar thumbnails keep drawing the map.
-  assert.equal(await w.frameLocator('iframe.book-frame-thumbs[data-current]').locator('[data-if-editing]').count(), 0);
+  // Only the editing view changes: the sidebar thumbnails are captures of the whole book, with no editor in them.
+  const thumbnail = w.locator('.artwork-list .spread-thumb img.artwork-preview-image').first();
+  await thumbnail.waitFor();
+  assert.ok(await thumbnail.evaluate((image) => image.naturalWidth > 0), 'the sidebar keeps its artwork');
+  assert.equal(await w.locator('.artwork-list [data-if-editing], .artwork-list [contenteditable]').count(), 0);
   const inline = w.frameLocator('iframe.inline-editor-frame');
   await inline.locator('.map-editor-inline .maplibregl-canvas').waitFor();
   // The title over the map stays in view, drawn by the editor.

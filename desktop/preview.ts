@@ -1,7 +1,9 @@
-import { BrowserWindow } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import sharp from 'sharp';
-import { desktopScheme } from '../src/desktop';
-import type { RenderStatus } from '../src/desktop';
+import { capturePanelCrops } from './panel-pixels';
+import { desktopScheme, maxThumbnailIds, thumbnailCaptureSize } from '../src/desktop';
+import type { BookGeometry, LayoutArtwork, LayoutBatch, RenderStatus } from '../src/desktop';
+import { coverInstance } from '../src/project';
 import { maxPreviewEdge, parsePreviewRequest, PreviewError } from '../src/preview';
 import type { PreviewMetadata, PreviewRequest } from '../src/preview';
 import type { InspectionRequest } from '../src/inspection';
@@ -18,10 +20,108 @@ export type BookPreview = PreviewMetadata & {
 
 type RenderResult = { status: RenderStatus; preview: Window['imageflowPreview'] };
 
+type RenderWindowSize = { width: number; height: number };
+type IdleRenderWindow = { window: BrowserWindow; timer: ReturnType<typeof setTimeout> };
+
+// Panel captures arrive one after another as the Sidebar scrolls and the Inspector changes. Creating a hidden window for
+// each one spends most of the capture on a fresh renderer and compositor. A window is kept for the next batch of the same
+// project render session URL and view, so it is never reused across revisions. Idle windows expire, and only a bounded
+// number of them stay around: a revision change still costs at most the two panels of the new revision.
+const maxIdleRenderWindows = 2;
+const idleRenderWindowMs = 2_000;
+const idleRenderWindows = new Map<string, IdleRenderWindow>();
+const loadedPanelWindows = new WeakMap<BrowserWindow, string>();
+const renderWindows = new Set<BrowserWindow>();
+const renderWindowQueues = new Map<string, Promise<void>>();
+// A cancelled panel capture returns its window to the pool at once, while its render or crop may still be running on
+// that window (a cancel only ends the wait for it). The next capture on the window waits for it to stop first.
+const unsettledRenderWindows = new WeakMap<BrowserWindow, Promise<void>>();
+
+function forgetRenderWindow(window: BrowserWindow) {
+  renderWindows.delete(window);
+  for (const [key, entry] of idleRenderWindows) {
+    if (entry.window !== window) continue;
+    clearTimeout(entry.timer);
+    idleRenderWindows.delete(key);
+  }
+}
+
+function destroyRenderWindow(window: BrowserWindow) {
+  forgetRenderWindow(window);
+  if (!window.isDestroyed()) window.destroy();
+}
+
+function expireIdleRenderWindow(key: string) {
+  const entry = idleRenderWindows.get(key);
+  if (!entry) return;
+  idleRenderWindows.delete(key);
+  clearTimeout(entry.timer);
+  destroyRenderWindow(entry.window);
+}
+
+function createRenderWindow({ width, height }: RenderWindowSize) {
+  const window = new BrowserWindow({
+    show: false, frame: false, useContentSize: true, enableLargerThanScreen: true,
+    width, height,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.webContents.on('will-redirect', (event) => event.preventDefault());
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.once('closed', () => forgetRenderWindow(window));
+  renderWindows.add(window);
+  return window;
+}
+
+function acquireRenderWindow(key: string | undefined, size: RenderWindowSize) {
+  if (!key) return createRenderWindow(size);
+  const idle = idleRenderWindows.get(key);
+  if (!idle) return createRenderWindow(size);
+  idleRenderWindows.delete(key);
+  clearTimeout(idle.timer);
+  if (!idle.window.isDestroyed() && !idle.window.webContents.isDestroyed() && !idle.window.webContents.isCrashed()) return idle.window;
+  destroyRenderWindow(idle.window);
+  return createRenderWindow(size);
+}
+
+function keepRenderWindow(key: string, window: BrowserWindow) {
+  expireIdleRenderWindow(key);
+  const timer = setTimeout(() => expireIdleRenderWindow(key), idleRenderWindowMs);
+  timer.unref?.();
+  idleRenderWindows.set(key, { window, timer });
+  while (idleRenderWindows.size > maxIdleRenderWindows) {
+    const oldest = idleRenderWindows.keys().next().value;
+    if (oldest === undefined) break;
+    expireIdleRenderWindow(oldest);
+  }
+}
+
+// One capture at a time per window: a panel aborts its last batch, but that navigation may still be settling.
+async function serializeRenderWindow<T>(key: string, run: () => Promise<T>) {
+  const previous = renderWindowQueues.get(key) ?? Promise.resolve();
+  let release = () => {};
+  const done = new Promise<void>((resolve) => { release = () => resolve(); });
+  const tail = previous.then(() => done);
+  renderWindowQueues.set(key, tail);
+  await previous;
+  try {
+    return await run();
+  } finally {
+    release();
+    if (renderWindowQueues.get(key) === tail) renderWindowQueues.delete(key);
+  }
+}
+
+app.on('will-quit', () => {
+  for (const key of [...idleRenderWindows.keys()]) expireIdleRenderWindow(key);
+  for (const window of [...renderWindows]) destroyRenderWindow(window);
+});
+
 async function withRenderedBook<T>(
   url: string, query: URLSearchParams, signal: AbortSignal | undefined,
   useRender: (window: BrowserWindow, status: ReadyStatus, preview: PreviewMetadata | undefined) => T | Promise<T>,
   onActivity?: () => void,
+  reuse?: boolean,
 ) {
   signal?.throwIfAborted();
   const address = URL.parse(url);
@@ -29,80 +129,120 @@ async function withRenderedBook<T>(
       address.username || address.password || !/^\/render\/[a-f0-9-]{36}$/.test(address.pathname)) {
     throw new PreviewError('render-failed', 'The render session URL is invalid.');
   }
+  const view = query.get('view');
+  // The Inspector's layout and thumbnail captures render into fixed-width windows that grow dynamically up to
+  // `maxPanelCaptureHeight` if a batch is taller than the initial surface.
+  const fixed = view === 'layouts' ? { width: 840, height: 2400 }
+    : view === 'thumbs' ? { width: thumbnailCaptureSize.width, height: 2200 } : undefined;
+  const size = {
+    // Room below the largest artwork for the capture sentinel (capture-sentinel.ts).
+    width: fixed?.width ?? maxPreviewEdge,
+    height: (fixed?.height ?? maxPreviewEdge) + sentinelStrip.height * 2,
+  };
   address.search = query.toString();
   address.hash = '';
-  const window = new BrowserWindow({
-    show: false, frame: false, useContentSize: true, enableLargerThanScreen: true,
-    // Room below the largest artwork for the capture sentinel (capture-sentinel.ts).
-    width: maxPreviewEdge, height: maxPreviewEdge + sentinelStrip.height * 2,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
-  });
-  window.webContents.on('will-navigate', (event) => event.preventDefault());
-  window.webContents.on('will-redirect', (event) => event.preventDefault());
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  const lifecycle = new AbortController();
-  // No fixed deadline: the render may take as long as its pictures need, each within its own timeout, and times out
-  // only when nothing has started or finished drawing for longer than one picture may take (render-budget).
-  const view = query.get('view');
-  const idleMs = renderIdleMs(view === 'check' || view === 'cover-check' ? 'check' : 'preview');
-  let last = Date.now();
-  const stop = setInterval(() => {
-    if (Date.now() - last > idleMs) {
-      lifecycle.abort(new PreviewError('render-timeout', 'Timed out rendering the book: nothing finished drawing for ' + idleMs / 1000 + ' s.'));
-    } else if (!window.isDestroyed()) {
-      void window.webContents.executeJavaScript('globalThis.imageflowRenderActivity || 0').then((at: unknown) => {
-        if (typeof at === 'number' && at > last) { last = at; onActivity?.(); }
-      }, () => {});
-    }
-  }, 1000);
-  window.webContents.once('render-process-gone', () => {
-    lifecycle.abort(new PreviewError('render-failed', 'The book renderer stopped before it was ready.'));
-  });
-  const runSignal = signal ? AbortSignal.any([signal, lifecycle.signal]) : lifecycle.signal;
-  let abort = () => {};
-  const cancelled = new Promise<never>((_, reject) => {
-    abort = () => reject(runSignal.reason);
-    runSignal.addEventListener('abort', abort, { once: true });
-  });
-  const render = async () => {
-    runSignal.throwIfAborted();
+  // The query carries this capture's fresh sentinel, so a reused window always navigates to a new document. Its path
+  // and view name the window: a new revision has a new render session and never sees the old revision's page.
+  const key = reuse ? address.protocol + '//' + address.host + address.pathname + '\0' + (view ?? '') : undefined;
+  const run = async () => {
+    signal?.throwIfAborted();
+    const window = acquireRenderWindow(key, size);
+    let reusable = false;
+    const lifecycle = new AbortController();
+    // No fixed deadline: the render may take as long as its pictures need, each within its own timeout, and times out
+    // only when nothing has started or finished drawing for longer than one picture may take (render-budget).
+    const idleMs = renderIdleMs(view === 'check' || view === 'cover-check' ? 'check' : 'preview');
+    let last = Date.now();
+    const stop = setInterval(() => {
+      if (Date.now() - last > idleMs) {
+        lifecycle.abort(new PreviewError('render-timeout', 'Timed out rendering the book: nothing finished drawing for ' + idleMs / 1000 + ' s.'));
+      } else if (!window.isDestroyed()) {
+        void window.webContents.executeJavaScript('globalThis.imageflowRenderActivity || 0').then((at: unknown) => {
+          if (typeof at === 'number' && at > last) { last = at; onActivity?.(); }
+        }, () => {});
+      }
+    }, 1000);
+    const failed = () => {
+      reusable = false;
+      lifecycle.abort(new PreviewError('render-failed', 'The book renderer stopped before it was ready.'));
+    };
+    window.webContents.once('render-process-gone', failed);
+    window.once('closed', failed);
+    const runSignal = signal ? AbortSignal.any([signal, lifecycle.signal]) : lifecycle.signal;
+    let abort = () => {};
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(runSignal.reason);
+      runSignal.addEventListener('abort', abort, { once: true });
+    });
+    const render = async () => {
+      const earlier = unsettledRenderWindows.get(window);
+      if (earlier) {
+        await earlier;
+        unsettledRenderWindows.delete(window);
+      }
+      runSignal.throwIfAborted();
+      let result: RenderResult;
+      if (key && loadedPanelWindows.get(window) === key) {
+        // Reuse the loaded template, fonts, styles and book index in-page instead of reloading via `loadURL`.
+        result = await window.webContents.executeJavaScript('window.imageflowRunPanelBatch(' + JSON.stringify(address.search) + ')');
+      } else {
+        try {
+          await window.loadURL(address.href);
+        } catch (error) {
+          if (runSignal.aborted) throw error;
+          // An aborted subresource can still leave a renderable document.
+          if (window.webContents.getURL() !== address.href) throw error;
+        }
+        runSignal.throwIfAborted();
+        result = await window.webContents.executeJavaScript(`
+          window.imageflowRenderStatus
+            ? { status: window.imageflowRenderStatus, preview: window.imageflowPreview }
+            : (window.imageflowRenderReady ?? new Promise((resolve) => {
+                function check() {
+                  if (window.imageflowRenderStatus) resolve({ status: window.imageflowRenderStatus, preview: window.imageflowPreview });
+                  else setTimeout(check, 50);
+                }
+                check();
+              }))
+        `);
+        if (key && result.status.state === 'ready') loadedPanelWindows.set(window, key);
+      }
+      const { status, preview } = result;
+      runSignal.throwIfAborted();
+      if (status.state === 'error') {
+        throw new PreviewError(preview?.state === 'error' ? preview.code : 'render-failed', status.message,
+          { template: status.template, failure: { layoutFailures: status.layoutFailures, declarationIssues: status.declarationIssues, stack: status.stack } });
+      }
+      return useRender(window, status, preview?.state === 'ready' ? preview.metadata : undefined);
+    };
+    const rendering = render();
     try {
-      await window.loadURL(address.href);
+      const value = await Promise.race([cancelled, rendering]);
+      runSignal.throwIfAborted();
+      reusable = true;
+      return value;
     } catch (error) {
       if (runSignal.aborted) throw error;
-      // An aborted subresource can still leave a renderable document.
-      if (window.webContents.getURL() !== address.href) throw error;
+      if (error instanceof PreviewError) throw error;
+      throw new PreviewError('render-failed', 'The book renderer stopped before it was ready.', { cause: error });
+    } finally {
+      clearInterval(stop);
+      runSignal.removeEventListener('abort', abort);
+      if (!window.isDestroyed()) {
+        window.webContents.removeListener('render-process-gone', failed);
+        window.removeListener('closed', failed);
+        // A healthy in-page panel runner survives caller cancellation: the next batch replaces its DOM and verifies
+        // pixels with a fresh sentinel. Crashes, timeouts, failed captures or incomplete initial loads are destroyed.
+        const keepCancelled = !!key && !!signal?.aborted && !lifecycle.signal.aborted && loadedPanelWindows.get(window) === key;
+        if (keepCancelled && !reusable) unsettledRenderWindows.set(window, rendering.then(() => {}, () => {}));
+        if ((reusable || keepCancelled) && key) keepRenderWindow(key, window);
+        else destroyRenderWindow(window);
+      } else {
+        forgetRenderWindow(window);
+      }
     }
-    runSignal.throwIfAborted();
-    const { status, preview }: RenderResult = await window.webContents.executeJavaScript(`
-      new Promise((resolve) => {
-        function check() {
-          if (window.imageflowRenderStatus) resolve({ status: window.imageflowRenderStatus, preview: window.imageflowPreview });
-          else setTimeout(check, 50);
-        }
-        check();
-      })
-    `);
-    runSignal.throwIfAborted();
-    if (status.state === 'error') {
-      throw new PreviewError(preview?.state === 'error' ? preview.code : 'render-failed', status.message,
-        { template: status.template, failure: { layoutFailures: status.layoutFailures, declarationIssues: status.declarationIssues, stack: status.stack } });
-    }
-    return useRender(window, status, preview?.state === 'ready' ? preview.metadata : undefined);
   };
-  try {
-    const value = await Promise.race([cancelled, render()]);
-    runSignal.throwIfAborted();
-    return value;
-  } catch (error) {
-    if (runSignal.aborted) throw error;
-    if (error instanceof PreviewError) throw error;
-    throw new PreviewError('render-failed', 'The book renderer stopped before it was ready.', { cause: error });
-  } finally {
-    clearInterval(stop);
-    runSignal.removeEventListener('abort', abort);
-    if (!window.isDestroyed()) window.destroy();
-  }
+  return key ? serializeRenderWindow(key, run) : run();
 }
 
 export function checkBookRender(url: string, signal?: AbortSignal, inspect?: InspectionRequest, onActivity?: () => void) {
@@ -208,4 +348,82 @@ export async function captureBookPreview(url: string, request: PreviewRequest, s
     throw new PreviewError('preview-capture-failed', 'ImageFlow could not capture the requested artwork: ' + problem +
       '. No image was returned, because it might not show what was requested. Try again.');
   }, onActivity);
+}
+
+type SheetRect = { id: string; x: number; y: number; width: number; height: number };
+// Cap panel capture height so 2x Retina backing stores stay within Metal/Skia's 16,384 px texture limit.
+const maxPanelCaptureHeight = 7600;
+
+// One isolated render and compositor read shared by the Inspector's layout cards and its thumbnails. `sheetsOf` picks
+// the sheets to crop, once their geometry is in and before any pixel is extracted, so every rectangle stays inside the
+// captured frame and a batch stays bounded.
+async function captureSheetArtwork(url: string, query: URLSearchParams, sentinel: Sentinel, signal: AbortSignal,
+  maxSheets: number, maxCropWidth: number, sheetsOf: (geometry: BookGeometry) => SheetRect[]): Promise<{ artwork: LayoutArtwork; geometry: BookGeometry }> {
+  return withRenderedBook(url, query, signal, async (window) => {
+    const geometry: BookGeometry = await window.webContents.executeJavaScript('window.imageflowLayoutGeometry');
+    if (!geometry || typeof geometry !== 'object') throw new Error('The renderer did not report its artwork');
+    const { width, height } = geometry;
+    let [w, h] = window.getContentSize();
+    const neededHeight = height + sentinelStrip.height * 2;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > w ||
+        neededHeight > maxPanelCaptureHeight) throw new Error('Invalid artwork size');
+    let resized = false;
+    if (height + sentinelStrip.height > h) {
+      window.setContentSize(w, neededHeight);
+      [w, h] = window.getContentSize();
+      if (height + sentinelStrip.height > h) throw new Error('Invalid artwork size');
+      resized = true;
+    }
+    const sheets = sheetsOf(geometry);
+    if (!sheets.length || sheets.length > maxSheets) throw new Error('Invalid artwork batch');
+    const crops = sheets.map(({ id, x, y, width: dx, height: dy }) => {
+      const left = Math.round(x), top = Math.round(y), right = Math.round(x + dx), bottom = Math.round(y + dy);
+      if (![x, y, dx, dy].every(Number.isFinite) || left < 0 || top < 0 || right > width || bottom > height ||
+          right - left < 1 || bottom - top < 1) throw new Error('Invalid artwork bounds');
+      return { id, crop: { left, top, width: right - left, height: bottom - top } };
+    });
+    for (let attempt = 0; attempt < captureWaitsMs.length; attempt++) {
+      signal.throwIfAborted();
+      // `finishLayoutPreviews` already waited for paint after placing the sentinel; capture immediately on the first
+      // attempt unless the window was just resized, and invalidate/wait only on retries.
+      if (attempt > 0 || resized) {
+        window.webContents.invalidate();
+        await nextFrame(window, captureWaitsMs[attempt]);
+      }
+      const artwork = await capturePanelCrops(window, sentinel, width, height, crops, maxCropWidth, signal);
+      if (!artwork) continue;
+      return { artwork, geometry };
+    }
+    throw new Error('Artwork did not paint');
+  }, undefined, true);
+}
+
+// One isolated render and compositor read for the entire Inspector, independent of the panel width.
+export async function captureLayoutBatch(url: string, spread: string, page: string | undefined, signal: AbortSignal): Promise<LayoutBatch> {
+  const sentinel = makeSentinel();
+  const query = new URLSearchParams({ view: 'layouts', spread, sentinel: formatSentinel(sentinel) });
+  if (page) query.set('page', page);
+  const { artwork, geometry } = await captureSheetArtwork(url, query, sentinel, signal, 128, 840,
+    ({ sheets }) => sheets.map(({ spread: id, x, y, width, height }) => ({ id, x, y, width, height })));
+  return { artwork, targets: geometry.targets };
+}
+
+// The Sidebar's thumbnails, rendered together in the one column they show. The cover stays out unless a batch names it
+// (`.cover`), as the editor's own thumbnails hide it with `cover=hidden`. The result is in the order asked.
+export async function captureThumbnailArtwork(url: string, ids: string[], signal: AbortSignal): Promise<LayoutArtwork> {
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxThumbnailIds || new Set(ids).size !== ids.length ||
+      ids.some((id) => typeof id !== 'string' || id.length < 1 || id.length > 256)) throw new Error('Invalid thumbnail batch');
+  const sentinel = makeSentinel();
+  const query = new URLSearchParams({ view: 'thumbs', sentinel: formatSentinel(sentinel) });
+  for (const id of ids) query.append('tile', id);
+  if (!ids.includes(coverInstance)) query.set('cover', 'hidden');
+  const { artwork } = await captureSheetArtwork(url, query, sentinel, signal, maxThumbnailIds, 720, (geometry) => {
+    const found = new Map(geometry.sheets.map((sheet) => [sheet.spread, sheet]));
+    return ids.map((id) => {
+      const sheet = found.get(id);
+      if (!sheet) throw new Error('The thumbnails do not show ' + id);
+      return { id, ...sheet };
+    });
+  });
+  return artwork;
 }

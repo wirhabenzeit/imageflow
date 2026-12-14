@@ -30,37 +30,63 @@ export default defineTemplate({ id: 'thumbnail-scroll', version: '1', contract: 
       boxes: { photo: { photo, params: {} } }, elements: {} })) }));
   app = await _electron.launch({ executablePath: packaged ? packagedMacExecutable(root) : electron, args: [...(packaged ? [] : [join(root, '.build/desktop')]), '--user-data-dir=' + join(work, 'profile')],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
-  const holdThumbnails = new Promise(resolve => { finishThumbnails = resolve; });
-  await app.context().route('**/thumb/**', async route => {
-    if (new URL(route.request().frame().url()).searchParams.get('view') === 'thumbs') await holdThumbnails;
-    await route.continue();
-  });
+  // Thumbnail artwork is captured through IPC. Hold the next batch in the main process, as the thumbnail frame's
+  // photo requests were once held, until the canvas has shown.
+  await app.evaluate(async ({ ipcMain }, channel) => {
+    // The handler is registered once the app is ready; the first thumbnail capture must not slip past the gate.
+    while (!ipcMain._invokeHandlers.get(channel)) await new Promise(resolve => setTimeout(resolve, 10));
+    const original = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (...args) => {
+      await globalThis.__holdThumbnailArtwork;
+      return original(...args);
+    });
+    globalThis.__holdThumbnailArtwork = new Promise(resolve => { globalThis.__releaseThumbnailArtwork = resolve; });
+  }, 'document:thumbnail-artwork');
+  finishThumbnails = () => app.evaluate(() => globalThis.__releaseThumbnailArtwork?.()).catch(() => {});
   page = await testBook(app, book);
   await app.browserWindow(page).then(handle => handle.evaluate(window => window.setContentSize(1400, 900)));
-  const ready = () => page.waitForFunction(() => ['book', 'thumbs'].every(view =>
-    document.querySelector('.book-frame-' + view + '[data-current][data-ready]:not(.book-frame-pending)')));
-  const sidebar = page.frameLocator('.book-frame-thumbs[data-current]');
-  await sidebar.locator('img[data-src][src]').first().waitFor({ state: 'attached' });
+  const ready = () => page.waitForFunction(() => {
+    const book = document.querySelector('.book-frame-book[data-current][data-ready]:not(.book-frame-pending)');
+    return !!book && document.querySelectorAll('.spread-thumbs.artwork-list .spread-thumb').length > 0;
+  });
+  // A tile names the revision of its picture; the list names the book's current one.
+  const artworkReady = (id) => page.waitForFunction((id) => {
+    const list = document.querySelector('.spread-thumbs.artwork-list');
+    const tile = document.querySelector('.spread-thumb[data-spread="' + CSS.escape(id) + '"]');
+    const image = tile?.querySelector('.artwork-preview-image');
+    return !!list && !!tile && tile.dataset.artworkRevision === list.dataset.revision && !!image &&
+      image.complete && image.naturalWidth > 0;
+  }, id);
   await page.locator('.book-frame-book[data-current][data-ready]:not(.book-frame-pending)').waitFor({ state: 'attached' });
-  assert.equal(await page.locator('.book-frame-thumbs[data-ready]').count(), 0, 'the first canvas appears while thumbnail photos are held');
+  assert.equal(await page.locator('.artwork-list .artwork-preview-image').count(), 0, 'the first canvas appears while thumbnail artwork is held');
   finishThumbnails();
   await ready();
-  const distant = sidebar.locator('[data-spread="sheet-14"] img[data-src]');
-  assert.equal(await distant.getAttribute('src'), null, 'offscreen thumbnail photos are deferred');
+  await page.locator('.spread-thumb .artwork-preview-image').first().waitFor();
+  const distant = page.locator('.spread-thumb[data-spread="sheet-14"] .artwork-preview-image');
+  assert.equal(await distant.count(), 0, 'offscreen thumbnail artwork is deferred');
+  assert.equal(await page.locator('.spread-thumb[data-spread="sheet-14"]').getAttribute('data-artwork-revision'), null,
+    'offscreen thumbnails hold no captured revision');
   await page.locator('.spread-thumb[data-spread="sheet-14"]').click();
   await page.waitForFunction(() => document.querySelector('.thumbs-scroll').scrollTop > 1000);
-  await sidebar.locator('[data-spread="sheet-14"] img[data-src][src]').waitFor({ state: 'attached' });
+  await artworkReady('sheet-14');
   for (const action of ['Add', 'Duplicate']) {
     const before = await page.evaluate(() => {
       const list = document.querySelector('.thumbs-scroll');
       window.thumbnailScrollSamples = [list.scrollTop];
       list.onscroll = () => window.thumbnailScrollSamples.push(list.scrollTop);
       return { top: list.scrollTop, selected: document.querySelector('.spread-thumb[aria-current="page"]').dataset.spread,
-        frame: document.querySelector('.book-frame-thumbs[data-current]').dataset.revision };
+        count: document.querySelectorAll('.artwork-list .spread-thumb').length };
     });
     await page.getByRole('button', { name: action, exact: true }).click();
-    await page.waitForFunction(before => { const frame = document.querySelector('.book-frame-thumbs[data-current][data-ready]'); return frame && frame.dataset.revision !== before; }, before.frame);
+    await page.waitForFunction(before => {
+      const selected = document.querySelector('.spread-thumb[aria-current="page"]');
+      return !!selected && selected.dataset.spread !== before.selected;
+    }, before);
     await ready();
+    const selected = await page.locator('.spread-thumb[aria-current="page"]').getAttribute('data-spread');
+    await artworkReady(selected);
+    assert.equal(await page.locator('.artwork-list .spread-thumb').count(), before.count + 1, action + ' adds one thumbnail');
     const after = await page.evaluate(() => {
       const list = document.querySelector('.thumbs-scroll'), selected = document.querySelector('.spread-thumb[aria-current="page"]');
       const outer = list.getBoundingClientRect(), inner = selected.getBoundingClientRect();
@@ -72,16 +98,18 @@ export default defineTemplate({ id: 'thumbnail-scroll', version: '1', contract: 
     assert.ok(after.samples.every(top => top >= before.top - 2), action + ' never jumps up while the new thumbnail loads: ' + after.samples);
     assert.ok(after.visible, action + ' brings the new thumbnail into view');
   }
-  console.log('Canvas reveals before thumbnails, sidebar photos load on scroll, and Add/Duplicate preserve the insertion point.');
+  console.log('Canvas reveals before thumbnails, sidebar artwork loads on scroll, and Add/Duplicate preserve the insertion point.');
 } catch (error) {
   if (page && !page.isClosed()) {
     console.error(await page.evaluate(() => ({ status: document.querySelector('.status')?.textContent,
       scroll: document.querySelector('.thumbs-scroll')?.scrollTop,
-      frames: [...document.querySelectorAll('.book-frame-book, .book-frame-thumbs')].map(f => ({ src: f.src, ready: f.hasAttribute('data-ready'), current: f.hasAttribute('data-current'), className: f.className })) })));
+      tiles: document.querySelectorAll('.artwork-list .spread-thumb').length,
+      pictures: document.querySelectorAll('.artwork-list .artwork-preview-image').length,
+      frames: [...document.querySelectorAll('.book-frame-book')].map(f => ({ src: f.src, ready: f.hasAttribute('data-ready'), current: f.hasAttribute('data-current'), className: f.className })) })));
   }
   throw error;
 } finally {
-  finishThumbnails?.();
+  await finishThumbnails?.();
   if (app) await closeApp(app);
   await rm(work, { recursive: true, force: true });
 }

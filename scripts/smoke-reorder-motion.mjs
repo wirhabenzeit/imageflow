@@ -11,18 +11,23 @@ const work = await mkdtemp(join(root, '.build', 'reorder-motion-'));
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')], env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' } });
 try {
   const page = await testBook(app, join(work, 'Reorder.imageflow'), true);
-  const ready = () => page.waitForFunction(() => ['book', 'thumbs'].every(view =>
-    document.querySelector('.book-frame-' + view + '[data-current][data-ready]:not(.book-frame-pending)')));
+  const ready = () => page.waitForFunction(() => {
+    const book = document.querySelector('.book-frame-book[data-current][data-ready]:not(.book-frame-pending)');
+    return !!book && document.querySelectorAll('.spread-thumbs.artwork-list .spread-thumb').length > 0;
+  });
   await ready();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   // Record every painted host frame, including the interval while a candidate loads.
   await page.evaluate(() => {
     window.reorderSamples = [];
     const sample = () => {
-      const frames = ['book', 'thumbs'].map(view => document.querySelector('.book-frame-' + view + ':not(.book-frame-pending)'));
-      window.reorderSamples.push({ revisions: frames.map(frame => frame?.dataset.revision),
+      const frame = document.querySelector('.book-frame-book[data-current][data-ready]:not(.book-frame-pending)');
+      window.reorderSamples.push({ revision: frame?.dataset.revision,
         labels: [...document.querySelectorAll('.sheet-label')].map(node => ({ id: node.dataset.canvasSpread, text: node.textContent, top: node.style.top })),
-        motions: document.getAnimations().filter(a => a.effect?.target?.matches('[data-canvas-spread]')).map(a => ({ id: a.effect.target.dataset.canvasSpread, start: a.startTime })) });
+        tiles: [...document.querySelectorAll('.artwork-list [data-list-id]')].map(node =>
+          ({ id: node.dataset.listId, picture: node.querySelector('.artwork-preview-image')?.getAttribute('src') })),
+        motions: document.getAnimations().filter(a => a.effect?.target?.matches('[data-canvas-spread], .spread-thumb'))
+          .map(a => ({ target: a.effect.target.getAttribute('data-canvas-spread') ?? a.effect.target.dataset.spread ?? a.effect.target.className, start: a.startTime })) });
       requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
@@ -35,12 +40,10 @@ try {
     await menuAction(app, action);
     await page.waitForFunction(before => document.querySelector('.book-frame-book[data-current]')?.getAttribute('data-revision') !== before, before);
     await ready();
-    await page.waitForFunction(() => !document.getAnimations().some(a => a.effect?.target?.matches('[data-canvas-spread]')));
+    await page.waitForFunction(() => !document.getAnimations().some(a => a.effect?.target?.matches('[data-canvas-spread], .spread-thumb')));
     const host = await labels();
-    for (const view of ['book', 'thumbs']) {
-      const frame = await page.locator('.book-frame-' + view + '[data-current]').elementHandle().then(node => node.contentFrame());
-      assert.deepEqual(await frame.locator('.if-spread-container[data-spread]').evaluateAll(nodes => nodes.map(node => node.dataset.spread)), host);
-    }
+    const order = await page.locator('.artwork-list [data-list-id]').evaluateAll(nodes => nodes.map(node => node.dataset.listId));
+    assert.deepEqual(order, host, 'the Sidebar lists the spreads in the order the canvas labels them');
     return host;
   }
   const moved = await move('Move Spread Down');
@@ -52,13 +55,18 @@ try {
   await ready();
   await move('Undo Book Edit');
   const samples = await page.evaluate(() => window.reorderSamples);
-  assert.ok(samples.some(sample => sample.motions.length >= 2), 'canvas labels and overlays animate');
-  assert.ok(samples.every(sample => sample.revisions[0] === sample.revisions[1]), 'canvas and sidebar publish the same revision on every painted frame');
+  assert.ok(samples.some(sample => sample.motions.length >= 2), 'canvas labels and sidebar tiles animate');
   for (let i = 1; i < samples.length; i++) {
     // A move rearranges the frame on show at once (provisional order), so labels may change places; each keeps the
     // text of the artwork it labels until the edited book renders.
     const texts = (sample) => Object.fromEntries(sample.labels.map(({ id, text }) => [id, text]));
-    if (samples[i].revisions[0] === samples[i - 1].revisions[0]) assert.deepEqual(texts(samples[i]), texts(samples[i - 1]), 'labels stay with displayed artwork while rendering');
+    if (!samples[i].revision || samples[i].revision !== samples[i - 1].revision) continue;
+    assert.deepEqual(texts(samples[i]), texts(samples[i - 1]), 'labels stay with displayed artwork while rendering');
+    const pictures = (sample) => Object.fromEntries(sample.tiles.filter(({ picture }) => picture).map(({ id, picture }) => [id, picture]));
+    const before = pictures(samples[i - 1]), after = pictures(samples[i]);
+    for (const [id, picture] of Object.entries(after)) {
+      if (before[id]) assert.equal(picture, before[id], 'thumbnail artwork stays with its spread while the displayed revision is unchanged');
+    }
   }
   await menuAction(app, 'Grid');
   await page.waitForFunction(() => document.querySelector('main.canvas-grid'));

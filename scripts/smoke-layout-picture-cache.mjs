@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { closeApp, testBook } from './ui-actions.mjs';
+import { closeApp, layoutArtworkReady, recordCaptures, testBook, waitForProject } from './ui-actions.mjs';
 import { copySample } from '../desktop/sample-book.mjs';
 
 // A deliberately slow map makes redraws observable without depending on internet access or a WebGL driver.
@@ -30,18 +30,22 @@ const drawing = `async function drawMap(view, target) {
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
   env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' } });
 const pictures = [];
-try {
-  await app.context().addInitScript(() => {
-    if (location.hostname !== 'editor' || location.pathname !== '/') return;
-    window.__holdThumbs = false;
-    window.__thumbMessages = [];
-    window.addEventListener('message', (event) => {
-      const candidate = document.querySelector('iframe.book-frame-thumbs[data-current]');
-      if (!window.__holdThumbs || event.source !== candidate?.contentWindow || event.origin !== 'imageflow://thumbs') return;
-      event.stopImmediatePropagation();
-      window.__thumbMessages.push({ data: event.data, origin: event.origin, source: event.source });
+// The Inspector's layout choices and the Sidebar's thumbnails are pixels from short-lived, isolated render windows
+// now. Read each window while it is open; the record survives it, and carries both the map draws and a sampled pixel.
+const captures = recordCaptures(app, async (page) => {
+  await page.waitForFunction(() => window.imageflowRenderStatus?.state === 'ready', null, { timeout: 60000 });
+  return page.evaluate(() => {
+    const images = [...document.querySelectorAll('[data-rendered="ready"] img')].map((image) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      context.drawImage(image, 0, 0, 1, 1);
+      return { spread: image.closest('[data-spread]')?.dataset.spread, color: [...context.getImageData(0, 0, 1, 1).data] };
     });
+    return { draws: window.__mapDraws ?? 0, details: window.__mapDrawDetails ?? [], images };
   });
+});
+try {
   // Leave the copied template unchanged: its hash must match the trusted built-in template, so startup grants
   // its network origins after activating the document. Replacing only draw() in the browser keeps that path real.
   await app.context().route('**/template/template.js', async (route) => {
@@ -55,139 +59,126 @@ try {
     `;
     await route.fulfill({ contentType: 'text/javascript', body });
   });
-  const page = await testBook(app, book);
-  page.on('response', (response) => {
+  app.context().on('response', (response) => {
     if (!response.url().includes('/picture/')) return;
     pictures.push({ method: response.request().method(), status: response.status(), url: response.url() });
   });
+  const page = await testBook(app, book);
   const startup = (await page.evaluate(() => window.imageflow.currentProject())).value;
   assert.deepEqual(startup.network, ['https://tiles.openfreemap.org', 'https://tiles.mapterhorn.com'], 'The book starts with approved network access');
-  const layouts = () => page.frameLocator('iframe.book-frame-layouts[data-current]');
-  const ready = async (spread) => {
-    await page.waitForFunction((spread) => {
-      const frame = document.querySelector('iframe.book-frame-layouts[data-current][data-ready]');
-      return frame && new URL(frame.src).searchParams.get('spread') === spread;
-    }, spread);
-    await layouts().locator('[data-spread="map"] [data-rendered="ready"]').waitFor();
-    // Every map layout's preview has drawn (and so is cached) before the next step moves on.
-    await layouts().locator('.if-rendered-image[data-rendered="pending"]').first().waitFor({ state: 'detached' });
-  };
-  const draws = () => layouts().locator('body').evaluate(() => window.__mapDraws ?? 0);
-  // The starter's full-spread and single-page maps each produce their own cached picture.
-  const mapLayouts = 2;
-  await page.locator('.spread-thumb[data-spread="arriving"]').click();
-  await ready('arriving');
-  assert.equal(await draws(), mapLayouts, 'The initial thumbnails are drawn once per map layout');
-  for (const spread of ['settlements', 'last-notes', 'arriving', 'settlements']) {
-    await page.locator('.spread-thumb[data-spread="' + spread + '"]').click();
-    await ready(spread);
-    assert.equal(await draws(), 0, 'Switching to ' + spread + ' reuses the map picture without drawing');
+  // The default previews are captured pixels, not live frames: no preview iframe is mounted for either panel.
+  await page.waitForFunction(() => document.querySelector('.artwork-list .spread-thumb img.artwork-preview-image')?.naturalWidth);
+  assert.equal(await page.locator('.spread-thumbs-frames iframe, .layout-picker-frames iframe').count(), 0,
+    'The default previews do not mount live frames');
+
+  const id = async () => (await page.evaluate(() => window.imageflow.currentProject())).value.id;
+  // Opens the capture directly, for a spread whose picker batch may still be cached in the app. This is the same
+  // isolated render the Inspector asks for, with the same picture cache.
+  async function captureLayout(spread) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const from = captures.records.length;
+      const project = await id();
+      const result = await page.evaluate(([project, spread]) => window.imageflow.layoutArtwork(project, spread), [project, spread]);
+      if (result?.artwork?.length) {
+        return captures.waitFor((record) => captures.records.indexOf(record) >= from && record.view === 'layouts' && record.spread === spread);
+      }
+      // The Inspector may have replaced the capture in this slot with one of its own; try again once it is at rest.
+      await page.waitForTimeout(100);
+    }
+    throw new Error('The isolated layout capture for ' + spread + ' was replaced by another request');
   }
-  // Back to the spread before while its previews are still kept beneath (A → B → A within their moment): they show
-  // again at once, as the same page, not hidden behind B's or loaded again. B's previews are laid out like A's.
-  const shownPreviews = (spread, timeout = 10_000) => page.waitForFunction((spread) => {
-    const frame = document.querySelector('iframe.book-frame-layouts:not(.book-frame-pending)');
-    return frame && new URL(frame.src).searchParams.get('spread') === spread;
-  }, spread, { timeout });
-  const keptFrame = () => page.frames().find((frame) => frame.url().includes('view=layouts') && new URL(frame.url()).searchParams.get('spread') === 'settlements');
-  const other = process.env.SMOKE_OTHER ?? 'last-notes';
-  await page.locator('.spread-thumb[data-spread="' + other + '"]').click();
-  await shownPreviews(other);
-  assert.equal(await page.locator('iframe.book-frame-layouts.book-frame-retiring').evaluate((frame) => new URL(frame.src).searchParams.get('spread')),
-    'settlements', 'The previous previews are kept beneath');
-  // Marks the page of the previews kept beneath: a reloaded frame would lose it.
-  await keptFrame().evaluate(() => { window.__kept = true; });
-  await page.locator('.spread-thumb[data-spread="settlements"]').click();
-  await shownPreviews('settlements', 400);
-  assert.equal(await keptFrame().evaluate(() => window.__kept ?? false), true, 'The previews shown again are the same page, not loaded again');
-  await page.waitForTimeout(800);
-  await shownPreviews('settlements');
-  await ready('settlements');
+  async function waterThumbnail() {
+    const project = await id();
+    const button = page.locator('.artwork-list [data-spread="water"]');
+    await button.scrollIntoViewIfNeeded();
+    await page.waitForFunction(project => document.querySelector('.artwork-list [data-spread="water"]')?.dataset.artworkRevision === project, project);
+    return captures.waitFor(record => record.view === 'thumbs' && record.tiles.includes('water') && record.url.includes(project));
+  }
+
+  // The starter's full-spread and single-page maps each produce their own cached picture. Each newly selected
+  // spread asks the Inspector for its own batch; a spread whose batch is still cached shows again without asking.
+  const mapLayouts = 2;
+  async function selectCapture(spread) {
+    const from = captures.records.length;
+    await page.locator('.spread-thumb[data-spread="' + spread + '"]').click();
+    await layoutArtworkReady(page);
+    return captures.waitFor((record) => captures.records.indexOf(record) >= from && record.view === 'layouts' && record.spread === spread);
+  }
+  const first = await selectCapture('arriving');
+  assert.equal(first.value.draws, mapLayouts, 'The first layout previews draw each map layout once: ' + JSON.stringify(first.value.details));
+
+  // A preview of another spread reuses the map picture already drawn for each layout.
+  for (const spread of ['settlements', 'last-notes', 'headlands']) {
+    const record = await selectCapture(spread);
+    assert.equal(record.value.draws, 0, 'Switching to ' + spread + ' reuses the map picture without drawing: ' + JSON.stringify(record.value.details));
+  }
+  const beforeReturn = captures.records.length;
+  await page.locator('.spread-thumb[data-spread="arriving"]').click();
+  await layoutArtworkReady(page);
+  await page.waitForTimeout(300);
+  assert.equal(captures.records.length, beforeReturn, 'A cached batch is shown again without loading');
+
+  // Changed map settings stay in the layout's cached picture: another spread's layouts borrow the map last drawn there
+  // rather than drawing the new one in all of them. The old preview frame was reloaded page by page; the capture is one
+  // fresh window, so it is read directly.
   const manifest = join(book, 'project.json');
   const project = JSON.parse(await readFile(manifest, 'utf8'));
   const spread = project.spreads.find(({ id }) => id === 'settlements');
   spread.elements ??= {};
   spread.elements.map = { params: { longitude: 10 } };
-  const old = await page.locator('iframe.book-frame-layouts[data-current]').getAttribute('src');
   await writeFile(manifest, JSON.stringify(project));
-  await page.waitForFunction((old) => document.querySelector('iframe.book-frame-layouts[data-current][data-ready]')?.getAttribute('src') !== old, old);
-  await ready('settlements');
-  // The map layouts are not this spread's own, so their previews show the map last drawn in each, without drawing.
-  assert.equal(await draws(), 0, 'Changed map settings borrow the last map drawn in each layout');
-  const color = await layouts().locator('[data-spread="map"] .if-rendered-image img').evaluate((image) => {
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
-    const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0, 1, 1);
-    return [...ctx.getImageData(0, 0, 1, 1).data];
-  });
+  await waitForProject(page, async (current) => current.id !== startup.id);
+  // Let the selected spread's picker settle first: the direct capture below replaces its own batch in the main process.
+  await layoutArtworkReady(page, { timeout: 60000 });
+  const changed = await captureLayout('settlements');
+  assert.equal(changed.value.draws, 0, 'Changed map settings borrow the last map drawn in each layout');
+  const borrowed = changed.value.images.find(({ spread }) => spread === 'map');
+  assert.ok(borrowed, 'The captured layouts include the map picture: ' + JSON.stringify(changed.value.images));
   // The cached copy is WebP, so its colour may be a step off.
-  assert.ok([64, 96, 160].every((value, i) => Math.abs(color[i] - value) <= 3), 'The borrowed map is the one last drawn for the layout: ' + color);
-  await page.locator('.spread-thumb[data-spread="arriving"]').click(); await ready('arriving');
-  assert.equal(await draws(), 0, 'The previous map view remains cached');
-  const previous = await page.locator('iframe.book-frame-layouts[data-current]').getAttribute('src');
-  await writeFile(mapFile, await readFile(mapFile, 'utf8') + '\n// Template changed\n');
-  await page.waitForFunction((old) => document.querySelector('iframe.book-frame-layouts[data-current][data-ready]')?.getAttribute('src') !== old, previous);
-  await ready('arriving');
-  assert.equal(await draws(), mapLayouts, 'Changed code in the map file draws its pictures again');
+  assert.ok([64, 96, 160].every((value, i) => Math.abs(borrowed.color[i] - value) <= 3),
+    'The borrowed map is the one last drawn for the layout: ' + borrowed.color);
 
-  // An actual map on page Y must survive editing a different page X in the sidebar's whole-book frame.
-  const thumbnails = () => page.frameLocator('iframe.book-frame-thumbs[data-current]');
-  const thumbUrl = () => page.locator('iframe.book-frame-thumbs[data-current]').getAttribute('data-revision');
-  const nextThumbs = (old) => page.waitForFunction((old) => {
-    const frame = document.querySelector('iframe.book-frame-thumbs[data-current][data-ready]');
-    return frame && frame.getAttribute('data-revision') !== old;
-  }, old);
-  const mapPage = '[data-spread="water"] [data-rendered]';
+  // Changed code in the map file draws its pictures again: the picture cache scope follows the template file's hash.
+  // The selected spread's picker asks for a fresh batch when the template hash changes; read that capture.
+  const previous = await id();
+  const fromCode = captures.records.length;
+  await writeFile(mapFile, await readFile(mapFile, 'utf8') + '\n// Template changed\n');
+  await waitForProject(page, async (current) => current.id !== previous);
+  const changedCode = await captures.waitFor((record) => captures.records.indexOf(record) >= fromCode &&
+    record.view === 'layouts' && record.spread === 'arriving');
+  assert.equal(changedCode.value.draws, mapLayouts, 'Changed code in the map file draws its pictures again');
+
+  // An actual map on page Y must survive editing a different page X in the sidebar's whole-book capture.
   const mapBook = JSON.parse(await readFile(manifest, 'utf8'));
   const water = mapBook.spreads.find(({ id }) => id === 'water');
   water.definition = 'map';
   delete water.split;
+  // Use distinct inputs so an existing default map cannot satisfy the first thumbnail.
+  water.elements = { map: { params: { longitude: 10 } } };
   const settings = page.locator('.document-settings');
-  if (!await settings.getAttribute('open')) await settings.locator('summary').click();
-  const beforeMap = await thumbUrl();
+  if (await settings.getAttribute('open') === null) await settings.locator('summary').click();
+  const beforeMap = await id();
   await writeFile(manifest, JSON.stringify(mapBook));
-  await nextThumbs(beforeMap);
-  await thumbnails().locator(mapPage + '[data-rendered="ready"]').waitFor();
-  const firstMap = await thumbnails().locator('body').evaluate(() => window.__mapDrawDetails);
+  await waitForProject(page, async (current) => current.id !== beforeMap);
+  const firstMap = await waterThumbnail();
+  assert.ok(firstMap.value.draws > 0, 'The sidebar draws the map on the page that has one: ' + JSON.stringify(firstMap.value.details));
+  const drawn = firstMap.value.images.find(({ spread }) => spread === 'water');
+  assert.ok(drawn && [0, 128, 64].every((value, i) => Math.abs(drawn.color[i] - value) <= 3), JSON.stringify(firstMap.value));
 
-  // Hold promotion at the exact ready message, so a cached map painted only after promotion cannot pass.
-  await page.evaluate(() => {
-    window.__holdThumbs = true;
-    window.__thumbMessages = [];
-  });
-  const beforeEdit = await thumbUrl();
+  // An edit on another page recaptures the sidebar, but the map is restored from the picture cache: nothing is drawn.
+  if (await settings.getAttribute('open') === null) await settings.locator('summary').click();
+  const beforeEdit = await id();
   await page.getByRole('checkbox', { name: 'Page numbers', exact: true }).uncheck();
-  await page.waitForFunction(() => window.__thumbMessages.some(({ data }) => data.state === 'ready'));
-  assert.notEqual(await thumbUrl(), beforeEdit, 'Inspect the replacement frame, not the previous sidebar');
-  assert.equal(await page.locator('iframe.book-frame-thumbs[data-current]').getAttribute('data-ready'), null,
-    'The replacement is still held before promotion');
-  assert.equal(await thumbnails().locator('body').evaluate(() => window.__mapDraws ?? 0), 0,
-    'An edit on another page does not redraw the sidebar map: ' + JSON.stringify({ firstMap,
-      replacement: await thumbnails().locator('body').evaluate(() => window.__mapDrawDetails) }));
-  assert.equal(await thumbnails().locator(mapPage).getAttribute('data-rendered'), 'ready',
-    'The cached map is restored before the replacement sidebar frame is promoted');
-  assert.equal(await thumbnails().locator(mapPage + ' img').evaluate((image) => getComputedStyle(image).display), 'block');
-  assert.equal(await page.locator('iframe.book-frame-thumbs[data-current]').evaluate((frame) => getComputedStyle(frame).zIndex), '0',
-    'The pending frame cannot tint the displayed map');
-  assert.equal(await page.locator('iframe.book-frame-thumbs:not([aria-hidden="true"])').evaluate((frame) => getComputedStyle(frame).zIndex), '1');
-  await page.evaluate(() => {
-    window.__holdThumbs = false;
-    for (const message of window.__thumbMessages) window.dispatchEvent(new MessageEvent('message', message));
-    window.__thumbMessages = [];
-  });
-  await page.locator('iframe.book-frame-thumbs[data-current][data-ready]').waitFor();
-  // A replacement draws the pictures of the spreads on screen before it shows, and every other one once it is ready.
-  // With the map's thumbnail scrolled out of sight, the sidebar's replacement draws it after it shows.
-  const scrolled = await page.locator('iframe.book-frame-thumbs[data-current]').evaluate((frame) => {
-    let view = frame.parentElement;
-    while (view && view.scrollHeight <= view.clientHeight) view = view.parentElement;
-    view.scrollTop = view.scrollHeight;
-    return view.scrollTop;
-  });
-  assert.ok(scrolled > 0, 'the sidebar scrolls');
-  const beforeScrolledEdit = await thumbUrl();
-  await page.getByRole('checkbox', { name: 'Page numbers', exact: true }).check();
-  await page.waitForFunction((before) => { const frame = document.querySelector('iframe.book-frame-thumbs[data-current][data-ready]'); return !!frame && frame.dataset.revision !== before; }, beforeScrolledEdit);
-  await thumbnails().locator(mapPage + '[data-rendered="ready"]').waitFor({ timeout: 30_000 });
-  console.log('Picture cache passed: layout navigation, sidebar map stability through unrelated edits, input and template invalidation.');
+  await waitForProject(page, async (current) => current.id !== beforeEdit);
+  await layoutArtworkReady(page, { timeout: 60000 });
+  await page.waitForTimeout(200);
+  const unchanged = await waterThumbnail();
+  assert.equal(unchanged.value.draws, 0, 'An edit on another page does not redraw the sidebar map: ' + JSON.stringify({
+    firstMap: firstMap.value.details, replacement: unchanged.value.details }));
+  const restored = unchanged.value.images.find(({ spread }) => spread === 'water');
+  assert.ok(restored, 'The cached water page is in the replacement capture: ' + JSON.stringify(unchanged.value.images));
+  assert.ok([0, 128, 64].every((value, i) => Math.abs(restored.color[i] - value) <= 3),
+    'The sidebar map is restored, not blank: ' + restored.color);
+  console.log('Picture cache passed: layout navigation, cached-batch reuse, map settings, template invalidation and sidebar stability through unrelated edits.');
 } catch (error) { console.error('Picture requests:', pictures); throw error; }
-finally { await closeApp(app); await rm(work, { recursive: true, force: true }); }
+finally { captures.stop(); await closeApp(app); await rm(work, { recursive: true, force: true }); }

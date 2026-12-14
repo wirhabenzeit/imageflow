@@ -22,11 +22,7 @@ export const templatesURL = desktopScheme + '://editor/templates';
 export const syncURL = desktopScheme + '://editor/sync';
 export const settingsURL = desktopScheme + '://editor/settings';
 export const renderOrigin = desktopScheme + '://render';
-// The sidebar thumbnails render the whole book too. From their own origin they get their own render process, so they
-// render alongside the book view instead of after it. Otherwise they are served like any render frame.
-export const thumbsOrigin = desktopScheme + '://thumbs';
-export const renderOrigins: readonly string[] = [renderOrigin, thumbsOrigin];
-export const isRenderOrigin = (origin: string) => renderOrigins.includes(origin);
+export const isRenderOrigin = (origin: string) => origin === renderOrigin;
 
 // Preview-sized URL for a photo in the editor UI: derived from `summary.photos[id]` so it shares the photo's stable
 // rendition-key path across edits (#485).
@@ -41,7 +37,7 @@ export const channels = {
   contextMenu: 'app:context-menu', popupMenu: 'app:popup-menu', documentProxy: 'document:proxy', toolbarDragRegions: 'document:toolbar-drag-regions', minimumSize: 'document:minimum-size', presentation: 'document:presentation', dragSources: 'document:drag-sources', fileIcons: 'document:file-icons',
   showMarkdown: 'markdown:open', markdownAction: 'markdown:action', markdownChanged: 'markdown:changed', markdownPrepareClose: 'markdown:prepare-close',
   presentationState: 'presentation:state', presentationSpread: 'presentation:spread', presentationClose: 'presentation:close', presentationClosed: 'presentation:closed',
-  showAssets: 'document:show-assets', showTemplates: 'library:show', templatePreview: 'library:preview',
+  showAssets: 'document:show-assets', showTemplates: 'library:show', templatePreview: 'library:preview', layoutArtwork: 'document:layout-artwork', thumbnailArtwork: 'document:thumbnail-artwork',
   current: 'document:current', appError: 'app:error', appNotice: 'app:notice', previewProgress: 'project:preview-progress', leftoverFiles: 'project:leftover-files',
   recents: 'app:recents', recentsChanged: 'app:recents-changed', recentAction: 'app:recent-action', renameRecent: 'app:rename-recent',
   libraryRemote: 'books:remote', libraryBook: 'books:book', libraryAction: 'books:action', downloads: 'books:downloads', downloadsChanged: 'books:downloads-changed',
@@ -339,7 +335,20 @@ export type MarkdownState = {
 };
 export type MarkdownAction = { action: 'state' | 'save' } | { action: 'change' | 'closing'; text: string; version: number; basis: number }
   | { action: 'reload' | 'keep'; conflict: string };
+export type LayoutArtworkItem = { id: string; bytes: Uint8Array; mimeType: string };
+export type LayoutArtwork = LayoutArtworkItem[];
+export type LayoutBatch = { artwork: LayoutArtwork; targets: BookGeometry['targets'] };
+export type LayoutArtworkResult = LayoutBatch | { stale: true } | null;
+export type ThumbnailArtworkResult = LayoutArtwork | { stale: true } | null;
+// The most sheets one thumbnail capture renders: a batch large enough for a sidebar's visible thumbnails, and small
+// enough that its crops stay bounded.
+export const maxThumbnailIds = 6;
+export const thumbnailCaptureSize = { width: 520, height: 4000 };
+
 export type DesktopApi = {
+  layoutArtwork(project: string, spread: string, page?: string): Promise<LayoutArtworkResult>;
+  /** The artwork of up to `maxThumbnailIds` sheets (spread IDs or `.cover`), in the order asked. */
+  thumbnailArtwork(project: string, ids: string[]): Promise<ThumbnailArtworkResult>;
   updateState(): Promise<import('./updates').UpdateState>;
   onUpdateChanged(listener: (state: import('./updates').UpdateState) => void): () => void;
   checkUpdates(): Promise<void>;
@@ -548,7 +557,7 @@ export type TemplateInfo = {
   coverLayouts?: Record<string, CoverLayoutInfo>;
 };
 export type BoxLocation = { id: string; type: 'photo' | 'markdown'; x: number; y: number; width: number; height: number };
-// The editor shows the whole book in two frames: the scrolling spread view and the sidebar thumbnails.
+// The canvas renders live. The panel views lay out sheets for capture at a fixed resolution.
 // The layout picker renders one spread in every layout of the template.
 export type BookView = 'book' | 'thumbs' | 'layouts' | 'present';
 export const bookLayout: Record<BookView, { pad: number; gap: number; columns?: number; columnGap?: number }> = {
@@ -557,10 +566,6 @@ export const bookLayout: Record<BookView, { pad: number; gap: number; columns?: 
   thumbs: { pad: 12, gap: 34 },
   layouts: { pad: 6, gap: 26, columns: 4, columnGap: 10 },
 };
-// The layout previews in the compact Inspector: one column, without the names beneath.
-export const compactLayouts = { pad: 4, gap: 8, columns: 1, columnGap: 0 };
-// The spread thumbnails in the compact Sidebar: one column, without the page numbers beneath.
-export const compactThumbs: { pad: number; gap: number; columns?: number; columnGap?: number } = { pad: 8, gap: 10 };
 export type Rect = { x: number; y: number; width: number; height: number };
 // Posted by a book frame after layout. Coordinates are relative to the frame document. `columns` is set when the
 // book view is laid out as a grid; the frame fits the canvas width and reports the height of all rows.
@@ -634,6 +639,9 @@ export type LayoutFailure = { spread: string; page?: PageSide; message: string; 
 declare global {
   interface Window {
     imageflow?: DesktopApi;
+    imageflowLayoutGeometry?: BookGeometry;
     imageflowRenderStatus?: RenderStatus;
+    imageflowRenderReady?: Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
+    imageflowRunPanelBatch?: (search: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
   }
 }

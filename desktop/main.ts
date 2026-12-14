@@ -43,7 +43,7 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'nod
 import { basename, dirname, extname, join, isAbsolute, parse, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
-import { channels, popupShortcuts, gridColumns, panelEdges, panelModes, spreadCommands, desktopScheme, editorURL, renderOrigin, renderOrigins, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
+import { channels, popupShortcuts, gridColumns, panelEdges, panelModes, spreadCommands, maxThumbnailIds, desktopScheme, editorURL, renderOrigin, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
 import type { AgentLeaseReply, BookMenuState, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpApps, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
 import type { ProjectFiles } from '../src/project';
 import { renderPolicy } from './csp';
@@ -52,7 +52,7 @@ import type { OpenProject } from './project';
 import { resolveKeyedPhoto } from './photo-route';
 import type { PhotoScopes } from './photo-route';
 import { photoFile } from './photos';
-import { captureBookPreview, checkBookRender } from './preview';
+import { captureBookPreview, captureLayoutBatch, captureThumbnailArtwork, checkBookRender } from './preview';
 import { maxPreviewEdge, PreviewError } from '../src/preview';
 import { askForPhotosAccess, chooseSyncTip, DocumentSession, macName, photosPrivacySettings } from './document-session';
 import { BookDownloads } from './downloads';
@@ -266,7 +266,7 @@ async function pageHtml(dist: string) {
 
 async function serve(request: Request) {
   const { host, pathname } = new URL(request.url);
-  const renderHost = host === 'render' || host === 'thumbs';
+  const renderHost = host === 'render';
   if (host !== 'editor' && !renderHost) return new Response(null, { status: 404 });
   const picture = renderHost && /^\/render\/([a-f0-9-]{36})\/(picture|place)\/([a-f0-9]{64})$/.exec(pathname);
   if (picture) {
@@ -295,7 +295,7 @@ async function serve(request: Request) {
   }
   if (host === 'editor' && ['/', '/settings', '/start', '/new', '/assets', '/templates', '/markdown', '/presentation', '/sync'].includes(pathname)) {
     return response(await pageHtml(dist), 'text/html; charset=utf-8', {
-      'Content-Security-Policy': csp + ' ' + renderOrigin + '; frame-src ' + renderOrigins.join(' ') + "; frame-ancestors 'none'; base-uri 'none'",
+      'Content-Security-Policy': csp + ' blob: ' + renderOrigin + '; frame-src ' + renderOrigin + "; frame-ancestors 'none'; base-uri 'none'",
     });
   }
   // Template files by the template's hash (renderData): any open render session with that hash has the same files.
@@ -2689,7 +2689,7 @@ void app.whenReady().then(async () => {
   }
   // Template code asks for nothing a browser would prompt for: Electron grants such requests unless told otherwise, so
   // a render frame could, for one, show a notification in ImageFlow's name.
-  const fromRender = (url: string | undefined) => !!url && renderOrigins.some((origin) => url === origin || url.startsWith(origin + '/'));
+  const fromRender = (url: string | undefined) => !!url && (url === renderOrigin || url.startsWith(renderOrigin + '/'));
   browserSession.defaultSession.setPermissionRequestHandler((_contents, _permission, callback, details) => callback(!fromRender(details.requestingUrl)));
   browserSession.defaultSession.setPermissionCheckHandler((_contents, _permission, origin, details) => !fromRender(origin) && !fromRender(details.requestingUrl));
   // The channel follows the running version until one is chosen in Settings; a final release drops the Beta that the
@@ -3577,6 +3577,44 @@ void app.whenReady().then(async () => {
     // The Assets window asks too: its View menu leads to the Lightroom plugin's update (ADR 0014).
     if ((appOwner(event) || pickerOwner(event) || assetsOwner(event)) && (pane === 'general' || pane === 'sources' || pane === 'agents')) showSettings(pane);
     else if (appOwner(event) && pane === 'sync') showSettings('sync');
+  });
+  // Each panel can replace its own in-flight batch without interrupting the other panel.
+  const captures = {
+    layouts: new WeakMap<DocumentSession, AbortController>(),
+    thumbs: new WeakMap<DocumentSession, AbortController>(),
+  };
+  async function capturePanel<T>(event: IpcMainInvokeEvent, project: unknown, view: keyof typeof captures,
+    render: (url: string, signal: AbortSignal) => Promise<T>): Promise<T | { stale: true } | null> {
+    const document = editorOwner(event);
+    if (!document || quitting || typeof project !== 'string') return null;
+    if (project !== document.summary.id) return { stale: true };
+    const jobs = captures[view];
+    jobs.get(document)?.abort();
+    const job = new AbortController();
+    jobs.set(document, job);
+    const cancel = () => job.abort();
+    event.sender.once('destroyed', cancel);
+    try {
+      const result = await render(renderOrigin + '/render/' + project, job.signal);
+      return job.signal.aborted || document.summary.id !== project ? { stale: true } : result;
+    } catch (error) {
+      if (job.signal.aborted || document.summary.id !== project) return { stale: true };
+      console.warn('Artwork unavailable for ' + view, error);
+      return null;
+    } finally {
+      event.sender.removeListener('destroyed', cancel);
+      if (jobs.get(document) === job) jobs.delete(document);
+    }
+  }
+  ipcMain.handle(channels.layoutArtwork, (event, project: unknown, spread: unknown, page: unknown) => {
+    if (typeof spread !== 'string' || (page !== undefined && page !== 'left' && page !== 'right')) return null;
+    return capturePanel(event, project, 'layouts', (url, signal) => captureLayoutBatch(url, spread, page, signal));
+  });
+  ipcMain.handle(channels.thumbnailArtwork, (event, project: unknown, ids: unknown) => {
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxThumbnailIds ||
+        !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
+        new Set(ids).size !== ids.length) return null;
+    return capturePanel(event, project, 'thumbs', (url, signal) => captureThumbnailArtwork(url, ids, signal));
   });
   ipcMain.handle(channels.templatePreview, async (event, id: unknown, hash: unknown) => {
     if ((!templatesOwner(event) && !pickerOwner(event)) || typeof id !== 'string' || typeof hash !== 'string')

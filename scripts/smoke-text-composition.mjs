@@ -1,4 +1,4 @@
-import { closeApp, exportAction, testBook } from './ui-actions.mjs';
+import { closeApp, exportAction, layoutArtworkReady, recordCaptures, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -57,6 +57,15 @@ await writeFile(file, JSON.stringify(book, null, 2) + '\n');
 
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
   env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' } });
+// The Inspector's previews are pixels from an isolated render window now; read its layouts there while it is open.
+const captures = recordCaptures(app, async (page) => {
+  await page.waitForFunction(() => window.imageflowRenderStatus?.state === 'ready', null, { timeout: 60000 });
+  return page.evaluate(() => Object.fromEntries(['story', 'plain', 'broken'].map((layout) => {
+    const box = document.querySelector('[data-spread="' + layout + '"] [data-box="story"]');
+    return [layout, box ? { first: box.firstElementChild?.className ?? '', composed: !!box.querySelector('.story-title'),
+      text: /\S/.test(box.textContent) } : null];
+  })));
+});
 try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(30000);
@@ -107,18 +116,14 @@ try {
     'Impure calls inside a composition are reported by Book check');
 
   // Layout previews start each layout's text themselves: each shows the composition its own box names, and a
-  // composition that throws leaves the preview its plain text.
+  // composition that throws leaves the preview its plain text. The default previews are an isolated capture of the
+  // layouts, so read that window rather than a live frame.
   // The book's first sheet is a single page, which has no spread layouts to offer; the second spread has all three.
   await w.locator('.spread-thumb[data-spread="continues"]').click();
-  await w.waitForFunction(() => {
-    const frame = document.querySelector('iframe.book-frame-layouts[data-current][data-ready]:not([aria-hidden])');
-    return frame && new URL(frame.src).searchParams.get('spread') === 'continues';
-  });
-  const previews = await w.frameLocator('iframe.book-frame-layouts[data-current]').locator('body').evaluate(() =>
-    Object.fromEntries(['story', 'plain', 'broken'].map((layout) => {
-      const box = document.querySelector('[data-spread="' + layout + '"] [data-box="story"]');
-      return [layout, { first: box.firstElementChild?.className ?? '', composed: !!box.querySelector('.story-title'), text: /\S/.test(box.textContent) }];
-    })));
+  await layoutArtworkReady(w, { timeout: 60000 });
+  const previewCapture = await captures.waitFor((record) => record.view === 'layouts' && record.spread === 'continues' &&
+    !!record.value?.story);
+  const previews = previewCapture.value;
   assert.deepEqual(previews.story, { first: 'story-date', composed: true, text: true }, 'The preview of a composing layout shows the composition');
   assert.deepEqual(previews.plain, { first: '', composed: false, text: true }, 'The preview of a plain layout shows plain Markdown');
   assert.deepEqual(previews.broken, { first: '', composed: false, text: true }, 'A failing composition leaves its preview the plain text');
@@ -148,6 +153,7 @@ try {
   assert.match(fails, /A short note that its composition cannot shape\./);
   console.log('ImageFlow text composition passed.');
 } finally {
+  captures.stop();
   await closeApp(app);
   await rm(work, { recursive: true, force: true });
 }

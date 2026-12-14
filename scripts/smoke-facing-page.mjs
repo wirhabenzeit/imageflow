@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, testBook } from './ui-actions.mjs';
+import { closeApp, recordCaptures, layoutArtworkReady, testBook } from './ui-actions.mjs';
 
 // End-to-end check for ctx.facing(): two-pass measured alignment, reactive parameter updates, caption/element rects,
 // geometry.mirror, layout picker previews, and facing-cycle detection in the real Electron renderer.
@@ -171,7 +171,17 @@ export default defineTemplate({
     args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' },
   });
+  const captures = recordCaptures(app, async page => {
+    await page.waitForFunction(() => window.imageflowRenderStatus?.state === 'ready');
+    return page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.if-spread-container')].map(node =>
+      [node.dataset.spread, { ...node.querySelector('.probe')?.dataset }])));
+  });
   const w = await testBook(app, folder);
+  async function probes(spread) {
+    await layoutArtworkReady(w);
+    return (await captures.waitFor(record => record.view === 'layouts' && record.spread === spread &&
+      new URL(record.url).searchParams.get('page') === 'right')).value;
+  }
   const ready = 'iframe.book-frame-book[data-current][data-ready]';
   await w.waitForSelector(ready, { state: 'attached' });
   const frame = w.frameLocator(ready);
@@ -218,8 +228,8 @@ export default defineTemplate({
   await selectSide('aligned', 'left');
   await w.getByRole('button', { name: 'Edit Upper photo', exact: true }).click();
   const toolbar = w.locator('.crop-toolbar');
-  await inspector.getByRole('checkbox', { name: 'Show caption', exact: true }).waitFor();
-  await rerendered(() => inspector.getByRole('checkbox', { name: 'Show caption', exact: true }).click());
+  await w.getByRole('checkbox', { name: 'Show caption', exact: true }).waitFor();
+  await rerendered(() => w.getByRole('checkbox', { name: 'Show caption', exact: true }).click());
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
 
   const bottomWithCaption = Number(await alignedPage.getAttribute('data-photo-bottom'));
@@ -229,11 +239,7 @@ export default defineTemplate({
 
   // 5. Layout picker preview for right page of 'aligned' also sees the measured facing page (164 mm).
   await selectSide('aligned', 'right');
-  const previewSelector = 'iframe[title="Layout previews"][data-current][data-ready]';
-  await inspector.locator(previewSelector).waitFor({ state: 'attached' });
-  const previews = inspector.frameLocator(previewSelector);
-  const previewStory = previews.locator('[data-spread="storyBleed"] .probe');
-  const previewBottom = Number(await previewStory.getAttribute('data-photo-bottom'));
+  const previewBottom = Number((await probes('aligned')).storyBleed.photoBottom);
   assert.ok(Math.abs(previewBottom - 164) < 0.2, 'layout preview should align to facing page (~164 mm), got ' + previewBottom);
 
   // 5b. Switching left page's Photo edge to 'bleed' updates facing.params.edge, mirrored badge, and right page's alignment.
@@ -255,26 +261,19 @@ export default defineTemplate({
 
   // 7. Layout picker measures each distinct planned facing page separately and preserves side={other} (sides: ['left'], outside safe = 8 mm).
   await selectSide('split-diff', 'right');
-  await inspector.locator(previewSelector).waitFor({ state: 'attached' });
-  const splitPreviews = inspector.frameLocator(previewSelector);
-  const previewWithClaimedHero = splitPreviews.locator('[data-spread="storyBleed"] .probe');
-  const previewLeavingHero = splitPreviews.locator('[data-spread="storyTextOnly"] .probe');
-  assert.equal(await previewWithClaimedHero.getAttribute('data-facing-layout'), 'heroAwareLeft');
-  assert.equal(await previewLeavingHero.getAttribute('data-facing-layout'), 'heroAwareLeft');
-  assert.equal(await previewWithClaimedHero.getAttribute('data-facing-hero-x'), '8', 'left outside safe inset is 8 mm, not mirrored binding 24 mm');
-  assert.equal(await previewLeavingHero.getAttribute('data-facing-hero-x'), '8');
-  // storyBleed takes hero -> left heroAwareLeft has no photo -> y=10, height=100 -> bottom=110.
-  assert.ok(Math.abs(Number(await previewWithClaimedHero.getAttribute('data-photo-bottom')) - 110) < 0.2);
-  // storyTextOnly leaves hero -> left heroAwareLeft takes hero -> y=10, height=150 -> bottom=160.
-  assert.ok(Math.abs(Number(await previewLeavingHero.getAttribute('data-photo-bottom')) - 160) < 0.2);
+  const { storyBleed, storyTextOnly } = await probes('split-diff');
+  for (const candidate of [storyBleed, storyTextOnly]) {
+    assert.equal(candidate.facingLayout, 'heroAwareLeft');
+    assert.equal(candidate.facingHeroX, '8');
+  }
+  assert.ok(Math.abs(Number(storyBleed.photoBottom) - 110) < 0.2);
+  assert.ok(Math.abs(Number(storyTextOnly.photoBottom) - 160) < 0.2);
 
   // 8. A facing layout that throws during off-screen preview measurement does not crash layout previews; candidate falls back cleanly.
   await selectSide('broken-facing', 'right');
-  await inspector.locator(previewSelector).waitFor({ state: 'attached' });
-  const brokenPreviews = inspector.frameLocator(previewSelector);
-  assert.equal(await brokenPreviews.locator('body').evaluate(() => window.imageflowRenderStatus.state), 'ready');
-  assert.equal(await brokenPreviews.locator('[data-spread="storyBleed"] .probe').getAttribute('data-facing-layout'), '');
-  assert.equal(await brokenPreviews.locator('[data-spread="storyBleed"] .probe').getAttribute('data-photo-bottom'), '130');
+  const broken = await probes('broken-facing');
+  assert.equal(broken.storyBleed.facingLayout, '');
+  assert.equal(broken.storyBleed.photoBottom, '130');
 
   console.log('smoke-facing-page passed');
 } finally {

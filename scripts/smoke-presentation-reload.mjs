@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, nextPresentation, testBook, waitForProject } from './ui-actions.mjs';
+import { closeApp, layoutArtworkReady, nextPresentation, testBook, waitForProject } from './ui-actions.mjs';
 
 // A presentation covers its editor, and macOS reports a covered window as hidden: Chromium then neither lays out a
 // new frame in it ("has no area") nor runs its timers at speed, so the editor's reload after a file change stalled
@@ -178,7 +178,7 @@ try {
   const cover = await testBook(app, covered);
   await cover.locator('.book-frame-book[data-current][data-ready]').waitFor({ timeout: 180_000 });
   await cover.locator('.cover-thumb').click();
-  await cover.locator('.layout-picker.placed').waitFor({ timeout: 60_000 });
+  await layoutArtworkReady(cover, { timeout: 60_000 });
   await cover.getByRole('radiogroup', { name: 'Layout', exact: true }).getByRole('radio', { name: 'Photo wrap', exact: true }).click();
   await waitForProject(cover, ({ project }) => !!project.cover);
   await cover.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor({ timeout: 60_000 });

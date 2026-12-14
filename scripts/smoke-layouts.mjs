@@ -1,4 +1,4 @@
-import { checkCompositionKeys, closeApp, copySpreadStarter, menuAction, popupAction, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, closeApp, copySpreadStarter, layoutArtworkReady, menuAction, popupAction, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -20,18 +20,27 @@ try {
   await copySpreadStarter(project);
   const w = await testBook(app, project);
   w.setDefaultTimeout(20000);
-  // Register before the app's message listener so a preview can be held deterministically.
-  await w.addInitScript(() => {
-    if (location.hostname !== 'editor') return;
-    window.__layoutMessages = [];
-    window.addEventListener('message', (event) => {
-      const candidate = document.querySelector('iframe.book-frame-layouts[data-current]');
-      if (!window.__holdLayouts || event.origin !== 'imageflow://render' || event.source !== candidate?.contentWindow) return;
-      event.stopImmediatePropagation();
-      window.__layoutMessages.push({ data: event.data, origin: event.origin, source: event.source });
+  // Layout artwork is captured through IPC. Keep a gate in the main process so the next capture can be held
+  // deterministically, as the frames it replaced once were.
+  await app.evaluate(({ ipcMain }, channel) => {
+    const original = ipcMain._invokeHandlers.get(channel);
+    if (!original) throw new Error('No layout artwork handler');
+    globalThis.__layoutGate = null;
+    globalThis.__layoutCalls = 0;
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (...args) => {
+      globalThis.__layoutCalls++;
+      const gate = globalThis.__layoutGate;
+      if (gate) {
+        globalThis.__layoutStarted();
+        await gate;
+      }
+      const result = await original(...args);
+      // Corrupt one tile of the held batch. The Inspector must discard the entire batch and retry.
+      if (gate && result?.artwork?.length) result.artwork[0].bytes = new Uint8Array([0]);
+      return result;
     });
-  });
-  await w.reload();
+  }, 'document:layout-artwork');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, project);
   const frame = w.frameLocator('iframe.book-frame-book[data-current]');
@@ -87,45 +96,86 @@ try {
 
   await w.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
   const layoutReady = async (spread) => {
+    // The picker names the spread it draws; wait until it has moved on to this one, then for its capture.
     await w.waitForFunction((spread) => {
-      const frame = document.querySelector('iframe.book-frame-layouts[data-current][data-ready]:not([aria-hidden])');
-      return frame && new URL(frame.src).searchParams.get('spread') === spread;
+      const selected = document.querySelector('.spread-thumb[data-spread="' + CSS.escape(spread) + '"][aria-current="page"]');
+      const picker = document.querySelector('.layout-picker.artwork-grid[data-spread="' + CSS.escape(spread) + '"]');
+      return !!selected && !!picker && !picker.hasAttribute('aria-busy');
     }, spread);
+    await layoutArtworkReady(w);
   };
   const pickerHasNoOverlap = () => picker.getByRole('radio').evaluateAll((items) => {
     const bounds = items.map((item) => item.getBoundingClientRect());
     return bounds.every((a, i) => bounds.slice(i + 1).every((b) =>
       Math.min(a.right, b.right) - Math.max(a.left, b.left) <= 1 || Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) <= 1));
   });
-  await w.locator('.spread-thumb[data-spread="last-notes"]').click();
-  await layoutReady('last-notes');
+  await w.locator('.spread-thumb[data-spread="details"]').click();
+  await layoutReady('details');
   await w.locator('.spread-thumb[data-spread="closing"]').click();
   await layoutReady('closing');
-  // Hold the next frame's real messages so the transition is checked even on a fast computer.
-  await w.evaluate(() => {
-    window.__layoutMessages = [];
-    window.__holdLayouts = true;
+  await picker.evaluate(grid => {
+    window.__layoutImages = new Map([...grid.querySelectorAll('.layout-option')].map(option =>
+      [option.getAttribute('aria-label'), option.querySelector('img')]));
+  });
+  // Hold the next layout capture so the transition is checked even on a fast computer.
+  await app.evaluate(() => {
+    globalThis.__layoutStartedPromise = new Promise(resolve => { globalThis.__layoutStarted = resolve; });
+    globalThis.__layoutGate = new Promise(resolve => { globalThis.__releaseLayouts = resolve; });
   });
   await w.locator('.spread-thumb[data-spread="last-notes"]').click();
-  await w.waitForFunction(() => window.__layoutMessages.some(({ data }) => data.state === 'ready'));
+  await w.waitForFunction(() => {
+    const grid = document.querySelector('.layout-picker[aria-busy="true"]');
+    return grid?.getAttribute('data-spread') === 'last-notes';
+  });
+  const measurePicker = () => picker.evaluate((grid) => {
+    const round = (value) => Math.round(value * 100) / 100;
+    const boxes = [...grid.querySelectorAll('.layout-option')].map((node) => {
+      const box = node.getBoundingClientRect();
+      return [box.x, box.y, box.width, box.height].map(round);
+    });
+    return { height: round(grid.getBoundingClientRect().height), opacity: getComputedStyle(grid).opacity, boxes,
+      spread: grid.getAttribute('data-spread'), revision: grid.getAttribute('data-revision'),
+      choices: boxes.length, placeholders: grid.querySelectorAll('.artwork-preview').length,
+      pictures: grid.querySelectorAll('.artwork-preview-image').length,
+      painted: [...grid.querySelectorAll('.artwork-preview-image')].every((image) => image.complete && image.naturalWidth > 0) };
+  });
+  const pendingLayout = await measurePicker();
   await w.screenshot({ path: join(root, '.build', 'layout-picker-transition.png') });
   assert.equal(await pickerHasNoOverlap(), true, 'Layout labels must not overlap while the next preview is pending.');
   assert.equal(await picker.getAttribute('aria-busy'), 'true');
   assert.equal(await picker.getByRole('radio').evaluateAll((items) => items.every((item) => item.disabled)), true);
   assert.equal(await picker.getByRole('radio').evaluateAll((items) => items.every((item) => getComputedStyle(item).opacity === '1')), true,
     'Retained layout choices do not fade while new previews are pending');
-  assert.equal(await w.locator('iframe.book-frame-layouts:not([aria-hidden="true"])').evaluate((node) => getComputedStyle(node).opacity), '1',
-    'The displayed artwork stays fully opaque');
-  assert.equal(await w.locator('iframe.book-frame-layouts[data-current]').evaluate((node) => getComputedStyle(node).opacity), '0',
-    'A pending replacement cannot brighten the displayed artwork');
-  assert.equal(await w.locator('iframe.book-frame-layouts[data-current]').getAttribute('data-ready'), null,
-    'A recreated iframe cannot reuse readiness from its previous mount.');
-  await w.evaluate(() => {
-    window.__holdLayouts = false;
-    for (const message of window.__layoutMessages) window.dispatchEvent(new MessageEvent('message', message));
-    window.__layoutMessages = [];
+  assert.equal(pendingLayout.spread, 'last-notes');
+  assert.equal(pendingLayout.revision, null, 'A pending capture does not claim the new spread\'s revision');
+  assert.equal(pendingLayout.opacity, '1', 'The layout picker stays fully opaque while its artwork is pending');
+  assert.equal(pendingLayout.placeholders, pendingLayout.choices, 'Every pending choice reserves its artwork area');
+  assert.ok(pendingLayout.pictures > 0, 'The grid does not blink empty on page changes');
+  assert.ok(await picker.evaluate(grid => [...grid.querySelectorAll('.layout-option')].every(option => {
+    const before = window.__layoutImages.get(option.getAttribute('aria-label'));
+    return !before || option.querySelector('img') === before;
+  })), 'Matching layout images stay mounted while the new page loads');
+  assert.equal(await picker.locator('.artwork-preview').evaluateAll((nodes) => nodes.every((node) => getComputedStyle(node).opacity === '1')), true,
+    'Pending artwork placeholders stay fully opaque');
+  assert.equal(pendingLayout.painted, true, 'Retained artwork stays painted while the next capture is pending');
+  assert.equal(await w.locator('iframe.book-frame-layouts').count(), 0, 'Layout previews are host artwork, not iframes');
+  const callsBeforeRetry = await app.evaluate(async () => {
+    await globalThis.__layoutStartedPromise;
+    return globalThis.__layoutCalls;
   });
+  await app.evaluate(() => { const release = globalThis.__releaseLayouts; globalThis.__layoutGate = null; release?.(); });
   await layoutReady('last-notes');
+  assert.equal(await app.evaluate(() => globalThis.__layoutCalls), callsBeforeRetry + 1,
+    'A corrupt preview triggers one replacement capture before the grid becomes ready');
+  const settledLayout = await measurePicker();
+  assert.equal(await picker.getAttribute('aria-busy'), null, 'The picker is ready once its artwork is captured');
+  assert.equal(settledLayout.spread, 'last-notes');
+  assert.equal(settledLayout.revision, await w.locator('.spread-thumbs.artwork-list').getAttribute('data-revision'),
+    'The Sidebar and the layout picker show the same book revision');
+  assert.ok(Math.abs(settledLayout.height - pendingLayout.height) < 1, 'The pending choices keep their height');
+  assert.deepEqual(settledLayout.boxes, pendingLayout.boxes, 'The pending choices keep their places');
+  assert.equal(settledLayout.pictures, settledLayout.choices, 'Every choice shows its captured artwork');
+  assert.equal(settledLayout.painted, true, 'Every captured layout picture is painted');
   assert.equal(await pickerHasNoOverlap(), true);
   assert.equal(await picker.getByRole('radio').count(), 17);
   await w.locator('.inspector').screenshot({ path: join(root, '.build', 'layout-picker-ready.png') });
@@ -145,15 +195,17 @@ try {
     ['Contents', 'Chapter opener', 'Photo and story', 'Text spread', 'Quote and photo', 'Photo and note', 'Panorama', 'Two photos', 'Photo grid',
       'Feature and details', 'Map', 'Picture list spread', 'Title page', 'Title photo', 'Closing page', 'Picture list', 'Blank page']);
 
-  // A new book revision with unchanged preview inputs reuses the same iframe, including its map drawing.
-  await w.locator('iframe.book-frame-layouts[data-current][data-ready]').waitFor();
-  const previewBefore = await w.locator('iframe.book-frame-layouts[data-current]').getAttribute('src');
-  await w.locator('iframe.book-frame-layouts[data-current]').evaluate((frame) => { frame.dataset.reuseProbe = 'retained'; });
+  // A new book revision with unchanged preview inputs reuses the same artwork, map drawing included.
+  await layoutReady('settlements');
+  const previewBefore = await picker.locator('.artwork-preview-image').first().getAttribute('src');
+  await picker.evaluate((grid) => { grid.dataset.reuseProbe = 'retained'; });
+  const capturesBefore = await app.evaluate(() => globalThis.__layoutCalls);
   const metadata = await read();
   metadata.title = 'Metadata-only save';
   await rerendered(() => writeFile(join(project, 'project.json'), JSON.stringify(metadata, null, 2)));
-  assert.equal(await w.locator('iframe.book-frame-layouts[data-current]').getAttribute('src'), previewBefore);
-  assert.equal(await w.locator('iframe.book-frame-layouts[data-current]').getAttribute('data-reuse-probe'), 'retained');
+  assert.equal(await picker.locator('.artwork-preview-image').first().getAttribute('src'), previewBefore);
+  assert.equal(await picker.getAttribute('data-reuse-probe'), 'retained');
+  assert.equal(await app.evaluate(() => globalThis.__layoutCalls), capturesBefore, 'A metadata-only save does not capture the layout artwork again');
 
   // Crops are set per layout; the one set last is the focus other layouts fill around.
   await setCrop('Upper left', { Zoom: 2, Horizontal: 0.3 });
@@ -267,17 +319,17 @@ try {
       window.__pickerVisuals.push({
         notice: document.querySelector('.preview-state, .preview-message')?.textContent ?? '',
         controls: [...document.querySelectorAll('.layout-option')].map((node) => getComputedStyle(node).opacity),
-        frame: [...document.querySelectorAll('iframe.book-frame-layouts:not([aria-hidden="true"])')].map((node) => getComputedStyle(node).opacity),
+        artwork: [...document.querySelectorAll('.layout-picker .artwork-preview')].map((node) => getComputedStyle(node).opacity),
       });
     }, 10);
   });
   await rerendered(() => gridSize('3 × 3').click());
-  await w.waitForFunction(() => document.querySelector('iframe.book-frame-layouts[data-current][data-ready]'));
+  await layoutReady('settlements');
   assert.equal(await w.locator('.layout-family-field iframe').getAttribute('data-reuse-probe'), 'retained', 'Saving a choice retains the picker frame');
   const heights = await w.evaluate(() => { clearInterval(window.__pickerMeasure); return window.__pickerHeights; });
   assert.ok(heights.every((height) => Math.abs(height - pickerHeight) < 1), 'Saving a choice keeps the picker height stable');
   const visuals = await w.evaluate(() => window.__pickerVisuals);
-  assert.ok(visuals.every(({ notice, controls, frame }) => !notice && [...controls, ...frame].every((opacity) => opacity === '1')),
+  assert.ok(visuals.every(({ notice, controls, artwork }) => !notice && [...controls, ...artwork].every((opacity) => opacity === '1')),
     'A grid-size change keeps the remaining previews quiet without a rebuilding badge or opacity changes');
   const position = await pickerRegion.evaluate((node) => {
     const browser = document.querySelector('.layout-picker').getBoundingClientRect();

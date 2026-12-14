@@ -7,8 +7,9 @@ import { _electron } from 'playwright-core';
 import { closeApp, testBook } from './ui-actions.mjs';
 
 // While the window or the sidebar is resized, every frame of the app is painted with its labels where the artwork is.
-// The book view and the thumbnails are not resized with their place: they keep the width they are laid out at and the
-// app scales them to fit, with the labels it draws around them, so nothing waits for another process (BookFrame).
+// The book view keeps the width it is laid out at and the app scales it to fit, with the labels it draws around it, so
+// nothing waits for another process (BookFrame). The Sidebar's thumbnails are host artwork: their CSS grid follows the
+// panel while their labels keep their distance from the pictures.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'resize-sync-'));
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
@@ -23,69 +24,94 @@ try {
   });
   const page = await testBook(app, join(work, 'Resize.imageflow'), true);
   await page.locator('main.canvas .book-frame-book[data-current][data-ready]').waitFor();
-  await page.locator('.spread-thumbs .book-frame-thumbs[data-current][data-ready]').waitFor();
+  await page.locator('.spread-thumbs.artwork-list .spread-thumb .artwork-preview-image').first().waitFor();
+  // Sample a thumbnail whose picture has loaded, so the artwork is measured, not only its reserved place.
+  const lastThumb = page.locator('.spread-thumbs.artwork-list .spread-thumb').last();
+  await lastThumb.scrollIntoViewIfNeeded();
+  await lastThumb.locator('.artwork-preview-image').waitFor();
   const window = await app.browserWindow(page);
   const resize = (width) => window.evaluate((owner, width) => owner.setContentSize(width, 800), width);
   await resize(1000);
   await page.waitForFunction(() => {
-    const settled = (selector, least, most) => {
-      const frame = document.querySelector(selector);
-      if (!frame) return false;
-      const ratio = frame.parentElement.clientWidth / frame.clientWidth;
-      return ratio >= least && ratio <= most;
-    };
-    return settled('main.canvas .book-frame-book[data-current][data-ready]', .75, 1.33) &&
-      settled('.spread-thumbs .book-frame-thumbs[data-current][data-ready]', .9, 1.25);
+    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
+    const list = document.querySelector('.spread-thumbs.artwork-list');
+    const preview = list?.querySelector('.spread-thumb .artwork-preview');
+    if (!frame || !list || !preview) return false;
+    const ratio = frame.parentElement.clientWidth / frame.clientWidth;
+    return ratio >= .75 && ratio <= 1.33 && Math.abs(preview.getBoundingClientRect().width - (list.clientWidth - 24)) < .01;
   });
   await page.waitForTimeout(400);
-  // Where the last sheet is in each frame's own layout, which the frame reports.
-  const last = (view) => page.frameLocator('.book-frame-' + view + '[data-current][data-ready]').locator('.if-spread-container').last()
+  // Where the last sheet is in the book frame's own layout, which the frame reports.
+  const lastBook = () => page.frameLocator('.book-frame-book[data-current][data-ready]').locator('.if-spread-container').last()
     .evaluate((node) => node.getBoundingClientRect().top + scrollY);
   await page.evaluate(() => {
     // The end of the book: artwork and labels out of step are furthest apart there.
     const canvas = document.querySelector('main.canvas');
     canvas.scrollTop = canvas.scrollHeight;
     const log = window.__resizeLog = { frames: [], reports: [] };
-    // Only the book and thumbnail frames scale in place; unrelated frames (such as layout previews in the Inspector)
-    // load on their own schedule and still report geometry at their own width.
-    const watched = [
-      document.querySelector('main.canvas .book-frame-book[data-current]')?.contentWindow,
-      document.querySelector('.spread-thumbs .book-frame-thumbs[data-current]')?.contentWindow,
-    ];
+    // Only the book frame scales in place; the Sidebar's artwork is host DOM whose grid follows the panel.
+    const watched = document.querySelector('main.canvas .book-frame-book[data-current]')?.contentWindow;
     window.addEventListener('message', (event) => {
-      if (event.data?.type === 'geometry' && watched.includes(event.source)) log.reports.push(event.data.fitWidth);
+      if (watched && event.data?.type === 'geometry' && event.source === watched) log.reports.push(event.data.fitWidth);
     }, true);
-    // Sampled among each frame's resize observers, after the app's own: what the frame is painted with.
+    // Sampled among each resize observer, after the app's own: what the app is painted with.
     const probe = document.body.appendChild(document.createElement('div'));
     probe.style.cssText = 'position:fixed;left:0;top:0;height:0;visibility:hidden';
     const sample = (frame, label, offset) => ({ box: frame.clientWidth, shown: frame.getBoundingClientRect().width, place: frame.parentElement.clientWidth,
       label: Number.parseFloat(label.style.top) + offset });
     new ResizeObserver(() => {
-      const labels = document.querySelectorAll('main.canvas .sheet-label'), thumbs = document.querySelectorAll('.spread-thumbs .spread-thumb');
+      const labels = document.querySelectorAll('main.canvas .sheet-label');
+      const list = document.querySelector('.spread-thumbs.artwork-list');
+      const tile = [...list.querySelectorAll('.spread-thumb')].at(-1);
+      const preview = tile.querySelector('.artwork-preview');
+      const tileLabel = tile.querySelector('.spread-thumb-label');
+      const tileBox = tile.getBoundingClientRect(), pictureBox = preview.getBoundingClientRect();
       log.frames.push({ book: sample(document.querySelector('main.canvas .book-frame-book[data-current]'), labels[labels.length - 1], 26),
-        thumbs: sample(document.querySelector('.spread-thumbs .book-frame-thumbs[data-current]'), thumbs[thumbs.length - 1], 5) });
+        thumbs: { place: list.clientWidth, tile: tileBox.width, width: pictureBox.width, height: pictureBox.height,
+          gap: tileLabel.getBoundingClientRect().top - pictureBox.bottom, labelTop: tileLabel.getBoundingClientRect().top - tileBox.top,
+          pictureTop: pictureBox.top - tileBox.top, picture: preview.querySelector('img')?.src,
+          revision: list.dataset.revision, pictureRevision: tile.dataset.artworkRevision } });
     }).observe(probe);
     let tick = 0;
     const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; requestAnimationFrame(step); };
     requestAnimationFrame(step);
   });
-  const sheets = { book: await last('book'), thumbs: await last('thumbs') };
+  const sheet = await lastBook();
+  const thumbShape = await page.evaluate(() => {
+    const list = document.querySelector('.spread-thumbs.artwork-list');
+    const tile = [...list.querySelectorAll('.spread-thumb')].at(-1);
+    const box = tile.querySelector('.artwork-preview').getBoundingClientRect();
+    return box.height / box.width;
+  });
   // Narrower than 1100px the side panels follow the window's width, so the thumbnails change width with the book view.
   for (let width = 1000; width >= 900; width -= 3) { await resize(width); await page.waitForTimeout(12); }
   for (let width = 900; width <= 1090; width += 7) { await resize(width); await page.waitForTimeout(12); }
   await page.waitForTimeout(600);
   const log = await page.evaluate(() => window.__resizeLog);
-  const boxes = [log.frames[0].book.box, log.frames[0].thumbs.box];
-  assert.deepEqual(log.reports.filter((width) => !boxes.includes(width)), [], 'No frame laid out at another width while the window was resized a little');
-  for (const view of ['book', 'thumbs']) {
-    const frames = log.frames.map((frame) => frame[view]);
-    assert.ok(new Set(frames.map(({ place }) => place)).size > (view === 'book' ? 10 : 2), view + ' changed width');
-    assert.equal(new Set(frames.map(({ box }) => box)).size, 1, view + ' kept the width it is laid out at');
-    for (const { box, shown, place, label } of frames) {
-      assert.ok(Math.abs(shown - place) < .01, view + ' fills its place');
-      assert.ok(Math.abs(label - sheets[view] * place / box) < .01, view + ': the last sheet’s label is ' + (label - sheets[view] * place / box) + 'px from it at ' + place + 'px');
-    }
+  const box = log.frames[0].book.box;
+  assert.deepEqual(log.reports.filter((width) => width !== box), [], 'No book frame laid out at another width while the window was resized a little');
+  const bookFrames = log.frames.map((frame) => frame.book);
+  assert.ok(new Set(bookFrames.map(({ place }) => place)).size > 10, 'book changed width');
+  assert.equal(new Set(bookFrames.map(({ box }) => box)).size, 1, 'book kept the width it is laid out at');
+  for (const { box, shown, place, label } of bookFrames) {
+    assert.ok(Math.abs(shown - place) < .01, 'book fills its place');
+    assert.ok(Math.abs(label - sheet * place / box) < .01, 'book: the last sheet’s label is ' + (label - sheet * place / box) + 'px from it at ' + place + 'px');
   }
+  // The Sidebar's artwork fills the panel, keeps the format's shape and its label's distance while the pictures stay put.
+  const thumbFrames = log.frames.map((frame) => frame.thumbs);
+  assert.ok(new Set(thumbFrames.map(({ place }) => place)).size > 2, 'thumbs changed width');
+  assert.equal(new Set(thumbFrames.map(({ picture }) => picture)).size, 1, 'thumbnails kept the same artwork while the window was resized');
+  assert.equal(new Set(thumbFrames.map(({ revision }) => revision)).size, 1, 'resizing the window did not change the book revision');
+  assert.ok(thumbFrames.every(({ picture, revision, pictureRevision }) => picture && pictureRevision === revision),
+    'the thumbnail picture stays at the book revision while resizing');
+  for (const { place, tile, width, height, gap, labelTop, pictureTop } of thumbFrames) {
+    assert.ok(Math.abs(tile - (place - 14)) < .5, 'the thumbnail button fills the panel: ' + tile + ' at ' + place + 'px');
+    assert.ok(Math.abs(width - (tile - 10)) < .5, 'the thumbnail artwork fills its button: ' + width + ' at ' + tile + 'px');
+    assert.ok(Math.abs(height / width - thumbShape) < .001, 'the thumbnail artwork keeps the format shape');
+    assert.ok(Math.abs(gap - 2) < .5, 'the thumbnail label stays 2px below its artwork: ' + gap);
+    assert.ok(Math.abs((labelTop - pictureTop) - (height + 2)) < .5, 'the thumbnail label stays with its artwork');
+  }
+  assert.equal(await page.locator('iframe.book-frame-thumbs').count(), 0, 'The Sidebar uses host artwork, not a thumbnail iframe');
   // Resized a lot, a frame is replaced at its new width once the window is at rest, and is unscaled again.
   await resize(1500);
   await page.waitForFunction(() => {
@@ -94,7 +120,7 @@ try {
   });
   await page.waitForTimeout(100);
   const label = await page.evaluate(() => { const labels = document.querySelectorAll('main.canvas .sheet-label'); return Number.parseFloat(labels[labels.length - 1].style.top) + 26; });
-  assert.ok(Math.abs(label - await last('book')) < 1, 'The labels follow the layout the frame made');
+  assert.ok(Math.abs(label - await lastBook()) < 1, 'The labels follow the layout the frame made');
   // Switching Focus Mode on and off refits via an off-screen replacement iframe instead of resizing the visible
   // iframe in place (which blinked for a frame while the cross-origin frame repainted at its new width).
   await page.evaluate(() => {

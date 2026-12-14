@@ -8,7 +8,7 @@ import electron from 'electron';
 import { PDFDocument } from 'pdf-lib';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { bookShows, closeApp, describeBookFrames, menuAction, popupAction, reloadBook, testBook, undoBook, waitForProject } from './ui-actions.mjs';
+import { bookShows, closeApp, describeBookFrames, layoutArtworkReady, menuAction, popupAction, reloadBook, testBook, undoBook, waitForProject } from './ui-actions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'cover-'));
@@ -141,7 +141,7 @@ try {
   }
   // The Inspector shows the cover as it shows a spread: its layouts as previews, and what is on it.
   const layouts = window.getByRole('radiogroup', { name: 'Layout', exact: true });
-  await window.locator('.layout-picker.placed').waitFor();
+  await layoutArtworkReady(window);
   // A layout dragged onto the cover is chosen for it, as one dragged onto a spread is.
   const waitCover = async (matches, message) => {
     for (let wait = Date.now(); !matches((await readProject()).cover); await new Promise((resolve) => setTimeout(resolve, 100))) {
