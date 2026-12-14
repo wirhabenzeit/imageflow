@@ -49,7 +49,7 @@ try {
     const log = window.__resizeLog = { frames: [] };
     const probe = document.body.appendChild(document.createElement('div'));
     probe.style.cssText = 'position:fixed;left:0;top:0;height:0;visibility:hidden';
-    new ResizeObserver(() => {
+    const observer = new ResizeObserver(() => {
       const stage = document.querySelector('main.canvas .stage');
       const sheets = [...document.querySelectorAll('main.canvas .canvas-sheet')];
       const last = sheets.at(-1);
@@ -77,16 +77,18 @@ try {
           pictureTop: pictureBox.top - tileBox.top, picture: preview.querySelector('img')?.src,
           revision: list.dataset.revision, pictureRevision: tile.dataset.artworkRevision }
       });
-    }).observe(probe);
-    let tick = 0;
-    const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; requestAnimationFrame(step); };
-    requestAnimationFrame(step);
+    });
+    observer.observe(probe);
+    let tick = 0, frame;
+    const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; frame = requestAnimationFrame(step); };
+    frame = requestAnimationFrame(step);
+    log.stop = () => { cancelAnimationFrame(frame); observer.disconnect(); probe.remove(); };
   });
   // Narrower than 1100px the side panels follow the window's width, so the thumbnails change width with the book view.
   for (let width = 1000; width >= 900; width -= 3) { await resize(width); await page.waitForTimeout(12); }
   for (let width = 900; width <= 1090; width += 7) { await resize(width); await page.waitForTimeout(12); }
   await page.waitForTimeout(400);
-  const log = await page.evaluate(() => window.__resizeLog);
+  const log = await page.evaluate(() => { window.__resizeLog.stop(); return { frames: window.__resizeLog.frames }; });
   const bookFrames = log.frames.map((frame) => frame.book);
   assert.ok(new Set(bookFrames.map(({ place }) => place)).size > 5, 'book changed width');
   for (const { width, height, gap, liveSrc, liveDrift } of bookFrames) {
@@ -139,6 +141,59 @@ try {
   await focusButton.click();
   await page.waitForTimeout(100);
   await checkAlignment('focus mode off');
+
+  // The reading position holds in every painted frame: CSS resizes all sheets at once, so a scroll position corrected
+  // only after the paint would show the book far from where it was, the more so the further down the book.
+  await resize(1100);
+  await page.waitForTimeout(150);
+  await page.evaluate(() => {
+    const canvas = document.querySelector('main.canvas');
+    const sheets = [...canvas.querySelectorAll('.canvas-sheet-frame')];
+    const sheet = sheets[Math.floor(sheets.length / 2)];
+    const box = sheet.getBoundingClientRect();
+    canvas.scrollTop += box.top + box.height / 2 - canvas.getBoundingClientRect().top - canvas.clientHeight / 2;
+  });
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const canvas = document.querySelector('main.canvas');
+    const middle = () => canvas.getBoundingClientRect().top + canvas.clientHeight / 2;
+    const sheet = [...canvas.querySelectorAll('.canvas-sheet-frame')].find((node) => {
+      const box = node.getBoundingClientRect();
+      return box.top <= middle() && box.bottom >= middle();
+    });
+    const box = sheet.getBoundingClientRect();
+    const fraction = (middle() - box.top) / box.height;
+    const log = window.__positionLog = [];
+    const probe = document.body.appendChild(document.createElement('div'));
+    probe.style.cssText = 'position:fixed;left:0;top:0;height:0;visibility:hidden';
+    // Observed after the app's own observers, so this reads what the frame is about to paint.
+    const observer = new ResizeObserver(() => {
+      const now = sheet.getBoundingClientRect();
+      log.push({ drift: now.top + fraction * now.height - middle(), sheet: now.height, view: canvas.clientHeight });
+    });
+    observer.observe(probe);
+    let tick = 0, frame;
+    const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; frame = requestAnimationFrame(step); };
+    frame = requestAnimationFrame(step);
+    window.__stopPositionLog = () => { cancelAnimationFrame(frame); observer.disconnect(); probe.remove(); };
+  });
+  const divider = await page.getByRole('separator', { name: 'Resize Assets' }).boundingBox();
+  const x = divider.x + divider.width / 2, y = divider.y + divider.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (const offset of [...Array(30).keys(), ...[...Array(30).keys()].reverse()]) {
+    await page.mouse.move(x, y - offset * 9);
+    await page.waitForTimeout(20);
+  }
+  await page.mouse.up();
+  for (let width = 1100; width >= 920; width -= 9) { await resize(width); await page.waitForTimeout(20); }
+  await page.waitForTimeout(200);
+  const positions = await page.evaluate(() => { window.__stopPositionLog(); return window.__positionLog; });
+  assert.ok(new Set(positions.map(({ view }) => view)).size > 10, 'the canvas changed height');
+  assert.ok(new Set(positions.map(({ sheet }) => Math.round(sheet))).size > 10, 'the sheets changed size');
+  const worst = Math.max(...positions.map(({ drift }) => Math.abs(drift)));
+  assert.ok(worst < 2, 'the book stays at its reading position in every painted frame; off by ' + worst.toFixed(1) + 'px in ' +
+    positions.filter(({ drift }) => Math.abs(drift) >= 2).length + ' of ' + positions.length + ' frames');
 
   // Changing a document setting while resizing produces the new revision cleanly with labels still aligned.
   const beforeRevision = await page.locator('main.canvas .stage').getAttribute('data-revision');

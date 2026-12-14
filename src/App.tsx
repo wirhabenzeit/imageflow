@@ -36,6 +36,7 @@ import { useFileDropMode } from './drop-mode';
 import { openInLabel, optionDropMode, sourceEntries, sourceProvider } from './source-locations';
 import type { ImportMode } from './source-locations';
 import { showsInLightroom, showsInPhotos } from './asset-menu';
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, KeyboardEvent } from 'react';
 import { bookLayout, maxThumbnailIds, thumbnailCaptureSize, gridColumns, isRenderOrigin, photoPreviewUrl } from './desktop';
@@ -1252,13 +1253,6 @@ export function App() {
   useLayoutEffect(() => { syncStageMetrics(); }, [
     projectInstance, !!summary, tileOrder, zoom, columns, formatWidthMm, formatHeightMm, coverWidthMm, coverHeightMm,
   ]);
-  useEffect(() => {
-    const node = stage.current;
-    if (!node) return;
-    const observer = new ResizeObserver(() => syncStageMetrics());
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [projectInstance, !!summary]);
   function pageMap() {
     return Object.fromEntries(spreads.map((spread, i) => [spread.id, sequence ? pageNumbers(sequence.spreads[i].page) : [i + 1]]));
   }
@@ -1330,21 +1324,22 @@ export function App() {
     preserveViewAnchor();
     setLayout((previous) => previous.mode === next.mode && previous.columns === next.columns ? previous : next);
   }
+  // CSS has already resized the sheets when a resize is reported, so the scroll position that keeps the reading place
+  // (the layout effect above) has to be set before this frame paints: left to a later render, every frame of a drag
+  // shows the book somewhere else first.
   const onResize = useEffectEvent(() => {
-    if (canvas.current?.clientWidth + 'x' + canvas.current?.clientHeight !== anchorSize.current) {
-      pendingAnchor.current ??= viewAnchor.current;
-      syncStageMetrics(true);
-    } else {
-      syncStageMetrics();
-    }
+    const resized = canvas.current?.clientWidth + 'x' + canvas.current?.clientHeight !== anchorSize.current;
+    if (resized) pendingAnchor.current ??= viewAnchor.current;
+    flushSync(() => syncStageMetrics(resized));
   });
+  // One observer for both, so a resize that changes the canvas and its sheets measures them once. A window resize needs
+  // no listener of its own: it reaches the sheets only through the size of the canvas.
   useEffect(() => {
-    const listener = () => onResize();
-    window.addEventListener('resize', listener);
-    const observer = new ResizeObserver(listener);
+    const observer = new ResizeObserver(() => onResize());
     if (canvas.current) observer.observe(canvas.current);
-    return () => { window.removeEventListener('resize', listener); observer.disconnect(); };
-  }, [projectInstance]);
+    if (stage.current) observer.observe(stage.current);
+    return () => observer.disconnect();
+  }, [projectInstance, !!summary]);
   // The sidebar follows the selection when you select another spread, not on every re-render after an edit,
   // so a list you scrolled elsewhere stays where you left it.
   const revealedThumb = useRef('');
