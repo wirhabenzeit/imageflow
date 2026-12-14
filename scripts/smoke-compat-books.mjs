@@ -63,7 +63,7 @@ try {
     const before = await contents(folder);
     const w = await testBook(app, folder);
     w.setDefaultTimeout(60000);
-    const ready = 'iframe.book-frame-book[data-current][data-ready]';
+    const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
     await w.locator(ready).waitFor();
     const status = await w.frameLocator(ready).locator('body').evaluate(() => window.imageflowRenderStatus);
     assert.equal(status.state, 'ready', name);
@@ -122,8 +122,8 @@ try {
     const before = await contents(folder);
     const w = await testBook(app, folder);
     w.setDefaultTimeout(60000);
-    const frame = w.frameLocator('iframe.book-frame-book[data-current]');
-    await w.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current]'));
+    const frame = w.frameLocator('iframe.canvas-live-frame[data-current]');
+    await w.waitForFunction(() => document.querySelector('iframe.canvas-live-frame[data-current]'));
     let status;
     for (const start = Date.now(); Date.now() - start < 60000; await new Promise((resolve) => setTimeout(resolve, 200))) {
       status = await frame.locator('body').evaluate(() => window.imageflowRenderStatus).catch(() => undefined);

@@ -38,7 +38,7 @@ const until = async (check, label, timeout = 30000) => {
 };
 const windowId = (page) => app.browserWindow(page).then((window) => window.evaluate((window) => window.id));
 const current = async (page) => (await page.evaluate(() => window.imageflow.currentProject())).value;
-const ready = (page) => page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor({ timeout: 30000 });
+const ready = (page) => page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor({ timeout: 30000 });
 const setCaption = async (page, id, text) => {
   for (let attempt = 0; ; attempt++) {
     const saved = await page.evaluate(async ({ id, text }) => {
@@ -97,7 +97,7 @@ try {
     const shown = async () => (await current(desktop))?.templateHash;
     const updating = () => desktop.evaluate(() => /Updating/.test(document.querySelector('.status-bar .status')?.textContent ?? ''));
     const settledOn = async (hash, label) => until(async () => await shown() === hash && !await updating() &&
-      await desktop.evaluate(() => !!document.querySelector('iframe.book-frame-book[data-current][data-ready]')), label, 30000);
+      await desktop.evaluate(() => !!document.querySelector('iframe.canvas-live-frame[data-current][data-ready]')), label, 30000);
     // The hash of each variant, as the app loads it on its own.
     const hashes = {};
     for (const name of ['X', 'Y', 'Z']) {
@@ -113,7 +113,7 @@ try {
       await settledOn(hashes[showing], 'the book is quiet before round ' + round);
       await writeFile(index, variant(first));
       // The second write while the first one's reload builds (the editor drops its current frame), or soon after.
-      for (let i = 0; i < 100 && await desktop.evaluate(() => !!document.querySelector('iframe.book-frame-book[data-current]')); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      for (let i = 0; i < 100 && await desktop.evaluate(() => !!document.querySelector('iframe.canvas-live-frame[data-current]')); i++) await new Promise((resolve) => setTimeout(resolve, 10));
       await new Promise((resolve) => setTimeout(resolve, (round % 4) * 40));
       await writeFile(index, variant(last));
       if (round % 4 !== 3) void desktop.evaluate(() => window.imageflow.syncAction('sync')).catch(() => {});
@@ -137,7 +137,7 @@ try {
     assert.ok(imported.value, 'the import: ' + JSON.stringify(imported.error));
     const undo = (await current(desktop)).history?.undo;
     assert.ok(undo, 'the import is an Undo step');
-    const revision = () => desktop.evaluate(() => document.querySelector('iframe.book-frame-book[data-current]')?.dataset.revision);
+    const revision = () => desktop.evaluate(() => document.querySelector('iframe.canvas-live-frame[data-current]')?.dataset.revision);
     await until(async () => !!await revision(), 'the import is shown');
     const shownRevision = await revision();
     void desktop.evaluate(() => window.imageflow.syncAction('sync')).catch(() => {});

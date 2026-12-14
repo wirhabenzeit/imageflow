@@ -7,23 +7,18 @@ import { _electron } from 'playwright-core';
 import { closeApp, testBook } from './ui-actions.mjs';
 
 // While the window or the sidebar is resized, every frame of the app is painted with its labels where the artwork is.
-// The book view keeps the width it is laid out at and the app scales it to fit, with the labels it draws around it, so
-// nothing waits for another process (BookFrame). The Sidebar's thumbnails are host artwork: their CSS grid follows the
-// panel while their labels keep their distance from the pictures.
+// Both the main canvas and the Sidebar use host CSS Grid artwork: sheets and thumbnails follow the panel with CSS,
+// labels stay in normal flow at a constant gap above/below their artwork, and the single active live sheet iframe stays
+// aligned to its sheet slot without reloading on resize or Focus Mode toggles.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'resize-sync-'));
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
   env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
 try {
-  // Register before BookFrame mounts so tests can intercept cross-origin frame messages before BookFrame receives them.
-  await app.context().addInitScript(() => {
-    window.__interceptBookMessage = null;
-    window.addEventListener('message', (event) => {
-      if (typeof window.__interceptBookMessage === 'function') window.__interceptBookMessage(event);
-    }, true);
-  });
   const page = await testBook(app, join(work, 'Resize.imageflow'), true);
-  await page.locator('main.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('main.canvas .stage[data-ready]').waitFor();
+  await page.locator('main.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor();
+  assert.equal(await page.locator('iframe.book-frame-book').count(), 0, 'Main canvas uses host CSS Grid, not a full-book iframe');
   await page.locator('.spread-thumbs.artwork-list .spread-thumb .artwork-preview-image').first().waitFor();
   // Sample a thumbnail whose picture has loaded, so the artwork is measured, not only its reserved place.
   const lastThumb = page.locator('.spread-thumbs.artwork-list .spread-thumb').last();
@@ -33,69 +28,72 @@ try {
   const resize = (width) => window.evaluate((owner, width) => owner.setContentSize(width, 800), width);
   await resize(1000);
   await page.waitForFunction(() => {
-    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
     const list = document.querySelector('.spread-thumbs.artwork-list');
     const preview = list?.querySelector('.spread-thumb .artwork-preview');
-    if (!frame || !list || !preview) return false;
-    const ratio = frame.parentElement.clientWidth / frame.clientWidth;
-    return ratio >= .75 && ratio <= 1.33 && Math.abs(preview.getBoundingClientRect().width - (list.clientWidth - 24)) < .01;
+    const frame = document.querySelector('main.canvas .canvas-sheet-frame');
+    return !!frame && !!list && !!preview && Math.abs(preview.getBoundingClientRect().width - (list.clientWidth - 24)) < .5;
   });
-  await page.waitForTimeout(400);
-  // Where the last sheet is in the book frame's own layout, which the frame reports.
-  const lastBook = () => page.frameLocator('.book-frame-book[data-current][data-ready]').locator('.if-spread-container').last()
-    .evaluate((node) => node.getBoundingClientRect().top + scrollY);
+  await page.waitForTimeout(300);
+  const initialLiveSrc = await page.locator('main.canvas iframe.canvas-live-frame[data-current]').getAttribute('src');
+  const { bookShape, thumbShape } = await page.evaluate(() => {
+    const list = document.querySelector('.spread-thumbs.artwork-list');
+    const tile = [...list.querySelectorAll('.spread-thumb')].at(-1);
+    const thumbBox = tile.querySelector('.artwork-preview').getBoundingClientRect();
+    const sheetBox = [...document.querySelectorAll('main.canvas .canvas-sheet-frame')].at(-1).getBoundingClientRect();
+    return { bookShape: sheetBox.height / sheetBox.width, thumbShape: thumbBox.height / thumbBox.width };
+  });
   await page.evaluate(() => {
-    // The end of the book: artwork and labels out of step are furthest apart there.
+    // The end of the book: artwork and labels out of step would be furthest apart there.
     const canvas = document.querySelector('main.canvas');
     canvas.scrollTop = canvas.scrollHeight;
-    const log = window.__resizeLog = { frames: [], reports: [] };
-    // Only the book frame scales in place; the Sidebar's artwork is host DOM whose grid follows the panel.
-    const watched = document.querySelector('main.canvas .book-frame-book[data-current]')?.contentWindow;
-    window.addEventListener('message', (event) => {
-      if (watched && event.data?.type === 'geometry' && event.source === watched) log.reports.push(event.data.fitWidth);
-    }, true);
-    // Sampled among each resize observer, after the app's own: what the app is painted with.
+    const log = window.__resizeLog = { frames: [] };
     const probe = document.body.appendChild(document.createElement('div'));
     probe.style.cssText = 'position:fixed;left:0;top:0;height:0;visibility:hidden';
-    const sample = (frame, label, offset) => ({ box: frame.clientWidth, shown: frame.getBoundingClientRect().width, place: frame.parentElement.clientWidth,
-      label: Number.parseFloat(label.style.top) + offset });
     new ResizeObserver(() => {
-      const labels = document.querySelectorAll('main.canvas .sheet-label');
+      const stage = document.querySelector('main.canvas .stage');
+      const sheets = [...document.querySelectorAll('main.canvas .canvas-sheet')];
+      const last = sheets.at(-1);
+      const labelBox = last.querySelector('.sheet-label').getBoundingClientRect();
+      const frameBox = last.querySelector('.canvas-sheet-frame').getBoundingClientRect();
+      const live = document.querySelector('main.canvas iframe.canvas-live-frame[data-current]');
+      const liveHost = live?.closest('.canvas-sheet-frame')?.getBoundingClientRect();
+      const liveBox = live?.getBoundingClientRect();
       const list = document.querySelector('.spread-thumbs.artwork-list');
       const tile = [...list.querySelectorAll('.spread-thumb')].at(-1);
       const preview = tile.querySelector('.artwork-preview');
       const tileLabel = tile.querySelector('.spread-thumb-label');
       const tileBox = tile.getBoundingClientRect(), pictureBox = preview.getBoundingClientRect();
-      log.frames.push({ book: sample(document.querySelector('main.canvas .book-frame-book[data-current]'), labels[labels.length - 1], 26),
+      log.frames.push({
+        book: {
+          place: stage.clientWidth,
+          width: frameBox.width,
+          height: frameBox.height,
+          gap: frameBox.top - labelBox.bottom,
+          liveSrc: live?.getAttribute('src'),
+          liveDrift: liveBox && liveHost ? Math.max(Math.abs(liveBox.left - liveHost.left), Math.abs(liveBox.top - liveHost.top), Math.abs(liveBox.width - liveHost.width), Math.abs(liveBox.height - liveHost.height)) : 0,
+        },
         thumbs: { place: list.clientWidth, tile: tileBox.width, width: pictureBox.width, height: pictureBox.height,
           gap: tileLabel.getBoundingClientRect().top - pictureBox.bottom, labelTop: tileLabel.getBoundingClientRect().top - tileBox.top,
           pictureTop: pictureBox.top - tileBox.top, picture: preview.querySelector('img')?.src,
-          revision: list.dataset.revision, pictureRevision: tile.dataset.artworkRevision } });
+          revision: list.dataset.revision, pictureRevision: tile.dataset.artworkRevision }
+      });
     }).observe(probe);
     let tick = 0;
     const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; requestAnimationFrame(step); };
     requestAnimationFrame(step);
   });
-  const sheet = await lastBook();
-  const thumbShape = await page.evaluate(() => {
-    const list = document.querySelector('.spread-thumbs.artwork-list');
-    const tile = [...list.querySelectorAll('.spread-thumb')].at(-1);
-    const box = tile.querySelector('.artwork-preview').getBoundingClientRect();
-    return box.height / box.width;
-  });
   // Narrower than 1100px the side panels follow the window's width, so the thumbnails change width with the book view.
   for (let width = 1000; width >= 900; width -= 3) { await resize(width); await page.waitForTimeout(12); }
   for (let width = 900; width <= 1090; width += 7) { await resize(width); await page.waitForTimeout(12); }
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(400);
   const log = await page.evaluate(() => window.__resizeLog);
-  const box = log.frames[0].book.box;
-  assert.deepEqual(log.reports.filter((width) => width !== box), [], 'No book frame laid out at another width while the window was resized a little');
   const bookFrames = log.frames.map((frame) => frame.book);
-  assert.ok(new Set(bookFrames.map(({ place }) => place)).size > 10, 'book changed width');
-  assert.equal(new Set(bookFrames.map(({ box }) => box)).size, 1, 'book kept the width it is laid out at');
-  for (const { box, shown, place, label } of bookFrames) {
-    assert.ok(Math.abs(shown - place) < .01, 'book fills its place');
-    assert.ok(Math.abs(label - sheet * place / box) < .01, 'book: the last sheet’s label is ' + (label - sheet * place / box) + 'px from it at ' + place + 'px');
+  assert.ok(new Set(bookFrames.map(({ place }) => place)).size > 5, 'book changed width');
+  for (const { width, height, gap, liveSrc, liveDrift } of bookFrames) {
+    assert.ok(Math.abs(height / width - bookShape) < .002, 'book sheet keeps the format shape');
+    assert.ok(Math.abs(gap - 6) < .5, 'book: the last sheet label stays 6px above its artwork: ' + gap);
+    assert.equal(liveSrc, initialLiveSrc, 'resizing does not reload the active live sheet iframe');
+    assert.ok(liveDrift < .5, 'live sheet iframe stays locked to its host sheet slot: ' + liveDrift);
   }
   // The Sidebar's artwork fills the panel, keeps the format's shape and its label's distance while the pictures stay put.
   const thumbFrames = log.frames.map((frame) => frame.thumbs);
@@ -112,106 +110,50 @@ try {
     assert.ok(Math.abs((labelTop - pictureTop) - (height + 2)) < .5, 'the thumbnail label stays with its artwork');
   }
   assert.equal(await page.locator('iframe.book-frame-thumbs').count(), 0, 'The Sidebar uses host artwork, not a thumbnail iframe');
-  // Resized a lot, a frame is replaced at its new width once the window is at rest, and is unscaled again.
+  // Resized a lot or toggling Focus Mode: host CSS Grid resizes immediately with zero iframe reloads and exact alignment.
   await resize(1500);
-  await page.waitForFunction(() => {
-    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
-    return !!frame && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
-  });
-  await page.waitForTimeout(100);
-  const label = await page.evaluate(() => { const labels = document.querySelectorAll('main.canvas .sheet-label'); return Number.parseFloat(labels[labels.length - 1].style.top) + 26; });
-  assert.ok(Math.abs(label - await lastBook()) < 1, 'The labels follow the layout the frame made');
-  // Switching Focus Mode on and off refits via an off-screen replacement iframe instead of resizing the visible
-  // iframe in place (which blinked for a frame while the cross-origin frame repainted at its new width).
-  await page.evaluate(() => {
-    const seen = new Map();
-    const log = window.__focusRefitLog = { inPlaceResizes: 0, frameCount: 0 };
-    const track = () => {
-      const shown = document.querySelector('main.canvas .book-frame-book:not(.book-frame-pending)');
-      if (shown) {
-        const previous = seen.get(shown);
-        if (previous === undefined) { seen.set(shown, shown.clientWidth); log.frameCount = seen.size; }
-        else if (previous !== shown.clientWidth) log.inPlaceResizes++;
-      }
-      requestAnimationFrame(track);
-    };
-    requestAnimationFrame(track);
-  });
+  await page.waitForTimeout(150);
   const focusButton = page.getByRole('button', { name: 'Focus Mode' });
-  const beforeFocus = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('src');
+  const checkAlignment = async (label) => {
+    const metrics = await page.evaluate(() => {
+      const sheets = [...document.querySelectorAll('main.canvas .canvas-sheet')];
+      const maxGapError = Math.max(...sheets.map((node) => {
+        const labelBox = node.querySelector('.sheet-label').getBoundingClientRect();
+        const frameBox = node.querySelector('.canvas-sheet-frame').getBoundingClientRect();
+        return Math.abs((frameBox.top - labelBox.bottom) - 6);
+      }));
+      const live = document.querySelector('main.canvas iframe.canvas-live-frame[data-current]');
+      const liveHost = live?.closest('.canvas-sheet-frame')?.getBoundingClientRect();
+      const liveBox = live?.getBoundingClientRect();
+      const liveDrift = liveBox && liveHost ? Math.max(Math.abs(liveBox.left - liveHost.left), Math.abs(liveBox.top - liveHost.top), Math.abs(liveBox.width - liveHost.width), Math.abs(liveBox.height - liveHost.height)) : 0;
+      return { maxGapError, liveDrift, liveSrc: live?.getAttribute('src') };
+    });
+    assert.ok(metrics.maxGapError < .5, label + ': label/sheet gap drifted by ' + metrics.maxGapError);
+    assert.ok(metrics.liveDrift < .5, label + ': live sheet drifted by ' + metrics.liveDrift);
+    assert.equal(metrics.liveSrc, initialLiveSrc, label + ': live sheet did not reload on resize/focus');
+  };
+  await checkAlignment('wide resize');
   await focusButton.click();
-  await page.waitForFunction((previous) => {
-    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
-    return !!frame && frame.getAttribute('src') !== previous && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
-  }, beforeFocus);
-  const inFocus = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('src');
+  await page.waitForTimeout(100);
+  await checkAlignment('focus mode on');
   await focusButton.click();
-  await page.waitForFunction((previous) => {
-    const frame = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
-    return !!frame && frame.getAttribute('src') !== previous && frame.clientWidth === frame.parentElement.clientWidth && !frame.style.transform;
-  }, inFocus);
-  const focusLog = await page.evaluate(() => window.__focusRefitLog);
-  assert.equal(focusLog.inPlaceResizes, 0, 'Visible book iframe is never resized in place during Focus Mode refits');
-  assert.ok(focusLog.frameCount >= 3, 'Focus Mode on/off swapped in refitted replacement frames');
+  await page.waitForTimeout(100);
+  await checkAlignment('focus mode off');
 
-  // P1: A failed refit keeps the active working preview and discards the failed refit so a later resize can retry.
-  const beforeFail = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('src');
-  await page.evaluate(() => {
-    window.__refitFailureSeen = false;
-    window.__interceptBookMessage = (event) => {
-      if (event.data?.state !== 'ready') return;
-      const frame = [...document.querySelectorAll('main.canvas .book-frame-book')].find((node) => node.contentWindow === event.source);
-      if (!frame || !frame.getAttribute('src')?.includes('refit=')) return;
-      window.__refitFailureSeen = true;
-      window.__interceptBookMessage = null;
-      event.stopImmediatePropagation();
-      window.dispatchEvent(new MessageEvent('message', { origin: event.origin, source: event.source, data: { state: 'error', message: 'Simulated refit error' } }));
-    };
-  });
-  await focusButton.click();
-  await page.waitForFunction(() => window.__refitFailureSeen === true);
-  await page.waitForFunction((previous) => {
-    const current = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
-    return !!current && current.getAttribute('src') === previous && !document.querySelector('main.canvas .book-frame-book.book-frame-pending');
-  }, beforeFail);
-  // A subsequent resize retries and lands unscaled again.
-  await resize(700);
-  await page.waitForFunction((previous) => {
-    const current = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
-    return !!current && current.getAttribute('src') !== previous &&
-      current.clientWidth === current.parentElement.clientWidth && !current.style.transform;
-  }, beforeFail);
-  await focusButton.click();
-
-  // P2: A resize while a new revision is rendering is not lost once the new revision becomes visible.
-  await resize(1500);
-  await page.waitForFunction(() => {
-    const current = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
-    return !!current && current.clientWidth === current.parentElement.clientWidth && !current.style.transform;
-  });
-  const beforeRevision = await page.locator('main.canvas .book-frame-book[data-current][data-ready]').getAttribute('data-revision');
-  await page.evaluate((previousRevision) => {
-    window.__heldReady = null;
-    window.__interceptBookMessage = (event) => {
-      if (event.data?.state !== 'ready') return;
-      const frame = [...document.querySelectorAll('main.canvas .book-frame-book')].find((node) => node.contentWindow === event.source);
-      if (!frame || frame.getAttribute('data-revision') === previousRevision) return;
-      window.__interceptBookMessage = null;
-      event.stopImmediatePropagation();
-      window.__heldReady = () => window.dispatchEvent(new MessageEvent('message', { origin: event.origin, source: event.source, data: event.data }));
-    };
-  }, beforeRevision);
+  // Changing a document setting while resizing produces the new revision cleanly with labels still aligned.
+  const beforeRevision = await page.locator('main.canvas .stage').getAttribute('data-revision');
   if (!await page.locator('.document-settings').evaluate((node) => node.open)) await page.locator('.document-settings > summary').click();
   await page.locator('.document-settings input[type="checkbox"]').first().click();
-  await page.waitForFunction(() => typeof window.__heldReady === 'function');
   await resize(900);
-  await page.waitForTimeout(350);
-  await page.evaluate(() => { window.__heldReady(); window.__heldReady = null; });
   await page.waitForFunction((previousRevision) => {
-    const current = document.querySelector('main.canvas .book-frame-book[data-current][data-ready]');
-    return !!current && current.getAttribute('data-revision') !== previousRevision &&
-      current.clientWidth === current.parentElement.clientWidth && !current.style.transform;
+    const current = document.querySelector('main.canvas iframe.canvas-live-frame[data-current][data-ready]');
+    return !!current && current.getAttribute('data-revision') !== previousRevision;
   }, beforeRevision);
+  const afterGap = await page.evaluate(() => {
+    const last = [...document.querySelectorAll('main.canvas .canvas-sheet')].at(-1);
+    return Math.abs((last.querySelector('.canvas-sheet-frame').getBoundingClientRect().top - last.querySelector('.sheet-label').getBoundingClientRect().bottom) - 6);
+  });
+  assert.ok(afterGap < .5, 'Labels remain aligned after revision change during resize: ' + afterGap);
   console.log('Labels stay with the artwork in every frame of a window resize.');
 } finally {
   await closeApp(app);

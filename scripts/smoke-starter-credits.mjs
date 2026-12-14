@@ -42,7 +42,7 @@ try {
     project.spreads = [opening, ...sheets, closing];
     await writeFile(file, JSON.stringify(project));
     const window = await testBook(app, folder);
-    const ready = 'iframe.book-frame-book[data-current][data-ready]';
+    const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
     await window.locator(ready).waitFor({ state: 'attached' });
     const frame = window.frameLocator(ready);
     const status = await frame.locator('body').evaluate(() => window.imageflowRenderStatus);

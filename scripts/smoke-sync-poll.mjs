@@ -42,7 +42,7 @@ const until = async (check, label, timeout = 30000) => {
   throw new Error('Timed out: ' + label);
 };
 const current = async (page) => (await page.evaluate(() => window.imageflow.currentProject())).value;
-const ready = (page) => page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor({ timeout: 30000 });
+const ready = (page) => page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor({ timeout: 30000 });
 const setCaption = async (page, id, text) => {
   for (let attempt = 0; ; attempt++) {
     const saved = await page.evaluate(async ({ id, text }) => {

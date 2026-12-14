@@ -62,8 +62,8 @@ const app = await _electron.launch({ executablePath: electron, args: [join(root,
 try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(60000);
-  await w.waitForSelector('iframe.book-frame-book[data-current][data-ready]', { state: 'attached' });
-  const frame = w.frameLocator('iframe.book-frame-book[data-current]');
+  await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
+  const frame = w.frameLocator('iframe.canvas-live-frame[data-current]');
   const shown = await frame.locator('body').evaluate(async () => {
     await document.fonts.ready;
     const spans = (element) => getComputedStyle(element).columnSpan === 'all';

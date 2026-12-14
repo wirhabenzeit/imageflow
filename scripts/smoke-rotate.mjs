@@ -26,7 +26,7 @@ try {
   const requested = [];
   app.context().on('request', (request) => { if (/\/(photo|proof-photo)\//.test(request.url())) requested.push(request.url()); });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
-  const ready = 'iframe.book-frame-book[data-current][data-ready]';
+  const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
   await w.locator(ready).waitFor();
   const image = () => w.frameLocator(ready).locator('[data-spread="arriving"] [data-box="hero"] > img');
   // The picture the book shows, once it has loaded: its address and natural shape.

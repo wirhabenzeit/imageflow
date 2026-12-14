@@ -31,7 +31,7 @@ try {
   const window = await testBook(app, project);
   window.setDefaultTimeout(15000);
   const button = (name) => window.getByRole('button', { name, exact: true });
-  const frame = 'iframe.book-frame-book[data-current]';
+  const frame = 'iframe.canvas-live-frame[data-current]';
   const preview = () => window.frameLocator(frame);
   const status = () => window.locator('.status').textContent();
   const chooseSave = (filePath) => app.evaluate(({ dialog }, filePath) => {

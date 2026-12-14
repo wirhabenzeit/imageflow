@@ -15,8 +15,8 @@ try {
   const page = await testBook(app, folder, true);
   const canvas = page.locator('main.canvas');
   const stage = canvas.locator('.stage');
-  await canvas.locator('.book-frame-book[data-current][data-ready]').waitFor();
-  const frame = page.frameLocator('.canvas .book-frame-book[data-current][data-ready]');
+  await canvas.locator('.stage[data-ready]').waitFor();
+  await canvas.locator('.canvas-live-frame[data-current][data-ready]').waitFor();
   const settled = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const state = () => canvas.evaluate(node => ({ left: node.scrollLeft, top: node.scrollTop, width: node.clientWidth,
     stage: node.querySelector('.stage').getBoundingClientRect().width, overflow: getComputedStyle(node).overflowX }));
@@ -25,7 +25,8 @@ try {
   const manifests = await Promise.all(['project.json', 'photos.json'].map(name => readFile(join(folder, name), 'utf8')));
   await canvas.evaluate(node => {
     const stage = node.querySelector('.stage');
-    node.scrollTop = stage.offsetTop + stage.querySelectorAll('.sheet-label')[1].offsetTop + 26 - 60;
+    const sheet = stage.querySelectorAll('.canvas-sheet-frame')[1];
+    node.scrollTop = stage.offsetTop + (sheet.getBoundingClientRect().top - stage.getBoundingClientRect().top) - 60;
   });
   await settled();
   const original = await state();
@@ -39,10 +40,9 @@ try {
   assert.equal((await state()).left, 0);
 
   // A native ctrl-wheel pinch keeps the point under the pointer fixed as the page changes size.
-  const paper = frame.locator('.if-sheet').nth(1);
-  await paper.waitFor();
-  const paperSelector = await paper.evaluate(node => '[data-spread=' + JSON.stringify(node.closest('[data-spread]').dataset.spread) + '] .if-sheet');
-  const paperOnScreen = () => canvasArtworkBounds(page, paperSelector);
+  const secondSheet = canvas.locator('.canvas-sheet-frame').nth(1);
+  await secondSheet.waitFor();
+  const paperOnScreen = () => secondSheet.boundingBox();
   const before = await paperOnScreen();
   const bounds = await canvas.boundingBox();
   const point = { x: bounds.x + bounds.width * .55, y: Math.max(bounds.y + 80, Math.min(bounds.y + bounds.height - 80, before.y + before.height * .3)) };
@@ -51,8 +51,7 @@ try {
   await stage.dispatchEvent('wheel', { ctrlKey: true, deltaY: -.5, clientX: point.x, clientY: point.y, bubbles: true, cancelable: true });
   await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent !== 'Fit');
   await fit();
-  const frameWidth = () => canvas.locator('iframe[data-current]').evaluate(node => node.clientWidth);
-  const fittedWidth = await frameWidth();
+  const initialLiveSrc = await canvas.locator('iframe.canvas-live-frame[data-current]').getAttribute('src');
   // Send several wheel events in each frame to model a real trackpad pinch, including closely spaced events.
   const sendPinch = (delta, steps) => stage.evaluate(async (node, { delta, steps, point }) => {
     const samples = [];
@@ -61,17 +60,19 @@ try {
         clientX: point.x, clientY: point.y, bubbles: true, cancelable: true }));
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const canvas = node.closest('.canvas');
-      const sheet = node.querySelectorAll('.sheet-label')[1];
-      const sheetY = Number.parseFloat(sheet.style.top) + 26;
-      samples.push({ width: node.getBoundingClientRect().width, frameWidth: node.querySelector('iframe[data-current]').clientWidth,
-        sheetY: sheetY + node.getBoundingClientRect().top, scrollTop: canvas.scrollTop });
+      const sheet = node.querySelectorAll('.canvas-sheet-frame')[1];
+      const sheetBox = sheet.getBoundingClientRect();
+      samples.push({ width: node.getBoundingClientRect().width,
+        liveSrc: node.querySelector('iframe.canvas-live-frame[data-current]')?.getAttribute('src'),
+        liveCount: node.querySelectorAll('iframe.canvas-live-frame').length,
+        sheetY: sheetBox.top, sheetHeight: sheetBox.height, scrollTop: canvas.scrollTop });
     }
     return samples;
   }, { delta, steps, point });
   const samples = await sendPinch(-Math.log(2) / .01, 22);
-  assert.ok(samples.every(sample => sample.frameWidth === fittedWidth), 'Pinching does not resize the book frame');
+  assert.ok(samples.every(sample => sample.liveSrc === initialLiveSrc && sample.liveCount === 1), 'Pinching keeps the single live sheet iframe without reloading');
   assert.ok(samples.every((sample, i) => i === 0 || sample.width >= samples[i - 1].width), 'Zoom progresses without reversing');
-  const strayed = samples.map(sample => sample.sheetY + before.height * (sample.width / original.stage) * fraction.y - point.y);
+  const strayed = samples.map(sample => sample.sheetY + sample.sheetHeight * fraction.y - point.y);
   assert.ok(strayed.every(pixels => Math.abs(pixels) < 3), 'The same position stays under the pointer throughout the pinch; off by ' +
     JSON.stringify(strayed.map(pixels => Math.round(pixels * 10) / 10)) + ' px, ' + JSON.stringify({ point, before, canvas: bounds, scroll: samples.map(({ scrollTop }) => Math.round(scrollTop)) }));
   await page.waitForFunction(width => Math.abs(document.querySelector('.canvas .stage').getBoundingClientRect().width / width - 2) < .01, original.stage);

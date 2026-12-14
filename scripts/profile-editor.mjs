@@ -70,7 +70,7 @@ try {
     await writeFile(file, JSON.stringify(project));
     const page = await testBook(app, book); page.setDefaultTimeout(10000);
     await page.setViewportSize({ width: 1500, height: 1000 });
-    const ready = '.book-frame-book[data-current][data-ready]:not(.book-frame-pending)';
+    const ready = '.canvas-live-frame[data-current][data-ready]:not(.canvas-live-frame-pending)';
     await page.locator(ready).waitFor();
     const settle = () => page.waitForTimeout(800);
     async function run(name, action) {

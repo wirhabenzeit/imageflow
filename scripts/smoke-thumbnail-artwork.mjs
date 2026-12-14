@@ -17,7 +17,7 @@ try {
   const list = page.locator('.artwork-list');
   const buttons = list.locator('.spread-thumb');
   await page.waitForFunction(() => document.querySelector('.artwork-list .spread-thumb img')?.naturalWidth);
-  await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('main.canvas .stage[data-ready]').waitFor();
   const cover = list.locator('.cover-thumb');
   await cover.locator('img').waitFor();
   await cover.click();

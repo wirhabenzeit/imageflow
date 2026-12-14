@@ -47,35 +47,42 @@ const app = await _electron.launch({ executablePath: electron, args: [join(root,
   env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
 try {
   const page = await testBook(app, folder);
-  await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
-  // The second spread continues the text of the first, and its map draws in the book view.
-  const frame = page.frameLocator('.canvas iframe.book-frame-book[data-current][data-ready]');
+  await page.locator('.canvas-live-frame[data-current][data-ready]').waitFor();
+  // The second spread continues the text of the first, and its map draws when selected in the live sheet.
+  await page.locator('.spread-thumb[data-spread="second"]').click();
+  await page.locator('.canvas iframe.canvas-live-frame[data-spread="second"][data-current][data-ready]').waitFor();
+  const frame = page.frameLocator('.canvas iframe.canvas-live-frame[data-spread="second"][data-current][data-ready]');
   await frame.locator('.if-rendered-image[data-rendered="ready"]').waitFor();
   // The Sidebar's own captures share the job this test's captures use, and a new one cancels the last: let them finish.
   await page.waitForFunction(() => [...document.querySelectorAll('.artwork-list .spread-thumb img')].filter((img) => img.naturalWidth).length === 2);
-  const capture = (ids) => page.evaluate(async (ids) => {
+  await page.waitForFunction(() => [...document.querySelectorAll('main.canvas .canvas-sheet img.artwork-preview-image')].filter((img) => img.naturalWidth).length >= 1);
+  const capture = (kind, ids) => page.evaluate(async ({ kind, ids }) => {
     const project = (await window.imageflow.currentProject()).value.id;
     const started = Date.now();
     for (;;) {
-      const result = await Promise.race([window.imageflow.thumbnailArtwork(project, ids),
-        new Promise((resolve) => setTimeout(() => resolve('timeout'), 20_000))]);
+      const call = kind === 'canvas' ? window.imageflow.canvasArtwork(project, ids, 900) : window.imageflow.thumbnailArtwork(project, ids);
+      const result = await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve('timeout'), 20_000))]);
       if (result && typeof result === 'object' && 'stale' in result && Date.now() - started < 20_000) continue;
       if (result && typeof result === 'object' && 'stale' in result) return 'stale';
-      return result === 'timeout' || !result ? result : { ids: result.map(({ id }) => id), bytes: result.map(({ bytes }) => bytes.length) };
+      if (result === 'timeout' || !result) return result;
+      const artwork = kind === 'canvas' ? result.artwork : result;
+      return { ids: artwork.map(({ id }) => id), bytes: artwork.map(({ bytes }) => bytes.length) };
     }
-  }, ids);
-  // Twice: the second batch reuses the window the first left with the continuation's spread mounted.
-  for (const round of [1, 2]) {
-    const result = await capture(['first']);
-    assert.notEqual(result, 'timeout', 'Round ' + round + ': the capture waits for a picture on a spread it does not show');
-    assert.ok(result, 'Round ' + round + ': the capture failed');
-    assert.deepEqual(result.ids, ['first']);
-    assert.ok(result.bytes[0] > 0);
+  }, { kind, ids });
+  // Twice per surface: the second batch reuses the window the first left with the continuation's spread mounted.
+  for (const kind of ['thumbs', 'canvas']) {
+    for (const round of [1, 2]) {
+      const result = await capture(kind, ['first']);
+      assert.notEqual(result, 'timeout', kind + ' round ' + round + ': the capture waits for a picture on a spread it does not show');
+      assert.ok(result, kind + ' round ' + round + ': the capture failed');
+      assert.deepEqual(result.ids, ['first']);
+      assert.ok(result.bytes[0] > 0);
+    }
+    // The spread with the map, on its own and together with the first, still captures.
+    const both = await capture(kind, ['first', 'second']);
+    assert.ok(both && both !== 'timeout', kind + ': both spreads capture');
+    assert.deepEqual(both.ids, ['first', 'second']);
   }
-  // The spread with the map, on its own and together with the first, still captures.
-  const both = await capture(['first', 'second']);
-  assert.ok(both && both !== 'timeout', 'Both spreads capture');
-  assert.deepEqual(both.ids, ['first', 'second']);
   console.log('Thumbnails of a text that continues onto a spread with a picture captured without waiting for that picture.');
 } finally {
   await closeApp(app);

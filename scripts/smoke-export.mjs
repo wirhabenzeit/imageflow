@@ -26,7 +26,7 @@ spreads:{page:{label:'Page',render:()=>{${kind === 'fatal' ? "throw new Error('E
     await writeFile(join(folder, 'photos.json'), '{}');
     const page = await testBook(app, folder);
     await page.waitForFunction(() => window.imageflow.currentProject);
-    if (kind !== 'fatal') await page.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor();
+    if (kind !== 'fatal') await page.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor();
     await app.evaluate(({ dialog }, filePath) => {
       globalThis.exportPrompts = [];
       globalThis.exportResponse = 0;

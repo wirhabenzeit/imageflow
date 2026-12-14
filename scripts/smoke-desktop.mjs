@@ -114,8 +114,8 @@ try {
   assert.deepEqual((await menuLabels('View')).filter((label) => /Zoom|Size/.test(label)), ['Actual Size', 'Zoom to Fit', 'Zoom In', 'Zoom Out']);
   assert.match((await window.evaluate(() => window.imageflow.syncAction('stop'))).error ?? '', /does not sync on this Mac/);
   assert.match((await window.evaluate(() => window.imageflow.syncAction('download'))).error ?? '', /not set up/);
-  await window.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current][data-ready]'));
-  const previewLines = await window.frameLocator('iframe.book-frame-book[data-current]').locator('[data-box="story"]').evaluate((box) => {
+  await window.waitForFunction(() => document.querySelector('iframe.canvas-live-frame[data-current][data-ready]'));
+  const previewLines = await window.frameLocator('iframe.canvas-live-frame[data-current]').locator('[data-box="story"]').evaluate((box) => {
     const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
     const lines = new Map();
     while (walker.nextNode()) {
@@ -175,7 +175,7 @@ try {
   assert.equal(await (await instance.browserWindow(window)).evaluate((window) => window.getTitle()), 'Senja · Field Notes');
 
   await menuAction(instance, 'Reload');
-  await window.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current][data-ready]'));
+  await window.waitForFunction(() => document.querySelector('iframe.canvas-live-frame[data-current][data-ready]'));
   console.log('ImageFlow desktop smoke test passed.');
 } finally {
   await instance?.close();

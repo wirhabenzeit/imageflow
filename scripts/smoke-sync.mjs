@@ -44,7 +44,7 @@ const windowId = (page) => app.browserWindow(page).then((window) => window.evalu
 const current = async (page) => (await page.evaluate(() => window.imageflow.currentProject())).value;
 const ready = async (page) => {
   page.setDefaultTimeout(30000);
-  await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
 };
 const setCaption = (page, id, text) => page.evaluate(async ({ id, text }) => {
   const { value } = await window.imageflow.currentProject();
@@ -297,7 +297,7 @@ try {
   // The linked original stays on the desktop. Here that is one line and no error or warning (#308); a check names it
   // once with its place, and an export asks and marks the page.
   const isCurrent = async (page) => {
-    await waitForPage(page, async () => document.querySelector('iframe.book-frame-book[data-current][data-ready]')?.dataset.revision === (await window.imageflow.currentProject()).value.id
+    await waitForPage(page, async () => document.querySelector('iframe.canvas-live-frame[data-current][data-ready]')?.dataset.revision === (await window.imageflow.currentProject()).value.id
       && /Book check · (No issues|\d)/.test(document.querySelector('.book-check-toggle')?.title ?? ''));
     return page.locator('.book-check-toggle').getAttribute('title');
   };

@@ -49,8 +49,8 @@ const captures = recordCaptures(app, async (page) => {
 try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(30000);
-  await w.waitForSelector('iframe.book-frame-book[data-current][data-ready]', { state: 'attached' });
-  const shown = await w.frameLocator('iframe.book-frame-book[data-current]').locator('body').evaluate(() => {
+  await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
+  const shown = await w.frameLocator('iframe.canvas-live-frame[data-current]').locator('body').evaluate(() => {
     const box = (spread) => document.querySelector('[data-spread="' + spread + '"] [data-box="story"]');
     const { errors, warnings } = window.imageflowRenderStatus;
     return {

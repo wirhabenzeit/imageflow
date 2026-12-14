@@ -35,7 +35,7 @@ try {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
   const w = await testBook(app, folder);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL() === 'imageflow://editor/')?.setContentSize(1440, 1000));
-  const ready = 'iframe.book-frame-book[data-current][data-ready]';
+  const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
   await w.locator(ready).waitFor({ state: 'attached' });
   const frame = w.frameLocator(ready);
   const inspector = w.getByRole('complementary', { name: 'Inspector', exact: true });
@@ -86,7 +86,7 @@ try {
     const before = await w.locator(ready).getAttribute('data-revision');
     await action();
     await w.waitForFunction(before => {
-      const current = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+      const current = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
       return current && current.getAttribute('data-revision') !== before;
     }, before);
   };

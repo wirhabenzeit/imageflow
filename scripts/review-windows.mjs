@@ -78,7 +78,7 @@ try {
   await templates.locator('.template-library-row').first().waitFor();
   await capture(templates, 'templates');
   const page = await testBook(app, join(work, 'A long title for an illustrated collection of photographs from the coast.imageflow'), true);
-  await page.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   await capture(page, 'editor');
   await page.locator('.book-check-toggle').click();
   await page.locator('.book-check-panel').waitFor();

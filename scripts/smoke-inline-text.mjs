@@ -34,11 +34,11 @@ initial.spreads = [{ ...initial.spreads[0], definition: 'title', boxes: {} }, in
 await writeFile(projectFile, JSON.stringify(initial, null, 2));
 const firstId = initial.spreads[0].id;
 const saved = async (path = 'heading') => JSON.parse(await readFile(projectFile, 'utf8')).spreads[0].params[path];
-const ready = 'iframe.book-frame-book[data-current][data-ready]';
+const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
 let app;
 try {
   app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
-    env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }, timeout: 15000 });
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false }); });
   let w = await testBook(app, book, false);
   w.setDefaultTimeout(20000);
@@ -518,7 +518,7 @@ try {
 
   // A transformed node must retain the accessible parameter route.
   await writeFile(templateFile, source.replace(heading, heading.replace('as="h1"', 'as="h1" style={{ transform: "rotate(8deg)" }}')));
-  await w.waitForFunction(() => !document.querySelector('iframe.book-frame-book.book-frame-pending'));
+  await w.waitForFunction(() => !document.querySelector('iframe.canvas-live-frame.canvas-live-frame-pending'));
   for (let n = 0; n < 100; n++) {
     const transform = await occurrence().evaluate((node) => getComputedStyle(node).transform).catch(() => 'none');
     if (transform !== 'none') break;

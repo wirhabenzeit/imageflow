@@ -63,7 +63,7 @@ const editor = async (expectedVersion, previousSocket) => {
   const page = await until(() => browser.contexts()[0]?.pages().find((page) => page.url() === 'imageflow://editor/'), 'Book did not reopen after upgrade');
   page.setDefaultTimeout(30000);
   await waitForPage(page, async (version) => (await window.imageflow?.updateState())?.installedVersion === version, expectedVersion);
-  await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   return page;
 };
 const state = (page) => page.evaluate(() => window.imageflow.updateState());

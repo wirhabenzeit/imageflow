@@ -253,7 +253,7 @@ async function run(fixture, options) {
     result.runtime = await app.evaluate(() => ({ electron: process.versions.electron, chromium: process.versions.chrome, node: process.versions.node }));
     window.setDefaultTimeout(120000);
     const project = (await window.evaluate(() => window.imageflow.currentProject())).value.handle;
-    const ready = () => window.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current][data-ready]') &&
+    const ready = () => window.waitForFunction(() => document.querySelector('iframe.canvas-live-frame[data-current][data-ready]') &&
       document.querySelector('.artwork-list img') && !document.querySelector('.preview-state'));
     await ready();
     result.openMs = performance.now() - opening;

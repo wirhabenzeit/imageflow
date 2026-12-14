@@ -70,7 +70,7 @@ try {
   const editor = await testBook(app, folder);
   editor.on('pageerror', error => console.error('Renderer error:', error.message));
   await editor.emulateMedia({ reducedMotion: 'reduce' });
-  await editor.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await editor.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
   await editor.locator('.spread-thumb[data-spread="s30"]').click();
   const nativeWindow = await app.browserWindow(editor);
   const originalBounds = await nativeWindow.evaluate((window) => {

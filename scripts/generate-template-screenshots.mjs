@@ -43,7 +43,7 @@ async function renderSample(folder, name, params = {}) {
   project.params = { ...project.params, ...params };
   await writeFile(file, JSON.stringify(project));
   const page = await testBook(app, copy);
-  await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   const current = await page.evaluate(() => window.imageflow.currentProject());
   assert.ok(current.value, JSON.stringify(current));
   const checked = await page.evaluate((id) => window.imageflow.checkBook(id, {}), current.value.id);

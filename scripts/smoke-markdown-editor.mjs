@@ -60,7 +60,7 @@ try {
   });
   // Edit Text… in a placed text's context menu opens the Markdown editor with that text.
   await page.locator('.spread-thumb[data-spread="arriving"]').click();
-  const placed = page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="arriving"] [data-box="body"]').first();
+  const placed = page.frameLocator('.canvas .canvas-live-frame:not(.canvas-live-frame-pending)').locator('[data-spread="arriving"] [data-box="body"]').first();
   await placed.scrollIntoViewIfNeeded();
   const body = await placed.boundingBox();
   await app.evaluate(({ Menu }) => {
@@ -105,8 +105,10 @@ try {
   const shared = Array.from({ length: 120 }, () => 'A shared story from the Markdown editor.').join('\n\n');
   await textBox(editor).fill(shared);
   await until(async () => (await current(page)).texts.arrival === shared);
-  const frame = page.frameLocator('iframe.book-frame-book[data-current][data-ready]');
+  const frame = page.frameLocator('iframe.canvas-live-frame[data-current][data-ready]');
   await until(async () => (await frame.locator('[data-spread="arriving"]').innerText()).includes('A shared story from the Markdown editor.'));
+  await page.locator('.spread-thumb[data-spread="turning"]').click();
+  await page.locator('iframe.canvas-live-frame[data-spread="turning"][data-current][data-ready]').waitFor();
   assert.ok((await frame.locator('[data-spread="turning"]').innerText()).includes('A shared story from the Markdown editor.'));
   console.log('shared source edits update both placed stories');
 

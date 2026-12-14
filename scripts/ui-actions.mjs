@@ -80,7 +80,7 @@ export const nextSettings = (app) => nextWindow(app, 'imageflow://editor/setting
 
 // Playwright adds the iframe's screen offset to descendant bounding boxes but omits its ancestor's transform.
 export async function canvasArtworkBounds(page, selector) {
-  const iframe = page.locator('.canvas .book-frame-book:not(.book-frame-pending)');
+  const iframe = page.locator('.canvas .canvas-live-frame[data-current]:not(.canvas-live-frame-pending), .canvas .book-frame-book:not(.book-frame-pending)').first();
   const rect = await iframe.contentFrame().locator(selector).evaluate(node => {
     const { x, y, width, height } = node.getBoundingClientRect();
     return { x, y, width, height };
@@ -215,8 +215,8 @@ export async function undoBook(page, direction = 'undo', ready = true) {
   }
   if (next === before) throw new Error('Book Undo did not complete');
   if (ready) await waitForProject(page, (current) => page.evaluate((id) => {
-    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
-    return !!frame && frame.dataset.revision === id;
+    const stage = document.querySelector('.canvas .stage[data-ready]');
+    return !!stage && stage.dataset.revision === id;
   }, current.id));
 }
 
@@ -267,13 +267,13 @@ export async function clickPage(page, x, y) {
 // to the app's page instead (an out-of-process frame's hit testing lags its layout). A click the picker never received
 // is made again, up to three times; one it received is never repeated.
 export async function pickLayout(page, choice) {
-  const ready = 'iframe.book-frame-book[data-current][data-ready]';
+  const ready = '.canvas .stage[data-ready]';
   const before = await page.locator(ready).getAttribute('data-revision');
   for (let attempt = 0; attempt < 3; attempt++) {
     await choice.click();
     const changed = await page.waitForFunction(({ ready, before }) => {
-      const frame = document.querySelector(ready);
-      return frame && frame.getAttribute('data-revision') !== before;
+      const stage = document.querySelector(ready);
+      return stage && stage.getAttribute('data-revision') !== before;
     }, { ready, before }, { timeout: 2000 }).then(() => true, () => false);
     if (changed) return;
   }
@@ -346,7 +346,7 @@ export async function layoutArtworkReady(page, { root = '.layout-picker', timeou
  */
 export async function describeBookFrames(page) {
   const frames = [];
-  for (const element of await page.locator('iframe.book-frame').elementHandles()) {
+  for (const element of await page.locator('iframe.book-frame, iframe.canvas-live-frame').elementHandles()) {
     const attributes = await element.evaluate((frame) => {
       const { width, height } = frame.getBoundingClientRect();
       return { className: frame.className, current: frame.hasAttribute('data-current'), ready: frame.hasAttribute('data-ready'),
@@ -381,8 +381,10 @@ export async function bookShows(page, { since, timeout = 30000 } = {}) {
     const shown = await page.evaluate(async (since) => {
       const { value } = await window.imageflow.currentProject();
       if (!value || value.id === since) return false;
-      const frame = document.querySelector('.canvas iframe.book-frame-book[data-ready]:not(.book-frame-pending)');
-      return frame?.dataset.revision === value.id;
+      const stage = document.querySelector('.canvas .stage[data-ready]');
+      if (!stage || stage.dataset.revision !== value.id) return false;
+      const live = stage.querySelector('iframe.canvas-live-frame[data-current]');
+      return !live || (live.hasAttribute('data-ready') && live.dataset.revision === value.id);
     }, since);
     if (shown) return;
     if (Date.now() > deadline) throw new Error('The book view did not show the current book: ' + JSON.stringify(await describeBookFrames(page)));

@@ -37,7 +37,7 @@ export const channels = {
   contextMenu: 'app:context-menu', popupMenu: 'app:popup-menu', documentProxy: 'document:proxy', toolbarDragRegions: 'document:toolbar-drag-regions', minimumSize: 'document:minimum-size', presentation: 'document:presentation', dragSources: 'document:drag-sources', fileIcons: 'document:file-icons',
   showMarkdown: 'markdown:open', markdownAction: 'markdown:action', markdownChanged: 'markdown:changed', markdownPrepareClose: 'markdown:prepare-close',
   presentationState: 'presentation:state', presentationSpread: 'presentation:spread', presentationClose: 'presentation:close', presentationClosed: 'presentation:closed',
-  showAssets: 'document:show-assets', showTemplates: 'library:show', templatePreview: 'library:preview', layoutArtwork: 'document:layout-artwork', thumbnailArtwork: 'document:thumbnail-artwork',
+  showAssets: 'document:show-assets', showTemplates: 'library:show', templatePreview: 'library:preview', layoutArtwork: 'document:layout-artwork', thumbnailArtwork: 'document:thumbnail-artwork', canvasArtwork: 'document:canvas-artwork', bookStatus: 'document:book-status', bookStatusEvent: 'document:book-status-event',
   current: 'document:current', appError: 'app:error', appNotice: 'app:notice', previewProgress: 'project:preview-progress', leftoverFiles: 'project:leftover-files',
   recents: 'app:recents', recentsChanged: 'app:recents-changed', recentAction: 'app:recent-action', renameRecent: 'app:rename-recent',
   libraryRemote: 'books:remote', libraryBook: 'books:book', libraryAction: 'books:action', downloads: 'books:downloads', downloadsChanged: 'books:downloads-changed',
@@ -340,15 +340,38 @@ export type LayoutArtwork = LayoutArtworkItem[];
 export type LayoutBatch = { artwork: LayoutArtwork; targets: BookGeometry['targets'] };
 export type LayoutArtworkResult = LayoutBatch | { stale: true } | null;
 export type ThumbnailArtworkResult = LayoutArtwork | { stale: true } | null;
+/** Sheet-relative normalized (0..1) interactive geometry for one spread or cover. */
+export type SheetMetadata = {
+  spread: string;
+  widthMm: number;
+  heightMm: number;
+  boxes: BookGeometry['boxes'];
+  targets: BookGeometry['targets'];
+  setTargets?: BookGeometry['setTargets'];
+};
+export type CanvasBatch = { artwork: LayoutArtwork; sheets: SheetMetadata[] };
+export type CanvasArtworkResult = CanvasBatch | { stale: true } | null;
+export type BookStatusEvent =
+  | { project: string; type: 'template'; template: TemplateInfo }
+  | { project: string; type: 'status'; status: RenderStatus; sheets?: SheetMetadata[] }
+  | { project: string; type: 'pictures'; pending: number; errors: Issue[] };
 // The most sheets one thumbnail capture renders: a batch large enough for a sidebar's visible thumbnails, and small
 // enough that its crops stay bounded.
 export const maxThumbnailIds = 6;
 export const thumbnailCaptureSize = { width: 520, height: 4000 };
+// The most sheets one main-canvas capture renders in a single batch.
+export const maxCanvasIds = 4;
+export const canvasCaptureSize = { width: 1200, height: 2800 };
 
 export type DesktopApi = {
   layoutArtwork(project: string, spread: string, page?: string): Promise<LayoutArtworkResult>;
   /** The artwork of up to `maxThumbnailIds` sheets (spread IDs or `.cover`), in the order asked. */
   thumbnailArtwork(project: string, ids: string[]): Promise<ThumbnailArtworkResult>;
+  /** High-resolution artwork and normalized sheet geometry for up to `maxCanvasIds` main-canvas sheets. */
+  canvasArtwork(project: string, ids: string[], maxWidth?: number): Promise<CanvasArtworkResult>;
+  /** Starts or replaces the headless book-wide status & check pass for `project`. */
+  requestBookStatus(project: string): Promise<void>;
+  onBookStatus(listener: (event: BookStatusEvent) => void): () => void;
   updateState(): Promise<import('./updates').UpdateState>;
   onUpdateChanged(listener: (state: import('./updates').UpdateState) => void): () => void;
   checkUpdates(): Promise<void>;
@@ -559,11 +582,12 @@ export type TemplateInfo = {
 export type BoxLocation = { id: string; type: 'photo' | 'markdown'; x: number; y: number; width: number; height: number };
 // The canvas renders live. The panel views lay out sheets for capture at a fixed resolution.
 // The layout picker renders one spread in every layout of the template.
-export type BookView = 'book' | 'thumbs' | 'layouts' | 'present';
-export const bookLayout: Record<BookView, { pad: number; gap: number; columns?: number; columnGap?: number }> = {
+export type BookView = 'book' | 'thumbs' | 'layouts' | 'present' | 'canvas' | 'sheet';
+export const bookLayout: Record<Exclude<BookView, 'sheet'>, { pad: number; gap: number; columns?: number; columnGap?: number }> = {
   present: { pad: 0, gap: 0 },
   book: { pad: 32, gap: 40 },
   thumbs: { pad: 12, gap: 34 },
+  canvas: { pad: 12, gap: 24 },
   layouts: { pad: 6, gap: 26, columns: 4, columnGap: 10 },
 };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -640,8 +664,12 @@ declare global {
   interface Window {
     imageflow?: DesktopApi;
     imageflowLayoutGeometry?: BookGeometry;
+    imageflowSheetMetadata?: SheetMetadata[];
+    imageflowTemplate?: TemplateInfo;
+    imageflowTemplateReady?: Promise<TemplateInfo>;
     imageflowRenderStatus?: RenderStatus;
     imageflowRenderReady?: Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
     imageflowRunPanelBatch?: (search: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
+    imageflowNextPictures?: () => Promise<{ pending: number; errors: Issue[] } | null>;
   }
 }

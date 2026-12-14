@@ -179,10 +179,12 @@ export default defineTemplate({
   const w = await testBook(app, folder);
   async function probes(spread) {
     await layoutArtworkReady(w);
+    const rev = await w.locator('main.canvas .stage').getAttribute('data-revision');
     return (await captures.waitFor(record => record.view === 'layouts' && record.spread === spread &&
+      new URL(record.url).pathname.endsWith('/' + rev) &&
       new URL(record.url).searchParams.get('page') === 'right')).value;
   }
-  const ready = 'iframe.book-frame-book[data-current][data-ready]';
+  const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
   await w.waitForSelector(ready, { state: 'attached' });
   const frame = w.frameLocator(ready);
   const status = await frame.locator('body').evaluate(() => window.imageflowRenderStatus);
@@ -200,27 +202,35 @@ export default defineTemplate({
   assert.ok(Math.abs(bottomInitial - 154) < 0.2, 'expected ~154 mm, got ' + bottomInitial);
 
   // 2. Cycle spread: both pages called ctx.facing() -> fallback 130 mm and facing-cycle warning on both sides.
-  const cycleWarnings = status.warnings.filter((f) => f.spread === 'cycle' && f.code === 'facing-cycle');
+  await w.locator('.spread-thumb[data-spread="cycle"]').click();
+  await w.locator('iframe.canvas-live-frame[data-spread="cycle"][data-current][data-ready]').waitFor();
+  const cycleStatus = await frame.locator('body').evaluate(() => window.imageflowRenderStatus);
+  const cycleWarnings = cycleStatus.warnings.filter((f) => f.spread === 'cycle' && f.code === 'facing-cycle');
   assert.deepEqual(cycleWarnings.map((f) => f.page).sort(), ['left', 'right']);
   assert.equal(await frame.locator('[data-spread="cycle"] [data-if-page="left"] .probe').getAttribute('data-photo-bottom'), '130');
   assert.equal(await frame.locator('[data-spread="cycle"] [data-if-page="right"] .probe').getAttribute('data-photo-bottom'), '130');
 
   // 3. Blank facing page: returns undefined cleanly with fallback 130 mm and no facing-cycle warning.
+  await w.locator('.spread-thumb[data-spread="blank-facing"]').click();
+  await w.locator('iframe.canvas-live-frame[data-spread="blank-facing"][data-current][data-ready]').waitFor();
+  const blankStatus = await frame.locator('body').evaluate(() => window.imageflowRenderStatus);
   assert.equal(await frame.locator('[data-spread="blank-facing"] [data-if-page="left"] .probe').getAttribute('data-photo-bottom'), '130');
-  assert.equal(status.warnings.filter((f) => f.spread === 'blank-facing' && f.code === 'facing-cycle').length, 0);
+  assert.equal(blankStatus.warnings.filter((f) => f.spread === 'blank-facing' && f.code === 'facing-cycle').length, 0);
+  await w.locator('.spread-thumb[data-spread="aligned"]').click();
+  await w.locator('iframe.canvas-live-frame[data-spread="aligned"][data-current][data-ready]').waitFor();
 
   // 4. Toggling caption on left photoPair moves lower photo down 10 mm (to 164 mm) and exposes captionRect -> right page follows!
   const rerendered = async (action) => {
     const before = await w.locator(ready).getAttribute('data-revision');
     await action();
     await w.waitForFunction((before) => {
-      const f = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+      const f = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
       return f && f.getAttribute('data-revision') !== before;
     }, before);
   };
   const selectSide = async (id, side) => {
     await w.locator('.sheet-label[data-canvas-spread="' + id + '"]').scrollIntoViewIfNeeded();
-    const rect = await frame.locator('[data-spread="' + id + '"] .if-sheet').boundingBox();
+    const rect = await w.locator('.canvas-sheet[data-canvas-spread="' + id + '"] .canvas-sheet-frame').boundingBox();
     assert.ok(rect);
     await w.mouse.click(rect.x + rect.width * (side === 'left' ? .2 : .8), rect.y + 5);
   };

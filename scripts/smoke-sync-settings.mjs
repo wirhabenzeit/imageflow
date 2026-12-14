@@ -107,7 +107,7 @@ try {
   });
   const book = await testBook(app, join(work, 'Folder Book.imageflow'), true);
   book.setDefaultTimeout(30000);
-  await book.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await book.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   const windowId = await app.browserWindow(book).then((window) => window.evaluate((window) => window.id));
   const menu = (id) => app.evaluate(({ Menu, BrowserWindow }, { id, windowId }) => {
     const item = Menu.getApplicationMenu().getMenuItemById(id);
@@ -164,7 +164,7 @@ try {
 
   // A second book made while sync is off stays opted out when sync is turned back on, until switched on in the Sync window.
   const second = await testBook(app, join(work, 'Second Book.imageflow'), true);
-  await second.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await second.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   await second.close();
   const allSnapshots = async () => {
     const books = await readdir(join(syncDir, 'books')).catch(() => []);
@@ -182,7 +182,7 @@ try {
   assert.equal(await secondRow.getByRole('switch').getAttribute('aria-checked'), 'false');
   await sync.locator('.sync-row[data-book="' + bookId + '"] .sync-state', { hasText: 'Up to date' }).waitFor();
   const again = await testBook(app, join(work, 'Second Book.imageflow'), false);
-  await again.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await again.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   await again.evaluate(() => window.imageflow.currentProject());
   for (let attempt = 0; !await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('sync-start')?.enabled); attempt++) {
     assert.ok(attempt < 400, 'the book that was not turned on offers Start Syncing');

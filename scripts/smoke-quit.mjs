@@ -32,7 +32,7 @@ async function scenario(name, operation) {
   const appProcess = instance.process();
   try {
     const page = await testBook(instance, folder);
-    await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+    await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
     const id = await instance.browserWindow(page).then((window) => window.evaluate((window) => window.id));
     const exit = async (trigger = () => instance.evaluate(({ app }) => { app.quit(); })) => {
       const exited = once(appProcess, 'exit', { signal: AbortSignal.timeout(15000) });

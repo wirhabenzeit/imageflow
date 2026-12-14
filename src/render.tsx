@@ -20,9 +20,9 @@ import * as jsx from 'react/jsx-runtime';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { editorURL } from './desktop';
-import { bookLayout, maxThumbnailIds } from './desktop';
+import { bookLayout, maxCanvasIds, maxThumbnailIds } from './desktop';
 import { waitForLayoutWidth } from './laid-out';
-import type { BookGeometry, BookView, Issue, Rect, RenderStatus, TemplateInfo } from './desktop';
+import type { BookGeometry, BookView, Issue, Rect, RenderStatus, SheetMetadata, TemplateInfo } from './desktop';
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
 import { coverSequenceFindings, sequenceFindings } from './sequence-findings';
 import { coverLayoutsFor, resolveCover } from './cover';
@@ -85,10 +85,15 @@ const afterPaint = () => new Promise<void>((resolve) => {
 });
 const isRefit = () => new URLSearchParams(location.search).has('refit');
 let resolveRenderReady: ((result: { status: RenderStatus; preview: Window['imageflowPreview'] }) => void) | undefined;
+let resolveTemplateReady: ((info: TemplateInfo) => void) | undefined;
 function resetRenderReady() {
   window.imageflowRenderStatus = undefined;
   window.imageflowPreview = undefined;
   window.imageflowRenderReady = new Promise((resolve) => { resolveRenderReady = resolve; });
+}
+function resetTemplateReady() {
+  window.imageflowTemplate = undefined;
+  window.imageflowTemplateReady = new Promise((resolve) => { resolveTemplateReady = resolve; });
 }
 function publish(status: RenderStatus) {
   window.imageflowRenderStatus = status;
@@ -650,9 +655,56 @@ type GridRequest = { columns: number };
 // the new spreads, each with the spread it is a copy of (duplicated) or looks like (inserted after it).
 export type ProvisionalOrder = { type: 'provisional'; order: string[]; added: Record<string, { like?: string; copy?: boolean }> };
 // A sheet laid out by layoutBook: a spread's, or the cover's, which has its own width in mm (`widthMm`).
-type LaidSheet = { spread: string; sheet: HTMLElement; widthMm?: number };
+type LaidSheet = { spread: string; sheet: HTMLElement; widthMm?: number; heightMm?: number };
+
+// Measures one sheet's interactive boxes, edit targets and photo-set drop targets in normalized (0..1) coordinates
+// relative to the sheet's own rendered rectangle, so host CSS Grid overlays stay exact at any width or zoom.
+function measureSheetMetadata({ spread, sheet, widthMm, heightMm }: LaidSheet, format: ResolvedFormat): SheetMetadata {
+  const sheetRect = sheet.getBoundingClientRect();
+  const sw = sheetRect.width || 1, sh = sheetRect.height || 1;
+  const scale = Number(sheet.style.getPropertyValue('--if-zoom')) || 1;
+  const norm = (node: Element): Rect => {
+    const r = node.getBoundingClientRect();
+    return { x: (r.x - sheetRect.x) / sw, y: (r.y - sheetRect.y) / sh, width: r.width / sw, height: r.height / sh };
+  };
+  const measure = { spreadWidth: widthMm ?? format.spreadWidth };
+  const spreadNode = sheet.querySelector<HTMLElement>('.if-spread');
+  const origin = spreadNode ? measuredBounds(spreadNode, sheet, measure) : { x: 0, y: 0, width: measure.spreadWidth, height: heightMm ?? format.height };
+  const boxes = declaredNodes(sheet).map(({ node: box, id, page, boxType }) => {
+    const rect = box.getBoundingClientRect();
+    const measured = measuredBounds(box, sheet, measure);
+    const sized = Math.abs(rect.width - box.offsetWidth * scale) < 1.5 && Math.abs(rect.height - box.offsetHeight * scale) < 1.5;
+    return {
+      spread, id, ...onPage(page), upright: sized && upright(box, sheet),
+      rect: { ...measured, x: measured.x - origin.x - (box.closest('.if-page[data-side="right"]') && format.facingPages ? format.trim.width : 0), y: measured.y - origin.y },
+      type: (boxType ?? 'element') as BookGeometry['boxes'][number]['type'],
+      x: (rect.x - sheetRect.x) / sw, y: (rect.y - sheetRect.y) / sh, width: rect.width / sw, height: rect.height / sh,
+      ...(box.dataset.photoRender === 'custom' ? { custom: true } : {}),
+    };
+  });
+  const targets = numberOccurrences([...sheet.querySelectorAll<HTMLElement>(markedNodes)].map((node) => ({
+    spread, ...onPage(pageOf(node)), edits: markedEdits(node), ...norm(node), upright: upright(node, sheet),
+    ...(node.hasAttribute('data-inline-text') ? { inlineText: true } : {}),
+    ...(node.dataset.caption ? { caption: node.dataset.caption, inlineText: true } : {}),
+    ...(/^(vertical|sideways)/.test(getComputedStyle(node).writingMode) ? { vertical: true } : {}),
+    ...(node.dataset.textFallback ? { textFallback: { parameter: node.dataset.edit!, text: node.dataset.textFallback,
+      label: node.dataset.textFallbackLabel ?? 'inherited text' } } : {}),
+    ...ownTarget(node),
+  })));
+  const setTargets = [...sheet.querySelectorAll<HTMLElement>('[data-set-target]')]
+    .map((node) => ({ spread, set: node.dataset.setTarget!, ...onPage(pageOf(node)), ...norm(node) }));
+  return {
+    spread,
+    widthMm: widthMm ?? format.spreadWidth,
+    heightMm: heightMm ?? format.height,
+    boxes,
+    targets,
+    ...(setTargets.length ? { setTargets } : {}),
+  };
+}
+
 // `reportGeometry` exposes the laid-out rectangles to the app for a standalone capture (window.imageflowLayoutGeometry).
-function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookView, format: ResolvedFormat, initial?: GridRequest,
+function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: Exclude<BookView, 'sheet'>, format: ResolvedFormat, initial?: GridRequest,
   reportGeometry = window.parent === window && view === 'layouts') {
   let sheets = initialSheets;
   let animations: Animation[] = [];
@@ -849,7 +901,10 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
       .map((node) => ({ spread, set: node.dataset.setTarget!, ...onPage(pageOf(node)), ...relative(node) })));
     if (setTargets.length) geometry.setTargets = setTargets;
     reported = geometry;
-    if (reportGeometry) window.imageflowLayoutGeometry = geometry;
+    if (reportGeometry) {
+      window.imageflowLayoutGeometry = geometry;
+      if (view === 'canvas') window.imageflowSheetMetadata = sheets.map((entry) => measureSheetMetadata(entry, format));
+    }
     post(moved ? { ...geometry, motion: performance.timeOrigin + performance.now() } : geometry);
   }
   root.classList.add('if-book', 'if-view-' + view);
@@ -2739,6 +2794,7 @@ function coverTextEditor(root: HTMLElement, book: RenderProject, info: TemplateI
 
 export async function startRender(root: HTMLElement) {
   resetRenderReady();
+  resetTemplateReady();
   let info: TemplateInfo | undefined;
   // Profiling builds time each step of a render as imageflow.render.<step>, from the end of the previous step.
   let stepStart = performance.now();
@@ -2824,6 +2880,9 @@ export async function startRender(root: HTMLElement) {
     step('template');
     // The editor's panels need only the template's declarations (layout names, settings), not the rendered book: its
     // book view tells them now, so they fill in while the spreads still render.
+    window.imageflowTemplate = info;
+    resolveTemplateReady?.(info);
+    resolveTemplateReady = undefined;
     if (book.mode === 'edit' && query.get('view') === 'book' && window.parent !== window) post({ type: 'template', template: info });
     if (book.mode === 'edit') {
       const focus = () => post({ type: 'editor-focus', text: document.activeElement instanceof HTMLElement &&
@@ -2841,16 +2900,25 @@ export async function startRender(root: HTMLElement) {
         query.get('page') === 'right' ? 'right' : query.get('page') === 'left' ? 'left' : undefined);
       return;
     }
-    // Standalone panel captures (`view=thumbs` and `view=layouts`) keep one React root, template module and
-    // book index alive across consecutive batches of the same revision instead of reloading via `loadURL`.
+    // Standalone panel and canvas captures (`view=thumbs`, `view=layouts`, `view=canvas`) keep one React root,
+    // template module and book index alive across consecutive batches of the same revision instead of reloading via `loadURL`.
     const panelView = book.mode === 'edit' && window.parent === window && parseSentinel(query.get('sentinel'))
-      ? (query.get('view') === 'thumbs' ? 'thumbs' : query.get('view') === 'layouts' ? 'layouts' : undefined) : undefined;
+      ? (query.get('view') === 'thumbs' ? 'thumbs' : query.get('view') === 'layouts' ? 'layouts' : query.get('view') === 'canvas' ? 'canvas' : undefined) : undefined;
     if (panelView) {
-      for (const photo of Object.values(book.photos)) photo.src = photo.src.replace(/\/photo\/([\w-]+)$/, '/thumb/$1');
+      if (panelView !== 'canvas') {
+        for (const photo of Object.values(book.photos)) photo.src = photo.src.replace(/\/photo\/([\w-]+)$/, '/thumb/$1');
+      }
       book.view = frameView(panelView);
-      configureRenderedImages({ mode: 'preview', pixelRatio: 0.5, concurrency: 1, timeoutMs: pictureTimeoutMs.preview,
-        previewCache: location.pathname + '/picture/', pictureScopes: book.template.pictureScopes,
-        templateHash: book.template.hash, standIns: panelView === 'layouts' });
+      configureRenderedImages({
+        mode: 'preview',
+        pixelRatio: panelView === 'canvas' ? Math.min(window.devicePixelRatio || 1, 2) : 0.5,
+        concurrency: panelView === 'canvas' ? 2 : 1,
+        timeoutMs: pictureTimeoutMs.preview,
+        previewCache: location.pathname + '/picture/',
+        pictureScopes: book.template.pictureScopes,
+        templateHash: book.template.hash,
+        standIns: panelView === 'layouts',
+      });
       const { spreads } = book.project;
       const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
       const { chains, cover: coverTexts, positions } = textAssignments(book, template);
@@ -2866,6 +2934,7 @@ export async function startRender(root: HTMLElement) {
         if (navigate) {
           resetRenderReady();
           window.imageflowLayoutGeometry = undefined;
+          window.imageflowSheetMetadata = undefined;
           const globals = window as unknown as Record<string, unknown>;
           if (typeof globals.__mapDraws === 'number') globals.__mapDraws = 0;
           if (Array.isArray(globals.__mapDrawDetails)) globals.__mapDrawDetails = [];
@@ -2888,9 +2957,10 @@ export async function startRender(root: HTMLElement) {
           }
           return;
         }
+        const maxIds = panelView === 'canvas' ? maxCanvasIds : maxThumbnailIds;
         const captureTiles = [...new Set(batchQuery.getAll('tile'))]
-          .filter((id) => id === coverInstance || spreads.some(({ id: spread }) => spread === id)).slice(0, maxThumbnailIds);
-        if (!captureTiles.length) throw new Error('No thumbnails requested.');
+          .filter((id) => id === coverInstance || spreads.some(({ id: spread }) => spread === id)).slice(0, maxIds);
+        if (!captureTiles.length) throw new Error('No sheets requested.');
         const capturedIds = new Set(captureTiles);
         configureRenderedImages({ activeSpreads: capturedIds });
         const activeChains = [...chains].filter(([, chain]) => chain.some(target => capturedIds.has(target.spread)));
@@ -2958,8 +3028,8 @@ export async function startRender(root: HTMLElement) {
         const laidOut: LaidSheet[] = [...validated].filter(([spread]) => capturedIds.has(spread))
           .map(([spread, { sheet }]) => ({ spread, sheet }));
         const coverDrawn = coverContainer?.querySelector<HTMLElement>('.if-cover-sheet');
-        if (covered && coverDrawn) laidOut.unshift({ spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width });
-        layoutBook(root, laidOut, 'thumbs', format, undefined, true);
+        if (covered && coverDrawn) laidOut.unshift({ spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width, heightMm: covered.cover.geometry.sheet.height });
+        layoutBook(root, laidOut, panelView, format, undefined, true);
         await finishLayoutPreviews(root, batchQuery);
         if (myRun !== batchRun) return;
         publish({ state: 'ready', template: info!, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: baseIndex.anchors });
@@ -2988,6 +3058,208 @@ export async function startRender(root: HTMLElement) {
       await startPanelBatch(query, false).run;
       return;
     }
+    // Live single-spread iframe mounted directly inside a host CSS Grid sheet slot (`LiveSheetFrame`).
+    // Renders only the requested sheet (plus its text-flow chain), scales to fill 100% of the iframe at any zoom,
+    // and handles inline editing hiding, live custom crop previews, provisional photo deletion and progressive pictures.
+    if (book.mode === 'edit' && query.get('view') === 'sheet') {
+      const targetId = query.get('spread') ?? '';
+      const { spreads } = book.project;
+      const isCover = targetId === coverInstance;
+      if (!isCover && !spreads.some(({ id }) => id === targetId)) throw new Error('Spread does not exist.');
+      book.view = frameView('sheet');
+      configureRenderedImages({
+        mode: 'preview',
+        pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+        concurrency: 2,
+        timeoutMs: pictureTimeoutMs.preview,
+        activeSpreads: new Set([targetId]),
+        previewCache: location.pathname + '/picture/',
+        pictureScopes: book.template.pictureScopes,
+        templateHash: book.template.hash,
+        standIns: false,
+      });
+      const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
+      const { chains, cover: coverTexts, positions } = textAssignments(book, template);
+      const lookups = new Map<string, AnchorLookup>();
+      const index = { ...bookIndex(book, template, sequence), lookups };
+      const activeChains = [...chains].filter(([, chain]) => chain.some((target) => target.spread === targetId));
+      const needed = new Set<string>(isCover ? [] : [targetId]);
+      for (const [, chain] of activeChains) for (const target of chain) needed.add(target.spread);
+      const visible = spreads.map((spread, i) => ({ spread, i })).filter(({ spread }) => needed.has(spread.id));
+      const covered = isCover ? coverOf(book, template, sequence) : undefined;
+      const covers = covered && coverTemplate(template);
+      root.classList.add('if-preview');
+      let renderError: unknown;
+      const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
+      const renderNodes = (facing: FacingResolution) => [covered && covers && <div className="if-spread-container" data-span="spread" data-spread={coverInstance}
+        data-layout={book.project.cover?.definition} key={coverInstance}>
+        <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={covered.cover.geometry} interiorPages={covered.interiorPages} index={index} positions={positions} placeholder />
+      </div>, ...visible.map(({ spread, i }) => (
+        <div className="if-spread-container" data-span={sequence.spreads[i].span} data-spread={spread.id} data-layout={spread.definition} key={spread.id}>
+          <SpreadView book={book} spread={spread} template={template} format={format} positions={positions}
+            page={sequence.spreads[i].page} index={index} renderPhotos={spread.id === targetId} lazyPhotos={false} facing={facing} />
+        </div>
+      ))];
+      const facingRequested = new Set<string>();
+      let sheetFacingCycles: { spread: string; page: PageSide }[] = [];
+      pauseRenderedImages(true);
+      try {
+        flushSync(() => react.render(renderNodes({ requested: facingRequested })));
+        if (renderError) throw renderError;
+        const facingPlan = format.facingPages ? planFacingPass(visible.map(({ spread }) => spread), facingRequested) : { toResolve: [], cycles: [] };
+        sheetFacingCycles = facingPlan.cycles;
+        if (facingPlan.toResolve.length) {
+          await document.fonts.ready;
+          const resolved = new Map<string, FacingPage>();
+          for (const { spread, requester, facing } of facingPlan.toResolve) {
+            const pageEl = root.querySelector<HTMLElement>(
+              '.if-spread-container[data-spread="' + CSS.escape(spread.id) + '"] [' + pageAttribute + '="' + facing + '"] .if-page',
+            );
+            const measured = pageEl ? measureFacingPage(pageEl, spread, facing, book, template, format, positions) : undefined;
+            if (measured) resolved.set(spread.id + ':' + requester, measured);
+          }
+          if (resolved.size) {
+            flushSync(() => react.render(renderNodes({ resolved })));
+            if (renderError) throw renderError;
+          }
+        }
+      } finally {
+        pauseRenderedImages(false);
+      }
+      await settleRestoredImages();
+      await settle(decodable(root).filter((image) => !image.closest('.if-rendered-image')));
+      const photos = { pending: (id: string) => !!book.sources?.['photo:' + id]?.pending, resolution: newResolution(template.format.output.resolution?.min) };
+      const sheetErrors: Issue[] = [], sheetWarnings: Issue[] = [];
+      const sheetTitles = pageTitles(book, template, sequence, index, positions);
+      const whereSheet = spreads.map((spread, i) => pagesText(sequence.spreads[i].page) + ' · ' + (sheetTitles[spread.id] ?? sheetLayoutLabel(template.spreads, spread) ?? spread.definition));
+      const locatedSheet = (spread: string, text: string): Issue => spread === coverInstance
+        ? { message: text, ...coverLocation }
+        : { message: text, spread, where: whereSheet[spreads.findIndex(({ id }) => id === spread)] };
+      const targetSpread = !isCover ? spreads.find(({ id }) => id === targetId) : undefined;
+      if (targetSpread) {
+        for (const { page, state: stateItem } of shownLayoutStates(targetSpread)) {
+          const definition = template.spreads[stateItem.definition];
+          if (!definition) continue;
+          const found = layoutStateFindings(book, definition, stateItem, { ...locatedSheet(stateItem.id, ''), ...onPage(page) }, 'on ' + stateItem.id);
+          sheetErrors.push(...found.errors);
+          sheetWarnings.push(...found.warnings);
+        }
+      }
+      const containers = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].filter(({ dataset }) => dataset.spread !== coverInstance);
+      const validated = new Map(visible.map(({ spread, i }, n) =>
+        [spread.id, validateSpread(containers[n], spread, template, format, whereSheet[i],
+          spread.id === targetId ? sheetWarnings : [], spread.id === targetId ? sheetErrors : [], photos)] as const));
+      const coverContainer = root.querySelector<HTMLElement>('.if-spread-container[data-spread="' + coverInstance + '"]');
+      if (isCover && covered && covers && coverContainer && book.project.cover) {
+        for (const found of [coverPlanFindings(book, covers, covered, sequence, false), coverSheetFindings(book, covers, covered, coverContainer, photos, coverTexts)]) {
+          sheetErrors.push(...found.errors);
+          sheetWarnings.push(...found.warnings);
+        }
+      } else if (covers && coverContainer) {
+        flowCoverTexts(covers, book, coverTexts, coverTextBoxes(coverContainer), sheetErrors, sheetWarnings);
+      }
+      for (const [source, chain] of activeChains) {
+        flowText(template, book, source, chain, (spread) => validated.get(spread)!.boxes, locatedSheet, sheetErrors, sheetWarnings);
+      }
+      for (const { spread, page } of sheetFacingCycles) {
+        if (spread === targetId) sheetWarnings.push({
+          ...locatedSheet(spread, 'Both pages read their facing page’s layout, so neither can align to the other.'),
+          code: 'facing-cycle', ...onPage(page),
+          suggestion: 'Have only one page of this spread align to the facing page, or switch one side to a fixed layout.',
+        });
+      }
+      for (const { spread, page, anchor, found } of lookups.values()) {
+        if (spread !== targetId) continue;
+        sheetWarnings.push(found ? {
+          ...locatedSheet(spread, found + ' spreads declare anchor ' + anchor + '; this spread uses the first.'), code: 'anchor-ambiguous', ...onPage(page),
+          details: { anchor, declared: found },
+          suggestion: 'Give each anchor a unique ID in the layouts\' anchors(), or list them with ctx.book.anchors(' + JSON.stringify(anchor) + ').',
+        } : {
+          ...locatedSheet(spread, 'No spread declares anchor ' + anchor + '.'), code: 'anchor-missing', ...onPage(page), details: { anchor },
+          suggestion: 'Insert a spread whose layout declares anchor ' + anchor + ', or change the referenced anchor ID.',
+        });
+      }
+      const sheetStatus: RenderStatus = {
+        state: 'ready', template: info, pages: sequence.count, units: [],
+        errors: sheetErrors, warnings: withoutReported(sheetWarnings, sheetErrors),
+        flow: Object.fromEntries(Object.entries(positions).map(([key, { meta: _meta, partCount, ...position }]) => [key, { ...position, parts: partCount }])),
+        anchors: index.anchors, titles: sheetTitles, photoResolution: photos.resolution,
+      };
+      window.imageflowRenderStatus = sheetStatus;
+      for (const container of root.querySelectorAll<HTMLElement>('.if-spread-container')) {
+        if (container.dataset.spread !== targetId) container.hidden = true;
+      }
+      const targetSheet = isCover ? coverContainer?.querySelector<HTMLElement>('.if-cover-sheet') : validated.get(targetId)?.sheet;
+      if (!targetSheet) throw new Error('Sheet did not render.');
+      const laid: LaidSheet = isCover && covered
+        ? { spread: coverInstance, sheet: targetSheet, widthMm: covered.cover.geometry.sheet.width, heightMm: covered.cover.geometry.sheet.height }
+        : { spread: targetId, sheet: targetSheet, widthMm: format.spreadWidth, heightMm: format.height };
+      await document.fonts.ready;
+      root.classList.add('if-book', 'if-view-sheet');
+      const fitSheet = () => {
+        const width = root.clientWidth;
+        if (!width || !targetSheet.offsetWidth) return;
+        const scale = Math.max(0.01, width / targetSheet.offsetWidth);
+        targetSheet.style.setProperty('--if-zoom', String(scale));
+        targetSheet.parentElement!.dataset.fitted = '';
+        const metadata = measureSheetMetadata(laid, format);
+        post({ type: 'sheet-geometry', spread: targetId, metadata });
+      };
+      fitSheet();
+      new ResizeObserver(() => fitSheet()).observe(root);
+      window.addEventListener('resize', fitSheet);
+      let measuring = false;
+      const remeasure = () => {
+        if (measuring) return;
+        measuring = true;
+        requestAnimationFrame(() => { measuring = false; fitSheet(); });
+      };
+      const elements = new ResizeObserver(remeasure);
+      const mutations = new MutationObserver(remeasure);
+      for (const { node, kind } of declaredNodes(targetSheet)) if (kind === 'element') elements.observe(node);
+      const spreadEl = targetSheet.querySelector('.if-spread') ?? targetSheet;
+      mutations.observe(spreadEl, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+
+      let hidden: HTMLElement[] = [];
+      window.addEventListener('message', (event: MessageEvent) => {
+        if (event.source !== parent || event.origin !== editorURL.slice(0, -1)) return;
+        if (event.data?.type === 'inline-editing') {
+          for (const node of hidden) node.removeAttribute('data-if-editing');
+          hidden = [];
+          const { spread, element, page, edits, occurrence, key } = event.data;
+          void afterPaint().then(() => post({ type: 'inline-editing-applied', key }));
+          if (spread !== targetId) return;
+          if (typeof element === 'string') {
+            hidden = findDeclared(targetSheet, { element, page: page === 'left' || page === 'right' ? page : undefined }).map(({ node }) => node);
+          } else if (typeof edits === 'string') {
+            const marked = [...targetSheet.querySelectorAll<HTMLElement>(markedNodes)]
+              .filter((node) => pageOf(node) === (page === 'left' || page === 'right' ? page : undefined))
+              .filter((node) => markedEdits(node).join(' ') === edits)[Number(occurrence) || 0];
+            if (marked) hidden = [marked];
+          }
+          for (const node of hidden) node.setAttribute('data-if-editing', '');
+        } else if (event.data?.type === 'crop-preview') {
+          const { spread, box, page, placement } = event.data;
+          const valid = placement && [placement.centerX, placement.centerY, placement.zoom].every(Number.isFinite);
+          if (spread === targetId && typeof box === 'string' && valid) {
+            setLivePlacement(spread, box, { centerX: Math.min(1, Math.max(0, placement.centerX)), centerY: Math.min(1, Math.max(0, placement.centerY)),
+              zoom: Math.min(20, Math.max(1, placement.zoom)) }, page === 'left' || page === 'right' ? page : undefined);
+          } else setLivePlacement('', '', undefined);
+        } else if (event.data?.type === 'provisional-empty') {
+          for (const node of root.querySelectorAll<HTMLElement>('[data-provisional-empty]')) node.removeAttribute('data-provisional-empty');
+          const { spread, box, page } = event.data;
+          if (spread === targetId && typeof box === 'string') {
+            for (const node of targetSheet.querySelectorAll<HTMLElement>('[data-box]')) {
+              if (node.getAttribute('data-box') === box && (page === undefined || pageOf(node) === page)) node.setAttribute('data-provisional-empty', '');
+            }
+          }
+        }
+      });
+      await afterPaint();
+      post({ type: 'sheet-ready', spread: targetId });
+      publish(sheetStatus);
+      return;
+    }
     // A book's exterior cover renders on its own.
     if (['cover', 'cover-check', 'cover-artwork', 'cover-proof'].includes(query.get('view') ?? '') ||
         (book.mode === 'edit' && ['inline-text', 'layouts'].includes(query.get('view') ?? '') && query.get('spread') === coverInstance)) {
@@ -3004,7 +3276,8 @@ export async function startRender(root: HTMLElement) {
     const check = !edit && query.get('view') === 'check';
     const artwork = !edit && query.get('view') === 'artwork' ? parsePreviewRequest(JSON.parse(query.get('request') ?? 'null')) : undefined;
     const inspect = !edit && query.has('inspect') ? inspectionSchema.parse(JSON.parse(query.get('inspect')!)) : undefined;
-    const view: BookView = present ? 'present' : query.get('view') === 'thumbs' ? 'thumbs' : query.get('view') === 'layouts' ? 'layouts' : 'book';
+    const view: Exclude<BookView, 'sheet'> = present ? 'present' : query.get('view') === 'thumbs' ? 'thumbs' : query.get('view') === 'layouts' ? 'layouts' : 'book';
+    const bookStatusMode = edit && query.get('view') === 'book-status' && window.parent === window;
     // A top-level thumbnail frame with a sentinel paints one batch of sheets for the app to capture (captureThumbnailArtwork).
     // It is not one of the editor's live iframes: neither the parent nor a viewport tells it which spreads are near.
     const captureTiles = edit && view === 'thumbs' && window.parent === window && parseSentinel(query.get('sentinel'))
@@ -3371,8 +3644,15 @@ export async function startRender(root: HTMLElement) {
       const laidOut: LaidSheet[] = [...validated].filter(([spread]) => !captured || capturedIds.has(spread))
         .map(([spread, { sheet }]) => ({ spread, sheet }));
       const coverDrawn = coverContainer?.querySelector<HTMLElement>('.if-cover-sheet');
-      if (covered && coverDrawn && (!coverHidden || captured)) laidOut.unshift({ spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width });
-      setGrid = layoutBook(root, laidOut, view, format, grid, captured);
+      if (covered && coverDrawn && (!coverHidden || captured || bookStatusMode)) laidOut.unshift({
+        spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width, heightMm: covered.cover.geometry.sheet.height,
+      });
+      if (bookStatusMode) {
+        await document.fonts.ready;
+        window.imageflowSheetMetadata = laidOut.map((entry) => measureSheetMetadata(entry, format));
+      } else {
+        setGrid = layoutBook(root, laidOut, view, format, grid, captured);
+      }
     }
     step('layout');
     if (present) await renderPresentation(root, sheets, spreads, sequence, format, presentationStart, query.has('replacement'), book.pictureCache === false);
@@ -3381,7 +3661,7 @@ export async function startRender(root: HTMLElement) {
       // laid-out sheets in the same frame. The app crops the sheets once the sentinel shows the frame is this render's.
       await finishLayoutPreviews(root);
     }
-    else if (lazy) {
+    else if (lazy && !bookStatusMode) {
       const load = photoLoader(root, () => onScreen);
       let timer: ReturnType<typeof setTimeout> | undefined;
       onScreenChange = () => { timer ??= setTimeout(() => { timer = undefined; load(); }, 16); };
@@ -3423,7 +3703,29 @@ export async function startRender(root: HTMLElement) {
     if (lazy) setTimeout(activateAllRenderedImages, 0);
     // The editor's book view does not wait for its pictures. It reports them to the live Book check as they start,
     // finish or fail, so a map that failed on the page is never missing from the check.
-    if (edit && view === 'book' && window.parent !== window) {
+    if (bookStatusMode) {
+      const updates: { pending: number; errors: Issue[] }[] = [];
+      let waiter: ((value: { pending: number; errors: Issue[] } | null) => void) | undefined;
+      const emit = (update: { pending: number; errors: Issue[] }) => {
+        if (waiter) { const next = waiter; waiter = undefined; next(update); }
+        else updates.push(update);
+      };
+      window.imageflowNextPictures = () => updates.length ? Promise.resolve(updates.shift()!)
+        : new Promise((resolve) => { waiter = resolve; });
+      let queued = false;
+      const report = () => {
+        if (queued) return;
+        queued = true;
+        setTimeout(() => {
+          queued = false;
+          const { pending, failures } = renderedImageState();
+          emit({ pending, errors: [...pictureIssues(failures), ...photoRenderIssues(currentPhotoRenderFailures())] });
+        }, 50);
+      };
+      watchRenderedImages(report);
+      watchPhotoRenderFailures(report);
+      report();
+    } else if (edit && view === 'book' && window.parent !== window) {
       let queued = false;
       const report = () => {
         if (queued) return;

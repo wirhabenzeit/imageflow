@@ -25,17 +25,17 @@ try {
   const openDialog = (paths) => app.evaluate(({ dialog }, filePaths) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths });
   }, paths);
-  const frame = w.frameLocator('iframe.book-frame-book[data-current]');
+  const frame = w.frameLocator('iframe.canvas-live-frame[data-current]');
   // data-current marks the newest frame, which may still be loading after a change; read only a rendered one.
-  const settled = () => w.waitForSelector('iframe.book-frame-book[data-current][data-ready]', { state: 'attached', timeout: 30000 });
+  const settled = () => w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached', timeout: 30000 });
   const status = async () => { await settled(); return frame.locator('body').evaluate(() => window.imageflowRenderStatus); };
   const saved = (text) => w.waitForFunction((text) => document.querySelector('.status')?.textContent === text, text);
   // Runs a change and waits for the book frame that renders its result.
   const rerendered = async (change) => {
-    const old = await w.evaluate(() => document.querySelector('iframe.book-frame-book[data-current]')?.getAttribute('data-revision') ?? null);
+    const old = await w.evaluate(() => document.querySelector('iframe.canvas-live-frame[data-current]')?.getAttribute('data-revision') ?? null);
     await change();
     await w.waitForFunction((url) => {
-      const current = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+      const current = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
       return current && current.getAttribute('data-revision') !== url;
     }, old, { timeout: 30000 });
   };
@@ -81,7 +81,7 @@ try {
     return routeEditor.getByRole('combobox', { name: 'GPX track' });
   };
 
-  await w.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await w.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   // The fixture assigns a sample track: drawn, no issues. The other panorama has none and shows an empty frame.
   assert.equal(await trackLine(), 1);
   // Empty photo boxes of the fixture are reported as such, and nothing else.

@@ -12,7 +12,7 @@ const app = await _electron.launch({ executablePath: electron, args: [join(root,
 const until = async (check, message) => { for (let i = 0; i < 250; i++) { if (await check()) return; await new Promise((resolve) => setTimeout(resolve, 40)); } assert.ok(await check(), message); };
 try {
   const page = await testBook(app, join(work, 'Arrows.imageflow'), true);
-  await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
   const ids = await page.locator('.spread-thumb').evaluateAll((thumbs) => thumbs.map((thumb) => thumb.dataset.spread));
   const selected = () => page.locator('.spread-thumb[aria-current="page"]').evaluate((thumb) => thumb.dataset.spread);
   const expect = async (index, message) => until(async () => await selected() === ids[index], message + ': expected spread ' + index);
@@ -24,7 +24,7 @@ try {
   const expectSinglePageOutline = async (index, side) => {
     const id = ids[index];
     await page.locator('.sheet-label[data-canvas-spread="' + id + '"]').scrollIntoViewIfNeeded();
-    const frame = page.frameLocator('.canvas .book-frame-book[data-current][data-ready]');
+    const frame = page.frameLocator('.canvas .canvas-live-frame[data-current][data-ready]');
     const paper = await frame.locator('[data-spread="' + id + '"] .if-sheet').boundingBox();
     const selection = page.locator('.sheet-selection');
     const keyboardOutline = await selection.boundingBox();

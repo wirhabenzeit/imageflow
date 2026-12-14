@@ -41,7 +41,7 @@ try {
   await app.firstWindow();
   await checkHidden();
   const editor = await testBook(app, join(work, 'Background.imageflow'), true);
-  await editor.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await editor.locator('.canvas-live-frame[data-current][data-ready]').waitFor();
   await checkHidden();
   const templates = app.waitForEvent('window', { predicate: async (page) => {
     try { await page.waitForURL('imageflow://editor/templates'); return true; } catch { return false; }

@@ -53,7 +53,7 @@ try {
   w.setDefaultTimeout(300000);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-  const selectors = { book: '.book-frame-book[data-current][data-ready]', thumbs: '.artwork-list img',
+  const selectors = { book: '.canvas-live-frame[data-current][data-ready]', thumbs: '.artwork-list img',
     layouts: '.artwork-grid:not([aria-busy]) img' };
   const views = Object.keys(selectors);
   const allReady = (page = w) => Promise.all(Object.values(selectors).map(selector => page.waitForSelector(selector, { state: 'attached' })));
@@ -147,7 +147,7 @@ try {
   }
 
   // Five rapid edits: time until the last one is on screen, then make sure no older render replaces it.
-  const book = w.frameLocator('iframe.book-frame-book[data-current]');
+  const book = w.frameLocator('iframe.canvas-live-frame[data-current]');
   const shows = async (numbered) => (await book.locator('.folio').count().catch(() => -1) > 0) === numbered;
   const expected = !await pageNumbers.isChecked();
   start = Date.now();

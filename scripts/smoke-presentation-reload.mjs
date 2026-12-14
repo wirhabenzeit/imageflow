@@ -65,7 +65,7 @@ async function present(editor, start) {
 }
 try {
   const editor = await testBook(app, folder);
-  await editor.locator('.book-frame-book[data-current][data-ready]').waitFor({ timeout: 180_000 });
+  await editor.locator('.canvas-live-frame[data-current][data-ready]').waitFor({ timeout: 180_000 });
   const editorWindow = await app.browserWindow(editor);
   // The first render's hold ends on the renderer's `editor:rendered` message, sent as the frame becomes ready.
   let throttled = await throttling(editorWindow);
@@ -99,7 +99,7 @@ try {
     }
     assert.notEqual(now, before, 'The template edit made a new revision');
     // The editor's reload ends when its book view shows the new revision; saves wait for that.
-    await editor.waitForFunction((id) => document.querySelector('.book-frame-book[data-current][data-ready]')?.getAttribute('src')?.includes(id), now, { timeout: 120_000 });
+    await editor.waitForFunction((id) => document.querySelector('.canvas-live-frame[data-current][data-ready]')?.getAttribute('src')?.includes(id), now, { timeout: 120_000 });
     const reloaded = Date.now() - started;
     before = now;
     await presentation.waitForFunction((id) => document.querySelector('.book-frame-present[data-current][data-ready]')?.getAttribute('src')?.includes(id), now, { timeout: 30_000 });
@@ -156,7 +156,7 @@ try {
     afterReload = (await editor.evaluate(() => window.imageflow.currentProject())).value.id;
   }
   assert.notEqual(afterReload, beforeReload, 'Standalone template edit made a new revision');
-  await editor.waitForFunction((id) => document.querySelector('.book-frame-book[data-current][data-ready]')?.getAttribute('src')?.includes(id), afterReload, { timeout: 120_000 });
+  await editor.waitForFunction((id) => document.querySelector('.canvas-live-frame[data-current][data-ready]')?.getAttribute('src')?.includes(id), afterReload, { timeout: 120_000 });
   // Wait briefly for the synchronous `editor:rendered` IPC to restore throttling in the main process.
   let reloadTransitions = [];
   for (let started = Date.now(); Date.now() - started < 5_000;) {
@@ -176,12 +176,12 @@ try {
 
   // The cover is the presentation's first item, opened with the cover selected.
   const cover = await testBook(app, covered);
-  await cover.locator('.book-frame-book[data-current][data-ready]').waitFor({ timeout: 180_000 });
+  await cover.locator('.canvas-live-frame[data-current][data-ready]').waitFor({ timeout: 180_000 });
   await cover.locator('.cover-thumb').click();
   await layoutArtworkReady(cover, { timeout: 60_000 });
   await cover.getByRole('radiogroup', { name: 'Layout', exact: true }).getByRole('radio', { name: 'Photo wrap', exact: true }).click();
   await waitForProject(cover, ({ project }) => !!project.cover);
-  await cover.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor({ timeout: 60_000 });
+  await cover.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor({ timeout: 60_000 });
   // The sheet is also ready while the cover is empty. The editor presents the cover only once it has the chosen layout
   // itself (the saved project reaches it after the main process has it), so wait for its label to name it.
   await cover.locator('.sheet-label[data-canvas-spread=".cover"]:has-text("Photo wrap")').waitFor({ timeout: 60_000 });
@@ -208,7 +208,7 @@ try {
   const ended = showing.waitForEvent('close');
   await showing.keyboard.press('Escape').catch(() => {});
   await ended;
-  await cover.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await cover.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   console.log('The selected cover opens the presentation, and ending there returns to the book.');
 } catch (error) { console.error('Presentation reload failure:', error); throw error; }
 finally { await closeApp(app); }

@@ -39,7 +39,7 @@ const current = async (page) => (await page.evaluate(() => window.imageflow.curr
 try {
   const page = await testBook(app, folder);
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
-  await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
 
   // UI-016: the placed photo has its check mark; the one set aside has none, and says where it is.
   await page.locator('.source-photo[data-id="shown"] .badge[aria-label="Used once"]').waitFor();
@@ -65,7 +65,7 @@ try {
   await until(async () => (await current(page)).project.spreads[0].definition === 'framed', 'the menu chooses a variant');
 
   // UI-014: Caption… beside the box's settings; the first caption switches on Show caption, a click elsewhere saves it.
-  await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
   await page.getByRole('button', { name: 'Edit Photo', exact: true }).click();
   const toolbar = page.locator('.crop-toolbar');
   // The photo's bar is named after its box like the other bars, its buttons are one height, and Done shows its key.
@@ -137,7 +137,7 @@ try {
   assert.equal((await current(page)).project.spreads[0].boxes.hero.params.caption, true, 'Show caption is switched on for the first caption');
 
   // Edit Caption… in the Inspector's list opens the field at once; Escape keeps the saved caption.
-  await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
   const items = await popupAction(app, page, page.getByRole('button', { name: 'Edit Photo', exact: true }), 'Edit Caption…', { button: 'right' });
   assert.ok(items.some(({ label }) => label === 'Edit Caption…'));
   const field = page.getByRole('textbox', { name: 'Caption of shown' });
@@ -185,7 +185,7 @@ try {
   // UI-019: the caption ctx.Caption prints is typed where it prints and saved with the photo; discarding with Escape keeps it.
   await toolbar.getByRole('button', { name: 'Done', exact: true }).click();
   await toolbar.waitFor({ state: 'detached' });
-  const ready = '.canvas .book-frame-book[data-current][data-ready]';
+  const ready = '.canvas .canvas-live-frame[data-current][data-ready]';
   const printed = page.frameLocator(ready).locator('[data-spread="one"] [data-caption="hero"]');
   const typing = page.frameLocator('.inline-text-editor iframe').getByRole('textbox');
   const openCaption = async () => {
@@ -214,7 +214,7 @@ try {
   // UI-017: Three photos has no Show caption, so its photo offers no Caption…; Edit Caption… still opens the field,
   // which says the layout doesn't print it.
   await page.locator('.spread-thumb[data-spread="two"]').click();
-  await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
   await page.getByRole('button', { name: 'Edit Photo', exact: true }).click();
   await toolbar.getByRole('button', { name: 'Done', exact: true }).waitFor();
   assert.equal(await toolbar.getByRole('button', { name: 'Caption…' }).count(), 0, 'no Caption… where the layout prints no caption');

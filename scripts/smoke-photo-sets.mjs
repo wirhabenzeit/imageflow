@@ -18,7 +18,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'photo-sets-'));
 const folder = join(work, 'Sets.imageflow');
 const spreadId = 'headlands';
-const ready = 'iframe.book-frame-book[data-current][data-ready]';
+const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
 let app, client;
 const launch = () => _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
   env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
@@ -58,7 +58,7 @@ try {
     const before = await w.locator(ready).getAttribute('data-revision');
     await action();
     await w.waitForFunction((before) => {
-      const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+      const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
       return frame && frame.getAttribute('data-revision') !== before;
     }, before);
   };

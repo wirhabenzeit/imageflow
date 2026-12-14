@@ -43,8 +43,8 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'nod
 import { basename, dirname, extname, join, isAbsolute, parse, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
-import { channels, popupShortcuts, gridColumns, panelEdges, panelModes, spreadCommands, maxThumbnailIds, desktopScheme, editorURL, renderOrigin, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
-import type { AgentLeaseReply, BookMenuState, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpApps, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
+import { channels, popupShortcuts, gridColumns, panelEdges, panelModes, spreadCommands, maxCanvasIds, maxThumbnailIds, desktopScheme, editorURL, renderOrigin, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
+import type { AgentLeaseReply, BookMenuState, BookStatusEvent, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpApps, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
 import type { ProjectFiles } from '../src/project';
 import { renderPolicy } from './csp';
 import { assetTypes, loadProject, renderData, TemplateCompileError, updateProject } from './project';
@@ -52,7 +52,7 @@ import type { OpenProject } from './project';
 import { resolveKeyedPhoto } from './photo-route';
 import type { PhotoScopes } from './photo-route';
 import { photoFile } from './photos';
-import { captureBookPreview, captureLayoutBatch, captureThumbnailArtwork, checkBookRender } from './preview';
+import { captureBookPreview, captureCanvasArtwork, captureLayoutBatch, captureThumbnailArtwork, checkBookRender, runBookStatus } from './preview';
 import { maxPreviewEdge, PreviewError } from '../src/preview';
 import { askForPhotosAccess, chooseSyncTip, DocumentSession, macName, photosPrivacySettings } from './document-session';
 import { BookDownloads } from './downloads';
@@ -3578,11 +3578,13 @@ void app.whenReady().then(async () => {
     if ((appOwner(event) || pickerOwner(event) || assetsOwner(event)) && (pane === 'general' || pane === 'sources' || pane === 'agents')) showSettings(pane);
     else if (appOwner(event) && pane === 'sync') showSettings('sync');
   });
-  // Each panel can replace its own in-flight batch without interrupting the other panel.
+  // Each view can replace its own in-flight batch without interrupting the others.
   const captures = {
     layouts: new WeakMap<DocumentSession, AbortController>(),
     thumbs: new WeakMap<DocumentSession, AbortController>(),
+    canvas: new WeakMap<DocumentSession, AbortController>(),
   };
+  const statusJobs = new WeakMap<DocumentSession, { project: string; controller: AbortController }>();
   async function capturePanel<T>(event: IpcMainInvokeEvent, project: unknown, view: keyof typeof captures,
     render: (url: string, signal: AbortSignal) => Promise<T>): Promise<T | { stale: true } | null> {
     const document = editorOwner(event);
@@ -3615,6 +3617,37 @@ void app.whenReady().then(async () => {
         !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
         new Set(ids).size !== ids.length) return null;
     return capturePanel(event, project, 'thumbs', (url, signal) => captureThumbnailArtwork(url, ids, signal));
+  });
+  ipcMain.handle(channels.canvasArtwork, (event, project: unknown, ids: unknown, maxWidth: unknown) => {
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxCanvasIds ||
+        !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
+        new Set(ids).size !== ids.length) return null;
+    const capped = typeof maxWidth === 'number' && Number.isFinite(maxWidth) ? maxWidth : 1600;
+    return capturePanel(event, project, 'canvas', (url, signal) => captureCanvasArtwork(url, ids, capped, signal));
+  });
+  ipcMain.handle(channels.bookStatus, (event, project: unknown) => {
+    const document = editorOwner(event);
+    if (!document || quitting || typeof project !== 'string' || project !== document.summary.id) return;
+    const existing = statusJobs.get(document);
+    if (existing?.project === project) return;
+    existing?.controller.abort();
+    const controller = new AbortController();
+    statusJobs.set(document, { project, controller });
+    const sender = event.sender;
+    const cancel = () => controller.abort();
+    sender.once('destroyed', cancel);
+    const send = (payload: BookStatusEvent) => {
+      if (controller.signal.aborted || sender.isDestroyed() || document.summary.id !== project) return;
+      sender.send(channels.bookStatusEvent, payload);
+    };
+    void runBookStatus(renderOrigin + '/render/' + project, controller.signal, {
+      onTemplate: (template) => send({ project, type: 'template', template }),
+      onStatus: (status, sheets) => send({ project, type: 'status', status, sheets }),
+      onPictures: ({ pending, errors }) => send({ project, type: 'pictures', pending, errors }),
+    }).finally(() => {
+      sender.removeListener('destroyed', cancel);
+      if (statusJobs.get(document)?.controller === controller) statusJobs.delete(document);
+    });
   });
   ipcMain.handle(channels.templatePreview, async (event, id: unknown, hash: unknown) => {
     if ((!templatesOwner(event) && !pickerOwner(event)) || typeof id !== 'string' || typeof hash !== 'string')

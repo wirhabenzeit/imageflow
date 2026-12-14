@@ -47,8 +47,8 @@ export default defineTemplate({ id: 'thumbnail-scroll', version: '1', contract: 
   page = await testBook(app, book);
   await app.browserWindow(page).then(handle => handle.evaluate(window => window.setContentSize(1400, 900)));
   const ready = () => page.waitForFunction(() => {
-    const book = document.querySelector('.book-frame-book[data-current][data-ready]:not(.book-frame-pending)');
-    return !!book && document.querySelectorAll('.spread-thumbs.artwork-list .spread-thumb').length > 0;
+    const stage = document.querySelector('main.canvas .stage[data-ready]');
+    return !!stage && document.querySelectorAll('.spread-thumbs.artwork-list .spread-thumb').length > 0;
   });
   // A tile names the revision of its picture; the list names the book's current one.
   const artworkReady = (id) => page.waitForFunction((id) => {
@@ -58,7 +58,7 @@ export default defineTemplate({ id: 'thumbnail-scroll', version: '1', contract: 
     return !!list && !!tile && tile.dataset.artworkRevision === list.dataset.revision && !!image &&
       image.complete && image.naturalWidth > 0;
   }, id);
-  await page.locator('.book-frame-book[data-current][data-ready]:not(.book-frame-pending)').waitFor({ state: 'attached' });
+  await page.locator('main.canvas .stage[data-ready]').waitFor({ state: 'attached' });
   assert.equal(await page.locator('.artwork-list .artwork-preview-image').count(), 0, 'the first canvas appears while thumbnail artwork is held');
   finishThumbnails();
   await ready();
@@ -105,7 +105,7 @@ export default defineTemplate({ id: 'thumbnail-scroll', version: '1', contract: 
       scroll: document.querySelector('.thumbs-scroll')?.scrollTop,
       tiles: document.querySelectorAll('.artwork-list .spread-thumb').length,
       pictures: document.querySelectorAll('.artwork-list .artwork-preview-image').length,
-      frames: [...document.querySelectorAll('.book-frame-book')].map(f => ({ src: f.src, ready: f.hasAttribute('data-ready'), current: f.hasAttribute('data-current'), className: f.className })) })));
+      frames: [...document.querySelectorAll('.canvas-live-frame')].map(f => ({ src: f.src, ready: f.hasAttribute('data-ready'), current: f.hasAttribute('data-current'), className: f.className })) })));
   }
   throw error;
 } finally {

@@ -43,19 +43,19 @@ try {
   }, 'document:layout-artwork');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, project);
-  const frame = w.frameLocator('iframe.book-frame-book[data-current]');
+  const frame = w.frameLocator('iframe.canvas-live-frame[data-current]');
   // data-current marks the newest frame, which may still be loading after a change; read only a rendered one.
   const status = async () => {
-    await w.waitForSelector('iframe.book-frame-book[data-current][data-ready]', { state: 'attached', timeout: 30000 });
+    await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached', timeout: 30000 });
     return frame.locator('body').evaluate(() => window.imageflowRenderStatus);
   };
   const statusLine = () => w.locator('.status').textContent();
   // Runs a change and waits for the book frame that renders its result.
   const rerendered = async (change) => {
-    const old = await w.evaluate(() => document.querySelector('iframe.book-frame-book[data-current]')?.getAttribute('data-revision') ?? null);
+    const old = await w.evaluate(() => document.querySelector('iframe.canvas-live-frame[data-current]')?.getAttribute('data-revision') ?? null);
     await change();
     await w.waitForFunction((url) => {
-      const current = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+      const current = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
       return current && current.getAttribute('data-revision') !== url;
     }, old, { timeout: 30000 });
   };
@@ -64,7 +64,7 @@ try {
   const layout = (name) => picker.getByRole('radio', { name, exact: true });
   // The sidebar lists the spread's boxes; each opens its editor on the page. A placed photo is selected, with its
   // photo choice, Remove and crop values in the crop toolbar.
-  const ready = () => w.waitForSelector('iframe.book-frame-book[data-current][data-ready]');
+  const ready = () => w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]');
   const openBox = async (label) => {
     await ready();
     await w.locator('.inspector').getByRole('button', { name: 'Edit ' + label, exact: true }).click();
@@ -94,7 +94,7 @@ try {
   };
   const kept = () => w.locator('.inspector').getByText(/^Set aside/).textContent();
 
-  await w.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await w.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   const layoutReady = async (spread) => {
     // The picker names the spread it draws; wait until it has moved on to this one, then for its capture.
     await w.waitForFunction((spread) => {
@@ -402,6 +402,7 @@ try {
   assert.deepEqual(await keptNames(), [replacedTitle]);
 
   // Dragging a kept item onto a box of its spread moves it the same way.
+  await w.locator('.sheet-label[data-canvas-spread="settlements"]').scrollIntoViewIfNeeded();
   const target = await frame.locator('[data-spread="settlements"] [data-box="second"]').boundingBox();
   await rerendered(() => w.evaluate(({ x, y }) => {
     const data = new DataTransfer();
@@ -443,7 +444,10 @@ try {
     "const entries = [ctx.book.anchor('map'), ...ctx.book.anchors('chapter')].filter(Boolean);")));
   await rerendered(() => layout('Contents').click());
   const missing = (await status()).warnings.filter(({ code }) => code === 'anchor-missing');
-  assert.deepEqual(missing.map(({ spread, details }) => [spread, details.anchor]), [['contents', 'map'], ['settlements', 'map']]);
+  assert.deepEqual(missing.map(({ spread, details }) => [spread, details.anchor]), [['settlements', 'map']]);
+  const fullMissing = (await w.evaluate(async () => (await window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {})).value.diagnostics))
+    .filter(({ code }) => code === 'anchor-missing');
+  assert.deepEqual(fullMissing.map(({ location, details }) => [location.spread, details.anchor]), [['contents', 'map'], ['settlements', 'map']]);
   await rerendered(() => button('Undo').click());
   await rerendered(() => writeFile(templateFile, templateSource));
   const pairParameters = "parameters: { framed: p.boolean({ label: 'White frame', default: false,";

@@ -74,7 +74,7 @@ const stateIs = (row, text) => row.locator('.sync-state', { hasText: text }).wai
 async function nextEditor(app, before) {
   for (let attempt = 0; attempt < 600; attempt++) {
     const page = app.windows().find((page) => !before.has(page) && page.url() === 'imageflow://editor/');
-    if (page) { page.setDefaultTimeout(30000); await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor(); return page; }
+    if (page) { page.setDefaultTimeout(30000); await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor(); return page; }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error('No book opened.');

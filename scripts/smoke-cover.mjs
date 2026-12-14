@@ -15,11 +15,10 @@ const work = await mkdtemp(join(root, '.build', 'cover-'));
 const folder = join(work, 'Cover.imageflow');
 const projectFile = join(folder, 'project.json');
 const readProject = async () => JSON.parse(await readFile(projectFile, 'utf8'));
-const ready = '.canvas iframe.book-frame-book[data-current][data-ready]';
-// The Cover view draws the cover as a sheet of the canvas, from a frame of its own.
-// The book view draws the cover as its first sheet: the cover is that sheet of the book frame.
-const coverReady = ready;
-const onCover = (frame, selector) => frame.frameLocator(ready).locator('[data-spread=".cover"] ' + selector);
+const ready = '.canvas .stage[data-ready]';
+// The Cover is the first sheet of the host CSS Grid canvas, with a live sheet iframe when selected and configured.
+const coverReady = '.canvas iframe.canvas-live-frame[data-spread=".cover"][data-current][data-ready]';
+const onCover = (frame, selector) => frame.frameLocator(coverReady).locator('[data-spread=".cover"] ' + selector);
 const coverLabel = (text) => '.sheet-label[data-canvas-spread=".cover"]:has-text("' + text + '")';
 const points = (mm) => Math.round(mm * 72 / 25.4 * 100) / 100;
 let app, client, window;
@@ -74,10 +73,10 @@ try {
   await window.locator(coverLabel('623 × 316 mm')).waitFor();
   // A book without a cover yet is not wrong: the cover's place is a strip that offers to choose a layout, with no finding.
   const coverStrip = await window.locator('.sheet-label[data-canvas-spread=".cover"]').evaluate((label) => {
-    const frame = document.querySelector('.canvas iframe.book-frame-book[data-current][data-ready]').getBoundingClientRect();
-    return { width: parseFloat(label.style.width), frame: frame.width };
+    const stage = document.querySelector('.canvas .stage').getBoundingClientRect();
+    return { width: label.getBoundingClientRect().width, frame: stage.width };
   });
-  const placeHeight = await window.frameLocator(coverReady).locator('[data-spread=".cover"]').evaluate((node) => node.getBoundingClientRect().height / node.getBoundingClientRect().width);
+  const placeHeight = await window.locator('.canvas-sheet[data-canvas-spread=".cover"] .canvas-sheet-frame').evaluate((node) => node.getBoundingClientRect().height / node.getBoundingClientRect().width);
   assert.ok(placeHeight < .1, 'a cover without a layout holds a strip, not a blank sheet');
   assert.ok(coverStrip.width > coverStrip.frame * .8);
   assert.equal(await window.locator('.cover-thumb .issue-dot, .sheet-label[data-canvas-spread=".cover"] .issue-dot').count(), 0);
@@ -148,7 +147,7 @@ try {
       if (Date.now() - wait > 20000) throw new Error(message);
     }
   };
-  const sheet = await inWindow('.if-cover-sheet');
+  const sheet = await window.locator('.canvas-sheet[data-canvas-spread=".cover"] .canvas-sheet-frame').boundingBox();
   await window.evaluate(({ x, y }) => {
     const data = new DataTransfer();
     data.setData('application/x-imageflow-layout', 'wrapPhoto');
@@ -158,19 +157,9 @@ try {
   await undoBook(window, 'undo', false);
   await waitCover((cover) => cover === undefined, 'Undo did not take the cover layout back.');
   await window.getByRole('button', { name: 'Choose a cover layout', exact: true }).waitFor();
-  await window.locator(coverReady).waitFor();
-  // The book frame paints the canvas backdrop itself so a replacement occludes the retiring frame atomically (no double
-  // drop shadows or cover-placeholder flash), and a retiring frame hides an unset cover placeholder too (for thumbs).
-  const canvasBg = await window.locator('.canvas').evaluate((node) => getComputedStyle(node).backgroundColor);
-  const frameCheck = await window.frameLocator(coverReady).locator('.if-cover-sheet.if-cover-unset').evaluate((node) => {
-    const bodyBg = getComputedStyle(document.body).backgroundColor;
-    document.documentElement.classList.add('if-retiring');
-    const retiringVisibility = getComputedStyle(node).visibility;
-    document.documentElement.classList.remove('if-retiring');
-    return { bodyBg, retiringVisibility };
-  });
-  assert.equal(frameCheck.bodyBg, canvasBg, 'book frame paints the canvas backdrop');
-  assert.equal(frameCheck.retiringVisibility, 'hidden', 'retiring frame hides the unset cover placeholder');
+  await window.locator(ready).waitFor();
+  // An unset cover stays as a translucent host strip without mounting a live iframe.
+  assert.equal(await window.locator('.canvas-sheet-cover-unset iframe.canvas-live-frame').count(), 0, 'unset cover mounts no live iframe');
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true }).click();
   await onCover(window, '[data-box="hero"]').waitFor();
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true, checked: true }).waitFor();
@@ -178,12 +167,12 @@ try {
   await contents.getByRole('button', { name: 'Edit Cover title', exact: true }).waitFor();
   await contents.getByRole('button', { name: 'Edit Cover photo', exact: true }).waitFor();
   await window.evaluate(() => {
-    const sheet = document.querySelector('.canvas-artwork');
+    const sheet = document.querySelector('.canvas-sheet[data-canvas-spread=".cover"] .canvas-sheet-frame');
     const transitions = [];
     const observer = new MutationObserver(() => {
-      const pending = sheet.querySelector('iframe.book-frame-book[data-current]:not([data-ready])');
+      const pending = sheet.querySelector('iframe.canvas-live-frame[data-current]:not([data-ready])');
       if (!pending) return;
-      const shown = sheet.querySelector('iframe.book-frame-book[data-ready]:not(.book-frame-pending)');
+      const shown = sheet.querySelector('iframe.canvas-live-frame[data-ready]:not(.canvas-live-frame-pending)');
       transitions.push(!!shown && getComputedStyle(shown).visibility === 'visible');
     });
     observer.observe(sheet, { childList: true, subtree: true, attributes: true });
@@ -232,6 +221,7 @@ try {
   await onCover(window, '[data-box="hero"] img').waitFor();
   assert.equal((await readProject()).cover.boxes.hero.photo, photo);
   // A photo dragged from the sidebar onto a cover box goes into that box, as on the pages (F-048).
+  await settleCanvasScroll();
   const hero = await inWindow('[data-box="hero"]');
   const dragOnCover = (type, id, x, y) => window.evaluate(({ type, id, x, y }) => {
     const data = new DataTransfer();

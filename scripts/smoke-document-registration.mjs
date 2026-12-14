@@ -45,7 +45,7 @@ try {
   assert.ok(one, 'Cold opening creates a document editor');
   assert.equal(await app.evaluate(({ app }) => app.getVersion()), metadata.version, 'About ImageFlow must use the release version.');
   one.setDefaultTimeout(30000);
-  await one.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await one.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   assert.equal(one.url(), 'imageflow://editor/');
   assert.equal(app.windows().filter((page) => page.url() === 'imageflow://editor/start').length, 0, 'Direct opening bypasses the chooser');
   const original = (await one.evaluate(() => window.imageflow.currentProject())).value;
@@ -61,7 +61,7 @@ try {
   }
   assert.ok(two, 'Finder opens a second book window');
   two.setDefaultTimeout(30000);
-  await two.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await two.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   assert.equal((await two.evaluate(() => window.imageflow.currentProject())).value.folder, 'Finder Open.imageflow');
   assert.ok((await app.evaluate(() => globalThis.openFilesObserved)).includes(second));
   execFileSync('/usr/bin/open', ['-a', bundle, first]);

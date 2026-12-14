@@ -33,7 +33,7 @@ const until = async (check, message = 'Operation completed') => { for (let i = 0
 const current = async (page) => (await page.evaluate(() => window.imageflow.currentProject())).value;
 // On a timeout, report what the book view shows instead, so a failure in CI says why the book never became ready.
 const ready = async (page) => {
-  try { await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor(); }
+  try { await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor(); }
   catch (error) {
     const state = await describeBookFrames(page).catch((failure) => ({ unavailable: String(failure) }));
     console.error('Book view not ready:', JSON.stringify(state, null, 2));
@@ -403,7 +403,7 @@ try {
   // Inspector shows, so put the pointer on the canvas before checking the drop outline.
   await page.locator('.canvas').hover({ position: { x: 4, y: 4 } });
   // A group drop replaces its explicit target, reports a partial placement, and clears the drag outline.
-  const dropPhoto = await page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();
+  const dropPhoto = await page.frameLocator('.canvas .canvas-live-frame:not(.canvas-live-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();
   const dataTransfer = await page.evaluateHandle(() => {
     const data = new DataTransfer(); data.setData('application/x-imageflow-photo', 'night');
     data.setData('application/x-imageflow-photos', JSON.stringify(['night', 'late'])); return data;
@@ -426,7 +426,7 @@ try {
   assert.equal(await page.locator('.ql-header h2').innerText(), 'C');
   await page.keyboard.press('Escape');
   await popup('box-remove-photo');
-  const photo = await page.frameLocator('.canvas .book-frame-book:not(.book-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();
+  const photo = await page.frameLocator('.canvas .canvas-live-frame:not(.canvas-live-frame-pending)').locator('[data-spread="one"] [data-box="hero"]').boundingBox();
   await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2, { button: 'right' });
   await until(async () => !(await current(page)).project.spreads[0].boxes.hero.photo);
   await ready(page); await page.locator('.canvas').focus();

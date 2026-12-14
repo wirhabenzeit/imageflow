@@ -44,7 +44,7 @@ try {
   window.setDefaultTimeout(20000);
   await app.evaluate(({dialog}, folder) => { dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]}); },folder);
 
-  const ready = () => window.waitForFunction(()=>document.querySelector('iframe.book-frame-book[data-current][data-ready]') && !document.querySelector('.preview-state'));
+  const ready = () => window.waitForFunction(()=>document.querySelector('iframe.canvas-live-frame[data-current][data-ready]') && !document.querySelector('.preview-state'));
   await ready();
   const connectionDialog=await agentSettings(app);
   await connectionDialog.getByRole('checkbox', { name: 'Allow agents to use open books', exact: true }).check();
@@ -335,10 +335,10 @@ try {
     } });
   });
   const current=await readFile(entry,'utf8');
-  const shownBefore=await window.evaluate(()=>document.querySelector('iframe.book-frame-book[data-current]')?.dataset.revision);
+  const shownBefore=await window.evaluate(()=>document.querySelector('iframe.canvas-live-frame[data-current]')?.dataset.revision);
   await writeFile(entry,current+'\n// reloading\n');
   await window.waitForFunction((shown)=>document.querySelector('.canvas[aria-busy="true"]') &&
-    [...document.querySelectorAll('iframe.book-frame-book')].some((frame)=>frame.dataset.revision!==shown),shownBefore);
+    [...document.querySelectorAll('iframe.canvas-live-frame')].some((frame)=>frame.dataset.revision!==shown),shownBefore);
   revision=(await good('list_books')).projects[0].revision;
   const duringReload=await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'during-reload',label:'Saved during a reload',
     operations:[{op:'set_parameter',scope:'spread',spread:applied.references.chapter,key:'heading',value:'Saved during a reload'}]});
@@ -348,10 +348,10 @@ try {
   assert.equal((await window.evaluate(() => window.imageflow.currentProject())).value.project.spreads.find((s)=>s.id===applied.references.chapter).params.heading,'Saved during a reload');
   // The reload this causes starts when the file watcher reports it, which may be after the book looks ready: an edit
   // typed into a book that is then reloaded is dropped, so the steps below wait for the reloaded book itself.
-  const shownBeforeRestore=await window.evaluate(()=>document.querySelector('iframe.book-frame-book[data-current]')?.dataset.revision);
+  const shownBeforeRestore=await window.evaluate(()=>document.querySelector('iframe.canvas-live-frame[data-current]')?.dataset.revision);
   await writeFile(entry,current);
   await window.waitForFunction((shown)=>{
-    const frame=document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame=document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return frame && frame.dataset.revision!==shown && !document.querySelector('.preview-state');
   },shownBeforeRestore);
   revision=(await good('list_books')).projects[0].revision;
@@ -418,16 +418,16 @@ try {
   assert.ok(typed.diagnostics.some(d=>d.code==='typescript-error' && d.details.typescriptCode===2322 && d.location.path==='template/index.tsx'));
   assert.equal(typed.image.detail.box,'hero');
   assert.ok(typed.typecheck.files.includes('template/index.tsx'));
-  const beforeTypeRestore=await window.locator('iframe.book-frame-book[data-current][data-ready]').getAttribute('data-revision');
+  const beforeTypeRestore=await window.locator('iframe.canvas-live-frame[data-current][data-ready]').getAttribute('data-revision');
   await writeFile(entry,authored);
   await window.waitForFunction(previous=>{
-    const frame=document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame=document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return frame && frame.getAttribute('data-revision')!==previous;
   },beforeTypeRestore);
   await ready();
 
   // Compiler failure is actionable, preserves the app's last image, and recovers through check_book.
-  const shown=await window.locator('iframe.book-frame-book[data-ready]').first().getAttribute('data-revision');
+  const shown=await window.locator('iframe.canvas-live-frame[data-ready]').first().getAttribute('data-revision');
   await writeFile(entry,authored+'\nconst broken = ;');
   const broken=await call('check_book',{project,preview:{target:{spread:'first'},maxEdge:300}});
   // The check ran and found the template broken: a successful call that says so in state and diagnostics.
@@ -438,7 +438,7 @@ try {
   assert.equal(broken.data.checks.bundle,'failed');
   assert.ok(broken.data.diagnostics[0].location.line);
   await window.locator('.status-error').waitFor();
-  assert.equal(await window.locator('iframe.book-frame-book[data-ready]').first().getAttribute('data-revision'),shown);
+  assert.equal(await window.locator('iframe.canvas-live-frame[data-ready]').first().getAttribute('data-revision'),shown);
   await writeFile(entry,authored);
   await good('check_book',{project,preview:{target:{spread:'first'},maxEdge:300}});
   await ready();
@@ -482,11 +482,11 @@ try {
   await undoBook(window, 'redo');
   assert.equal(await chapterHeading(),'Recovered');
   await ready();
-  const beforeRestore=await window.locator('iframe.book-frame-book[data-current][data-ready]').getAttribute('data-revision');
+  const beforeRestore=await window.locator('iframe.canvas-live-frame[data-current][data-ready]').getAttribute('data-revision');
   await writeFile(entry,authored);
   // Let the app adopt the restored template before the next step reads inputs.
   await window.waitForFunction(previous=>{
-    const frame=document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame=document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return frame && frame.getAttribute('data-revision')!==previous;
   },beforeRestore);
   await ready();
@@ -545,15 +545,15 @@ try {
   await window.waitForFunction(()=>document.querySelector('.status')?.textContent?.includes('1 import bundled into template/vendor'));
   await writeFile(entry,plainSource);
   await ready();
-  const priorFrame=await window.locator('iframe.book-frame-book[data-current]').getAttribute('data-revision');
+  const priorFrame=await window.locator('iframe.canvas-live-frame[data-current]').getAttribute('data-revision');
   await menuAction(app, 'Open project…');
   await ready();
-  assert.equal(await window.locator('iframe.book-frame-book[data-current]').getAttribute('data-revision'), priorFrame);
+  assert.equal(await window.locator('iframe.canvas-live-frame[data-current]').getAttribute('data-revision'), priorFrame);
   assert.equal((await good('list_books')).projects[0].project, project);
   // Let any pending watcher reload from the template restore above settle before checking MCP throttling (#235).
   const latestRev = (await good('inspect_book', { project, view: 'summary' })).revision;
   await ready();
-  const beforeMcpFrame = await window.locator('iframe.book-frame-book[data-current][data-ready]').getAttribute('data-revision');
+  const beforeMcpFrame = await window.locator('iframe.canvas-live-frame[data-current][data-ready]').getAttribute('data-revision');
   // An MCP mutation unthrottles a background-throttled editor through lease + render, then restores throttling (#235).
   const editorWindow = await app.browserWindow(window);
   const initialThrottled = await editorWindow.evaluate((owner) => {
@@ -570,7 +570,7 @@ try {
   await good('apply_book_changes', { project, expectedRevision: latestRev, idempotencyKey: 'throttle-check', label: 'Note',
     operations: [{ op: 'set_parameter', scope: 'document', key: 'note', value: 'Unthrottled MCP edit' }] });
   await window.waitForFunction((prev) => {
-    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return !!frame && frame.getAttribute('data-revision') !== prev;
   }, beforeMcpFrame);
   let mcpTransitions = [];
