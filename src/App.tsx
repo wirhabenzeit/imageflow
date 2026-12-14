@@ -38,7 +38,7 @@ import type { ImportMode } from './source-locations';
 import { showsInLightroom, showsInPhotos } from './asset-menu';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, KeyboardEvent } from 'react';
-import { bookLayout, compactThumbs, gridColumns, isRenderOrigin, photoPreviewUrl, renderOrigin, thumbsOrigin } from './desktop';
+import { bookLayout, maxThumbnailIds, thumbnailCaptureSize, gridColumns, isRenderOrigin, photoPreviewUrl, renderOrigin } from './desktop';
 import { resolveTarget, targetAnchor, targetKey } from './edit-targets';
 import type { TargetAnchor } from './edit-targets';
 import type { BookGeometry, CanvasLayout, Command, SpreadCommand, ImportRequest, Issue, PreviewProgress, ProjectChange, ProjectSummary, Rect, RenderStatus, SourceAction, TemplateInfo } from './desktop';
@@ -46,6 +46,9 @@ import { dividerSpace, editorMinimumSize, PanelButton, PanelDivider, panelComman
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
 import { ActionMenu } from './ActionMenu';
+import { ArtworkPreview } from './ArtworkPreview';
+import { thumbnailInputs } from './thumbnail-preview';
+import { useThumbnailArtwork, useTileMotion } from './useThumbnailArtwork';
 import { BookFrame } from './BookFrame';
 import type { CropPreview, EmptiedBox } from './BookFrame';
 import { AgentStatus } from './AgentStatus';
@@ -188,7 +191,6 @@ export function App() {
   const { panels, bottomMaximum, toggle: togglePanelState, show: showPanelState, resize: resizePanelState,
     surface, focusMode, focus, set: setPanelMode, dragging: panelDragging, modes: panelModes } = usePanels(resizing, side => beforePanelChange(side));
   const leftPanel = surface('left'), rightPanel = surface('right'), bottomPanel = surface('bottom');
-  const sidebarCompact = leftPanel.mode === 'compact' && !leftPanel.props['data-preview'];
   const [summary, setSummary] = useState<ProjectSummary>();
   const title = summary ? bookTitle(summary.project.title, summary.folder) : undefined;
   useEffect(() => { if (title) document.title = title; }, [title]);
@@ -225,20 +227,6 @@ export function App() {
   // like "Flow 1 of 2" do not vanish for a moment and shift the panel.
   const [lastReady, setLastReady] = useState<RenderStatus>();
   const [fittedGeometry, setGeometry] = useState<BookGeometry>();
-  const [preparedViews, setPreparedViews] = useState<{ project: string; book?: boolean; thumbs?: boolean; start?: number }>();
-  // A view that showed a revision before the views were paired (the thumbnails render in their own process and can be
-  // first) counts as prepared for it: otherwise the other view waits for it forever.
-  function preparedView(project: string, view: 'book' | 'thumbs') {
-    const start = performance.timeOrigin + performance.now();
-    setPreparedViews(previous => {
-      if (previous?.project === project && previous[view]) return previous;
-      const next = { ...(previous?.project === project ? previous : { project }), [view]: true };
-      if (next.book && next.thumbs) next.start = start;
-      return next;
-    });
-  }
-  const frameRelease = useMemo(() => preparedViews?.start === undefined ? undefined :
-    { project: preparedViews.project, start: preparedViews.start }, [preparedViews]);
   const [canvasLabels, setCanvasLabels] = useState<Record<string, string>>({});
   const [canvasMotion, setCanvasMotion] = useState<{ offsets: ReturnType<typeof reorderOffsets>; start: number }>();
   function setCanvasGeometry(next: BookGeometry | undefined, animate = false, start?: number, revision?: string) {
@@ -268,21 +256,8 @@ export function App() {
   const [pendingSpreads, setPendingSpreads] = useState<{ base: string; spreads: SpreadState[] }>();
   // A photo taken out of its box, while that edit saves and renders: the frames on show empty the box at once (the
   // book rendered again takes a moment on a long book, during which Backspace seemed to do nothing).
-  const [emptiedBox, setEmptiedBox] = useState<EmptiedBox>();
-  // Keep the expanded and compact Sidebar thumbnail frames mounted once ready for the current revision, so toggling
-  // or peeking between them is instant without scaling a wide frame down or a narrow frame up.
-  type ThumbsCache = { mounted: boolean; key?: string; ready: boolean; geometry?: BookGeometry; animate: boolean; start?: number };
-  const emptyThumbs: ThumbsCache = { mounted: false, key: undefined, ready: false, geometry: undefined, animate: true, start: undefined };
-  const [expandedThumbs, setExpandedThumbs] = useState<ThumbsCache>(() => ({ ...emptyThumbs, mounted: !sidebarCompact }));
-  const [compactThumbsState, setCompactThumbsState] = useState<ThumbsCache>(() => ({ ...emptyThumbs, mounted: sidebarCompact }));
-  const thumbnailState = sidebarCompact ? compactThumbsState : expandedThumbs;
-  const thumbs = thumbnailState.geometry;
-  // Each view can first appear on its own. Once both show artwork, release replacement frames together.
-  const pairFrames = Boolean(fittedGeometry && thumbs);
-  function resetThumbs() {
-    setExpandedThumbs({ ...emptyThumbs, mounted: !sidebarCompact });
-    setCompactThumbsState({ ...emptyThumbs, mounted: sidebarCompact });
-  }
+  const [emptiedBox, setEmptiedBox] = useState<EmptiedBox & { regions?: Rect[] }>();
+  const format = formatOf(template);
   const [hoverEpoch, setHoverEpoch] = useState(0);
   // The inline editor that is open: for a marked node (a target), or for a box or element itself (`owner`).
   // `session` names one opening of an editor: it stays while the node the editor is anchored to is renamed (`key`), so
@@ -409,57 +384,6 @@ export function App() {
   const canvasWrap = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const thumbList = useRef<HTMLDivElement>(null);
-  const thumbScroll = useRef<HTMLDivElement>(null);
-  const previousThumbs = useRef<BookGeometry>(undefined);
-  const thumbAnimations = useRef<Animation[]>([]);
-  useLayoutEffect(() => {
-    thumbAnimations.current.forEach(animation => animation.cancel());
-    thumbAnimations.current = [];
-    const offsets = reorderOffsets(previousThumbs.current, thumbs);
-    previousThumbs.current = thumbs;
-    if (!thumbnailState.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    for (const offset of offsets) {
-      const node = thumbList.current?.querySelector<HTMLElement>('.spread-thumb[data-spread="' + CSS.escape(offset.spread) + '"]');
-      if (node) {
-        const animation = animateReorder(node, offset);
-        if (thumbnailState.start !== undefined) animation.startTime = thumbnailState.start - performance.timeOrigin;
-        thumbAnimations.current.push(animation);
-      }
-    }
-    return () => { thumbAnimations.current.forEach(animation => animation.cancel()); };
-  }, [thumbs, thumbnailState.animate, thumbnailState.start]);
-  useEffect(() => {
-    const cancel = () => {
-      thumbAnimations.current.forEach(animation => animation.cancel());
-      for (const frame of thumbList.current?.querySelectorAll<HTMLIFrameElement>('iframe') ?? []) {
-        frame.contentWindow?.postMessage({ type: 'cancel-reorder' }, thumbsOrigin);
-      }
-    };
-    const list = thumbList.current;
-    list?.addEventListener('pointerdown', cancel, true);
-    list?.addEventListener('dragstart', cancel, true);
-    return () => {
-      list?.removeEventListener('pointerdown', cancel, true);
-      list?.removeEventListener('dragstart', cancel, true);
-      cancel();
-    };
-  }, [projectInstance]);
-  // The spread list keeps its place as its width changes, as when a narrow window is resized: its thumbnails change
-  // size with it, and at a fixed scroll offset the list ran through the book.
-  const thumbsPlaced = useRef<BookGeometry>(undefined);
-  useLayoutEffect(() => {
-    const view = thumbScroll.current, previous = thumbsPlaced.current;
-    thumbsPlaced.current = thumbs;
-    // A frame scaled to another size takes the visible area in other coordinates.
-    measureThumbnails();
-    if (!view || !thumbs || !previous || (previous.fitWidth ?? previous.width) === (thumbs.fitWidth ?? thumbs.width)) return;
-    const top = view.scrollTop;
-    const at = previous.sheets.findLast((sheet) => sheet.height > 0 && sheet.y <= top);
-    const now = at && thumbs.sheets.find((sheet) => sheet.spread === at.spread);
-    if (!at || !now) return;
-    // Within a thumbnail the place scales with it; below it, in its label, it does not.
-    view.scrollTop = top - at.y <= at.height ? now.y + (top - at.y) * now.height / at.height : now.y + now.height + top - at.y - at.height;
-  }, [thumbs]);
   const pendingReveal = useRef<string>(undefined);
   const viewAnchor = useRef<ViewAnchor>(undefined);
   const pendingAnchor = useRef<ViewAnchor>(undefined);
@@ -493,18 +417,6 @@ export function App() {
   const [layout, setLayout] = useCanvasLayout(summary?.folder);
   // By the book's own key, as its photo view is: the folder's name alone is shared by books of the same name.
   const [coverShown, setCoverShown] = useCoverShown(summary?.viewKey ?? summary?.folder);
-  const thumbsKey = summary ? summary.id + ':' + (coverShown ? '1' : '0') : '';
-  if (summary) {
-    if (!sidebarCompact) {
-      if (!expandedThumbs.mounted) setExpandedThumbs({ ...emptyThumbs, mounted: true, key: thumbsKey });
-      else if (expandedThumbs.key !== thumbsKey) setExpandedThumbs((current) => ({ ...current, key: thumbsKey, ready: false }));
-      if (compactThumbsState.mounted && (compactThumbsState.key !== thumbsKey || !compactThumbsState.ready)) setCompactThumbsState(emptyThumbs);
-    } else {
-      if (!compactThumbsState.mounted) setCompactThumbsState({ ...emptyThumbs, mounted: true, key: thumbsKey });
-      else if (compactThumbsState.key !== thumbsKey) setCompactThumbsState((current) => ({ ...current, key: thumbsKey, ready: false }));
-      if (expandedThumbs.mounted && (expandedThumbs.key !== thumbsKey || !expandedThumbs.ready)) setExpandedThumbs(emptyThumbs);
-    }
-  }
   const columns = layout.mode === 'grid' ? layout.columns : 0;
   const spreads = summary?.project.spreads ?? [];
   // A structural edit (add, delete, move, duplicate) shows at once in the frames on show, before they are replaced:
@@ -512,7 +424,6 @@ export function App() {
   const ordered = pendingSpreads && pendingSpreads.base === summary?.id ? pendingSpreads.spreads : spreads;
   // The cover, the frames' first sheet, has no place in the order of the spreads.
   const spreadsShown = (shown?: BookGeometry) => shown?.sheets.map(({ spread }) => spread).filter((id) => id !== coverInstance);
-  const thumbsProvisional = useMemo(() => provisionalOrder(ordered, spreadsShown(thumbs)), [ordered, thumbs]);
   const bookProvisional = useMemo(() => provisionalOrder(ordered, spreadsShown(fittedGeometry)), [ordered, fittedGeometry]);
   // The label of a spread that is not saved yet: its layout's, or the one it copies.
   const pendingLabel = (id: string) => {
@@ -574,21 +485,34 @@ export function App() {
   // A shorter wait for the cursor, which says that something is happening without asking for attention: the book
   // changing, or a task of this window reporting progress, such as Copy into Book while Lightroom renders originals.
   const busyCursor = useDelayed(showingChange || !!busy, 100);
-  // Until the template is known, the spread list would show placeholder names ("Spread 1", "Blank page"). It appears
-  // with the template, which the book view reports before it has rendered the book (bookTemplate); the thumbnails
-  // follow in the places held for them (placeholderThumbs).
-  const opening = !!summary && render?.state !== 'error' && !template;
   const updatingText = reloadStage?.text ?? (reloadingFiles ? photoReload ? 'Updating photos from Lightroom…' : 'Updating the book after its files changed…' : 'Updating the book…');
   const agentText = 'Agent is updating the book…';
   const canvasReady = render?.state === 'ready' && !reload;
   const holdPreview = reload === 'loading' || typeof reload === 'object';
   const generation = inputGeneration.current;
+  const spreadIndices = useMemo(() => new Map(spreads.map((item, index) => [item.id, index])), [spreads]);
+  const tileIds = format ? [...(coverShown && coverGeometry ? [coverInstance] : []), ...ordered.map(item => item.id)] : [];
+  const tileOrder = format ? JSON.stringify(tileIds) : '';
+  const captureHeight = format && (thumbnailCaptureSize.width - 2 * bookLayout.thumbs.pad) * format.height / format.spreadWidth;
+  const batchSize = captureHeight ? Math.floor((thumbnailCaptureSize.height - bookLayout.thumbs.pad) / (captureHeight + bookLayout.thumbs.gap)) : 1;
+  const inputs = useMemo(() => summary && template ? thumbnailInputs(summary, template) : undefined, [summary, template]);
+  const tilePictures = useThumbnailArtwork(thumbList, tileOrder && !holdPreview ? summary?.id : undefined,
+    JSON.stringify([projectInstance, summary?.templateHash, summary?.network]), tileOrder,
+    Math.max(1, Math.min(maxThumbnailIds, batchSize)), inputs);
+  useTileMotion(thumbList, tileOrder);
+  function thumbRect(id: string) {
+    const list = thumbList.current;
+    const image = list?.querySelector('.spread-thumb[data-spread="' + CSS.escape(id) + '"] .artwork-preview');
+    if (!image || !list) return;
+    const box = image.getBoundingClientRect(), origin = list.getBoundingClientRect();
+    return { x: box.x - origin.x, y: box.y - origin.y, width: box.width, height: box.height };
+  }
   const spreadSelected = !selectedSource;
-  // The selection as the views show it. A new spread is outlined once both the book view and the thumbnails show it;
+  // A new spread is outlined once the book view shows it;
   // until then the sheet selected before stays outlined, so the selection never disappears while they update.
   const outlinedSpread = useRef(spreadId);
   const showsSelected = (sheets?: readonly { spread: string }[]) => !!sheets?.some(({ spread }) => spread === spreadId);
-  if ((showsSelected(geometry?.sheets) && showsSelected(thumbs?.sheets)) || !geometry?.sheets.some(({ spread }) => spread === outlinedSpread.current)) {
+  if (showsSelected(geometry?.sheets) || !geometry?.sheets.some(({ spread }) => spread === outlinedSpread.current)) {
     outlinedSpread.current = spreadId;
   }
   const outlined = outlinedSpread.current;
@@ -603,10 +527,10 @@ export function App() {
     [spreads, template, sequence, spread, JSON.stringify(commandIds), coverActive]);
   // This is the render-session ID, regenerated by DocumentSession.activate() on save, history and reload.
   const reorder = useSpreadReorder({ list: thumbList, revision: summary?.id, enabled: canReorder && leftPanel.visible,
-    canMove: canMoveSpread, move: moveTo, sheet: (id) => thumbs?.sheets.find(({ spread }) => spread === id), swap: (id, page) => swapPagesOf(id, page) });
+    canMove: canMoveSpread, move: moveTo, sheet: thumbRect, swap: (id, page) => swapPagesOf(id, page) });
   // The page of a thumbnail under a pointer, as on the canvas; the label strip below the picture belongs to the spread.
   function thumbPageAt(id: string, event: { clientX: number; clientY: number }) {
-    const rect = thumbs?.sheets.find(({ spread }) => spread === id);
+    const rect = thumbRect(id);
     const origin = thumbList.current?.getBoundingClientRect();
     if (!rect || !origin) return;
     const x = event.clientX - origin.left, y = event.clientY - origin.top;
@@ -687,7 +611,6 @@ export function App() {
       setEditing(undefined);
       setElementEditor(undefined);
       setGeometry(undefined);
-      resetThumbs();
       setCheck(undefined);
       setReload(undefined);
       spreadSelection.setSelection([]);
@@ -1241,40 +1164,15 @@ export function App() {
     return { top, bottom, left: range.left / zoom, right: range.right / zoom, columns, spreads: nearSpreads(fittedGeometry, top, bottom) };
   }
   // Tells a view's current and pending frames which area is on screen, so they load the pictures near it.
-  function postViewport(host: HTMLElement | null, view: 'book' | 'thumbs', range: ReturnType<typeof viewport>) {
+  function postViewport(host: HTMLElement | null, range: ReturnType<typeof viewport>) {
     if (!host || !range) return;
-    for (const frame of host.querySelectorAll<HTMLIFrameElement>('iframe.book-frame-' + view)) {
+    for (const frame of host.querySelectorAll<HTMLIFrameElement>('iframe.book-frame-book')) {
       if (frame.closest('[hidden]')) continue;
       // Each in its own coordinates: a frame scaled to fit while the window is resized is laid out at another size.
-      frame.contentWindow?.postMessage({ type: 'viewport', ...frameRange(range, Number(frame.dataset.scale) || 1) }, view === 'thumbs' ? thumbsOrigin : renderOrigin);
+      frame.contentWindow?.postMessage({ type: 'viewport', ...frameRange(range, Number(frame.dataset.scale) || 1) }, renderOrigin);
     }
   }
-  function measureView() { postViewport(stage.current, 'book', frameViewport()); }
-  function thumbnailViewport() {
-    const view = thumbScroll.current;
-    if (!view) return undefined;
-    // The placed thumbnail list has no padding, so the scroll position is already in the frame's coordinates.
-    const top = view.scrollTop;
-    return { top, bottom: top + view.clientHeight, left: 0, right: view.clientWidth, columns: 0, spreads: nearSpreads(thumbs, top, top + view.clientHeight, 0) };
-  }
-  function measureThumbnails() { postViewport(thumbList.current, 'thumbs', thumbnailViewport()); }
-  useEffect(() => {
-    const view = thumbScroll.current;
-    if (!view) return;
-    const observer = new ResizeObserver(measureThumbnails);
-    observer.observe(view);
-    return () => observer.disconnect();
-  }, [projectInstance]);
-  // The width of the thumbnails frame, for the places the list holds until it shows.
-  const [thumbListWidth, setThumbListWidth] = useState(0);
-  useLayoutEffect(() => {
-    const list = thumbList.current;
-    if (!list) return;
-    setThumbListWidth(list.clientWidth);
-    const observer = new ResizeObserver(() => setThumbListWidth(list.clientWidth));
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [projectInstance, !!summary]);
+  function measureView() { postViewport(stage.current, frameViewport()); }
   function pageMap() {
     return Object.fromEntries(spreads.map((spread, i) => [spread.id, sequence ? pageNumbers(sequence.spreads[i].page) : [i + 1]]));
   }
@@ -1369,13 +1267,13 @@ export function App() {
   const revealedThumb = useRef('');
   useEffect(() => {
     // A newly inserted button exists before its preview supplies a position; revealing it then scrolls to the top.
-    if (!spreadId || revealedThumb.current === spreadId || !thumbs?.sheets.some(sheet => sheet.spread === spreadId)) return;
+    if (!spreadId || revealedThumb.current === spreadId) return;
     const button = thumbList.current?.querySelector<HTMLElement>('[data-spread="' + CSS.escape(spreadId) + '"]');
     const list = thumbList.current?.parentElement;
     if (!button || !list) return;
     revealIn(list, button);
     revealedThumb.current = spreadId;
-  }, [spreadId, thumbs]);
+  }, [spreadId, tileOrder]);
 
   // Without a side, reselecting the current sheet keeps its selected page (a click on its label, say); another
   // sheet starts on its default page.
@@ -1785,7 +1683,14 @@ export function App() {
   function removePhotoAt(spread: string, box: string, page: PageSide | undefined, update: (spread: SpreadState) => void, notice: string) {
     const base = current.current?.id;
     if (!base) return;
-    const emptied = { base, spread, box, ...(page ? { page } : {}) };
+    // Keep the pending deletion aligned with the previous artwork through any panel resize.
+    const sheet = geometry?.sheets.find(item => item.spread === spread);
+    const regions = sheet && sheet.width && sheet.height ? geometry?.boxes.filter(item => item.type === 'photo' &&
+      item.spread === spread && item.id === box && (!page || item.page === page)).map(item => ({
+        x: (item.x - sheet.x) / sheet.width, y: (item.y - sheet.y) / sheet.height,
+        width: item.width / sheet.width, height: item.height / sheet.height,
+      })) : undefined;
+    const emptied = { base, spread, box, regions, ...(page ? { page } : {}) };
     setEmptiedBox(emptied);
     void changeSpreadAt(spread, update, notice, page).then(() => {
       setEmptiedBox((now) => now !== emptied ? now : current.current?.id === base ? undefined : { ...emptied, saved: true });
@@ -2354,10 +2259,7 @@ export function App() {
   const facingSheet = !coverActive && selectedSheetRect && selectedLayoutMode === 'pages' && selectionSide
     ? pageSelectionRect(selectedSheetRect, selectionSide === 'left' ? 'right' : 'left') : undefined;
   // The thumbnails show the selected page of a spread shown as pages as the book view does, with its facing page.
-  const selectedThumbRect = spreadSelected && !coverActive && selectedLayoutMode === 'pages' && selectionSide && selectedSpreads.length <= 1 && !reorder.indicator?.swap
-    ? thumbs?.sheets.find(({ spread: id }) => id === spread?.id) : undefined;
-  const thumbPage = selectedThumbRect && pageSelectionRect(selectedThumbRect, selectionSide);
-  const thumbFacing = selectedThumbRect && pageSelectionRect(selectedThumbRect, selectionSide === 'left' ? 'right' : 'left');
+  const showPageSelection = spreadSelected && !coverActive && selectedLayoutMode === 'pages' && selectionSide && selectedSpreads.length <= 1 && !reorder.indicator?.swap;
   const previewError = typeof reload === 'object' ? reload.error : render?.state === 'error' ? render.message : '';
   const issue = previewError || error;
   // Agent activity shows in the status bar, not over the page (F-042).
@@ -2442,17 +2344,6 @@ export function App() {
   const contentExportable = exportReady && spreads.length > 0;
   const coverExportable = exportReady && !!coverGeometry && coverGeometry.status === 'ready' && !!coverDefinition && !sequence?.issues.length;
 
-  const format = formatOf(template);
-  // Until the thumbnails show, the list holds their places as the thumbnails frame lays them out (bookLayout.thumbs):
-  // each spread as wide as the list, at the format's proportions, so the pictures appear where the names already are.
-  const placeholderThumbs = (() => {
-    const { pad, gap } = sidebarCompact ? compactThumbs : bookLayout.thumbs;
-    if (thumbs || opening || !format || thumbListWidth <= pad * 2) return undefined;
-    const width = thumbListWidth - pad * 2, height = width * format.height / format.spreadWidth;
-    return { height: pad + spreads.length * (height + gap),
-      sheets: spreads.map(({ id }, i) => ({ spread: id, x: pad, y: pad + i * (height + gap), width, height })) };
-  })();
-  const thumbPlaces = thumbs ?? placeholderThumbs;
   // The Book check and export report a saved format the template no longer includes.
   // A template with one fixed format offers no choices and ignores the saved one.
   const missingFormat = !!template && Object.keys(template.formats).length > 0 && !!summary?.project.format &&
@@ -2579,6 +2470,7 @@ export function App() {
   // A compact Inspector shows a rail of its own; a preview of it, the whole Inspector.
   const inspectorCompact = rightPanel.mode === 'compact' && !rightPanel.props['data-preview'];
   const inspectorPanel = useMemo(() => (summary && activeSheet && <Inspector summary={summary} writable={writable}
+        coverRatio={coverActive && coverGeometry ? coverGeometry.geometry.sheet.width / coverGeometry.geometry.sheet.height : undefined}
         spread={activeSheet} page={activeSide} source={selectedSource} template={templateOf(activeSheet.id)} render={render ?? lastReady}
         usage={usage} quickLook={quickSource} focus={focusBox}
         targets={panelTargets} currentContent={currentContent}
@@ -2676,23 +2568,30 @@ export function App() {
         {summary && template && bookSettings[0] && <PanelDivider side="settings" size={settingsHeight} maximum={settingsMaximum} resize={resizeSettings} onResizing={setResizing} />}
         <>
           <SpreadBar state={spreadBarState} run={(command) => runSpread(command, 'bar')} />
-          {summary && <div ref={thumbScroll} className="thumbs-scroll" onScroll={measureThumbnails} onDragOver={reorder.over} onDragLeave={reorder.leave} onDrop={reorder.drop}>
-            <div ref={thumbList} className={(thumbPlaces ? 'spread-thumbs placed' : 'spread-thumbs') + (opening ? ' opening' : '')} style={{ height: thumbPlaces?.height }}
+          {summary && <div className="thumbs-scroll" onDragOver={reorder.over} onDragLeave={reorder.leave} onDrop={reorder.drop}>
+            <div ref={thumbList} className="spread-thumbs artwork-list" data-revision={summary.id}
               role="group" aria-label="Spreads" onKeyDown={thumbKeys}>
-              {/* The buttons follow the thumbnails on show, as the canvas labels follow the book view: until the
-                  thumbnails of an edit show, a deleted spread keeps its place (covered), and a new one has no button yet.
-                  Then the spreads that moved slide to their new places together with their pictures (beta finding F-036). */}
-              {(thumbs ? thumbs.sheets.map(({ spread }) => spread) : spreads.map(({ id }) => id)).map((id) => {
-                const i = spreads.findIndex((sheet) => sheet.id === id);
-                const rect = thumbPlaces?.sheets.find(({ spread }) => spread === id);
+              {tileIds.map(id => {
+                const i = spreadIndices.get(id) ?? -1;
+                const sheet = id === coverInstance ? coverGeometry?.geometry.sheet : undefined;
+                const ratio = sheet ? sheet.width / sheet.height : format && format.spreadWidth / format.height;
+                const artwork = ratio ? <ArtworkPreview aspectRatio={ratio} src={tilePictures?.get(id)?.src}>
+                  {emptiedBox?.spread === id && tilePictures?.get(id)?.revision === emptiedBox.base &&
+                    emptiedBox.regions?.map((region, index) => <span key={index} className="thumbnail-empty" aria-hidden="true"
+                      style={{ left: region.x * 100 + '%', top: region.y * 100 + '%', width: region.width * 100 + '%', height: region.height * 100 + '%' }} />)}
+                  {showPageSelection && id === spread?.id && <>
+                    <span className="thumb-page-selection" data-side={selectionSide} aria-hidden="true" />
+                    <span className="thumb-facing-page" data-side={selectionSide === 'left' ? 'right' : 'left'} aria-hidden="true" />
+                  </>}
+                </ArtworkPreview> : null;
                 // The cover, the book's first sheet: selected like a spread, but not one of them (no `spread-thumb`), so it is never
                 // moved, deleted or counted among them.
                 if (id === coverInstance) {
                   const level = spreadIssues.get(id);
-                  return <button key={id} data-list-id={id} data-spread={id} className="cover-thumb" aria-pressed={coverActive} aria-label={coverLabel}
+                  return <button key={id} data-list-id={id} data-spread={id} data-artwork-revision={tilePictures?.get(id)?.revision} className="cover-thumb" aria-pressed={coverActive} aria-label={coverLabel}
                     title={coverLabel + (level ? ' · ' + (level === 'error' ? 'Has errors' : 'Has warnings') : '')} tabIndex={coverActive ? 0 : -1}
-                    style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + (sidebarCompact ? 10 : 30) } : undefined}
                     onClick={() => select(coverInstance)}>
+                    {artwork}
                     <span className="spread-thumb-label">
                       {level && <span className={'issue-dot issue-' + level} />}
                       <span className="pages">Cover</span>
@@ -2700,28 +2599,25 @@ export function App() {
                     </span>
                   </button>;
                 }
-                const removed = !ordered.some((sheet) => sheet.id === id);
-                // A spread that is saving shows its picture and layout name; one deleted meanwhile is covered.
-                if (i < 0) return <div key={id} data-spread={id} className={'spread-thumb ' + (removed ? 'spread-thumb-removed' : 'spread-thumb-pending')} aria-hidden="true"
-                  style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + (sidebarCompact ? 10 : 30) } : undefined}>
-                  {!removed && <span className="spread-thumb-label"><span className="name">{pendingLabel(id)}</span></span>}
+                if (i < 0) return <div key={id} data-spread={id} className="spread-thumb spread-thumb-pending" aria-hidden="true">
+                  {artwork}
+                  <span className="spread-thumb-label"><span className="name">{pendingLabel(id)}</span></span>
                 </div>;
                 const displayedLabel = canvasLabels[id] ?? pagesLabel(i) + ' · ' + label(i);
                 const [displayedPagesLabel, ...displayedName] = displayedLabel.split(' · ');
                 const displayedPages = displayedPagesLabel.replace(/^Pages? /, '');
                 const level = spreadIssues.get(id);
-                return <button key={id} data-list-id={id} data-spread={id}
+                return <button key={id} data-list-id={id} data-spread={id} data-artwork-revision={tilePictures?.get(id)?.revision}
                   aria-pressed={spreadSelected && !coverActive && (awaitingSelection ? id === outlined : selectedSpreads.includes(id))} aria-current={spreadSelected && !coverActive && index === i ? 'page' : undefined} aria-label={displayedLabel}
                   title={displayedLabel + (level ? ' · ' + (level === 'error' ? 'Has errors' : 'Has warnings') : '')}
                   className={'spread-thumb' + (reorder.dragging === id ? ' reordering' : '')} tabIndex={index === i ? 0 : -1}
                   draggable={selectedSpreads.length <= 1 && canReorder && (canMoveSpread(id, i - 1) || canMoveSpread(id, i + 1) || canSwapPagesOf(bookOrder, id))}
                   onDragStart={(event) => reorder.start(event, id, canSwapPagesOf(bookOrder, id) ? thumbPageAt(id, event) : undefined)} onDragEnd={reorder.end}
-                  style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + (sidebarCompact ? 10 : 30) } : undefined}
                   onContextMenu={(event) => { const ids = spreadSelection.context(id, event); void spreadMenu(id, ids); }}
                   onKeyDown={(event) => {
                     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); void spreadMenu(id); }
                   }} onClick={(event) => { spreadSelection.choose(id, event); select(id, true, thumbPageAt(id, event)); }}>
-                  {!thumbs && rect && <span className="spread-thumb-placeholder" aria-hidden="true" style={{ height: rect.height }} />}
+                  {artwork}
                   <span className="spread-thumb-label">
                     {level && <span className={'issue-dot issue-' + level} />}
                     <span className="pages">{displayedPages}</span>
@@ -2729,37 +2625,11 @@ export function App() {
                   </span>
                 </button>;
               })}
-              {thumbPage && <div className="thumb-page-selection" aria-hidden="true" style={{
-                left: thumbPage.x, top: thumbPage.y, width: thumbPage.width, height: thumbPage.height }} />}
-              {thumbFacing && <div className="thumb-facing-page" aria-hidden="true" style={{
-                left: thumbFacing.x, top: thumbFacing.y, width: thumbFacing.width, height: thumbFacing.height }} />}
               {reorder.indicator?.swap && <div className="thumb-page-swap" aria-hidden="true" style={{
                 left: reorder.indicator.rect.x, top: reorder.indicator.rect.y, width: reorder.indicator.rect.width, height: reorder.indicator.rect.height }}>
                 <Icon name="swap" /></div>}
               {reorder.indicator && !reorder.indicator.swap && <div className="spread-insertion" aria-hidden="true" style={{ top: reorder.indicator.top }} />}
-              {expandedThumbs.mounted && <div className="spread-thumbs-frames" hidden={sidebarCompact}>
-                <BookFrame busy={busyCursor} provisional={thumbsProvisional} emptied={emptiedBox} project={summary.id} view="thumbs" query={coverShown ? '' : 'cover=hidden'}
-                  onPrepared={!sidebarCompact && pairFrames ? (id) => preparedView(id, 'thumbs') : undefined}
-                  onShown={(id) => {
-                    setExpandedThumbs((current) => current.key === thumbsKey ? { ...current, ready: true } : current);
-                    if (!sidebarCompact) preparedView(id, 'thumbs');
-                  }}
-                  release={frameRelease} title="Spread thumbnails"
-                  onGeometry={(geometry, animate = true, start) => setExpandedThumbs((current) => ({ ...current, geometry, animate, start }))}
-                  viewport={thumbnailViewport} hold={holdPreview || sidebarCompact} accept={acceptCandidate} />
-              </div>}
-              {compactThumbsState.mounted && <div className="spread-thumbs-frames" hidden={!sidebarCompact}>
-                <BookFrame busy={busyCursor} provisional={thumbsProvisional} emptied={emptiedBox} project={summary.id} view="thumbs" fit={compactThumbs}
-                  query={(coverShown ? '' : 'cover=hidden&') + 'compact'}
-                  onPrepared={sidebarCompact && pairFrames ? (id) => preparedView(id, 'thumbs') : undefined}
-                  onShown={(id) => {
-                    setCompactThumbsState((current) => current.key === thumbsKey ? { ...current, ready: true } : current);
-                    if (sidebarCompact) preparedView(id, 'thumbs');
-                  }}
-                  release={frameRelease} title="Spread thumbnails"
-                  onGeometry={(geometry, animate = true, start) => setCompactThumbsState((current) => ({ ...current, geometry, animate, start }))}
-                  viewport={thumbnailViewport} hold={holdPreview || !sidebarCompact} accept={acceptCandidate} />
-              </div>}
+
             </div>
           </div>}
         </>
@@ -2837,8 +2707,8 @@ export function App() {
               >
               <div className="canvas-artwork-clip">
                 <div className="canvas-artwork">
-                  <BookFrame busy={busyCursor} provisional={bookProvisional} emptied={emptiedBox} project={summary.id} view="book" query={coverShown ? '' : 'cover=hidden'} onPrepared={pairFrames ? (id) => preparedView(id, 'book') : undefined} onShown={(id) => preparedView(id, 'book')}
-                    release={frameRelease} title="Book preview" cropPreview={cropPreview} onGeometry={setCanvasGeometry} onStatus={bookStatus} onTemplate={bookTemplate} onPictures={bookPictures}
+                  <BookFrame busy={busyCursor} provisional={bookProvisional} emptied={emptiedBox} project={summary.id} view="book" query={coverShown ? '' : 'cover=hidden'}
+                    title="Book preview" cropPreview={cropPreview} onGeometry={setCanvasGeometry} onStatus={bookStatus} onTemplate={bookTemplate} onPictures={bookPictures}
                     viewport={frameViewport} hold={holdPreview} accept={acceptCandidate} inlineEditing={inlineEditing}
                     onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }} />
                 </div>

@@ -53,28 +53,23 @@ try {
   w.setDefaultTimeout(300000);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-  const views = ['book', 'thumbs', 'layouts'];
-  const allReady = (page = w) => page.waitForFunction((views) => views.every((view) =>
-    document.querySelector('iframe.book-frame-' + view + '[data-current][data-ready]')), views);
+  const selectors = { book: '.book-frame-book[data-current][data-ready]', thumbs: '.artwork-list img',
+    layouts: '.artwork-grid:not([aria-busy]) img' };
+  const views = Object.keys(selectors);
+  const allReady = (page = w) => Promise.all(Object.values(selectors).map(selector => page.waitForSelector(selector, { state: 'attached' })));
   let start = Date.now();
-  // When each view of the opened book is first ready, and its render steps.
   const openViewMs = {};
-  await Promise.all(views.map((view) => w.waitForFunction((view) =>
-    document.querySelector('iframe.book-frame-' + view + '[data-current][data-ready]'), view).then(() => { openViewMs[view] = Date.now() - start; })));
-  await allReady();
+  await Promise.all(views.map(view => w.waitForSelector(selectors[view], { state: 'attached' })
+    .then(() => { openViewMs[view] = Date.now() - start; })));
   const openMs = Date.now() - start;
-  // Since 37bcc441 the views show before their pictures have loaded. Also time until the thumbnails near the screen
-  // are drawn (the frame loads pictures only near the screen); until then the first open waited for every thumbnail.
-  const thumbs = w.frameLocator('iframe.book-frame-thumbs[data-current]').locator('body');
-  let thumbsShownMs;
-  while (Date.now() - start < 300000) {
-    const { total, loaded } = await thumbs.evaluate(() => {
-      const images = [...document.images].filter((img) => img.getAttribute('src'));
-      return { total: images.length, loaded: images.filter((img) => img.complete && img.naturalWidth).length };
-    }).catch(() => ({ total: 0, loaded: -1 }));
-    if (total && loaded === total) { thumbsShownMs = Date.now() - start; break; }
-    await w.waitForTimeout(50);
-  }
+  await w.waitForFunction(() => {
+    const scroll = document.querySelector('.thumbs-scroll').getBoundingClientRect();
+    return [...document.querySelectorAll('.artwork-list button')].every(button => {
+      const box = button.getBoundingClientRect();
+      return box.top >= scroll.bottom || box.bottom <= scroll.top || button.querySelector('img')?.naturalWidth;
+    });
+  });
+  const thumbsShownMs = Date.now() - start;
   // Photo requests during the open, by view: how many, and when they started and finished (Resource Timing).
   const openRequests = {};
   for (const frame of w.frames()) {
@@ -115,19 +110,22 @@ try {
   const edits = [];
   for (let run = 0; run < Number(values.repeat); run++) {
     // Wait for the frame that renders the edit: it has a new URL, while the previous frame stays ready meanwhile.
-    const before = await w.evaluate((views) => Object.fromEntries(views.map((view) =>
-      [view, document.querySelector('iframe.book-frame-' + view + '[data-current]')?.getAttribute('src')])), views);
+    const before = await w.locator('.artwork-list').getAttribute('data-revision');
     marks = [];
     start = Date.now();
     await toggle();
     const ms = {};
-    for (const view of views) {
-      await w.waitForFunction(({ view, old }) => {
-        const frame = document.querySelector('iframe.book-frame-' + view + '[data-current][data-ready]');
-        return frame && frame.getAttribute('src') !== old;
-      }, { view, old: before[view] });
+    await Promise.all(views.map(async view => {
+      await w.waitForFunction(({ view, before, selector }) => {
+        const revision = document.querySelector('.artwork-list')?.dataset.revision;
+        const node = document.querySelector(selector);
+        if (!node || !revision || revision === before) return false;
+        if (view === 'book') return node.src.includes(revision);
+        if (view === 'thumbs') return !!document.querySelector('.artwork-list [data-artwork-revision="' + revision + '"] img');
+        return node.closest('.artwork-grid').dataset.revision === revision;
+      }, { view, before, selector: selectors[view] });
       ms[view] = Date.now() - start;
-    }
+    }));
     await w.waitForTimeout(300);
     const steps = {};
     for (const { url, type, duration } of marks) {

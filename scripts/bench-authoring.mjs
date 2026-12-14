@@ -254,7 +254,7 @@ async function run(fixture, options) {
     window.setDefaultTimeout(120000);
     const project = (await window.evaluate(() => window.imageflow.currentProject())).value.handle;
     const ready = () => window.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current][data-ready]') &&
-      document.querySelector('iframe.book-frame-thumbs[data-current][data-ready]') && !document.querySelector('.preview-state'));
+      document.querySelector('.artwork-list img') && !document.querySelector('.preview-state'));
     await ready();
     result.openMs = performance.now() - opening;
     const enabled = await window.evaluate(() => window.imageflow.mcpSettings(true));

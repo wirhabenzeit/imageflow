@@ -1,0 +1,25 @@
+.artwork-preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  aspect-ratio: var(--artwork-aspect, 1);
+  background: var(--canvas-surface, #dedede);
+}
+
+/* Decorative artwork, fitted to the frame's shape. Absent pictures leave the placeholder color showing. */
+.artwork-preview-image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+/* Overlay content fills the frame; its own children position themselves against these bounds. */
+.artwork-preview-overlay {
+  position: absolute;
+  inset: 0;
+}

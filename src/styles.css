@@ -116,27 +116,11 @@ body { margin: 0; }
 .studio .icon-actions button { min-height: 26px; width: 26px; padding: 0; display: grid; place-items: center; border-color: transparent; background: transparent; }
 
 .thumbs-scroll { overflow: auto; min-height: 0; }
-.spread-thumbs { position: relative; padding: 8px; }
-.spread-thumbs.placed { padding: 0; }
-/* Rendered meanwhile, shown with the book view (App: opening). Transparent, not hidden: Chromium throttles hidden frames. */
-.spread-thumbs.opening { opacity: 0; pointer-events: none; }
-.spread-thumbs-frames { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
-.spread-thumbs-frames[hidden] { display: none; }
-.spread-thumbs .book-frame { z-index: 1; }
-/* Prepare replacements behind the displayed page artwork, without tinting it as the new frame loads. */
-.spread-thumbs .book-frame-pending { z-index: 0; }
+.spread-thumbs { position: relative; }
 .studio :is(.spread-thumb, .cover-thumb) {
   display: flex; align-items: flex-end; width: 100%; margin-bottom: 4px; padding: 0 5px 3px;
   border: 0; border-radius: 6px; background: transparent; font-size: 11px; font-weight: 500; text-align: left;
 }
-.studio .spread-thumbs.placed :is(.spread-thumb, .cover-thumb) { position: absolute; margin: 0; min-height: 0; }
-/* The place of a thumbnail that is still rendering (App: placeholderThumbs); the thumbnails frame draws over it. */
-.spread-thumb-placeholder { position: absolute; top: 5px; left: 5px; right: 5px; border-radius: 2px; background: var(--hover-surface);
-  animation: spread-thumb-waiting 1.6s ease-in-out infinite alternate; }
-@keyframes spread-thumb-waiting { from { opacity: .45; } to { opacity: .9; } }
-@media (prefers-reduced-motion: reduce) { .spread-thumb-placeholder { animation: none; opacity: .7; } }
-/* A deleted spread's thumbnail, until the thumbnails without it show: covered at once, above the picture. */
-.studio .spread-thumbs .spread-thumb-removed { z-index: 2; background: var(--sidebar-surface); pointer-events: none; }
 .studio .spread-thumbs .spread-thumb-pending { pointer-events: none; color: var(--muted); }
 .studio :is(.spread-thumb, .cover-thumb):hover:where(:not(:disabled)) { background: var(--hover-surface); }
 .studio :is(.spread-thumb, .cover-thumb):focus-visible { outline-offset: 0; }
@@ -285,13 +269,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .panel-divider-settings { height: 6px; }
 
 /* Layout picker: the template renders the spread in each layout; buttons sit under a transparent frame. */
-.layout-picker { position: relative; margin: 0 -6px; }
-.layout-picker:not(.placed) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0 6px; }
-.layout-picker-frames { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
-.layout-picker-frames[hidden] { display: none; }
-.layout-picker .book-frame { z-index: 1; }
-.layout-picker.waiting .layout-option { visibility: hidden; }
-.layout-picker .book-frame-pending { opacity: 0; }
+.layout-picker { margin: 0 -6px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .studio .layout-option:disabled { opacity: 1; }
 .studio .layout-option.layout-unavailable { z-index: 2; color: var(--muted); }
 .layout-option.layout-unavailable::before { content: ""; position: absolute; inset: 4px 4px 21px; background: var(--panel-surface); opacity: .65; pointer-events: none; }
@@ -299,8 +277,6 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
   position: relative; display: flex; align-items: flex-end; padding: 0 4px 3px; min-height: 0; border: 0; border-radius: 6px;
   background: transparent; font-size: 11px; font-weight: 500; text-align: left;
 }
-.studio .layout-picker:not(.placed) .layout-option { min-height: 30px; border: 1px solid var(--control-border); }
-.studio .layout-picker.placed .layout-option { position: absolute; }
 .studio .layout-option:hover:where(:not(:disabled)) { background: var(--hover-surface); }
 .studio .layout-option[aria-checked="true"] { font-weight: 500; }
 .studio .layout-option:focus-visible { outline-offset: 0; }
@@ -1575,7 +1551,7 @@ p.error-text.agent-notice { color: var(--error-text); }
 .inspector-compact .layout-option-label { display: none; }
 .inspector-compact .layout-option.layout-unavailable::before { inset: 4px; }
 /* Previews that failed to render leave their buttons, named on hover, in a column too. */
-.inspector-compact .layout-picker:not(.placed) { grid-template-columns: minmax(0, 1fr); }
+.inspector-compact .layout-picker { grid-template-columns: minmax(0, 1fr); }
 .inspector-compact .content-list { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--edge); justify-items: center; }
 .studio .inspector-compact .content-item { grid-template-columns: 36px; width: auto; padding: 4px; }
 .inspector-compact .content-item > :not(.content-thumb), .inspector-compact .set-item-over > .link { display: none; }
@@ -1648,3 +1624,22 @@ p.error-text.agent-notice { color: var(--error-text); }
 @media (max-width: 660px) {
   .assets-window .asset-toolbar { gap: 5px; padding-inline: 10px; }
 }
+
+.layout-picker.artwork-grid { align-items: start; gap: 1px 2px; padding: 2px; }
+.studio .layout-picker.artwork-grid .layout-option {
+  display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 4px; border: 0; gap: 1px;
+}
+.artwork-grid .artwork-preview { box-shadow: 0 1px 3px #0005; }
+.artwork-grid .layout-option.layout-unavailable::before { z-index: 1; inset: 4px 4px 23px; }
+.inspector-compact .layout-picker.artwork-grid { padding: 0; gap: 0; }
+.inspector-compact .artwork-grid .layout-option.layout-unavailable::before { inset: 4px; }
+
+.spread-thumbs.artwork-list { display: grid; grid-template-columns: minmax(0, 1fr); padding: 7px; gap: 4px; }
+.studio .artwork-list :is(.spread-thumb, .cover-thumb) {
+  flex-direction: column; align-items: stretch; margin: 0; padding: 5px; gap: 2px; min-width: 0; min-height: 0;
+}
+.artwork-list .artwork-preview { overflow: visible; box-shadow: 0 1px 3px #0005; pointer-events: none; }
+.artwork-list :is(.thumb-page-selection, .thumb-facing-page) { inset: 0 50% 0 0; }
+.artwork-list [data-side="right"] { inset: 0 0 0 50%; }
+.project-panel[data-mode="compact"]:not([data-preview]) .artwork-list { padding: 3px; gap: 0; }
+.artwork-list .thumbnail-empty { position: absolute; background: white; outline: 1px dashed #908b80; outline-offset: -1px; }

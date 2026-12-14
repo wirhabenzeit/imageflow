@@ -9,7 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, exportAction, pickLayout, testBook, undoBook } from './ui-actions.mjs';
+import { closeApp, layoutArtworkReady, exportAction, pickLayout, testBook, undoBook } from './ui-actions.mjs';
 
 // Photo sets in the real app (issue 423), on the starter's Day by day layouts: a spread switched to the layout, photos
 // dropped on its target and on an item, one added by an agent, one removed and two reordered on the page, the page and
@@ -110,9 +110,8 @@ try {
   await frame.locator('[data-spread="' + spreadId + '"] [data-set-target="days"]').waitFor();
   await clean();
   // The layout picker draws the candidates, the set included, without errors.
-  const previews = inspector().frameLocator('iframe[title="Layout previews"][data-current][data-ready]');
-  await previews.locator('[data-spread]').first().waitFor({ state: 'attached' });
-  assert.deepEqual(await previews.locator('body').evaluate(() => window.imageflowRenderStatus.errors), []);
+  await layoutArtworkReady(w);
+  assert.ok(await choice.locator('img').evaluate(image => image.naturalWidth > 0));
 
   // Three photos dropped on the target join the set in order; one dropped on an item is added, never replacing it.
   await rerendered(() => box('[data-set-target="days"]').then((rect) => drop(['day-b2', 'day-a1', 'day-a3'], rect)));

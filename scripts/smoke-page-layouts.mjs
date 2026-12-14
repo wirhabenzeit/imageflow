@@ -6,7 +6,7 @@ import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { PDFDocument } from 'pdf-lib';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, exportAction, menuAction, pickLayout, popupAction, testBook } from './ui-actions.mjs';
+import { closeApp, layoutArtworkReady, exportAction, menuAction, pickLayout, popupAction, testBook } from './ui-actions.mjs';
 
 // ADR 0009 phases 3–5: page checks, selection, Inspector, layout changes, swap, Undo and export through the real app.
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -100,18 +100,15 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   // Names may be cut off in their tiles: each shows in full on hover (UI-001).
   assert.ok(await inspector.getByRole('radio').evaluateAll(nodes => nodes.every(node => node.title && node.title.startsWith(node.getAttribute('aria-label') ?? node.querySelector('.layout-option-name').textContent))));
   assert.equal(await inspector.locator('.layout-option-variants svg').first().getAttribute('width'), '16');
-  const previewSelector = 'iframe[title="Layout previews"][data-current][data-ready]';
-  await inspector.locator(previewSelector).waitFor({ state: 'attached' });
-  const previews = inspector.frameLocator(previewSelector);
-  assert.equal(await previews.locator('body').evaluate(() => window.imageflowRenderStatus.state), 'ready');
-  const geometry = await previews.locator('.if-spread-container').evaluateAll(nodes => nodes.map(node => ({
-    units: Number(node.dataset.layoutUnits), id: node.dataset.spread, rect: (() => { const r = node.querySelector('.if-sheet').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })(),
+  await layoutArtworkReady(w);
+  const geometry = await inspector.locator('.artwork-grid .layout-option').evaluateAll(nodes => nodes.map(node => ({
+    units: node.style.gridColumn.startsWith('span 2') ? 2 : 1, blank: node.classList.contains('layout-blank'),
+    width: node.querySelector('.artwork-preview').getBoundingClientRect().width,
   })));
   const full = geometry.find(item => item.units === 2), single = geometry.find(item => item.units === 1);
   assert.ok(full && single);
-  assert.ok(Math.abs(full.rect.width - (single.rect.width * 2 + 10)) < 2, 'One grid fits two spreads or four pages with the same gap');
-  assert.ok(geometry.some(item => item.id === '__blank__' && item.units === 1));
-  assert.equal(await previews.locator('.if-blank-layout').count(), 1);
+  assert.ok(Math.abs(full.width - (single.width * 2 + 10)) < 2, 'One grid fits two spreads or four pages with the same gap');
+  assert.equal(geometry.filter(item => item.blank && item.units === 1).length, 1);
   assert.equal(await inspector.getByRole('radio', { name: 'Blank page', exact: true }).count(), 1);
   await w.locator('main.canvas').focus();
   await w.keyboard.press('ArrowRight');

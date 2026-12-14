@@ -20,7 +20,7 @@ import * as jsx from 'react/jsx-runtime';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { editorURL } from './desktop';
-import { bookLayout, compactLayouts, compactThumbs } from './desktop';
+import { bookLayout, maxThumbnailIds } from './desktop';
 import { waitForLayoutWidth } from './laid-out';
 import type { BookGeometry, BookView, Issue, Rect, RenderStatus, TemplateInfo } from './desktop';
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
@@ -643,7 +643,9 @@ type GridRequest = { columns: number };
 export type ProvisionalOrder = { type: 'provisional'; order: string[]; added: Record<string, { like?: string; copy?: boolean }> };
 // A sheet laid out by layoutBook: a spread's, or the cover's, which has its own width in mm (`widthMm`).
 type LaidSheet = { spread: string; sheet: HTMLElement; widthMm?: number };
-function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookView, format: ResolvedFormat, initial?: GridRequest) {
+// `reportGeometry` exposes the laid-out rectangles to the app for a standalone capture (window.imageflowLayoutGeometry).
+function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookView, format: ResolvedFormat, initial?: GridRequest,
+  reportGeometry = window.parent === window && view === 'layouts') {
   let sheets = initialSheets;
   let animations: Animation[] = [];
   // The geometry last reported, from which a provisional order slides the sheets to their new places.
@@ -708,7 +710,7 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
       return slot ? [animateReorder(slot, offset)] : [];
     });
   };
-  if (view === 'thumbs' || view === 'book') {
+  if (view === 'book') {
     window.addEventListener('message', (event: MessageEvent) => {
       if (event.source !== parent || event.origin !== editorURL.slice(0, -1)) return;
       if (event.data?.type === 'prepare-reorder' && Array.isArray(event.data.offsets)) {
@@ -748,9 +750,7 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
       }
     });
   }
-  // The compact Inspector and Sidebar show one column of previews without labels beneath (BookFrame's `layout`).
-  const compact = (view === 'layouts' || view === 'thumbs') && new URLSearchParams(location.search).has('compact');
-  const { pad, gap, columns = 1, columnGap = 0 } = compact ? (view === 'thumbs' ? compactThumbs : compactLayouts) : bookLayout[view];
+  const { pad, gap, columns = 1, columnGap = 0 } = bookLayout[view];
   // How many columns a layout preview spans: a spread's two, as far as there are.
   const unitsOf = (sheet: HTMLElement) => view === 'layouts' ? Math.min(Number(sheet.parentElement?.dataset.layoutUnits) || 1, columns) : 1;
   root.style.setProperty('--if-pad', pad + 'px');
@@ -841,6 +841,7 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
       .map((node) => ({ spread, set: node.dataset.setTarget!, ...onPage(pageOf(node)), ...relative(node) })));
     if (setTargets.length) geometry.setTargets = setTargets;
     reported = geometry;
+    if (reportGeometry) window.imageflowLayoutGeometry = geometry;
     post(moved ? { ...geometry, motion: performance.timeOrigin + performance.now() } : geometry);
   }
   root.classList.add('if-book', 'if-view-' + view);
@@ -1702,6 +1703,17 @@ async function settle(images: HTMLImageElement[]) {
   return decoded;
 }
 
+async function finishLayoutPreviews(root: HTMLElement) {
+  await settleRestoredImages();
+  const sentinel = parseSentinel(new URLSearchParams(location.search).get('sentinel'));
+  if (sentinel && window.parent === window) {
+    await settleRenderedImages();
+    await settle(decodable(root));
+    paintSentinel(sentinel, window.imageflowLayoutGeometry!.height);
+  }
+  if (sentinel || isRefit()) await afterPaint();
+}
+
 // Renders one spread in every layout of the template, carrying its content over the way switching layouts does.
 // Markdown boxes show their source from the beginning; the previews are for choosing a layout, not for proofing.
 async function renderLayouts(root: HTMLElement, book: RenderProject, template: Template, info: TemplateInfo, spreadId: string, side?: PageSide) {
@@ -1845,8 +1857,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   });
   if (offerBlank) sheets.push({ spread: '__blank__', sheet: containers[containers.length - 1].querySelector<HTMLElement>('.if-sheet')! });
   layoutBook(root, sheets, 'layouts', format);
-  await settleRestoredImages();
-  if (isRefit()) await afterPaint();
+  await finishLayoutPreviews(root);
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: anchors.anchors });
 }
 
@@ -2538,8 +2549,7 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
   const sheets = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].map((container) =>
     ({ spread: container.dataset.spread!, sheet: container.querySelector<HTMLElement>('.if-cover-sheet')! }));
   layoutBook(root, sheets, 'layouts', { ...resolveFormat(template.format), spreadWidth: cover.geometry.sheet.width });
-  await settleRestoredImages();
-  if (isRefit()) await afterPaint();
+  await finishLayoutPreviews(root);
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: index.anchors });
 }
 
@@ -2817,9 +2827,18 @@ export async function startRender(root: HTMLElement) {
     const check = !edit && query.get('view') === 'check';
     const artwork = !edit && query.get('view') === 'artwork' ? parsePreviewRequest(JSON.parse(query.get('request') ?? 'null')) : undefined;
     const inspect = !edit && query.has('inspect') ? inspectionSchema.parse(JSON.parse(query.get('inspect')!)) : undefined;
-    // The editor renders the whole book twice: as scrolling spreads and as sidebar thumbnails.
     const view: BookView = present ? 'present' : query.get('view') === 'thumbs' ? 'thumbs' : query.get('view') === 'layouts' ? 'layouts' : 'book';
-    const lazy = edit && (view === 'book' || view === 'thumbs');
+    // A top-level thumbnail frame with a sentinel paints one batch of sheets for the app to capture (captureThumbnailArtwork).
+    // It is not one of the editor's live iframes: neither the parent nor a viewport tells it which spreads are near.
+    const captureTiles = edit && view === 'thumbs' && window.parent === window && parseSentinel(query.get('sentinel'))
+      ? [...new Set(query.getAll('tile'))]
+        .filter((id) => id === coverInstance || book.project.spreads.some(({ id: spread }) => spread === id)).slice(0, maxThumbnailIds)
+      : [];
+    const captured = captureTiles.length > 0;
+    const capturedIds = new Set(captureTiles);
+    // The thumbnails load photos as they come near the viewport. A capture paints its named sheets alone, so every photo
+    // it needs is part of the render and the lazy loader never runs.
+    const lazy = edit && (view === 'book' || view === 'thumbs') && !captured;
     const textEditor = edit && query.get('view') === 'inline-text';
     // Pictures drawn by <RenderedImage>: at the screen's resolution in the editor (smaller for thumbnails), cheaply
     // in the Book check, and at the format's target resolution for export (ADR 0006).
@@ -2857,8 +2876,8 @@ export async function startRender(root: HTMLElement) {
         concurrency: view === 'book' ? 2 : 1, timeoutMs: pictureTimeoutMs.preview,
         // A replacement of the book view or the thumbnails draws the pictures of the spreads on screen first, which the
         // editor names, and the others once it is ready (activateAllRenderedImages). Restoring every map of a long book
-        // from the cache, which parses each one's SVG again, held each edit back by a second.
-        activeSpreads: (view === 'book' || view === 'thumbs') && onScreen?.spreads ? new Set(onScreen.spreads) : undefined,
+        // from the cache, which parses each one's SVG again, held each edit back by a second. A capture names its sheets.
+        activeSpreads: captured ? new Set(captureTiles) : (view === 'book' || view === 'thumbs') && onScreen?.spreads ? new Set(onScreen.spreads) : undefined,
         previewCache: location.pathname + '/picture/' }
         : printPictures(check ? 'check' : artwork || inspect ? 'preview' : 'export', target));
       // The picture cache's scope for each template file, and the Inspector's layout previews, which show a stand-in
@@ -2875,8 +2894,13 @@ export async function startRender(root: HTMLElement) {
     const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
     const { chains, cover: coverTexts, positions } = textAssignments(book, template);
     const presentationStart = startOf(book);
-    const activeChains = [...chains];
-    const visible = spreads.map((spread, i) => ({ spread, i })).filter(({ spread }) => !textEditor || spread.id === query.get('spread'));
+    // Pagination, anchors and credits still use the whole book. Only mount the requested sheets and
+    // the other boxes in their text chains, so a continuation starts at the same word as the canvas.
+    const activeChains = [...chains].filter(([, chain]) => !captured || chain.some(target => capturedIds.has(target.spread)));
+    const needed = new Set(capturedIds);
+    if (captured) for (const [, chain] of activeChains) for (const target of chain) needed.add(target.spread);
+    const visible = spreads.map((spread, i) => ({ spread, i })).filter(({ spread }) =>
+      captured ? needed.has(spread.id) : !textEditor || spread.id === query.get('spread'));
     if (edit) root.classList.add('if-preview');
     const lookups = new Map<string, AnchorLookup>();
     const index = { ...bookIndex(book, template, sequence), lookups };
@@ -2890,19 +2914,24 @@ export async function startRender(root: HTMLElement) {
     // A cover hidden from the canvas (View > Show Cover) is still drawn in the book view, out of sight and out of the
     // layout, so the live Book check keeps its findings; the thumbnails leave it out.
     const coverHidden = query.get('cover') === 'hidden';
-    const covered = edit && (view === 'book' || (view === 'thumbs' && !coverHidden)) && !textEditor ? coverOf(book, template, sequence) : undefined;
+    // A capture draws the cover only when its batch names it; the app hides it with `cover=hidden` otherwise.
+    const covered = edit && !textEditor && (view === 'book' || (view === 'thumbs' && (captured || !coverHidden))) &&
+      (!captured || capturedIds.has(coverInstance)) ? coverOf(book, template, sequence) : undefined;
     const covers = covered && coverTemplate(template);
     step('index');
 
     let renderError: unknown;
     const layoutFailures = new Map<string, Failure>();
     const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
-    const renderSpreads = (facing: FacingResolution) => [covered && covers && <div className={'if-spread-container' + (coverHidden ? ' if-cover-hidden' : '')} data-span="spread" data-spread={coverInstance}
+    const renderSpreads = (facing: FacingResolution) => [covered && covers && <div className={'if-spread-container' + (coverHidden && !captured ? ' if-cover-hidden' : '')} data-span="spread" data-spread={coverInstance}
       data-layout={book.project.cover?.definition} key={coverInstance}>
       <CoverSheet book={book} template={covers} cover={book.project.cover} geometry={covered.cover.geometry} interiorPages={covered.interiorPages} index={index} positions={positions} placeholder />
     </div>, ...visible.map(({ spread, i }) => {
+      // A capture paints its named sheets alone; the others are there only so the book's texts flow as they do on the
+      // page, and draw neither photos nor pictures.
       const view = <SpreadView book={book} spread={spread} template={template} format={format} positions={positions}
-        page={sequence.spreads[i].page} index={index} renderPhotos lazyPhotos={lazy || present || !!proof} facing={facing} />;
+        page={sequence.spreads[i].page} index={index} renderPhotos={!captured || capturedIds.has(spread.id)}
+        lazyPhotos={lazy || present || !!proof} facing={facing} />;
       return <div className="if-spread-container" data-span={sequence.spreads[i].span} data-spread={spread.id} data-layout={spread.definition} key={spread.id}>
         {edit ? view : <LayoutBoundary spread={spread.id} failures={layoutFailures}>{view}</LayoutBoundary>}
       </div>;
@@ -3156,13 +3185,25 @@ export async function startRender(root: HTMLElement) {
       inspection = inspectElements(sheets[index], spreads[index], template, format, inspect, book.photos);
     }
     if (edit) {
-      const laidOut: LaidSheet[] = [...validated].map(([spread, { sheet }]) => ({ spread, sheet }));
+      // A capture lays out and paints the sheets it names alone. The book's other spreads stay only long enough for its
+      // texts to flow as they do in the full render (text flow above measured them at their natural size).
+      if (captured) for (const container of root.querySelectorAll<HTMLElement>('.if-spread-container')) {
+        const id = container.dataset.spread;
+        if (id && id !== coverInstance && !capturedIds.has(id)) container.remove();
+      }
+      const laidOut: LaidSheet[] = [...validated].filter(([spread]) => !captured || capturedIds.has(spread))
+        .map(([spread, { sheet }]) => ({ spread, sheet }));
       const coverDrawn = coverContainer?.querySelector<HTMLElement>('.if-cover-sheet');
-      if (covered && coverDrawn && !coverHidden) laidOut.unshift({ spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width });
-      setGrid = layoutBook(root, laidOut, view, format, grid);
+      if (covered && coverDrawn && (!coverHidden || captured)) laidOut.unshift({ spread: coverInstance, sheet: coverDrawn, widthMm: covered.cover.geometry.sheet.width });
+      setGrid = layoutBook(root, laidOut, view, format, grid, captured);
     }
     step('layout');
     if (present) await renderPresentation(root, sheets, spreads, sequence, format, presentationStart, query.has('replacement'), book.pictureCache === false);
+    else if (captured) {
+      // Draw every picture of the named sheets, wait for them and the photos, then paint the capture sentinel below the
+      // laid-out sheets in the same frame. The app crops the sheets once the sentinel shows the frame is this render's.
+      await finishLayoutPreviews(root);
+    }
     else if (lazy) {
       const load = photoLoader(root, () => onScreen);
       let timer: ReturnType<typeof setTimeout> | undefined;

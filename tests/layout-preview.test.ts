@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { thumbnailInputs } from '../src/thumbnail-preview';
 import { layoutPreviewKey } from '../src/layout-preview';
 import type { ProjectSummary, TemplateInfo } from '../src/desktop';
 
@@ -129,4 +130,32 @@ test('candidate layouts also invalidate when selected sheet remembered source co
   const before = data.key();
   data.summary.texts.remembered = 'After';
   assert.notEqual(data.key(), before);
+});
+
+test('sidebar invalidation distinguishes local changes from book-wide inputs', () => {
+  const { summary, template } = fixture();
+  const before = thumbnailInputs(summary, template);
+  summary.id = 'revision-2';
+  summary.photos.coast = '/render/revision-2/thumb/coast';
+  summary.project.spreads[1].params.heading = 'Local edit';
+  const after = thumbnailInputs(summary, template);
+  assert.equal(before.shared, after.shared);
+  assert.equal(before.local.get('one'), after.local.get('one'));
+  assert.notEqual(before.local.get('two'), after.local.get('two'));
+  summary.project.spreads[2].params.title = 'New anchor';
+  assert.notEqual(after.shared, thumbnailInputs(summary, template).shared);
+  summary.project.spreads[2].params.title = 'Chapter';
+  summary.photoRevisions!.coast = 'photo-2';
+  assert.notEqual(after.shared, thumbnailInputs(summary, template).shared);
+});
+
+test('thumbnail input changes include other pages in text flow and changes to network approval', () => {
+  const { summary, template } = fixture();
+  summary.project.spreads[1].boxes.body = { text: 'story', params: {} };
+  const before = thumbnailInputs(summary, template);
+  summary.project.spreads[1].params.columns = 2;
+  const after = thumbnailInputs(summary, template);
+  assert.notEqual(before.shared, after.shared);
+  summary.network = ['https://example.com'];
+  assert.notEqual(after.shared, thumbnailInputs(summary, template).shared);
 });

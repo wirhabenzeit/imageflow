@@ -7,7 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, describeBookFrames, testBook } from './ui-actions.mjs';
+import { closeApp, describeBookFrames, layoutArtworkReady, recordCaptures, testBook } from './ui-actions.mjs';
 
 // Texts on the cover (cover-text): a cover layout's Markdown box holds a text of the book on its own. It is flowed and
 // composed in the canvas as on a page, reported when it does not fit, never continued inside the book, assigned by
@@ -18,7 +18,7 @@ const folder = join(work, 'Cover text.imageflow');
 const projectFile = join(folder, 'project.json');
 const ready = '.canvas iframe.book-frame-book[data-current][data-ready]';
 const replace = (text, from, to) => { assert.ok(text.includes(from), 'The starter template has ' + from); return text.replace(from, to); };
-let app, client, window;
+let app, client, window, captures;
 let failed = false;
 
 try {
@@ -46,6 +46,14 @@ try {
 
   app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
+  // The Inspector's default cover previews are pixels from an isolated render window, so read that window for its text.
+  captures = recordCaptures(app, async (page) => {
+    await page.waitForFunction(() => window.imageflowRenderStatus?.state === 'ready', null, { timeout: 60000 });
+    return page.evaluate(() => {
+      const box = document.querySelector('[data-spread="wrapPhoto"] [data-box="blurb"]');
+      return { title: box?.querySelector('.blurb-title')?.textContent ?? null, text: box?.textContent ?? '' };
+    });
+  });
   window = await testBook(app, folder);
   window.setDefaultTimeout(30000);
   await window.locator(ready).waitFor();
@@ -105,13 +113,13 @@ try {
     .filter(({ code }) => /^text-/.test(code) && code !== 'text-overflows-box').map(({ code, location }) => ({ code, cover: !!location?.cover, box: location?.box }));
   assert.deepEqual(await fixture('long-text'), [{ code: 'text-overflow', cover: true, box: 'blurb' }], 'The long-text fixture fills the cover box');
 
-  // The Inspector's layout previews of the cover flow its text too.
+  // The Inspector's default layout previews of the cover are drawn in an isolated capture, which flows its text too.
   await window.locator('.cover-thumb').click();
-  await window.waitForFunction(() => {
-    const frame = document.querySelector('iframe.book-frame-layouts[data-current][data-ready]:not([aria-hidden])');
-    return frame && new URL(frame.src).searchParams.get('spread') === '.cover';
-  });
-  await window.frameLocator('iframe.book-frame-layouts[data-current]').locator('[data-spread="wrapPhoto"] [data-box="blurb"]', { hasText: 'Paragraph 1 ' }).waitFor();
+  await layoutArtworkReady(window, { timeout: 60000 });
+  const previews = await captures.waitFor((record) => record.view === 'layouts' && record.spread === '.cover' &&
+    !!record.value?.text?.includes('Paragraph 1 '));
+  assert.equal(previews.value.title, '', 'The replacement long text has no title in its header');
+  assert.match(previews.value.text, /Paragraph 1 /, 'The cover layout capture flows the text');
   console.log('Cover text flow, composition, overflow finding, cover check, agent assignment, inspection, fixtures and layout previews passed.');
 } catch (error) {
   failed = true;
@@ -123,6 +131,7 @@ try {
   console.error('Cover text smoke failure artifacts:', work);
   throw error;
 } finally {
+  captures?.stop();
   await client?.close();
   if (app) await closeApp(app);
   if (!failed) await rm(work, { recursive: true, force: true });

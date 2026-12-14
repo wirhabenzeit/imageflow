@@ -280,6 +280,66 @@ export async function pickLayout(page, choice) {
   throw new Error('The layout picker did not apply the choice.');
 }
 
+// Observe each document loaded in the panel capture windows, including later batches that reuse a window.
+export function recordCaptures(app, inspect) {
+  const records = [];
+  const listeners = new Map();
+  const listener = (page) => {
+    let lastUrl;
+    const inspectNavigation = (frame) => {
+      if (frame !== page.mainFrame() || page.isClosed()) return;
+      const url = frame.url();
+      if (!url.startsWith('imageflow://render/') || lastUrl === url) return;
+      const address = new URL(url);
+      const view = address.searchParams.get('view');
+      if (view !== 'layouts' && view !== 'thumbs') return;
+      lastUrl = url;
+      const record = { page, url, view, spread: address.searchParams.get('spread') ?? '',
+        tiles: address.searchParams.getAll('tile'), done: false };
+      records.push(record);
+      void inspect(page, address).then(value => { record.value = value; }, error => {
+        record.error = String(error);
+      }).finally(() => { record.done = true; });
+    };
+    listeners.set(page, inspectNavigation);
+    page.on('framenavigated', inspectNavigation);
+    page.once('close', () => listeners.delete(page));
+    inspectNavigation(page.mainFrame());
+  };
+  app.on('window', listener);
+  return {
+    records,
+    stop() {
+      app.off('window', listener);
+      for (const [page, onNavigation] of listeners) page.off('framenavigated', onNavigation);
+    },
+    async waitFor(match, { timeout = 30000 } = {}) {
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const found = records.find((record) => record.done && !record.error && match(record));
+        if (found) return found;
+        if (Date.now() > deadline) {
+          const latest = records.filter((record) => record.done && record.error && match(record)).at(-1);
+          throw new Error('No finished capture matched' + (latest ? '; the last one failed: ' + latest.error : '') + ': ' +
+            JSON.stringify(records.map(({ url, view, spread, done, error }) => ({ url, view, spread, done, error }))));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+  };
+}
+
+// Waits until a default artwork picker has painted: its capture arrived, it is no longer busy, and every image decoded.
+// A capture that failed falls back to a labelled picker, which has no artwork grid, so this fails loudly.
+export async function layoutArtworkReady(page, { root = '.layout-picker', timeout = 30000 } = {}) {
+  await page.waitForFunction((root) => {
+    const picker = document.querySelector(root + '.artwork-grid');
+    const images = [...picker?.querySelectorAll('img.artwork-preview-image') ?? []];
+    return !!picker && !picker.hasAttribute('aria-busy') && images.length > 0 &&
+      images.every((image) => image.complete && image.naturalWidth > 0);
+  }, root, { timeout });
+}
+
 /**
  * What each book view and thumbnail frame shows, read inside the frames (the editor cannot read them, they are on
  * another origin): for a test that times out waiting for the book, so its log says why.

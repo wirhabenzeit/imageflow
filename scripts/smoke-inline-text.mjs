@@ -222,7 +222,7 @@ try {
   assert.equal(await saved(), 'First line\nSecond line');
   assert.equal(await occurrence(1).innerText(), 'First line\nSecond line');
   assert.equal(await occurrence().getAttribute('data-if-editing'), null);
-  assert.equal(await w.frameLocator('iframe.book-frame-thumbs[data-current]').locator('[contenteditable]').count(), 0);
+  assert.equal(await w.locator('.artwork-list [contenteditable], .artwork-list [data-if-editing]').count(), 0);
   console.log('multiline commit and pure artwork passed');
 
   await open();

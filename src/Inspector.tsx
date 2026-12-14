@@ -8,14 +8,13 @@ import { Fields } from './Fields';
 import { resolveParams, sameValue } from './parameters';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
-import type { BookGeometry, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
-import { compactLayouts } from './desktop';
+import type { BookGeometry, LayoutArtwork, LayoutBatch, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
 import { layoutPreviewKey } from './layout-preview';
-import { BookFrame } from './BookFrame';
+import { ArtworkPreview } from './ArtworkPreview';
 import { revealIn } from './reveal';
 import type { PageSide, ProjectFiles, SpreadState } from './project';
 import { coverInstance, scopeSpread, sheetIn } from './project';
-import { hasFacingPages, spanRequiredAt } from './format';
+import { hasFacingPages, resolveFormat, spanRequiredAt } from './format';
 import { discardKeptContent, keepSets, keptItems, layoutMime, locationLabel, shownContentTargets } from './page-editor';
 import { boxDeclaration, setItemKeys, takePhotoOut } from './photo-sets';
 import type { ContentTarget, KeptItem } from './page-editor';
@@ -28,10 +27,10 @@ import type { SourceRef } from './source-items';
 
 export type Edit = (files: ProjectFiles) => void;
 
-// Shows the spread in each layout it can switch to, rendered by the template itself. A family is one preview, named after
-// the family; its controls appear with the selected spread's parameters below the complete layout browser.
-function LayoutPicker({ summary, spread, template, page, choose, hold, compact }: {
-  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; page?: PageSide; choose: (definition?: string) => void; hold?: boolean; compact?: boolean;
+// Shows the spread in each layout it can switch to, as artwork captured from the template. A family is one preview, named
+// after the family; its controls appear with the selected spread's parameters below the complete layout browser.
+function LayoutPicker({ summary, spread, template, page, choose, hold, compact, coverRatio }: {
+  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; page?: PageSide; coverRatio?: number; choose: (definition?: string) => void; hold?: boolean; compact?: boolean;
 }) {
   const index = summary.project.spreads.findIndex(({ id }) => id === spread.id), count = summary.project.spreads.length;
   // The choices, and what each would change, depend only on the sheet, its page and position: the Inspector
@@ -60,60 +59,100 @@ function LayoutPicker({ summary, spread, template, page, choose, hold, compact }
       allowed: new Set(editorLayoutChoices(template.spreads, spread, template.format, position, page)), consequence };
   }, [template, spread, page, index, count]);
   const current = spread.split ? scopeSpread(spread, page ?? 'left')?.definition : spread.definition;
-  return <LayoutGrid summary={summary} spread={spread} template={template} page={page} hold={hold} compact={compact}
+  return <LayoutGrid summary={summary} spread={spread} template={template} page={page} hold={hold} compact={compact} coverRatio={coverRatio}
     choices={choices} allowed={allowed} current={current} choose={choose} consequence={consequence} />;
 }
 
-function LayoutGrid({ summary, spread, template, page, choices, allowed, current, choose, consequence, hold, compact }: {
-  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; page?: PageSide; hold?: boolean; compact?: boolean;
+// A small working set of recently captured batches, so selecting another spread and coming back, or showing the same
+// spread expanded and compact, reuses its pictures. A batch belongs to one book, template and set of network
+// permissions; the preview key also holds the spread, its page and the content the previews read.
+const recentLayoutBatches = 4;
+const layoutBatchCache = new Map<string, { scope: string; choices: string[]; batch: LayoutBatch }>();
+
+function cachedLayoutBatch(key: string, scope: string, choices: string[]) {
+  const entry = layoutBatchCache.get(key);
+  if (!entry || entry.scope !== scope || entry.choices.length !== choices.length) return undefined;
+  return entry.choices.every((id, index) => id === choices[index]) ? entry.batch : undefined;
+}
+
+function rememberLayoutBatch(key: string, scope: string, choices: string[], batch: LayoutBatch) {
+  layoutBatchCache.delete(key);
+  layoutBatchCache.set(key, { scope, choices: [...choices], batch });
+  for (const oldest of layoutBatchCache.keys()) {
+    if (layoutBatchCache.size <= recentLayoutBatches) break;
+    layoutBatchCache.delete(oldest);
+  }
+}
+
+function LayoutGrid({ summary, spread, template, page, choices, allowed, current, choose, consequence, hold, compact, coverRatio }: {
+  summary: ProjectSummary; spread: SpreadState; template: TemplateInfo; page?: PageSide; hold?: boolean; compact?: boolean; coverRatio?: number;
   choices: string[]; allowed: ReadonlySet<string>; current?: string; choose: (definition?: string) => void; consequence: (id?: string) => string;
 }) {
   const key = layoutPreviewKey(summary, template, spread) + ':' + (page ?? '');
-  const [preview, setPreview] = useState(() => ({ key, project: summary.id }));
-  if (preview.key !== key) setPreview({ key, project: summary.id });
-  // Keep each mode's frame and geometry mounted once ready for the current preview key, so dragging or peeking between
-  // the expanded Inspector and its compact rail shows the previews already drawn instead of blanking out and jumping.
-  // If the preview key changes while a mode is hidden (or before it finished rendering), discard that mode's cache so
-  // switching back never shows stale artwork or clickable buttons from a previous spread.
-  type ModeCache = { mounted: boolean; key?: string; ready: boolean; geometry?: BookGeometry; failed: boolean };
-  const emptyCache: ModeCache = { mounted: false, key: undefined, ready: false, geometry: undefined, failed: false };
-  const [expanded, setExpanded] = useState<ModeCache>(() => ({ mounted: !compact, key: !compact ? key : undefined, ready: false, failed: false }));
-  const [compactMode, setCompactMode] = useState<ModeCache>(() => ({ mounted: !!compact, key: compact ? key : undefined, ready: false, failed: false }));
-  if (!compact) {
-    if (!expanded.mounted) setExpanded({ mounted: true, key, ready: false, geometry: undefined, failed: false });
-    else if (expanded.key !== key) setExpanded((current) => ({ ...current, key, ready: false }));
-    if (compactMode.mounted && (compactMode.key !== key || !compactMode.ready)) setCompactMode(emptyCache);
-  } else {
-    if (!compactMode.mounted) setCompactMode({ mounted: true, key, ready: false, geometry: undefined, failed: false });
-    else if (compactMode.key !== key) setCompactMode((current) => ({ ...current, key, ready: false }));
-    if (expanded.mounted && (expanded.key !== key || !expanded.ready)) setExpanded(emptyCache);
-  }
-  const active = compact ? compactMode : expanded;
-  const geometry = active.geometry;
-  // Previews that failed to render leave the named buttons to choose from.
-  const failed = active.failed;
-  const recordEditedOnPage = (next?: BookGeometry) => {
-    // Each preview is a sheet of its layout (`spread` is the layout's ID), drawn with this spread's content.
-    for (const { spread: definition } of next?.sheets ?? []) {
-      if (Object.hasOwn(template.spreads, definition)) editedOnPage.set(layoutKey(summary.templateHash, definition),
-        [...settingsOnPage(next!.targets.filter((target) => target.spread === definition), template.spreads[definition])]);
+  // The key identifies the exact page. Within a book, keep matching tiles painted across
+  // page changes while the new batch decodes. Cover and interior art must stay separate.
+  const scope = JSON.stringify([summary.handle ?? summary.folder, summary.templateHash ?? summary.id, summary.network ?? [], spread.id === coverInstance]);
+  function recordSettings(ids: string[], targets: BookGeometry['targets']) {
+    for (const id of ids) {
+      if (Object.hasOwn(template.spreads, id)) editedOnPage.set(layoutKey(summary.templateHash, id),
+        [...settingsOnPage(targets.filter(target => target.spread === id), template.spreads[id])]);
     }
-  };
+  }
+  // The dependency key deliberately excludes the session URL. A save elsewhere in the book
+  // can change that URL without changing any input to these previews.
+  const cached = cachedLayoutBatch(key, scope, choices);
+  const [capture, setCapture] = useState<{ key: string; scope: string; artwork?: LayoutArtwork }>();
+  const active = capture?.key === key && capture.scope === scope;
+  const pending = !active && !cached;
+  const failed = active && !capture.artwork && !cached;
+  const artwork = cached?.artwork ?? (capture?.scope === scope ? capture.artwork : undefined);
+  useEffect(() => {
+    if (cached) {
+      recordSettings(choices, cached.targets);
+      if (!active) setCapture({ key, scope, artwork: cached.artwork });
+      return;
+    }
+    if (hold || !pending) return;
+    let cancelled = false;
+    async function load() {
+      const result = await window.imageflow?.layoutArtwork(summary.id, spread.id, page).catch(() => null);
+      if (cancelled) return;
+      if (!result || result.artwork.length !== choices.length || result.artwork.some((entry, i) => entry.id !== choices[i])) {
+        setCapture({ key, scope });
+        return;
+      }
+      await Promise.all(result.artwork.map(({ src }) => {
+        const image = new Image();
+        image.src = src;
+        return image.decode().catch(() => undefined);
+      }));
+      if (cancelled) return;
+      rememberLayoutBatch(key, scope, choices, result);
+      recordSettings(choices, result.targets);
+      setCapture({ key, scope, artwork: result.artwork });
+    }
+    void load();
+    return () => { cancelled = true; };
+  }, [key, scope, hold, summary.id, spread.id, page, pending, cached]);
+  const format = resolveFormat(template.format);
   const families = template.layoutFamilies ?? {};
   const familyOf = (id: string) => pickerFamily(template.spreads, id, families);
   const name = (id: string) => id === '__blank__' ? 'Blank page' : familyOf(id) ? families[familyOf(id)!].label : template.spreads[id].label;
   // A family with a picker has one tile, shown in its current variant. Until the previews of a new variant arrive,
   // the tile still shows the previous one: it is the same tile, so it stays selected and enabled.
   const tile = (id: string) => familyOf(id) !== undefined ? 'family:' + familyOf(id) : id;
-  const displayed = geometry ? geometry.sheets.map(({ spread }) => spread).filter(id => id === '__blank__' || Object.hasOwn(template.spreads, id)) : choices;
-  const pending = !!geometry && (displayed.length !== choices.length || displayed.some((id, i) => tile(id) !== tile(choices[i])));
-  // Until the previews have rendered, the buttons hold their places unseen: the choices appear with their pictures.
-  return <div className={geometry ? 'layout-picker placed' : failed ? 'layout-picker' : 'layout-picker waiting'} role="radiogroup" aria-label="Layout"
-    aria-busy={pending || undefined} style={{ height: geometry?.height }}>
-    {displayed.map((id) => {
+  const pictures = new Map<string, string>();
+  for (const { id, src } of artwork ?? []) {
+    pictures.set(id, src);
+    if (tile(id) !== id) pictures.set(tile(id), src);
+  }
+  const picture = (id: string) => pictures.get(id) ?? pictures.get(tile(id));
+  // The artwork grid reserves each picture's area from the format, even while the first capture is pending.
+  return <div className={failed ? 'layout-picker' : 'layout-picker artwork-grid'} role="radiogroup" aria-label="Layout" data-revision={pending ? undefined : summary.id} data-spread={spread.id}
+    aria-busy={pending || undefined}>
+    {choices.map((id) => {
       const blank = id === '__blank__';
       const item = blank ? undefined : template.spreads[id];
-      const rect = geometry?.sheets.find(({ spread: preview }) => preview === id);
       const family = blank ? undefined : familyOf(id);
       const checked = blank ? !!spread.split && !current : (id === current || (family !== undefined && current !== undefined && family === familyOf(current))) &&
         (item?.span === 'page' || !spread.split);
@@ -121,41 +160,21 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
       const description = unavailable ? 'Available on the ' + item?.sides?.join(' or ') + ' page' : consequence(blank ? undefined : id);
       // Names longer than a page tile are cut off, so the full name, and a family's variant, show on hover (UI-001).
       const full = family && template.spreads[id].label !== name(id) ? name(id) + ' · ' + template.spreads[id].label : name(id);
-      return <button key={id} type="button" role="radio" disabled={pending || unavailable} aria-checked={checked} aria-label={name(id)}
+      return <button key={tile(id)} type="button" role="radio" disabled={pending || unavailable} aria-checked={checked} aria-label={name(id)}
         aria-description={description || undefined} title={full}
         draggable={!pending && !unavailable} onDragStart={(event) => event.dataTransfer.setData(layoutMime, id)}
         className={'layout-option' + (family ? ' layout-family' : '') + (blank ? ' layout-blank' : '') + (unavailable ? ' layout-unavailable' : '')}
-        // Compact, the previews are a column without names: each name shows on hover only.
-        style={rect ? { left: rect.x - 4, top: rect.y - 4, width: rect.width + 8, height: rect.height + (compact ? 8 : 25) }
-          : { gridColumn: item?.span === 'spread' ? 'span 2' : 'span 1' }}
+        style={{ gridColumn: !compact && item?.span === 'spread' ? 'span 2' : 'span 1' }}
         onClick={() => { if (!checked) choose(blank ? undefined : choices.find((choice) => tile(choice) === tile(id)) ?? id); }}>
-        <span className="layout-option-label"><span className="layout-option-name">{blank ? 'Blank' : name(id)}</span>
+        {!failed && <ArtworkPreview aspectRatio={coverRatio ?? (blank || item?.span === 'page' ? format.pageWidth : format.spreadWidth) / format.height}
+          src={picture(id)} />}
+        {/* Compact, the artwork tiles show names on hover only; a failed capture keeps its labels, so its buttons can be chosen. */}
+        <span className="layout-option-label" style={failed && compact ? { display: 'flex' } : undefined}>
+          <span className="layout-option-name">{blank ? 'Blank' : name(id)}</span>
           {family && <span className="layout-option-variants" aria-hidden="true"><Icon name="cog" size={16} /></span>}
         </span>
       </button>;
     })}
-    {expanded.mounted && <div className="layout-picker-frames" hidden={compact}>
-      <BookFrame project={preview.project} view="layouts" hold={hold || compact}
-        query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '')}
-        title="Layout previews"
-        onStatus={(status) => setExpanded((current) => ({ ...current, failed: status.state === 'error' }))}
-        onShown={() => setExpanded((current) => current.key === key ? { ...current, ready: true } : current)}
-        onGeometry={(next) => {
-          setExpanded((current) => ({ ...current, geometry: next }));
-          recordEditedOnPage(next);
-        }} />
-    </div>}
-    {compactMode.mounted && <div className="layout-picker-frames" hidden={!compact}>
-      <BookFrame project={preview.project} view="layouts" hold={hold || !compact} fit={compactLayouts}
-        query={'spread=' + encodeURIComponent(spread.id) + (page ? '&page=' + page : '') + '&compact'}
-        title="Layout previews"
-        onStatus={(status) => setCompactMode((current) => ({ ...current, failed: status.state === 'error' }))}
-        onShown={() => setCompactMode((current) => current.key === key ? { ...current, ready: true } : current)}
-        onGeometry={(next) => {
-          setCompactMode((current) => ({ ...current, geometry: next }));
-          recordEditedOnPage(next);
-        }} />
-    </div>}
   </div>;
 }
 
@@ -282,7 +301,7 @@ function contextMenuKey(event: KeyboardEvent<HTMLElement>) {
 }
 
 export function Inspector({ summary, spread, source, template, render, usage, edit, highlight,
-  select, quickLook, focus, targets = [], currentContent, open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, targetsStale, showSource, editCaption, adopt, compact = false }: {
+  select, quickLook, focus, targets = [], currentContent, open, openTarget, place, familyPicker, writable, page, chooseLayout, holdPreviews, coverRatio, targetsStale, showSource, editCaption, adopt, compact = false }: {
   summary: ProjectSummary; writable: boolean; spread: SpreadState; page?: PageSide; source?: SourceRef; template?: TemplateInfo; render?: RenderStatus; usage: SourceUsage;
   edit: (change: Edit, notice?: string | (() => string)) => void;
   highlight: (id?: string) => void; select: (spread: string) => void;
@@ -295,6 +314,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   // While the book view renders a change, the layout previews wait: they share its render process, and the book
   // view is what the user is looking at. The previews shown so far stay until then.
   holdPreviews?: boolean;
+  coverRatio?: number;
   // The book view still shows this spread with another layout, so `targets` are that layout's (beta finding F-035).
   targetsStale?: boolean;
   // Shows a placed photo or text in Quick Look, or selects it in Assets, where its caption and other details are edited.
@@ -387,7 +407,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   ] : [];
   const header = <>
   </>;
-  const layoutPicker = template && <LayoutPicker summary={summary} spread={sheet} template={template} page={page} hold={holdPreviews} compact={compact} choose={chooseLayout ?? ((next) => {
+  const layoutPicker = template && <LayoutPicker coverRatio={coverRatio} summary={summary} spread={sheet} template={template} page={page} hold={holdPreviews} compact={compact} choose={chooseLayout ?? ((next) => {
     let consequence = '';
     changeSpread((item) => { consequence = describeLayoutChange(switchLayout(item,
       editorLayoutTarget(template.spreads, next, template.format, { index: summary.project.spreads.findIndex(({ id }) => id === item.id), count: summary.project.spreads.length }, page), template.spreads));

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { bookLayout, renderOrigin, thumbsOrigin } from './desktop';
+import { bookLayout, renderOrigin } from './desktop';
 import { frameRange, refitBookGeometry, scaleBookGeometry } from './view-anchor';
 import type { BookGeometry, BookView, RenderStatus, TemplateInfo } from './desktop';
 import type { PresentationView } from './presentation-model';
@@ -11,7 +11,7 @@ import type { PageSide } from './project';
 export type PictureStatus = { type: 'pictures'; pending: number; errors: Issue[] };
 
 // `geometry` is the frame's own report. `box` is the width the frame is given to lay out at, from its first report on:
-// the book view and the thumbnails keep it while their place changes width, and are scaled to fit meanwhile (below).
+// the canvas keeps this width while its host resizes.
 type FrameState = { element?: HTMLIFrameElement; geometry?: BookGeometry; box?: number; status?: RenderStatus; published?: boolean; pictures?: PictureStatus;
   reorder?: 'preparing' | 'ready' | 'skipped'; offsets?: ReorderOffset[]; preparedAt?: number; hiding?: boolean; start?: number;
   // The presentation view last sent to the frame (JSON).
@@ -25,18 +25,8 @@ export type InlineEditing = ({ spread: string; element: string } | { spread: str
 export type EmptiedBox = { base: string; spread: string; box: string; page?: PageSide; saved?: boolean };
 export type CropPreview = { spread: string; box: string; page?: PageSide; placement: { centerX: number; centerY: number; zoom: number } };
 
-const sameSheets = (a?: BookGeometry, b?: BookGeometry) => !!a && !!b && a.sheets.length === b.sheets.length &&
-  a.sheets.every((sheet, i) => ['x', 'y', 'width', 'height'].every((key) => sheet[key as 'x'] === b.sheets[i][key as 'x']));
-
 // Keep the displayed frame and its geometry until the latest candidate has finished rendering successfully.
-export function BookFrame({ busy = false, provisional, emptied, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview, onPrepared, onShown, release, fit }: {
-  // How the frame lays out its sheets, where it is not the view's own (bookLayout): the compact Inspector's previews.
-  fit?: { pad: number; gap: number; columns?: number; columnGap?: number };
-  // Paired views reveal one revision together, on the shared animation clock.
-  onPrepared?: (project: string) => void;
-  // Called when a revision is shown, paired or not, so the other view does not wait for this one to prepare it again.
-  onShown?: (project: string) => void;
-  release?: { project: string; start: number };
+export function BookFrame({ busy = false, provisional, emptied, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview }: {
   // While the app waits for an update, the frames show a progress cursor too.
   busy?: boolean;
   // The order of the spreads as edited, with the ones added since: the shown frame rearranges what it has into that
@@ -46,7 +36,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   // A photo box emptied by an edit that is saving: the frame showing the revision it was made on hides that photo at
   // once. Without it the photo shows again, as after a save that failed; once `saved`, the next revision takes over.
   emptied?: EmptiedBox;
-  project: string; view: BookView | 'cover'; query?: string; title: string;
+  project: string; view: Exclude<BookView, 'thumbs' | 'layouts'> | 'cover'; query?: string; title: string;
   presentation?: PresentationView;
   hold?: boolean;
   // Told to every frame, including a candidate with its first geometry, so the template draws the gesture's crop.
@@ -67,8 +57,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   // Pictures the shown frame draws after it was ready (ADR 0006): how many are still drawing, and those that failed.
   onPictures?: (pictures: PictureStatus, project: string) => void;
 }) {
-  // Thumbnails render from their own origin, in their own process, alongside the book view.
-  const origin = view === 'thumbs' ? thumbsOrigin : renderOrigin;
+  const origin = renderOrigin;
   // A presentation frame for a later revision replaces one on show, so it waits to be told the spread on screen
   // (renderPresentation); the first one starts there. Decided once per revision, so the URL never changes under a frame.
   const shownRef = useRef<string>(undefined);
@@ -84,10 +73,6 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   // The frame shown before `shown`, kept beneath it for a moment. Without it, a tall book's replacement frame showed
   // nothing at all for a moment while Chromium painted it (F-042).
   const [retiring, setRetiring] = useState<string>();
-  // The presentation and the cover likewise flickered at each revision. The layout previews are kept too, where the new
-  // frame draws its previews in the same places: else the previous spread's previews would show between the new ones.
-  const keepsPrevious = (next: FrameState) => view === 'book' || view === 'thumbs' || view === 'present' || view === 'cover' ||
-    (view === 'layouts' && !!shown && sameSheets(latest.current.get(shown)?.geometry, next.geometry));
   const [frames, setFrames] = useState<Record<string, FrameState>>({});
   const latest = useRef(new Map<string, FrameState>());
   const refs = useRef(new Map<string, HTMLIFrameElement>());
@@ -98,18 +83,9 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     latest.current = new Map(ids.map((key) => [key, key === id ? frame : latest.current.get(key) ?? {}]));
     setFrames(Object.fromEntries(latest.current));
   }
-  // The book view and the thumbnails are not resized with the window. A resized frame lays out again in its own
-  // process: its new artwork shows a frame or more before or after the app, which waited for its report or foretold it,
-  // moved the labels, outlines and scroll position around it. They were out of step by more the further down the book,
-  // so resizing the window made the canvas and the thumbnails jump. Instead a frame keeps the width it is laid out at
-  // (`box`) while the place it fills changes width, and the app scales it to fit: the picture and what is drawn around
-  // Scaled, the gaps between the sheets, which hold their labels, are scaled too. So a frame scaled further than
-  // `rest` is replaced once the width is at rest by a fresh iframe laid out at the new width (and past `limit` a
-  // replacement starts right away). The shown frame stays scaled on screen until the replacement has painted, so
-  // switching Focus Mode or resizing the window never blinks. The next revision's frame starts at the width of its
-  // place, unscaled. The Inspector's layout previews do the same, so their names move with them.
-  const layout = view === 'book' || view === 'thumbs' || view === 'layouts' ? fit ?? bookLayout[view] : undefined;
-  const scaled = view === 'book' ? { rest: [.75, 1.33], limit: [.6, 2] } : { rest: [.9, 1.25], limit: [.8, 1.6] };
+  // Keep canvas artwork and editing controls on the same scale until a new frame has painted at rest.
+  const layout = view === 'book' ? bookLayout.book : undefined;
+  const scaled = { rest: [.75, 1.33], limit: [.6, 2] };
   const within = (scale: number, [least, most]: number[]) => scale >= least && scale <= most;
   const [hostWidth, setHostWidth] = useState<number>();
   const hostWidthNow = useRef<number>(undefined);
@@ -182,25 +158,18 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
       revertRefit();
       return;
     }
-    if (!frame.published && frame.status?.state === 'ready' && onPrepared && !sameProject && release?.project !== project) {
-      onPrepared(project);
-      return;
-    }
     if (frame.reorder === 'ready') {
-      frame.start = release?.project === project ? release.start : performance.timeOrigin + performance.now();
+      frame.start = performance.timeOrigin + performance.now();
       animationUntil.current = performance.now() + reorderTiming.duration;
     }
     frame.published = true;
-    // A revision this view failed to render must not hold back the other view, which waits to show it together.
-    if (frame.status?.state === 'error') onShown?.(project);
     if (frame.status?.state === 'ready') {
       // A refit changes the unscaled gaps between sheets, so keeping the old scaled frame beneath would ghost its
       // shifted edges; the refit frame waits for paint before reporting ready, so it swaps cleanly on its own.
       if (sameProject) setRetiring(undefined);
-      else if (shown && shown !== id && frame.reorder !== 'ready' && keepsPrevious(frame)) setRetiring(shown);
+      else if (shown && shown !== id && frame.reorder !== 'ready') setRetiring(shown);
       setShown(id);
       onGeometry?.(displayed(frame), frame.reorder !== 'skipped', frame.start, project);
-      onShown?.(project);
       // If the canvas resized while this replacement was rendering so it landed outside `scaled.rest`, queue a refit
       // at the current width now that it is on show.
       const width = hostWidthNow.current;
@@ -286,7 +255,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
     } else return;
 
     if (id === target && !frame.published && !frame.hiding && frame.status && (frame.status.state === 'error' || view === 'cover' || frame.geometry)) {
-      const offsets = (view === 'thumbs' || view === 'book') && shown && projectOf(shown) !== project && frame.status.state === 'ready' && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      const offsets = view === 'book' && shown && projectOf(shown) !== project && frame.status.state === 'ready' && !matchMedia('(prefers-reduced-motion: reduce)').matches
         ? reorderOffsets(latest.current.get(shown)?.geometry, frame.geometry) : [];
       if (offsets.length && !frame.reorder) {
         // Prepare the hidden candidate at its previous positions before revealing
@@ -379,7 +348,6 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
       storeFrame(target, frame);
     }
   });
-  useEffect(() => { publishWaiting(); }, [release]);
   useEffect(() => {
     if (view !== 'book' || !target || frames[target]?.published || animationUntil.current <= performance.now()) return;
     const timer = setTimeout(() => publishWaiting(), animationUntil.current - performance.now() + 1);
