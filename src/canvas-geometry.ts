@@ -1,6 +1,42 @@
 import type { BookGeometry, Rect, SheetMetadata } from './desktop';
 
 export type StageSheetRect = Rect & { spread: string; widthMm: number; heightMm: number };
+export type RevisionedSheetMetadata = { revision: string; meta: SheetMetadata };
+
+/**
+ * Merges normalized per-sheet metadata from `book-status`, canvas WebP captures and the active live sheet iframe.
+ * Current-revision entries always beat stale-revision entries, so a stale screenshot from before a layout change can
+ * never override current `book-status` boxes on either selected or unselected spreads.
+ */
+export function mergeSheetMetadata(
+  currentRevision: string | undefined,
+  status: { revision?: string; sheets: ReadonlyMap<string, SheetMetadata> },
+  captures?: ReadonlyMap<string, RevisionedSheetMetadata>,
+  live?: ReadonlyMap<string, RevisionedSheetMetadata>,
+): Map<string, SheetMetadata> {
+  const merged = new Map<string, SheetMetadata>();
+  const statusCurrent = !!currentRevision && status.revision === currentRevision;
+  if (!statusCurrent) {
+    // While the new revision is still loading, fall back to prior metadata so overlays stay steady.
+    for (const [id, meta] of status.sheets) merged.set(id, meta);
+    if (captures) for (const [id, entry] of captures) merged.set(id, entry.meta);
+    if (live) for (const [id, entry] of live) merged.set(id, entry.meta);
+  }
+  if (statusCurrent) {
+    for (const [id, meta] of status.sheets) merged.set(id, meta);
+  }
+  if (currentRevision && captures) {
+    for (const [id, entry] of captures) {
+      if (entry.revision === currentRevision) merged.set(id, entry.meta);
+    }
+  }
+  if (currentRevision && live) {
+    for (const [id, entry] of live) {
+      if (entry.revision === currentRevision) merged.set(id, entry.meta);
+    }
+  }
+  return merged;
+}
 
 const pxPerMm = 96 / 25.4;
 

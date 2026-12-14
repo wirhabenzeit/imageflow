@@ -55,7 +55,7 @@ try {
   await frame.locator('.if-rendered-image[data-rendered="ready"]').waitFor();
   // The Sidebar's own captures share the job this test's captures use, and a new one cancels the last: let them finish.
   await page.waitForFunction(() => [...document.querySelectorAll('.artwork-list .spread-thumb img')].filter((img) => img.naturalWidth).length === 2);
-  await page.waitForFunction(() => [...document.querySelectorAll('main.canvas .canvas-sheet img.artwork-preview-image')].filter((img) => img.naturalWidth).length >= 1);
+  await page.waitForFunction(() => [...document.querySelectorAll('main.canvas .canvas-sheet img.artwork-preview-image')].filter((img) => img.naturalWidth).length === 2);
   const capture = (kind, ids) => page.evaluate(async ({ kind, ids }) => {
     const project = (await window.imageflow.currentProject()).value.id;
     const started = Date.now();

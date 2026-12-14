@@ -3622,7 +3622,7 @@ void app.whenReady().then(async () => {
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxCanvasIds ||
         !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
         new Set(ids).size !== ids.length) return null;
-    const capped = typeof maxWidth === 'number' && Number.isFinite(maxWidth) ? maxWidth : 1600;
+    const capped = typeof maxWidth === 'number' && Number.isFinite(maxWidth) ? maxWidth : 2400;
     return capturePanel(event, project, 'canvas', (url, signal) => captureCanvasArtwork(url, ids, capped, signal));
   });
   ipcMain.handle(channels.bookStatus, (event, project: unknown) => {
@@ -3644,7 +3644,7 @@ void app.whenReady().then(async () => {
       onTemplate: (template) => send({ project, type: 'template', template }),
       onStatus: (status, sheets) => send({ project, type: 'status', status, sheets }),
       onPictures: ({ pending, errors }) => send({ project, type: 'pictures', pending, errors }),
-    }).finally(() => {
+    }).catch(() => {}).finally(() => {
       sender.removeListener('destroyed', cancel);
       if (statusJobs.get(document)?.controller === controller) statusJobs.delete(document);
     });

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { SheetMetadata } from './desktop';
+import type { RevisionedSheetMetadata } from './canvas-geometry';
 import { animateReorder } from './reorder-motion';
 
 type Container = RefObject<HTMLDivElement | null>;
@@ -28,7 +29,7 @@ export function useCanvasArtwork(
   const [cache, setCache] = useState({
     scope,
     pictures: new Map<string, CanvasPicture>(),
-    metadata: new Map<string, SheetMetadata>(),
+    metadata: new Map<string, RevisionedSheetMetadata>(),
   });
   const previous = useRef<Inputs>(undefined);
   const ownedUrls = useRef(new Set<string>());
@@ -64,10 +65,20 @@ export function useCanvasArtwork(
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
     const prior = previous.current;
-    if (prior && prior.shared === inputs.shared) for (const [id, picture] of current) {
-      if (picture.revision === prior.revision && inputs.local.has(id) && inputs.local.get(id) === prior.local.get(id)) {
-        current.set(id, { ...picture, revision: project });
+    if (prior && prior.shared === inputs.shared) {
+      for (const [id, picture] of current) {
+        if (picture.revision === prior.revision && inputs.local.has(id) && inputs.local.get(id) === prior.local.get(id)) {
+          current.set(id, { ...picture, revision: project });
+        }
       }
+      for (const [id, entry] of meta) {
+        if (entry.revision === prior.revision && inputs.local.has(id) && inputs.local.get(id) === prior.local.get(id)) {
+          meta.set(id, { ...entry, revision: project });
+        }
+      }
+    }
+    for (const id of [...meta.keys()]) {
+      if (!inputs.local.has(id)) meta.delete(id);
     }
     previous.current = inputs;
     if (prior !== inputs) setCache({ scope, pictures: new Map(current), metadata: new Map(meta) });
@@ -111,7 +122,7 @@ export function useCanvasArtwork(
         failed.add(ids[0]);
         return 'failed';
       }
-      for (const sheet of batch.sheets) meta.set(sheet.spread, sheet);
+      for (const sheet of batch.sheets) meta.set(sheet.spread, { revision: project, meta: sheet });
       await Promise.all(batch.artwork.map(async ({ id, bytes, mimeType }) => {
         const src = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeType }));
         const image = new Image();

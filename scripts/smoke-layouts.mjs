@@ -402,8 +402,9 @@ try {
   assert.deepEqual(await keptNames(), [replacedTitle]);
 
   // Dragging a kept item onto a box of its spread moves it the same way.
-  await w.locator('.sheet-label[data-canvas-spread="settlements"]').scrollIntoViewIfNeeded();
-  const target = await frame.locator('[data-spread="settlements"] [data-box="second"]').boundingBox();
+  const targetBox = frame.locator('[data-spread="settlements"] [data-box="second"]');
+  await targetBox.scrollIntoViewIfNeeded();
+  const target = await targetBox.boundingBox();
   await rerendered(() => w.evaluate(({ x, y }) => {
     const data = new DataTransfer();
     document.querySelector('.kept-item').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));

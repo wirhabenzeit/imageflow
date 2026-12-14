@@ -437,7 +437,7 @@ export async function captureThumbnailArtwork(url: string, ids: string[], signal
 export async function captureCanvasArtwork(url: string, ids: string[], maxCropWidth: number, signal: AbortSignal): Promise<CanvasBatch> {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxCanvasIds || new Set(ids).size !== ids.length ||
       ids.some((id) => typeof id !== 'string' || id.length < 1 || id.length > 256)) throw new Error('Invalid canvas batch');
-  const capped = Math.max(400, Math.min(2000, Math.round(maxCropWidth || 1600)));
+  const capped = Math.max(400, Math.min(2400, Math.round(maxCropWidth || 2400)));
   const sentinel = makeSentinel();
   const query = new URLSearchParams({ view: 'canvas', sentinel: formatSentinel(sentinel) });
   for (const id of ids) query.append('tile', id);
@@ -454,7 +454,7 @@ export async function captureCanvasArtwork(url: string, ids: string[], maxCropWi
 }
 
 // Headless edit-mode Book Check, template declarations, normalized interactive geometry for every spread, and live
-// `<RenderedImage>` status streaming. Destroyed automatically once all pictures settle or the revision is replaced.
+// `<RenderedImage>` status streaming. Destroyed automatically once all pictures settle, on idle timeout, or when replaced.
 export async function runBookStatus(
   url: string,
   signal: AbortSignal,
@@ -464,39 +464,58 @@ export async function runBookStatus(
     onPictures: (pictures: { pending: number; errors: Issue[] }) => void;
   },
 ) {
-  signal.throwIfAborted();
-  const address = URL.parse(url);
-  if (!address || address.protocol !== desktopScheme + ':' || address.host !== 'render' ||
-      address.username || address.password || !/^\/render\/[a-f0-9-]{36}$/.test(address.pathname)) {
-    throw new PreviewError('render-failed', 'The render session URL is invalid.');
-  }
-  address.search = new URLSearchParams({ view: 'book-status' }).toString();
-  address.hash = '';
-  const window = createRenderWindow({ width: 1024, height: 800 });
+  let window: BrowserWindow | undefined;
   const lifecycle = new AbortController();
-  const failed = () => lifecycle.abort(new PreviewError('render-failed', 'The book renderer stopped before it was ready.'));
-  window.webContents.once('render-process-gone', failed);
-  window.once('closed', failed);
   const runSignal = AbortSignal.any([signal, lifecycle.signal]);
+  let stop: ReturnType<typeof setInterval> | undefined;
   let abort = () => {};
-  const cancelled = new Promise<never>((_, reject) => {
-    abort = () => reject(runSignal.reason);
-    runSignal.addEventListener('abort', abort, { once: true });
-  });
+  let failed = () => {};
+  let statusSent = false;
   try {
+    signal.throwIfAborted();
+    const address = URL.parse(url);
+    if (!address || address.protocol !== desktopScheme + ':' || address.host !== 'render' ||
+        address.username || address.password || !/^\/render\/[a-f0-9-]{36}$/.test(address.pathname)) {
+      throw new PreviewError('render-failed', 'The render session URL is invalid.');
+    }
+    address.search = new URLSearchParams({ view: 'book-status' }).toString();
+    address.hash = '';
+    const host = createRenderWindow({ width: 1024, height: 800 });
+    window = host;
+    const idleMs = renderIdleMs('preview');
+    let last = Date.now();
+    stop = setInterval(() => {
+      if (Date.now() - last > idleMs) {
+        lifecycle.abort(new PreviewError('render-timeout', 'Timed out rendering the book: nothing finished drawing for ' + idleMs / 1000 + ' s.'));
+      } else if (!host.isDestroyed()) {
+        void host.webContents.executeJavaScript('globalThis.imageflowRenderActivity || 0').then((at: unknown) => {
+          if (typeof at === 'number' && at > last) last = at;
+        }, () => {});
+      }
+    }, 1000);
+    failed = () => lifecycle.abort(new PreviewError('render-failed', 'The book renderer stopped before it was ready.'));
+    host.webContents.once('render-process-gone', failed);
+    host.once('closed', failed);
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(runSignal.reason);
+      runSignal.addEventListener('abort', abort, { once: true });
+    });
     await Promise.race([cancelled, (async () => {
       try {
-        await window.loadURL(address.href);
+        await host.loadURL(address.href);
       } catch (error) {
         if (runSignal.aborted) throw error;
-        if (window.webContents.getURL() !== address.href) throw error;
+        if (host.webContents.getURL() !== address.href) throw error;
       }
       runSignal.throwIfAborted();
       // Stream template declarations as soon as the template module finishes loading (before spreads finish validating).
-      void window.webContents.executeJavaScript('window.imageflowTemplate ?? window.imageflowTemplateReady').then((info: unknown) => {
-        if (!runSignal.aborted && info && typeof info === 'object') callbacks.onTemplate(info as TemplateInfo);
+      void host.webContents.executeJavaScript('window.imageflowTemplate ?? window.imageflowTemplateReady').then((info: unknown) => {
+        if (!runSignal.aborted && info && typeof info === 'object') {
+          last = Date.now();
+          callbacks.onTemplate(info as TemplateInfo);
+        }
       }, () => {});
-      const { status }: RenderResult = await window.webContents.executeJavaScript(`
+      const { status }: RenderResult = await host.webContents.executeJavaScript(`
         window.imageflowRenderStatus
           ? { status: window.imageflowRenderStatus, preview: window.imageflowPreview }
           : (window.imageflowRenderReady ?? new Promise((resolve) => {
@@ -509,30 +528,36 @@ export async function runBookStatus(
       `);
       runSignal.throwIfAborted();
       const sheets: SheetMetadata[] | undefined = status.state === 'ready'
-        ? await window.webContents.executeJavaScript('window.imageflowSheetMetadata') : undefined;
+        ? await host.webContents.executeJavaScript('window.imageflowSheetMetadata') : undefined;
       runSignal.throwIfAborted();
+      last = Date.now();
+      statusSent = true;
       callbacks.onStatus(status, sheets);
       if (status.state !== 'ready') return;
-      // Stream `<RenderedImage>` progress until every background map/chart settles, then release the hidden window.
+      // Stream `<RenderedImage>` and custom photo-render progress until every picture settles, then release the hidden window.
       while (!runSignal.aborted) {
-        const update: { pending: number; errors: Issue[] } | null = await window.webContents.executeJavaScript(
+        const update: { pending: number; errors: Issue[] } | null = await host.webContents.executeJavaScript(
           'window.imageflowNextPictures ? window.imageflowNextPictures() : null',
         );
         if (runSignal.aborted || !update) break;
+        last = Date.now();
         callbacks.onPictures(update);
         if (update.pending === 0) break;
       }
     })()]);
   } catch (error) {
-    if (signal.aborted) return;
+    if (signal.aborted || statusSent) return;
     const message = error instanceof Error ? error.message : 'The book renderer stopped before it was ready.';
     callbacks.onStatus({ state: 'error', message });
   } finally {
+    if (stop) clearInterval(stop);
     runSignal.removeEventListener('abort', abort);
-    if (!window.isDestroyed()) {
-      window.webContents.removeListener('render-process-gone', failed);
-      window.removeListener('closed', failed);
+    if (window) {
+      if (!window.isDestroyed()) {
+        window.webContents.removeListener('render-process-gone', failed);
+        window.removeListener('closed', failed);
+      }
+      destroyRenderWindow(window);
     }
-    destroyRenderWindow(window);
   }
 }

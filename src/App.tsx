@@ -51,8 +51,8 @@ import { thumbnailInputs } from './thumbnail-preview';
 import { useThumbnailArtwork, useTileMotion } from './useThumbnailArtwork';
 import { useCanvasArtwork, useSheetMotion } from './useCanvasArtwork';
 import { LiveSheetFrame } from './LiveSheetFrame';
-import { measureStageSheets, projectStageGeometry } from './canvas-geometry';
-import type { StageSheetRect } from './canvas-geometry';
+import { measureStageSheets, mergeSheetMetadata, projectStageGeometry } from './canvas-geometry';
+import type { RevisionedSheetMetadata, StageSheetRect } from './canvas-geometry';
 import type { CropPreview, EmptiedBox } from './BookFrame';
 import { AgentStatus } from './AgentStatus';
 import { SyncStatus } from './SyncStatus';
@@ -227,8 +227,8 @@ export function App() {
   // The last finished render. The Inspector keeps showing its flow positions while an edit re-renders, so lines
   // like "Flow 1 of 2" do not vanish for a moment and shift the panel.
   const [lastReady, setLastReady] = useState<RenderStatus>();
-  const [statusMetadata, setStatusMetadata] = useState<Map<string, SheetMetadata>>(() => new Map());
-  const [liveMetadata, setLiveMetadata] = useState<Map<string, { revision: string; meta: SheetMetadata }>>(() => new Map());
+  const [statusMetadata, setStatusMetadata] = useState<{ revision?: string; sheets: Map<string, SheetMetadata> }>(() => ({ sheets: new Map() }));
+  const [liveMetadata, setLiveMetadata] = useState<Map<string, RevisionedSheetMetadata>>(() => new Map());
   const liveReadyRef = useRef<{ project: string; spread: string }>(undefined);
   const [liveReady, setLiveReady] = useState<{ project: string; spread: string }>();
   const [stageMetrics, setStageMetrics] = useState<{ width: number; height: number; viewWidth: number; viewHeight: number; sheets: StageSheetRect[] }>({ width: 0, height: 0, viewWidth: 0, viewHeight: 0, sheets: [] });
@@ -498,15 +498,13 @@ export function App() {
   useTileMotion(thumbList, tileOrder);
   const { pictures: canvasPictures, metadata: captureMetadata } = useCanvasArtwork(
     stage, canvas, tileOrder && !holdPreview ? summary?.id : undefined,
-    artworkScope, tileOrder, columns ? 4 : 2, columns ? 900 : 1600, inputs,
+    artworkScope, tileOrder, columns ? 4 : 2, columns ? 900 : 2400, inputs,
   );
   useSheetMotion(stage, tileOrder);
-  const sheetMetadata = useMemo(() => {
-    const merged = new Map<string, SheetMetadata>(statusMetadata);
-    if (captureMetadata) for (const [id, meta] of captureMetadata) merged.set(id, meta);
-    for (const [id, entry] of liveMetadata) merged.set(id, entry.meta);
-    return merged;
-  }, [statusMetadata, captureMetadata, liveMetadata]);
+  const sheetMetadata = useMemo(
+    () => mergeSheetMetadata(summary?.id, statusMetadata, captureMetadata, liveMetadata),
+    [summary?.id, statusMetadata, captureMetadata, liveMetadata],
+  );
   const sheetInteractive = (id: string | undefined) =>
     !!summary && (readyId.current === summary.id || (!!id && ((liveReadyRef.current?.project === summary.id && liveReadyRef.current.spread === id) || (liveReady?.project === summary.id && liveReady.spread === id))));
   const geometry = useMemo(
@@ -629,7 +627,7 @@ export function App() {
       setRenderedRevision(undefined);
       setEditing(undefined);
       setElementEditor(undefined);
-      setStatusMetadata(new Map());
+      setStatusMetadata({ sheets: new Map() });
       setLiveMetadata(new Map());
       liveReadyRef.current = undefined;
       setStageMetrics({ width: 0, height: 0, viewWidth: 0, viewHeight: 0, sheets: [] });
@@ -1183,9 +1181,9 @@ export function App() {
     if (event.type === 'template') bookTemplate(event.template, event.project);
     else if (event.type === 'status') {
       if (event.sheets && acceptCandidate(event.project)) {
-        setStatusMetadata(new Map(event.sheets.map((sheet) => [sheet.spread, sheet])));
+        setStatusMetadata({ revision: event.project, sheets: new Map(event.sheets.map((sheet) => [sheet.spread, sheet])) });
         setLiveMetadata((previous) => {
-          const kept = new Map<string, { revision: string; meta: SheetMetadata }>();
+          const kept = new Map<string, RevisionedSheetMetadata>();
           for (const [id, entry] of previous) if (entry.revision === event.project) kept.set(id, entry);
           return kept;
         });
@@ -1197,7 +1195,7 @@ export function App() {
   });
   useEffect(() => api?.onBookStatus((event) => handleBookStatusEvent(event)), [api]);
   useEffect(() => {
-    if (summary?.id && !holdPreview) void api?.requestBookStatus(summary.id);
+    if (summary?.id && !holdPreview && readyId.current !== summary.id) void api?.requestBookStatus(summary.id);
   }, [api, summary?.id, holdPreview]);
   // Measure live CSS Grid sheet rectangles in `stage` coordinates so hit testing, view anchoring and floating editors
   // stay locked to the sheets at every resize, zoom level and column layout.

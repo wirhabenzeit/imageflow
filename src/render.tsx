@@ -3179,8 +3179,10 @@ export async function startRender(root: HTMLElement) {
           suggestion: 'Insert a spread whose layout declares anchor ' + anchor + ', or change the referenced anchor ID.',
         });
       }
+      const sheetUnits: { side: PrintSide; spread: string; where: string }[] = sequence.spreads.flatMap(({ sides }, i) =>
+        sides.map((side) => ({ side, spread: spreads[i].id, where: whereSheet[i] })));
       const sheetStatus: RenderStatus = {
-        state: 'ready', template: info, pages: sequence.count, units: [],
+        state: 'ready', template: info, pages: sequence.count, units: sheetUnits,
         errors: sheetErrors, warnings: withoutReported(sheetWarnings, sheetErrors),
         flow: Object.fromEntries(Object.entries(positions).map(([key, { meta: _meta, partCount, ...position }]) => [key, { ...position, parts: partCount }])),
         anchors: index.anchors, titles: sheetTitles, photoResolution: photos.resolution,
@@ -3215,7 +3217,16 @@ export async function startRender(root: HTMLElement) {
         requestAnimationFrame(() => { measuring = false; fitSheet(); });
       };
       const elements = new ResizeObserver(remeasure);
-      const mutations = new MutationObserver(remeasure);
+      const mutations = new MutationObserver((records) => {
+        // Ignore style/attribute updates strictly inside photo boxes (such as 60 fps crop-preview gestures) so dragging
+        // a crop does not remeasure and repost sheet geometry every frame.
+        if (records.every((record) => {
+          const el = record.target instanceof Element ? record.target : record.target.parentElement;
+          const photoBox = el?.closest('[data-box-type="photo"]');
+          return !!photoBox && el !== photoBox;
+        })) return;
+        remeasure();
+      });
       for (const { node, kind } of declaredNodes(targetSheet)) if (kind === 'element') elements.observe(node);
       const spreadEl = targetSheet.querySelector('.if-spread') ?? targetSheet;
       mutations.observe(spreadEl, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
@@ -3724,6 +3735,11 @@ export async function startRender(root: HTMLElement) {
       };
       watchRenderedImages(report);
       watchPhotoRenderFailures(report);
+      // Run custom PhotoBox render callbacks inside their PhotoRenderBoundary so crashing callbacks reach Book Check
+      // even though book-status skips the viewport photo loader for ordinary screen photos.
+      for (const box of root.querySelectorAll<HTMLElement>('[data-photo-render="custom"]')) {
+        box.dispatchEvent(new CustomEvent(photoNearEvent, { detail: true }));
+      }
       report();
     } else if (edit && view === 'book' && window.parent !== window) {
       let queued = false;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { projectStageGeometry } from '../src/canvas-geometry';
+import { mergeSheetMetadata, projectStageGeometry } from '../src/canvas-geometry';
 import type { SheetMetadata } from '../src/desktop';
 
 test('projectStageGeometry projects normalized sheet metadata onto live stage rectangles', () => {
@@ -49,4 +49,28 @@ test('projectStageGeometry preserves multi-column count and handles empty sheets
   assert.equal(geo?.columns, 2);
   assert.equal(geo?.boxes.length, 0);
   assert.equal(geo?.targets.length, 0);
+});
+
+test('mergeSheetMetadata never lets stale screenshot positions override current book-status positions', () => {
+  const sheet = (spread: string, boxId: string): SheetMetadata => ({
+    spread,
+    widthMm: 400,
+    heightMm: 200,
+    boxes: [{ spread, id: boxId, type: 'photo', upright: true, rect: { x: 0, y: 0, width: 100, height: 100 }, x: 0, y: 0, width: 0.5, height: 0.5 }],
+    targets: [],
+  });
+  const oldScreenshot = new Map([['one', { revision: 'rev-1', meta: sheet('one', 'old-box') }]]);
+  const currentStatus = { revision: 'rev-2', sheets: new Map([['one', sheet('one', 'new-box')]]) };
+  const merged = mergeSheetMetadata('rev-2', currentStatus, oldScreenshot, new Map());
+  assert.equal(merged.get('one')?.boxes[0].id, 'new-box', 'current book-status beats stale screenshot');
+
+  const currentLive = new Map([['one', { revision: 'rev-2', meta: sheet('one', 'live-box') }]]);
+  const withLive = mergeSheetMetadata('rev-2', currentStatus, oldScreenshot, currentLive);
+  assert.equal(withLive.get('one')?.boxes[0].id, 'live-box', 'current live sheet beats current book-status');
+
+  // While rev-2 book-status is still loading, prior metadata remains available as a fallback, but a current live sheet still wins.
+  const pendingStatus = { revision: 'rev-1', sheets: new Map([['one', sheet('one', 'old-status')], ['two', sheet('two', 'two-old')]]) };
+  const duringLoad = mergeSheetMetadata('rev-2', pendingStatus, oldScreenshot, currentLive);
+  assert.equal(duringLoad.get('one')?.boxes[0].id, 'live-box');
+  assert.equal(duringLoad.get('two')?.boxes[0].id, 'two-old');
 });
