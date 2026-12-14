@@ -145,13 +145,15 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
       const decodedArtwork: DecodedArtwork = result.artwork.map(({ id, bytes, mimeType }) => ({
         id, src: URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeType })),
       }));
-      await Promise.all(decodedArtwork.map(({ src }) => {
+      const decoded = await Promise.all(decodedArtwork.map(({ src }) => {
         const image = new Image();
         image.src = src;
-        return image.decode().catch(() => undefined);
+        return image.decode().then(() => true, () => false);
       }));
-      if (cancelled) {
+      if (cancelled || !decoded.every(Boolean)) {
         for (const { src } of decodedArtwork) URL.revokeObjectURL(src);
+        // A batch that did not decode is never cached: it would stand in for this page's previews until the key changed.
+        if (!cancelled) setCapture({ key, scope });
         return;
       }
       const decodedBatch: DecodedLayoutBatch = { artwork: decodedArtwork, targets: result.targets };

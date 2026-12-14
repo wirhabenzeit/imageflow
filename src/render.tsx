@@ -1731,6 +1731,8 @@ type SharedPanelRender = {
   index: ReturnType<typeof bookIndex>;
   query: URLSearchParams;
   getError: () => unknown;
+  // False once a newer batch has been asked for: the run stops at its next pause and leaves the page to that batch.
+  current: () => boolean;
 };
 
 // Renders one spread in every layout of the template, carrying its content over the way switching layouts does.
@@ -1794,6 +1796,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
     }) : [];
     if (needed.length) {
       await document.fonts.ready;
+      if (shared && !shared.current()) return;
       // Key by side and planned facing state: different candidates splitting a full spread can move different content
       // onto the opposite page, so each distinct planned facing page is measured on its own.
       const measuredByFacing = new Map<string, FacingPage | undefined>();
@@ -1846,6 +1849,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
     pauseRenderedImages(false);
   }
   await settle(decodable(root));
+  if (shared && !shared.current()) return;
   const containers = root.querySelectorAll<HTMLElement>('.if-spread-container');
   const sheets = previews.map(({ definition, spread, crop }, n) => {
     const { sheet, boxes } = validateSpread(containers[n], spread, template, format, definition, [], []);
@@ -1878,6 +1882,7 @@ async function renderLayouts(root: HTMLElement, book: RenderProject, template: T
   if (offerBlank) sheets.push({ spread: '__blank__', sheet: containers[containers.length - 1].querySelector<HTMLElement>('.if-sheet')! });
   layoutBook(root, sheets, 'layouts', format);
   await finishLayoutPreviews(root, shared?.query);
+  if (shared && !shared.current()) return;
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: anchors.anchors });
 }
 
@@ -2548,7 +2553,8 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
   const state = book.project.cover ?? { definition: '', params: {}, boxes: {}, elements: {} };
   book.view = frameView('layouts');
   root.className = 'if-preview';
-  configureRenderedImages({ ...printPictures('preview'), pixelRatio: 0.5, previewCache: location.pathname + '/picture/' });
+  // The reused panel window configured its pictures once for every batch; cover settings would stay for the spreads after.
+  if (!shared) configureRenderedImages({ ...printPictures('preview'), pixelRatio: 0.5, previewCache: location.pathname + '/picture/' });
   configureRenderedImages({ pictureScopes: book.template.pictureScopes, templateHash: book.template.hash, standIns: true });
   const index = shared?.index ?? bookIndex(book, template, sequence);
   // Each preview places the cover's texts as that layout would: a text kept for another layout shows in its box there.
@@ -2564,6 +2570,7 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
     </div>)}</>));
   if (renderError()) throw renderError();
   await settle(decodable(root));
+  if (shared && !shared.current()) return;
   // As the spreads' previews do (renderLayouts), each flows its texts; a preview has nowhere to report what it finds.
   const containers = root.querySelectorAll<HTMLElement>('.if-spread-container');
   candidates.forEach(({ texts }, n) => flowCoverTexts(covers, book, texts.cover, coverTextBoxes(containers[n]), [], []));
@@ -2571,6 +2578,7 @@ async function renderCoverLayouts(root: HTMLElement, book: RenderProject, templa
     ({ spread: container.dataset.spread!, sheet: container.querySelector<HTMLElement>('.if-cover-sheet')! }));
   layoutBook(root, sheets, 'layouts', { ...resolveFormat(template.format), spreadWidth: cover.geometry.sheet.width });
   await finishLayoutPreviews(root, shared?.query);
+  if (shared && !shared.current()) return;
   publish({ state: 'ready', template: info, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: index.anchors });
 }
 
@@ -2850,9 +2858,11 @@ export async function startRender(root: HTMLElement) {
       let renderError: unknown;
       const react = createRoot(root, { onUncaughtError: (error) => { renderError = error; } });
       let batchRun = 0;
+      // The batch the page is running. The app returns a cancelled capture's window to its pool at once, while that
+      // batch may still be waiting for fonts or pictures; a new batch waits for it, so two never share the root.
+      let running: Promise<unknown> = Promise.resolve();
 
-      const runPanelBatch = async (batchQuery: URLSearchParams, navigate: boolean) => {
-        const myRun = ++batchRun;
+      const runPanelBatch = async (batchQuery: URLSearchParams, navigate: boolean, myRun: number) => {
         if (navigate) {
           resetRenderReady();
           window.imageflowLayoutGeometry = undefined;
@@ -2867,7 +2877,8 @@ export async function startRender(root: HTMLElement) {
         root.className = 'if-preview';
         root.removeAttribute('style');
         if (panelView === 'layouts') {
-          const shared: SharedPanelRender = { react, sequence, index: baseIndex, query: batchQuery, getError: () => renderError };
+          const shared: SharedPanelRender = { react, sequence, index: baseIndex, query: batchQuery, getError: () => renderError,
+            current: () => myRun === batchRun };
           const spreadId = batchQuery.get('spread') ?? '';
           if (spreadId === coverInstance) {
             await renderCoverLayouts(root, book, template, info!, sequence, shared);
@@ -2938,9 +2949,11 @@ export async function startRender(root: HTMLElement) {
         for (const [source, chain] of activeChains) {
           flowText(template, book, source, chain, (spread) => validated.get(spread)!.boxes, (spread, text) => ({ message: text, spread }), [], []);
         }
+        // Spreads mounted only to flow text into stay in React's tree, hidden: the next batch unmounts them with
+        // `react.render(null)`, which fails on a node already taken out of the page.
         for (const container of root.querySelectorAll<HTMLElement>('.if-spread-container')) {
           const id = container.dataset.spread;
-          if (id && id !== coverInstance && !capturedIds.has(id)) container.remove();
+          if (id && id !== coverInstance && !capturedIds.has(id)) container.hidden = true;
         }
         const laidOut: LaidSheet[] = [...validated].filter(([spread]) => capturedIds.has(spread))
           .map(([spread, { sheet }]) => ({ spread, sheet }));
@@ -2952,16 +2965,27 @@ export async function startRender(root: HTMLElement) {
         publish({ state: 'ready', template: info!, pages: sequence.count, units: [], errors: [], warnings: [], flow: {}, anchors: baseIndex.anchors });
       };
 
+      const startPanelBatch = (batchQuery: URLSearchParams, navigate: boolean) => {
+        // Counted before waiting, so the batch still running stops at its next pause instead of finishing.
+        const myRun = ++batchRun;
+        const run = running.then(() => myRun === batchRun ? runPanelBatch(batchQuery, navigate, myRun) : undefined);
+        running = run.catch(() => {});
+        return { run, myRun };
+      };
       window.imageflowRunPanelBatch = async (search: string) => {
+        const { run, myRun } = startPanelBatch(new URLSearchParams(search), true);
         try {
-          await runPanelBatch(new URLSearchParams(search), true);
+          await run;
         } catch (error) {
-          const message = error instanceof Error ? error.message : 'The template could not be rendered.';
-          publish({ state: 'error', message, template: info });
+          if (myRun === batchRun) {
+            const message = error instanceof Error ? error.message : 'The template could not be rendered.';
+            publish({ state: 'error', message, template: info });
+          }
         }
+        if (myRun !== batchRun) return { status: { state: 'error', message: 'Batch superseded.' }, preview: undefined };
         return { status: window.imageflowRenderStatus ?? { state: 'error', message: 'Batch superseded.' }, preview: window.imageflowPreview };
       };
-      await runPanelBatch(query, false);
+      await startPanelBatch(query, false).run;
       return;
     }
     // A book's exterior cover renders on its own.

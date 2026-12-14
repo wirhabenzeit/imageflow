@@ -33,6 +33,9 @@ const idleRenderWindows = new Map<string, IdleRenderWindow>();
 const loadedPanelWindows = new WeakMap<BrowserWindow, string>();
 const renderWindows = new Set<BrowserWindow>();
 const renderWindowQueues = new Map<string, Promise<void>>();
+// A cancelled panel capture returns its window to the pool at once, while its render or crop may still be running on
+// that window (a cancel only ends the wait for it). The next capture on the window waits for it to stop first.
+const unsettledRenderWindows = new WeakMap<BrowserWindow, Promise<void>>();
 
 function forgetRenderWindow(window: BrowserWindow) {
   renderWindows.delete(window);
@@ -172,6 +175,11 @@ async function withRenderedBook<T>(
       runSignal.addEventListener('abort', abort, { once: true });
     });
     const render = async () => {
+      const earlier = unsettledRenderWindows.get(window);
+      if (earlier) {
+        await earlier;
+        unsettledRenderWindows.delete(window);
+      }
       runSignal.throwIfAborted();
       let result: RenderResult;
       if (key && loadedPanelWindows.get(window) === key) {
@@ -207,8 +215,9 @@ async function withRenderedBook<T>(
       }
       return useRender(window, status, preview?.state === 'ready' ? preview.metadata : undefined);
     };
+    const rendering = render();
     try {
-      const value = await Promise.race([cancelled, render()]);
+      const value = await Promise.race([cancelled, rendering]);
       runSignal.throwIfAborted();
       reusable = true;
       return value;
@@ -225,6 +234,7 @@ async function withRenderedBook<T>(
         // A healthy in-page panel runner survives caller cancellation: the next batch replaces its DOM and verifies
         // pixels with a fresh sentinel. Crashes, timeouts, failed captures or incomplete initial loads are destroyed.
         const keepCancelled = !!key && !!signal?.aborted && !lifecycle.signal.aborted && loadedPanelWindows.get(window) === key;
+        if (keepCancelled && !reusable) unsettledRenderWindows.set(window, rendering.then(() => {}, () => {}));
         if ((reusable || keepCancelled) && key) keepRenderWindow(key, window);
         else destroyRenderWindow(window);
       } else {

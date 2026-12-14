@@ -61,6 +61,9 @@ let settings: Settings = { mode: 'preview', pixelRatio: 1, concurrency: 2, timeo
 let running = 0;
 const queue: (() => void)[] = [];
 const pending = new Set<Promise<unknown>>();
+// The picture each pending task draws, and the pictures still waiting for their spread to be shown or for a pause to end.
+const pendingNodes = new Map<Promise<unknown>, HTMLElement>();
+const waiting = new Set<HTMLElement>();
 const restoring = new Set<Promise<void>>();
 const failures = new Map<HTMLElement, RenderedImageFailure>();
 const notes = new Map<HTMLElement, RenderedImageNote[]>();
@@ -100,10 +103,12 @@ const isActive = (node: HTMLElement) => {
 function whenActive(node: HTMLElement, signal: AbortSignal) {
   const active = () => signal.aborted || (pauseCount === 0 && isActive(node));
   if (active()) return Promise.resolve();
+  waiting.add(node);
   return new Promise<void>((resolve) => {
     const check = () => {
       if (!active()) return;
-      activationListeners.delete(check); signal.removeEventListener('abort', check); resolve();
+      activationListeners.delete(check); signal.removeEventListener('abort', check);
+      waiting.delete(node); changed(); resolve();
     };
     activationListeners.add(check); signal.addEventListener('abort', check, { once: true });
     check();
@@ -125,9 +130,21 @@ export function renderedImageState() {
 /** Whether a picture is being drawn now; the purity guards allow the declared rendering work meanwhile. */
 export const renderingImages = () => running > 0;
 
-/** Waits until every picture started so far, and any they start, has finished; returns the failures still on the page. */
+/**
+ * Waits until every picture started so far, and any they start, has finished; returns the failures still on the page.
+ * A picture waiting for a spread that is not shown is not waited for: a capture mounts spreads only to flow text into
+ * them, and their pictures never draw. One whose spread is shown while this waits is waited for again.
+ */
 export async function settleRenderedImages(): Promise<RenderedImageFailure[]> {
-  while (pending.size) await Promise.allSettled([...pending]);
+  const drawing = () => [...pending].filter((task) => {
+    const node = pendingNodes.get(task);
+    return !node || !waiting.has(node) || isActive(node);
+  });
+  for (let busy = drawing(); busy.length; busy = drawing()) {
+    let stop = () => {};
+    await Promise.race([Promise.allSettled(busy), new Promise<void>((resolve) => { stop = () => resolve(); watchers.add(stop); })]);
+    watchers.delete(stop);
+  }
   return [...failures].filter(([node]) => node.isConnected).map(([, failure]) => failure);
 }
 
@@ -489,8 +506,9 @@ export function RenderedImage({ draw, inputs, output, label = 'Picture', alt = '
       fail(timedOut ? messageOf(error) : label + ' could not be rendered: ' + messageOf(error), timedOut);
     }).finally(restored);
     pending.add(task);
+    pendingNodes.set(task, node);
     changed();
-    void task.finally(() => { pending.delete(task); changed(); });
+    void task.finally(() => { pending.delete(task); pendingNodes.delete(task); changed(); });
     return () => {
       controller.abort();
       restored();
