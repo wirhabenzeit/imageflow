@@ -1253,13 +1253,6 @@ export function App() {
   useLayoutEffect(() => { syncStageMetrics(); }, [
     projectInstance, !!summary, tileOrder, zoom, columns, formatWidthMm, formatHeightMm, coverWidthMm, coverHeightMm,
   ]);
-  useEffect(() => {
-    const node = stage.current;
-    if (!node) return;
-    const observer = new ResizeObserver(() => flushSync(() => syncStageMetrics()));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [projectInstance, !!summary]);
   function pageMap() {
     return Object.fromEntries(spreads.map((spread, i) => [spread.id, sequence ? pageNumbers(sequence.spreads[i].page) : [i + 1]]));
   }
@@ -1339,13 +1332,14 @@ export function App() {
     if (resized) pendingAnchor.current ??= viewAnchor.current;
     flushSync(() => syncStageMetrics(resized));
   });
+  // One observer for both, so a resize that changes the canvas and its sheets measures them once. A window resize needs
+  // no listener of its own: it reaches the sheets only through the size of the canvas.
   useEffect(() => {
-    const listener = () => onResize();
-    window.addEventListener('resize', listener);
-    const observer = new ResizeObserver(listener);
+    const observer = new ResizeObserver(() => onResize());
     if (canvas.current) observer.observe(canvas.current);
-    return () => { window.removeEventListener('resize', listener); observer.disconnect(); };
-  }, [projectInstance]);
+    if (stage.current) observer.observe(stage.current);
+    return () => observer.disconnect();
+  }, [projectInstance, !!summary]);
   // The sidebar follows the selection when you select another spread, not on every re-render after an edit,
   // so a list you scrolled elsewhere stays where you left it.
   const revealedThumb = useRef('');

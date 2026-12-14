@@ -49,7 +49,7 @@ try {
     const log = window.__resizeLog = { frames: [] };
     const probe = document.body.appendChild(document.createElement('div'));
     probe.style.cssText = 'position:fixed;left:0;top:0;height:0;visibility:hidden';
-    new ResizeObserver(() => {
+    const observer = new ResizeObserver(() => {
       const stage = document.querySelector('main.canvas .stage');
       const sheets = [...document.querySelectorAll('main.canvas .canvas-sheet')];
       const last = sheets.at(-1);
@@ -77,16 +77,18 @@ try {
           pictureTop: pictureBox.top - tileBox.top, picture: preview.querySelector('img')?.src,
           revision: list.dataset.revision, pictureRevision: tile.dataset.artworkRevision }
       });
-    }).observe(probe);
-    let tick = 0;
-    const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; requestAnimationFrame(step); };
-    requestAnimationFrame(step);
+    });
+    observer.observe(probe);
+    let tick = 0, frame;
+    const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; frame = requestAnimationFrame(step); };
+    frame = requestAnimationFrame(step);
+    log.stop = () => { cancelAnimationFrame(frame); observer.disconnect(); probe.remove(); };
   });
   // Narrower than 1100px the side panels follow the window's width, so the thumbnails change width with the book view.
   for (let width = 1000; width >= 900; width -= 3) { await resize(width); await page.waitForTimeout(12); }
   for (let width = 900; width <= 1090; width += 7) { await resize(width); await page.waitForTimeout(12); }
   await page.waitForTimeout(400);
-  const log = await page.evaluate(() => window.__resizeLog);
+  const log = await page.evaluate(() => { window.__resizeLog.stop(); return { frames: window.__resizeLog.frames }; });
   const bookFrames = log.frames.map((frame) => frame.book);
   assert.ok(new Set(bookFrames.map(({ place }) => place)).size > 5, 'book changed width');
   for (const { width, height, gap, liveSrc, liveDrift } of bookFrames) {
@@ -165,13 +167,15 @@ try {
     const probe = document.body.appendChild(document.createElement('div'));
     probe.style.cssText = 'position:fixed;left:0;top:0;height:0;visibility:hidden';
     // Observed after the app's own observers, so this reads what the frame is about to paint.
-    new ResizeObserver(() => {
+    const observer = new ResizeObserver(() => {
       const now = sheet.getBoundingClientRect();
       log.push({ drift: now.top + fraction * now.height - middle(), sheet: now.height, view: canvas.clientHeight });
-    }).observe(probe);
-    let tick = 0;
-    const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; requestAnimationFrame(step); };
-    requestAnimationFrame(step);
+    });
+    observer.observe(probe);
+    let tick = 0, frame;
+    const step = () => { probe.style.width = (++tick % 2 + 1) + 'px'; frame = requestAnimationFrame(step); };
+    frame = requestAnimationFrame(step);
+    window.__stopPositionLog = () => { cancelAnimationFrame(frame); observer.disconnect(); probe.remove(); };
   });
   const divider = await page.getByRole('separator', { name: 'Resize Assets' }).boundingBox();
   const x = divider.x + divider.width / 2, y = divider.y + divider.height / 2;
@@ -184,7 +188,7 @@ try {
   await page.mouse.up();
   for (let width = 1100; width >= 920; width -= 9) { await resize(width); await page.waitForTimeout(20); }
   await page.waitForTimeout(200);
-  const positions = await page.evaluate(() => window.__positionLog);
+  const positions = await page.evaluate(() => { window.__stopPositionLog(); return window.__positionLog; });
   assert.ok(new Set(positions.map(({ view }) => view)).size > 10, 'the canvas changed height');
   assert.ok(new Set(positions.map(({ sheet }) => Math.round(sheet))).size > 10, 'the sheets changed size');
   const worst = Math.max(...positions.map(({ drift }) => Math.abs(drift)));
