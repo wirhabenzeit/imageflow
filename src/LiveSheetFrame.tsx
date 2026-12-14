@@ -3,7 +3,7 @@ import { renderOrigin } from './desktop';
 import type { SheetMetadata } from './desktop';
 import type { CropPreview, EmptiedBox, InlineEditing } from './BookFrame';
 
-type SheetFrameState = { element?: HTMLIFrameElement; ready?: boolean; hiding?: boolean };
+type SheetFrameState = { element?: HTMLIFrameElement; ready?: boolean; hiding?: boolean; metadata?: SheetMetadata };
 
 /**
  * Live single-spread iframe mounted inside a host CSS Grid sheet slot.
@@ -67,13 +67,14 @@ export function LiveSheetFrame({
     const previous = latest.current.get(id);
     const frame: SheetFrameState = previous?.element === element ? { ...previous } : { element };
     if (event.data.type === 'sheet-geometry') {
+      frame.metadata = event.data.metadata;
       if (latestCrop.current) (event.source as Window).postMessage({ type: 'crop-preview', ...latestCrop.current }, origin);
       (event.source as Window).postMessage({ type: 'busy', busy: latestBusy.current }, origin);
       if (latestEditing.current) {
         if (id !== activeShown) frame.hiding = true;
         (event.source as Window).postMessage({ type: 'inline-editing', key: latestKey.current, ...latestEditing.current }, origin);
       }
-      if (id === activeShown || id === target) onMetadata?.(event.data.metadata, frameProject);
+      if (id === activeShown) onMetadata?.(event.data.metadata, frameProject);
     } else if (event.data.type === 'inline-editing-applied') {
       frame.hiding = false;
       if (id === activeShown && event.data.key === latestKey.current) latestApplied.current?.(event.data.key);
@@ -82,8 +83,9 @@ export function LiveSheetFrame({
     } else {
       return;
     }
-    if (id === target && frame.ready && !frame.hiding) {
+    if (id === target && frame.ready && !frame.hiding && id !== activeShown) {
       setShown(id);
+      if (frame.metadata) onMetadata?.(frame.metadata, frameProject);
       onReady?.(frameProject, spread);
     }
     storeFrame(id, frame);

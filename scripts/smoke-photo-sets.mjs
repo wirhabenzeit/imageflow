@@ -301,6 +301,8 @@ try {
   w = await testBook(app, folder);
   w.on('pageerror', (error) => errors.push(error.message));
   await w.locator(ready).waitFor({ state: 'attached' });
+  await w.locator('.spread-thumb[data-spread="' + spreadId + '"]').click();
+  await w.locator('iframe.canvas-live-frame[data-spread="' + spreadId + '"][data-current][data-ready]').waitFor({ state: 'attached' });
   frame = w.frameLocator(ready);
   await clean();
   assert.equal(await frame.locator('[data-spread="' + spreadId + '"] [data-set="days"]').count(), 4);

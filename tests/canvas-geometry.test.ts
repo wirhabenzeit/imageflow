@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mergeSheetMetadata, projectStageGeometry } from '../src/canvas-geometry';
+import { measureStageSheets, mergeSheetMetadata, projectStageGeometry } from '../src/canvas-geometry';
 import type { SheetMetadata } from '../src/desktop';
 
 test('projectStageGeometry projects normalized sheet metadata onto live stage rectangles', () => {
@@ -51,7 +51,7 @@ test('projectStageGeometry preserves multi-column count and handles empty sheets
   assert.equal(geo?.targets.length, 0);
 });
 
-test('mergeSheetMetadata never lets stale screenshot positions override current book-status positions', () => {
+test('mergeSheetMetadata pairs each sheet strictly with its displayed artwork revision', () => {
   const sheet = (spread: string, boxId: string): SheetMetadata => ({
     spread,
     widthMm: 400,
@@ -60,17 +60,50 @@ test('mergeSheetMetadata never lets stale screenshot positions override current 
     targets: [],
   });
   const oldScreenshot = new Map([['one', { revision: 'rev-1', meta: sheet('one', 'old-box') }]]);
-  const currentStatus = { revision: 'rev-2', sheets: new Map([['one', sheet('one', 'new-box')]]) };
-  const merged = mergeSheetMetadata('rev-2', currentStatus, oldScreenshot, new Map());
-  assert.equal(merged.get('one')?.boxes[0].id, 'new-box', 'current book-status beats stale screenshot');
+  const currentStatus = { revision: 'rev-2', sheets: new Map([['one', sheet('one', 'new-box')], ['two', sheet('two', 'two-new')]]) };
 
+  // While sheet 'one' still displays rev-1 artwork and 'two' has not rendered yet, rev-2 book-status never leaks onto them.
+  const waitingForArtwork = mergeSheetMetadata(new Map([['one', 'rev-1']]), currentStatus, oldScreenshot, new Map());
+  assert.equal(waitingForArtwork.get('one')?.boxes[0].id, 'old-box', 'keeps rev-1 metadata paired with displayed rev-1 artwork');
+  assert.equal(waitingForArtwork.get('two'), undefined, 'publishes no geometry before artwork arrives');
+
+  // Once sheet 'one' displays rev-2 (e.g. live sheet painted), stale rev-1 screenshot cannot override rev-2 metadata.
   const currentLive = new Map([['one', { revision: 'rev-2', meta: sheet('one', 'live-box') }]]);
-  const withLive = mergeSheetMetadata('rev-2', currentStatus, oldScreenshot, currentLive);
+  const withLive = mergeSheetMetadata(new Map([['one', 'rev-2'], ['two', 'rev-2']]), currentStatus, oldScreenshot, currentLive);
   assert.equal(withLive.get('one')?.boxes[0].id, 'live-box', 'current live sheet beats current book-status');
+  assert.equal(withLive.get('two')?.boxes[0].id, 'two-new', 'falls back to current book-status once rev-2 artwork is displayed');
 
-  // While rev-2 book-status is still loading, prior metadata remains available as a fallback, but a current live sheet still wins.
-  const pendingStatus = { revision: 'rev-1', sheets: new Map([['one', sheet('one', 'old-status')], ['two', sheet('two', 'two-old')]]) };
-  const duringLoad = mergeSheetMetadata('rev-2', pendingStatus, oldScreenshot, currentLive);
-  assert.equal(duringLoad.get('one')?.boxes[0].id, 'live-box');
-  assert.equal(duringLoad.get('two')?.boxes[0].id, 'two-old');
+  // Capture metadata at the displayed revision beats status metadata at the same revision.
+  const currentCapture = new Map([['two', { revision: 'rev-2', meta: sheet('two', 'capture-box') }]]);
+  const withCapture = mergeSheetMetadata(new Map([['two', 'rev-2']]), currentStatus, currentCapture, new Map());
+  assert.equal(withCapture.get('two')?.boxes[0].id, 'capture-box', 'current decoded capture beats book-status');
+});
+
+test('measureStageSheets uses resting offsetParent positions unaffected by reorder transforms', () => {
+  const stage = {
+    clientLeft: 0,
+    clientTop: 0,
+    getBoundingClientRect: () => ({ x: 100, y: 50, width: 864, height: 1000 }),
+    querySelectorAll: () => [sheetNode],
+  } as unknown as HTMLElement;
+  // Simulate a FLIP animation shifting getBoundingClientRect() by +300px while resting offsetTop is 32px.
+  const frame = {
+    offsetLeft: 32,
+    offsetTop: 32,
+    offsetWidth: 800,
+    offsetHeight: 400,
+    offsetParent: stage,
+    getBoundingClientRect: () => ({ x: 132, y: 382, width: 800, height: 400 }),
+  } as unknown as HTMLElement;
+  const sheetNode = {
+    dataset: { canvasSpread: 'one' },
+    querySelector: () => frame,
+  } as unknown as HTMLElement;
+
+  const measured = measureStageSheets(stage, 400, 200);
+  assert.equal(measured.length, 1);
+  assert.deepEqual(
+    { spread: measured[0].spread, x: measured[0].x, y: measured[0].y, width: measured[0].width, height: measured[0].height },
+    { spread: 'one', x: 32, y: 32, width: 800, height: 400 },
+  );
 });

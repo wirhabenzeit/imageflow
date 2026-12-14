@@ -254,7 +254,7 @@ export function App() {
   // A photo taken out of its box, while that edit saves and renders: the frames on show empty the box at once (the
   // book rendered again takes a moment on a long book, during which Backspace seemed to do nothing).
   const [emptiedBox, setEmptiedBox] = useState<EmptiedBox & { regions?: Rect[] }>();
-  const format = formatOf(template);
+  const format = useMemo(() => formatOf(template), [template]);
   const [hoverEpoch, setHoverEpoch] = useState(0);
   // The inline editor that is open: for a marked node (a target), or for a box or element itself (`owner`).
   // `session` names one opening of an editor: it stays while the node the editor is anchored to is renamed (`key`), so
@@ -501,18 +501,43 @@ export function App() {
     artworkScope, tileOrder, columns ? 4 : 2, columns ? 900 : 2400, inputs,
   );
   useSheetMotion(stage, tileOrder);
+  const liveSpread = editing?.spread ?? elementEditor?.spread ?? cropping?.spread ?? (coverPicked && coverShown && coverGeometry ? coverInstance : spread?.id);
+  const liveActive = !holdPreview && !!liveSpread && (liveSpread !== coverInstance || !!coverDefinition);
+  if (liveReadyRef.current && (!liveActive || liveReadyRef.current.spread !== liveSpread)) {
+    liveReadyRef.current = undefined;
+  }
+  useEffect(() => {
+    setLiveReady((previous) => previous && (!liveActive || previous.spread !== liveSpread) ? undefined : previous);
+  }, [liveActive, liveSpread]);
+  const displayedRevisions = useMemo(() => {
+    const revisions = new Map<string, string>();
+    if (canvasPictures) {
+      for (const [id, picture] of canvasPictures) revisions.set(id, picture.revision);
+    }
+    if (liveActive && liveSpread && liveReady?.spread === liveSpread) {
+      revisions.set(liveSpread, liveReady.project);
+    }
+    return revisions;
+  }, [canvasPictures, liveActive, liveSpread, liveReady]);
   const sheetMetadata = useMemo(
-    () => mergeSheetMetadata(summary?.id, statusMetadata, captureMetadata, liveMetadata),
-    [summary?.id, statusMetadata, captureMetadata, liveMetadata],
+    () => mergeSheetMetadata(displayedRevisions, statusMetadata, captureMetadata, liveMetadata),
+    [displayedRevisions, statusMetadata, captureMetadata, liveMetadata],
   );
-  const sheetInteractive = (id: string | undefined) =>
-    !!summary && (readyId.current === summary.id || (!!id && ((liveReadyRef.current?.project === summary.id && liveReadyRef.current.spread === id) || (liveReady?.project === summary.id && liveReady.spread === id))));
+  const sheetInteractive = (id: string | undefined) => {
+    if (!summary || !id) return false;
+    if (id === coverInstance && !coverDefinition) return readyId.current === summary.id;
+    if (liveActive && id === liveSpread) {
+      const liveShown = liveReadyRef.current?.spread === id ? liveReadyRef.current.project
+        : liveReady?.spread === id ? liveReady.project : undefined;
+      if (liveShown !== undefined) return liveShown === summary.id;
+    }
+    return canvasPictures?.get(id)?.revision === summary.id;
+  };
   const geometry = useMemo(
     () => projectStageGeometry(stageMetrics.width, stageMetrics.height, stageMetrics.sheets, sheetMetadata, columns),
     [stageMetrics, sheetMetadata, columns],
   );
   geometryRef.current = geometry;
-  const liveSpread = editing?.spread ?? elementEditor?.spread ?? cropping?.spread ?? (coverPicked && coverShown && coverGeometry ? coverInstance : spread?.id);
   const canvasInteractive = canvasReady || (!holdPreview && render?.state !== 'error' && sheetInteractive(liveSpread));
   function thumbRect(id: string) {
     const list = thumbList.current;
@@ -1140,7 +1165,7 @@ export function App() {
   function bookPictures(pictures: PictureStatus, id: string) {
     if (!acceptCandidate(id) && readyId.current !== id) return;
     setCheck((previous) => !previous || previous.id !== id ? previous : { ...previous, pictures: pictures.pending,
-      errors: [...previous.errors.filter(({ code }) => code !== 'rendered-image-failed'), ...pictures.errors] });
+      errors: [...previous.errors.filter(({ code }) => code !== 'rendered-image-failed' && code !== 'photo-render-failed'), ...pictures.errors] });
   }
   const checkCurrent = !!check && check.id === summary?.id;
   // The book view draws the cover as its first sheet, so its status has the cover's findings too.
@@ -1184,7 +1209,10 @@ export function App() {
         setStatusMetadata({ revision: event.project, sheets: new Map(event.sheets.map((sheet) => [sheet.spread, sheet])) });
         setLiveMetadata((previous) => {
           const kept = new Map<string, RevisionedSheetMetadata>();
-          for (const [id, entry] of previous) if (entry.revision === event.project) kept.set(id, entry);
+          const shown = liveReadyRef.current;
+          for (const [id, entry] of previous) {
+            if (entry.revision === event.project || (shown?.spread === id && shown.project === entry.revision)) kept.set(id, entry);
+          }
           return kept;
         });
       }
@@ -1197,16 +1225,18 @@ export function App() {
   useEffect(() => {
     if (summary?.id && !holdPreview && readyId.current !== summary.id) void api?.requestBookStatus(summary.id);
   }, [api, summary?.id, holdPreview]);
+  const formatWidthMm = format?.spreadWidth;
+  const formatHeightMm = format?.height;
+  const coverWidthMm = coverGeometry?.geometry.sheet.width;
+  const coverHeightMm = coverGeometry
+    ? (!coverDefinition ? Math.min(coverGeometry.geometry.sheet.height, coverPlaceholderHeight) : coverGeometry.geometry.sheet.height)
+    : undefined;
   // Measure live CSS Grid sheet rectangles in `stage` coordinates so hit testing, view anchoring and floating editors
   // stay locked to the sheets at every resize, zoom level and column layout.
   const syncStageMetrics = useEffectEvent((force = false) => {
     const node = stage.current;
-    if (!node || !format) return;
-    const coverHeightMm = coverGeometry
-      ? (!coverDefinition ? Math.min(coverGeometry.geometry.sheet.height, coverPlaceholderHeight) : coverGeometry.geometry.sheet.height)
-      : undefined;
-    const sheets = measureStageSheets(node, format.spreadWidth, format.height,
-      coverGeometry?.geometry.sheet.width, coverHeightMm);
+    if (!node || !formatWidthMm || !formatHeightMm) return;
+    const sheets = measureStageSheets(node, formatWidthMm, formatHeightMm, coverWidthMm, coverHeightMm);
     const width = node.offsetWidth, height = node.offsetHeight;
     const viewWidth = canvas.current?.clientWidth ?? 0, viewHeight = canvas.current?.clientHeight ?? 0;
     setStageMetrics((previous) => {
@@ -1218,7 +1248,9 @@ export function App() {
       return { width, height, viewWidth, viewHeight, sheets };
     });
   });
-  useLayoutEffect(() => { syncStageMetrics(); }, [tileOrder, zoom, columns, format, coverGeometry, !!coverDefinition, summary?.id]);
+  useLayoutEffect(() => { syncStageMetrics(); }, [
+    projectInstance, !!summary, tileOrder, zoom, columns, formatWidthMm, formatHeightMm, coverWidthMm, coverHeightMm,
+  ]);
   useEffect(() => {
     const node = stage.current;
     if (!node) return;
@@ -1788,7 +1820,7 @@ export function App() {
   }
   // The sheet as printed, which says how sharp the cropped photo prints: the cover has its own size and output.
   const cropPrint = !cropping ? undefined : cropping.spread === coverInstance ? coverGeometry && { width: coverGeometry.geometry.sheet.width, resolution: coverGeometry.geometry.output.resolution }
-    : template && { width: formatOf(template)!.spreadWidth, resolution: template.format.output.resolution };
+    : template && format && { width: format.spreadWidth, resolution: template.format.output.resolution };
   const cropBox = cropping ? boxDeclaration(templateOf(cropping.spread)?.spreads[cropping.layout], scopeSpread(sheetById(cropping.spread), cropping.page), cropping.box) : undefined;
   const cropAttached = cropping && template ? attachedEdits(ownerTarget(cropping.spread, { type: 'photo', id: cropping.box, page: cropping.page }), { type: 'photo', id: cropping.box, page: cropping.page }) : [];
   function cropBlocked(spread: string, box: string, page?: PageSide) {
@@ -1803,7 +1835,7 @@ export function App() {
   // with its other settings in the crop toolbar; an element with its own editor opens that; anything else opens its
   // popover. The sidebar's list of a spread's boxes and elements opens the same editors, also for empty ones.
   function openOwner(spread: string, owner: Owner) {
-    if (!sheetInteractive(spread)) {
+    if (!summary || (readyId.current !== summary.id && !sheetInteractive(spread))) {
       setNotice('The book preview is updating; try again in a moment.');
       return;
     }
@@ -1843,7 +1875,7 @@ export function App() {
     geometry?.targets.some((target) => target.caption === box && target.spread === spread && target.page === page)
       || printsCaption(captionBoxes, layout === undefined ? undefined : boxDeclaration(templateOf(spread)?.spreads[layout], scopeSpread(sheetById(spread), page), box, { beyondMax: true })?.parameters);
   function openCaption(spread: string, box: string, page?: PageSide) {
-    const ready = sheetInteractive(spread);
+    const ready = !!summary && (readyId.current === summary.id || sheetInteractive(spread));
     openOwner(spread, { type: 'photo', id: box, page });
     if (ready) setCaptionRequest((last) => ({ spread, box, page, at: (last?.at ?? 0) + 1 }));
   }
@@ -2096,13 +2128,15 @@ export function App() {
     fileDrop.done();
     if (event.dataTransfer.types.includes(spreadMime)) return;
     if (!api || !writable || busy || !summary) return;
-    if (readyId.current !== summary.id && !sheetInteractive(locate(event, event.dataTransfer.types).sheet)) return;
+    const located = locate(event, event.dataTransfer.types);
     if (event.dataTransfer.types.includes(layoutMime)) {
+      if (readyId.current !== summary.id && !sheetInteractive(located.sheet)) return;
       const { sheet, side } = locate(event);
       const definition = event.dataTransfer.getData(layoutMime);
       if (sheet && template && (definition === '__blank__' || Object.hasOwn(sheetTemplate(template, sheet).spreads, definition))) applyEditorLayout(sheet, definition === '__blank__' ? undefined : definition, side);
       return;
     }
+    if (located.sheet ? !sheetInteractive(located.sheet) : readyId.current !== summary.id) return;
     if (event.dataTransfer.types.includes(photosMime)) {
       const { sheet, box, setTarget } = locate(event, event.dataTransfer.types);
       try {
@@ -2450,7 +2484,7 @@ export function App() {
   const editInspectorCaption = useLiveCallback((box: string) => { if (activeSheet) { reveal(activeSheet.id); openCaption(activeSheet.id, box, activePage); } });
   const targetsKey = JSON.stringify(inspectorTargets(geometry?.targets ?? [], activeSheet?.id, activePage));
   const panelTargets: InspectorTarget[] = useMemo(() => JSON.parse(targetsKey), [targetsKey]);
-  const targetsStale = !!activeSheet && shownLayouts.current[activeSheet.id] !== layoutOf(activeSheet);
+  const targetsStale = !!activeSheet && (!sheetInteractive(activeSheet.id) || shownLayouts.current[activeSheet.id] !== layoutOf(activeSheet));
   const sourcesPanel = useMemo(() => (summary && <Sources view={sourcesView} summary={summary} tab={sourceTab} setTab={setSourceTab}
           selected={selectedSource ? { [selectedSource.kind]: selectedSource.id } : {}} choose={chooseSource}
           failure={setError} changed={adoptSource} sourceAction={runSourceAction} usage={usage} writable={writable} busy={!!busy} importSources={importSources} quickLook={setQuick}
@@ -2707,7 +2741,7 @@ export function App() {
                 // A held editor blocks clicks while the preview is out of date. A click on another field that replays once
                 // the held one applied its text (InlineTextEditor) opens that field when the book shows the save: the held
                 // editor's context then differs only by its own change.
-                const showsCurrent = (canvasReady && readyId.current === summary?.id) || sheetInteractive(sheet);
+                const showsCurrent = sheetInteractive(sheet);
                 if (!current || (blockedInline && (!showsCurrent || (target && targetKey(target) === editing?.key)))) return;
                 if (top) setFocusBox({ box: top.id, at: Date.now() });
                 // What is drawn on top decides: a box or element opens its own editor there (see openOwner). A smaller

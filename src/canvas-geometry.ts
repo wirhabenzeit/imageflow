@@ -4,35 +4,31 @@ export type StageSheetRect = Rect & { spread: string; widthMm: number; heightMm:
 export type RevisionedSheetMetadata = { revision: string; meta: SheetMetadata };
 
 /**
- * Merges normalized per-sheet metadata from `book-status`, canvas WebP captures and the active live sheet iframe.
- * Current-revision entries always beat stale-revision entries, so a stale screenshot from before a layout change can
- * never override current `book-status` boxes on either selected or unselected spreads.
+ * Merges normalized per-sheet metadata for each sheet strictly matching the revision of its currently displayed
+ * artwork (live sheet iframe or decoded canvas bitmap). Metadata from another revision — including a newer
+ * `book-status` run whose replacement artwork has not arrived or decoded yet — is never paired with stale artwork.
  */
 export function mergeSheetMetadata(
-  currentRevision: string | undefined,
+  displayedRevisions: ReadonlyMap<string, string>,
   status: { revision?: string; sheets: ReadonlyMap<string, SheetMetadata> },
   captures?: ReadonlyMap<string, RevisionedSheetMetadata>,
   live?: ReadonlyMap<string, RevisionedSheetMetadata>,
 ): Map<string, SheetMetadata> {
   const merged = new Map<string, SheetMetadata>();
-  const statusCurrent = !!currentRevision && status.revision === currentRevision;
-  if (!statusCurrent) {
-    // While the new revision is still loading, fall back to prior metadata so overlays stay steady.
-    for (const [id, meta] of status.sheets) merged.set(id, meta);
-    if (captures) for (const [id, entry] of captures) merged.set(id, entry.meta);
-    if (live) for (const [id, entry] of live) merged.set(id, entry.meta);
-  }
-  if (statusCurrent) {
-    for (const [id, meta] of status.sheets) merged.set(id, meta);
-  }
-  if (currentRevision && captures) {
-    for (const [id, entry] of captures) {
-      if (entry.revision === currentRevision) merged.set(id, entry.meta);
+  for (const [id, revision] of displayedRevisions) {
+    const liveEntry = live?.get(id);
+    if (liveEntry && liveEntry.revision === revision) {
+      merged.set(id, liveEntry.meta);
+      continue;
     }
-  }
-  if (currentRevision && live) {
-    for (const [id, entry] of live) {
-      if (entry.revision === currentRevision) merged.set(id, entry.meta);
+    const captureEntry = captures?.get(id);
+    if (captureEntry && captureEntry.revision === revision) {
+      merged.set(id, captureEntry.meta);
+      continue;
+    }
+    if (status.revision === revision) {
+      const statusMeta = status.sheets.get(id);
+      if (statusMeta) merged.set(id, statusMeta);
     }
   }
   return merged;
@@ -40,29 +36,60 @@ export function mergeSheetMetadata(
 
 const pxPerMm = 96 / 25.4;
 
+function restingOrigin(element: HTMLElement, ancestor: HTMLElement): { x: number; y: number } | undefined {
+  let x = 0, y = 0;
+  let current: HTMLElement | null = element;
+  while (current && current !== ancestor) {
+    x += current.offsetLeft;
+    y += current.offsetTop;
+    const parent = current.offsetParent as HTMLElement | null;
+    if (!parent) return undefined;
+    if (parent !== ancestor) {
+      x += parent.clientLeft;
+      y += parent.clientTop;
+    }
+    current = parent;
+  }
+  return current === ancestor ? { x, y } : undefined;
+}
+
 /**
- * Reads every laid-out `.canvas-sheet-frame` inside `stage` in `stage`-relative CSS pixels.
- * Because `.stage` and its CSS Grid already apply `--canvas-zoom` and `--canvas-columns`,
- * the measured rectangles are exact at every resize, zoom level and grid mode with no scaling math.
+ * Reads every laid-out `.canvas-sheet-frame` inside `stage` in `stage`-relative resting CSS pixels.
+ * Walking `offsetParent` yields layout positions unaffected by Web Animations API reorder transforms;
+ * `.stage` and its CSS Grid already apply `--canvas-zoom` and `--canvas-columns`.
  */
 export function measureStageSheets(stage: HTMLElement | null, defaultWidthMm: number, defaultHeightMm: number,
   coverWidthMm?: number, coverHeightMm?: number): StageSheetRect[] {
   if (!stage) return [];
-  const origin = stage.getBoundingClientRect();
+  let origin: DOMRect | undefined;
   const sheets: StageSheetRect[] = [];
   for (const node of stage.querySelectorAll<HTMLElement>('.canvas-sheet[data-canvas-spread]')) {
     const spread = node.dataset.canvasSpread;
     const frame = node.querySelector<HTMLElement>('.canvas-sheet-frame');
     if (!spread || !frame) continue;
-    const box = frame.getBoundingClientRect();
-    if (box.width <= 0 || box.height <= 0) continue;
+    const resting = restingOrigin(frame, stage);
+    let x: number, y: number, width: number, height: number;
+    if (resting) {
+      x = resting.x;
+      y = resting.y;
+      width = frame.offsetWidth;
+      height = frame.offsetHeight;
+    } else {
+      origin ??= stage.getBoundingClientRect();
+      const box = frame.getBoundingClientRect();
+      x = box.x - origin.x;
+      y = box.y - origin.y;
+      width = box.width;
+      height = box.height;
+    }
+    if (width <= 0 || height <= 0) continue;
     const isCover = spread === '.cover';
     sheets.push({
       spread,
-      x: box.x - origin.x,
-      y: box.y - origin.y,
-      width: box.width,
-      height: box.height,
+      x,
+      y,
+      width,
+      height,
       widthMm: isCover && coverWidthMm ? coverWidthMm : defaultWidthMm,
       heightMm: isCover && coverHeightMm ? coverHeightMm : defaultHeightMm,
     });

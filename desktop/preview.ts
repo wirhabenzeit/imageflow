@@ -471,6 +471,8 @@ export async function runBookStatus(
   let abort = () => {};
   let failed = () => {};
   let statusSent = false;
+  let picturesSettled = false;
+  let lastPictureErrors: Issue[] = [];
   try {
     signal.throwIfAborted();
     const address = URL.parse(url);
@@ -486,14 +488,18 @@ export async function runBookStatus(
     let last = Date.now();
     stop = setInterval(() => {
       if (Date.now() - last > idleMs) {
-        lifecycle.abort(new PreviewError('render-timeout', 'Timed out rendering the book: nothing finished drawing for ' + idleMs / 1000 + ' s.'));
+        lifecycle.abort(new PreviewError('render-timeout', statusSent
+          ? 'Timed out drawing pictures: nothing finished drawing for ' + idleMs / 1000 + ' s.'
+          : 'Timed out rendering the book: nothing finished drawing for ' + idleMs / 1000 + ' s.'));
       } else if (!host.isDestroyed()) {
         void host.webContents.executeJavaScript('globalThis.imageflowRenderActivity || 0').then((at: unknown) => {
           if (typeof at === 'number' && at > last) last = at;
         }, () => {});
       }
     }, 1000);
-    failed = () => lifecycle.abort(new PreviewError('render-failed', 'The book renderer stopped before it was ready.'));
+    failed = () => lifecycle.abort(new PreviewError('render-failed', statusSent
+      ? 'The book renderer stopped while drawing pictures.'
+      : 'The book renderer stopped before it was ready.'));
     host.webContents.once('render-process-gone', failed);
     host.once('closed', failed);
     const cancelled = new Promise<never>((_, reject) => {
@@ -533,22 +539,40 @@ export async function runBookStatus(
       last = Date.now();
       statusSent = true;
       callbacks.onStatus(status, sheets);
-      if (status.state !== 'ready') return;
+      if (status.state !== 'ready') {
+        picturesSettled = true;
+        return;
+      }
       // Stream `<RenderedImage>` and custom photo-render progress until every picture settles, then release the hidden window.
       while (!runSignal.aborted) {
         const update: { pending: number; errors: Issue[] } | null = await host.webContents.executeJavaScript(
           'window.imageflowNextPictures ? window.imageflowNextPictures() : null',
         );
-        if (runSignal.aborted || !update) break;
+        if (runSignal.aborted) break;
+        if (!update) {
+          picturesSettled = true;
+          break;
+        }
         last = Date.now();
+        lastPictureErrors = update.errors;
         callbacks.onPictures(update);
-        if (update.pending === 0) break;
+        if (update.pending === 0) {
+          picturesSettled = true;
+          break;
+        }
       }
     })()]);
   } catch (error) {
-    if (signal.aborted || statusSent) return;
+    if (signal.aborted) return;
     const message = error instanceof Error ? error.message : 'The book renderer stopped before it was ready.';
-    callbacks.onStatus({ state: 'error', message });
+    if (!statusSent) {
+      callbacks.onStatus({ state: 'error', message });
+    } else if (!picturesSettled) {
+      callbacks.onPictures({
+        pending: 0,
+        errors: [...lastPictureErrors, { message, code: 'rendered-image-failed' }],
+      });
+    }
   } finally {
     if (stop) clearInterval(stop);
     runSignal.removeEventListener('abort', abort);

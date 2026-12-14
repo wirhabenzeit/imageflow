@@ -69,16 +69,16 @@ export function useCanvasArtwork(
       for (const [id, picture] of current) {
         if (picture.revision === prior.revision && inputs.local.has(id) && inputs.local.get(id) === prior.local.get(id)) {
           current.set(id, { ...picture, revision: project });
-        }
-      }
-      for (const [id, entry] of meta) {
-        if (entry.revision === prior.revision && inputs.local.has(id) && inputs.local.get(id) === prior.local.get(id)) {
-          meta.set(id, { ...entry, revision: project });
+          const entry = meta.get(id);
+          if (entry && entry.revision === prior.revision) meta.set(id, { ...entry, revision: project });
         }
       }
     }
+    for (const id of [...current.keys()]) {
+      if (!inputs.local.has(id)) current.delete(id);
+    }
     for (const id of [...meta.keys()]) {
-      if (!inputs.local.has(id)) meta.delete(id);
+      if (!inputs.local.has(id) || !current.has(id)) meta.delete(id);
     }
     previous.current = inputs;
     if (prior !== inputs) setCache({ scope, pictures: new Map(current), metadata: new Map(meta) });
@@ -122,7 +122,7 @@ export function useCanvasArtwork(
         failed.add(ids[0]);
         return 'failed';
       }
-      for (const sheet of batch.sheets) meta.set(sheet.spread, { revision: project, meta: sheet });
+      const batchSheets = new Map(batch.sheets.map((sheet) => [sheet.spread, sheet]));
       await Promise.all(batch.artwork.map(async ({ id, bytes, mimeType }) => {
         const src = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeType }));
         const image = new Image();
@@ -132,6 +132,9 @@ export function useCanvasArtwork(
         ownedUrls.current.add(src);
         current.delete(id);
         current.set(id, { revision: project, src, pixels: image.naturalWidth * image.naturalHeight, maxWidth });
+        const sheet = batchSheets.get(id);
+        if (sheet) meta.set(id, { revision: project, meta: sheet });
+        else meta.delete(id);
       }));
       if (disposed) return 'stale';
       let pixels = [...current.values()].reduce((sum, entry) => sum + entry.pixels, 0);
@@ -139,6 +142,7 @@ export function useCanvasArtwork(
         if (current.size <= retainedSheets && pixels <= canvasPixelBudget) break;
         if (near.has(id)) continue;
         current.delete(id);
+        meta.delete(id);
         pixels -= picture.pixels;
       }
       setCache({ scope, pictures: new Map(current), metadata: new Map(meta) });
