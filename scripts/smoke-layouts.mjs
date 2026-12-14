@@ -31,8 +31,14 @@ try {
     ipcMain.handle(channel, async (...args) => {
       globalThis.__layoutCalls++;
       const gate = globalThis.__layoutGate;
-      if (gate) await gate;
-      return original(...args);
+      if (gate) {
+        globalThis.__layoutStarted();
+        await gate;
+      }
+      const result = await original(...args);
+      // Corrupt one tile of the held batch. The Inspector must discard the entire batch and retry.
+      if (gate && result?.artwork?.length) result.artwork[0].bytes = new Uint8Array([0]);
+      return result;
     });
   }, 'document:layout-artwork');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
@@ -112,7 +118,10 @@ try {
       [option.getAttribute('aria-label'), option.querySelector('img')]));
   });
   // Hold the next layout capture so the transition is checked even on a fast computer.
-  await app.evaluate(() => { globalThis.__layoutGate = new Promise((resolve) => { globalThis.__releaseLayouts = resolve; }); });
+  await app.evaluate(() => {
+    globalThis.__layoutStartedPromise = new Promise(resolve => { globalThis.__layoutStarted = resolve; });
+    globalThis.__layoutGate = new Promise(resolve => { globalThis.__releaseLayouts = resolve; });
+  });
   await w.locator('.spread-thumb[data-spread="last-notes"]').click();
   await w.waitForFunction(() => {
     const grid = document.querySelector('.layout-picker[aria-busy="true"]');
@@ -150,8 +159,14 @@ try {
     'Pending artwork placeholders stay fully opaque');
   assert.equal(pendingLayout.painted, true, 'Retained artwork stays painted while the next capture is pending');
   assert.equal(await w.locator('iframe.book-frame-layouts').count(), 0, 'Layout previews are host artwork, not iframes');
+  const callsBeforeRetry = await app.evaluate(async () => {
+    await globalThis.__layoutStartedPromise;
+    return globalThis.__layoutCalls;
+  });
   await app.evaluate(() => { const release = globalThis.__releaseLayouts; globalThis.__layoutGate = null; release?.(); });
   await layoutReady('last-notes');
+  assert.equal(await app.evaluate(() => globalThis.__layoutCalls), callsBeforeRetry + 1,
+    'A corrupt preview triggers one replacement capture before the grid becomes ready');
   const settledLayout = await measurePicker();
   assert.equal(await picker.getAttribute('aria-busy'), null, 'The picker is ready once its artwork is captured');
   assert.equal(settledLayout.spread, 'last-notes');

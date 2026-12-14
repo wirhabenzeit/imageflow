@@ -130,7 +130,7 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
     if (hold || !pending) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    async function load() {
+    async function load(retryDecode = true) {
       const result = await window.imageflow?.layoutArtwork(summary.id, spread.id, page).catch(() => null);
       if (cancelled) return;
       if (result && 'stale' in result) {
@@ -152,8 +152,10 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
       }));
       if (cancelled || !decoded.every(Boolean)) {
         for (const { src } of decodedArtwork) URL.revokeObjectURL(src);
-        // A batch that did not decode is never cached: it would stand in for this page's previews until the key changed.
-        if (!cancelled) setCapture({ key, scope });
+        if (cancelled) return;
+        // Keep the last good tiles painted for one fresh capture, then fall back to labels.
+        if (retryDecode) timer = setTimeout(() => void load(false), 60);
+        else setCapture({ key, scope });
         return;
       }
       const decodedBatch: DecodedLayoutBatch = { artwork: decodedArtwork, targets: result.targets };
