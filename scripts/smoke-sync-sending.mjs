@@ -47,7 +47,7 @@ try {
   await writeFile(index, (await readFile(index, 'utf8')) + '\n// This Mac’s own template.\n');
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false }); });
   const page = await testBook(app, bookFolder);
-  await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor({ timeout: 30000 });
+  await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor({ timeout: 30000 });
   // A lineage ID, as every saved book has: a first sync otherwise gives it one, which reloads the book.
   const saved = await page.evaluate(async () => {
     const { value } = await window.imageflow.currentProject();

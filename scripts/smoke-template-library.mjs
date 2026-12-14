@@ -38,7 +38,7 @@ const shown = (text) => app.evaluate((_electron, text) => new Promise((resolve) 
 }), text);
 // The sites an open book's editors may reach now, asking as the app would.
 const editorNetwork = (page) => page.evaluate(async () => {
-  const frame = [...document.querySelectorAll('iframe.book-frame-book[data-ready]:not([aria-hidden="true"])')].at(-1);
+  const frame = [...document.querySelectorAll('iframe.canvas-live-frame[data-ready]:not([aria-hidden="true"])')].at(-1);
   const result = await window.imageflow.editorNetwork(new URL(frame.src).pathname.split('/').at(-1), ['https://tiles.openfreemap.org']);
   if ('error' in result) throw new Error(result.error);
   return result.value.origins;
@@ -167,22 +167,24 @@ try {
   await assert.rejects(stat(join(book, 'template', 'library.json')));
   assert.equal(await readFile(join(book, 'template', 'index.tsx'), 'utf8'), retitled('1.0.0'));
   const editor = await windowAt('imageflow://editor/');
-  await editor.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await editor.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   assert.equal(await editor.locator('.spread-thumb').count(), tour.length);
   // The book's template is the version allowed at import, so its editors go online without asking.
   await answer(1);
   assert.deepEqual(await editorNetwork(editor), ['https://tiles.openfreemap.org']);
   assert.deepEqual(await messages(), []);
   // A map spread, with its editor open while the trust changes.
-  const unmapped = await editor.locator('iframe.book-frame-book[data-current][data-ready]').getAttribute('src');
+  const unmapped = await editor.locator('iframe.canvas-live-frame[data-current][data-ready]').getAttribute('src');
   const journey = JSON.parse(await readFile(join(book, 'project.json'), 'utf8'));
   journey.spreads.splice(1, 0, { id: 'map-spread', definition: 'map' });
   await writeFile(join(book, 'project.json'), JSON.stringify(journey, null, 2) + '\n');
   await editor.waitForFunction((src) => {
-    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return frame && frame.getAttribute('src') !== src;
   }, unmapped);
-  const mapElement = editor.frameLocator('iframe.book-frame-book[data-current]').locator('[data-spread="map-spread"] [data-element="map"]');
+  await editor.locator('.spread-thumb[data-spread="map-spread"]').click();
+  await editor.locator('iframe.canvas-live-frame[data-spread="map-spread"][data-current][data-ready]').waitFor();
+  const mapElement = editor.frameLocator('iframe.canvas-live-frame[data-current]').locator('[data-spread="map-spread"] [data-element="map"]');
   await mapElement.scrollIntoViewIfNeeded();
   const mapBox = await mapElement.boundingBox();
   await clickPage(editor, mapBox.x + mapBox.width * .4, mapBox.y + mapBox.height / 2);
@@ -214,10 +216,10 @@ try {
   await settings.waitForFunction(() => !globalThis.document.querySelector('.template-settings input[type="checkbox"]:checked'));
   assert.equal(await editorReach(), 'allowed', 'the open editor keeps the sites of a book made here');
   await editor.getByRole('toolbar', { name: 'Edit map' }).getByRole('button', { name: 'Done', exact: true }).click();
-  const unchanged = await editor.locator('iframe.book-frame-book[data-current][data-ready]').getAttribute('src');
+  const unchanged = await editor.locator('iframe.canvas-live-frame[data-current][data-ready]').getAttribute('src');
   await writeFile(join(book, 'template', 'index.tsx'), retitled('1.1.0'));
   await editor.waitForFunction((src) => {
-    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return frame && frame.getAttribute('src') !== src;
   }, unchanged);
   assert.deepEqual(await editorNetwork(editor), ['https://tiles.openfreemap.org']);
@@ -230,7 +232,7 @@ try {
     const responses = [0];
     dialog.showMessageBox = async (...args) => { globalThis.messages.push(args.at(-1)); return { response: responses.shift() ?? 1, checkboxChecked: false }; };
   });
-  const trusted = await editor.locator('iframe.book-frame-book[data-current][data-ready]').getAttribute('src');
+  const trusted = await editor.locator('iframe.canvas-live-frame[data-current][data-ready]').getAttribute('src');
   // The item is in the Book menu, and only a trusted book offers it.
   const stopTrusting = async (expected) => {
     for (let attempt = 0; ; attempt++) {
@@ -247,7 +249,7 @@ try {
   });
   await shown('Stop trusting this book’s template?');
   await editor.waitForFunction((src) => {
-    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return frame && frame.getAttribute('src') !== src;
   }, trusted);
   await stopTrusting(false);
@@ -270,7 +272,7 @@ try {
   await settings.getByRole('button', { name: 'Move to Trash' }).click();
   await travelEntry.waitFor({ state: 'detached' });
   await reloadBook(editor);
-  await editor.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await editor.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   assert.equal(await editor.locator('.spread-thumb').count(), tour.length + 1, 'the starting spreads and the map spread');
 
   // New Book starts the built-in starter with its starting spreads (the default) or empty. Neither copies the sample's

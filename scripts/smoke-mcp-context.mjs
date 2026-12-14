@@ -89,8 +89,8 @@ try {
   assert.equal(preview.data.image.side, 'page');
   assert.deepEqual(preview.data.image.page, { number: 1 });
   assert.ok(preview.response.content.some((item) => item.type === 'image'));
-  const ready = () => one.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
-  const artwork = () => one.frameLocator('iframe.book-frame-book[data-current][data-ready]');
+  const ready = () => one.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
+  const artwork = () => one.frameLocator('iframe.canvas-live-frame[data-current][data-ready]');
   async function clickArtwork(selector) {
     const target = artwork().locator(selector);
     await target.scrollIntoViewIfNeeded();
@@ -154,7 +154,7 @@ try {
 
   // Identical titles stay distinguishable, and focus never redirects a mutation.
   const two = await testBook(app, second);
-  await two.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await two.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   const listed = (await good('list_books')).projects;
   assert.equal(listed.length, 2);
   assert.ok(listed.every((book) => book.title === 'Same title'));

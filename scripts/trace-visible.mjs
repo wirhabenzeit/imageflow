@@ -66,7 +66,7 @@ try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(60000);
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === 'imageflow://editor/'); window.setContentSize(1500, 1000); window.show(); window.focus(); });
-  const ready = '.book-frame-book[data-current][data-ready]';
+  const ready = '.canvas-live-frame[data-current][data-ready]';
   await w.locator(ready).waitFor();
   // Thumbnails, map tiles and the background cover first, so they do not land in the scenarios.
   await wait(15000);

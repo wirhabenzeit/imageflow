@@ -28,6 +28,8 @@ export const coverFormatSchema = z.strictObject({
 });
 
 export type CoverFormat = z.infer<typeof coverFormatSchema>;
+// Height (mm) of the placeholder strip shown in the editor for a cover without a layout yet.
+export const coverPlaceholderHeight = 40;
 type CoverWidths = z.infer<typeof widths>;
 type CoverRegion = 'backFlap' | 'back' | 'spine' | 'front' | 'frontFlap';
 type PageCount = PrintFormat['structure']['pageCount'];

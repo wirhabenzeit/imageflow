@@ -32,7 +32,7 @@ const command = async (page, id) => {
 try {
   await createRouteFixture(book);
   const page = await testBook(app, book);
-  const ready = () => page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  const ready = () => page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   await ready();
   // Native text Undo must leave the book's history and stored content intact.
   await page.locator('.source-photo[data-id="segla"]').click();

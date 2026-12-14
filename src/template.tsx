@@ -14,7 +14,8 @@ import { presentationPhotoSource } from './presentation-model';
 import { proofPhotoPixels } from './proof-sheet';
 import { coverInstance, identifier, pageSides, renderView, scopeSpread, values } from './project';
 import type { CoverState, PageSide, Photo, ProjectFile, RenderProject, RenderView, SpreadState, Values } from './project';
-import { coverFormatSchema, coverLayoutsFor, printSpecificationSchema } from './cover';
+import { coverFormatSchema, coverLayoutsFor, coverPlaceholderHeight, printSpecificationSchema } from './cover';
+export { coverPlaceholderHeight };
 import { coverTemplate } from './cover-sheet';
 export { coverTemplate } from './cover-sheet';
 import type { CoverFormat, ResolvedCover } from './cover';
@@ -1593,7 +1594,6 @@ export function withEditorDraft(context: EditorContext, draft: { document: Value
  */
 // `placeholder`: in the editor's book view, a cover without a layout holds its place as a strip of the cover's width,
 // not as a blank sheet of its size, which would look like a cover that prints empty.
-export const coverPlaceholderHeight = 40;
 // `positions` are the cover's Markdown boxes' (textAssignments), by `.cover:box`.
 export function CoverSheet({ book, template, cover, geometry: resolved, interiorPages, index, positions = {}, placeholder = false }: {
   book: RenderProject; template: Template; cover?: CoverState; geometry: ResolvedCover; interiorPages: number; index: BookIndex;

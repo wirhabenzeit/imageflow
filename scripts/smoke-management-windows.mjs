@@ -42,7 +42,7 @@ try {
   await welcome.reload();
   await welcome.getByRole('heading', { name: 'No books yet' }).waitFor({ timeout: 5000 });
   const page = await testBook(app, join(work, 'Norway.imageflow'), true);
-  await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas-live-frame[data-current][data-ready]').waitFor();
   const owner = await (await app.browserWindow(page)).evaluate(w => w.id);
   for (const [id, path, ready] of [
     ['window-assets', 'assets', '.asset-row'],

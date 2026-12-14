@@ -30,7 +30,7 @@ const plugin = new FakeLightroom(join(work, 'profile/lightroom-bridge.json'), '1
 try {
   const page = await testBook(app, folder);
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
-  await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
   const summary = async () => (await page.evaluate(() => window.imageflow.currentProject())).value;
   const statuses = async () => Object.values((await summary()).sources ?? {});
   for (let n = 1; n <= count; n++) plugin.selection.push(plugin.add(n, { title: 'Photo ' + n, color: '#3070' + (16 + n).toString(16) }));

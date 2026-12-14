@@ -38,15 +38,15 @@ try {
   const w = await testBook(app, project, false);
   w.setDefaultTimeout(30000);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
-  const ready = 'iframe.book-frame-book[data-current][data-ready]';
+  const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
   await w.locator(ready).waitFor();
   const frame = w.frameLocator(ready);
   // Runs a change and waits for the book frame that renders its result.
   const rerendered = async (change) => {
-    const old = await w.evaluate(() => document.querySelector('iframe.book-frame-book[data-current]')?.getAttribute('data-revision') ?? null);
+    const old = await w.evaluate(() => document.querySelector('iframe.canvas-live-frame[data-current]')?.getAttribute('data-revision') ?? null);
     await change();
     await w.waitForFunction((url) => {
-      const current = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+      const current = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
       return current && current.getAttribute('data-revision') !== url;
     }, old, { timeout: 30000 });
   };

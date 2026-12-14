@@ -11,7 +11,7 @@ const env = { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }; delete env.ELECTRON_
 const app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')], env });
 try {
   const page = await testBook(app, join(work, 'Panels.imageflow'), true);
-  await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('main.canvas .stage[data-ready]').waitFor();
   await page.evaluate(() => {
     window.panelWrites = [];
     const write = Storage.prototype.setItem;
@@ -39,10 +39,10 @@ try {
     await Promise.all(workspace.getAnimations().map(animation => animation.finished));
   });
   // data-current marks the newest frame, which may still be loading behind the shown one; hover a rendered one.
-  await page.waitForSelector('.book-frame-book[data-current][data-ready]', { state: 'attached', timeout: 30000 });
-  const sheet = page.frameLocator('.book-frame-book[data-current]').locator('.if-spread-container[data-spread]').nth(2);
+  await page.waitForSelector('main.canvas .stage[data-ready]', { state: 'attached', timeout: 30000 });
+  const sheet = page.locator('main.canvas .canvas-sheet[data-canvas-spread]').nth(2);
   await sheet.scrollIntoViewIfNeeded();
-  const bounds = await sheet.boundingBox(); const id = await sheet.getAttribute('data-spread');
+  const bounds = await sheet.locator('.canvas-sheet-frame').boundingBox(); const id = await sheet.getAttribute('data-canvas-spread');
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 12);
   await page.locator('.sheet-hover[data-canvas-spread="' + id + '"]').waitFor();
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + 12);
@@ -96,7 +96,7 @@ try {
   await setMode('Inspector', 'Hidden');
   await page.locator('[data-panel="right"][data-mode="hidden"]').waitFor({ state: 'attached' });
   await page.waitForFunction(() => window.panelWrites.length === 7);
-  await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('main.canvas .stage[data-ready]').waitFor();
   await page.waitForTimeout(600);
   await capture('compact');
   const canvasSize = () => page.locator('.canvas').evaluate(node => [node.offsetLeft, node.offsetTop, node.clientWidth, node.clientHeight,
@@ -159,7 +159,7 @@ try {
   await setMode('Assets', 'Hidden');
   await page.waitForFunction(() => window.panelWrites.at(-1)?.bottomHidden);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('main.canvas .stage[data-ready]').waitFor();
   assert.equal(await page.locator('[data-panel="left"]').getAttribute('data-mode'), 'compact');
   assert.equal(await page.locator('[data-panel="right"]').getAttribute('data-mode'), 'expanded');
   assert.equal(await page.locator('[data-panel="bottom"]').getAttribute('data-mode'), 'hidden');

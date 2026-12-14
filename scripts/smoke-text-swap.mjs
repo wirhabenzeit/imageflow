@@ -54,7 +54,7 @@ const app = await _electron.launch({ executablePath: electron, args: [join(root,
 try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(60000);
-  await w.waitForSelector('iframe.book-frame-book[data-current][data-ready]', { state: 'attached' });
+  await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
   const drag = async (from, to) => {
     const a = await canvasArtworkBounds(w, '[data-spread="sheet"] [data-box="' + from + '"]');
     const b = await canvasArtworkBounds(w, '[data-spread="sheet"] [data-box="' + to + '"]');

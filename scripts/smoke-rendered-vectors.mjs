@@ -31,7 +31,7 @@ spreads:{page:{label:'Page',render:()=><Spread><Picture fill="#284d43" left="20m
   await writeFile(join(folder, 'photos.json'), '{}');
   const page = await testBook(app, folder);
   await page.waitForFunction(() => window.imageflow.currentProject);
-  const frame = page.frameLocator('.canvas iframe.book-frame-book[data-current][data-ready]');
+  const frame = page.frameLocator('.canvas iframe.canvas-live-frame[data-current][data-ready]');
   await frame.locator('.if-rendered-image[data-rendered="ready"][data-vector]').nth(1).waitFor();
   const placed = await frame.locator('body').evaluate(() => ({
     ids: [...document.querySelectorAll('.if-rendered-vector clipPath')].map(({ id }) => id),
@@ -85,7 +85,7 @@ format:printFormat({label:'Findings',trim:{width:mm(100),height:mm(100)},bleed:{
 spreads:{page:{label:'Page',elements:{markup:{label:'Markup'},element:{label:'Element'},pixels:{label:'Pixels'},raster:{label:'Raster'},big:{label:'Big'},imagery:{label:'Imagery'}},
 render:(ctx)=>{ window.__missing = fonts.missing('Bishkek Бишкек', { family: 'Book Sans', weight: 500 }); window.__settable = fonts.settable('Oş Бишкек', { family: 'Book Sans', weight: 500 });
  return <Spread className="page">
-  <ctx.Element id="markup"><RenderedImage label="Markup" output="vector" inputs={{}} style={box('5mm')} draw={async (t) => { window.__vectorRatio = t.pixelRatio; return label('Bishkek Бишкек'); }} /></ctx.Element>
+  <ctx.Element id="markup"><RenderedImage label="Markup" output="vector" inputs={{}} style={box('5mm')} draw={async (t) => label('Bishkek Бишкек').replace('<svg ', '<svg data-ratio="' + t.pixelRatio + '" ')} /></ctx.Element>
   <ctx.Element id="element"><RenderedImage label="Element" output="vector" inputs={{}} style={box('40mm')} draw={async () => new DOMParser().parseFromString(label('Halo', 'stroke="#fff" stroke-width="2"'), 'image/svg+xml').documentElement} /></ctx.Element>
   <ctx.Element id="pixels"><RenderedImage label="Pixels" output="vector" inputs={{}} style={box('75mm')} draw={async (t) => canvas(t)} /></ctx.Element>
   <ctx.Element id="raster"><RenderedImage label="Raster" inputs={{}} style={box('110mm')} draw={async (t) => canvas(t)} /></ctx.Element>
@@ -98,9 +98,13 @@ render:(ctx)=>{ window.__missing = fonts.missing('Bishkek Бишкек', { famil
     env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' } });
   const page = await testBook(app, folder);
   await page.waitForFunction(() => window.imageflow.currentProject);
-  const frame = page.frameLocator('.canvas iframe.book-frame-book[data-current][data-ready]');
+  const frame = page.frameLocator('.canvas iframe.canvas-live-frame[data-current][data-ready]');
   await frame.locator('[data-element="markup"] .if-rendered-image[data-rendered="ready"]').waitFor();
-  const inFrame = await frame.locator('body').evaluate(() => ({ missing: window.__missing, settable: window.__settable, ratio: window.__vectorRatio }));
+  const inFrame = await frame.locator('body').evaluate(() => ({
+    missing: window.__missing,
+    settable: window.__settable,
+    ratio: Number(document.querySelector('[data-element="markup"] .if-rendered-image svg')?.getAttribute('data-ratio')),
+  }));
   assert.deepEqual(inFrame.missing, ['Б', 'и', 'ш', 'к', 'е'], 'fonts.missing names the Cyrillic letters once each');
   assert.equal(inFrame.settable, 'Os ', 'fonts.settable drops what cannot be set and falls back to base letters');
   assert.equal(inFrame.ratio, 1, 'a declared vector picture draws at a pixel ratio of 1');

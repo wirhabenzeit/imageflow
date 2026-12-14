@@ -29,7 +29,7 @@ app.process().stderr.on('data', (bytes) => stderr.push(String(bytes)));
 const current = async (page) => (await page.evaluate(() => window.imageflow.currentProject())).value;
 async function ready(page) {
   page.setDefaultTimeout(30000);
-  await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   await page.waitForFunction(() => !document.querySelector('.preview-state') && !document.querySelector('.book-check-stale'));
 }
 async function reload(page) { await page.reload(); await ready(page); }
@@ -285,7 +285,7 @@ try {
   // Verify that the open editor renders the restored revision through its file watcher.
   await waitForPage(page, async (id) => {
     const { value } = await window.imageflow.currentProject();
-    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return value.sources['photo:' + id].state === 'available' && frame?.dataset.revision === value.id;
   }, unusedId);
   // Linked assets show their Linked file badge, and the native context menu copies only the selected original into this book.
@@ -319,7 +319,7 @@ try {
   await reloadBook(page);
   await reload(page);
   assert.equal((await current(page)).sources['file:notchosen'].state, 'unapproved');
-  const loadedFile = () => page.frameLocator('iframe.book-frame-book[data-current][data-ready]').locator('body').evaluate(async () =>
+  const loadedFile = () => page.frameLocator('iframe.canvas-live-frame[data-current][data-ready]').locator('body').evaluate(async () =>
     (await (await fetch(location.pathname + '/data')).json()).files.notchosen.text);
   assert.equal(await loadedFile(), undefined);
   const historyBeforeLocate = (await current(page)).history;
@@ -344,7 +344,7 @@ try {
   // Locate publishes a new revision to the open book. Verify that very frame can read the approved file.
   await waitForPage(page, async () => {
     const { value } = await window.imageflow.currentProject();
-    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return value?.sources['file:notchosen']?.state === 'available' && frame?.dataset.revision === value.id;
   });
   assert.match(await loadedFile(), /private dummy fixture/);

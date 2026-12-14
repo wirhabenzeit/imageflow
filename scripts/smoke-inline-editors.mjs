@@ -75,7 +75,7 @@ try {
   let w = await testBook(app, book, false);
   w.setDefaultTimeout(30000);
   await w.setViewportSize({ width: 1500, height: 1000 }).catch(() => {});
-  const ready = 'iframe.book-frame-book[data-current][data-ready]';
+  const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
   let page = w.frameLocator(ready);
   await w.locator(ready).waitFor();
   const map = page.locator('[data-element="map"]');

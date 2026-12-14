@@ -68,8 +68,8 @@ try {
   const w = await testBook(app, book);
   w.setDefaultTimeout(120000);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((window) => window.setContentSize(1400, 900)));
-  await w.waitForFunction(() => document.querySelector('iframe.book-frame-book[data-current][data-ready]'));
-  const photos = await w.frames().find((frame) => frame.url().includes('view=book'))?.evaluate(() => document.querySelectorAll('img[data-src]').length);
+  await w.waitForFunction(() => document.querySelector('iframe.canvas-live-frame[data-current][data-ready]'));
+  const photos = await w.frames().find((frame) => frame.url().includes('view=sheet'))?.evaluate(() => document.querySelectorAll('img[src], img[data-src]').length);
   if (!photos) throw new Error('The book shows no photos: are its linked photos approved?');
   await w.waitForTimeout(Number(values.settle));
   // What the user sees of the book's structure in the host: sidebar buttons and the book view's labels, in order and place.
@@ -79,7 +79,7 @@ try {
       return [node.dataset.spread ?? node.dataset.canvasSpread, Math.round(top), Math.round(left), node.textContent];
     }));
   });
-  const shownRevision = () => w.evaluate(() => document.querySelector('iframe.book-frame-book[data-ready]:not(.book-frame-pending)')?.dataset.revision);
+  const shownRevision = () => w.evaluate(() => document.querySelector('iframe.canvas-live-frame[data-ready]:not(.canvas-live-frame-pending)')?.dataset.revision);
   async function measure(action) {
     const before = await shownRevision();
     await w.evaluate(() => {

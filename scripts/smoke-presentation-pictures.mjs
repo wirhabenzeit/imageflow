@@ -43,7 +43,9 @@ async function drawRelief(target) {
     pixels.data[i] = (i & 3) === 3 ? 255 : 120 + ((seed >>> 16) & 15);
   }
   ctx.putImageData(pixels, 0, 0);
-  window.__reliefPng = await new Promise((resolve) => canvas.toBlob((blob) => resolve(blob.size), 'image/png'));
+  const size = await new Promise((resolve) => canvas.toBlob((blob) => resolve(blob.size), 'image/png'));
+  window.__reliefPng = size;
+  try { localStorage.setItem('__reliefPng', String(size)); } catch {}
   return canvas;
 }
 async function drawBorders(target) {
@@ -72,12 +74,14 @@ try {
     ` });
   });
   const page = await testBook(app, book);
-  const bookFrame = page.frameLocator('iframe.book-frame-book[data-current][data-ready]');
+  const bookFrame = page.frameLocator('iframe.canvas-live-frame[data-current][data-ready]');
   for (const id of ['arriving', 'headlands']) {
+    await page.locator('.spread-thumb[data-spread="' + id + '"]').click();
+    await page.locator('iframe.canvas-live-frame[data-spread="' + id + '"][data-current][data-ready]').waitFor({ timeout: 60000 });
     await bookFrame.locator('[data-spread="' + id + '"] .if-rendered-image[data-rendered="ready"]').nth(1).waitFor({ timeout: 60000 });
   }
   await page.waitForTimeout(1500);
-  const png = await bookFrame.locator('body').evaluate(() => window.__reliefPng);
+  const png = await bookFrame.locator('body').evaluate(() => window.__reliefPng ?? Number(localStorage.getItem('__reliefPng')));
   assert.ok(png > 8 * 1024 * 1024, 'The relief is larger than the 8 MB the cache once refused: ' + png);
 
   const present = async () => {

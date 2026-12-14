@@ -27,7 +27,7 @@ await app.evaluate(({ app }) => {
   }));
 });
 function watch(page) { page.setDefaultTimeout(25000); page.on('pageerror', (error) => errors.push(error.message)); }
-async function ready(page) { watch(page); await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor(); }
+async function ready(page) { watch(page); await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor(); }
 async function current(page) { return (await page.evaluate(() => window.imageflow.currentProject())).value; }
 function nextStarter() {
   // A recent-book cover can create a hidden render window while New Book is opening.

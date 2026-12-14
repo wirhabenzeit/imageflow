@@ -66,13 +66,17 @@ html:has(.if-book), html:has(.if-book) body { overflow: hidden; }
 /* The previous revision's frame, kept beneath the new one for a moment: the new frame draws the shadows and empty cover (BookFrame). */
 html.if-retiring .if-spread-container { box-shadow: none; }
 html.if-retiring .if-cover-sheet.if-cover-unset { visibility: hidden; }
-.if-book .if-sheet {
+.if-book .if-sheet, .if-book .if-cover-sheet {
   position: absolute;
   left: 0;
   top: 0;
   transform-origin: 0 0;
   transform: scale(var(--if-zoom, 0.01));
 }
+/* Live single-spread iframe mounted inside a host CSS Grid sheet slot. */
+html:has(.if-view-sheet), html:has(.if-view-sheet) body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+.if-view-sheet { display: block; position: relative; width: 100%; height: 100%; padding: 0; overflow: hidden; }
+.if-view-sheet .if-spread-container { position: relative; width: 100%; height: 100%; box-shadow: none; }
 /* A spread a frame has not laid out yet, such as one just added, appears with the layout, not at its default scale. */
 /* The cover, the first sheet, has the first row of a grid to itself: it is not one of the facing pairs. */
 .if-book.if-grid .if-spread-container[data-spread=".cover"] { grid-column: 1 / -1; }

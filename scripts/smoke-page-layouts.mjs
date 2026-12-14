@@ -48,7 +48,7 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, IMAGEFLOW_HIDE_WINDOW: '1' } });
   const w = await testBook(app, folder);
-  const ready = 'iframe.book-frame-book[data-current][data-ready]';
+  const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
   await w.waitForSelector(ready, { state: 'attached' });
   const frame = w.frameLocator(ready);
   const status = await frame.locator('body').evaluate(() => window.imageflowRenderStatus);
@@ -58,25 +58,30 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   for (const code of ['template:page-warning', 'anchor-missing']) {
     assert.deepEqual(status.warnings.filter(f => f.spread === 'pair' && f.code === code).map(f => f.page).sort(), ['left', 'right']);
   }
-  assert.equal(await frame.locator('.if-sheet').count(), 2);
-  assert.equal(await frame.locator('[data-if-page]').count(), 4);
+  assert.equal(await w.locator('main.canvas .canvas-sheet').count(), 2);
+  assert.equal(await frame.locator('.if-sheet').count(), 1);
+  assert.equal(await frame.locator('[data-if-page]').count(), 2);
   assert.equal(await frame.locator('[data-spread="pair"] [data-if-page="left"] [data-edit="heading"]').textContent(), 'Left');
   assert.equal(await frame.locator('[data-spread="pair"] [data-if-page="right"] [data-edit="heading"]').textContent(), 'Right');
+  await w.locator('.spread-thumb[data-spread="blank"]').click();
+  await w.locator('iframe.canvas-live-frame[data-spread="blank"][data-current][data-ready]').waitFor();
   assert.equal(await frame.locator('[data-spread="blank"] [data-if-page="right"] .if-page').count(), 0);
+  await w.locator('.spread-thumb[data-spread="pair"]').click();
+  await w.locator('iframe.canvas-live-frame[data-spread="pair"][data-current][data-ready]').waitFor();
   const inspector = w.getByRole('complementary', { name: 'Inspector', exact: true });
   const readBook = async () => JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
   const rerendered = async (action) => {
     const before = await w.locator(ready).getAttribute('data-revision');
     await action();
     await w.waitForFunction((before) => {
-      const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+      const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
       return frame && frame.getAttribute('data-revision') !== before;
     }, before);
   };
   const choose = async (name) => rerendered(() => inspector.getByRole('radio', { name, exact: true }).click());
   const selectSide = async (id, side) => {
     await w.locator('.sheet-label[data-canvas-spread="' + id + '"]').scrollIntoViewIfNeeded();
-    const rect = await frame.locator('[data-spread="' + id + '"] .if-sheet').boundingBox();
+    const rect = await w.locator('.canvas-sheet[data-canvas-spread="' + id + '"] .canvas-sheet-frame').boundingBox();
     assert.ok(rect);
     // Select the side on paper outside any editable artwork.
     await w.mouse.click(rect.x + rect.width * (side === 'left' ? .2 : .8), rect.y + 5);
@@ -150,7 +155,7 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   await input.press('Enter');
   await w.keyboard.press('Escape');
   await w.waitForFunction((before) => {
-    const frame = document.querySelector('iframe.book-frame-book[data-current][data-ready]');
+    const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return frame && frame.getAttribute('data-revision') !== before;
   }, beforeSave);
   const saved = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
@@ -345,17 +350,23 @@ export default defineTemplate({ id: 'only-pages', version: '1', contract: 1,
       assert.equal(onlySaved.spreads[0].definition, 'only');
       assert.equal(onlySaved.spreads[0].split, undefined);
     }
-    await onlyWindow.getByRole('button', { name: 'Add', exact: true }).click();
-    // The book view shows an added spread at once with a stand-in (.if-provisional); its render follows the save.
-    await onlyFrame.locator('.if-spread-container:not(.if-provisional) .if-sheet').nth(1).waitFor();
+    const addAndWait = async (count) => {
+      const before = await onlyWindow.locator(ready).getAttribute('data-revision');
+      await onlyWindow.getByRole('button', { name: 'Add', exact: true }).click();
+      await onlyWindow.locator('main.canvas .canvas-sheet').nth(count - 1).waitFor();
+      await onlyWindow.waitForFunction((rev) => {
+        const current = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
+        return !!current && current.getAttribute('data-revision') !== rev;
+      }, before);
+    };
+    await addAndWait(2);
     onlySaved = JSON.parse(await readFile(join(onlyFolder, 'project.json'), 'utf8'));
     assert.equal(onlySaved.spreads.length, 2);
     assert.equal(onlySaved.spreads[1].split, endStyle === 'inside-covers' ? true : undefined);
     if (endStyle === 'inside-covers') assert.equal(onlySaved.spreads[1].pages.left.definition, 'only');
     else {
       assert.equal(onlySaved.spreads[1].definition, 'only');
-      await onlyWindow.getByRole('button', { name: 'Add', exact: true }).click();
-      await onlyFrame.locator('.if-spread-container:not(.if-provisional) .if-sheet').nth(2).waitFor();
+      await addAndWait(3);
       onlySaved = JSON.parse(await readFile(join(onlyFolder, 'project.json'), 'utf8'));
       assert.equal(onlySaved.spreads.length, 3);
       assert.equal(onlySaved.spreads[0].split, undefined);

@@ -154,27 +154,45 @@ body { margin: 0; }
 .canvas :is(input, textarea, [contenteditable]:not([contenteditable="false"])) { user-select: text; -webkit-user-select: text; }
 .canvas:focus-visible:not([data-pointer-focus]) { outline: 1px solid var(--edge); outline-offset: -1px; }
 .canvas:not(:has(.stage)) { display: grid; place-items: center; }
-/* A whole number of pixels: the book frame is then exactly as wide inside as the app measures it, wherever the stage
-   lies, so a frame the app has not scaled is drawn at exactly the size it was laid out at (BookFrame). */
+/* Host CSS Grid main canvas: each sheet reserves its own aspect ratio, labels stay in normal flow above each
+   sheet, and resizing, zooming or changing grid columns never stretches labels or gaps. */
 .stage { --canvas-fit-width: round(down, min(100cqw, calc((100cqh - 64px) * var(--aspect, 100) + 64px)), 1px);
-  position: relative; margin: 0 auto; width: calc(var(--canvas-fit-width) * var(--canvas-zoom, 1)); cursor: default; }
-.canvas-artwork-clip { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
-.canvas-artwork { position: absolute; inset: 0 auto auto 0; width: var(--canvas-fit-width);
-  transform-origin: top left; transform: scale(var(--canvas-zoom, 1)); }
-.canvas-artwork .book-frame { z-index: 1; }
-/* Prepare replacements and hold the retiring frame behind the displayed book artwork, without tinting it. */
-.canvas-artwork .book-frame-pending { z-index: 0; }
-.sheet-label { position: absolute; display: flex; align-items: center; height: 20px; font-size: 12px; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; }
+  position: relative; margin: 0 auto; width: calc(var(--canvas-fit-width) * var(--canvas-zoom, 1)); cursor: default;
+  display: grid; grid-template-columns: repeat(var(--canvas-columns, 1), minmax(0, 1fr));
+  align-items: start; justify-items: center; gap: 20px 32px; padding: 12px 32px 40px; }
+.stage.canvas-multi-col { gap: 24px 32px; }
+.canvas-sheet { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+.stage.canvas-multi-col .canvas-sheet-cover {
+  grid-column: 1 / -1;
+  width: min(100%, calc((100% - (var(--canvas-columns, 1) - 1) * 32px) / var(--canvas-columns, 1) * var(--cover-width-ratio, 1)));
+}
+.canvas-sheet-frame { position: relative; width: 100%; aspect-ratio: var(--sheet-aspect, 1); box-shadow: 0 6px 28px #0004; background: #fff; }
+.canvas-sheet-cover-unset .canvas-sheet-frame { box-shadow: inset 0 0 0 1px #0000001f; background: #ffffff59; border-radius: 4px; }
+.canvas-sheet-frame > .artwork-preview { width: 100%; height: 100%; background: transparent; pointer-events: none; }
+.canvas-live-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; background: transparent; z-index: 1; }
+.canvas-live-frame-pending { opacity: .01; z-index: 0; }
+.canvas-sheet-frame > .sheet-selection,
+.canvas-sheet-frame > .facing-page-selection,
+.canvas-sheet-frame > .active-spread-page,
+.canvas-sheet-frame > .guides,
+.canvas-sheet-frame > .cover-guides { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.canvas-sheet-frame > :is(.sheet-selection, .facing-page-selection)[data-side="left"],
+.canvas-sheet-frame > .active-spread-page[data-page="left"] { inset: 0 50% 0 0; }
+.canvas-sheet-frame > :is(.sheet-selection, .facing-page-selection)[data-side="right"],
+.canvas-sheet-frame > .active-spread-page[data-page="right"] { inset: 0 0 0 50%; }
+.canvas-sheet-frame > .cover-choose { position: absolute; left: 50%; top: 50%; z-index: 3; }
+.canvas-sheet-frame > .thumbnail-empty { position: absolute; z-index: 2; background: white; outline: 1px dashed #908b80; outline-offset: -1px; pointer-events: none; }
+.sheet-label { display: flex; align-items: center; height: 20px; width: 100%; font-size: 12px; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; }
 .sheet-label.selected { color: var(--selection-ink); font-weight: 500; }
 .sheet-selection, .sheet-hover, .guides, .box-highlight, .active-spread-page { position: absolute; pointer-events: none; }
 .sheet-selection { outline: 2.5px solid var(--accent); outline-offset: 5px; border-radius: 1px; }
 .active-spread-page { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.sheet-hover { outline: 1.5px solid var(--in-view); outline-offset: 5px; }
+.sheet-hover { outline: 1.5px solid var(--in-view); outline-offset: 5px; z-index: 2; }
 .guides > div { position: absolute; }
 .trim-guide { border: 1px solid #e35563; }
 .gutter-guide { border-left: 1px solid #e35563; }
 .safe-guide { border: 1px dashed #1d987d; }
-.box-highlight { border: 2px solid #e7b347; background: #efc97633; }
+.box-highlight { border: 2px solid #e7b347; background: #efc97633; z-index: 3; }
 .preview-message { position: absolute; top: 45%; left: 50%; transform: translateX(-50%); padding: 10px 14px; border-radius: 6px; background: var(--panel-surface); }
 /* An empty book: a pair of blank pages and the layouts that can start it. */
 .empty-book { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px 16px; text-align: center; z-index: 1; }

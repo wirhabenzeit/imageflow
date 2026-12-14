@@ -28,10 +28,17 @@ try {
   const w = await testBook(app, project, false);
   w.setDefaultTimeout(30000);
   await w.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
-  const ready = 'iframe.book-frame-book[data-current][data-ready]';
+  const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
   const frame = w.frameLocator(ready);
   const renderStatus = () => frame.locator('body').evaluate(() => window.imageflowRenderStatus);
-  const months = () => frame.locator('.month-name').allTextContents();
+  const selectThumb = async (index) => {
+    const thumb = w.locator('.spread-thumb').nth(index);
+    const id = await thumb.getAttribute('data-spread');
+    await thumb.click();
+    await w.locator('iframe.canvas-live-frame[data-spread="' + id + '"][data-current][data-ready]').waitFor();
+  };
+  const monthNames = () => w.locator('.spread-thumb .name').evaluateAll((nodes) =>
+    nodes.map((n) => n.textContent.trim()).filter((t) => t !== 'Cover').map((t) => t.slice(0, 3).toUpperCase()));
   const saveTo = (filePath) => app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, filePath);
   const exported = async (file, expected) => {
     await saveTo(file);
@@ -67,19 +74,22 @@ try {
   assert.deepEqual(status.errors, [], JSON.stringify(status.errors));
   assert.deepEqual(status.warnings ?? [], [], JSON.stringify(status.warnings));
   assert.equal(status.pages, 13);
-  assert.deepEqual(await months(), ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']);
+  assert.deepEqual(await monthNames(), ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']);
   // The month layout names its pages (`title`): the spread list shows the month, not the layout's label.
   assert.equal(Object.keys(status.titles ?? {}).length, 12, JSON.stringify(status.titles));
   await w.locator('.spread-thumb[aria-label="Page 2 · January 2027"]').waitFor();
   await w.locator('.spread-thumb[aria-label="Page 13 · December 2027"]').waitFor();
   assert.equal(await w.locator('.spread-thumb .name', { hasText: /^Month$/ }).count(), 0);
+  assert.equal(await frame.locator('.cover .year').textContent(), '2027');
   // Days follow the month: February 2027 has 28, and 1 February 2027 is a Monday.
-  const february = frame.locator('.month').nth(1).locator('.days li');
+  await selectThumb(2);
+  const february = frame.locator('.month .days li');
   assert.equal(await february.count(), 28);
   assert.equal(await february.first().textContent(), '1Mo');
-  assert.deepEqual(await frame.locator('.month').nth(1).locator('.weekend .day').allTextContents(),
+  assert.deepEqual(await frame.locator('.month .weekend .day').allTextContents(),
     ['6', '7', '13', '14', '20', '21', '27', '28']);
   // The place falls back to the photo's caption; the cover's year is its own text.
+  await selectThumb(1);
   assert.equal(await frame.locator('.month .place').first().textContent(), 'Snow ridge, Senja');
   const caption = frame.locator('.month .place').first();
   await caption.locator('.if-text-inherited').waitFor();
@@ -103,7 +113,6 @@ try {
   await caption.locator('.if-text-inherited', { hasText: 'Snow ridge, Senja' }).waitFor();
   const inheritedSaved = JSON.parse(await readFile(join(project, 'project.json'), 'utf8'));
   assert.notEqual(inheritedSaved.spreads.find((spread) => spread.definition === 'month').params?.place, 'Snow ridge, Senja', 'fallback never becomes a saved override');
-  assert.equal(await frame.locator('.cover .year').textContent(), '2027');
   await daysFit();
   if (screenshots) await w.screenshot({ path: join(screenshots, 'editor.png') });
   await printed('a3', { width: 6835, height: 4866 });
@@ -114,27 +123,34 @@ try {
   await first.fill('2026-09');
   await frame.locator('.month-name').first().filter({ hasText: 'SEP' }).waitFor();
   await w.locator('.spread-thumb[aria-label="Page 2 · September 2026"]').waitFor();
-  assert.deepEqual((await months()).slice(0, 5), ['SEP', 'OCT', 'NOV', 'DEC', 'JAN']);
+  assert.deepEqual((await monthNames()).slice(0, 5), ['SEP', 'OCT', 'NOV', 'DEC', 'JAN']);
+  await selectThumb(0);
   assert.equal(await frame.locator('.cover .year').textContent(), '2027');
+  await selectThumb(1);
   await w.getByRole('button', { name: 'Undo', exact: true }).click();
   await frame.locator('.month-name').first().filter({ hasText: 'JAN' }).waitFor();
 
   // Marked days are dates for the whole calendar. The sample marks 17 May and 24–26 and 31 December.
-  assert.deepEqual(await frame.locator('.month').nth(4).locator('.marked .day').allTextContents(), ['17']);
-  assert.deepEqual(await frame.locator('.month').nth(11).locator('.marked .day').allTextContents(), ['24', '25', '26', '31']);
+  await selectThumb(5);
+  assert.deepEqual(await frame.locator('.month .marked .day').allTextContents(), ['17']);
+  await selectThumb(12);
+  assert.deepEqual(await frame.locator('.month .marked .day').allTextContents(), ['24', '25', '26', '31']);
   // A yearly date and a one-off date show in their month; entries that are not dates are reported once, not dropped.
   const file = join(project, 'project.json');
   const saved = JSON.parse(await readFile(file, 'utf8'));
   const sample = saved.params.markedDates;
   saved.params.markedDates = '0, typo, 30.02, 14.2, 2027-02-03, 2028-02-05, 29.02, 1.5';
   await writeFile(file, JSON.stringify(saved, null, 2) + '\n');
-  await frame.locator('.month').nth(1).locator('.marked').first().waitFor();
-  assert.deepEqual(await frame.locator('.month').nth(1).locator('.marked .day').allTextContents(), ['3', '14']);
-  assert.deepEqual(await frame.locator('.month').nth(4).locator('.marked .day').allTextContents(), ['1']);
+  await selectThumb(2);
+  await frame.locator('.month .marked').first().waitFor();
+  assert.deepEqual(await frame.locator('.month .marked .day').allTextContents(), ['3', '14']);
+  await selectThumb(5);
+  assert.deepEqual(await frame.locator('.month .marked .day').allTextContents(), ['1']);
   // Template findings are reported with a `template:` prefix on their code.
   let invalid = [];
   for (let attempt = 0; attempt < 50 && !invalid.length; attempt++) {
-    invalid = (await renderStatus()).warnings.filter(({ code }) => code === 'template:marked-day-invalid');
+    invalid = (await w.evaluate(async () => (await window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {})).value.diagnostics))
+      .filter(({ code }) => code === 'template:marked-day-invalid');
     if (!invalid.length) await w.waitForTimeout(100);
   }
   assert.equal(invalid.length, 1, JSON.stringify(invalid));
@@ -149,15 +165,17 @@ try {
   saved.files = { ...saved.files, birthdays: 'files/birthdays.ics' };
   saved.params.markedFile = 'birthdays';
   await writeFile(file, JSON.stringify(saved, null, 2) + '\n');
-  await frame.locator('.month').nth(4).locator('.marked .day', { hasText: /^9$/ }).waitFor();
-  assert.deepEqual(await frame.locator('.month').nth(4).locator('.marked .day').allTextContents(), ['9', '17']);
-  assert.deepEqual(await frame.locator('.month').nth(11).locator('.marked .day').allTextContents(), ['24', '25', '26', '30', '31']);
-  assert.equal(await frame.locator('.month').nth(4).locator('.days li').nth(8).getAttribute('title'), 'From the calendar file birthdays.ics');
-  assert.equal(await frame.locator('.month').nth(4).locator('.days li').nth(16).getAttribute('title'), null);
+  await frame.locator('.month .marked .day', { hasText: /^9$/ }).waitFor();
+  assert.deepEqual(await frame.locator('.month .marked .day').allTextContents(), ['9', '17']);
+  assert.equal(await frame.locator('.month .days li').nth(8).getAttribute('title'), 'From the calendar file birthdays.ics');
+  assert.equal(await frame.locator('.month .days li').nth(16).getAttribute('title'), null);
+  await selectThumb(12);
+  assert.deepEqual(await frame.locator('.month .marked .day').allTextContents(), ['24', '25', '26', '30', '31']);
+  await selectThumb(5);
   assert.equal(JSON.parse(await readFile(file, 'utf8')).params.markedDates, sample);
   // The day picker on the page locks the file's days, and follows the file when it changes. Opening it with a click
   // on a file day marks nothing, since that day's button is disabled.
-  const may = frame.locator('.month').nth(4);
+  const may = frame.locator('.month').first();
   await may.locator('.days').scrollIntoViewIfNeeded();
   const ninth = await may.locator('.days li').nth(8).boundingBox();
   await clickPage(w, ninth.x + ninth.width / 2, ninth.y + ninth.height / 2);
@@ -178,10 +196,11 @@ try {
   // A file that is not a calendar is reported once, and marks nothing.
   await writeFile(join(project, 'files', 'birthdays.ics'), 'day,km\n1,4\n');
   await writeFile(file, JSON.stringify(saved, null, 2) + '\n');
-  await frame.locator('.month').nth(4).locator('.days li').nth(8).and(frame.locator('li:not(.marked)')).waitFor();
+  await frame.locator('.month .days li').nth(8).and(frame.locator('li:not(.marked)')).waitFor();
   let broken = [];
   for (let attempt = 0; attempt < 50 && !broken.length; attempt++) {
-    broken = (await renderStatus()).warnings.filter(({ code }) => code === 'template:marked-file-invalid');
+    broken = (await w.evaluate(async () => (await window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {})).value.diagnostics))
+      .filter(({ code }) => code === 'template:marked-file-invalid');
     if (!broken.length) await w.waitForTimeout(100);
   }
   assert.equal(broken.length, 1, JSON.stringify(broken));
@@ -192,27 +211,32 @@ try {
   // Moving the December page to the front makes it January, and the December marks stay in December.
   saved.spreads.splice(1, 0, ...saved.spreads.splice(saved.spreads.findIndex(({ id }) => id === 'dec'), 1));
   await writeFile(file, JSON.stringify(saved, null, 2) + '\n');
-  await frame.locator('.month').first().locator('.place', { hasText: 'Village, Senja' }).waitFor();
-  assert.deepEqual(await frame.locator('.month').first().locator('.marked .day').allTextContents(), []);
-  assert.deepEqual(await frame.locator('.month').nth(11).locator('.marked .day').allTextContents(), ['24', '25', '26', '31']);
+  await w.waitForFunction(() => document.querySelectorAll('.spread-thumb')[1]?.dataset.spread === 'dec');
+  await selectThumb(1);
+  await frame.locator('.month .place', { hasText: 'Village, Senja' }).waitFor();
+  assert.deepEqual(await frame.locator('.month .marked .day').allTextContents(), []);
+  await selectThumb(12);
+  assert.deepEqual(await frame.locator('.month .marked .day').allTextContents(), ['24', '25', '26', '31']);
   saved.spreads.splice(12, 0, saved.spreads.splice(1, 1)[0]);
   await writeFile(file, JSON.stringify(saved, null, 2) + '\n');
-  await frame.locator('.month').first().locator('.place', { hasText: 'Snow ridge, Senja' }).waitFor();
+  await w.waitForFunction(() => document.querySelectorAll('.spread-thumb')[1]?.dataset.spread !== 'dec');
+  await selectThumb(1);
+  await frame.locator('.month .place', { hasText: 'Snow ridge, Senja' }).waitFor();
 
   // Without the cover the months stay January to December, and twelve pages still print.
-  await w.locator('.spread-thumb').first().click();
+  await selectThumb(0);
   await menuAction(app, 'Delete Spread');
   await frame.locator('.cover').waitFor({ state: 'detached' });
   const coverless = await renderStatus();
   assert.equal(coverless.pages, 12);
   assert.deepEqual(coverless.errors, [], JSON.stringify(coverless.errors));
-  assert.deepEqual(await months(), ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']);
+  assert.deepEqual(await monthNames(), ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']);
   await printed('a3', { width: 6835, height: 4866 }, 12);
 
   // The 60 × 45 format keeps the proportions and passes the print checks too.
-  const before = await w.locator('iframe.book-frame-book[data-current]').getAttribute('data-revision');
+  const before = await w.locator('iframe.canvas-live-frame[data-current]').getAttribute('data-revision');
   await w.getByRole('combobox', { name: 'Format' }).selectOption('a2');
-  await w.waitForFunction((url) => { const f = document.querySelector('iframe.book-frame-book[data-current][data-ready]'); return f && f.getAttribute('data-revision') !== url; }, before);
+  await w.waitForFunction((url) => { const f = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]'); return f && f.getAttribute('data-revision') !== url; }, before);
   assert.deepEqual((await renderStatus()).errors, []);
   await daysFit();
   await printed('a2', { width: 9417, height: 6677 }, 12);

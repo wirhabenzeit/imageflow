@@ -39,7 +39,7 @@ try {
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   assert.equal((await page.evaluate(() => window.imageflow.updateState())).status, 'unavailable');
   await menuAction(instance, 'Check for Updates…');
   // Preview render windows open in the background too, so find Settings by its URL rather than the next window.
@@ -103,7 +103,7 @@ try {
   }, { lockPath, profile, work });
   await page.evaluate(() => { globalThis.quitMessages = []; window.imageflow.onAppError((message) => globalThis.quitMessages.push(message)); });
   // Put unsaved text in the real inline editor, then try both restart and ordinary Quit.
-  const heading = page.frameLocator('iframe.book-frame-book[data-current][data-ready]').locator('[data-edit="heading"]').first();
+  const heading = page.frameLocator('iframe.canvas-live-frame[data-current][data-ready]').locator('[data-edit="heading"]').first();
   await heading.scrollIntoViewIfNeeded();
   const box = await heading.boundingBox();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -122,7 +122,7 @@ try {
   // A cancelled restart must not retain the request to relaunch. Squirrel may still apply a staged update on a later ordinary Quit.
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.locator('.inline-text-editor').waitFor({ state: 'detached' });
-  await page.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   assert.equal(JSON.parse(await readFile(projectFile, 'utf8')).spreads[0].params.heading, 'Changes survive an update');
   const mcp = await page.evaluate(() => window.imageflow.mcpSettings(true));
   assert.ok(mcp.value.enabled);

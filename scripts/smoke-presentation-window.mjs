@@ -42,7 +42,7 @@ async function closeWindow(page) {
 }
 try {
   const editor = await testBook(app, one);
-  await editor.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await editor.locator('.canvas-live-frame[data-current][data-ready]').waitFor();
   const window = await app.browserWindow(editor);
   const originalBounds = await window.evaluate((window) => window.getBounds());
   const originalHeader = headerHelper ? await macHeaderState(window, headerHelper) : undefined;
@@ -50,7 +50,7 @@ try {
   // while simple fullscreen hides the menu/Dock gives it temporary screen-sized bounds; macOS fits it back
   // into the work area when presentation ends. That automatic fit is separate from resizing an existing editor.
   const other = await testBook(app, two);
-  await other.locator('.book-frame-book[data-current][data-ready]').waitFor();
+  await other.locator('.canvas-live-frame[data-current][data-ready]').waitFor();
   const otherWindow = await app.browserWindow(other);
   const otherBounds = await otherWindow.evaluate((window) => window.getBounds());
   const presentation = await open(editor, 'b');

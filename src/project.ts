@@ -302,7 +302,7 @@ export type RenderView = 'canvas' | 'thumbnail' | 'layout-preview' | 'export';
 // The book frame's `?view=` decides which edit-mode render is the canvas. Only the book view itself is; an unknown
 // frame counts as a preview, so a new frame never shows editing scaffolding by accident.
 export const frameView = (view: string | null): Exclude<RenderView, 'export'> =>
-  view === 'book' ? 'canvas' : view === 'layouts' ? 'layout-preview' : 'thumbnail';
+  view === 'book' || view === 'canvas' || view === 'sheet' || view === 'book-status' ? 'canvas' : view === 'layouts' ? 'layout-preview' : 'thumbnail';
 export const renderView = (book: Pick<RenderProject, 'mode' | 'view'>): RenderView =>
   book.mode === 'export' ? 'export' : book.view ?? 'canvas';
 export type FixtureMarking = { banner: string; labels: Record<string, string>; coverPages?: number };

@@ -30,7 +30,7 @@ try {
   await writeFile(projectFile, JSON.stringify(starter, null, 2) + '\n');
   const page = await testBook(app, proofBook);
   await page.waitForFunction(() => window.imageflow.currentProject);
-  await page.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   const spreads = await page.evaluate(async () => (await window.imageflow.currentProject()).value.project.spreads.length);
   // The save panel answers with `value` spreads per sheet and whether to include the cover, or is cancelled.
   const answer = async (filePath, value, canceled = false, cover = false) => app.evaluate(({ dialog }, { filePath, value, canceled, cover }) => {
@@ -116,7 +116,7 @@ try {
     dialog.showMessageBox = (...args) => args.at(-1)?.message === 'Trust this book’s template?' ? Promise.resolve({ response: 0 }) : show(...args);
   });
   const callbackPage = await testBook(app, story);
-  await callbackPage.locator('.canvas iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await callbackPage.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   const requested = [];
   const watch = (window) => window.on('request', (request) => { if (/\/(proof-)?photo\//.test(request.url())) requested.push(request.url()); });
   app.on('window', watch);

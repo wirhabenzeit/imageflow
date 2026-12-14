@@ -38,7 +38,7 @@ try {
   const page = await testBook(app, folder);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
-  await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
   const summary = async () => (await page.evaluate(() => window.imageflow.currentProject())).value;
   const marked = {
     five: { title: 'Five', rating: 5, pickStatus: 1, colorNameForLabel: 'red' },

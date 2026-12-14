@@ -16,7 +16,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'cover-text-'));
 const folder = join(work, 'Cover text.imageflow');
 const projectFile = join(folder, 'project.json');
-const ready = '.canvas iframe.book-frame-book[data-current][data-ready]';
+const ready = '.canvas iframe.canvas-live-frame[data-current][data-ready]';
 const replace = (text, from, to) => { assert.ok(text.includes(from), 'The starter template has ' + from); return text.replace(from, to); };
 let app, client, window, captures;
 let failed = false;
@@ -57,6 +57,8 @@ try {
   window = await testBook(app, folder);
   window.setDefaultTimeout(30000);
   await window.locator(ready).waitFor();
+  await window.locator('.cover-thumb').click();
+  await window.locator('.canvas iframe.canvas-live-frame[data-spread=".cover"][data-current][data-ready]').waitFor();
   const frame = window.frameLocator(ready);
   const shown = () => frame.locator('body').evaluate(() => {
     const box = document.querySelector('[data-spread=".cover"] [data-box="blurb"]');

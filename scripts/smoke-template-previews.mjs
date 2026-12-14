@@ -102,7 +102,7 @@ try {
   await copySample(join(root, 'sample', 'calendar'), book);
   await writeFile(join(book, 'template', 'preview.jpg'), await sharp({ create: { width: 400, height: 400, channels: 3, background: '#335' } }).jpeg().toBuffer());
   const page = await testBook(app, book);
-  const frame = 'iframe.book-frame-book[data-ready]';
+  const frame = 'iframe.canvas-live-frame[data-ready]';
   await page.locator(frame).first().waitFor();
   // The book as it is now.
   const codes = async () => {

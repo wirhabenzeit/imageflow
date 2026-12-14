@@ -31,7 +31,7 @@ const until = async (check, message = 'Operation completed') => { for (let i = 0
 try {
   const page = await testBook(app, folder);
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
-  await page.locator('.canvas .book-frame-book[data-current][data-ready]').waitFor();
+  await page.locator('.canvas .canvas-live-frame[data-current][data-ready]').waitFor();
   const tabs = page.locator('.sources-bar [role="tab"]');
   // Photos and texts have their own tabs; Files holds the other assets, the book's files.
   assert.deepEqual(await tabs.allTextContents(), ['Photos 2', 'Texts 1', 'Files 1']);

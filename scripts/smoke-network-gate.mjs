@@ -28,7 +28,7 @@ try {
   app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
     env: { ...process.env, IMAGEFLOW_HIDE_WINDOW: '1' }, timeout: 15000 });
   const w = await testBook(app, join(work, 'Book.imageflow'), true);
-  await w.locator('iframe.book-frame-book[data-current][data-ready]').waitFor();
+  await w.locator('iframe.canvas-live-frame[data-current][data-ready]').waitFor();
 
   // The listeners work: a connection from outside the app arrives.
   await new Promise((resolve, reject) => net.connect(tcp.address().port, lan).on('connect', function () { this.destroy(); resolve(); }).on('error', reject));
@@ -36,7 +36,7 @@ try {
   assert.equal(arrived.tcp, 1, 'the TCP listener is reachable on ' + lan);
   arrived.tcp = 0;
 
-  const frame = w.frames().find((frame) => frame.url().includes('view=book'));
+  const frame = w.frames().find((frame) => frame.url().includes('view=sheet'));
   const attempts = await frame.evaluate(async ([lan, udpPort, tcpPort]) => {
     const connect = async (constructor) => {
       if (!constructor) return 'none';
