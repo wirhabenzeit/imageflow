@@ -36,6 +36,7 @@ import { useFileDropMode } from './drop-mode';
 import { openInLabel, optionDropMode, sourceEntries, sourceProvider } from './source-locations';
 import type { ImportMode } from './source-locations';
 import { showsInLightroom, showsInPhotos } from './asset-menu';
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, KeyboardEvent } from 'react';
 import { bookLayout, maxThumbnailIds, thumbnailCaptureSize, gridColumns, isRenderOrigin, photoPreviewUrl } from './desktop';
@@ -1255,7 +1256,7 @@ export function App() {
   useEffect(() => {
     const node = stage.current;
     if (!node) return;
-    const observer = new ResizeObserver(() => syncStageMetrics());
+    const observer = new ResizeObserver(() => flushSync(() => syncStageMetrics()));
     observer.observe(node);
     return () => observer.disconnect();
   }, [projectInstance, !!summary]);
@@ -1330,13 +1331,13 @@ export function App() {
     preserveViewAnchor();
     setLayout((previous) => previous.mode === next.mode && previous.columns === next.columns ? previous : next);
   }
+  // CSS has already resized the sheets when a resize is reported, so the scroll position that keeps the reading place
+  // (the layout effect above) has to be set before this frame paints: left to a later render, every frame of a drag
+  // shows the book somewhere else first.
   const onResize = useEffectEvent(() => {
-    if (canvas.current?.clientWidth + 'x' + canvas.current?.clientHeight !== anchorSize.current) {
-      pendingAnchor.current ??= viewAnchor.current;
-      syncStageMetrics(true);
-    } else {
-      syncStageMetrics();
-    }
+    const resized = canvas.current?.clientWidth + 'x' + canvas.current?.clientHeight !== anchorSize.current;
+    if (resized) pendingAnchor.current ??= viewAnchor.current;
+    flushSync(() => syncStageMetrics(resized));
   });
   useEffect(() => {
     const listener = () => onResize();
