@@ -28,7 +28,7 @@ import { watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
 import { lstat, mkdtemp, realpath, readdir, rm, stat, mkdir, rename, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
-import { channels, desktopScheme, issueText, renderOrigin, renderOrigins } from '../src/desktop';
+import { channels, desktopScheme, issueText, renderOrigin } from '../src/desktop';
 import type { AgentLeaseReply, BookMenuState, CanvasLayout, ImportRequest, Issue, ProjectChange, ProjectSummary, Result, SyncConflictPrompt, SyncConflictResolution, TaskProgress } from '../src/desktop';
 import { coverInstance, identifier, sheetIdentifier } from '../src/project';
 import { parseActiveEditor } from '../src/mcp-results';
@@ -1662,7 +1662,7 @@ export class DocumentSession {
       if (window.isDestroyed()) continue;
       for (const frame of window.webContents.mainFrame.framesInSubtree) {
         const url = frame.url;
-        const id = renderOrigins.some((origin) => url.startsWith(origin + '/')) ? viewPath.exec(new URL(url).pathname)?.[1] : undefined;
+        const id = url.startsWith(renderOrigin + '/') ? viewPath.exec(new URL(url).pathname)?.[1] : undefined;
         if (id) retained.add(id);
       }
     }

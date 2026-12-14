@@ -12,9 +12,9 @@ Run `npm run start:artwork` from this checkout. It builds ImageFlow and launches
 
 ## Scope
 
-The main canvas remains live. The isolated renderer captures a batch of sheets with a paint marker. The editor arranges the resulting PNGs and labels in CSS Grid. Artwork dimensions come from the book format. Pointer hit testing reads the image rectangle only during interaction.
+The main canvas remains live. The isolated renderer captures a batch of sheets with a paint marker. The editor arranges the resulting WebP images and labels in CSS Grid. Artwork dimensions come from the book format. Pointer hit testing reads the image rectangle only during interaction.
 
-Each panel reuses a hidden window for consecutive batches within a render session. Up to two idle windows are retained for two seconds. The sidebar requests up to six sheets at a time within 300 px of the viewport. It keeps up to 36 thumbnails or eight megapixels, whichever limit comes first, plus any nearby sheets. The Inspector caches four recent batches. Captures still transfer PNG data URLs and can temporarily increase memory use during fast scrolling.
+Each panel reuses a hidden window in-page for consecutive batches within a render session (without reloading via `loadURL`, keeping template, styles, fonts, and book index warm across scroll jumps). Up to two idle windows are retained for two seconds. The sidebar requests up to six sheets at a time within 300 px of the viewport, preempting off-screen in-flight batches when scrolling away. It keeps up to 36 thumbnails or 12 megapixels, whichever limit comes first, plus any nearby sheets. The Inspector caches four recent batches. Captures transfer binary WebP buffers over IPC into managed `Blob` URLs.
 
 If a sidebar batch fails, the editor retries individual sheets. Missing images keep their reserved space. If Inspector capture fails, the layout names remain selectable. Neither panel switches back to live frames.
 

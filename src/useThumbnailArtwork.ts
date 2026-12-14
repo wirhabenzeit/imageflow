@@ -6,7 +6,7 @@ type List = RefObject<HTMLDivElement | null>;
 type Picture = { revision: string; src: string; pixels: number };
 type Inputs = ReturnType<typeof import('./thumbnail-preview').thumbnailInputs>;
 const retained = 36;
-const pixelBudget = 8 * 1024 * 1024;
+const pixelBudget = 12 * 1024 * 1024;
 
 // Reserve space in CSS. Only the browser decides which tiles are near enough to load.
 // An old picture stays mounted until its replacement decodes, including through edits.
@@ -14,15 +14,31 @@ export function useThumbnailArtwork(list: List, revision: string | undefined, sc
   batchSize: number, inputs?: Inputs) {
   const [cache, setCache] = useState({ scope, pictures: new Map<string, Picture>() });
   const previous = useRef<Inputs>(undefined);
+  const ownedUrls = useRef(new Set<string>());
   const pictures = cache.scope === scope ? cache.pictures : undefined;
+  useEffect(() => {
+    const live = new Set([...cache.pictures.values()].map(entry => entry.src));
+    for (const url of [...ownedUrls.current]) {
+      if (live.has(url)) continue;
+      ownedUrls.current.delete(url);
+      URL.revokeObjectURL(url);
+    }
+  }, [cache]);
+  useEffect(() => () => {
+    for (const url of ownedUrls.current) URL.revokeObjectURL(url);
+    ownedUrls.current.clear();
+  }, []);
   useEffect(() => {
     const root = list.current;
     if (!revision || !root || !window.imageflow || !inputs) return;
     const api = window.imageflow, project = revision;
-    const near = new Set<string>();
+    const near = new Map<string, HTMLElement>();
     const current = new Map(pictures);
     const failed = new Set<string>();
-    let disposed = false, running = false;
+    let disposed = false;
+    let token = 0;
+    let inFlight: { ids: string[]; token: number } | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const prior = previous.current;
     // Only carry over pictures that were current before the change. A stale picture from a cancelled
     // batch must not become valid merely because the next edit left this particular spread alone.
@@ -33,25 +49,49 @@ export function useThumbnailArtwork(list: List, revision: string | undefined, sc
     previous.current = inputs;
     if (prior !== inputs) setCache({ scope, pictures: new Map(current) });
 
-    async function capture(ids: string[]) {
+    function nextBatch() {
+      const container = root?.parentElement;
+      const center = container ? container.getBoundingClientRect().top + container.clientHeight / 2 : 0;
+      return [...near.entries()]
+        .filter(([id]) => !failed.has(id) && current.get(id)?.revision !== project)
+        .sort(([, a], [, b]) => {
+          const rectA = a.getBoundingClientRect(), rectB = b.getBoundingClientRect();
+          return Math.abs(rectA.top + rectA.height / 2 - center) - Math.abs(rectB.top + rectB.height / 2 - center);
+        })
+        .slice(0, batchSize)
+        .map(([id]) => id);
+    }
+
+    async function capture(ids: string[], runToken: number): Promise<'ok' | 'stale' | 'failed'> {
       const batch = await api.thumbnailArtwork(project, ids).catch(() => null);
-      if (disposed) return;
+      if (disposed || runToken !== token) return 'stale';
+      if (batch && !Array.isArray(batch)) return 'stale';
       if (!batch || !ids.every(id => batch.some(item => item.id === id))) {
         // A very tall sheet or a failing layout should not blank its neighbours.
         if (ids.length > 1) {
-          for (const id of ids) if (!disposed && near.has(id)) await capture([id]);
-        } else failed.add(ids[0]);
-        return;
+          for (const id of ids) {
+            if (disposed || runToken !== token) return 'stale';
+            if (near.has(id)) {
+              const single = await capture([id], runToken);
+              if (single === 'stale') return 'stale';
+            }
+          }
+          return 'ok';
+        }
+        failed.add(ids[0]);
+        return 'failed';
       }
-      await Promise.all(batch.map(async ({ id, src }) => {
+      await Promise.all(batch.map(async ({ id, bytes, mimeType }) => {
+        const src = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeType }));
         const image = new Image();
         image.src = src;
-        try { await image.decode(); } catch { failed.add(id); return; }
-        if (disposed) return;
+        try { await image.decode(); } catch { URL.revokeObjectURL(src); failed.add(id); return; }
+        if (disposed) { URL.revokeObjectURL(src); return; }
+        ownedUrls.current.add(src);
         current.delete(id);
         current.set(id, { revision: project, src, pixels: image.naturalWidth * image.naturalHeight });
       }));
-      if (disposed) return;
+      if (disposed) return 'stale';
       let pixels = [...current.values()].reduce((sum, entry) => sum + entry.pixels, 0);
       for (const [id, picture] of current) {
         if (current.size <= retained && pixels <= pixelBudget) break;
@@ -60,31 +100,52 @@ export function useThumbnailArtwork(list: List, revision: string | undefined, sc
         pixels -= picture.pixels;
       }
       setCache({ scope, pictures: new Map(current) });
+      return 'ok';
     }
-    async function load() {
-      if (running || disposed) return;
-      running = true;
+    async function pump(runToken: number) {
       try {
-        while (!disposed) {
-          const ids = [...near].filter(id => !failed.has(id) && current.get(id)?.revision !== project).slice(0, batchSize);
+        while (!disposed && runToken === token) {
+          const ids = nextBatch();
           if (!ids.length) break;
-          await capture(ids);
+          inFlight = { ids, token: runToken };
+          const outcome = await capture(ids, runToken);
+          if (inFlight?.token === runToken) inFlight = undefined;
+          if (outcome === 'stale') {
+            if (!disposed && runToken === token && nextBatch().length) {
+              clearTimeout(retryTimer);
+              retryTimer = setTimeout(() => { if (!disposed && runToken === token) start(false); }, 60);
+            }
+            break;
+          }
         }
-      } finally { running = false; }
+      } finally {
+        if (inFlight?.token === runToken) inFlight = undefined;
+      }
+    }
+    function start(preempt: boolean) {
+      if (disposed) return;
+      if (inFlight) {
+        // Let an in-flight batch finish if any of its sheets are still near the viewport; preempt only when scrolled away.
+        if (!preempt || inFlight.ids.some(id => near.has(id))) return;
+      }
+      if (!nextBatch().length) return;
+      clearTimeout(retryTimer);
+      void pump(++token);
     }
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
-        const id = (entry.target as HTMLElement).dataset.spread!;
+        const node = entry.target as HTMLElement;
+        const id = node.dataset.spread!;
         if (entry.isIntersecting) {
-          near.add(id);
+          near.set(id, node);
           const picture = current.get(id);
           if (picture) { current.delete(id); current.set(id, picture); }
         } else { near.delete(id); failed.delete(id); }
       }
-      void load();
+      start(true);
     }, { root: root.parentElement, rootMargin: '300px 0px' });
     root.querySelectorAll('button[data-spread]').forEach(button => observer.observe(button));
-    return () => { disposed = true; observer.disconnect(); };
+    return () => { disposed = true; clearTimeout(retryTimer); observer.disconnect(); };
   }, [revision, scope, order, batchSize, list, inputs]);
   return pictures;
 }

@@ -159,3 +159,21 @@ test('thumbnail input changes include other pages in text flow and changes to ne
   summary.network = ['https://example.com'];
   assert.notEqual(after.shared, thumbnailInputs(summary, template).shared);
 });
+
+test('cover edits and metadata changes do not invalidate interior thumbnails unless cover text placements change', () => {
+  const { summary, template } = fixture();
+  summary.project.cover = { definition: 'jacket', params: { title: 'Front' }, boxes: { photo: { photo: 'coast', params: {} } }, elements: {} };
+  const before = thumbnailInputs(summary, template);
+  summary.project.title = 'Renamed book';
+  summary.project.importMode = 'link';
+  summary.project.cover.params.title = 'Updated front';
+  summary.project.cover.boxes.photo.crops = { jacket: { zoom: 1.5, centerX: .5, centerY: .5 } };
+  const afterCover = thumbnailInputs(summary, template);
+  assert.equal(afterCover.shared, before.shared);
+  assert.notEqual(afterCover.local.get('.cover'), before.local.get('.cover'));
+  assert.equal(afterCover.local.get('one'), before.local.get('one'));
+  // Adding a text box on the cover updates `ctx.book.texts`, so shared inputs must change.
+  summary.project.cover.boxes.blurb = { text: 'blurb', params: {} };
+  const afterCoverText = thumbnailInputs(summary, template);
+  assert.notEqual(afterCoverText.shared, afterCover.shared);
+});

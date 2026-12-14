@@ -8,7 +8,7 @@ import { Fields } from './Fields';
 import { resolveParams, sameValue } from './parameters';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
-import type { BookGeometry, LayoutArtwork, LayoutBatch, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
+import type { BookGeometry, ProjectSummary, RenderStatus, TemplateInfo } from './desktop';
 import { layoutPreviewKey } from './layout-preview';
 import { ArtworkPreview } from './ArtworkPreview';
 import { revealIn } from './reveal';
@@ -66,8 +66,10 @@ function LayoutPicker({ summary, spread, template, page, choose, hold, compact, 
 // A small working set of recently captured batches, so selecting another spread and coming back, or showing the same
 // spread expanded and compact, reuses its pictures. A batch belongs to one book, template and set of network
 // permissions; the preview key also holds the spread, its page and the content the previews read.
+type DecodedArtwork = { id: string; src: string }[];
+type DecodedLayoutBatch = { artwork: DecodedArtwork; targets: BookGeometry['targets'] };
 const recentLayoutBatches = 4;
-const layoutBatchCache = new Map<string, { scope: string; choices: string[]; batch: LayoutBatch }>();
+const layoutBatchCache = new Map<string, { scope: string; choices: string[]; batch: DecodedLayoutBatch }>();
 
 function cachedLayoutBatch(key: string, scope: string, choices: string[]) {
   const entry = layoutBatchCache.get(key);
@@ -75,12 +77,23 @@ function cachedLayoutBatch(key: string, scope: string, choices: string[]) {
   return entry.choices.every((id, index) => id === choices[index]) ? entry.batch : undefined;
 }
 
-function rememberLayoutBatch(key: string, scope: string, choices: string[], batch: LayoutBatch) {
+function rememberLayoutBatch(key: string, scope: string, choices: string[], batch: DecodedLayoutBatch) {
+  const replaced = layoutBatchCache.get(key);
   layoutBatchCache.delete(key);
   layoutBatchCache.set(key, { scope, choices: [...choices], batch });
+  const evicted: DecodedLayoutBatch[] = replaced && replaced.batch !== batch ? [replaced.batch] : [];
   for (const oldest of layoutBatchCache.keys()) {
     if (layoutBatchCache.size <= recentLayoutBatches) break;
+    const entry = layoutBatchCache.get(oldest);
     layoutBatchCache.delete(oldest);
+    if (entry) evicted.push(entry.batch);
+  }
+  if (evicted.length) {
+    // Defer revocation so any image briefly held in component state finishes transitioning before its URL is freed.
+    setTimeout(() => {
+      const live = new Set([...layoutBatchCache.values()].flatMap(entry => entry.batch.artwork.map(({ src }) => src)));
+      for (const batch of evicted) for (const { src } of batch.artwork) if (!live.has(src)) URL.revokeObjectURL(src);
+    }, 1000);
   }
 }
 
@@ -98,10 +111,12 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
         [...settingsOnPage(targets.filter(target => target.spread === id), template.spreads[id])]);
     }
   }
-  // The dependency key deliberately excludes the session URL. A save elsewhere in the book
-  // can change that URL without changing any input to these previews.
+  // `cachedLayoutBatch` is keyed by `key` (excluding the session ID), so unrelated saves elsewhere in the book
+  // reuse cached artwork without re-capturing. `summary.id` stays in the effect deps so an in-flight capture whose
+  // session was replaced retries against the new session.
   const cached = cachedLayoutBatch(key, scope, choices);
-  const [capture, setCapture] = useState<{ key: string; scope: string; artwork?: LayoutArtwork }>();
+  const [capture, setCapture] = useState<{ key: string; scope: string; artwork?: DecodedArtwork }>();
+  const [retry, setRetry] = useState(0);
   const active = capture?.key === key && capture.scope === scope;
   const pending = !active && !cached;
   const failed = active && !capture.artwork && !cached;
@@ -114,26 +129,39 @@ function LayoutGrid({ summary, spread, template, page, choices, allowed, current
     }
     if (hold || !pending) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function load() {
       const result = await window.imageflow?.layoutArtwork(summary.id, spread.id, page).catch(() => null);
       if (cancelled) return;
+      if (result && 'stale' in result) {
+        // Stale revision or superseded by another capture: stay pending instead of marking failed.
+        timer = setTimeout(() => { if (!cancelled) setRetry(n => n + 1); }, 60);
+        return;
+      }
       if (!result || result.artwork.length !== choices.length || result.artwork.some((entry, i) => entry.id !== choices[i])) {
         setCapture({ key, scope });
         return;
       }
-      await Promise.all(result.artwork.map(({ src }) => {
+      const decodedArtwork: DecodedArtwork = result.artwork.map(({ id, bytes, mimeType }) => ({
+        id, src: URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeType })),
+      }));
+      await Promise.all(decodedArtwork.map(({ src }) => {
         const image = new Image();
         image.src = src;
         return image.decode().catch(() => undefined);
       }));
-      if (cancelled) return;
-      rememberLayoutBatch(key, scope, choices, result);
+      if (cancelled) {
+        for (const { src } of decodedArtwork) URL.revokeObjectURL(src);
+        return;
+      }
+      const decodedBatch: DecodedLayoutBatch = { artwork: decodedArtwork, targets: result.targets };
+      rememberLayoutBatch(key, scope, choices, decodedBatch);
       recordSettings(choices, result.targets);
-      setCapture({ key, scope, artwork: result.artwork });
+      setCapture({ key, scope, artwork: decodedArtwork });
     }
     void load();
-    return () => { cancelled = true; };
-  }, [key, scope, hold, summary.id, spread.id, page, pending, cached]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [key, scope, hold, summary.id, spread.id, page, pending, cached, retry]);
   const format = resolveFormat(template.format);
   const families = template.layoutFamilies ?? {};
   const familyOf = (id: string) => pickerFamily(template.spreads, id, families);

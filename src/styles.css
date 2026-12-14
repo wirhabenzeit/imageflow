@@ -268,7 +268,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 .document-settings[open] + .panel-divider-settings + .spread-bar { border-top: 0; }
 .panel-divider-settings { height: 6px; }
 
-/* Layout picker: the template renders the spread in each layout; buttons sit under a transparent frame. */
+/* Layout picker: CSS Grid lays out the captured layout previews and their labels. */
 .layout-picker { margin: 0 -6px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .studio .layout-option:disabled { opacity: 1; }
 .studio .layout-option.layout-unavailable { z-index: 2; color: var(--muted); }

@@ -1,6 +1,6 @@
 import { app, BrowserWindow } from 'electron';
 import sharp from 'sharp';
-import { panelPixels } from './panel-pixels';
+import { capturePanelCrops } from './panel-pixels';
 import { desktopScheme, maxThumbnailIds, thumbnailCaptureSize } from '../src/desktop';
 import type { BookGeometry, LayoutArtwork, LayoutBatch, RenderStatus } from '../src/desktop';
 import { coverInstance } from '../src/project';
@@ -30,6 +30,7 @@ type IdleRenderWindow = { window: BrowserWindow; timer: ReturnType<typeof setTim
 const maxIdleRenderWindows = 2;
 const idleRenderWindowMs = 2_000;
 const idleRenderWindows = new Map<string, IdleRenderWindow>();
+const loadedPanelWindows = new WeakMap<BrowserWindow, string>();
 const renderWindows = new Set<BrowserWindow>();
 const renderWindowQueues = new Map<string, Promise<void>>();
 
@@ -126,10 +127,10 @@ async function withRenderedBook<T>(
     throw new PreviewError('render-failed', 'The render session URL is invalid.');
   }
   const view = query.get('view');
-  // The Inspector's layout and thumbnail captures render into fixed windows: a layout column of cards, or the sidebar's
-  // single column of thumbnails, neither of which depends on the editor's width.
-  const fixed = view === 'layouts' ? { width: 840, height: 3200 }
-    : view === 'thumbs' ? thumbnailCaptureSize : undefined;
+  // The Inspector's layout and thumbnail captures render into fixed-width windows that grow dynamically up to
+  // `maxPanelCaptureHeight` if a batch is taller than the initial surface.
+  const fixed = view === 'layouts' ? { width: 840, height: 2400 }
+    : view === 'thumbs' ? { width: thumbnailCaptureSize.width, height: 2200 } : undefined;
   const size = {
     // Room below the largest artwork for the capture sentinel (capture-sentinel.ts).
     width: fixed?.width ?? maxPreviewEdge,
@@ -172,23 +173,33 @@ async function withRenderedBook<T>(
     });
     const render = async () => {
       runSignal.throwIfAborted();
-      try {
-        await window.loadURL(address.href);
-      } catch (error) {
-        if (runSignal.aborted) throw error;
-        // An aborted subresource can still leave a renderable document.
-        if (window.webContents.getURL() !== address.href) throw error;
+      let result: RenderResult;
+      if (key && loadedPanelWindows.get(window) === key) {
+        // Reuse the loaded template, fonts, styles and book index in-page instead of reloading via `loadURL`.
+        result = await window.webContents.executeJavaScript('window.imageflowRunPanelBatch(' + JSON.stringify(address.search) + ')');
+      } else {
+        try {
+          await window.loadURL(address.href);
+        } catch (error) {
+          if (runSignal.aborted) throw error;
+          // An aborted subresource can still leave a renderable document.
+          if (window.webContents.getURL() !== address.href) throw error;
+        }
+        runSignal.throwIfAborted();
+        result = await window.webContents.executeJavaScript(`
+          window.imageflowRenderStatus
+            ? { status: window.imageflowRenderStatus, preview: window.imageflowPreview }
+            : (window.imageflowRenderReady ?? new Promise((resolve) => {
+                function check() {
+                  if (window.imageflowRenderStatus) resolve({ status: window.imageflowRenderStatus, preview: window.imageflowPreview });
+                  else setTimeout(check, 50);
+                }
+                check();
+              }))
+        `);
+        if (key && result.status.state === 'ready') loadedPanelWindows.set(window, key);
       }
-      runSignal.throwIfAborted();
-      const { status, preview }: RenderResult = await window.webContents.executeJavaScript(`
-        new Promise((resolve) => {
-          function check() {
-            if (window.imageflowRenderStatus) resolve({ status: window.imageflowRenderStatus, preview: window.imageflowPreview });
-            else setTimeout(check, 50);
-          }
-          check();
-        })
-      `);
+      const { status, preview } = result;
       runSignal.throwIfAborted();
       if (status.state === 'error') {
         throw new PreviewError(preview?.state === 'error' ? preview.code : 'render-failed', status.message,
@@ -211,8 +222,10 @@ async function withRenderedBook<T>(
       if (!window.isDestroyed()) {
         window.webContents.removeListener('render-process-gone', failed);
         window.removeListener('closed', failed);
-        // Cancellation, a crash, a timeout or a failed capture leaves a window whose state cannot be trusted.
-        if (reusable && key) keepRenderWindow(key, window);
+        // A healthy in-page panel runner survives caller cancellation: the next batch replaces its DOM and verifies
+        // pixels with a fresh sentinel. Crashes, timeouts, failed captures or incomplete initial loads are destroyed.
+        const keepCancelled = !!key && !!signal?.aborted && !lifecycle.signal.aborted && loadedPanelWindows.get(window) === key;
+        if ((reusable || keepCancelled) && key) keepRenderWindow(key, window);
         else destroyRenderWindow(window);
       } else {
         forgetRenderWindow(window);
@@ -328,19 +341,29 @@ export async function captureBookPreview(url: string, request: PreviewRequest, s
 }
 
 type SheetRect = { id: string; x: number; y: number; width: number; height: number };
+// Cap panel capture height so 2x Retina backing stores stay within Metal/Skia's 16,384 px texture limit.
+const maxPanelCaptureHeight = 7600;
 
 // One isolated render and compositor read shared by the Inspector's layout cards and its thumbnails. `sheetsOf` picks
 // the sheets to crop, once their geometry is in and before any pixel is extracted, so every rectangle stays inside the
 // captured frame and a batch stays bounded.
 async function captureSheetArtwork(url: string, query: URLSearchParams, sentinel: Sentinel, signal: AbortSignal,
-  maxSheets: number, sheetsOf: (geometry: BookGeometry) => SheetRect[]): Promise<{ artwork: LayoutArtwork; geometry: BookGeometry }> {
+  maxSheets: number, maxCropWidth: number, sheetsOf: (geometry: BookGeometry) => SheetRect[]): Promise<{ artwork: LayoutArtwork; geometry: BookGeometry }> {
   return withRenderedBook(url, query, signal, async (window) => {
     const geometry: BookGeometry = await window.webContents.executeJavaScript('window.imageflowLayoutGeometry');
     if (!geometry || typeof geometry !== 'object') throw new Error('The renderer did not report its artwork');
     const { width, height } = geometry;
-    const [w, h] = window.getContentSize();
+    let [w, h] = window.getContentSize();
+    const neededHeight = height + sentinelStrip.height * 2;
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > w ||
-        height + sentinelStrip.height > h) throw new Error('Invalid artwork size');
+        neededHeight > maxPanelCaptureHeight) throw new Error('Invalid artwork size');
+    let resized = false;
+    if (height + sentinelStrip.height > h) {
+      window.setContentSize(w, neededHeight);
+      [w, h] = window.getContentSize();
+      if (height + sentinelStrip.height > h) throw new Error('Invalid artwork size');
+      resized = true;
+    }
     const sheets = sheetsOf(geometry);
     if (!sheets.length || sheets.length > maxSheets) throw new Error('Invalid artwork batch');
     const crops = sheets.map(({ id, x, y, width: dx, height: dy }) => {
@@ -349,19 +372,16 @@ async function captureSheetArtwork(url: string, query: URLSearchParams, sentinel
           right - left < 1 || bottom - top < 1) throw new Error('Invalid artwork bounds');
       return { id, crop: { left, top, width: right - left, height: bottom - top } };
     });
-    for (const delay of captureWaitsMs) {
+    for (let attempt = 0; attempt < captureWaitsMs.length; attempt++) {
       signal.throwIfAborted();
-      window.webContents.invalidate();
-      await nextFrame(window, delay);
-      const pixels = await panelPixels(window, sentinel, width, height);
-      if (!pixels) continue;
-      if (pixels.length !== width * height * 4) throw new Error('Invalid artwork frame');
-      const artwork: LayoutArtwork = [];
-      for (const { id, crop } of crops) {
-        signal.throwIfAborted();
-        const png = await sharp(pixels, { raw: { width, height, channels: 4 } }).extract(crop).png().toBuffer();
-        artwork.push({ id, src: 'data:image/png;base64,' + png.toString('base64') });
+      // `finishLayoutPreviews` already waited for paint after placing the sentinel; capture immediately on the first
+      // attempt unless the window was just resized, and invalidate/wait only on retries.
+      if (attempt > 0 || resized) {
+        window.webContents.invalidate();
+        await nextFrame(window, captureWaitsMs[attempt]);
       }
+      const artwork = await capturePanelCrops(window, sentinel, width, height, crops, maxCropWidth, signal);
+      if (!artwork) continue;
       return { artwork, geometry };
     }
     throw new Error('Artwork did not paint');
@@ -369,12 +389,11 @@ async function captureSheetArtwork(url: string, query: URLSearchParams, sentinel
 }
 
 // One isolated render and compositor read for the entire Inspector, independent of the panel width.
-// Oversize batches fall back to the live picker until captures can be paged.
 export async function captureLayoutBatch(url: string, spread: string, page: string | undefined, signal: AbortSignal): Promise<LayoutBatch> {
   const sentinel = makeSentinel();
   const query = new URLSearchParams({ view: 'layouts', spread, sentinel: formatSentinel(sentinel) });
   if (page) query.set('page', page);
-  const { artwork, geometry } = await captureSheetArtwork(url, query, sentinel, signal, 128,
+  const { artwork, geometry } = await captureSheetArtwork(url, query, sentinel, signal, 128, 840,
     ({ sheets }) => sheets.map(({ spread: id, x, y, width, height }) => ({ id, x, y, width, height })));
   return { artwork, targets: geometry.targets };
 }
@@ -388,7 +407,7 @@ export async function captureThumbnailArtwork(url: string, ids: string[], signal
   const query = new URLSearchParams({ view: 'thumbs', sentinel: formatSentinel(sentinel) });
   for (const id of ids) query.append('tile', id);
   if (!ids.includes(coverInstance)) query.set('cover', 'hidden');
-  const { artwork } = await captureSheetArtwork(url, query, sentinel, signal, maxThumbnailIds, (geometry) => {
+  const { artwork } = await captureSheetArtwork(url, query, sentinel, signal, maxThumbnailIds, 720, (geometry) => {
     const found = new Map(geometry.sheets.map((sheet) => [sheet.spread, sheet]));
     return ids.map((id) => {
       const sheet = found.get(id);

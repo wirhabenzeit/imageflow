@@ -22,11 +22,7 @@ export const templatesURL = desktopScheme + '://editor/templates';
 export const syncURL = desktopScheme + '://editor/sync';
 export const settingsURL = desktopScheme + '://editor/settings';
 export const renderOrigin = desktopScheme + '://render';
-// The sidebar thumbnails render the whole book too. From their own origin they get their own render process, so they
-// render alongside the book view instead of after it. Otherwise they are served like any render frame.
-export const thumbsOrigin = desktopScheme + '://thumbs';
-export const renderOrigins: readonly string[] = [renderOrigin, thumbsOrigin];
-export const isRenderOrigin = (origin: string) => renderOrigins.includes(origin);
+export const isRenderOrigin = (origin: string) => origin === renderOrigin;
 
 // Preview-sized URL for a photo in the editor UI: derived from `summary.photos[id]` so it shares the photo's stable
 // rendition-key path across edits (#485).
@@ -339,17 +335,20 @@ export type MarkdownState = {
 };
 export type MarkdownAction = { action: 'state' | 'save' } | { action: 'change' | 'closing'; text: string; version: number; basis: number }
   | { action: 'reload' | 'keep'; conflict: string };
-export type LayoutArtwork = { id: string; src: string }[];
+export type LayoutArtworkItem = { id: string; bytes: Uint8Array; mimeType: string };
+export type LayoutArtwork = LayoutArtworkItem[];
 export type LayoutBatch = { artwork: LayoutArtwork; targets: BookGeometry['targets'] };
+export type LayoutArtworkResult = LayoutBatch | { stale: true } | null;
+export type ThumbnailArtworkResult = LayoutArtwork | { stale: true } | null;
 // The most sheets one thumbnail capture renders: a batch large enough for a sidebar's visible thumbnails, and small
 // enough that its crops stay bounded.
 export const maxThumbnailIds = 6;
 export const thumbnailCaptureSize = { width: 520, height: 4000 };
 
 export type DesktopApi = {
-  layoutArtwork(project: string, spread: string, page?: string): Promise<LayoutBatch | null>;
+  layoutArtwork(project: string, spread: string, page?: string): Promise<LayoutArtworkResult>;
   /** The artwork of up to `maxThumbnailIds` sheets (spread IDs or `.cover`), in the order asked. */
-  thumbnailArtwork(project: string, ids: string[]): Promise<LayoutArtwork | null>;
+  thumbnailArtwork(project: string, ids: string[]): Promise<ThumbnailArtworkResult>;
   updateState(): Promise<import('./updates').UpdateState>;
   onUpdateChanged(listener: (state: import('./updates').UpdateState) => void): () => void;
   checkUpdates(): Promise<void>;
@@ -642,5 +641,7 @@ declare global {
     imageflow?: DesktopApi;
     imageflowLayoutGeometry?: BookGeometry;
     imageflowRenderStatus?: RenderStatus;
+    imageflowRenderReady?: Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
+    imageflowRunPanelBatch?: (search: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
   }
 }
