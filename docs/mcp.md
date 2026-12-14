@@ -6,12 +6,22 @@ ImageFlow exposes its open authorized books to local MCP clients through a stdio
 
 Open **ImageFlow → Settings…** and choose **Agents**. **ImageFlow → Connect an Agent…** opens the same pane, as does the agent icon in the status bar while access is on.
 
-**Agent apps:** add ImageFlow to each agent app once.
+**Agent apps:** choose **Add** beside each agent app once.
 
-- **Add to Claude Desktop** writes `ImageFlow.mcpb` to ImageFlow’s settings folder and opens it in Claude Desktop, which shows its extension installer. Choose **Install** there.
-- **Add to ChatGPT & Codex** runs `codex mcp add imageflow …`. ImageFlow uses the Codex CLI bundled with the ChatGPT desktop app, or `codex` from your login shell’s `PATH`. The ChatGPT desktop app, Codex CLI and Codex IDE extension share `~/.codex/config.toml`, so one entry serves all of them. Start a new task to load the tools. ChatGPT on the web and its remote connectors cannot reach a local app.
-- **Save Template Skill** saves `imageflow-templates.zip` to Downloads: the [agent skill](../skills/imageflow-templates/SKILL.md) with the template API reference and the example templates. Upload it in Claude under **Settings → Capabilities → Skills**, or unzip it into `~/.claude/skills/` for Claude Code. The skill also helps agents that edit `template/` with file tools, without the MCP server. New books already carry it in `.claude/skills/imageflow-templates/`, so Claude Code started in a book folder finds it without an install.
-- **Claude Code and other agents** shows a `claude mcp add` command, the commands that install the ImageFlow Claude Code plugin from this repository (`.claude-plugin/`: the MCP server for an app in `/Applications` or `~/Applications`, plus the skill), and a generic `mcpServers.imageflow` stdio configuration.
+- **Claude Desktop** writes `ImageFlow.mcpb` to ImageFlow’s settings folder and opens it in Claude Desktop, which shows its extension installer. Choose **Install** there.
+- **ChatGPT & Codex** runs `codex mcp add imageflow …`. ImageFlow uses the Codex CLI bundled with the ChatGPT desktop app, or `codex` from your login shell’s `PATH`. The ChatGPT desktop app, Codex CLI and Codex IDE extension share `~/.codex/config.toml`, so one entry serves all of them. Start a new task to load the tools. ChatGPT on the web and its remote connectors cannot reach a local app.
+- **Claude Code** runs `claude mcp add --scope user imageflow …`, replacing an earlier entry of that name. The server name comes before `-e`, which otherwise reads it as another variable.
+
+A checkmark marks each app that already has ImageFlow, read from the app's own files. An entry that starts another copy of ImageFlow, such as one added before the app was moved, asks to be added again.
+
+**Other apps:** **Copy** puts a generic `mcpServers.imageflow` stdio configuration on the clipboard.
+
+New books carry the [template skill](../skills/imageflow-templates/SKILL.md) in `.claude/skills/imageflow-templates/`, so Claude Code started in a book folder finds it without an install. Claude Code can instead install the ImageFlow plugin from this repository (`.claude-plugin/`: the MCP server for an app in `/Applications` or `~/Applications`, plus that skill):
+
+```
+/plugin marketplace add wirhabenzeit/imageflow
+/plugin install imageflow@imageflow
+```
 
 **Skills over MCP:** the bridge also serves the `imageflow-templates` skill to clients that support MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview), which needs protocol revision 2026-07-28. Claude Code 2.1.331 or later loads it from the ImageFlow server without an install, as `imageflow:imageflow-templates` for a server added with `claude mcp add`. The feature is in public beta, and [Claude Code's documentation](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) lists where it is unsupported, among them `claude -p`, cloud sessions and servers set up in the Claude Desktop app.
 
@@ -29,9 +39,9 @@ Agents need no separate Node.js installation. Every configuration starts the bri
 
 The configuration contains absolute paths, and `~` above stands for your home folder. If you move ImageFlow.app, add it to your agents again. The Claude Desktop extension then reports the moved app when it starts.
 
-**Access:** select **Allow agents to use open books**. No book has to be open for that: agents reach the books that are open when they call, and can change the editable ones. Keep ImageFlow open while using its tools. Settings is a separate window, so the book stays editable while it is open.
+**Access:** turn on **Agent access**. No book has to be open for that: agents reach the books that are open when they call, and can change the editable ones. Keep ImageFlow open while using its tools. Settings is a separate window, so the book stays editable while it is open.
 
-The pane shows attached client names. Clearing the checkbox closes their app connections and removes the connection file. Selecting it again creates new credentials at the same path. An installed bridge reads the current connection file before each call, so agents reconnect without being set up again.
+The pane shows attached client names. Turning access off closes their app connections and removes the connection file. Turning it on again creates new credentials at the same path. An installed bridge reads the current connection file before each call, so agents reconnect without being set up again.
 
 Access is remembered until you turn it off. Quitting ImageFlow closes the connection and removes the connection file; the next launch writes a new one with new credentials, and the existing client configuration reconnects. Agents reach only the books open at the time, and each reopened book gets a new book handle. While ImageFlow is not running, or access is off, calls fail with `CONNECTION_UNAVAILABLE`.
 
@@ -546,7 +556,7 @@ The result has `state: "ready"`, the bundled `packages` and their versions (link
 
 ### Template library
 
-The three library tools work while **Allow agents to use open books** is on; `list_library_templates` and `read_library_template` need no open book. `list_library_templates` lists what **New Book** offers. An imported entry with a built-in ID hides the built-in one and has `replacesBuiltIn: true`. Compare an entry's `hash` with a book's `templateIdentity` to see whether the book's template is in the library unchanged. Local paths are not returned.
+The three library tools work while **Agent access** is on; `list_library_templates` and `read_library_template` need no open book. `list_library_templates` lists what **New Book** offers. An imported entry with a built-in ID hides the built-in one and has `replacesBuiltIn: true`. Compare an entry's `hash` with a book's `templateIdentity` to see whether the book's template is in the library unchanged. Local paths are not returned.
 
 `save_template_to_library` saves an open book's `template/` folder with the same rules as **Window → Templates → Import…**: the template must load as a book's would (a failure is a `TEMPLATE_INVALID` error with `details`), the library keeps one entry per `id`, and generated tooling, dotfiles and `node_modules/` are left out. It never opens a dialog. Instead:
 

@@ -617,17 +617,17 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 /* The same small control family in the Inspector, source strip, popovers and sheets. */
 .studio :is(.toolbar-icon, .spread-thumb, .cover-thumb, .layout-option, .ep-close, .book-check-toggle, .link),
 .studio .icon-actions button { box-shadow: none; }
-.studio :is(.inspector, .document-settings, .edit-popover, .bar-flyout, .agent-settings, .settings-form) :is(input:not([type]), input[type="text"], input[type="password"], input[type="date"], input[type="month"], select, textarea) {
+.studio :is(.inspector, .document-settings, .edit-popover, .bar-flyout, .settings-form) :is(input:not([type]), input[type="text"], input[type="password"], input[type="date"], input[type="month"], select, textarea) {
   min-height: 26px; padding: 4px 7px; border: 1px solid var(--control-border); border-radius: 5px;
   background-color: var(--field-surface); color: var(--text); font: var(--type-control)/1.4 var(--ui-font); box-shadow: inset 0 1px 2px #00000004;
 }
-.studio :is(.inspector, .document-settings, .edit-popover, .bar-flyout, .agent-settings, .settings-form) select:not([multiple]) {
+.studio :is(.inspector, .document-settings, .edit-popover, .bar-flyout, .settings-form) select:not([multiple]) {
   appearance: none; padding-right: 25px; background-color: var(--popup-surface);
   background-image: var(--select-arrow);
   background-position: right 8px center; background-repeat: no-repeat;
 }
-.studio :is(.inspector, .document-settings, .edit-popover, .bar-flyout, .agent-settings, .settings-form) :is(input, select, textarea):focus-visible { outline: var(--focus-outline); outline-offset: 0; }
-.studio :is(.settings-form, .agent-settings) select:disabled { opacity: .5; }
+.studio :is(.inspector, .document-settings, .edit-popover, .bar-flyout, .settings-form) :is(input, select, textarea):focus-visible { outline: var(--focus-outline); outline-offset: 0; }
+.studio .settings-form select:disabled { opacity: .5; }
 .studio :is(input[type="checkbox"], input[type="range"]) { accent-color: var(--accent); }
 .pc-switch { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: var(--type-control); }
 .pc-switch input { margin: 0; width: 14px; height: 14px; }
@@ -694,7 +694,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 /* One rule for every pane: a label is as high as a control (26px), and so is the first line of what it names. */
 .settings-label { display: flex; align-items: center; justify-content: flex-end; min-height: 26px; font-size: var(--type-body); white-space: nowrap; }
 .settings-control { grid-column: 2; min-width: 0; min-height: 26px; }
-.studio .settings-control > button, .studio .settings-form .settings-buttons button { min-height: 26px; }
+.studio .settings-control > button { min-height: 26px; }
 .settings-control .appearance-options { height: 26px; }
 .settings-control .appearance-options span { padding-block: 0; line-height: 20px; }
 select.settings-control { justify-self: start; width: auto; max-width: 100%; }
@@ -709,16 +709,6 @@ select.settings-control { justify-self: start; width: auto; max-width: 100%; }
 /* Two lines at the bottom are kept for an error, so the pane stays as high with one as without. */
 .sync-problem { grid-column: 1 / -1; align-self: end; min-height: 34px; margin: 0; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 17px; text-align: center; }
 .settings-form .pc-switch + .settings-note { margin-top: 1px; padding-left: 21px; }
-.settings-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.settings-buttons { display: inline-grid; gap: var(--space-control); }
-.studio .settings-buttons button { min-width: 180px; }
-.settings-disclosure { margin-top: 12px; }
-.settings-disclosure > summary { display: flex; align-items: baseline; gap: 7px; list-style: none; cursor: default; font-size: 12px; }
-.settings-disclosure > summary::-webkit-details-marker { display: none; }
-.settings-disclosure > summary::before { content: ''; flex: none; width: 5px; height: 5px; border-right: 1.3px solid var(--muted); border-bottom: 1.3px solid var(--muted); transform: rotate(-45deg) translate(-1px, -1px); transition: transform 120ms; }
-.settings-disclosure[open] > summary::before { transform: rotate(45deg); }
-.settings-disclosure .settings-note { margin: 10px 0 4px; }
-.studio .agent-settings textarea.settings-code { display: block; width: 100%; resize: none; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 /* A photo field's placeholder is the value its source provides (Lightroom's title, caption, credit): italic, as a default the book can override. */
 .source-inspector :is(input, textarea)::placeholder { font-style: italic; }
 /* Where an asset comes from: a book (in the book), a chain (linked file), or the icon of the app a photo comes from ("Lr" or a flower where it is not installed). */
@@ -777,6 +767,25 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .source-card-hint { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; white-space: nowrap; }
 .studio .source-card-foot button.link { min-height: 0; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--accent); font: 400 11px/1.5 var(--ui-font); }
 .source-card-error { margin: 0; padding: 0 14px 10px; font-size: 12px; }
+/* Settings → Agents: the access switch, and one row per agent app with its icon and a check or a button. */
+.studio input.agent-switch { appearance: none; flex: none; position: relative; width: 36px; height: 21px; margin: 0; border-radius: 11px; background: var(--edge); transition: background 120ms; }
+.studio input.agent-switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: transform 120ms; }
+.studio input.agent-switch:checked { background: #34c759; }
+.studio input.agent-switch:checked::before { transform: translateX(15px); }
+.studio input.agent-switch:disabled { opacity: .6; }
+.studio input.agent-switch:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
+.agent-apps { margin: 0; padding: 0; list-style: none; }
+.agent-apps li { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; }
+.agent-apps li + li { border-top: 1px solid var(--subtle-border); }
+.agent-apps li > :is(img, .source-card-icon-fallback) { flex: none; width: 28px; height: 28px; border-radius: 7px; }
+.agent-name { flex: 1; min-width: 0; font-size: 13px; }
+.studio .agent-apps button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 68px; min-height: 26px; font-size: 12px; }
+.agent-check { display: inline-grid; place-items: center; min-width: 68px; min-height: 26px; color: #34c759; }
+.studio .agent-apps button.agent-check { border-color: transparent; background: transparent; box-shadow: none; color: #34c759; }
+.studio .agent-apps button.agent-check:hover:not(:disabled) { background: var(--subtle-hover); }
+.agent-notice { margin: 0; text-align: center; font-size: 11px; line-height: 1.45; color: var(--muted); }
+p.error-text.agent-notice { color: var(--error-text); }
+@media (prefers-reduced-motion: reduce) { .studio input.agent-switch, .studio input.agent-switch::before { transition: none; } }
 .appearance-options { display: flex; width: fit-content; max-width: 100%; padding: 2px; gap: 1px; border: 1px solid var(--subtle-border); border-radius: 6px; background: var(--segment-surface); }
 .appearance-options label { position: relative; min-width: 0; flex: 1; }
 .appearance-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; z-index: 1; }
@@ -787,7 +796,6 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 /* Sync's backends keep each name on one line, as wide as it is. */
 .sync-settings .appearance-options label { flex: 0 0 auto; }
 .sync-settings .appearance-options span { min-width: 56px; white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .settings-disclosure > summary::before { transition: none; } }
 
 /* Template-arranged controls (`controls`): titled groups and descriptions, in the sidebar, popovers and dialogs. */
 .control-group { margin: 10px 0 4px; padding: 8px 0 0; border: 0; border-top: 1px solid var(--control-border); min-width: 0; }
@@ -1337,7 +1345,7 @@ span.source-origin > img.source-origin-app { width: 16px; height: 16px; object-f
 .markdown-conflict pre { max-height: 160px; overflow: auto; white-space: pre-wrap; }
 
 /* Keep push buttons aligned with adjacent pull-downs, including inside compact editing bars. */
-.studio :is(button.primary, button.source-import, .action-menu-trigger, .settings-buttons button, .start-actions > button) {
+.studio :is(button.primary, button.source-import, .action-menu-trigger, .start-actions > button) {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   height: auto; white-space: nowrap;
 }

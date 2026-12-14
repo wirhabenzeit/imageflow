@@ -98,6 +98,7 @@ const api: DesktopApi = {
   mcpSettings: (enabled) => ipcRenderer.invoke(channels.mcp, enabled),
   onMcpChanged: (listener) => listen(channels.mcpChanged, listener),
   installMcp: (target) => ipcRenderer.invoke(channels.mcpInstall, target),
+  mcpApps: () => ipcRenderer.invoke(channels.mcpApps),
   lightroomState: () => ipcRenderer.invoke(channels.lightroom),
   onLightroomChanged: (listener) => listen(channels.lightroomChanged, listener),
   installLightroomPlugin: () => ipcRenderer.invoke(channels.lightroomInstall),

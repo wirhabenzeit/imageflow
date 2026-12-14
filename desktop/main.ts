@@ -44,7 +44,7 @@ import { basename, dirname, extname, join, isAbsolute, parse, sep } from 'node:p
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { channels, popupShortcuts, gridColumns, panelEdges, panelModes, spreadCommands, desktopScheme, editorURL, renderOrigin, renderOrigins, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
-import type { AgentLeaseReply, BookMenuState, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
+import type { AgentLeaseReply, BookMenuState, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpApps, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
 import type { ProjectFiles } from '../src/project';
 import { renderPolicy } from './csp';
 import { assetTypes, loadProject, renderData, TemplateCompileError, updateProject } from './project';
@@ -81,7 +81,7 @@ import { loadCloudKitNative } from './sync-store-cloudkit';
 import type { CloudKitNative } from './sync-store-cloudkit';
 import { AuthoringError } from './authoring-service';
 import { createMcpConnection } from './mcp-connection';
-import { addToCodex, bridgeLaunch, claudeCodeCommand, claudeExtension, findCodex, skillArchive } from './mcp-setup';
+import { addToClaudeCode, addToCodex, bridgeLaunch, claudeExtension, findClaudeCode, findCodex, installedAgents } from './mcp-setup';
 import { authoringErrorResult } from './authoring-errors';
 import { acquireProjectLock, configurePersistence } from './persistence';
 import type { ProjectLock } from './persistence';
@@ -2334,14 +2334,21 @@ function mcpLaunch() {
 }
 
 function mcpSettings(): McpSettings {
-  const launch = mcpLaunch();
-  return { enabled: !!mcpConnection, clients: mcpClients, launch, claudeCode: claudeCodeCommand(launch) };
+  return { enabled: !!mcpConnection, clients: mcpClients, launch: mcpLaunch() };
 }
 
 function openWith(bundleId: string, file: string) {
   return new Promise<void>((resolve, reject) => {
     execFile('/usr/bin/open', ['-b', bundleId, file], (error) => { if (error) reject(error); else resolve(); });
   });
+}
+
+async function agentApps(): Promise<McpApps> {
+  const home = homedir();
+  const installedIcon = async (name: string) => await appIcon(join('/Applications', name)) ?? appIcon(join(home, 'Applications', name));
+  const [installed, claude, codex] = await Promise.all([installedAgents(mcpLaunch(), { home, appData: app.getPath('appData') }),
+    installedIcon('Claude.app'), installedIcon('ChatGPT.app')]);
+  return { installed, icons: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) } };
 }
 
 async function installMcp(target: McpClientTarget) {
@@ -2359,19 +2366,23 @@ async function installMcp(target: McpClientTarget) {
       const failure = await shell.openPath(file);
       if (failure) throw new Error(failure);
     }
-    return 'Claude Desktop opened its extension installer. Choose Install there.';
-  }
-  if (target === 'skill') {
-    const file = join(app.getPath('downloads'), 'imageflow-templates.zip');
-    await writeFile(file, await skillArchive(join(app.getAppPath(), 'skills', 'imageflow-templates')));
-    shell.showItemInFolder(file);
-    return 'Saved imageflow-templates.zip to Downloads. Upload it in Claude under Settings → Capabilities → Skills, or unzip it into ~/.claude/skills for Claude Code.';
+    return 'Choose Install in Claude Desktop.';
   }
   if (target === 'codex') {
     const codex = await findCodex();
-    if (!codex) throw new Error('Neither the ChatGPT desktop app nor the Codex CLI was found. Install one, or add the configuration under Claude Code and other agents manually.');
+    if (!codex) throw new Error('Neither the ChatGPT desktop app nor the Codex CLI was found. Install one, or use the configuration from Other apps.');
     await addToCodex(codex, launch);
-    return 'Added ImageFlow to ChatGPT and Codex. Start a new task in ChatGPT or Codex to load its tools.';
+    return 'Start a new task to load ImageFlow.';
+  }
+  if (target === 'claude-code') {
+    const claude = await findClaudeCode();
+    if (!claude) throw new Error('Claude Code was not found. Install it, or use the configuration from Other apps.');
+    await addToClaudeCode(claude, launch);
+    return 'Start a new session to load ImageFlow.';
+  }
+  if (target === 'config') {
+    clipboard.writeText(JSON.stringify({ mcpServers: { imageflow: launch } }, null, 2));
+    return 'Copied the MCP configuration.';
   }
   throw new Error('Unknown agent.');
 }
@@ -2646,6 +2657,7 @@ function registerSettingsIntegrations() {
   }
 
   ipcMain.handle(channels.mcpInstall, (event, target: McpClientTarget) => fromSettings(event, () => installMcp(target)));
+  ipcMain.handle(channels.mcpApps, (event) => fromSettings(event, agentApps));
   ipcMain.handle(channels.lightroom, (event) => fromSettings(event, lightroomState));
   ipcMain.handle(channels.lightroomLaunch, (event) => fromSettings(event, launchLightroom));
   ipcMain.handle(channels.lightroomInstall, (event) => fromSettings(event, async () => {
