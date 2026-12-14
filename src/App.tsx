@@ -205,6 +205,7 @@ export function App() {
   // Whether the exterior cover, the book's first sheet when its format has one, is the selected sheet.
   const [coverPicked, setCoverPicked] = useState(false);
   const [render, setRender] = useState<RenderStatus>();
+  (window as unknown as { imageflowBookStatus?: RenderStatus }).imageflowBookStatus = render;
   const [reload, setReload] = useState<'loading' | 'rendering' | { error: string }>();
   // What a reload the app started says it is doing (`ProjectChange.stage`), shown while the book loads again.
   const [reloadStage, setReloadStage] = useState<TaskProgress>();

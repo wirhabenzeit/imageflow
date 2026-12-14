@@ -64,8 +64,9 @@ try {
     const w = await testBook(app, folder);
     w.setDefaultTimeout(60000);
     const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
+    await w.locator('main.canvas .stage[data-ready]').waitFor();
     await w.locator(ready).waitFor();
-    const status = await w.frameLocator(ready).locator('body').evaluate(() => window.imageflowRenderStatus);
+    const status = await w.evaluate(() => window.imageflowBookStatus);
     assert.equal(status.state, 'ready', name);
     assert.deepEqual(status.errors, [], name + ': ' + JSON.stringify(status.errors));
     // A sample book may show an unfinished page on purpose, such as the starter's two empty example boxes: those
@@ -122,11 +123,9 @@ try {
     const before = await contents(folder);
     const w = await testBook(app, folder);
     w.setDefaultTimeout(60000);
-    const frame = w.frameLocator('iframe.canvas-live-frame[data-current]');
-    await w.waitForFunction(() => document.querySelector('iframe.canvas-live-frame[data-current]'));
     let status;
     for (const start = Date.now(); Date.now() - start < 60000; await new Promise((resolve) => setTimeout(resolve, 200))) {
-      status = await frame.locator('body').evaluate(() => window.imageflowRenderStatus).catch(() => undefined);
+      status = await w.evaluate(() => window.imageflowBookStatus).catch(() => undefined);
       if (status?.state === 'error' || status?.state === 'ready') break;
     }
     assert.equal(status?.state, 'error', label + ': ' + JSON.stringify(status)?.slice(0, 400));

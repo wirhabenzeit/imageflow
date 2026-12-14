@@ -98,8 +98,12 @@ try {
       now = (await editor.evaluate(() => window.imageflow.currentProject())).value.id;
     }
     assert.notEqual(now, before, 'The template edit made a new revision');
-    // The editor's reload ends when its book view shows the new revision; saves wait for that.
-    await editor.waitForFunction((id) => document.querySelector('.canvas-live-frame[data-current][data-ready]')?.getAttribute('src')?.includes(id), now, { timeout: 120_000 });
+    // The editor's reload ends when both the book-wide status and the active live sheet show the new revision; saves wait for that.
+    await editor.waitForFunction((id) => {
+      const stage = document.querySelector('main.canvas .stage[data-ready]');
+      const frame = document.querySelector('.canvas-live-frame[data-current][data-ready]');
+      return stage?.getAttribute('data-rendered-revision') === id && frame?.getAttribute('src')?.includes(id);
+    }, now, { timeout: 120_000 });
     const reloaded = Date.now() - started;
     before = now;
     await presentation.waitForFunction((id) => document.querySelector('.book-frame-present[data-current][data-ready]')?.getAttribute('src')?.includes(id), now, { timeout: 30_000 });
@@ -156,7 +160,11 @@ try {
     afterReload = (await editor.evaluate(() => window.imageflow.currentProject())).value.id;
   }
   assert.notEqual(afterReload, beforeReload, 'Standalone template edit made a new revision');
-  await editor.waitForFunction((id) => document.querySelector('.canvas-live-frame[data-current][data-ready]')?.getAttribute('src')?.includes(id), afterReload, { timeout: 120_000 });
+  await editor.waitForFunction((id) => {
+    const stage = document.querySelector('main.canvas .stage[data-ready]');
+    const frame = document.querySelector('.canvas-live-frame[data-current][data-ready]');
+    return stage?.getAttribute('data-rendered-revision') === id && frame?.getAttribute('src')?.includes(id);
+  }, afterReload, { timeout: 120_000 });
   // Wait briefly for the synchronous `editor:rendered` IPC to restore throttling in the main process.
   let reloadTransitions = [];
   for (let started = Date.now(); Date.now() - started < 5_000;) {
