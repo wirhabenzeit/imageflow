@@ -44,7 +44,7 @@ try {
   window.setDefaultTimeout(20000);
   await app.evaluate(({dialog}, folder) => { dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]}); },folder);
 
-  const ready = () => window.waitForFunction(()=>document.querySelector('iframe.canvas-live-frame[data-current][data-ready]') && !document.querySelector('.preview-state'));
+  const ready = () => window.waitForFunction(()=>document.querySelector('main.canvas .stage[data-ready]') && document.querySelector('iframe.canvas-live-frame[data-current][data-ready]') && !document.querySelector('.preview-state'));
   await ready();
   const connectionDialog=await agentSettings(app);
   await connectionDialog.getByRole('checkbox', { name: 'Allow agents to use open books', exact: true }).check();
@@ -316,23 +316,21 @@ try {
   // the window as covered, that render can take minutes; here the book view's status is held back to keep it rendering,
   // and replayed on release so a replacement revision that already finished rendering before the MCP reply returns is
   // never stranded waiting for a ready message that already arrived.
-  await window.evaluate(() => {
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === 'imageflow://editor/').webContents;
+    const send = contents.send;
     const held = [];
-    const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
-    window.releaseRenderStatus = () => {
-      Object.defineProperty(MessageEvent.prototype, 'data', data);
-      for (const { origin, source, value } of held.splice(0)) {
-        if (source) window.dispatchEvent(new MessageEvent('message', { data: value, origin, source }));
-      }
+    globalThis.releaseRenderStatus = () => {
+      contents.send = send;
+      for (const args of held.splice(0)) send.apply(contents, args);
     };
-    Object.defineProperty(MessageEvent.prototype, 'data', { configurable: true, get() {
-      const value = data.get.call(this);
-      if (value && typeof value === 'object' && 'state' in value) {
-        if (!held.some((entry) => entry.event === this)) held.push({ event: this, origin: this.origin, source: this.source, value });
-        return { held: true };
+    contents.send = function(channel, ...args) {
+      if (channel === 'document:book-status-event' && args[0]?.type === 'status') {
+        held.push([channel, ...args]);
+        return;
       }
-      return value;
-    } });
+      return send.call(contents, channel, ...args);
+    };
   });
   const current=await readFile(entry,'utf8');
   const shownBefore=await window.evaluate(()=>document.querySelector('iframe.canvas-live-frame[data-current]')?.dataset.revision);
@@ -343,7 +341,7 @@ try {
   const duringReload=await good('apply_book_changes',{project,expectedRevision:revision,idempotencyKey:'during-reload',label:'Saved during a reload',
     operations:[{op:'set_parameter',scope:'spread',spread:applied.references.chapter,key:'heading',value:'Saved during a reload'}]});
   assert.equal(duringReload.committed,true);
-  await window.evaluate(() => { window.releaseRenderStatus(); });
+  await app.evaluate(() => { globalThis.releaseRenderStatus(); });
   await ready();
   assert.equal((await window.evaluate(() => window.imageflow.currentProject())).value.project.spreads.find((s)=>s.id===applied.references.chapter).params.heading,'Saved during a reload');
   // The reload this causes starts when the file watcher reports it, which may be after the book looks ready: an edit
@@ -570,8 +568,9 @@ try {
   await good('apply_book_changes', { project, expectedRevision: latestRev, idempotencyKey: 'throttle-check', label: 'Note',
     operations: [{ op: 'set_parameter', scope: 'document', key: 'note', value: 'Unthrottled MCP edit' }] });
   await window.waitForFunction((prev) => {
+    const stage = document.querySelector('main.canvas .stage[data-ready]');
     const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
-    return !!frame && frame.getAttribute('data-revision') !== prev;
+    return !!stage && stage.getAttribute('data-rendered-revision') !== prev && !!frame && frame.getAttribute('data-revision') !== prev;
   }, beforeMcpFrame);
   let mcpTransitions = [];
   for (let started = Date.now(); Date.now() - started < 5_000;) {

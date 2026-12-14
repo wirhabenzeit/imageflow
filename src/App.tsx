@@ -503,7 +503,7 @@ export function App() {
   );
   useSheetMotion(stage, tileOrder);
   const liveSpread = editing?.spread ?? elementEditor?.spread ?? cropping?.spread ?? (coverPicked && coverShown && coverGeometry ? coverInstance : spread?.id);
-  const liveActive = !holdPreview && !!liveSpread && (liveSpread !== coverInstance || !!coverDefinition);
+  const liveActive = !!liveSpread && (liveSpread !== coverInstance || !!coverDefinition);
   if (liveReadyRef.current && (!liveActive || liveReadyRef.current.spread !== liveSpread)) {
     liveReadyRef.current = undefined;
   }
@@ -525,7 +525,7 @@ export function App() {
     [displayedRevisions, statusMetadata, captureMetadata, liveMetadata],
   );
   const sheetInteractive = (id: string | undefined) => {
-    if (!summary || !id) return false;
+    if (!summary || !id || holdPreview) return false;
     if (id === coverInstance && !coverDefinition) return readyId.current === summary.id;
     if (liveActive && id === liveSpread) {
       const liveShown = liveReadyRef.current?.spread === id ? liveReadyRef.current.project
@@ -2780,7 +2780,7 @@ export function App() {
                 const sheetHeight = sheet ? (!coverDefinition ? Math.min(sheet.height, coverPlaceholderHeight) : sheet.height) : undefined;
                 const ratio = sheet && sheetHeight ? sheet.width / sheetHeight : format ? format.spreadWidth / format.height : 1;
                 const isSelectedSheet = id === selectedSheetId;
-                const isLive = liveSpread === id && !holdPreview && (!isCover || !!coverDefinition);
+                const isLive = liveSpread === id && (!isCover || !!coverDefinition);
                 return <div key={id} data-canvas-spread={id} data-artwork-revision={canvasPictures?.get(id)?.revision}
                   className={'canvas-sheet' + (isCover ? ' canvas-sheet-cover' : '') + (isCover && !coverDefinition ? ' canvas-sheet-cover-unset' : '')}>
                   <div data-canvas-spread={id} className={'sheet-label' + (spreadSelected && id === (coverActive ? coverInstance : outlined) ? ' selected' : '')}>
@@ -2791,7 +2791,7 @@ export function App() {
                   </div>
                   <div className="canvas-sheet-frame" style={{ '--sheet-aspect': ratio } as CSSProperties}>
                     {(!isCover || coverDefinition) && <ArtworkPreview aspectRatio={ratio} src={canvasPictures?.get(id)?.src} />}
-                    {isLive && <LiveSheetFrame project={summary.id} spread={id} busy={busyCursor}
+                    {isLive && <LiveSheetFrame project={summary.id} spread={id} busy={busyCursor} hold={holdPreview}
                       inlineEditing={inlineEditing} onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }}
                       cropPreview={cropPreview} emptied={emptiedBox} accept={acceptCandidate}
                       onReady={(rev, spreadIdReady) => {

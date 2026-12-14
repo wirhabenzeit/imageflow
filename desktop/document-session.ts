@@ -1448,9 +1448,13 @@ export class DocumentSession {
     return summary;
   }
   // The window's reply crosses IPC: anything but true or a well-formed editor counts as a plain refusal.
+  // If a `true` reply arrives after the lease already timed out or aborted, release the window's lock immediately so
+  // the editor never stays permanently inert (`agentLocked`).
   replyLease(id: string, reply: unknown) {
     const busy = reply && typeof reply === 'object' && typeof (reply as { busy?: unknown }).busy === 'string' ? { busy: (reply as { busy: string }).busy.slice(0, 120) } : undefined;
-    this.agentLeases.get(id)?.(reply === true || busy || (parseActiveEditor(reply) ?? false));
+    const resolve = this.agentLeases.get(id);
+    if (resolve) resolve(reply === true || busy || (parseActiveEditor(reply) ?? false));
+    else if (reply === true && this.window && !this.window.isDestroyed()) this.window.webContents.send(channels.agentRelease);
   }
   /** A Copy into Book or Duplicate that materializes photos without a file: Cancel stops it as it stops an export. */
   copyJob?: AbortController;
