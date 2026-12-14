@@ -38,7 +38,7 @@ import type { ImportMode } from './source-locations';
 import { showsInLightroom, showsInPhotos } from './asset-menu';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, KeyboardEvent } from 'react';
-import { bookLayout, gridColumns, isRenderOrigin, photoPreviewUrl, renderOrigin, thumbsOrigin } from './desktop';
+import { bookLayout, compactThumbs, gridColumns, isRenderOrigin, photoPreviewUrl, renderOrigin, thumbsOrigin } from './desktop';
 import { resolveTarget, targetAnchor, targetKey } from './edit-targets';
 import type { TargetAnchor } from './edit-targets';
 import type { BookGeometry, CanvasLayout, Command, SpreadCommand, ImportRequest, Issue, PreviewProgress, ProjectChange, ProjectSummary, Rect, RenderStatus, SourceAction, TemplateInfo } from './desktop';
@@ -188,6 +188,7 @@ export function App() {
   const { panels, bottomMaximum, toggle: togglePanelState, show: showPanelState, resize: resizePanelState,
     surface, focusMode, focus, set: setPanelMode, dragging: panelDragging, modes: panelModes } = usePanels(resizing, side => beforePanelChange(side));
   const leftPanel = surface('left'), rightPanel = surface('right'), bottomPanel = surface('bottom');
+  const sidebarCompact = leftPanel.mode === 'compact' && !leftPanel.props['data-preview'];
   const [summary, setSummary] = useState<ProjectSummary>();
   const title = summary ? bookTitle(summary.project.title, summary.folder) : undefined;
   useEffect(() => { if (title) document.title = title; }, [title]);
@@ -268,12 +269,19 @@ export function App() {
   // A photo taken out of its box, while that edit saves and renders: the frames on show empty the box at once (the
   // book rendered again takes a moment on a long book, during which Backspace seemed to do nothing).
   const [emptiedBox, setEmptiedBox] = useState<EmptiedBox>();
-  const [thumbnailState, setThumbnailState] = useState<{ geometry?: BookGeometry; animate: boolean; start?: number }>({ animate: true });
+  // Keep the expanded and compact Sidebar thumbnail frames mounted once ready for the current revision, so toggling
+  // or peeking between them is instant without scaling a wide frame down or a narrow frame up.
+  type ThumbsCache = { mounted: boolean; key?: string; ready: boolean; geometry?: BookGeometry; animate: boolean; start?: number };
+  const emptyThumbs: ThumbsCache = { mounted: false, key: undefined, ready: false, geometry: undefined, animate: true, start: undefined };
+  const [expandedThumbs, setExpandedThumbs] = useState<ThumbsCache>(() => ({ ...emptyThumbs, mounted: !sidebarCompact }));
+  const [compactThumbsState, setCompactThumbsState] = useState<ThumbsCache>(() => ({ ...emptyThumbs, mounted: sidebarCompact }));
+  const thumbnailState = sidebarCompact ? compactThumbsState : expandedThumbs;
   const thumbs = thumbnailState.geometry;
   // Each view can first appear on its own. Once both show artwork, release replacement frames together.
   const pairFrames = Boolean(fittedGeometry && thumbs);
-  function setThumbs(geometry: BookGeometry | undefined, animate = true, start?: number) {
-    setThumbnailState({ geometry, animate, start });
+  function resetThumbs() {
+    setExpandedThumbs({ ...emptyThumbs, mounted: !sidebarCompact });
+    setCompactThumbsState({ ...emptyThumbs, mounted: sidebarCompact });
   }
   const [hoverEpoch, setHoverEpoch] = useState(0);
   // The inline editor that is open: for a marked node (a target), or for a box or element itself (`owner`).
@@ -485,6 +493,18 @@ export function App() {
   const [layout, setLayout] = useCanvasLayout(summary?.folder);
   // By the book's own key, as its photo view is: the folder's name alone is shared by books of the same name.
   const [coverShown, setCoverShown] = useCoverShown(summary?.viewKey ?? summary?.folder);
+  const thumbsKey = summary ? summary.id + ':' + (coverShown ? '1' : '0') : '';
+  if (summary) {
+    if (!sidebarCompact) {
+      if (!expandedThumbs.mounted) setExpandedThumbs({ ...emptyThumbs, mounted: true, key: thumbsKey });
+      else if (expandedThumbs.key !== thumbsKey) setExpandedThumbs((current) => ({ ...current, key: thumbsKey, ready: false }));
+      if (compactThumbsState.mounted && (compactThumbsState.key !== thumbsKey || !compactThumbsState.ready)) setCompactThumbsState(emptyThumbs);
+    } else {
+      if (!compactThumbsState.mounted) setCompactThumbsState({ ...emptyThumbs, mounted: true, key: thumbsKey });
+      else if (compactThumbsState.key !== thumbsKey) setCompactThumbsState((current) => ({ ...current, key: thumbsKey, ready: false }));
+      if (expandedThumbs.mounted && (expandedThumbs.key !== thumbsKey || !expandedThumbs.ready)) setExpandedThumbs(emptyThumbs);
+    }
+  }
   const columns = layout.mode === 'grid' ? layout.columns : 0;
   const spreads = summary?.project.spreads ?? [];
   // A structural edit (add, delete, move, duplicate) shows at once in the frames on show, before they are replaced:
@@ -667,7 +687,7 @@ export function App() {
       setEditing(undefined);
       setElementEditor(undefined);
       setGeometry(undefined);
-      setThumbs(undefined);
+      resetThumbs();
       setCheck(undefined);
       setReload(undefined);
       spreadSelection.setSelection([]);
@@ -1224,6 +1244,7 @@ export function App() {
   function postViewport(host: HTMLElement | null, view: 'book' | 'thumbs', range: ReturnType<typeof viewport>) {
     if (!host || !range) return;
     for (const frame of host.querySelectorAll<HTMLIFrameElement>('iframe.book-frame-' + view)) {
+      if (frame.closest('[hidden]')) continue;
       // Each in its own coordinates: a frame scaled to fit while the window is resized is laid out at another size.
       frame.contentWindow?.postMessage({ type: 'viewport', ...frameRange(range, Number(frame.dataset.scale) || 1) }, view === 'thumbs' ? thumbsOrigin : renderOrigin);
     }
@@ -2425,8 +2446,8 @@ export function App() {
   // Until the thumbnails show, the list holds their places as the thumbnails frame lays them out (bookLayout.thumbs):
   // each spread as wide as the list, at the format's proportions, so the pictures appear where the names already are.
   const placeholderThumbs = (() => {
-    if (thumbs || opening || !format || thumbListWidth <= bookLayout.thumbs.pad * 2) return undefined;
-    const { pad, gap } = bookLayout.thumbs;
+    const { pad, gap } = sidebarCompact ? compactThumbs : bookLayout.thumbs;
+    if (thumbs || opening || !format || thumbListWidth <= pad * 2) return undefined;
     const width = thumbListWidth - pad * 2, height = width * format.height / format.spreadWidth;
     return { height: pad + spreads.length * (height + gap),
       sheets: spreads.map(({ id }, i) => ({ spread: id, x: pad, y: pad + i * (height + gap), width, height })) };
@@ -2670,7 +2691,7 @@ export function App() {
                   const level = spreadIssues.get(id);
                   return <button key={id} data-list-id={id} data-spread={id} className="cover-thumb" aria-pressed={coverActive} aria-label={coverLabel}
                     title={coverLabel + (level ? ' · ' + (level === 'error' ? 'Has errors' : 'Has warnings') : '')} tabIndex={coverActive ? 0 : -1}
-                    style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + 30 } : undefined}
+                    style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + (sidebarCompact ? 10 : 30) } : undefined}
                     onClick={() => select(coverInstance)}>
                     <span className="spread-thumb-label">
                       {level && <span className={'issue-dot issue-' + level} />}
@@ -2682,7 +2703,7 @@ export function App() {
                 const removed = !ordered.some((sheet) => sheet.id === id);
                 // A spread that is saving shows its picture and layout name; one deleted meanwhile is covered.
                 if (i < 0) return <div key={id} data-spread={id} className={'spread-thumb ' + (removed ? 'spread-thumb-removed' : 'spread-thumb-pending')} aria-hidden="true"
-                  style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + 30 } : undefined}>
+                  style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + (sidebarCompact ? 10 : 30) } : undefined}>
                   {!removed && <span className="spread-thumb-label"><span className="name">{pendingLabel(id)}</span></span>}
                 </div>;
                 const displayedLabel = canvasLabels[id] ?? pagesLabel(i) + ' · ' + label(i);
@@ -2695,7 +2716,7 @@ export function App() {
                   className={'spread-thumb' + (reorder.dragging === id ? ' reordering' : '')} tabIndex={index === i ? 0 : -1}
                   draggable={selectedSpreads.length <= 1 && canReorder && (canMoveSpread(id, i - 1) || canMoveSpread(id, i + 1) || canSwapPagesOf(bookOrder, id))}
                   onDragStart={(event) => reorder.start(event, id, canSwapPagesOf(bookOrder, id) ? thumbPageAt(id, event) : undefined)} onDragEnd={reorder.end}
-                  style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + 30 } : undefined}
+                  style={rect ? { left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + (sidebarCompact ? 10 : 30) } : undefined}
                   onContextMenu={(event) => { const ids = spreadSelection.context(id, event); void spreadMenu(id, ids); }}
                   onKeyDown={(event) => {
                     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); void spreadMenu(id); }
@@ -2716,9 +2737,29 @@ export function App() {
                 left: reorder.indicator.rect.x, top: reorder.indicator.rect.y, width: reorder.indicator.rect.width, height: reorder.indicator.rect.height }}>
                 <Icon name="swap" /></div>}
               {reorder.indicator && !reorder.indicator.swap && <div className="spread-insertion" aria-hidden="true" style={{ top: reorder.indicator.top }} />}
-              <BookFrame busy={busyCursor} provisional={thumbsProvisional} emptied={emptiedBox} project={summary.id} view="thumbs" query={coverShown ? '' : 'cover=hidden'} onPrepared={pairFrames ? (id) => preparedView(id, 'thumbs') : undefined} onShown={(id) => preparedView(id, 'thumbs')}
-                release={frameRelease} title="Spread thumbnails" onGeometry={setThumbs}
-                viewport={thumbnailViewport} hold={holdPreview} accept={acceptCandidate} />
+              {expandedThumbs.mounted && <div className="spread-thumbs-frames" hidden={sidebarCompact}>
+                <BookFrame busy={busyCursor} provisional={thumbsProvisional} emptied={emptiedBox} project={summary.id} view="thumbs" query={coverShown ? '' : 'cover=hidden'}
+                  onPrepared={!sidebarCompact && pairFrames ? (id) => preparedView(id, 'thumbs') : undefined}
+                  onShown={(id) => {
+                    setExpandedThumbs((current) => current.key === thumbsKey ? { ...current, ready: true } : current);
+                    if (!sidebarCompact) preparedView(id, 'thumbs');
+                  }}
+                  release={frameRelease} title="Spread thumbnails"
+                  onGeometry={(geometry, animate = true, start) => setExpandedThumbs((current) => ({ ...current, geometry, animate, start }))}
+                  viewport={thumbnailViewport} hold={holdPreview || sidebarCompact} accept={acceptCandidate} />
+              </div>}
+              {compactThumbsState.mounted && <div className="spread-thumbs-frames" hidden={!sidebarCompact}>
+                <BookFrame busy={busyCursor} provisional={thumbsProvisional} emptied={emptiedBox} project={summary.id} view="thumbs" fit={compactThumbs}
+                  query={(coverShown ? '' : 'cover=hidden&') + 'compact'}
+                  onPrepared={sidebarCompact && pairFrames ? (id) => preparedView(id, 'thumbs') : undefined}
+                  onShown={(id) => {
+                    setCompactThumbsState((current) => current.key === thumbsKey ? { ...current, ready: true } : current);
+                    if (sidebarCompact) preparedView(id, 'thumbs');
+                  }}
+                  release={frameRelease} title="Spread thumbnails"
+                  onGeometry={(geometry, animate = true, start) => setCompactThumbsState((current) => ({ ...current, geometry, animate, start }))}
+                  viewport={thumbnailViewport} hold={holdPreview || !sidebarCompact} accept={acceptCandidate} />
+              </div>}
             </div>
           </div>}
         </>

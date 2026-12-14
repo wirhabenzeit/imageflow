@@ -164,7 +164,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
       if (width <= 0 || width === hostWidthNow.current) return;
       hostWidthNow.current = width;
       clearTimeout(timer);
-      timer = setTimeout(() => resized(width, true), 200);
+      timer = setTimeout(() => resized(width, true), 120);
       resized(width, false);
     });
     observer.observe(host);

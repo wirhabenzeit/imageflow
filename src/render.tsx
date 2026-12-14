@@ -20,7 +20,7 @@ import * as jsx from 'react/jsx-runtime';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { editorURL } from './desktop';
-import { bookLayout, compactLayouts } from './desktop';
+import { bookLayout, compactLayouts, compactThumbs } from './desktop';
 import { waitForLayoutWidth } from './laid-out';
 import type { BookGeometry, BookView, Issue, Rect, RenderStatus, TemplateInfo } from './desktop';
 import { cssMM, pageLabel, pageSequence, pagesText, resolveFormat, sheetBleed, sheetPages, spanRequiredAt, toMillimeters } from './format';
@@ -748,9 +748,9 @@ function layoutBook(root: HTMLElement, initialSheets: LaidSheet[], view: BookVie
       }
     });
   }
-  // The compact Inspector shows the layout previews in one column (BookFrame's `layout`).
-  const compact = view === 'layouts' && new URLSearchParams(location.search).has('compact');
-  const { pad, gap, columns = 1, columnGap = 0 } = compact ? compactLayouts : bookLayout[view];
+  // The compact Inspector and Sidebar show one column of previews without labels beneath (BookFrame's `layout`).
+  const compact = (view === 'layouts' || view === 'thumbs') && new URLSearchParams(location.search).has('compact');
+  const { pad, gap, columns = 1, columnGap = 0 } = compact ? (view === 'thumbs' ? compactThumbs : compactLayouts) : bookLayout[view];
   // How many columns a layout preview spans: a spread's two, as far as there are.
   const unitsOf = (sheet: HTMLElement) => view === 'layouts' ? Math.min(Number(sheet.parentElement?.dataset.layoutUnits) || 1, columns) : 1;
   root.style.setProperty('--if-pad', pad + 'px');
