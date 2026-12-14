@@ -118,7 +118,9 @@ try {
   const callbackPage = await testBook(app, story);
   await callbackPage.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   const requested = [];
-  const watch = (window) => window.on('request', (request) => { if (/\/(proof-)?photo\//.test(request.url())) requested.push(request.url()); });
+  const watch = (window) => window.on('request', (request) => {
+    if (/\/(proof-)?photo\//.test(request.url()) && /[?&]view=(?:cover-)?proof(?:&|$)/.test(window.url())) requested.push(request.url());
+  });
   app.on('window', watch);
   await answer(join(work, 'callback.pdf'), 1);
   const callback = await callbackPage.evaluate(async () => {

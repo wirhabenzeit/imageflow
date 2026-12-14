@@ -11,11 +11,12 @@ type SheetFrameState = { element?: HTMLIFrameElement; ready?: boolean; hiding?: 
  * inline editing hides/reveals its target node atomically, and custom photo crop gestures preview at 60 fps.
  */
 export function LiveSheetFrame({
-  project, spread, busy = false, inlineEditing, onInlineEditing, cropPreview, emptied, onMetadata, onReady, accept,
+  project, spread, busy = false, hold = false, inlineEditing, onInlineEditing, cropPreview, emptied, onMetadata, onReady, accept,
 }: {
   project: string;
   spread: string;
   busy?: boolean;
+  hold?: boolean;
   inlineEditing?: InlineEditing;
   onInlineEditing?: (key: string) => void;
   cropPreview?: CropPreview;
@@ -33,8 +34,9 @@ export function LiveSheetFrame({
   const projectOf = (id: string) => new URL(id).pathname.split('/').at(-1)!;
   const spreadOf = (id: string) => new URL(id).searchParams.get('spread') ?? '';
   // Drop any shown frame from a different spread immediately; only cross-fade same-spread revisions.
+  // While `hold` is set (reloading or failed reload), keep the last shown frame mounted without loading a replacement.
   const activeShown = shown && spreadOf(shown) === spread ? shown : undefined;
-  const ids = [...new Set([activeShown, target].filter((id): id is string => id !== undefined))];
+  const ids = [...new Set([activeShown, hold ? undefined : target].filter((id): id is string => id !== undefined))];
 
   const latestEditing = useRef(inlineEditing);
   latestEditing.current = inlineEditing;
