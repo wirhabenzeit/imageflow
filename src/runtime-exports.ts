@@ -2,7 +2,7 @@
 // bundler exposes exactly these names, and the shipped declarations must declare the same set (src/template-types.ts).
 export const runtimeExports = [
   'defineTemplate', 'spreadFor', 'p', 'mm', 'pt', 'inch', 'printFormat', 'Spread', 'Page', 'PhotoBox', 'MarkdownBox', 'Element', 'asset', 'file',
-  'geometry', 'box', 'issue', 'capabilities', 'RenderedImage', 'FormattedText', 'plainText', 'Choice', 'fonts',
+  'geometry', 'box', 'issue', 'capabilities', 'RenderedImage', 'FormattedText', 'plainText', 'Choice', 'fonts', 'memoize',
 ] as const;
 
 // Contract-1 baseline, frozen at v1.0.0, the first public release (ADR 0008). Templates need no `requires` entries
@@ -87,5 +87,10 @@ export const contract1Capabilities = [
 ] as const;
 // All supported features, including the baseline names accepted in older templates' `requires` lists. Since v1.0.0
 // additive extensions are appended here only, and templates using them declare them in `requires` (ADR 0007, 0008).
-export const capabilities = [...contract1Capabilities] as const;
+export const capabilities = [
+  ...contract1Capabilities,
+  // `memoize(fn)`: cache the result of a pure calculation with primitive arguments, frozen and bounded, for the
+  // lifetime of the template in a render frame (#210).
+  'memoize',
+] as const;
 export type Capability = typeof capabilities[number];

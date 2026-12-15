@@ -1347,6 +1347,8 @@ export const plainText = (value: string) => plainFormatted(value);
 let assets: Record<string, string> = {};
 export function setTemplateAssets(next: Record<string, string>) {
   assets = next;
+  // Loading a template resets the memo caches of the template it replaces.
+  clearMemoizeCaches();
 }
 export function asset(path: string) {
   const url = assets['assets/' + path];
@@ -1373,6 +1375,105 @@ export function setTemplateFiles(next: Record<string, ProjectFile>) {
 export function file(id: string): { name: string; extension: string; text: string } | undefined {
   const found = id && Object.hasOwn(files, id) ? files[id] : undefined;
   return found?.text === undefined ? undefined : { name: found.name, extension: found.extension, text: found.text };
+}
+
+export type MemoizeArgument = string | number | boolean | bigint | symbol | null | undefined;
+export type MemoizeOptions = { readonly maxEntries?: number };
+const defaultMemoizeEntries = 128;
+type MemoizeCache = { clear(): void };
+const memoizeCaches = new Set<WeakRef<MemoizeCache>>();
+function pruneMemoizeCaches() {
+  for (const ref of memoizeCaches) if (!ref.deref()) memoizeCaches.delete(ref);
+}
+function clearMemoizeCaches() {
+  for (const ref of memoizeCaches) {
+    const cache = ref.deref();
+    if (cache) cache.clear();
+    else memoizeCaches.delete(ref);
+  }
+}
+
+// Freezes a memoized result so no caller can change the value another caller receives. Handles cycles and values
+// that cannot be frozen, such as views with elements.
+function freezeMemoized<T>(value: T, seen = new WeakSet<object>()): T {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return value;
+  const object = value as object;
+  if (seen.has(object)) return value;
+  seen.add(object);
+  try { Object.freeze(object); } catch { /* A host object that cannot be frozen stays as it is. */ }
+  for (const key of Reflect.ownKeys(object)) {
+    const descriptor = Object.getOwnPropertyDescriptor(object, key);
+    if (descriptor && 'value' in descriptor) freezeMemoized(descriptor.value, seen);
+  }
+  return value;
+}
+
+/**
+ * Wraps a pure calculation so identical calls reuse its result: primitive arguments only, compared by value. Results
+ * are frozen, a thrown error is not cached, and the bounded cache (least recently used) is cleared when the template
+ * changes. A result is always identical to computing the calculation afresh, so check and export render the same.
+ */
+export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (...args: Args) => Result, options: MemoizeOptions = {}): (...args: Args) => Result {
+  if (typeof fn !== 'function') throw new TypeError('memoize() expects a function.');
+  const maxEntries = options.maxEntries ?? defaultMemoizeEntries;
+  if (!Number.isInteger(maxEntries) || maxEntries < 1) throw new RangeError('memoize() maxEntries must be a positive integer.');
+  // The returned wrapper keeps this state alive; the registry holds only a weak reference so a discarded template
+  // module and its memoized functions can be garbage-collected.
+  const state = {
+    cache: new Map<string, Result>(),
+    symbols: new Map<symbol, number>(),
+    nextSymbol: 0,
+    clear: () => {},
+  };
+  state.clear = () => {
+    state.cache.clear();
+    state.symbols.clear();
+    state.nextSymbol = 0;
+  };
+  memoizeCaches.add(new WeakRef(state));
+  pruneMemoizeCaches();
+  const keyOf = (args: readonly MemoizeArgument[]) => {
+    let key = '';
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      key += '|';
+      switch (typeof arg) {
+        case 'string': key += 's' + arg.length + ':' + arg; break;
+        case 'number': key += 'n:' + (Number.isNaN(arg) ? 'NaN' : String(arg)); break;
+        case 'bigint': key += 'i:' + arg.toString() + ';'; break;
+        case 'boolean': key += arg ? 'b:1' : 'b:0'; break;
+        case 'undefined': key += 'u'; break;
+        case 'symbol': {
+          let id = state.symbols.get(arg);
+          if (id === undefined) { id = state.nextSymbol++; state.symbols.set(arg, id); }
+          key += 'y:' + id + ';';
+          break;
+        }
+        case 'object':
+          if (arg === null) { key += 'l'; break; }
+          throw new TypeError('memoize() takes primitive arguments only; argument ' + i + ' is an object.');
+        default:
+          throw new TypeError('memoize() takes primitive arguments only; argument ' + i + ' is a ' + typeof arg + '.');
+      }
+    }
+    return key;
+  };
+  return (...args: Args): Result => {
+    const key = keyOf(args);
+    if (state.cache.has(key)) {
+      const value = state.cache.get(key) as Result;
+      state.cache.delete(key);
+      state.cache.set(key, value);
+      return value;
+    }
+    const result = freezeMemoized(fn(...args));
+    if (state.cache.size >= maxEntries) {
+      const oldest = state.cache.keys().next().value;
+      if (oldest !== undefined) state.cache.delete(oldest);
+    }
+    state.cache.set(key, result);
+    return result;
+  };
 }
 
 // Reusable box declarations. The ID stays explicit where the declaration is used: `boxes: { hero: box.photo('Hero') }`.
@@ -1440,7 +1541,7 @@ export function Page({ className, style, lang, children, ...marker }: Styling & 
 
 export const runtime = {
   defineTemplate, spreadFor, p, mm, pt, inch, printFormat, Spread, Page, PhotoBox, MarkdownBox, Element, asset, file, geometry, box, issue, capabilities,
-  RenderedImage, FormattedText, plainText, Choice, fonts,
+  RenderedImage, FormattedText, plainText, Choice, fonts, memoize,
 } satisfies Record<typeof runtimeExports[number], unknown>;
 
 // The values `render` reads for one spread: its parameters, the document's, and its boxes and elements.

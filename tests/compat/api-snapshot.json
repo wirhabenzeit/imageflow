@@ -1321,7 +1321,8 @@
       "FormattedText",
       "plainText",
       "Choice",
-      "fonts"
+      "fonts",
+      "memoize"
     ],
     "contract1Capabilities": [
       "anchors",
@@ -1409,7 +1410,8 @@
       "photo-sets",
       "page-titles",
       "facing-page",
-      "cover-text"
+      "cover-text",
+      "memoize"
     ],
     "declarations": {
       "imageflow.d.ts": {
@@ -1549,7 +1551,7 @@
         "FirstStatement #133": "declare const typedCompositions: unique symbol;",
         "BoxCompositions": "type BoxCompositions<B> = { [K in keyof B]: B[K] extends { composition: infer C extends string; } ? C : never; }[keyof B];",
         "SpreadDefinition": "export type SpreadDefinition<D extends Parameters = Parameters, F extends string = string, C extends string = never> = SpreadDeclaration & { render(context: UntypedRenderContext): ImageFlowNode; anchors?(context: AnchorContext): readonly AnchorDeclaration[]; credits?(context: CreditContext): readonly CreditDeclaration[]; title?(context: TitleContext): string | undefined; readonly [typedDocument]?: D; readonly [typedFamily]?: F; readonly [typedCompositions]?: C; };",
-        "Capability": "export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' | 'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' | 'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' | 'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' | 'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text';",
+        "Capability": "export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' | 'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' | 'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' | 'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' | 'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize';",
         "FirstStatement #137": "export const capabilities: readonly Capability[];",
         "CoverRenderContext": "export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'PhotoSetTarget'> & { cover: ResolvedCover; interiorPageCount: number; geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>; };",
         "CoverLayout": "export type CoverLayout<C extends string = string> = { label: string; formats?: string[]; parameters?: Parameters; controls?: Controls; boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls; } | { type: 'markdown'; label: string; composition?: C; flowOrder?: undefined; parameters?: Parameters; controls?: Controls; }>; elements?: Record<string, ElementDeclaration>; render: (context: CoverRenderContext) => ImageFlowNode; };",
@@ -1596,9 +1598,12 @@
         "issue": "export function issue(found: TemplateIssue): Required<IssueMarker>;",
         "asset": "export function asset(path: string): string;",
         "file": "export function file(id: string): { name: string; extension: string; text: string; } | undefined;",
+        "MemoizeArgument": "export type MemoizeArgument = string | number | boolean | bigint | symbol | null | undefined;",
+        "MemoizeOptions": "export type MemoizeOptions = { readonly maxEntries?: number; };",
+        "memoize": "export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (...args: Args) => Result, options?: MemoizeOptions): (...args: Args) => Result;",
         "BundledFont": "export type BundledFont = { family: string; weight: number | [ number, number ]; style: 'normal' | 'italic'; };",
         "FontQuery": "export type FontQuery = { family: string | readonly string[]; weight?: number; style?: 'normal' | 'italic'; };",
-        "FirstStatement #185": "export const fonts: { list(): BundledFont[]; missing(text: string, font: FontQuery): string[]; settable(text: string, font: FontQuery): string; };",
+        "FirstStatement #188": "export const fonts: { list(): BundledFont[]; missing(text: string, font: FontQuery): string[]; settable(text: string, font: FontQuery): string; };",
         "RenderTarget": "export type RenderTarget = { width: number; height: number; pixelRatio: number; mode: 'preview' | 'check' | 'export'; signal: AbortSignal; };",
         "RenderedImageProps": "export type RenderedImageProps = { draw: (target: RenderTarget) => Promise<Blob | HTMLCanvasElement | OffscreenCanvas | SVGSVGElement | string>; output?: 'vector' | 'raster'; inputs: unknown; label?: string; alt?: string; className?: string; style?: CSSProperties; layoutPreview?: 'stand-in' | 'draw'; standIn?: ImageFlowNode; };",
         "RenderedImage": "export function RenderedImage(props: RenderedImageProps): ImageFlowElement;",
@@ -1608,7 +1613,7 @@
         "ChoiceProps": "export type ChoiceProps<V extends ChoiceValue = ChoiceValue> = { label: string; value: V | undefined; options: readonly ChoiceOption<V>[]; onChange(value: V): void; disabled?: boolean; hideLabel?: boolean; };",
         "Choice": "export function Choice<V extends ChoiceValue>(props: ChoiceProps<V>): ImageFlowElement;",
         "plainText": "export function plainText(value: string): string;",
-        "ExportDeclaration #195": "export {};"
+        "ExportDeclaration #198": "export {};"
       },
       "jsx-runtime.d.ts": {
         "ImportDeclaration #0": "import type { CSSProperties, ImageFlowElement, ImageFlowNode } from './imageflow';",

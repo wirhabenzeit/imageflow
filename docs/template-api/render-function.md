@@ -60,23 +60,21 @@ ImageFlow's own placeholders follow the same rule: empty `PhotoBox` and `Markdow
 
 ## Caching expensive calculations
 
-Pure does not mean every call has to start over. A template may cache the result of an expensive calculation that depends only on its arguments, such as parsing a GPX file, in a `Map` at module level, keyed by that input:
+`render` must be pure, and a pure calculation may still be expensive: parsing the same GPX file on every stage page and again in the stage table, for example. `memoize(fn)` wraps a pure function of primitive arguments so identical calls reuse its result (capability `memoize`; add `'memoize'` to `requires`):
 
 ```ts
-const tracks = new Map<string, Track>();
-export function parseTrack(text: string): Track {
-  let track = tracks.get(text);
-  if (!track) { track = parseTrackText(text); tracks.set(text, track); }
-  return track;
-}
-// Elsewhere: parseTrack(file(params.track)!.text)
+import { file, memoize } from 'imageflow';
+
+const parseGpx = memoize((text: string) => parseGpxText(text));
+// Elsewhere, in a stage or the table:
+const track = parseGpx(file(params.track)!.text);
 ```
 
-- **Key by everything the result depends on:** the file's `text` from `file(id)`, not its ID, so a replaced file is parsed again.
-- **Never change a cached result.** Every caller shares it; copy it before modifying.
-- **Don't cache a failure.** A parse that throws should throw again, so every page that uses the file reports it.
-- **A cache lasts for one render of the book.** The editor renders each change in new frames that load the template again, and the Book check and export render on their own. The cache saves repeated work within a render, such as a contents table and the pages it lists parsing the same files.
-- **Keep no other state at module level.** Later versions may keep frames alive between edits ([#210](https://github.com/wirhabenzeit/imageflow/issues/210)); a cache keyed by its input stays correct then, while other module state would carry over from one revision to the next.
+- **Primitive arguments only, compared by value:** strings, numbers, booleans, bigints, symbols, `null` and `undefined`. Pass the file's `text` from `file(id)`, not its ID, so a replaced file is parsed again and an unchanged file hits the cache. An object or function argument throws a `TypeError`.
+- **Results are frozen.** `memoize` freezes the returned value deeply, nested objects and arrays included. Treat the result as read-only: a caller that modifies it fails rather than corrupting what other pages receive.
+- **Failures are not cached.** A function that throws throws again on the next call, so every page that uses a bad file reports its finding.
+- **Bounded and cleared when the template changes.** Each memoized function keeps up to 128 results (`{ maxEntries }` sets another positive limit), dropping the least recently used. The cache lives in the render frame's template module: the current editor loads a new frame for each edit, and the Book check and export render on their own. Once views keep their frames alive across edits, identical calls reuse results across ordinary edits within each view. A warm result is always identical to computing it afresh, so checks and exports print the same book.
+- **Keep no other state at module level.** A cache keyed by its inputs stays correct across edits, while mutable module state that depends on the previous revision would carry over once frames are reused. Templates without the `memoize` capability may still keep a `Map` at module level keyed by the input text, under the same rules.
 
 ## Photo metadata
 
