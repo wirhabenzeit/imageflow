@@ -516,7 +516,7 @@ export function App() {
   );
   useEffect(() => {
     if (canvasRevealed) setThumbsReleased(true);
-  }, [canvasRevealed, summary?.id]);
+  }, [canvasRevealed]);
   if (liveReadyRef.current && (!liveActive || liveReadyRef.current.spread !== liveSpread)) {
     liveReadyRef.current = undefined;
   }
