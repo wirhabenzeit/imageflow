@@ -11,6 +11,11 @@ Open **ImageFlow → Settings…** and choose **Agents**. **ImageFlow → Connec
 - **Claude Desktop** writes `ImageFlow.mcpb` to ImageFlow’s settings folder and opens it in Claude Desktop, which shows its extension installer. Choose **Install** there.
 - **ChatGPT & Codex** runs `codex mcp add imageflow …`. ImageFlow uses the Codex CLI bundled with the ChatGPT desktop app, or `codex` from your login shell’s `PATH`. The ChatGPT desktop app, Codex CLI and Codex IDE extension share `~/.codex/config.toml`, so one entry serves all of them. Start a new task to load the tools. ChatGPT on the web and its remote connectors cannot reach a local app.
 - **Claude Code** runs `claude mcp add --scope user imageflow …`, replacing an earlier entry of that name. The server name comes before `-e`, which otherwise reads it as another variable.
+- **OpenCode** runs `opencode mcp add --global imageflow …`, which writes `~/.config/opencode/opencode.json` or `opencode.jsonc` and replaces an earlier entry.
+- **Pi** runs `pi mcp add imageflow …`, which writes `~/.pi/agent/mcp.json` and replaces an earlier entry.
+- **Antigravity** runs `agy mcp add … imageflow …`, which writes `~/.gemini/config/mcp_config.json`, shared by the Antigravity CLI and IDE, and updates an earlier entry.
+
+The OpenCode, Pi and Antigravity rows show only when ImageFlow finds the command on your login shell’s `PATH` or in the installer’s folder, at OpenCode 2, Pi 1.0 or Antigravity CLI 1.5.22 or later. With an earlier version, or without the command, use **Copy** instead.
 
 A checkmark marks each app that already has ImageFlow, read from the app's own files. An entry that starts another copy of ImageFlow, such as one added before the app was moved, asks to be added again.
 

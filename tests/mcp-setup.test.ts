@@ -4,7 +4,7 @@ import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { addToClaudeCode, addToCodex, bridgeLaunch, claudeExtension, findCodex, installedAgents } from '../desktop/mcp-setup';
+import { addToAntigravity, addToClaudeCode, addToCodex, addToOpenCode, addToPi, bridgeLaunch, claudeExtension, findAntigravity, findCodex, findOpenCode, findPi, installedAgents } from '../desktop/mcp-setup';
 import { mcpTools } from '../src/mcp-contract';
 
 const launch = bridgeLaunch('/Applications/Image Flow.app/Contents/MacOS/ImageFlow', '/Applications/Image Flow.app/Contents/Resources/app.asar.unpacked/mcp-bridge.cjs', "/Users/me/Library/Application Support/ImageFlow/mcp-connection.json");
@@ -107,4 +107,67 @@ test('ChatGPT and Codex registration runs codex mcp add with the launch configur
   await addToCodex(codex, launch);
   assert.deepEqual(JSON.parse(await readFile(log, 'utf8')),
     ['mcp', 'add', 'imageflow', '--env', 'ELECTRON_RUN_AS_NODE=1', '--', launch.command, ...launch.args]);
+});
+
+test('OpenCode, Pi and Antigravity register through mcp add, in versions that have it', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'imageflow-cli-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const log = join(folder, 'args.json');
+  const cli = async (name: string, version: string) => {
+    const file = join(folder, name);
+    await writeFile(file, `#!/usr/bin/env node\nif (process.argv[2] === '--version') console.log(${JSON.stringify(version)});\nelse require('fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));\n`);
+    await chmod(file, 0o755);
+    return file;
+  };
+  const added = async () => JSON.parse(await readFile(log, 'utf8'));
+  const server = ['imageflow', '--env', 'ELECTRON_RUN_AS_NODE=1', '--', launch.command, ...launch.args];
+
+  const opencode = await cli('opencode', 'opencode v2.5.1');
+  assert.equal(await findOpenCode([await cli('opencode1', '1.14.0'), opencode]), opencode);
+  await addToOpenCode(opencode, launch);
+  assert.deepEqual(await added(), ['mcp', 'add', '--global', ...server]);
+
+  const pi = await cli('pi', '1.10.0');
+  assert.equal(await findPi([await cli('pi0', '0.98.0'), pi]), pi);
+  assert.equal(await findPi([await cli('other-pi', 'pi, the calculator')]), undefined);
+  await addToPi(pi, launch);
+  assert.deepEqual(await added(), ['mcp', 'add', ...server]);
+
+  const agy = await cli('agy', '1.5.30');
+  assert.equal(await findAntigravity([await cli('agy-old', '1.5.9'), agy]), agy);
+  await addToAntigravity(agy, launch);
+  assert.deepEqual(await added(), ['mcp', 'add', '--env', 'ELECTRON_RUN_AS_NODE=1', 'imageflow', '--', launch.command, ...launch.args]);
+});
+
+test('OpenCode, Pi and Antigravity entries are read from their config files', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'imageflow-cli-installed-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const installed = () => installedAgents(launch, { home, appData: join(home, 'appData') });
+  await mkdir(join(home, '.config/opencode'), { recursive: true });
+  await mkdir(join(home, '.pi/agent'), { recursive: true });
+  const command = [launch.command, ...launch.args];
+  const opencode = (file: string, entry: object) => writeFile(join(home, '.config/opencode', file), JSON.stringify({ mcp: { servers: { imageflow: entry } } }));
+  const pi = (entry: object) => writeFile(join(home, '.pi/agent/mcp.json'), JSON.stringify({ mcpServers: { imageflow: entry } }));
+
+  await mkdir(join(home, '.gemini/config'), { recursive: true });
+  const agy = (entry: object) => writeFile(join(home, '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { imageflow: entry } }));
+  await opencode('opencode.json', { type: 'local', command });
+  await pi(launch);
+  await agy({ ...launch, disabled: false });
+  assert.deepEqual(await installed(), { opencode: 'added', pi: 'added', antigravity: 'added' });
+
+  // Comments and trailing commas, beside a string that looks like both. The `.jsonc` file wins over the `.json` one.
+  await writeFile(join(home, '.config/opencode/opencode.jsonc'), `{
+  // servers
+  "instructions": ["https://example.com/*,}"],
+  "mcp": { "servers": { "imageflow": { "type": "local", "command": ${JSON.stringify(command)}, "disabled": true, /* off */ }, }, },
+}`);
+  await pi({ ...launch, enabled: false });
+  await agy({ ...launch, disabled: true });
+  assert.deepEqual(await installed(), { opencode: 'off', pi: 'off', antigravity: 'off' });
+
+  await opencode('opencode.jsonc', { type: 'local', command: ['/elsewhere/ImageFlow'] });
+  await pi({ command: '/elsewhere/ImageFlow', args: launch.args });
+  await agy({ command: '/elsewhere/ImageFlow', args: launch.args });
+  assert.deepEqual(await installed(), { opencode: 'outdated', pi: 'outdated', antigravity: 'outdated' });
 });

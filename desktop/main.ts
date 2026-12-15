@@ -81,7 +81,7 @@ import { loadCloudKitNative } from './sync-store-cloudkit';
 import type { CloudKitNative } from './sync-store-cloudkit';
 import { AuthoringError } from './authoring-service';
 import { createMcpConnection } from './mcp-connection';
-import { addToClaudeCode, addToCodex, bridgeLaunch, claudeExtension, findClaudeCode, findCodex, installedAgents } from './mcp-setup';
+import { addToAntigravity, addToClaudeCode, addToCodex, addToOpenCode, addToPi, bridgeLaunch, claudeExtension, findAntigravity, findClaudeCode, findCodex, findOpenCode, findPi, installedAgents } from './mcp-setup';
 import { authoringErrorResult } from './authoring-errors';
 import { acquireProjectLock, configurePersistence } from './persistence';
 import type { ProjectLock } from './persistence';
@@ -2346,9 +2346,10 @@ function openWith(bundleId: string, file: string) {
 async function agentApps(): Promise<McpApps> {
   const home = homedir();
   const installedIcon = async (name: string) => await appIcon(join('/Applications', name)) ?? appIcon(join(home, 'Applications', name));
-  const [installed, claude, codex] = await Promise.all([installedAgents(mcpLaunch(), { home, appData: app.getPath('appData') }),
-    installedIcon('Claude.app'), installedIcon('ChatGPT.app')]);
-  return { installed, icons: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) } };
+  const [installed, claude, codex, opencode, pi, antigravity] = await Promise.all([installedAgents(mcpLaunch(), { home, appData: app.getPath('appData') }),
+    installedIcon('Claude.app'), installedIcon('ChatGPT.app'), findOpenCode(), findPi(), findAntigravity()]);
+  return { installed, icons: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) },
+    found: [...(opencode ? ['opencode' as const] : []), ...(pi ? ['pi' as const] : []), ...(antigravity ? ['antigravity' as const] : [])] };
 }
 
 async function installMcp(target: McpClientTarget) {
@@ -2378,6 +2379,24 @@ async function installMcp(target: McpClientTarget) {
     const claude = await findClaudeCode();
     if (!claude) throw new Error('Claude Code was not found. Install it, or use the configuration from Other apps.');
     await addToClaudeCode(claude, launch);
+    return 'Start a new session to load ImageFlow.';
+  }
+  if (target === 'opencode') {
+    const opencode = await findOpenCode();
+    if (!opencode) throw new Error('OpenCode 2 or later was not found. Install it, or use the configuration from Other apps.');
+    await addToOpenCode(opencode, launch);
+    return 'Start a new session to load ImageFlow.';
+  }
+  if (target === 'pi') {
+    const pi = await findPi();
+    if (!pi) throw new Error('Pi 1.0 or later was not found. Install it, or use the configuration from Other apps.');
+    await addToPi(pi, launch);
+    return 'Start a new session to load ImageFlow.';
+  }
+  if (target === 'antigravity') {
+    const agy = await findAntigravity();
+    if (!agy) throw new Error('Antigravity CLI 1.5.22 or later was not found. Install it, or use the configuration from Other apps.');
+    await addToAntigravity(agy, launch);
     return 'Start a new session to load ImageFlow.';
   }
   if (target === 'config') {

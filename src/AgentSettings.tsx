@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import type { DesktopApi, McpApps, McpClientTarget, McpInstalled, McpSettings } from './desktop';
 
-const apps = [['claude', 'Claude Desktop'], ['codex', 'ChatGPT & Codex'], ['claude-code', 'Claude Code']] as const;
+const apps = [['claude', 'Claude Desktop'], ['codex', 'ChatGPT & Codex'], ['claude-code', 'Claude Code'], ['opencode', 'OpenCode'], ['pi', 'Pi'], ['antigravity', 'Antigravity']] as const;
 
 /** The Agents pane in Settings: access for open books, and one row per agent app, in the cards of the Sources pane. */
 export function AgentSettings({ api }: { api?: DesktopApi }) {
@@ -22,7 +22,7 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
       if (read !== latestRead.current) return;
       // When the apps cannot be read, every row still offers Add.
       if ('value' in result) setAgentApps(result.value);
-      else setAgentApps((known) => known ?? { installed: {}, icons: {} });
+      else setAgentApps((known) => known ?? { installed: {}, icons: {}, found: [] });
     });
   }, [api]);
   useEffect(() => {
@@ -72,12 +72,12 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
   /** A check for an app that has ImageFlow, and otherwise the one button that gets it there. */
   function state(target: typeof apps[number][0], name: string, installed: McpInstalled) {
     const found = installed[target];
-    const verb = found === 'outdated' ? 'Update' : found === 'off' ? 'Reinstall' : 'Add';
+    const verb = found === 'outdated' ? 'Update' : found === 'off' ? target === 'claude' ? 'Reinstall' : 'Turn on' : 'Add';
     // Claude Code's plugin brings the connection itself, so there is nothing to add again.
     if (found === 'plugin') return <span className="agent-check" role="img" aria-label="Plugin installed" title="Installed as a plugin"><Icon name="check" size={16} /></span>;
     if (found === 'added') return <button className="agent-check" disabled={busy} aria-label={'Add to ' + name + ' again'} title="Added. Click to add again."
       onClick={() => void install(target)}><Icon name="check" size={16} /></button>;
-    const problem = found === 'outdated' ? 'Added for another copy of ImageFlow' : found === 'off' ? 'Turned off in Claude Desktop' : undefined;
+    const problem = found === 'outdated' ? 'Added for another copy of ImageFlow' : found === 'off' ? 'Turned off in ' + name : undefined;
     return <>
       {problem && <span className="status-dot status-dot-attention" role="img" aria-label={problem} title={problem} />}
       <button disabled={busy} aria-label={verb + (verb === 'Add' ? ' to ' : ' in ') + name} title={problem} onClick={() => void install(target)}>{verb}</button>
@@ -103,10 +103,11 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
     <section className="source-card" aria-label="Agent apps">
       <ul className="agent-apps">
         {apps.map(([target, name]) => {
-          const icon = target === 'claude-code' ? undefined : agentApps?.icons[target];
+          if ((target === 'opencode' || target === 'pi' || target === 'antigravity') && !agentApps?.found.includes(target)) return null;
+          const icon = target === 'claude' || target === 'codex' ? agentApps?.icons[target] : undefined;
           return <li key={target}>
             {icon ? <img src={icon} alt="" /> :
-              <span className="source-card-icon-fallback" aria-hidden="true"><Icon name={target === 'claude-code' ? 'terminal' : 'agent'} size={16} /></span>}
+              <span className="source-card-icon-fallback" aria-hidden="true"><Icon name={target === 'claude' || target === 'codex' ? 'agent' : 'terminal'} size={16} /></span>}
             <span className="agent-name">{name}</span>
             {agentApps && state(target, name, agentApps.installed)}
           </li>;

@@ -126,12 +126,14 @@ async function onShellPath(name: string) {
   return path?.startsWith('/') ? [path] : [];
 }
 
-/** The first candidate that answers `--version`. */
-async function working(candidates: string[]) {
+/** The first candidate that answers `--version`, with at least the version `minimum` when one is given. */
+async function working(candidates: string[], minimum?: string) {
   for (const path of candidates) {
     try {
       await access(path, constants.X_OK);
-      await run(path, ['--version'], 5000);
+      const version = await run(path, ['--version'], 5000);
+      const number = /\d+\.\d+\.\d+/.exec(version)?.[0];
+      if (minimum && !(number && number.localeCompare(minimum, undefined, { numeric: true }) >= 0)) continue;
       return path;
     } catch { /* try the next candidate */ }
   }
@@ -150,10 +152,25 @@ export async function findClaudeCode(candidates?: string[]) {
   return working(candidates ?? [...await onShellPath('claude'), join(homedir(), '.local/bin/claude')]);
 }
 
+/** OpenCode 1 keeps its servers elsewhere in the config and is left to the copied configuration. */
+export async function findOpenCode(candidates?: string[]) {
+  // The install script's folder is on PATH only in interactive shells.
+  return working(candidates ?? [...await onShellPath('opencode'), join(homedir(), '.opencode/bin/opencode')], '2.0.0');
+}
+
+/** Pi has MCP since 1.0. An earlier one takes `mcp add` for a prompt and sends it to its model. */
+export async function findPi(candidates?: string[]) {
+  return working(candidates ?? [...await onShellPath('pi'), join(homedir(), '.local/bin/pi'), join(homedir(), '.pi/agent/bin/pi')], '1.0.0');
+}
+
+/** The Antigravity CLI has `mcp add` since 1.1.16, and reads a `--` before the server's command correctly since 1.5.22. */
+export async function findAntigravity(candidates?: string[]) {
+  return working(candidates ?? [...await onShellPath('agy'), join(homedir(), '.local/bin/agy')], '1.5.22');
+}
+
 /** Writes `[mcp_servers.imageflow]` through the Codex CLI, replacing an earlier ImageFlow entry. */
 export async function addToCodex(codex: string, launch: McpLaunch) {
-  const env = Object.entries(launch.env).flatMap(([key, value]) => ['--env', key + '=' + value]);
-  await run(codex, ['mcp', 'add', 'imageflow', ...env, '--', launch.command, ...launch.args]);
+  await run(codex, ['mcp', 'add', 'imageflow', ...envFlags(launch), '--', launch.command, ...launch.args]);
 }
 
 /** Registers ImageFlow for the user in Claude Code. `mcp add` refuses an existing name, so an earlier entry goes first.
@@ -162,6 +179,24 @@ export async function addToClaudeCode(claude: string, launch: McpLaunch) {
   const env = Object.entries(launch.env).flatMap(([key, value]) => ['-e', key + '=' + value]);
   await run(claude, ['mcp', 'remove', '--scope', 'user', 'imageflow']).catch(() => {});
   await run(claude, ['mcp', 'add', '--scope', 'user', 'imageflow', ...env, '--', launch.command, ...launch.args]);
+}
+
+const envFlags = (launch: McpLaunch) => Object.entries(launch.env).flatMap(([key, value]) => ['--env', key + '=' + value]);
+
+/** Registers ImageFlow for the user in OpenCode. `mcp add` replaces an entry of the same name. */
+export async function addToOpenCode(opencode: string, launch: McpLaunch) {
+  await run(opencode, ['mcp', 'add', '--global', 'imageflow', ...envFlags(launch), '--', launch.command, ...launch.args]);
+}
+
+/** Registers ImageFlow for the user in Pi, its default scope. `mcp add` replaces an entry of the same name. */
+export async function addToPi(pi: string, launch: McpLaunch) {
+  await run(pi, ['mcp', 'add', 'imageflow', ...envFlags(launch), '--', launch.command, ...launch.args]);
+}
+
+/** Registers ImageFlow for the user in Antigravity. `mcp add` updates an entry of the same name and turns it on.
+ * Its flags precede the name. */
+export async function addToAntigravity(agy: string, launch: McpLaunch) {
+  await run(agy, ['mcp', 'add', ...envFlags(launch), 'imageflow', '--', launch.command, ...launch.args]);
 }
 
 // ---- What is already set up ----
@@ -178,6 +213,14 @@ function tomlStrings(text: string) {
 const readText = (path: string) => readFile(path, 'utf8').catch(() => '');
 const readJson = async (path: string) => {
   try { return JSON.parse(await readText(path)); } catch { return undefined; }
+};
+
+/** OpenCode's config may have comments and trailing commas. Strings are matched first, so their content stays. */
+const readJsonc = async (path: string) => {
+  const text = (await readText(path)).replace(
+    /("(?:[^"\\\n]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*[}\]])/g,
+    (_, string?: string) => string ?? '');
+  try { return JSON.parse(text); } catch { return undefined; }
 };
 
 /** Reads each agent app's own files. An entry that starts another copy of ImageFlow counts as outdated. */
@@ -207,6 +250,20 @@ export async function installedAgents(launch: McpLaunch, folders: { home: string
     // A plugin installed for one project leaves Claude Code without ImageFlow everywhere else.
     const everywhere = Array.isArray(installs) && installs.some((install) => install?.scope !== 'project' && install?.scope !== 'local');
     if (everywhere && enabled?.['imageflow@imageflow'] !== false) installed['claude-code'] = 'plugin';
+  }
+
+  // `opencode.jsonc` overrides `opencode.json`. The entry's command holds the executable and its arguments.
+  let opencode;
+  for (const file of ['opencode.jsonc', 'opencode.json']) {
+    opencode ??= (await readJsonc(join(folders.home, '.config/opencode', file)))?.mcp?.servers?.imageflow;
+  }
+  if (opencode) installed.opencode = !current(opencode.command) ? 'outdated' : opencode.disabled === true ? 'off' : 'added';
+
+  // Pi and Antigravity keep `mcpServers` entries alike, and each has its own way to turn one off.
+  for (const [target, file, off] of [['pi', '.pi/agent/mcp.json', (entry: any) => entry.enabled === false],
+    ['antigravity', '.gemini/config/mcp_config.json', (entry: any) => entry.disabled === true]] as const) {
+    const entry = (await readJson(join(folders.home, file)))?.mcpServers?.imageflow;
+    if (entry) installed[target] = !current([entry.command, ...Array.isArray(entry.args) ? entry.args : []]) ? 'outdated' : off(entry) ? 'off' : 'added';
   }
   return installed;
 }

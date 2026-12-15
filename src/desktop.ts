@@ -229,14 +229,15 @@ export type HistoryState = { undo?: string; redo?: string; reset?: 'sync-pull' |
 export type McpLaunch = { command: string; args: string[]; env: Record<string, string> };
 export type McpSettings = { enabled: boolean; clients: { name: string }[]; launch: McpLaunch };
 // `claude` opens Claude Desktop's extension installer; `codex` registers the bridge for the ChatGPT desktop app and
-// Codex, which share ~/.codex/config.toml; `claude-code` registers it for the user in Claude Code. `config` copies the
-// configuration for other MCP clients.
-export type McpClientTarget = 'claude' | 'codex' | 'claude-code' | 'config';
+// Codex, which share ~/.codex/config.toml; `claude-code`, `opencode`, `pi` and `antigravity` register it for the user in those.
+// `config` copies the configuration for other MCP clients.
+export type McpClientTarget = 'claude' | 'codex' | 'claude-code' | 'opencode' | 'pi' | 'antigravity' | 'config';
 // What each agent app already has. `outdated` starts another copy of ImageFlow, `off` is disabled in the app, and
 // `plugin` is Claude Code's ImageFlow plugin, which brings the connection itself.
-export type McpInstalled = Partial<Record<'claude' | 'codex' | 'claude-code', 'added' | 'outdated' | 'off' | 'plugin'>>;
-// The rows of Settings → Agents: what each app has, and the installed apps' own icons as data URLs.
-export type McpApps = { installed: McpInstalled; icons: Partial<Record<'claude' | 'codex', string>> };
+export type McpInstalled = Partial<Record<Exclude<McpClientTarget, 'config'>, 'added' | 'outdated' | 'off' | 'plugin'>>;
+// The rows of Settings → Agents: what each app has, and the installed apps' own icons as data URLs. `found` lists the
+// command-line agents on this Mac whose rows show only when they are there.
+export type McpApps = { installed: McpInstalled; icons: Partial<Record<'claude' | 'codex', string>>; found: ('opencode' | 'pi' | 'antigravity')[] };
 /**
  * What a long task of a window reports: what it is doing, how far it is when it counts something (`done` of `total`),
  * and whether the window's Cancel stops it. The status shows a bar for a count and Cancel beside it.
