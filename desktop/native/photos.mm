@@ -528,10 +528,11 @@ static napi_value Image(napi_env env, napi_callback_info info) {
   return promise;
 }
 
-// ---------- HEIC files (#328)
-// HEIC and HEIF files a book links or stores are decoded here, through ImageIO: neither Chromium nor sharp (whose
-// prebuilt libheif has no HEVC decoder) can. The book keeps the original; desktop/photo-decode.ts makes renditions from
-// what this writes.
+// ---------- ImageIO files (#328, #518)
+// Image files a book links or stores are read here through ImageIO: HEIC and HEIF, which neither Chromium nor sharp
+// (whose prebuilt libheif has no HEVC decoder) can, and JPEG, PNG and WebP, whose editor renditions macOS makes directly
+// from the subsampled decode (#518). The book keeps the original; desktop/photo-decode.ts makes renditions from what
+// this writes.
 
 static CGImageSourceRef openImage(NSString *path) {
   return CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], (__bridge CFDictionaryRef)@{(id)kCGImageSourceShouldCache: @NO});
@@ -624,6 +625,132 @@ static napi_value Decode(napi_env env, napi_callback_info info) {
     if (image) CGImageRelease(image);
     if (error) { settle(pending, true, ^(napi_env e) { return errorValue(e, error); }); return; }
     settle(pending, false, ^(napi_env e) { napi_value value = object(e); setProp(e, value, "width", num(e, decodedWidth)); setProp(e, value, "height", num(e, decodedHeight)); return value; });
+  } });
+  return promise;
+}
+
+/**
+ * Writes an editor rendition of an image file directly through ImageIO (#518): the primary picture, decoded at most
+ * `size` pixels on its long edge (never enlarged), converted to sRGB through CoreGraphics, mirrored and turned as
+ * asked (mirrored first, then turned clockwise, as sharp does), and written as an 8-bit JPEG or RGBA PNG.
+ */
+static NSError *writeRendition(NSString *path, NSString *file, double size, bool png, double quality, int rotation, bool mirror, size_t *outWidth, size_t *outHeight) {
+  NSString *name = path.lastPathComponent;
+  CGImageSourceRef source = openImage(path);
+  if (!source) return failure(2, [name stringByAppendingString:@" is not a picture macOS can read."]);
+  size_t primary = CGImageSourceGetPrimaryImageIndex(source);
+  NSDictionary *properties = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, primary, nullptr);
+  NSNumber *width = properties[(id)kCGImagePropertyPixelWidth], *height = properties[(id)kCGImagePropertyPixelHeight];
+  if (!width || !height || CGImageSourceGetStatus(source) != kCGImageStatusComplete) {
+    CFRelease(source);
+    return failure(2, [name stringByAppendingString:@" is not a picture macOS can read."]);
+  }
+  double longEdge = MAX(width.doubleValue, height.doubleValue);
+  double limit = size > 0 && size < longEdge ? size : longEdge;
+  // From the picture itself (not an embedded EXIF thumbnail), upright by its orientation, decoded subsampled straight
+  // to the size needed: Apple's decoders and hardware scaling do the work that sharp's full decode did.
+  CGImageRef decoded = CGImageSourceCreateThumbnailAtIndex(source, primary, (__bridge CFDictionaryRef)@{
+    (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+    (id)kCGImageSourceShouldCacheImmediately: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @(limit)});
+  CFRelease(source);
+  if (!decoded) return failure(2, [name stringByAppendingString:@" could not be decoded."]);
+
+  size_t decodedWidth = CGImageGetWidth(decoded), decodedHeight = CGImageGetHeight(decoded);
+  bool quarter = rotation == 90 || rotation == 270;
+  size_t renderedWidth = quarter ? decodedHeight : decodedWidth;
+  size_t renderedHeight = quarter ? decodedWidth : decodedHeight;
+  CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  // PNG keeps transparency (premultiplied in the context, unpacked by ImageIO); JPEG is opaque, flattened onto white.
+  CGBitmapInfo bitmap = png ? (CGBitmapInfo)kCGImageAlphaPremultipliedLast : (CGBitmapInfo)kCGImageAlphaNoneSkipLast;
+  CGContextRef context = CGBitmapContextCreate(nullptr, renderedWidth, renderedHeight, 8, 0, srgb, bitmap);
+  NSError *error = nil;
+  if (!context) error = failure(2, @"Not enough memory to convert the picture.");
+  else {
+    if (png) CGContextClearRect(context, CGRectMake(0, 0, renderedWidth, renderedHeight));
+    else {
+      CGContextSetFillColorWithColor(context, CGColorGetConstantColor(kCGColorWhite));
+      CGContextFillRect(context, CGRectMake(0, 0, renderedWidth, renderedHeight));
+    }
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    // CoreGraphics user space is y-up: turn clockwise by a negative angle, and put the turned picture back in positive
+    // coordinates. The requested mirror is applied first, then the turn, as sharp's flop/rotate do.
+    if (rotation == 90) { CGContextTranslateCTM(context, 0, decodedWidth); CGContextRotateCTM(context, -M_PI_2); }
+    else if (rotation == 180) { CGContextTranslateCTM(context, decodedWidth, decodedHeight); CGContextRotateCTM(context, M_PI); }
+    else if (rotation == 270) { CGContextTranslateCTM(context, decodedHeight, 0); CGContextRotateCTM(context, M_PI_2); }
+    if (mirror) { CGContextTranslateCTM(context, decodedWidth, 0); CGContextScaleCTM(context, -1, 1); }
+    CGContextDrawImage(context, CGRectMake(0, 0, decodedWidth, decodedHeight), decoded);
+    CGImageRef converted = CGBitmapContextCreateImage(context);
+    CFStringRef type = png ? (__bridge CFStringRef)UTTypePNG.identifier : (__bridge CFStringRef)UTTypeJPEG.identifier;
+    CGImageDestinationRef destination = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], type, 1, nullptr);
+    if (!converted || !destination) error = failure(2, @"The picture could not be written.");
+    else {
+      NSDictionary *options = png ? @{} : @{(id)kCGImageDestinationLossyCompressionQuality: @(quality)};
+      CGImageDestinationAddImage(destination, converted, (__bridge CFDictionaryRef)options);
+      if (!CGImageDestinationFinalize(destination)) error = failure(2, @"The picture could not be written.");
+    }
+    if (destination) CFRelease(destination);
+    if (converted) CGImageRelease(converted);
+    CGContextRelease(context);
+  }
+  CGColorSpaceRelease(srgb);
+  CGImageRelease(decoded);
+  if (!error && outWidth && outHeight) { *outWidth = renderedWidth; *outHeight = renderedHeight; }
+  return error;
+}
+
+/**
+ * rendition(path, { file, size, format?, quality?, rotation?, mirror? }): writes an editor thumbnail or preview of an
+ * image file to `file` directly through ImageIO (#518), as `size` is the longest edge of the decoded, upright picture
+ * (never enlarged). `format` is 'jpeg' (default) or 'png'; `quality` is JPEG quality, 0–100 (default 86); `rotation` is
+ * 0, 90, 180 or 270 clockwise and `mirror` flips left to right before it turns. Resolves to { width, height }.
+ */
+static napi_value Rendition(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2];
+  CHECK(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+  NSString *path = argc > 0 ? stringArg(env, argv[0]) : nil;
+  NSString *file = nil, *format = nil;
+  double size = 0, quality = 86, rotation = 0;
+  bool mirror = false;
+  if (argc > 1) {
+    napi_valuetype type = napi_undefined;
+    napi_typeof(env, argv[1], &type);
+    napi_value value;
+    if (type == napi_object && napi_get_named_property(env, argv[1], "file", &value) == napi_ok) file = stringArg(env, value);
+    if (type == napi_object && napi_get_named_property(env, argv[1], "size", &value) == napi_ok) napi_get_value_double(env, value, &size);
+    if (type == napi_object && napi_get_named_property(env, argv[1], "format", &value) == napi_ok) format = stringArg(env, value);
+    if (type == napi_object && napi_get_named_property(env, argv[1], "quality", &value) == napi_ok) napi_get_value_double(env, value, &quality);
+    if (type == napi_object && napi_get_named_property(env, argv[1], "rotation", &value) == napi_ok) napi_get_value_double(env, value, &rotation);
+    if (type == napi_object && napi_get_named_property(env, argv[1], "mirror", &value) == napi_ok) napi_get_value_bool(env, value, &mirror);
+  }
+  napi_value promise;
+  PendingRef pending = newPending(env, &promise);
+  if (!path || !file) { settle(pending, true, ^(napi_env e) { return errorValue(e, failure(1, @"Expected a path, a file and a size.")); }); return promise; }
+  if (!(size > 0)) { settle(pending, true, ^(napi_env e) { return errorValue(e, failure(1, @"Expected a size.")); }); return promise; }
+  int turn = 0;
+  bool validRotation = isfinite(rotation) && fabs(rotation) <= 270.001;
+  if (validRotation) {
+    double quarters = rotation / 90.0;
+    int quarter = (int)llround(quarters);
+    validRotation = fabs(quarters - quarter) <= 0.00001 && quarter >= 0 && quarter <= 3;
+    if (validRotation) turn = quarter * 90;
+  }
+  if (!validRotation) {
+    settle(pending, true, ^(napi_env e) { return errorValue(e, failure(1, @"Expected a rotation of 0, 90, 180 or 270 degrees.")); });
+    return promise;
+  }
+  bool png = [format.lowercaseString isEqualToString:@"png"];
+  if (!isfinite(quality)) quality = 86;
+  quality = MIN(100.0, MAX(0.0, quality)) / 100.0;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool {
+    size_t width = 0, height = 0;
+    NSError *error = writeRendition(path, file, size, png, quality, turn, mirror, &width, &height);
+    if (error) { settle(pending, true, ^(napi_env e) { return errorValue(e, error); }); return; }
+    settle(pending, false, ^(napi_env e) {
+      napi_value value = object(e);
+      setProp(e, value, "width", num(e, width));
+      setProp(e, value, "height", num(e, height));
+      return value;
+    });
   } });
   return promise;
 }
@@ -1072,7 +1199,7 @@ NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } functions[] = {
     {"status", Status}, {"requestAccess", RequestAccess}, {"dragged", Dragged}, {"cloudIdentifiers", CloudIdentifiers},
     {"localIdentifiers", LocalIdentifiers}, {"facts", Facts}, {"image", Image}, {"cancel", Cancel}, {"onChanges", OnChanges}, {"track", Track}, {"pick", Pick}, {"cancelPick", CancelPick},
-    {"imageInfo", ImageInfo}, {"decode", Decode}, {"zoneAt", ZoneAt},
+    {"imageInfo", ImageInfo}, {"decode", Decode}, {"rendition", Rendition}, {"zoneAt", ZoneAt},
   };
   for (const auto &entry : functions) {
     napi_value fn;
