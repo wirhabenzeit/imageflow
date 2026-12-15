@@ -26,7 +26,7 @@ export type EmptiedBox = { base: string; spread: string; box: string; page?: Pag
 export type CropPreview = { spread: string; box: string; page?: PageSide; placement: { centerX: number; centerY: number; zoom: number } };
 
 // Keep the displayed frame and its geometry until the latest candidate has finished rendering successfully.
-export function BookFrame({ busy = false, provisional, emptied, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, cropPreview }: {
+export function BookFrame({ busy = false, provisional, emptied, project, view, query = '', title, onGeometry, onStatus, onTemplate, onPictures, viewport, hold, accept, inlineEditing, onInlineEditing, presentation, presentationZoom, cropPreview }: {
   // While the app waits for an update, the frames show a progress cursor too.
   busy?: boolean;
   // The order of the spreads as edited, with the ones added since: the shown frame rearranges what it has into that
@@ -38,6 +38,8 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   emptied?: EmptiedBox;
   project: string; view: Exclude<BookView, 'thumbs' | 'layouts'> | 'cover'; query?: string; title: string;
   presentation?: PresentationView;
+  // The presentation's pinch zoom, which a presentation frame applies to its own artwork.
+  presentationZoom?: { x: number; y: number; scale: number };
   hold?: boolean;
   // Told to every frame, including a candidate with its first geometry, so the template draws the gesture's crop.
   cropPreview?: CropPreview;
@@ -244,6 +246,7 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
         frame.presented = JSON.stringify(presentation);
         (event.source as Window).postMessage({ type: 'present', ...presentation }, origin);
       }
+      if (presentation) (event.source as Window).postMessage({ type: 'present-zoom', zoom: latestZoom.current ?? null }, origin);
       // A provisional order slides the shown sheets into place, from `motion`, on the frame's clock.
       const motion = (data as { motion?: number }).motion;
       if (id === shown) onGeometry?.(displayed(frame), motion !== undefined, motion, projectOf(id));
@@ -312,6 +315,8 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
   useEffect(() => {
     for (const { element } of latest.current.values()) element?.contentWindow?.postMessage({ type: 'busy', busy }, origin);
   }, [busy]);
+  const latestZoom = useRef(presentationZoom);
+  latestZoom.current = presentationZoom;
   const latestCrop = useRef(cropPreview);
   latestCrop.current = cropPreview;
   const cropKey = JSON.stringify(cropPreview ?? null);
@@ -389,6 +394,11 @@ export function BookFrame({ busy = false, provisional, emptied, project, view, q
       refs.current.get(target!)?.contentWindow?.postMessage({ type: 'present', ...presentation }, origin);
     }
   }, [presentation, shown]);
+  const zoomKey = presentationZoom ? presentationZoom.x + ',' + presentationZoom.y + ',' + presentationZoom.scale : '';
+  useLayoutEffect(() => {
+    if (!presentation) return;
+    for (const element of refs.current.values()) element?.contentWindow?.postMessage({ type: 'present-zoom', zoom: presentationZoom ?? null }, origin);
+  }, [zoomKey]);
 
   return ids.map((id) => {
     const frame = frames[id];

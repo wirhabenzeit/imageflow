@@ -1229,6 +1229,14 @@ async function renderPresentation(root: HTMLElement, sheets: HTMLElement[], spre
       loadVisibleOverviewPhotos();
       return;
     }
+    if (event.data?.type === 'present-zoom') {
+      // The presentation's pinch zoom, applied here so this frame draws all of the artwork it shows (Presentation.tsx).
+      const zoom = event.data.zoom as { x: number; y: number; scale: number } | null;
+      const valid = zoom && [zoom.x, zoom.y, zoom.scale].every(Number.isFinite) && zoom.scale > 0;
+      stage.style.transformOrigin = '0 0';
+      stage.style.transform = valid ? 'translate(' + zoom.x + 'px, ' + zoom.y + 'px) scale(' + zoom.scale + ')' : '';
+      return;
+    }
     if (event.data?.type !== 'present') return;
     const next = event.data as PresentationView;
     const valid = spreads.some(({ id }) => id === next.spread) && ['page', 'left', 'right', 'spread'].includes(next.side) && ['trim', 'bleed'].includes(next.bounds);
