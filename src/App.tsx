@@ -322,6 +322,9 @@ export function App() {
   const [zoom, setZoomState] = useState(1);
   const geometryRef = useRef<BookGeometry>(undefined);
   const liveZoom = useRef(1);
+  // The zoom the canvas is laid out at; `liveZoom` runs ahead of it until React renders a change.
+  const shownZoom = useRef(1);
+  shownZoom.current = zoom;
   const fitAnchor = useRef<ViewAnchor>(undefined);
   const pinchAnchor = useRef<ViewAnchor>(undefined);
   function setZoom(next: number | ((value: number) => number), pinch?: { x: number; y: number; start: boolean }) {
@@ -329,6 +332,16 @@ export function App() {
     const previous = liveZoom.current;
     const value = Math.max(.3, Math.min(3, typeof next === 'function' ? next(previous) : next));
     if (!Number.isFinite(value)) return;
+    if (!pinch && previous !== shownZoom.current && value === shownZoom.current) {
+      // A pinch settled in this same event and this command returns to the zoom on screen: React renders both as no
+      // change, so neither the pinch preview nor the anchors it left wait for a layout.
+      canvasGestures.clearPinchPreview();
+      pinchAnchor.current = undefined; pendingAnchor.current = undefined;
+      if (value === 1) fitAnchor.current = undefined;
+      liveZoom.current = value;
+      setZoomState(value);
+      return;
+    }
     if (pinch && (pinch.start || !pinchAnchor.current)) {
       const range = viewport();
       const bounds = canvas.current?.getBoundingClientRect();
@@ -889,9 +902,17 @@ export function App() {
     if (command === 'zoom-fit') { setZoom(1); return; }
     if (command === 'zoom-actual') {
       // Each sheet is fitted on its own, and the cover may be drawn smaller than the spreads: the selected sheet's size counts.
-      const sheetZoom = geometry?.sheets.find(sheet => sheet.spread === activeSheet?.id)?.zoom ?? geometry?.sheets.find(sheet => sheet.spread !== coverInstance)?.zoom;
-      const fittedScale = sheetZoom ? sheetZoom / zoom : undefined;
-      setZoom(fittedScale ? 1 / fittedScale : 1); return;
+      const sheet = geometry?.sheets.find(sheet => sheet.spread === activeSheet?.id) ?? geometry?.sheets.find(sheet => sheet.spread !== coverInstance);
+      const node = stage.current;
+      if (!sheet?.zoom || !node) { setZoom(1); return; }
+      // The stage's width follows the zoom, but its padding and gaps keep their size, so a sheet's width is linear in
+      // the zoom without being proportional to it: solve for the zoom at which this sheet shows at its actual size.
+      const style = getComputedStyle(node);
+      const count = columns || 1;
+      const column = (node.offsetWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - (count - 1) * parseFloat(style.columnGap)) / count;
+      const slope = node.offsetWidth / zoom / count * (column > 0 ? sheet.width / column : 1);
+      const target = zoom + (sheet.width / sheet.zoom - sheet.width) / slope;
+      setZoom(Number.isFinite(target) && target > 0 ? target : 1); return;
     }
     if (command === 'import') return importFiles({});
     if (command === 'copy-assets') {
@@ -2260,7 +2281,11 @@ export function App() {
   const canvasGestures = useCanvasGestures({ canvas, stage, instance: projectInstance,
     active: canvasInteractive && !editing && !cropping && !elementEditor && !quick,
     zoom, zoomAt: (factor, point) => setZoom((value) => value * factor, point),
-    fit: () => setZoom(1), scrolling: () => { pendingAnchor.current = undefined; pinchAnchor.current = undefined; } });
+    fit: () => setZoom(1), scrolling: () => {
+      // A zoom still waiting for its layout keeps its anchor: a scroll just after a pinch would otherwise drop it.
+      if (liveZoom.current !== shownZoom.current) return;
+      pendingAnchor.current = undefined; pinchAnchor.current = undefined;
+    } });
 
   // Left/right follow pages; up/down follow sheets or rows in the grid.
   function canvasArrowKeys(event: KeyboardEvent<HTMLElement>) {

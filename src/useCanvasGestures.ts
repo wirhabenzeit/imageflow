@@ -93,7 +93,10 @@ export function useCanvasGestures({ canvas, stage, instance, active, zoom, zoomA
         clearPreview();
         gesture = { x: event.clientX, y: event.clientY, layout: measurePinch(view, node, event.clientX, event.clientY), delta: 0 };
       }
-      gesture.delta += Math.max(-100, Math.min(100, delta));
+      // Kept within the zoom limits, so a pinch reversed past 30% or 300% responds at once.
+      const current = available().zoom;
+      gesture.delta = Math.max(100 * Math.log(current / 3), Math.min(100 * Math.log(current / .3),
+        gesture.delta + Math.max(-100, Math.min(100, delta))));
       clearTimeout(settleTimer);
       settleTimer = window.setTimeout(commitPinch, pinchSettle);
       if (!pinchFrame) pinchFrame = requestAnimationFrame(() => {
@@ -154,7 +157,9 @@ export function useCanvasGestures({ canvas, stage, instance, active, zoom, zoomA
       window.removeEventListener('blur', release);
     };
   }, [canvas, stage, instance]);
-  return { panReady: active && zoom > 1 && panReady, panning: active && zoom > 1 && panning, settlePinch: () => settle.current?.() };
+  return { panReady: active && zoom > 1 && panReady, panning: active && zoom > 1 && panning, settlePinch: () => settle.current?.(),
+    // For a zoom change that ends where the canvas is already laid out, which the [zoom] layout effect never sees.
+    clearPinchPreview: clearPreview };
 }
 
 /** The stage as a pinch starts: what lays out in proportion to the zoom, and what keeps its size in pixels. */
