@@ -9,6 +9,7 @@ import sharp from 'sharp';
 import { photoDetails, photoFile } from '../desktop/photos';
 import { renderedNatively } from '../desktop/photo-decode';
 import { providePhotosLibrary } from '../desktop/photos-library';
+import type { PhotosLibrary } from '../desktop/photos-library';
 
 async function pixel(file: string, left: number, top: number) {
   return [...await sharp(file).ensureAlpha().extract({ left, top, width: 1, height: 1 }).raw().toBuffer()];
@@ -107,4 +108,21 @@ test('editor thumbnails and previews of JPEG, WebP and PNG are made directly by 
   assert.deepEqual([alphaMeta.width, alphaMeta.height], [100, 100], 'never enlarged');
   assert.equal((await pixel(alphaRendition, 10, 10))[3], 0);
   assert.deepEqual(await pixel(alphaRendition, 90, 10), [255, 0, 0, 255]);
+});
+
+test('an editor rendition ImageIO cannot make falls back to sharp', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'if-native-fallback-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cache = join(root, 'cache');
+  await mkdir(cache);
+  const original = join(root, 'photo.png');
+  await sharp({ create: { width: 400, height: 200, channels: 3, background: 'red' } }).png().toFile(original);
+  const photo = await photoOf(original, cache);
+  providePhotosLibrary({ rendition: async () => { throw new Error('ImageIO cannot read this file'); } } as unknown as PhotosLibrary);
+  t.after(() => providePhotosLibrary(null));
+  const thumb = await photoFile(photo, 'thumb');
+  const metadata = await sharp(thumb).metadata();
+  assert.equal(metadata.format, 'jpeg');
+  assert.deepEqual([metadata.width, metadata.height], [240, 120]);
+  assert.equal(colour(await pixel(thumb, 120, 60)), 'red');
 });

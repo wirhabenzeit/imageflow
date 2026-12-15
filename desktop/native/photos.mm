@@ -726,15 +726,21 @@ static napi_value Rendition(napi_env env, napi_callback_info info) {
   PendingRef pending = newPending(env, &promise);
   if (!path || !file) { settle(pending, true, ^(napi_env e) { return errorValue(e, failure(1, @"Expected a path, a file and a size.")); }); return promise; }
   if (!(size > 0)) { settle(pending, true, ^(napi_env e) { return errorValue(e, failure(1, @"Expected a size.")); }); return promise; }
-  int quarter = (int)llround(rotation / 90.0);
-  if (fabs(rotation - quarter * 90.0) > 0.001 || (quarter & 3) != quarter) {
+  int turn = 0;
+  bool validRotation = isfinite(rotation) && fabs(rotation) <= 270.001;
+  if (validRotation) {
+    double quarters = rotation / 90.0;
+    int quarter = (int)llround(quarters);
+    validRotation = fabs(quarters - quarter) <= 0.00001 && quarter >= 0 && quarter <= 3;
+    if (validRotation) turn = quarter * 90;
+  }
+  if (!validRotation) {
     settle(pending, true, ^(napi_env e) { return errorValue(e, failure(1, @"Expected a rotation of 0, 90, 180 or 270 degrees.")); });
     return promise;
   }
-  int turn = quarter * 90;
   bool png = [format.lowercaseString isEqualToString:@"png"];
-  if (quality > 1) quality /= 100;
-  quality = MIN(1.0, MAX(0.0, quality));
+  if (!isfinite(quality)) quality = 86;
+  quality = MIN(100.0, MAX(0.0, quality)) / 100.0;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool {
     size_t width = 0, height = 0;
     NSError *error = writeRendition(path, file, size, png, quality, turn, mirror, &width, &height);

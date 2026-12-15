@@ -134,11 +134,21 @@ export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width
       const candidate = join(staging, 'photo' + extension);
       // Editor thumbnails and previews of ImageIO-supported photos are decoded straight to size by macOS (#518),
       // without sharp or a full-size intermediate: less work, and no native libvips allocator memory retained.
+      let nativeRendered = false;
       if (size && renderedNatively(photo.original)) {
-        await renderNatively(photo.original, {
-          file: candidate, size, format: photo.alpha ? 'png' : 'jpeg', quality: 86,
-          rotation: orientation.rotation, mirror: orientation.mirror,
-        });
+        try {
+          await renderNatively(photo.original, {
+            file: candidate, size, format: photo.alpha ? 'png' : 'jpeg', quality: 86,
+            rotation: orientation.rotation, mirror: orientation.mirror,
+          });
+          nativeRendered = true;
+        } catch {
+          // An ImageIO-supported extension can still hold a format sharp reads but ImageIO does not (a misnamed AVIF,
+          // say): let sharp try it rather than failing a photo that used to render.
+          await rm(candidate, { force: true });
+        }
+      }
+      if (nativeRendered) {
         await unchanged();
         await rename(candidate, path);
         return path;
