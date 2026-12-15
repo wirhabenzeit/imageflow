@@ -52,7 +52,7 @@ export const channels = {
   showSettings: 'app:show-settings', settingsPane: 'app:settings-pane', fitSettings: 'app:fit-settings',
   library: 'library:list', libraryChanged: 'library:changed', libraryImport: 'library:import', libraryRemove: 'library:remove',
   libraryExport: 'library:export', libraryTrust: 'library:trust',
-  history: 'project:history', mcp: 'mcp:settings', mcpChanged: 'mcp:changed', mcpInstall: 'mcp:install', mcpApps: 'mcp:apps',
+  history: 'project:history', mcp: 'mcp:settings', mcpChanged: 'mcp:changed', mcpInstall: 'mcp:install', mcpApps: 'mcp:apps', mcpCommands: 'mcp:commands',
   agentLease: 'project:agent-lease', agentLeaseReply: 'project:agent-lease-reply', agentRelease: 'project:agent-release',
   syncState: 'project:sync-state', syncChanged: 'project:sync-changed', syncAction: 'project:sync-action',
   syncConflicts: 'project:sync-conflicts', syncConflictsReply: 'project:sync-conflicts-reply',
@@ -229,14 +229,17 @@ export type HistoryState = { undo?: string; redo?: string; reset?: 'sync-pull' |
 export type McpLaunch = { command: string; args: string[]; env: Record<string, string> };
 export type McpSettings = { enabled: boolean; clients: { name: string }[]; launch: McpLaunch };
 // `claude` opens Claude Desktop's extension installer; `codex` registers the bridge for the ChatGPT desktop app and
-// Codex, which share ~/.codex/config.toml; `claude-code` registers it for the user in Claude Code. `config` copies the
-// configuration for other MCP clients.
-export type McpClientTarget = 'claude' | 'codex' | 'claude-code' | 'config';
+// Codex, which share ~/.codex/config.toml; `claude-code`, `opencode`, `pi` and `antigravity` register it for the user in those.
+// `config` copies the configuration for other MCP clients.
+export type McpClientTarget = 'claude' | 'codex' | 'claude-code' | 'opencode' | 'pi' | 'antigravity' | 'config';
 // What each agent app already has. `outdated` starts another copy of ImageFlow, `off` is disabled in the app, and
 // `plugin` is Claude Code's ImageFlow plugin, which brings the connection itself.
-export type McpInstalled = Partial<Record<'claude' | 'codex' | 'claude-code', 'added' | 'outdated' | 'off' | 'plugin'>>;
+export type McpInstalled = Partial<Record<Exclude<McpClientTarget, 'config'>, 'added' | 'outdated' | 'off' | 'plugin'>>;
 // The rows of Settings → Agents: what each app has, and the installed apps' own icons as data URLs.
 export type McpApps = { installed: McpInstalled; icons: Partial<Record<'claude' | 'codex', string>> };
+// The command-line agents whose rows show only when they are on this Mac. Finding them starts a shell and each of them,
+// so they are asked for apart from the rows' state.
+export type McpCommandAgent = Extract<McpClientTarget, 'opencode' | 'pi' | 'antigravity'>;
 /**
  * What a long task of a window reports: what it is doing, how far it is when it counts something (`done` of `total`),
  * and whether the window's Cancel stops it. The status shows a bar for a count and Cancel beside it.
@@ -492,6 +495,7 @@ export type DesktopApi = {
   onMcpChanged(listener: (settings: McpSettings) => void): () => void;
   installMcp(target: McpClientTarget): Promise<Result<string>>;
   mcpApps(): Promise<Result<McpApps>>;
+  mcpCommands(): Promise<Result<McpCommandAgent[]>>;
   // The Lightroom Classic plugin (ADR 0011): its state, changes to it, and installing or updating it from Settings.
   lightroomState(): Promise<Result<LightroomState>>;
   onLightroomChanged(listener: (state: LightroomState) => void): () => void;

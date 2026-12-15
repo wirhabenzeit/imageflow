@@ -9,6 +9,7 @@ Open **ImageFlow → Settings… → Agents** and choose **Add** beside each age
 - **Claude Desktop:** opens its extension installer. Choose **Install**.
 - **ChatGPT & Codex:** configures the ChatGPT desktop app, Codex CLI and Codex IDE extension. Start a new task to load the tools. ChatGPT on the web cannot reach ImageFlow on your Mac.
 - **Claude Code:** adds the connection for your user. Start a new session to load the tools.
+- **OpenCode**, **Pi** and **Antigravity:** add the connection for your user. Start a new session to load the tools. A row appears when ImageFlow finds OpenCode 2, Pi 1.0 or the Antigravity CLI 1.5.22, or later.
 - **Other apps:** **Copy** puts an MCP configuration on the clipboard. Paste it into the app's MCP settings.
 
 No separate Node.js installation is needed. If you move ImageFlow.app, add it to your agent apps again.
