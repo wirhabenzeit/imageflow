@@ -102,16 +102,16 @@ try {
   const panelText = (await current(page)).project;
   assert.equal(typeof panelText.texts[panelImport.value.imported[0]], 'string', 'copied into the book');
   assert.equal(panelText.importMode, 'link', 'the book still links');
-  // Asked for as the book view asks for a placed photo's, by the URL of one it shows, with the HEIC's id.
+  // Fetch the HEIC thumbnail from the render frame via its keyed editor thumbnail URL.
+  const heicThumbUrl = (await current(page)).photos[heicId];
+  assert.ok(heicThumbUrl, 'the HEIC has a thumbnail URL');
   const bookFrame = page.frames().find((frame) => frame.url().includes('/view/') || frame.url().startsWith('imageflow://render')) ?? page.frames()[1];
-  const heicThumb = await bookFrame.evaluate(async (id) => {
-    const shown = [...document.querySelectorAll('img')].map((image) => image.src).find((src) => /\/(photo|thumb)\/[\w-]+/.test(src));
-    if (!shown) return 'no photo shown';
-    const response = await fetch(shown.replace(/\/(photo|thumb)\/[\w-]+(\/\d+)?/, '/thumb/' + id));
+  const heicThumb = await bookFrame.evaluate(async (url) => {
+    const response = await fetch(url);
     if (!response.ok) return response.status;
     const bitmap = await createImageBitmap(await response.blob());
     return { width: bitmap.width, height: bitmap.height };
-  }, heicId);
+  }, heicThumbUrl);
   assert.deepEqual(heicThumb, { width: 160, height: 240 }, 'an upright thumbnail of the HEIC');
   const crop = (await current(page)).project.spreads.find(({ id }) => id === 'arriving').pages.left.boxes.hero.crops;
   const replacement = join(external, 'New.png');
