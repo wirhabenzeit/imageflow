@@ -9,7 +9,7 @@ import { orientationKey, upright } from '../src/spread';
 import type { Orientation } from '../src/spread';
 import type { ProvidedMetadata } from '../src/asset-facts';
 import { captureMetadata } from '../src/photo-metadata';
-import { decodedNatively, decodeNatively, nativeImageInfo } from './photo-decode';
+import { decodedNatively, decodeNatively, nativeImageInfo, renderedNatively, renderNatively } from './photo-decode';
 
 // The photo files sharp decodes. HEIC and HEIF photos, which macOS decodes, come along where it can (photo-decode.ts).
 // AVIF is a HEIF file too, coded with AV1, which sharp decodes.
@@ -69,8 +69,8 @@ export async function checkPixels(original: string) {
 
 // Making a rendition decodes the whole original, about 100–300 ms for a large photo, and requests arrive by the
 // hundred: opening a book asks for every thumbnail, the photos on screen, and a cover in the background. They run a
-// few at a time, most urgent first, so the photos on screen do not wait behind the rest. sharp runs on libuv's four
-// worker threads and parallelises each image itself, so more at once only lengthens every one of them.
+// few at a time, most urgent first, so the photos on screen do not wait behind the rest. sharp and ImageIO each
+// parallelise an image themselves, so more at once only lengthens every one of them.
 //   0  photos on screen in the editor
 //   1  other work someone waits for: thumbnails, exports and checks
 //   2  background work, such as a recent book's cover
@@ -131,6 +131,18 @@ export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width
     const staging = await mkdtemp(join(photo.cache, '.render-'));
     try {
       const size = rendition === 'thumb' ? 240 : rendition === 'preview' ? 1400 : undefined;
+      const candidate = join(staging, 'photo' + extension);
+      // Editor thumbnails and previews of ImageIO-supported photos are decoded straight to size by macOS (#518),
+      // without sharp or a full-size intermediate: less work, and no native libvips allocator memory retained.
+      if (size && renderedNatively(photo.original)) {
+        await renderNatively(photo.original, {
+          file: candidate, size, format: photo.alpha ? 'png' : 'jpeg', quality: 86,
+          rotation: orientation.rotation, mirror: orientation.mirror,
+        });
+        await unchanged();
+        await rename(candidate, path);
+        return path;
+      }
       // A HEIC is decoded by macOS first, upright, and only as large as a thumbnail or preview needs (photo-decode.ts).
       let input = photo.original;
       if (decodedNatively(photo.original)) {
@@ -151,7 +163,6 @@ export async function photoFile(photo: ProjectPhoto, rendition: Rendition, width
         image.resize({ width: resample, kernel: 'lanczos3', withoutEnlargement: true });
       }
       if (photo.alpha) image.png(); else image.jpeg({ quality: rendition === 'export' ? 95 : 86, chromaSubsampling: rendition === 'export' ? '4:4:4' : '4:2:0' });
-      const candidate = join(staging, 'photo' + extension);
       await image.toFile(candidate);
       await unchanged();
       await rename(candidate, path);
