@@ -53,7 +53,7 @@ try {
   };
 
   await w.locator('.spread-thumb[data-spread="arriving"]').click();
-  const upright = await shown(/\/render\/[\w-]+\/photo\/[\w-]+$/);
+  const upright = await shown(/\/render\/(?:photos\/[\w-]+\/\d+-[0-9a-f]{64}\/|[\w-]+\/)photo\/segla$/);
   const before = await read();
   assert.ok(before.schemaVersion < 5);
 
@@ -87,7 +87,7 @@ try {
   assert.deepEqual(['Rotate Left', 'Rotate Right', 'Flip Horizontally'].map((label) => { const item = menu.find((item) => item.label === label); return [item.accelerator ?? null, !!item.accelerator && item.registerAccelerator]; }),
     [['[', false], [']', false], [null, false]]);
   assert.equal((await read()).schemaVersion, before.schemaVersion, 'turned back, the book is its earlier format again');
-  const back = await shown(/\/render\/[\w-]+\/photo\/[\w-]+$/);
+  const back = await shown(/\/render\/(?:photos\/[\w-]+\/\d+-[0-9a-f]{64}\/|[\w-]+\/)photo\/segla$/);
   assert.equal(back.landscape, upright.landscape);
   assert.equal(back.ppi, upright.ppi, 'the crop is the first one again');
 

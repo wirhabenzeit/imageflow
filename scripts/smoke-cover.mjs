@@ -172,7 +172,9 @@ try {
     const observer = new MutationObserver(() => {
       const pending = sheet.querySelector('iframe.canvas-live-frame[data-current]:not([data-ready])');
       if (!pending) return;
-      const shown = sheet.querySelector('iframe.canvas-live-frame[data-ready]:not(.canvas-live-frame-pending)');
+      // A warm update keeps the same iframe shown (without data-ready) while loading the next revision; a fresh
+      // replacement keeps the previous shown iframe beneath the pending one.
+      const shown = sheet.querySelector('iframe.canvas-live-frame:not(.canvas-live-frame-pending)');
       transitions.push(!!shown && getComputedStyle(shown).visibility === 'visible');
     });
     observer.observe(sheet, { childList: true, subtree: true, attributes: true });
@@ -180,7 +182,7 @@ try {
   });
   await typeOnCover('A physical cover');
   const transitions = await window.evaluate(() => window.coverTransitions());
-  assert.ok(transitions.length > 0 && transitions.every(Boolean), 'A ready cover stays visible while the replacement loads.');
+  assert.ok(transitions.length > 0 && transitions.every(Boolean), 'A shown cover stays visible while the next revision loads.');
   assert.equal((await readProject()).schemaVersion, 3);
   assert.equal((await readProject()).cover.params.title, 'A physical cover');
   await window.locator('.book-check-toggle').click();
