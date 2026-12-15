@@ -325,6 +325,7 @@ export function App() {
   const fitAnchor = useRef<ViewAnchor>(undefined);
   const pinchAnchor = useRef<ViewAnchor>(undefined);
   function setZoom(next: number | ((value: number) => number), pinch?: { x: number; y: number; start: boolean }) {
+    if (!pinch) canvasGestures.settlePinch();
     const previous = liveZoom.current;
     const value = Math.max(.3, Math.min(3, typeof next === 'function' ? next(previous) : next));
     if (!Number.isFinite(value)) return;
@@ -2256,7 +2257,7 @@ export function App() {
     if (!composingKey(event.nativeEvent) && runSpread('delete-spread', 'menu')) event.preventDefault();
   }
 
-  const canvasGestures = useCanvasGestures({ canvas, instance: projectInstance,
+  const canvasGestures = useCanvasGestures({ canvas, stage, instance: projectInstance,
     active: canvasInteractive && !editing && !cropping && !elementEditor && !quick,
     zoom, zoomAt: (factor, point) => setZoom((value) => value * factor, point),
     fit: () => setZoom(1), scrolling: () => { pendingAnchor.current = undefined; pinchAnchor.current = undefined; } });
