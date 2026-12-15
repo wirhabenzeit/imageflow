@@ -5,11 +5,13 @@ import type { RevisionedSheetMetadata } from './canvas-geometry';
 import { animateReorder } from './reorder-motion';
 
 type Container = RefObject<HTMLDivElement | null>;
-type CanvasPicture = { revision: string; src: string; pixels: number; maxWidth: number };
+type CanvasPicture = { revision: string; src: string; bytes: number; maxWidth: number };
 type Inputs = ReturnType<typeof import('./thumbnail-preview').thumbnailInputs>;
 
-const retainedSheets = 24;
-const canvasPixelBudget = 48 * 1024 * 1024;
+// Captures are kept as their encoded WebP files, a few hundred kilobytes a sheet, so every sheet of an ordinary book
+// stays ready once seen and scrolling back never re-renders it. Chromium keeps decoded pixels only for the sheets it
+// paints, so the budget is the files' size, not their decoded pixels (which held only about a dozen 2400 px sheets).
+const canvasByteBudget = 256 * 1024 * 1024;
 
 /**
  * Viewport-driven high-resolution WebP sheet captures for the main canvas.
@@ -131,19 +133,19 @@ export function useCanvasArtwork(
         if (disposed) { URL.revokeObjectURL(src); return; }
         ownedUrls.current.add(src);
         current.delete(id);
-        current.set(id, { revision: project, src, pixels: image.naturalWidth * image.naturalHeight, maxWidth });
+        current.set(id, { revision: project, src, bytes: (bytes as Uint8Array).byteLength, maxWidth });
         const sheet = batchSheets.get(id);
         if (sheet) meta.set(id, { revision: project, meta: sheet });
         else meta.delete(id);
       }));
       if (disposed) return 'stale';
-      let pixels = [...current.values()].reduce((sum, entry) => sum + entry.pixels, 0);
+      let stored = [...current.values()].reduce((sum, entry) => sum + entry.bytes, 0);
       for (const [id, picture] of current) {
-        if (current.size <= retainedSheets && pixels <= canvasPixelBudget) break;
+        if (stored <= canvasByteBudget) break;
         if (near.has(id)) continue;
         current.delete(id);
         meta.delete(id);
-        pixels -= picture.pixels;
+        stored -= picture.bytes;
       }
       setCache({ scope, pictures: new Map(current), metadata: new Map(meta) });
       return 'ok';
