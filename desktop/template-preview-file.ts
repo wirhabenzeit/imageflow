@@ -1,6 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { join, relative, isAbsolute, sep } from 'node:path';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import { previewMaxBytes, previewPath, previewTypes } from '../src/template-preview';
 import type { PreviewFileReport } from '../src/template-preview';
 

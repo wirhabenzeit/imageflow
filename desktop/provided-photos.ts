@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import { assetFactSchema } from '../src/asset-facts';
 import type { AssetFact } from '../src/asset-facts';
 import { canonicalJson } from '../src/canonical-json';

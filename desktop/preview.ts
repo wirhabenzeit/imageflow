@@ -1,5 +1,5 @@
 import { app, BrowserWindow } from 'electron';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import { capturePanelCrops } from './panel-pixels';
 import { canvasCaptureSize, desktopScheme, maxCanvasIds, maxThumbnailIds, thumbnailCaptureSize } from '../src/desktop';
 import type { BookGeometry, CanvasBatch, Issue, LayoutArtwork, LayoutBatch, RenderStatus, SheetMetadata, TemplateInfo } from '../src/desktop';
@@ -294,17 +294,21 @@ async function captureArtwork(window: BrowserWindow, sentinel: Sentinel, width: 
   const image = await window.webContents.capturePage(area, { stayHidden: true });
   if (image.isEmpty()) return undefined;
   const png = image.toPNG();
-  const { width: pixelsX, height: pixelsY } = await sharp(png).metadata();
+  // Decode the PNG once: sampling each sentinel cell straight from its pixels avoids decoding the whole capture
+  // again for every sample and once more for the crop, which kept several full frames' allocator memory (#486).
+  const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+  const { width: pixelsX, height: pixelsY, channels } = info;
   if (!pixelsX || !pixelsY) return undefined;
   const scaleX = pixelsX / area.width, scaleY = pixelsY / area.height;
-  const samples = await Promise.all(sentinelSamples(height).map(async ({ x, y }) => {
-    const data = await sharp(png).extract({ left: Math.min(pixelsX - 1, Math.floor(x * scaleX)), top: Math.min(pixelsY - 1, Math.floor(y * scaleY)),
-      width: 1, height: 1 }).removeAlpha().raw().toBuffer();
-    return [data[0], data[1], data[2]] as Rgb;
-  }));
+  const samples = sentinelSamples(height).map(({ x, y }): Rgb => {
+    const at = (Math.min(pixelsY - 1, Math.floor(y * scaleY)) * pixelsX +
+      Math.min(pixelsX - 1, Math.floor(x * scaleX))) * channels;
+    return [data[at], data[at + 1], data[at + 2]];
+  });
   if (!sentinelMatches(samples, sentinel)) return undefined;
   // Normalize the encoded dimensions on displays with a device scale factor other than one.
-  return sharp(png).extract({ left: 0, top: 0, width: Math.min(pixelsX, Math.round(width * scaleX)), height: Math.min(pixelsY, Math.round(height * scaleY)) })
+  return sharp(data, { raw: { width: pixelsX, height: pixelsY, channels } })
+    .extract({ left: 0, top: 0, width: Math.min(pixelsX, Math.round(width * scaleX)), height: Math.min(pixelsY, Math.round(height * scaleY)) })
     .resize(width, height, { fit: 'fill' });
 }
 

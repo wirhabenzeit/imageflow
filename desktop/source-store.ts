@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import { z } from 'zod';
 import { fileSourceOf } from '../src/source-locations';
 import type { PhotoSourceEntry, SourceEntry, SourceRepair, SourceState, SourceStatus } from '../src/source-locations';

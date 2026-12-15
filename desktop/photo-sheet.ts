@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import { photoSheetLayout } from '../src/authoring-artwork';
 import type { PhotoSheetMetadata, PhotoSheetRequest } from '../src/photo-sheet';
 import type { OpenProject } from './project';

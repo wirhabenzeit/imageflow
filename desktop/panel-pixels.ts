@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import { sentinelMatches, sentinelSamples, sentinelStrip } from '../src/capture-sentinel';
 import type { Rgb, Sentinel } from '../src/capture-sentinel';
 

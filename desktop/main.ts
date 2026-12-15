@@ -42,7 +42,7 @@ import { homedir, networkInterfaces } from 'node:os';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, isAbsolute, parse, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import { channels, popupShortcuts, gridColumns, panelEdges, panelModes, spreadCommands, maxCanvasIds, maxThumbnailIds, desktopScheme, editorURL, renderOrigin, settingsURL, startURL, starterURL, assetsURL, syncURL, templatesURL } from '../src/desktop';
 import type { AgentLeaseReply, BookMenuState, BookStatusEvent, LayoutBoxIds, Command, ImportRequest, LibraryAction, LibraryBook, LibraryRemote, LightroomState, OpenAction, ProjectSummary, RecentDocument, Result, SyncBook, SyncStatus, MarkdownAction, McpApps, McpClientTarget, McpSettings, SourceAction, SyncAction, TemplateInfo } from '../src/desktop';
 import type { ProjectFiles } from '../src/project';
@@ -631,10 +631,22 @@ async function frontCover(url: string, signal: AbortSignal) {
   const scale = sheet.width / trim.width;
   const left = Math.max(0, Math.min(sheet.width - 1, Math.round((front.x - trim.x) * scale)));
   const width = Math.max(1, Math.min(sheet.width - left, Math.round(front.width * scale)));
-  const panel = await sharp(sheet.bytes).extract({ left, top: 0, width, height: sheet.height }).png().toBuffer();
-  const { channels } = await sharp(panel).stats();
-  if (channels.every((channel) => channel.max - channel.min < 8)) return undefined;
-  return sharp(panel).resize(320, 320, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer();
+  // Decode the cover sheet once: its panel's pixels are tested and then resized from the same buffer, instead of
+  // going through sharp for each step and keeping both decodes' allocator memory (#486).
+  const { data, info } = await sharp(sheet.bytes).extract({ left, top: 0, width, height: sheet.height })
+    .raw().toBuffer({ resolveWithObject: true });
+  const minimum = new Array(info.channels).fill(255);
+  const maximum = new Array(info.channels).fill(0);
+  for (let at = 0; at < data.length; at += info.channels) {
+    for (let channel = 0; channel < info.channels; channel++) {
+      const value = data[at + channel];
+      if (value < minimum[channel]) minimum[channel] = value;
+      if (value > maximum[channel]) maximum[channel] = value;
+    }
+  }
+  if (maximum.every((value, channel) => value - minimum[channel] < 8)) return undefined;
+  return sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
+    .resize(320, 320, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer();
 }
 /** How long a book is left alone after an edit before its cover is made again: well within the wait before it pushes. */
 const coverIdleMs = 8000;

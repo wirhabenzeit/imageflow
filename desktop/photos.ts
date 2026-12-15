@@ -3,7 +3,7 @@ import { estimatedCapture } from './capture-time';
 import { createHash } from 'node:crypto';
 import { access, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import type { Photo } from '../src/project';
 import { orientationKey, upright } from '../src/spread';
 import type { Orientation } from '../src/spread';

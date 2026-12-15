@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import type { AssetFact } from '../src/asset-facts';
 import { mirrorAhead, mirrorWinner, snapshotMirror } from '../src/mirror';
 import type { MirrorEntry } from '../src/mirror';
