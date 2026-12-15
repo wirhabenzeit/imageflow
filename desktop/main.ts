@@ -309,8 +309,8 @@ async function serve(request: Request) {
     return new Response(null, { status: 404 });
   }
   // Editor thumbnails and previews scoped to their open book and photo rendition key (projectSummary, #485).
-  const keyedPhoto = renderHost ? await resolveKeyedPhoto(pathname, photoScopes, async (photo, rendition, priority, orientation) =>
-    net.fetch(pathToFileURL(await photoFile(photo, rendition, undefined, priority, orientation)).href)) : undefined;
+  const keyedPhoto = renderHost ? await resolveKeyedPhoto(pathname, photoScopes, async (photo, rendition, priority, orientation, width?) =>
+    net.fetch(pathToFileURL(await photoFile(photo, rendition, width, priority, orientation)).href)) : undefined;
   if (keyedPhoto) return keyedPhoto;
   const match = renderHost ? viewPath.exec(pathname) : null;
   if (!match && devServer) return net.fetch(devServer + pathname + new URL(request.url).search);
@@ -333,7 +333,7 @@ async function serve(request: Request) {
   }
   if (resource === 'data') {
     const origins = session.network?.() ?? [];
-    return Response.json(renderData(session.book, id, session.mode, session.network ? origins : undefined, desktopScheme + '://' + host));
+    return Response.json(renderData(session.book, id, session.mode, session.network ? origins : undefined, desktopScheme + '://' + host, session.photoRoute));
   }
   if (resource === 'template-preview') {
     // The Book check of the template's own preview image: the frame names the declared path, the app reads the file.
@@ -3617,7 +3617,7 @@ void app.whenReady().then(async () => {
   };
   const statusJobs = new WeakMap<DocumentSession, { project: string; controller: AbortController }>();
   async function capturePanel<T>(event: IpcMainInvokeEvent, project: unknown, view: keyof typeof captures,
-    render: (url: string, signal: AbortSignal) => Promise<T>): Promise<T | { stale: true } | null> {
+    render: (url: string, signal: AbortSignal, reuseKey?: string) => Promise<T>): Promise<T | { stale: true } | null> {
     const document = editorOwner(event);
     if (!document || quitting || typeof project !== 'string') return null;
     if (project !== document.summary.id) return { stale: true };
@@ -3627,8 +3627,9 @@ void app.whenReady().then(async () => {
     jobs.set(document, job);
     const cancel = () => job.abort();
     event.sender.once('destroyed', cancel);
+    const base = sessions.get(project)?.reuseBase;
     try {
-      const result = await render(renderOrigin + '/render/' + project, job.signal);
+      const result = await render(renderOrigin + '/render/' + project, job.signal, base ? base + '\0' + view : undefined);
       return job.signal.aborted || document.summary.id !== project ? { stale: true } : result;
     } catch (error) {
       if (job.signal.aborted || document.summary.id !== project) return { stale: true };
@@ -3641,20 +3642,25 @@ void app.whenReady().then(async () => {
   }
   ipcMain.handle(channels.layoutArtwork, (event, project: unknown, spread: unknown, page: unknown) => {
     if (typeof spread !== 'string' || (page !== undefined && page !== 'left' && page !== 'right')) return null;
-    return capturePanel(event, project, 'layouts', (url, signal) => captureLayoutBatch(url, spread, page, signal));
+    return capturePanel(event, project, 'layouts', (url, signal, reuseKey) => captureLayoutBatch(url, spread, page, signal, reuseKey));
   });
   ipcMain.handle(channels.thumbnailArtwork, (event, project: unknown, ids: unknown) => {
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxThumbnailIds ||
         !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
         new Set(ids).size !== ids.length) return null;
-    return capturePanel(event, project, 'thumbs', (url, signal) => captureThumbnailArtwork(url, ids, signal));
+    return capturePanel(event, project, 'thumbs', (url, signal, reuseKey) => captureThumbnailArtwork(url, ids, signal, reuseKey));
   });
   ipcMain.handle(channels.canvasArtwork, (event, project: unknown, ids: unknown, maxWidth: unknown) => {
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxCanvasIds ||
         !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
         new Set(ids).size !== ids.length) return null;
     const capped = typeof maxWidth === 'number' && Number.isFinite(maxWidth) ? maxWidth : 2400;
-    return capturePanel(event, project, 'canvas', (url, signal) => captureCanvasArtwork(url, ids, capped, signal));
+    return capturePanel(event, project, 'canvas', (url, signal, reuseKey) => captureCanvasArtwork(url, ids, capped, signal, reuseKey));
+  });
+  ipcMain.handle(channels.renderData, (event, project: unknown) => {
+    const document = editorOwner(event);
+    if (!document || quitting || typeof project !== 'string') return null;
+    return document.renderDataFor(project);
   });
   ipcMain.handle(channels.bookStatus, (event, project: unknown) => {
     const document = editorOwner(event);
@@ -3671,11 +3677,12 @@ void app.whenReady().then(async () => {
       if (controller.signal.aborted || sender.isDestroyed() || document.summary.id !== project) return;
       sender.send(channels.bookStatusEvent, payload);
     };
+    const base = sessions.get(project)?.reuseBase;
     void runBookStatus(renderOrigin + '/render/' + project, controller.signal, {
       onTemplate: (template) => send({ project, type: 'template', template }),
       onStatus: (status, sheets) => send({ project, type: 'status', status, sheets }),
       onPictures: ({ pending, errors }) => send({ project, type: 'pictures', pending, errors }),
-    }).catch(() => {}).finally(() => {
+    }, base ? base + '\0book-status' : undefined).catch(() => {}).finally(() => {
       sender.removeListener('destroyed', cancel);
       if (statusJobs.get(document)?.controller === controller) statusJobs.delete(document);
     });

@@ -3,7 +3,7 @@ import type { PhotoView, PhotoViewCommand } from './photo-view';
 import type { PrintFormat, PrintSide, Span } from './format';
 import type { Parameters } from './parameters';
 import type { ControlItem } from './controls';
-import type { PageSide, ProjectFiles, Values } from './project';
+import type { PageSide, ProjectFiles, RenderProject, Values } from './project';
 import type { AuthoringCheckRequest, AuthoringCheckResult } from './authoring-check';
 import type { ImportMode, SourceStatus } from './source-locations';
 import type { AppSettings, ICloudSyncBackend, SettingsPane } from './settings';
@@ -43,7 +43,7 @@ export const channels = {
   libraryRemote: 'books:remote', libraryBook: 'books:book', libraryAction: 'books:action', downloads: 'books:downloads', downloadsChanged: 'books:downloads-changed',
   sourceCommand: 'document:source-command', templateAction: 'library:action', sourceAction: 'document:source-action', saveCopy: 'document:save-copy',
   chooseStarter: 'app:choose-starter', documentAction: 'document:action',
-  open: 'project:open', save: 'project:save', import: 'project:import', network: 'project:editor-network',
+  open: 'project:open', save: 'project:save', import: 'project:import', network: 'project:editor-network', renderData: 'project:render-data',
   command: 'project:command', changed: 'project:changed',
   export: 'project:export', progress: 'project:progress', cancel: 'project:cancel',
   check: 'project:check', cancelCheck: 'project:cancel-check',
@@ -516,6 +516,8 @@ export type DesktopApi = {
   onAgentLease(listener: (id: string, footprint?: import('./agent-footprint').AgentFootprint) => AgentLeaseReply): () => void;
   onAgentRelease(listener: () => void): () => void;
   importFiles(id: string, request: ImportRequest): Promise<Result<{ summary: ProjectSummary; imported: string[]; counts?: ImportCounts } | null>>;
+  /** The render data of the revision on show `id`, or null when it is no longer current. */
+  renderData(id: string): Promise<RenderProject | null>;
   // Asks once per book to let its frames reach the template's declared origins; resolves to those allowed, with a new
   // summary to render when that changed what the frames may reach.
   editorNetwork(id: string, origins: string[]): Promise<Result<{ origins: string[]; summary?: ProjectSummary }>>;
@@ -673,7 +675,8 @@ declare global {
     imageflowTemplateReady?: Promise<TemplateInfo>;
     imageflowRenderStatus?: RenderStatus;
     imageflowRenderReady?: Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
-    imageflowRunPanelBatch?: (search: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
+    imageflowRunPanelBatch?: (search: string, revisionData?: RenderProject, revisionId?: string) => Promise<{ status: RenderStatus; preview: Window['imageflowPreview'] }>;
+    imageflowRunBookStatus?: (revisionData: RenderProject, revisionId: string) => Promise<{ status: RenderStatus; sheets?: SheetMetadata[]; superseded?: true }>;
     imageflowNextPictures?: () => Promise<{ pending: number; errors: Issue[] } | null>;
   }
 }

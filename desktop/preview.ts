@@ -36,14 +36,49 @@ const renderWindowQueues = new Map<string, Promise<void>>();
 // A cancelled panel capture returns its window to the pool at once, while its render or crop may still be running on
 // that window (a cancel only ends the wait for it). The next capture on the window waits for it to stop first.
 const unsettledRenderWindows = new WeakMap<BrowserWindow, Promise<void>>();
+// Hidden book-status frames stay warm across ordinary edits of the same book and template bundle, keeping the loaded
+// template module and its memoize() caches. They expire after a longer idle period, and a changed template, network
+// permission list or format gives a fresh key (and window).
+type WarmStatusWindow = { window: BrowserWindow; revision: string; job: number };
+const warmStatusWindows = new Map<string, WarmStatusWindow>();
+const maxWarmStatusWindows = 4;
+const warmStatusIdleMs = 120_000;
+const warmStatusTimers = new WeakMap<BrowserWindow, ReturnType<typeof setTimeout>>();
+let statusJobCounter = 0;
 
 function forgetRenderWindow(window: BrowserWindow) {
   renderWindows.delete(window);
+  const timer = warmStatusTimers.get(window);
+  if (timer) { clearTimeout(timer); warmStatusTimers.delete(window); }
+  for (const [key, entry] of warmStatusWindows) if (entry.window === window) warmStatusWindows.delete(key);
   for (const [key, entry] of idleRenderWindows) {
     if (entry.window !== window) continue;
     clearTimeout(entry.timer);
     idleRenderWindows.delete(key);
   }
+}
+
+function keepWarmStatusWindow(key: string, window: BrowserWindow) {
+  const previous = warmStatusTimers.get(window);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    const entry = warmStatusWindows.get(key);
+    if (entry?.window === window) destroyRenderWindow(window);
+  }, warmStatusIdleMs);
+  timer.unref?.();
+  warmStatusTimers.set(window, timer);
+}
+
+function clearWarmStatusTimer(window: BrowserWindow) {
+  const timer = warmStatusTimers.get(window);
+  if (timer) { clearTimeout(timer); warmStatusTimers.delete(window); }
+}
+
+/** Releases the idle capture windows and warm status window belonging to a closed book document. */
+export function releaseDocumentRenderWindows(scope: string) {
+  const needle = JSON.stringify(scope);
+  for (const [key, entry] of [...warmStatusWindows]) if (key.includes(needle)) destroyRenderWindow(entry.window);
+  for (const key of [...idleRenderWindows.keys()]) if (key.includes(needle)) expireIdleRenderWindow(key);
 }
 
 function destroyRenderWindow(window: BrowserWindow) {
@@ -121,7 +156,7 @@ async function withRenderedBook<T>(
   url: string, query: URLSearchParams, signal: AbortSignal | undefined,
   useRender: (window: BrowserWindow, status: ReadyStatus, preview: PreviewMetadata | undefined) => T | Promise<T>,
   onActivity?: () => void,
-  reuse?: boolean,
+  reuseKey?: string,
 ) {
   signal?.throwIfAborted();
   const address = URL.parse(url);
@@ -143,9 +178,10 @@ async function withRenderedBook<T>(
   };
   address.search = query.toString();
   address.hash = '';
-  // The query carries this capture's fresh sentinel, so a reused window always navigates to a new document. Its path
-  // and view name the window: a new revision has a new render session and never sees the old revision's page.
-  const key = reuse ? address.protocol + '//' + address.host + address.pathname + '\0' + (view ?? '') : undefined;
+  // A reused window is named by the book's stable document/template/permission/format identity and view, not by the
+  // revision's render session path: ordinary edits update the warm window in place.
+  const key = reuseKey ? address.protocol + '//' + address.host + '\0' + reuseKey : undefined;
+  const revisionId = address.pathname.split('/').pop() ?? '';
   const run = async () => {
     signal?.throwIfAborted();
     const window = acquireRenderWindow(key, size);
@@ -185,8 +221,12 @@ async function withRenderedBook<T>(
       runSignal.throwIfAborted();
       let result: RenderResult;
       if (key && loadedPanelWindows.get(window) === key) {
-        // Reuse the loaded template, fonts, styles and book index in-page instead of reloading via `loadURL`.
-        result = await window.webContents.executeJavaScript('window.imageflowRunPanelBatch(' + JSON.stringify(address.search) + ')');
+        // Reuse the loaded template module, fonts, styles and memoize() caches across revisions. The page fetches the
+        // new revision's data from the same origin and reconciles its React root in place.
+        result = await window.webContents.executeJavaScript(`(async () => {
+          const data = await (await fetch(${JSON.stringify(address.pathname + '/data')})).json();
+          return await window.imageflowRunPanelBatch(${JSON.stringify(address.search)}, data, ${JSON.stringify(revisionId)});
+        })()`);
       } else {
         try {
           await window.loadURL(address.href);
@@ -364,7 +404,7 @@ const maxPanelCaptureHeight = 7600;
 // the sheets to crop, once their geometry is in and before any pixel is extracted, so every rectangle stays inside the
 // captured frame and a batch stays bounded.
 async function captureSheetArtwork(url: string, query: URLSearchParams, sentinel: Sentinel, signal: AbortSignal,
-  maxSheets: number, maxCropWidth: number, sheetsOf: (geometry: BookGeometry) => SheetRect[]): Promise<{ artwork: LayoutArtwork; geometry: BookGeometry; metadata?: SheetMetadata[] }> {
+  maxSheets: number, maxCropWidth: number, sheetsOf: (geometry: BookGeometry) => SheetRect[], reuseKey?: string): Promise<{ artwork: LayoutArtwork; geometry: BookGeometry; metadata?: SheetMetadata[] }> {
   return withRenderedBook(url, query, signal, async (window) => {
     const { geometry, metadata }: { geometry: BookGeometry; metadata?: SheetMetadata[] } = await window.webContents.executeJavaScript(
       '({ geometry: window.imageflowLayoutGeometry, metadata: window.imageflowSheetMetadata })',
@@ -403,22 +443,22 @@ async function captureSheetArtwork(url: string, query: URLSearchParams, sentinel
       return { artwork, geometry, metadata };
     }
     throw new Error('Artwork did not paint');
-  }, undefined, true);
+  }, undefined, reuseKey);
 }
 
 // One isolated render and compositor read for the entire Inspector, independent of the panel width.
-export async function captureLayoutBatch(url: string, spread: string, page: string | undefined, signal: AbortSignal): Promise<LayoutBatch> {
+export async function captureLayoutBatch(url: string, spread: string, page: string | undefined, signal: AbortSignal, reuseKey?: string): Promise<LayoutBatch> {
   const sentinel = makeSentinel();
   const query = new URLSearchParams({ view: 'layouts', spread, sentinel: formatSentinel(sentinel) });
   if (page) query.set('page', page);
   const { artwork, geometry } = await captureSheetArtwork(url, query, sentinel, signal, 128, 840,
-    ({ sheets }) => sheets.map(({ spread: id, x, y, width, height }) => ({ id, x, y, width, height })));
+    ({ sheets }) => sheets.map(({ spread: id, x, y, width, height }) => ({ id, x, y, width, height })), reuseKey);
   return { artwork, targets: geometry.targets };
 }
 
 // The Sidebar's thumbnails, rendered together in the one column they show. The cover stays out unless a batch names it
 // (`.cover`), as the editor's own thumbnails hide it with `cover=hidden`. The result is in the order asked.
-export async function captureThumbnailArtwork(url: string, ids: string[], signal: AbortSignal): Promise<LayoutArtwork> {
+export async function captureThumbnailArtwork(url: string, ids: string[], signal: AbortSignal, reuseKey?: string): Promise<LayoutArtwork> {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxThumbnailIds || new Set(ids).size !== ids.length ||
       ids.some((id) => typeof id !== 'string' || id.length < 1 || id.length > 256)) throw new Error('Invalid thumbnail batch');
   const sentinel = makeSentinel();
@@ -432,13 +472,13 @@ export async function captureThumbnailArtwork(url: string, ids: string[], signal
       if (!sheet) throw new Error('The thumbnails do not show ' + id);
       return { id, ...sheet };
     });
-  });
+  }, reuseKey);
   return artwork;
 }
 
 // High-resolution main-canvas sheet captures (screen-sized photos + full pixel-ratio RenderedImages) along with
 // sheet-relative normalized interactive geometry for each captured sheet.
-export async function captureCanvasArtwork(url: string, ids: string[], maxCropWidth: number, signal: AbortSignal): Promise<CanvasBatch> {
+export async function captureCanvasArtwork(url: string, ids: string[], maxCropWidth: number, signal: AbortSignal, reuseKey?: string): Promise<CanvasBatch> {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxCanvasIds || new Set(ids).size !== ids.length ||
       ids.some((id) => typeof id !== 'string' || id.length < 1 || id.length > 256)) throw new Error('Invalid canvas batch');
   const capped = Math.max(400, Math.min(2400, Math.round(maxCropWidth || 2400)));
@@ -453,7 +493,7 @@ export async function captureCanvasArtwork(url: string, ids: string[], maxCropWi
       if (!sheet) throw new Error('The canvas capture does not show ' + id);
       return { id, ...sheet };
     });
-  });
+  }, reuseKey);
   return { artwork, sheets: metadata ?? [] };
 }
 
@@ -467,8 +507,10 @@ export async function runBookStatus(
     onStatus: (status: RenderStatus, sheets?: SheetMetadata[]) => void;
     onPictures: (pictures: { pending: number; errors: Issue[] }) => void;
   },
+  reuseKey?: string,
 ) {
   let window: BrowserWindow | undefined;
+  let entry: WarmStatusWindow | undefined;
   const lifecycle = new AbortController();
   const runSignal = AbortSignal.any([signal, lifecycle.signal]);
   let stop: ReturnType<typeof setInterval> | undefined;
@@ -476,7 +518,9 @@ export async function runBookStatus(
   let failed = () => {};
   let statusSent = false;
   let picturesSettled = false;
+  let destroyWindow = false;
   let lastPictureErrors: Issue[] = [];
+  let job = 0;
   try {
     signal.throwIfAborted();
     const address = URL.parse(url);
@@ -484,10 +528,35 @@ export async function runBookStatus(
         address.username || address.password || !/^\/render\/[a-f0-9-]{36}$/.test(address.pathname)) {
       throw new PreviewError('render-failed', 'The render session URL is invalid.');
     }
+    const revisionId = address.pathname.split('/').pop() ?? '';
     address.search = new URLSearchParams({ view: 'book-status' }).toString();
     address.hash = '';
-    const host = createRenderWindow({ width: 1024, height: 800 });
-    window = host;
+    if (reuseKey) {
+      const existing = warmStatusWindows.get(reuseKey);
+      if (existing && !existing.window.isDestroyed() && !existing.window.webContents.isDestroyed() && !existing.window.webContents.isCrashed()) {
+        window = existing.window;
+        entry = existing;
+        clearWarmStatusTimer(window);
+      } else {
+        if (existing) destroyRenderWindow(existing.window);
+        window = createRenderWindow({ width: 1024, height: 800 });
+        entry = { window, revision: '', job: 0 };
+        warmStatusWindows.set(reuseKey, entry);
+        while (warmStatusWindows.size > maxWarmStatusWindows) {
+          const oldest = warmStatusWindows.keys().next().value;
+          if (oldest === undefined || oldest === reuseKey) break;
+          const evicted = warmStatusWindows.get(oldest);
+          warmStatusWindows.delete(oldest);
+          if (evicted) destroyRenderWindow(evicted.window);
+        }
+      }
+    } else {
+      window = createRenderWindow({ width: 1024, height: 800 });
+    }
+    const host = window;
+    job = ++statusJobCounter;
+    if (entry) entry.job = job;
+    const fresh = !entry || !entry.revision;
     const idleMs = renderIdleMs('preview');
     let last = Date.now();
     stop = setInterval(() => {
@@ -511,43 +580,66 @@ export async function runBookStatus(
       runSignal.addEventListener('abort', abort, { once: true });
     });
     await Promise.race([cancelled, (async () => {
-      try {
-        await host.loadURL(address.href);
-      } catch (error) {
-        if (runSignal.aborted) throw error;
-        if (host.webContents.getURL() !== address.href) throw error;
-      }
-      runSignal.throwIfAborted();
-      // Stream template declarations as soon as the template module finishes loading (before spreads finish validating).
-      void host.webContents.executeJavaScript('window.imageflowTemplate ?? window.imageflowTemplateReady').then((info: unknown) => {
-        if (!runSignal.aborted && info && typeof info === 'object') {
-          last = Date.now();
-          callbacks.onTemplate(info as TemplateInfo);
+      let result: RenderResult;
+      let sheets: SheetMetadata[] | undefined;
+      if (!fresh && reuseKey) {
+        // Push the new revision's data into the warm status frame; it keeps its template module, memoize() caches and
+        // React root, reconciling only the changed spreads.
+        const updated: { status: RenderStatus; preview: Window['imageflowPreview']; sheets?: SheetMetadata[]; superseded?: true } =
+          await host.webContents.executeJavaScript(`(async () => {
+            const data = await (await fetch(${JSON.stringify(address.pathname + '/data')})).json();
+            return await window.imageflowRunBookStatus(data, ${JSON.stringify(revisionId)});
+          })()`);
+        runSignal.throwIfAborted();
+        if (updated.superseded) {
+          picturesSettled = true;
+          return;
         }
-      }, () => {});
-      const { status }: RenderResult = await host.webContents.executeJavaScript(`
-        window.imageflowRenderStatus
-          ? { status: window.imageflowRenderStatus, preview: window.imageflowPreview }
-          : (window.imageflowRenderReady ?? new Promise((resolve) => {
-              function check() {
-                if (window.imageflowRenderStatus) resolve({ status: window.imageflowRenderStatus, preview: window.imageflowPreview });
-                else setTimeout(check, 50);
-              }
-              check();
-            }))
-      `);
-      runSignal.throwIfAborted();
-      const sheets: SheetMetadata[] | undefined = status.state === 'ready'
-        ? await host.webContents.executeJavaScript('window.imageflowSheetMetadata') : undefined;
+        result = updated;
+        sheets = updated.sheets;
+      } else {
+        try {
+          await host.loadURL(address.href);
+        } catch (error) {
+          if (runSignal.aborted) throw error;
+          if (host.webContents.getURL() !== address.href) throw error;
+        }
+        runSignal.throwIfAborted();
+        // Stream template declarations as soon as the template module finishes loading (before spreads finish validating).
+        void host.webContents.executeJavaScript('window.imageflowTemplate ?? window.imageflowTemplateReady').then((info: unknown) => {
+          if (!runSignal.aborted && info && typeof info === 'object') {
+            last = Date.now();
+            callbacks.onTemplate(info as TemplateInfo);
+          }
+        }, () => {});
+        result = await host.webContents.executeJavaScript(`
+          window.imageflowRenderStatus
+            ? { status: window.imageflowRenderStatus, preview: window.imageflowPreview }
+            : (window.imageflowRenderReady ?? new Promise((resolve) => {
+                function check() {
+                  if (window.imageflowRenderStatus) resolve({ status: window.imageflowRenderStatus, preview: window.imageflowPreview });
+                  else setTimeout(check, 50);
+                }
+                check();
+              }))
+        `);
+        runSignal.throwIfAborted();
+        sheets = result.status.state === 'ready'
+          ? await host.webContents.executeJavaScript('window.imageflowSheetMetadata') : undefined;
+      }
+      const status = result.status;
       runSignal.throwIfAborted();
       last = Date.now();
       statusSent = true;
       callbacks.onStatus(status, sheets);
       if (status.state !== 'ready') {
         picturesSettled = true;
+        destroyWindow = true;
         return;
       }
-      // Stream `<RenderedImage>` and custom photo-render progress until every picture settles, then release the hidden window.
+      if (entry) entry.revision = revisionId;
+      // Stream `<RenderedImage>` and custom photo-render progress until every picture settles, then keep the warm
+      // window for the next edit (it is released when idle, replaced or closed).
       while (!runSignal.aborted) {
         const update: { pending: number; errors: Issue[] } | null = await host.webContents.executeJavaScript(
           'window.imageflowNextPictures ? window.imageflowNextPictures() : null',
@@ -568,6 +660,7 @@ export async function runBookStatus(
     })()]);
   } catch (error) {
     if (signal.aborted) return;
+    destroyWindow = true;
     const message = error instanceof Error ? error.message : 'The book renderer stopped before it was ready.';
     if (!statusSent) {
       callbacks.onStatus({ state: 'error', message });
@@ -585,7 +678,14 @@ export async function runBookStatus(
         window.webContents.removeListener('render-process-gone', failed);
         window.removeListener('closed', failed);
       }
-      destroyRenderWindow(window);
+      const owned = entry?.job === job;
+      if (destroyWindow) {
+        if (!entry || entry.window === window) destroyRenderWindow(window);
+      } else if (reuseKey && owned) {
+        keepWarmStatusWindow(reuseKey, window);
+      } else if (!reuseKey) {
+        destroyRenderWindow(window);
+      }
     }
   }
 }

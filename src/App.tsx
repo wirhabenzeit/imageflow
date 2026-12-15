@@ -211,6 +211,7 @@ export function App() {
   const [render, setRender] = useState<RenderStatus>();
   (window as unknown as { imageflowBookStatus?: RenderStatus }).imageflowBookStatus = render;
   const [reload, setReload] = useState<'loading' | 'rendering' | { error: string }>();
+  const [reloadEpoch, setReloadEpoch] = useState(0);
   // What a reload the app started says it is doing (`ProjectChange.stage`), shown while the book loads again.
   const [reloadStage, setReloadStage] = useState<TaskProgress>();
   useEffect(() => { if (reload !== 'loading') setReloadStage(undefined); }, [reload]);
@@ -625,6 +626,7 @@ export function App() {
     clearCanvasEditors();
     setRender(undefined);
     setReload('loading');
+    setReloadEpoch((value) => value + 1);
   }
 
   function adoptReload(next: ProjectSummary) {
@@ -2799,7 +2801,8 @@ export function App() {
                   </div>
                   <div className="canvas-sheet-frame" style={{ '--sheet-aspect': ratio } as CSSProperties}>
                     {(!isCover || coverDefinition) && <ArtworkPreview aspectRatio={ratio} src={canvasPictures?.get(id)?.src} />}
-                    {isLive && <LiveSheetFrame project={summary.id} spread={id} busy={busyCursor} hold={holdPreview}
+                    {isLive && <LiveSheetFrame project={summary.id} spread={id} bookKey={summary.viewKey ?? summary.folder} reloadEpoch={reloadEpoch}
+                      busy={busyCursor} hold={holdPreview}
                       inlineEditing={inlineEditing} onInlineEditing={(key) => { if (leavingEditor && key === 'null') leaveEditor(); }}
                       cropPreview={cropPreview} emptied={emptiedBox} accept={acceptCandidate}
                       onReady={(rev, spreadIdReady) => {
@@ -2882,7 +2885,7 @@ export function App() {
               </CropEditor>}
               {editing && inline && summary && textInline && <InlineTextEditor key={editing.session}
                 projectId={summary.id} book={summary.viewKey ?? summary.folder} project={summary.project} spread={editSpread ?? { ...inline.spread, definition: '' }} template={editTemplate ?? inline.template} target={inline.target}
-                zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={canvasReady || (!holdPreview && render?.state !== 'error' && sheetInteractive(editing.spread))} blocked={blockedInline || undefined}
+                zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={!holdPreview && render?.state !== 'error' && sheetInteractive(editing.spread)} blocked={blockedInline || undefined}
                 edit={edit} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} />}
               {editing && inline && summary && !textInline && <EditPopover key={editing.session}
                 docked={!!dock} compact={!dock && editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={dock ?? canvasWrap.current}
