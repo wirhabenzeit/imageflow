@@ -14,7 +14,7 @@ import type { FixtureMarking, PhotoIndex, Project, ProjectFile, ProjectFiles, Re
 import { renderOrigin } from '../src/desktop';
 import type { ImportCounts, ImportRequest, LayoutBoxIds, ProjectSummary } from '../src/desktop';
 import { isHeic } from '../src/import-feedback';
-import { editorThumbUrl } from './photo-route';
+import { editorPhotoUrl, editorThumbUrl } from './photo-route';
 import type { EditorPhotoRouteOptions } from './photo-route';
 import { importPhotoDetails, photoDetails, photoExtensions } from './photos';
 import { importablePhotoExtensions } from './photo-decode';
@@ -880,7 +880,8 @@ export function projectSummary(book: OpenProject, id: string, photoRoute?: Edito
  * is handed over field by field, so what only the editor reads of it (its provider's `provided` and `extra`, its
  * observation) never reaches a template.
  */
-export function renderData(book: OpenProject, id: string, mode: RenderProject['mode'], network?: readonly string[], origin = renderOrigin): RenderProject {
+export function renderData(book: OpenProject, id: string, mode: RenderProject['mode'], network?: readonly string[], origin = renderOrigin,
+  photoRoute?: EditorPhotoRouteOptions): RenderProject {
   const base = origin + '/render/' + id;
   // Template files are named by the template's hash where it has one, not by the render session, so the frames of
   // later revisions load the same module, stylesheet and assets.
@@ -889,10 +890,13 @@ export function renderData(book: OpenProject, id: string, mode: RenderProject['m
     project: book.project,
     mode,
     ...(network ? { network: [...network] } : {}),
-    photos: Object.fromEntries([...book.photos].map(([id, photo]) => {
+    photos: Object.fromEntries([...book.photos].map(([photoId, photo]) => {
       const { width, height, caption, title, credit, altText, captured, location, camera } = photo;
-      return [id, { width, height, caption, title, credit, altText, ...(captured ? { captured } : {}), ...(location ? { location } : {}),
-        ...(camera ? { camera } : {}), src: base + '/photo/' + id }];
+      // In the editor, photos are addressed by their rendition key so unchanged photos keep the same URL (and decoded
+      // bitmap) across revisions; other render sessions keep URLs under their own session.
+      const src = photoRoute ? editorPhotoUrl(id, photoId, photo.key, photoRoute, 'photo') : base + '/photo/' + photoId;
+      return [photoId, { width, height, caption, title, credit, altText, ...(captured ? { captured } : {}), ...(location ? { location } : {}),
+        ...(camera ? { camera } : {}), src }];
     })),
     texts: book.texts,
     files: book.files,

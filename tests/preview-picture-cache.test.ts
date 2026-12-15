@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PreviewPictureCache } from '../desktop/preview-picture-cache';
+import { ensurePreviewPictureScope, PreviewPictureCache, respondPreviewPicture } from '../desktop/preview-picture-cache';
+import type { PictureSession } from '../desktop/preview-picture-cache';
 import { previewPictureUrl } from '../src/preview-picture';
 
 const get = (cache: PreviewPictureCache, key: string, scope = 'template + permission') =>
@@ -87,4 +88,25 @@ test('the budget follows the computer’s memory, between 1 and 4 GiB', async ()
   assert.equal(previewPictureBudget(4 * GiB), GiB);
   assert.equal(previewPictureBudget(16 * GiB), 2 * GiB);
   assert.equal(previewPictureBudget(128 * GiB), 4 * GiB);
+});
+
+test('warm revisions accept picture and place cache requests after /data without loading the frame HTML', async () => {
+  const cache = new PreviewPictureCache();
+  const hash = 'f'.repeat(64);
+  const origins = ['https://tiles.example'];
+  const session: PictureSession = { book: { templateHash: 'c'.repeat(64) }, pictures: cache.view('warm-revision'), network: () => origins };
+  const request = (method: 'GET' | 'PUT', bytes?: number[]) => new Request('imageflow://render/render/22222222-2222-2222-2222-222222222222/picture/' + hash,
+    bytes ? { method, headers: { 'Content-Type': 'image/png' }, body: new Uint8Array(bytes) } : { method });
+
+  // No GET /render/<rev2> HTML load happened for this revision: only its /data request (or IPC render data) did.
+  assert.equal((await respondPreviewPicture(session, request('PUT', [1, 2, 3]), 'picture', hash)).status, 404,
+    'before the data request initializes the scope, cache access is refused');
+  assert.equal(ensurePreviewPictureScope(session), JSON.stringify(['pictures-2', origins]));
+  assert.equal((await respondPreviewPicture(session, request('PUT', [1, 2, 3]), 'picture', hash)).status, 204);
+  const stored = await respondPreviewPicture(session, request('GET'), 'picture', hash);
+  assert.equal(stored?.status, 200);
+  assert.deepEqual([...new Uint8Array(await stored!.arrayBuffer())], [1, 2, 3]);
+
+  assert.equal((await respondPreviewPicture(session, request('PUT', [4, 5]), 'place', hash)).status, 204);
+  assert.equal((await respondPreviewPicture(session, request('GET'), 'place', hash))?.status, 200);
 });

@@ -73,6 +73,7 @@ import type { CleanUpPlan } from './sync-sweep';
 import { configureMacHeader, setToolbarDragRegions } from './mac-header';
 import { showSavePanel } from './save-panel';
 import type { RenderSessions } from './document-session';
+import { ensurePreviewPictureScope, respondPreviewPicture } from './preview-picture-cache';
 import { AssetFacts } from './asset-facts';
 import { createDocument, documentIdentity, documentPath, isDocument, maximumRecents, RecentDocuments } from './documents';
 import { SettingsStore } from './settings';
@@ -270,17 +271,10 @@ async function serve(request: Request) {
   if (host !== 'editor' && !renderHost) return new Response(null, { status: 404 });
   const picture = renderHost && /^\/render\/([a-f0-9-]{36})\/(picture|place)\/([a-f0-9]{64})$/.exec(pathname);
   if (picture) {
-    const session = sessions.get(picture[1]);
-    // The editor's frames, and the design proof, which renders the editor's revision and shares its pictures.
-    if (!session?.pictures || !session.book.templateHash) return new Response(null, { status: 404 });
     // Pictures are scoped by the template file that draws them (desktop/picture-scopes.ts, in the frame's cache key), so
-    // an edit elsewhere in the template keeps them; here only by the sites the book may reach now.
-    const scope = JSON.stringify(['pictures-2', session.network?.() ?? []]);
-    if (session.pictureScope !== scope) return new Response(null, { status: 404 });
-    // The last picture shown at a place outlives template edits: a replacement frame shows it, as still drawing,
-    // while it draws the new one, instead of an empty box for every map in the book (F-032). It is never taken as
-    // the new picture, so it stays scoped to the allowed sites only.
-    return session.pictures.respond(request, picture[2] === 'place' ? JSON.stringify(['place', session.network?.() ?? []]) : scope, picture[3]);
+    // an edit elsewhere in the template keeps them; here only by the sites the book may reach now. A warm frame that
+    // only read /data or IPC render data also initializes pictureScope there, so cache access never 404s on edits.
+    return respondPreviewPicture(sessions.get(picture[1]), request, picture[2] as 'picture' | 'place', picture[3]);
   }
   if (request.method !== 'GET') return new Response(null, { status: 405 });
   const dist = join(app.getAppPath(), 'dist');
@@ -309,8 +303,8 @@ async function serve(request: Request) {
     return new Response(null, { status: 404 });
   }
   // Editor thumbnails and previews scoped to their open book and photo rendition key (projectSummary, #485).
-  const keyedPhoto = renderHost ? await resolveKeyedPhoto(pathname, photoScopes, async (photo, rendition, priority, orientation) =>
-    net.fetch(pathToFileURL(await photoFile(photo, rendition, undefined, priority, orientation)).href)) : undefined;
+  const keyedPhoto = renderHost ? await resolveKeyedPhoto(pathname, photoScopes, async (photo, rendition, priority, orientation, width?) =>
+    net.fetch(pathToFileURL(await photoFile(photo, rendition, width, priority, orientation)).href)) : undefined;
   if (keyedPhoto) return keyedPhoto;
   const match = renderHost ? viewPath.exec(pathname) : null;
   if (!match && devServer) return net.fetch(devServer + pathname + new URL(request.url).search);
@@ -324,7 +318,7 @@ async function serve(request: Request) {
     const origins = session.network?.() ?? [];
     // Network preparation finishes after the session is activated. Scope its pictures to the policy actually
     // served to the frame, so an already-approved book can cache its first preview as well as later saves.
-    session.pictureScope ??= JSON.stringify(['pictures-2', origins]);
+    ensurePreviewPictureScope(session);
     // The origins are reachable before the page that may use them loads.
     if (origins.length) await gateNetwork();
     return response(await pageHtml(dist), 'text/html; charset=utf-8', {
@@ -333,7 +327,8 @@ async function serve(request: Request) {
   }
   if (resource === 'data') {
     const origins = session.network?.() ?? [];
-    return Response.json(renderData(session.book, id, session.mode, session.network ? origins : undefined, desktopScheme + '://' + host));
+    ensurePreviewPictureScope(session);
+    return Response.json(renderData(session.book, id, session.mode, session.network ? origins : undefined, desktopScheme + '://' + host, session.photoRoute));
   }
   if (resource === 'template-preview') {
     // The Book check of the template's own preview image: the frame names the declared path, the app reads the file.
@@ -3617,7 +3612,7 @@ void app.whenReady().then(async () => {
   };
   const statusJobs = new WeakMap<DocumentSession, { project: string; controller: AbortController }>();
   async function capturePanel<T>(event: IpcMainInvokeEvent, project: unknown, view: keyof typeof captures,
-    render: (url: string, signal: AbortSignal) => Promise<T>): Promise<T | { stale: true } | null> {
+    render: (url: string, signal: AbortSignal, reuseKey?: string) => Promise<T>): Promise<T | { stale: true } | null> {
     const document = editorOwner(event);
     if (!document || quitting || typeof project !== 'string') return null;
     if (project !== document.summary.id) return { stale: true };
@@ -3627,8 +3622,9 @@ void app.whenReady().then(async () => {
     jobs.set(document, job);
     const cancel = () => job.abort();
     event.sender.once('destroyed', cancel);
+    const base = sessions.get(project)?.reuseBase;
     try {
-      const result = await render(renderOrigin + '/render/' + project, job.signal);
+      const result = await render(renderOrigin + '/render/' + project, job.signal, base ? base + '\0' + view : undefined);
       return job.signal.aborted || document.summary.id !== project ? { stale: true } : result;
     } catch (error) {
       if (job.signal.aborted || document.summary.id !== project) return { stale: true };
@@ -3641,20 +3637,25 @@ void app.whenReady().then(async () => {
   }
   ipcMain.handle(channels.layoutArtwork, (event, project: unknown, spread: unknown, page: unknown) => {
     if (typeof spread !== 'string' || (page !== undefined && page !== 'left' && page !== 'right')) return null;
-    return capturePanel(event, project, 'layouts', (url, signal) => captureLayoutBatch(url, spread, page, signal));
+    return capturePanel(event, project, 'layouts', (url, signal, reuseKey) => captureLayoutBatch(url, spread, page, signal, reuseKey));
   });
   ipcMain.handle(channels.thumbnailArtwork, (event, project: unknown, ids: unknown) => {
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxThumbnailIds ||
         !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
         new Set(ids).size !== ids.length) return null;
-    return capturePanel(event, project, 'thumbs', (url, signal) => captureThumbnailArtwork(url, ids, signal));
+    return capturePanel(event, project, 'thumbs', (url, signal, reuseKey) => captureThumbnailArtwork(url, ids, signal, reuseKey));
   });
   ipcMain.handle(channels.canvasArtwork, (event, project: unknown, ids: unknown, maxWidth: unknown) => {
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > maxCanvasIds ||
         !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
         new Set(ids).size !== ids.length) return null;
     const capped = typeof maxWidth === 'number' && Number.isFinite(maxWidth) ? maxWidth : 2400;
-    return capturePanel(event, project, 'canvas', (url, signal) => captureCanvasArtwork(url, ids, capped, signal));
+    return capturePanel(event, project, 'canvas', (url, signal, reuseKey) => captureCanvasArtwork(url, ids, capped, signal, reuseKey));
+  });
+  ipcMain.handle(channels.renderData, (event, project: unknown) => {
+    const document = editorOwner(event);
+    if (!document || quitting || typeof project !== 'string') return null;
+    return document.renderDataFor(project);
   });
   ipcMain.handle(channels.bookStatus, (event, project: unknown) => {
     const document = editorOwner(event);
@@ -3671,11 +3672,12 @@ void app.whenReady().then(async () => {
       if (controller.signal.aborted || sender.isDestroyed() || document.summary.id !== project) return;
       sender.send(channels.bookStatusEvent, payload);
     };
+    const base = sessions.get(project)?.reuseBase;
     void runBookStatus(renderOrigin + '/render/' + project, controller.signal, {
       onTemplate: (template) => send({ project, type: 'template', template }),
       onStatus: (status, sheets) => send({ project, type: 'status', status, sheets }),
       onPictures: ({ pending, errors }) => send({ project, type: 'pictures', pending, errors }),
-    }).catch(() => {}).finally(() => {
+    }, base ? base + '\0book-status' : undefined).catch(() => {}).finally(() => {
       sender.removeListener('destroyed', cancel);
       if (statusJobs.get(document)?.controller === controller) statusJobs.delete(document);
     });

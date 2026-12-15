@@ -38,7 +38,7 @@ import { showOpenPanel, showSavePanel } from './save-panel';
 import { proofDensities } from '../src/proof-sheet';
 import type { ProofDensity } from '../src/proof-sheet';
 import { approveNetwork, approvedNetwork, approvedSource, bookTrusted, distrustBook, trustBook } from './source-access';
-import { importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectManifest } from './project';
+import { importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectManifest, renderData } from './project';
 import type { ImportProgress } from './project';
 import type { OpenProject } from './project';
 import { templateHash } from './template-library';
@@ -92,8 +92,9 @@ import type { ProjectLock, SaveCheckpoint } from './persistence';
 import type { AuthoringCheckRequest } from '../src/authoring-check';
 import type { McpToolArguments, McpToolName } from '../src/mcp-contract';
 import { renderIdleMs } from '../src/render-budget';
-import type { PhotoScopes } from './photo-route';
-import { previewPictures } from './preview-picture-cache';
+import type { EditorPhotoRouteOptions, PhotoScopes } from './photo-route';
+import { ensurePreviewPictureScope, previewPictures } from './preview-picture-cache';
+import { releaseDocumentRenderWindows } from './preview';
 import { unreadableNotice } from '../src/away-originals';
 // A missing linked original is looked for under another name again after this long, should it turn up only later.
 const renameRetry = 30_000;
@@ -104,7 +105,9 @@ const renameRetryLongest = 10 * 60_000;
 // screen-sized photo renditions to an export-mode render that only makes a small picture, such as a book cover, instead
 // of re-encoding every original at print resolution.
 export type RenderSessions = Map<string, { book: OpenProject; mode: RenderProject['mode']; network?: () => readonly string[];
-  photos?: 'preview'; pictures?: ReturnType<typeof previewPictures.view>; pictureScope?: string }>;
+  photos?: 'preview'; pictures?: ReturnType<typeof previewPictures.view>; pictureScope?: string;
+  // Stable identity for warm render windows across revisions: same document, template bundle, permissions and format.
+  reuseBase?: string; photoRoute?: EditorPhotoRouteOptions }>;
 const viewPath = /^\/render\/([a-f0-9-]{36})(?:\/(.*))?$/;
 /** A request named a revision of the book that is no longer the current one (`currentBook`). */
 export class StaleBookError extends Error {
@@ -232,7 +235,7 @@ export class DocumentSession {
   private renderIds = new Set<string>();
   // Per-document secret scope and reload epoch for editor thumbnail/preview URLs (#485). Kept out of render frames so
   // template frames cannot read another book's photos, and bumped on Reload/Retry so failed images are re-fetched.
-  private readonly photoScope = randomUUID();
+  readonly photoScope = randomUUID();
   private photoEpoch = 0;
   // This window's share of the pictures cache all book windows use; closing the book releases it.
   private previewPictures = previewPictures.view(randomUUID());
@@ -378,6 +381,14 @@ export class DocumentSession {
   keepUnthrottled(): () => void { return this.unthrottled.acquire(); }
   /** Called when the editor renderer finishes rendering (or fails to render) revision `id` (#235). */
   noteRendered(id: string) { this.renderThrottle.noteRendered(id); }
+  /** The render data of the revision on show, for pushing into live frames without reloading them. */
+  renderDataFor(id: string): RenderProject | null {
+    if (id !== this.active.id) return null;
+    const session = this.renders.get(id);
+    if (!session) return null;
+    ensurePreviewPictureScope(session);
+    return renderData(session.book, id, session.mode, session.network ? [...session.network()] : undefined, renderOrigin, session.photoRoute);
+  }
   private trackChangeThrottle(change: ProjectChange) {
     if ('building' in change) this.renderThrottle.beginBuilding();
     else if ('error' in change) this.renderThrottle.clear();
@@ -1565,6 +1576,7 @@ export class DocumentSession {
   close() {
     if (this.closeTask) return this.closeTask;
     this.closing = true;
+    releaseDocumentRenderWindows(this.photoScope);
     this.renderThrottle.clear();
     for (const viewer of this.viewers) if (!viewer.isDestroyed()) viewer.close();
     this.stopWatch();
@@ -1677,7 +1689,11 @@ export class DocumentSession {
       }
     }
     this.renderIds.add(id);
-    this.renders.set(id, { book: this.marked(book), mode: 'edit', network: () => this.originsFor(book), pictures: this.previewPictures });
+    const marked = this.marked(book);
+    const reuseBase = marked.templateHash
+      ? JSON.stringify([this.photoScope, this.photoEpoch, marked.templateHash, [...this.originsFor(book)].sort(), book.project.format ?? '']) : undefined;
+    this.renders.set(id, { book: marked, mode: 'edit', network: () => this.originsFor(book), pictures: this.previewPictures,
+      reuseBase, photoRoute: { scope: this.photoScope, epoch: this.photoEpoch } });
     // A changed template gets the approvals for its own hash, if any, and the frames are rendered again with them.
     if (this.networkPrepared && book.templateHash !== this.network.hash) queueMicrotask(() => void this.updateNetwork().catch(() => {}));
     // The window is named by the book's title; its file stays one ⌘-click away on the proxy icon (#441).

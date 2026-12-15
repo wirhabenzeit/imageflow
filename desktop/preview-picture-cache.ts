@@ -108,3 +108,29 @@ export class PreviewPictureCache {
 
 /** The cache all book windows share. */
 export const previewPictures = new PreviewPictureCache();
+
+/** A render session's picture cache endpoint: the shape serve() and renderDataFor() share. */
+export type PictureSession = {
+  book: { templateHash?: string };
+  pictures?: ReturnType<PreviewPictureCache['view']>;
+  network?: () => readonly string[];
+  pictureScope?: string;
+};
+
+export function previewPictureScope(network: readonly string[] = []) {
+  return JSON.stringify(['pictures-2', network]);
+}
+
+/** Initializes the cache scope when warm frames read /data or IPC render data without loading the HTML page first. */
+export function ensurePreviewPictureScope(session: PictureSession) {
+  return session.pictureScope ??= previewPictureScope(session.network?.() ?? []);
+}
+
+/** Serves a /picture/ or /place/ cache request for one render session, accepting it only under its current scope. */
+export async function respondPreviewPicture(session: PictureSession | undefined, request: Request, kind: 'picture' | 'place', hash: string) {
+  if (!session?.pictures || !session.book.templateHash) return new Response(null, { status: 404 });
+  const origins = session.network?.() ?? [];
+  const scope = previewPictureScope(origins);
+  if (session.pictureScope !== scope) return new Response(null, { status: 404 });
+  return session.pictures.respond(request, kind === 'place' ? JSON.stringify(['place', origins]) : scope, hash);
+}
