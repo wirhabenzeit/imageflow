@@ -1,6 +1,6 @@
 // Compile-time checks of the authoring types, run by `npm run build` (`tsc -p tests/types`). Each
 // `@ts-expect-error` is a declaration a template author must be told about; the build fails if it compiles.
-import { box, Choice, defineTemplate, mm, p, printFormat, Page, Spread, spreadFor } from 'imageflow';
+import { box, Choice, defineTemplate, memoize, mm, p, printFormat, Page, Spread, spreadFor } from 'imageflow';
 import type { DocumentEditorProps, ElementEditorProps, LayoutPickerProps, PhotoBoxState, PhotoRender, VariantTags } from 'imageflow';
 
 const format = printFormat({ label: 'F', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5),
@@ -662,3 +662,16 @@ defineTemplate({ id: 'cover-text-composition', version: '1', contract: 1, format
   compositions: { flap: ({ blocks }) => blocks.map((block) => block.node) },
   // @ts-expect-error The template declares no composition blurb.
   coverLayouts: { jacket: { label: 'Jacket', boxes: { frontFlap: box.markdown('Flap', { composition: 'blurb' }) }, render: () => <div /> } } });
+
+// Memoize takes pure functions of primitive arguments and returns the same result type.
+const parseGpx = memoize((text: string, tolerance: number) => ({ points: [[text.length, tolerance]] as [number, number][] }));
+const parsedGpx: { points: [number, number][] } = parseGpx('track', 0.5);
+const gpxPoint: number = parsedGpx.points[0][0];
+void gpxPoint;
+const limitedGpx = memoize((text: string) => text.length, { maxEntries: 16 });
+const gpxLength: number = limitedGpx('track');
+void gpxLength;
+// @ts-expect-error memoize accepts primitive arguments only.
+parseGpx({ text: 'track' }, 0.5);
+// @ts-expect-error maxEntries is a number.
+memoize((text: string) => text, { maxEntries: 'many' });

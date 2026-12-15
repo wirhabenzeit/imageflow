@@ -13,7 +13,7 @@ template/
 
 The app bundles `index.tsx` with esbuild. `react` and `imageflow` are provided by the host and must not be bundled. Relative imports, CSS imports, and asset imports inside `template/` are allowed. Other packages come from npm through the template's saved dependency bundle ([Dependencies](dependencies.md#dependencies)). Templates must render deterministically without fetching data, timers, state, or effects. This is an authoring requirement, not a guarantee that arbitrary template JavaScript is safe; open only projects you trust.
 
-`imageflow` exports `defineTemplate`, `spreadFor`, `p`, `mm`, `pt`, `inch`, `printFormat`, `Spread`, `Page`, `PhotoBox`, `MarkdownBox`, `Element`, `asset`, `file`, `geometry`, `box`, `issue`, `capabilities`, `RenderedImage`, `FormattedText`, `plainText`, `Choice` and `fonts`. A build fails with a hint to update ImageFlow when a template uses an export the installed app does not have.
+`imageflow` exports `defineTemplate`, `spreadFor`, `p`, `mm`, `pt`, `inch`, `printFormat`, `Spread`, `Page`, `PhotoBox`, `MarkdownBox`, `Element`, `asset`, `file`, `geometry`, `box`, `issue`, `capabilities`, `RenderedImage`, `FormattedText`, `plainText`, `Choice`, `fonts` and `memoize`. A build fails with a hint to update ImageFlow when a template uses an export the installed app does not have.
 
 ## Examples
 
@@ -90,6 +90,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `page-titles` | `title` on layouts: the name of the page a layout is on, such as a calendar page's month, shown after the page numbers in the spread list, on the canvas and in the Book check in place of `label` ([Page titles](anchors-and-index.md#page-titles)). |
 | `facing-page` | `ctx.facing()` on page layouts: the facing page's measured boxes, elements, captions and resolved parameters on a split sheet, plus `geometry.mirror` ([Aligning with the facing page](page-layouts.md#aligning-with-the-facing-page)). |
 | `cover-text` | Markdown boxes in cover layouts, drawn with `ctx.MarkdownBox`: a text such as a flap text that starts and ends on the cover, assigned and checked as on a page; `cover: true` on its placement in `ctx.book.texts` ([Texts on the cover](print-formats.md#texts-on-the-cover)). |
+| `memoize` | `memoize(fn)`: cache a pure calculation with primitive arguments; frozen results, bounded and cleared when the template changes ([Caching expensive calculations](render-function.md#caching-expensive-calculations)). |
 
 
 Use `requires` for extensions beyond the contract-1 baseline. Unsupported extensions are rejected when the template loads, with an update hint. Listing baseline features in `requires` is also valid.

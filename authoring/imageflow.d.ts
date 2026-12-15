@@ -953,7 +953,7 @@ export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issu
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
   'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' |
   'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' |
-  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text';
+  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize';
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 
@@ -1430,6 +1430,23 @@ export function asset(path: string): string;
  * latter in the Book check. Parse the text yourself and report problems on a rendered node with `issue()`.
  */
 export function file(id: string): { name: string; extension: string; text: string } | undefined;
+
+/** A primitive value that `memoize` can compare by value. */
+export type MemoizeArgument = string | number | boolean | bigint | symbol | null | undefined;
+export type MemoizeOptions = {
+  /** Maximum number of results kept; the least recently used is dropped first. Default 128. */
+  readonly maxEntries?: number;
+};
+/**
+ * Wraps a pure function of primitive arguments so identical calls reuse its result (capability `memoize`). Arguments
+ * are compared by value; results are deeply frozen and must not be mutated. Thrown errors are not cached. The cache
+ * is bounded (128 results by default, least recently used first) and is cleared when the template is replaced; it
+ * may stay warm across edits in one view, but a warm result is always identical to computing it afresh.
+ *
+ *     const parseGpx = memoize((text: string) => parseGpxText(text));
+ *     // Later: parseGpx(file(params.track)!.text)
+ */
+export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (...args: Args) => Result, options?: MemoizeOptions): (...args: Args) => Result;
 
 /** A bundled font face, as the template's `@font-face` rules declare it. */
 export type BundledFont = { family: string; weight: number | [number, number]; style: 'normal' | 'italic' };
