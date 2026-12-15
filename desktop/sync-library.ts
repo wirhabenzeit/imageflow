@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 import { coverBlobKey, NewerSyncFormatError } from '../src/sync-snapshot';
 import type { LibraryBook, LibraryRemote } from '../src/desktop';
 import { isCoverJpeg } from './sync-engine';

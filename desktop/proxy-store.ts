@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import sharp from 'sharp';
+import sharp from './sharp-runtime';
 
 /**
  * Sync proxies of photos (ADR 0010): preview-sized JPEG or PNG renditions keyed by the original's SHA-256 digest, kept in
