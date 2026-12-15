@@ -58,7 +58,13 @@ export default defineTemplate({ id: 'thumbnail-scroll', version: '1', contract: 
     return !!list && !!tile && tile.dataset.artworkRevision === list.dataset.revision && !!image &&
       image.complete && image.naturalWidth > 0;
   }, id);
-  await page.locator('main.canvas .stage[data-ready]').waitFor({ state: 'attached' });
+  await page.waitForFunction(() => {
+    const stage = document.querySelector('main.canvas .stage[data-ready]');
+    const live = document.querySelector('main.canvas .canvas-live-frame[data-current][data-ready]');
+    const artwork = [...document.querySelectorAll('main.canvas .canvas-sheet-frame .artwork-preview-image')]
+      .some(img => img.complete && img.naturalWidth > 0);
+    return !!stage && !!live && artwork;
+  });
   assert.equal(await page.locator('.artwork-list .artwork-preview-image').count(), 0, 'the first canvas appears while thumbnail artwork is held');
   finishThumbnails();
   await ready();

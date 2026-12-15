@@ -194,6 +194,9 @@ export function App() {
     surface, focusMode, focus, set: setPanelMode, dragging: panelDragging, modes: panelModes } = usePanels(resizing, side => beforePanelChange(side));
   const leftPanel = surface('left'), rightPanel = surface('right'), bottomPanel = surface('bottom');
   const [summary, setSummary] = useState<ProjectSummary>();
+  // Thumbnail artwork waits for the first canvas to show. On a cold open it would otherwise make its own render and
+  // picture work beside the canvas and hold the canvas back (#337); later revisions capture alongside it.
+  const [thumbsReleased, setThumbsReleased] = useState(false);
   const title = summary ? bookTitle(summary.project.title, summary.folder) : undefined;
   useEffect(() => { if (title) document.title = title; }, [title]);
   const photoView = usePhotoView(summary?.viewKey ?? summary?.folder);
@@ -494,7 +497,7 @@ export function App() {
   const batchSize = captureHeight ? Math.floor((thumbnailCaptureSize.height - bookLayout.thumbs.pad) / (captureHeight + bookLayout.thumbs.gap)) : 1;
   const inputs = useMemo(() => summary && template ? thumbnailInputs(summary, template) : undefined, [summary, template]);
   const artworkScope = JSON.stringify([projectInstance, summary?.templateHash, summary?.network]);
-  const tilePictures = useThumbnailArtwork(thumbList, tileOrder && !holdPreview ? summary?.id : undefined,
+  const tilePictures = useThumbnailArtwork(thumbList, thumbsReleased && tileOrder && !holdPreview ? summary?.id : undefined,
     artworkScope, tileOrder,
     Math.max(1, Math.min(maxThumbnailIds, batchSize)), inputs);
   useTileMotion(thumbList, tileOrder);
@@ -505,6 +508,15 @@ export function App() {
   useSheetMotion(stage, tileOrder);
   const liveSpread = editing?.spread ?? elementEditor?.spread ?? cropping?.spread ?? (coverPicked && coverShown && coverGeometry ? coverInstance : spread?.id);
   const liveActive = !!liveSpread && (liveSpread !== coverInstance || !!coverDefinition);
+  const canvasRevealed = !!summary && (
+    (!!canvasPictures && [...canvasPictures.values()].some((picture) => picture.revision === summary.id)) ||
+    (liveReady?.project === summary.id && liveReady.spread === liveSpread) ||
+    render?.state === 'error' ||
+    (canvasReady && !liveActive)
+  );
+  useEffect(() => {
+    if (canvasRevealed) setThumbsReleased(true);
+  }, [canvasRevealed]);
   if (liveReadyRef.current && (!liveActive || liveReadyRef.current.spread !== liveSpread)) {
     liveReadyRef.current = undefined;
   }
@@ -656,6 +668,7 @@ export function App() {
       setElementEditor(undefined);
       setStatusMetadata({ sheets: new Map() });
       setLiveMetadata(new Map());
+      setThumbsReleased(false);
       liveReadyRef.current = undefined;
       setStageMetrics({ width: 0, height: 0, viewWidth: 0, viewHeight: 0, sheets: [] });
       setCheck(undefined);
