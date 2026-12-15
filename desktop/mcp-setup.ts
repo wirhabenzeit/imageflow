@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { access, constants, readFile } from 'node:fs/promises';
+import { access, constants, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { crc32 } from 'node:zlib';
-import type { McpInstalled, McpLaunch } from '../src/desktop';
+import type { McpCommandAgent, McpInstalled, McpLaunch } from '../src/desktop';
 
 /** The bridge runs inside ImageFlow's own executable in Node mode, so agents need no separate Node installation and
  * the bridge always matches the installed app. The connection path is fixed per user; enabling the connection again
@@ -111,29 +111,39 @@ function run(file: string, args: string[], timeout = 10000) {
   // A CLI installed through npm finds `node` beside itself; a GUI app's PATH does not include that folder.
   const env = { ...process.env, PATH: [dirname(file), process.env.PATH].filter(Boolean).join(delimiter) };
   return new Promise<string>((resolve, reject) => {
-    execFile(file, args, { env, timeout, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile(file, args, { env, timeout, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) reject(new Error((stderr || stdout || error.message).trim()));
       else resolve(stdout);
     });
+    // Nothing is ever typed: a program that reads its input gets the end of it instead of waiting out the timeout.
+    child.stdin?.end();
   });
 }
 
-/** Looks for `name` on the user's login-shell PATH, which a GUI app does not inherit. */
-async function onShellPath(name: string) {
+/** Looks for `names` on the user's login-shell PATH, which a GUI app does not inherit, starting that shell once. */
+async function onShellPath(...names: string[]) {
   const shell = process.env.SHELL || '/bin/zsh';
-  const resolved = await run(shell, ['-lc', 'command -v ' + name], 5000).catch(() => '');
-  const path = resolved.trim().split('\n').at(-1)?.trim();
-  return path?.startsWith('/') ? [path] : [];
+  // `true` keeps the paths of the names that are there when the last one is not.
+  const script = [...names.map((name) => 'command -v ' + name), 'true'].join('; ');
+  const resolved = await run(shell, ['-lc', script], 5000).catch(() => '');
+  // A login file may print lines of its own.
+  return resolved.split('\n').map((line) => line.trim()).filter((path) => path.startsWith('/') && names.includes(basename(path)));
 }
 
 /** The first candidate that answers `--version`, with at least the version `minimum` when one is given. */
 async function working(candidates: string[], minimum?: string) {
+  const tried = new Set<string>();
   for (const path of candidates) {
     try {
       await access(path, constants.X_OK);
+      // The PATH often holds one of the installer's folders, or a link into it.
+      const file = await realpath(path);
+      if (tried.has(file)) continue;
+      tried.add(file);
       const version = await run(path, ['--version'], 5000);
-      const number = /\d+\.\d+\.\d+/.exec(version)?.[0];
-      if (minimum && !(number && number.localeCompare(minimum, undefined, { numeric: true }) >= 0)) continue;
+      const [, number, prerelease] = /(\d+\.\d+\.\d+)(-[\w.-]+)?/.exec(version) ?? [];
+      // A pre-release of the minimum itself comes before it.
+      if (minimum && !(number && number.localeCompare(minimum, undefined, { numeric: true }) >= (prerelease ? 1 : 0))) continue;
       return path;
     } catch { /* try the next candidate */ }
   }
@@ -152,20 +162,33 @@ export async function findClaudeCode(candidates?: string[]) {
   return working(candidates ?? [...await onShellPath('claude'), join(homedir(), '.local/bin/claude')]);
 }
 
-/** OpenCode 1 keeps its servers elsewhere in the config and is left to the copied configuration. */
-export async function findOpenCode(candidates?: string[]) {
-  // The install script's folder is on PATH only in interactive shells.
-  return working(candidates ?? [...await onShellPath('opencode'), join(homedir(), '.opencode/bin/opencode')], '2.0.0');
+/** The command-line agents whose rows show only when they are there: each one's command, the folders its installer
+ * uses, which the login shell's PATH may lack, and the earliest version whose `mcp add` works. */
+const commandLine: Record<McpCommandAgent, { command: string; folders: string[]; minimum: string }> = {
+  // The install script's folder is on PATH only in interactive shells. OpenCode 1 has another config shape.
+  opencode: { command: 'opencode', folders: ['.opencode/bin'], minimum: '2.0.0' },
+  // Pi has MCP since 1.0. An earlier one takes `mcp add` for a prompt and sends it to its model.
+  pi: { command: 'pi', folders: ['.local/bin', '.pi/agent/bin'], minimum: '1.0.0' },
+  // `mcp add` came in 1.1.16, and 1.5.22 reads a `--` before the server's command correctly.
+  antigravity: { command: 'agy', folders: ['.local/bin'], minimum: '1.5.22' },
+};
+
+function commandCandidates(agent: McpCommandAgent, onPath: string[]) {
+  const { command, folders } = commandLine[agent];
+  return [...onPath.filter((path) => basename(path) === command), ...folders.map((folder) => join(homedir(), folder, command))];
 }
 
-/** Pi has MCP since 1.0. An earlier one takes `mcp add` for a prompt and sends it to its model. */
-export async function findPi(candidates?: string[]) {
-  return working(candidates ?? [...await onShellPath('pi'), join(homedir(), '.local/bin/pi'), join(homedir(), '.pi/agent/bin/pi')], '1.0.0');
+export async function findCommand(agent: McpCommandAgent, candidates?: string[]) {
+  const { command, minimum } = commandLine[agent];
+  return working(candidates ?? commandCandidates(agent, await onShellPath(command)), minimum);
 }
 
-/** The Antigravity CLI has `mcp add` since 1.1.16, and reads a `--` before the server's command correctly since 1.5.22. */
-export async function findAntigravity(candidates?: string[]) {
-  return working(candidates ?? [...await onShellPath('agy'), join(homedir(), '.local/bin/agy')], '1.5.22');
+/** Which command-line agents are on this Mac. */
+export async function foundCommands() {
+  const agents = Object.keys(commandLine) as McpCommandAgent[];
+  const onPath = await onShellPath(...agents.map((agent) => commandLine[agent].command));
+  const paths = await Promise.all(agents.map((agent) => findCommand(agent, commandCandidates(agent, onPath))));
+  return agents.filter((_, index) => paths[index]);
 }
 
 /** Writes `[mcp_servers.imageflow]` through the Codex CLI, replacing an earlier ImageFlow entry. */
@@ -183,9 +206,14 @@ export async function addToClaudeCode(claude: string, launch: McpLaunch) {
 
 const envFlags = (launch: McpLaunch) => Object.entries(launch.env).flatMap(([key, value]) => ['--env', key + '=' + value]);
 
-/** Registers ImageFlow for the user in OpenCode. `mcp add` replaces an entry of the same name. */
-export async function addToOpenCode(opencode: string, launch: McpLaunch) {
+/** Registers ImageFlow for the user in OpenCode. `mcp add` replaces an entry of the same name. With both config files
+ * there it writes `opencode.json`, while an entry in `opencode.jsonc` still overrides that, so this says so. */
+export async function addToOpenCode(opencode: string, launch: McpLaunch, home = homedir()) {
   await run(opencode, ['mcp', 'add', '--global', 'imageflow', ...envFlags(launch), '--', launch.command, ...launch.args]);
+  const overriding = await openCodeEntry(home, 'opencode.jsonc');
+  if (overriding && openCodeState(overriding, launch) !== 'added') {
+    throw new Error('OpenCode still uses the ImageFlow entry in ~/.config/opencode/opencode.jsonc. Remove that entry, then add ImageFlow again.');
+  }
 }
 
 /** Registers ImageFlow for the user in Pi, its default scope. `mcp add` replaces an entry of the same name. */
@@ -223,10 +251,18 @@ const readJsonc = async (path: string) => {
   try { return JSON.parse(text); } catch { return undefined; }
 };
 
+const openCodeEntry = async (home: string, file: string) => (await readJsonc(join(home, '.config/opencode', file)))?.mcp?.servers?.imageflow;
+
+/** Whether an entry's command and arguments start this copy of ImageFlow. */
+const startsThis = (launch: McpLaunch, args: unknown) => Array.isArray(args) && [launch.command, ...launch.args].every((part) => args.includes(part));
+
+// The entry's command holds the executable and its arguments.
+const openCodeState = (entry: { command?: unknown; disabled?: unknown }, launch: McpLaunch) =>
+  !startsThis(launch, entry.command) ? 'outdated' : entry.disabled === true ? 'off' : 'added';
+
 /** Reads each agent app's own files. An entry that starts another copy of ImageFlow counts as outdated. */
 export async function installedAgents(launch: McpLaunch, folders: { home: string; appData: string }) {
-  const expected = [launch.command, ...launch.args];
-  const current = (args: unknown) => Array.isArray(args) && expected.every((part) => args.includes(part));
+  const current = (args: unknown) => startsThis(launch, args);
   const installed: McpInstalled = {};
 
   const desktop = join(folders.appData, 'Claude');
@@ -252,12 +288,9 @@ export async function installedAgents(launch: McpLaunch, folders: { home: string
     if (everywhere && enabled?.['imageflow@imageflow'] !== false) installed['claude-code'] = 'plugin';
   }
 
-  // `opencode.jsonc` overrides `opencode.json`. The entry's command holds the executable and its arguments.
-  let opencode;
-  for (const file of ['opencode.jsonc', 'opencode.json']) {
-    opencode ??= (await readJsonc(join(folders.home, '.config/opencode', file)))?.mcp?.servers?.imageflow;
-  }
-  if (opencode) installed.opencode = !current(opencode.command) ? 'outdated' : opencode.disabled === true ? 'off' : 'added';
+  // `opencode.jsonc` overrides `opencode.json`.
+  const opencode = await openCodeEntry(folders.home, 'opencode.jsonc') ?? await openCodeEntry(folders.home, 'opencode.json');
+  if (opencode) installed.opencode = openCodeState(opencode, launch);
 
   // Pi and Antigravity keep `mcpServers` entries alike, and each has its own way to turn one off.
   for (const [target, file, off] of [['pi', '.pi/agent/mcp.json', (entry: any) => entry.enabled === false],

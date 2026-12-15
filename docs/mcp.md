@@ -15,7 +15,7 @@ Open **ImageFlow → Settings…** and choose **Agents**. **ImageFlow → Connec
 - **Pi** runs `pi mcp add imageflow …`, which writes `~/.pi/agent/mcp.json` and replaces an earlier entry.
 - **Antigravity** runs `agy mcp add … imageflow …`, which writes `~/.gemini/config/mcp_config.json`, shared by the Antigravity CLI and IDE, and updates an earlier entry.
 
-The OpenCode, Pi and Antigravity rows show only when ImageFlow finds the command on your login shell’s `PATH` or in the installer’s folder, at OpenCode 2, Pi 1.0 or Antigravity CLI 1.5.22 or later. With an earlier version, or without the command, use **Copy** instead.
+The OpenCode, Pi and Antigravity rows show only when ImageFlow finds the command on your login shell’s `PATH` or in the installer’s folder, at OpenCode 2, Pi 1.0 or Antigravity CLI 1.5.22 or later. With an earlier Pi or Antigravity, or without their command, use **Copy** instead. The copied configuration does not fit OpenCode, whose config has [another shape](https://opencode.ai/docs/mcp-servers/).
 
 A checkmark marks each app that already has ImageFlow, read from the app's own files. An entry that starts another copy of ImageFlow, such as one added before the app was moved, asks to be added again.
 

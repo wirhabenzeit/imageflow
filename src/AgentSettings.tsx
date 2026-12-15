@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
-import type { DesktopApi, McpApps, McpClientTarget, McpInstalled, McpSettings } from './desktop';
+import type { DesktopApi, McpApps, McpClientTarget, McpCommandAgent, McpInstalled, McpSettings } from './desktop';
 
 const apps = [['claude', 'Claude Desktop'], ['codex', 'ChatGPT & Codex'], ['claude-code', 'Claude Code'], ['opencode', 'OpenCode'], ['pi', 'Pi'], ['antigravity', 'Antigravity']] as const;
 
@@ -13,6 +13,7 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
   // Shows the requested access state while ImageFlow opens or closes the connection.
   const [requested, setRequested] = useState<boolean>();
   const [agentApps, setAgentApps] = useState<McpApps>();
+  const [commands, setCommands] = useState<McpCommandAgent[]>([]);
   const [copied, setCopied] = useState(false);
   // Read again on focus: Claude Desktop finishes its install in its own window, and apps can remove ImageFlow.
   const latestRead = useRef(0);
@@ -22,7 +23,11 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
       if (read !== latestRead.current) return;
       // When the apps cannot be read, every row still offers Add.
       if ('value' in result) setAgentApps(result.value);
-      else setAgentApps((known) => known ?? { installed: {}, icons: {}, found: [] });
+      else setAgentApps((known) => known ?? { installed: {}, icons: {} });
+    });
+    // Slower, so it holds no row back: its rows appear when it answers.
+    void api?.mcpCommands().then((result) => {
+      if (read === latestRead.current && 'value' in result) setCommands(result.value);
     });
   }, [api]);
   useEffect(() => {
@@ -62,7 +67,8 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
       if ('error' in result) setError(result.error);
       else if (target === 'config') setCopied(true);
       else setNotice(result.value);
-      refreshApps();
+      // Copying changes nothing an app has.
+      if (target !== 'config') refreshApps();
     } finally { setPending(undefined); }
   }
   const status = !enabled ? 'Off' : clients.length ? 'Connected: ' + clients.map(({ name }) => name).join(', ') : 'Waiting for an agent';
@@ -103,7 +109,7 @@ export function AgentSettings({ api }: { api?: DesktopApi }) {
     <section className="source-card" aria-label="Agent apps">
       <ul className="agent-apps">
         {apps.map(([target, name]) => {
-          if ((target === 'opencode' || target === 'pi' || target === 'antigravity') && !agentApps?.found.includes(target)) return null;
+          if ((target === 'opencode' || target === 'pi' || target === 'antigravity') && !commands.includes(target)) return null;
           const icon = target === 'claude' || target === 'codex' ? agentApps?.icons[target] : undefined;
           return <li key={target}>
             {icon ? <img src={icon} alt="" /> :

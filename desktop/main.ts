@@ -81,7 +81,7 @@ import { loadCloudKitNative } from './sync-store-cloudkit';
 import type { CloudKitNative } from './sync-store-cloudkit';
 import { AuthoringError } from './authoring-service';
 import { createMcpConnection } from './mcp-connection';
-import { addToAntigravity, addToClaudeCode, addToCodex, addToOpenCode, addToPi, bridgeLaunch, claudeExtension, findAntigravity, findClaudeCode, findCodex, findOpenCode, findPi, installedAgents } from './mcp-setup';
+import { addToAntigravity, addToClaudeCode, addToCodex, addToOpenCode, addToPi, bridgeLaunch, claudeExtension, findClaudeCode, findCodex, findCommand, foundCommands, installedAgents } from './mcp-setup';
 import { authoringErrorResult } from './authoring-errors';
 import { acquireProjectLock, configurePersistence } from './persistence';
 import type { ProjectLock } from './persistence';
@@ -2346,10 +2346,9 @@ function openWith(bundleId: string, file: string) {
 async function agentApps(): Promise<McpApps> {
   const home = homedir();
   const installedIcon = async (name: string) => await appIcon(join('/Applications', name)) ?? appIcon(join(home, 'Applications', name));
-  const [installed, claude, codex, opencode, pi, antigravity] = await Promise.all([installedAgents(mcpLaunch(), { home, appData: app.getPath('appData') }),
-    installedIcon('Claude.app'), installedIcon('ChatGPT.app'), findOpenCode(), findPi(), findAntigravity()]);
-  return { installed, icons: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) },
-    found: [...(opencode ? ['opencode' as const] : []), ...(pi ? ['pi' as const] : []), ...(antigravity ? ['antigravity' as const] : [])] };
+  const [installed, claude, codex] = await Promise.all([installedAgents(mcpLaunch(), { home, appData: app.getPath('appData') }),
+    installedIcon('Claude.app'), installedIcon('ChatGPT.app')]);
+  return { installed, icons: { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) } };
 }
 
 async function installMcp(target: McpClientTarget) {
@@ -2382,19 +2381,19 @@ async function installMcp(target: McpClientTarget) {
     return 'Start a new session to load ImageFlow.';
   }
   if (target === 'opencode') {
-    const opencode = await findOpenCode();
-    if (!opencode) throw new Error('OpenCode 2 or later was not found. Install it, or use the configuration from Other apps.');
+    const opencode = await findCommand('opencode');
+    if (!opencode) throw new Error('OpenCode 2 or later was not found. Install or update it, then try again.');
     await addToOpenCode(opencode, launch);
     return 'Start a new session to load ImageFlow.';
   }
   if (target === 'pi') {
-    const pi = await findPi();
+    const pi = await findCommand('pi');
     if (!pi) throw new Error('Pi 1.0 or later was not found. Install it, or use the configuration from Other apps.');
     await addToPi(pi, launch);
     return 'Start a new session to load ImageFlow.';
   }
   if (target === 'antigravity') {
-    const agy = await findAntigravity();
+    const agy = await findCommand('antigravity');
     if (!agy) throw new Error('Antigravity CLI 1.5.22 or later was not found. Install it, or use the configuration from Other apps.');
     await addToAntigravity(agy, launch);
     return 'Start a new session to load ImageFlow.';
@@ -2677,6 +2676,7 @@ function registerSettingsIntegrations() {
 
   ipcMain.handle(channels.mcpInstall, (event, target: McpClientTarget) => fromSettings(event, () => installMcp(target)));
   ipcMain.handle(channels.mcpApps, (event) => fromSettings(event, agentApps));
+  ipcMain.handle(channels.mcpCommands, (event) => fromSettings(event, foundCommands));
   ipcMain.handle(channels.lightroom, (event) => fromSettings(event, lightroomState));
   ipcMain.handle(channels.lightroomLaunch, (event) => fromSettings(event, launchLightroom));
   ipcMain.handle(channels.lightroomInstall, (event) => fromSettings(event, async () => {
