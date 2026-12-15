@@ -224,7 +224,9 @@ async function withRenderedBook<T>(
         // Reuse the loaded template module, fonts, styles and memoize() caches across revisions. The page fetches the
         // new revision's data from the same origin and reconciles its React root in place.
         result = await window.webContents.executeJavaScript(`(async () => {
-          const data = await (await fetch(${JSON.stringify(address.pathname + '/data')})).json();
+          const response = await fetch(${JSON.stringify(address.pathname + '/data')});
+          if (!response.ok) throw new Error('Could not load the book data (' + response.status + ').');
+          const data = await response.json();
           return await window.imageflowRunPanelBatch(${JSON.stringify(address.search)}, data, ${JSON.stringify(revisionId)});
         })()`);
       } else {
@@ -587,7 +589,9 @@ export async function runBookStatus(
         // React root, reconciling only the changed spreads.
         const updated: { status: RenderStatus; preview: Window['imageflowPreview']; sheets?: SheetMetadata[]; superseded?: true } =
           await host.webContents.executeJavaScript(`(async () => {
-            const data = await (await fetch(${JSON.stringify(address.pathname + '/data')})).json();
+            const response = await fetch(${JSON.stringify(address.pathname + '/data')});
+            if (!response.ok) throw new Error('Could not load the book data (' + response.status + ').');
+            const data = await response.json();
             return await window.imageflowRunBookStatus(data, ${JSON.stringify(revisionId)});
           })()`);
         runSignal.throwIfAborted();
@@ -679,8 +683,8 @@ export async function runBookStatus(
         window.removeListener('closed', failed);
       }
       const owned = entry?.job === job;
-      if (destroyWindow) {
-        if (!entry || entry.window === window) destroyRenderWindow(window);
+      if (destroyWindow && (!entry || owned)) {
+        destroyRenderWindow(window);
       } else if (reuseKey && owned) {
         keepWarmStatusWindow(reuseKey, window);
       } else if (!reuseKey) {

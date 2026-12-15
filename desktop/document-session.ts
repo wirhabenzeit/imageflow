@@ -93,7 +93,7 @@ import type { AuthoringCheckRequest } from '../src/authoring-check';
 import type { McpToolArguments, McpToolName } from '../src/mcp-contract';
 import { renderIdleMs } from '../src/render-budget';
 import type { EditorPhotoRouteOptions, PhotoScopes } from './photo-route';
-import { previewPictures } from './preview-picture-cache';
+import { ensurePreviewPictureScope, previewPictures } from './preview-picture-cache';
 import { releaseDocumentRenderWindows } from './preview';
 import { unreadableNotice } from '../src/away-originals';
 // A missing linked original is looked for under another name again after this long, should it turn up only later.
@@ -386,6 +386,7 @@ export class DocumentSession {
     if (id !== this.active.id) return null;
     const session = this.renders.get(id);
     if (!session) return null;
+    ensurePreviewPictureScope(session);
     return renderData(session.book, id, session.mode, session.network ? [...session.network()] : undefined, renderOrigin, session.photoRoute);
   }
   private trackChangeThrottle(change: ProjectChange) {
@@ -1690,7 +1691,7 @@ export class DocumentSession {
     this.renderIds.add(id);
     const marked = this.marked(book);
     const reuseBase = marked.templateHash
-      ? JSON.stringify([this.photoScope, marked.templateHash, [...this.originsFor(book)].sort(), book.project.format ?? '']) : undefined;
+      ? JSON.stringify([this.photoScope, this.photoEpoch, marked.templateHash, [...this.originsFor(book)].sort(), book.project.format ?? '']) : undefined;
     this.renders.set(id, { book: marked, mode: 'edit', network: () => this.originsFor(book), pictures: this.previewPictures,
       reuseBase, photoRoute: { scope: this.photoScope, epoch: this.photoEpoch } });
     // A changed template gets the approvals for its own hash, if any, and the frames are rendered again with them.

@@ -3218,8 +3218,10 @@ export async function startRender(root: HTMLElement) {
         }
         await settleRestoredImages();
         await settle(decodable(root).filter((image) => !image.closest('.if-rendered-image')));
+        await document.fonts.ready;
         // Measurements and text flow read unscaled CSS pixels. A warm frame still carries the previous revision's
-        // transform scale (`--if-zoom`), so reset it while laying out the new revision.
+        // transform scale (`--if-zoom`), so reset it while laying out the new revision; fonts are ready already, and
+        // the fitted scale is restored before anything else awaits so no frame paints at unscaled size.
         const layingOut = isCover ? root.querySelector<HTMLElement>('.if-cover-sheet')
           : root.querySelector<HTMLElement>('.if-spread-container[data-spread="' + CSS.escape(targetId) + '"] > .if-sheet');
         layingOut?.style.setProperty('--if-zoom', '1');
@@ -3291,7 +3293,6 @@ export async function startRender(root: HTMLElement) {
         const laid: LaidSheet = isCover && covered
           ? { spread: coverInstance, sheet: nextSheet, widthMm: covered.cover.geometry.sheet.width, heightMm: covered.cover.geometry.sheet.height }
           : { spread: targetId, sheet: nextSheet, widthMm: format.spreadWidth, heightMm: format.height };
-        await document.fonts.ready;
         root.classList.add('if-book', 'if-view-sheet');
         elements?.disconnect();
         mutations?.disconnect();

@@ -73,6 +73,7 @@ import type { CleanUpPlan } from './sync-sweep';
 import { configureMacHeader, setToolbarDragRegions } from './mac-header';
 import { showSavePanel } from './save-panel';
 import type { RenderSessions } from './document-session';
+import { ensurePreviewPictureScope, respondPreviewPicture } from './preview-picture-cache';
 import { AssetFacts } from './asset-facts';
 import { createDocument, documentIdentity, documentPath, isDocument, maximumRecents, RecentDocuments } from './documents';
 import { SettingsStore } from './settings';
@@ -270,17 +271,10 @@ async function serve(request: Request) {
   if (host !== 'editor' && !renderHost) return new Response(null, { status: 404 });
   const picture = renderHost && /^\/render\/([a-f0-9-]{36})\/(picture|place)\/([a-f0-9]{64})$/.exec(pathname);
   if (picture) {
-    const session = sessions.get(picture[1]);
-    // The editor's frames, and the design proof, which renders the editor's revision and shares its pictures.
-    if (!session?.pictures || !session.book.templateHash) return new Response(null, { status: 404 });
     // Pictures are scoped by the template file that draws them (desktop/picture-scopes.ts, in the frame's cache key), so
-    // an edit elsewhere in the template keeps them; here only by the sites the book may reach now.
-    const scope = JSON.stringify(['pictures-2', session.network?.() ?? []]);
-    if (session.pictureScope !== scope) return new Response(null, { status: 404 });
-    // The last picture shown at a place outlives template edits: a replacement frame shows it, as still drawing,
-    // while it draws the new one, instead of an empty box for every map in the book (F-032). It is never taken as
-    // the new picture, so it stays scoped to the allowed sites only.
-    return session.pictures.respond(request, picture[2] === 'place' ? JSON.stringify(['place', session.network?.() ?? []]) : scope, picture[3]);
+    // an edit elsewhere in the template keeps them; here only by the sites the book may reach now. A warm frame that
+    // only read /data or IPC render data also initializes pictureScope there, so cache access never 404s on edits.
+    return respondPreviewPicture(sessions.get(picture[1]), request, picture[2] as 'picture' | 'place', picture[3]);
   }
   if (request.method !== 'GET') return new Response(null, { status: 405 });
   const dist = join(app.getAppPath(), 'dist');
@@ -324,7 +318,7 @@ async function serve(request: Request) {
     const origins = session.network?.() ?? [];
     // Network preparation finishes after the session is activated. Scope its pictures to the policy actually
     // served to the frame, so an already-approved book can cache its first preview as well as later saves.
-    session.pictureScope ??= JSON.stringify(['pictures-2', origins]);
+    ensurePreviewPictureScope(session);
     // The origins are reachable before the page that may use them loads.
     if (origins.length) await gateNetwork();
     return response(await pageHtml(dist), 'text/html; charset=utf-8', {
@@ -333,6 +327,7 @@ async function serve(request: Request) {
   }
   if (resource === 'data') {
     const origins = session.network?.() ?? [];
+    ensurePreviewPictureScope(session);
     return Response.json(renderData(session.book, id, session.mode, session.network ? origins : undefined, desktopScheme + '://' + host, session.photoRoute));
   }
   if (resource === 'template-preview') {

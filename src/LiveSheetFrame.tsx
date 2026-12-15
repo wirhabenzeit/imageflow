@@ -12,6 +12,8 @@ type FrameState = {
   // The revision this frame displays (or, for a fresh frame still loading, the revision its URL loads).
   revision: string;
   ready: boolean;
+  // Set once the iframe has completed its initial load, remaining true during later in-place revision updates.
+  loaded?: boolean;
   hiding?: boolean;
   metadata?: SheetMetadata;
   metadataRevision?: string;
@@ -199,7 +201,7 @@ export function LiveSheetFrame({
     const revision = typeof data.revision === 'string' ? data.revision : frame.revision;
     if (frame.pending) {
       if (revision !== frame.pending.revision) return;
-      const updated: FrameState = { ...frame, pending: undefined, ready: true, revision, data: frame.pending.data, hiding: false };
+      const updated: FrameState = { ...frame, pending: undefined, loaded: true, ready: true, revision, data: frame.pending.data };
       const isTarget = current.targetId === id;
       const shownId = isTarget && !updated.hiding ? id : current.shownId;
       const frames = { ...current.frames, [id]: updated };
@@ -212,7 +214,7 @@ export function LiveSheetFrame({
       return;
     }
     if (revision !== frame.revision) return;
-    const updated: FrameState = { ...frame, ready: true, hiding: false };
+    const updated: FrameState = { ...frame, loaded: true, ready: true };
     const frames = { ...current.frames, [id]: updated };
     let shownId = current.shownId;
     let show = false;
@@ -295,8 +297,9 @@ export function LiveSheetFrame({
     const beforeFetch = stateRef.current;
     const previousTargetId = beforeFetch.targetId;
     const previousTarget = previousTargetId ? beforeFetch.frames[previousTargetId] : undefined;
-    const optimisticallyUpdating = !!previousTarget?.ready && previousTarget.spread === spread && previousTarget.bookKey === bookKey;
-    if (optimisticallyUpdating && previousTargetId && previousTarget) {
+    const optimisticallyUpdating = !!previousTarget?.loaded && previousTarget.spread === spread && previousTarget.bookKey === bookKey;
+    const previousTargetWasReady = !!previousTarget?.ready;
+    if (optimisticallyUpdating && previousTargetWasReady && previousTargetId && previousTarget) {
       commit({ ...beforeFetch, frames: { ...beforeFetch.frames, [previousTargetId]: { ...previousTarget, ready: false } } });
     }
     const previousShown = beforeFetch.shownId ? beforeFetch.frames[beforeFetch.shownId] : undefined;
@@ -324,7 +327,7 @@ export function LiveSheetFrame({
       }
       if (reloaded) forceFresh.current = false;
       const oldShown = previousShown && previousShown.spread === spread && previousShown.bookKey === bookKey
-        ? (optimisticallyUpdating && beforeFetch.shownId === previousTargetId ? { ...previousShown, ready: true } : previousShown) : undefined;
+        ? (optimisticallyUpdating && previousTargetWasReady && beforeFetch.shownId === previousTargetId ? { ...previousShown, ready: true } : previousShown) : undefined;
       const id = nextFrameId();
       const fresh: FrameState = { url: sheetUrl(tokenRevision, spread), spread, bookKey, revision: tokenRevision, ready: false, data };
       const frames: Record<string, FrameState> = { [id]: fresh };
