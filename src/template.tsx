@@ -1380,9 +1380,17 @@ export function file(id: string): { name: string; extension: string; text: strin
 export type MemoizeArgument = string | number | boolean | bigint | symbol | null | undefined;
 export type MemoizeOptions = { readonly maxEntries?: number };
 const defaultMemoizeEntries = 128;
-const memoizeCaches = new Set<() => void>();
+type MemoizeCache = { clear(): void };
+const memoizeCaches = new Set<WeakRef<MemoizeCache>>();
+function pruneMemoizeCaches() {
+  for (const ref of memoizeCaches) if (!ref.deref()) memoizeCaches.delete(ref);
+}
 function clearMemoizeCaches() {
-  for (const clear of memoizeCaches) clear();
+  for (const ref of memoizeCaches) {
+    const cache = ref.deref();
+    if (cache) cache.clear();
+    else memoizeCaches.delete(ref);
+  }
 }
 
 // Freezes a memoized result so no caller can change the value another caller receives. Handles cycles and values
@@ -1409,14 +1417,21 @@ export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (..
   if (typeof fn !== 'function') throw new TypeError('memoize() expects a function.');
   const maxEntries = options.maxEntries ?? defaultMemoizeEntries;
   if (!Number.isInteger(maxEntries) || maxEntries < 1) throw new RangeError('memoize() maxEntries must be a positive integer.');
-  const cache = new Map<string, Result>();
-  const symbols = new Map<symbol, number>();
-  let nextSymbol = 0;
-  const clear = () => {
-    cache.clear();
-    symbols.clear();
-    nextSymbol = 0;
+  // The returned wrapper keeps this state alive; the registry holds only a weak reference so a discarded template
+  // module and its memoized functions can be garbage-collected.
+  const state = {
+    cache: new Map<string, Result>(),
+    symbols: new Map<symbol, number>(),
+    nextSymbol: 0,
+    clear: () => {},
   };
+  state.clear = () => {
+    state.cache.clear();
+    state.symbols.clear();
+    state.nextSymbol = 0;
+  };
+  memoizeCaches.add(new WeakRef(state));
+  pruneMemoizeCaches();
   const keyOf = (args: readonly MemoizeArgument[]) => {
     let key = '';
     for (let i = 0; i < args.length; i++) {
@@ -1429,8 +1444,8 @@ export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (..
         case 'boolean': key += arg ? 'b:1' : 'b:0'; break;
         case 'undefined': key += 'u'; break;
         case 'symbol': {
-          let id = symbols.get(arg);
-          if (id === undefined) { id = nextSymbol++; symbols.set(arg, id); }
+          let id = state.symbols.get(arg);
+          if (id === undefined) { id = state.nextSymbol++; state.symbols.set(arg, id); }
           key += 'y:' + id + ';';
           break;
         }
@@ -1443,21 +1458,20 @@ export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (..
     }
     return key;
   };
-  memoizeCaches.add(clear);
   return (...args: Args): Result => {
     const key = keyOf(args);
-    if (cache.has(key)) {
-      const value = cache.get(key) as Result;
-      cache.delete(key);
-      cache.set(key, value);
+    if (state.cache.has(key)) {
+      const value = state.cache.get(key) as Result;
+      state.cache.delete(key);
+      state.cache.set(key, value);
       return value;
     }
     const result = freezeMemoized(fn(...args));
-    if (cache.size >= maxEntries) {
-      const oldest = cache.keys().next().value;
-      if (oldest !== undefined) cache.delete(oldest);
+    if (state.cache.size >= maxEntries) {
+      const oldest = state.cache.keys().next().value;
+      if (oldest !== undefined) state.cache.delete(oldest);
     }
-    cache.set(key, result);
+    state.cache.set(key, result);
     return result;
   };
 }
