@@ -164,10 +164,12 @@ function rectsOf(boxes: Map<string, HTMLElement>, key: string) {
 }
 
 // Checks a drawn layout instance against its declaration: a spread's, or with the cover template (coverTemplate) the
-// cover's, whose findings `location` places on the cover.
+// cover's, whose findings `location` places on the cover. A standalone capture that discards findings passes
+// `diagnostics = false`: the sheet and its boxes are still validated structurally (wrong or duplicate nodes, missing
+// boxes and boxes without area still throw), while measurements and checks that only fill warnings and errors are skipped.
 function validateSpread(container: HTMLElement, spread: SpreadState, template: Template, format: Pick<ResolvedFormat, 'spreadWidth' | 'resolution'>, where: string,
   warnings: Issue[], errors: Issue[], photos?: { pending: (id: string) => boolean; resolution: PhotoResolution },
-  location: Pick<Issue, 'spread' | 'cover' | 'where'> = { spread: spread.id, where }) {
+  location: Pick<Issue, 'spread' | 'cover' | 'where'> = { spread: spread.id, where }, diagnostics = true) {
   const sheet = container.firstElementChild;
   if (!(sheet instanceof HTMLElement) || !sheet.matches('.if-sheet') || container.childElementCount !== 1) {
     throw new Error('Spread ' + spread.id + ' must render one <Spread> at its root.');
@@ -186,93 +188,129 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
     const expanded = expandedBoxes(shown, scopeState(spread, page));
     return [page, { layout: shown, expanded, boxes: new Set(Object.keys(expanded)), elements: new Set(Object.keys(shown.elements)) }] as const;
   }));
-  const bounds = sheet.getBoundingClientRect();
-  const mmPerPixel = format.spreadWidth / bounds.width;
-  const resolution = format.resolution;
-  const issue = (message: string, extra: Omit<Issue, 'message' | 'spread' | 'where'> = {}): Issue => ({ message, ...location, ...extra });
-  const warn = (messages: string[], extra: Omit<Issue, 'message' | 'spread' | 'where'> = {}) =>
-    warnings.push(...messages.map((message) => issue(message, extra)));
-  // State the current layout does not show stays with the spread for other layouts; only state that no layout of
-  // the template declares is reported.
-  const declared = declaredInTemplate(template.spreads);
-  const undeclared = (scope: string, parameters: Parameters, values: Values) =>
-    Object.fromEntries(Object.entries(values).filter(([id]) => Object.hasOwn(parameters, id) || !declared.param(scope, id)));
-  const parameterFix = 'Use set_parameter with an allowed value, or reset_parameter to remove the saved value.';
-  for (const [page, { layout: definition }] of scopes) {
-    const saved = scopeState(spread, page) ?? { params: {}, boxes: {}, elements: {} };
-    warn(parameterWarnings(definition.parameters, undeclared('', definition.parameters, saved.params), 'Layout'),
-      { code: 'parameter-invalid', ...onPage(page), suggestion: parameterFix });
-    for (const [id, state] of Object.entries(saved.boxes)) {
-      // A set item, beyond `max` too, is checked against its set's parameters; one of a set this layout lacks keeps
-      // quietly what another layout's set declares.
-      const box = boxDeclaration(definition, saved, id, { beyondMax: true });
-      const kind = state.photo ? 'photo' : state.text ? 'text' : undefined;
-      if (kind && !declared.box(id, kind, saved)) {
-        warn(['Content saved for box ' + id + ' fits no box of this template.'], { code: 'content-undeclared', ...onPage(page), box: id,
-          source: state.photo ?? state.text, suggestion: 'Declare a ' + (kind === 'photo' ? 'photo' : 'markdown') + ' box ' + id +
-            ' in a layout, or discard the saved assignment with clear_box (spread ' + spread.id + ', box ' + id + ').' });
-        continue;
+  let diagnoseDeclared: ((found: ReturnType<typeof declaredNodes>[number]) => void) | undefined;
+  if (diagnostics) {
+    const bounds = sheet.getBoundingClientRect();
+    const mmPerPixel = format.spreadWidth / bounds.width;
+    const resolution = format.resolution;
+    const issue = (message: string, extra: Omit<Issue, 'message' | 'spread' | 'where'> = {}): Issue => ({ message, ...location, ...extra });
+    const warn = (messages: string[], extra: Omit<Issue, 'message' | 'spread' | 'where'> = {}) =>
+      warnings.push(...messages.map((message) => issue(message, extra)));
+    // State the current layout does not show stays with the spread for other layouts; only state that no layout of
+    // the template declares is reported.
+    const declared = declaredInTemplate(template.spreads);
+    const undeclared = (scope: string, parameters: Parameters, values: Values) =>
+      Object.fromEntries(Object.entries(values).filter(([id]) => Object.hasOwn(parameters, id) || !declared.param(scope, id)));
+    const parameterFix = 'Use set_parameter with an allowed value, or reset_parameter to remove the saved value.';
+    for (const [page, { layout: definition }] of scopes) {
+      const saved = scopeState(spread, page) ?? { params: {}, boxes: {}, elements: {} };
+      warn(parameterWarnings(definition.parameters, undeclared('', definition.parameters, saved.params), 'Layout'),
+        { code: 'parameter-invalid', ...onPage(page), suggestion: parameterFix });
+      for (const [id, state] of Object.entries(saved.boxes)) {
+        // A set item, beyond `max` too, is checked against its set's parameters; one of a set this layout lacks keeps
+        // quietly what another layout's set declares.
+        const box = boxDeclaration(definition, saved, id, { beyondMax: true });
+        const kind = state.photo ? 'photo' : state.text ? 'text' : undefined;
+        if (kind && !declared.box(id, kind, saved)) {
+          warn(['Content saved for box ' + id + ' fits no box of this template.'], { code: 'content-undeclared', ...onPage(page), box: id,
+            source: state.photo ?? state.text, suggestion: 'Declare a ' + (kind === 'photo' ? 'photo' : 'markdown') + ' box ' + id +
+              ' in a layout, or discard the saved assignment with clear_box (spread ' + spread.id + ', box ' + id + ').' });
+          continue;
+        }
+        if (box && kind && (kind === 'photo') !== (box.type === 'photo')) continue;
+        const parameters = box?.parameters ?? {};
+        warn(parameterWarnings(parameters, undeclared('box ' + (declared.set(id, saved) ?? id), parameters, state.params), box?.label ?? 'Box ' + id),
+          { code: 'parameter-invalid', ...onPage(page), box: id, suggestion: parameterFix });
       }
-      if (box && kind && (kind === 'photo') !== (box.type === 'photo')) continue;
-      const parameters = box?.parameters ?? {};
-      warn(parameterWarnings(parameters, undeclared('box ' + (declared.set(id, saved) ?? id), parameters, state.params), box?.label ?? 'Box ' + id),
-        { code: 'parameter-invalid', ...onPage(page), box: id, suggestion: parameterFix });
-    }
-    for (const [id, state] of Object.entries(saved.elements)) {
-      const element = Object.hasOwn(definition.elements, id) ? definition.elements[id] : undefined;
-      if (!element && !declared.element(id)) {
-        warn(['Settings saved for element ' + id + ' fit no element of this template.'], { code: 'element-undeclared', ...onPage(page), element: id,
-          suggestion: 'Declare element ' + id + ' in a layout, or reset its saved parameters.' });
-        continue;
+      for (const [id, state] of Object.entries(saved.elements)) {
+        const element = Object.hasOwn(definition.elements, id) ? definition.elements[id] : undefined;
+        if (!element && !declared.element(id)) {
+          warn(['Settings saved for element ' + id + ' fit no element of this template.'], { code: 'element-undeclared', ...onPage(page), element: id,
+            suggestion: 'Declare element ' + id + ' in a layout, or reset its saved parameters.' });
+          continue;
+        }
+        const parameters = element?.parameters ?? {};
+        warn(parameterWarnings(parameters, undeclared('element ' + id, parameters, state.params), element?.label ?? id),
+          { code: 'parameter-invalid', ...onPage(page), element: id, suggestion: parameterFix });
       }
-      const parameters = element?.parameters ?? {};
-      warn(parameterWarnings(parameters, undeclared('element ' + id, parameters, state.params), element?.label ?? id),
-        { code: 'parameter-invalid', ...onPage(page), element: id, suggestion: parameterFix });
     }
-  }
-  // Templates report problems with their input, such as a file they cannot parse, on the node concerned, with
-  // `issue(...)`: a finding carries its own code and location; repeated identical nodes report once. A `data-issue`
-  // attribute written by hand is not a finding (removed before 1.0.0) and is reported as a template mistake.
-  const reported = new Set<string>();
-  for (const node of sheet.querySelectorAll<HTMLElement>('[data-issue]')) {
-    if (!node.dataset.issue) continue;
-    let finding: Issue;
-    let severity: 'error' | 'warning' = 'warning';
-    if (node.dataset.issueInfo === undefined) {
-      finding = issue('The layout sets a plain data-issue attribute ("' + node.dataset.issue + '"), which ImageFlow no longer reads as a finding.', {
-        code: 'template-issue-invalid', ...ownerOf(node),
-        suggestion: 'Report it with issue({ code, message }) from imageflow and spread the result onto the node.' });
-    } else {
-      let info: unknown;
-      try { info = JSON.parse(node.dataset.issueInfo); } catch { info = undefined; }
-      const parsed = templateIssueSchema.safeParse(info);
-      if (!parsed.success) {
-        finding = issue('The layout reports an invalid finding: ' + (parsed.error?.issues[0]?.message ?? 'not JSON') + '.', {
-          code: 'template-issue-invalid', ...ownerOf(node), suggestion: 'Pass issue() a lowercase code and a message.' });
+    // Templates report problems with their input, such as a file they cannot parse, on the node concerned, with
+    // `issue(...)`: a finding carries its own code and location; repeated identical nodes report once. A `data-issue`
+    // attribute written by hand is not a finding (removed before 1.0.0) and is reported as a template mistake.
+    const reported = new Set<string>();
+    for (const node of sheet.querySelectorAll<HTMLElement>('[data-issue]')) {
+      if (!node.dataset.issue) continue;
+      let finding: Issue;
+      let severity: 'error' | 'warning' = 'warning';
+      if (node.dataset.issueInfo === undefined) {
+        finding = issue('The layout sets a plain data-issue attribute ("' + node.dataset.issue + '"), which ImageFlow no longer reads as a finding.', {
+          code: 'template-issue-invalid', ...ownerOf(node),
+          suggestion: 'Report it with issue({ code, message }) from imageflow and spread the result onto the node.' });
       } else {
-        const { code, message, box, element, parameter, file, details, suggestion } = parsed.data;
-        severity = parsed.data.severity;
-        const owner = { ...onPage(pageOf(node)), ...(box ? { box } : element ? { element } : ownerOf(node)) };
-        finding = issue(message, { code: 'template:' + code, ...owner, ...(parameter ? { parameter } : {}), ...(file ? { source: file } : {}),
-          ...(details ? { details } : {}), ...(suggestion ? { suggestion } : {}) });
+        let info: unknown;
+        try { info = JSON.parse(node.dataset.issueInfo); } catch { info = undefined; }
+        const parsed = templateIssueSchema.safeParse(info);
+        if (!parsed.success) {
+          finding = issue('The layout reports an invalid finding: ' + (parsed.error?.issues[0]?.message ?? 'not JSON') + '.', {
+            code: 'template-issue-invalid', ...ownerOf(node), suggestion: 'Pass issue() a lowercase code and a message.' });
+        } else {
+          const { code, message, box, element, parameter, file, details, suggestion } = parsed.data;
+          severity = parsed.data.severity;
+          const owner = { ...onPage(pageOf(node)), ...(box ? { box } : element ? { element } : ownerOf(node)) };
+          finding = issue(message, { code: 'template:' + code, ...owner, ...(parameter ? { parameter } : {}), ...(file ? { source: file } : {}),
+            ...(details ? { details } : {}), ...(suggestion ? { suggestion } : {}) });
+        }
       }
+      const key = severity + JSON.stringify(finding);
+      if (reported.has(key)) continue;
+      reported.add(key);
+      (severity === 'error' ? errors : warnings).push(finding);
     }
-    const key = severity + JSON.stringify(finding);
-    if (reported.has(key)) continue;
-    reported.add(key);
-    (severity === 'error' ? errors : warnings).push(finding);
-  }
-  const unknownAt = new Map<PageSide | undefined, Set<string>>();
-  for (const node of sheet.querySelectorAll<HTMLElement>('[data-edit]')) {
-    const page = pageOf(node);
-    // On a sheet shown as pages, a mark outside every drawn page belongs to no layout, so none of its paths resolve.
-    const definition = scopes.has(page) ? scopeSpread(spread, page)?.definition ?? '' : undefined;
-    const unknown = node.dataset.edit!.split(' ').filter(Boolean).filter((path) => definition === undefined || !resolveEditPath(template, definition, path, undefined, scopeSpread(spread, page)));
-    if (unknown.length) unknownAt.set(page, new Set([...unknownAt.get(page) ?? [], ...unknown]));
-  }
-  for (const [page, unknown] of unknownAt) {
-    warn(['The layout marks unknown parameters as editable: ' + [...unknown].join(', ') + '.'], { code: 'edit-path-unknown', ...onPage(page),
-      details: { paths: [...unknown].join(' ') }, suggestion: 'Declare these parameters in the layout, or remove them from ctx.edit(...).' });
+    const unknownAt = new Map<PageSide | undefined, Set<string>>();
+    for (const node of sheet.querySelectorAll<HTMLElement>('[data-edit]')) {
+      const page = pageOf(node);
+      // On a sheet shown as pages, a mark outside every drawn page belongs to no layout, so none of its paths resolve.
+      const definition = scopes.has(page) ? scopeSpread(spread, page)?.definition ?? '' : undefined;
+      const unknown = node.dataset.edit!.split(' ').filter(Boolean).filter((path) => definition === undefined || !resolveEditPath(template, definition, path, undefined, scopeSpread(spread, page)));
+      if (unknown.length) unknownAt.set(page, new Set([...unknownAt.get(page) ?? [], ...unknown]));
+    }
+    for (const [page, unknown] of unknownAt) {
+      warn(['The layout marks unknown parameters as editable: ' + [...unknown].join(', ') + '.'], { code: 'edit-path-unknown', ...onPage(page),
+        details: { paths: [...unknown].join(' ') }, suggestion: 'Declare these parameters in the layout, or remove them from ctx.edit(...).' });
+    }
+    diagnoseDeclared = (found) => {
+      const { node: box, id, page } = found;
+      const { layout, expanded } = scopes.get(page)!;
+      const at = onPage(page);
+      if (found.kind !== 'element') {
+        const assignment = scopeState(spread, page)?.boxes[id];
+        // One whose preview is still loading is not missing: its picture comes.
+        if (assignment?.photo && box.hasAttribute('data-empty') && !photos?.pending(assignment.photo)) {
+          errors.push(issue(expanded[id].label + ' is missing photo ' + assignment.photo + '.', {
+            code: 'photo-missing', box: id, ...at, source: assignment.photo, sourceKind: 'photo',
+            suggestion: 'Restore the original file, import it again with import_sources, or assign another photo to box ' + id + '.',
+          }));
+        }
+        const finding = photoResolutionIssue(box, resolution?.min, mmPerPixel, expanded[id].label, assignment?.photo);
+        if (finding) errors.push(issue(finding.message, { ...finding, box: id, ...at }));
+        if (assignment?.photo && photos) countResolution(photos.resolution, box.dataset.ppi === undefined ? undefined : Number(box.dataset.ppi),
+          { ...(location.cover ? { cover: true } : { spread: spread.id }), ...at, box: id, source: assignment.photo });
+      }
+      const rect = box.getBoundingClientRect();
+      const overshoot = {
+        leftMm: reportedMm(bounds.left - rect.left, mmPerPixel), topMm: reportedMm(bounds.top - rect.top, mmPerPixel),
+        rightMm: reportedMm(rect.right - bounds.right, mmPerPixel), bottomMm: reportedMm(rect.bottom - bounds.bottom, mmPerPixel),
+      };
+      if (rect.left < bounds.left - 1 || rect.top < bounds.top - 1 ||
+          rect.right > bounds.right + 1 || rect.bottom > bounds.bottom + 1) {
+        const owner = found.kind === 'element' ? { element: id } : { box: id };
+        errors.push(issue((expanded[id]?.label ?? layout.elements[id]?.label ?? id) + ' extends outside the bleed.', {
+          code: 'outside-bleed', ...owner, ...at,
+          details: Object.fromEntries(Object.entries(overshoot).filter(([, value]) => value > 0)),
+          suggestion: 'Change the template CSS so this ' + (owner.box ? 'box' : 'element') + ' stays within the sheet, which includes the bleed.',
+        }));
+      }
+    };
   }
   // Boxes by ID, prefixed with their page on a page (`left:hero`), so text flow finds each page's own box.
   const boxes = new Map<string, HTMLElement>();
@@ -280,9 +318,8 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
     const { node: box, id, page } = found;
     const scope = scopes.get(page);
     const name = page ? declaredName(found) : id;
-    const at = onPage(page);
     if (!scope) throw new SpreadError(where + ' renders ' + declaredName(found) + ' outside the layouts it draws.', spread.id, { page });
-    const { layout, expanded } = scope;
+    const { expanded } = scope;
     if (found.kind === 'element') {
       if (!scope.elements.delete(id)) throw new SpreadError(where + ' renders an unknown or duplicate element: ' + name + '.', spread.id, { page });
     } else {
@@ -291,33 +328,8 @@ function validateSpread(container: HTMLElement, spread: SpreadState, template: T
       }
       if (!box.clientWidth || !box.clientHeight) throw new SpreadError(where + ' · ' + name + ' has no area.', spread.id, { page });
       boxes.set(page ? page + ':' + id : id, box);
-      const assignment = scopeState(spread, page)?.boxes[id];
-      // One whose preview is still loading is not missing: its picture comes.
-      if (assignment?.photo && box.hasAttribute('data-empty') && !photos?.pending(assignment.photo)) {
-        errors.push(issue(expanded[id].label + ' is missing photo ' + assignment.photo + '.', {
-          code: 'photo-missing', box: id, ...at, source: assignment.photo, sourceKind: 'photo',
-          suggestion: 'Restore the original file, import it again with import_sources, or assign another photo to box ' + id + '.',
-        }));
-      }
-      const finding = photoResolutionIssue(box, resolution?.min, mmPerPixel, expanded[id].label, assignment?.photo);
-      if (finding) errors.push(issue(finding.message, { ...finding, box: id, ...at }));
-      if (assignment?.photo && photos) countResolution(photos.resolution, box.dataset.ppi === undefined ? undefined : Number(box.dataset.ppi),
-        { ...(location.cover ? { cover: true } : { spread: spread.id }), ...at, box: id, source: assignment.photo });
     }
-    const rect = box.getBoundingClientRect();
-    const overshoot = {
-      leftMm: reportedMm(bounds.left - rect.left, mmPerPixel), topMm: reportedMm(bounds.top - rect.top, mmPerPixel),
-      rightMm: reportedMm(rect.right - bounds.right, mmPerPixel), bottomMm: reportedMm(rect.bottom - bounds.bottom, mmPerPixel),
-    };
-    if (rect.left < bounds.left - 1 || rect.top < bounds.top - 1 ||
-        rect.right > bounds.right + 1 || rect.bottom > bounds.bottom + 1) {
-      const owner = found.kind === 'element' ? { element: id } : { box: id };
-      errors.push(issue((expanded[id]?.label ?? layout.elements[id]?.label ?? id) + ' extends outside the bleed.', {
-        code: 'outside-bleed', ...owner, ...at,
-        details: Object.fromEntries(Object.entries(overshoot).filter(([, value]) => value > 0)),
-        suggestion: 'Change the template CSS so this ' + (owner.box ? 'box' : 'element') + ' stays within the sheet, which includes the bleed.',
-      }));
-    }
+    diagnoseDeclared?.(found);
   }
   for (const [page, scope] of scopes) {
     if (scope.boxes.size) throw new SpreadError(where + (page ? ' · ' + page + ' page' : '') + ' is missing boxes: ' + [...scope.boxes].join(', ') + '.', spread.id, { page });
@@ -1648,16 +1660,18 @@ function decodable(root: ParentNode): HTMLImageElement[] {
 // Flows one text through the boxes of its chain, in order, and reports what the flow finds: a missing source or header,
 // a composition that fails, text left over and boxes it leaves empty. `boxesOf` gives a drawn sheet's boxes by key, as
 // validateSpread returns them. A text on the cover is a chain of its own box, which nothing continues (textAssignments).
+// A standalone capture that discards findings passes `diagnostics = false`: the text still takes its language, composes
+// and flows into its boxes, while the checks that only build errors and warnings are skipped.
 function flowText(template: Template, book: RenderProject, source: string, chain: readonly TextTarget[], boxesOf: (spread: string) => Map<string, HTMLElement>,
-  located: (spread: string, text: string) => Issue, errors: Issue[], warnings: Issue[]) {
+  located: (spread: string, text: string) => Issue, errors: Issue[], warnings: Issue[], diagnostics = true) {
   const first = chain[0];
   if (book.texts[source] === undefined) {
-    errors.push({ ...located(first.spread, 'Missing text ' + source + '.'), code: 'text-source-missing', ...onPage(first.page), box: first.box, source, sourceKind: 'markdown',
+    if (diagnostics) errors.push({ ...located(first.spread, 'Missing text ' + source + '.'), code: 'text-source-missing', ...onPage(first.page), box: first.box, source, sourceKind: 'markdown',
       suggestion: 'Restore ' + (book.project.texts[source] ? sourcePath(book.project.texts[source]) : 'the Markdown file') + ', or assign another text to box ' + first.box + '.' });
     return;
   }
   const { error: header, meta } = splitFrontmatter(book.texts[source]);
-  if (header) {
+  if (diagnostics && header) {
     const path = book.project.texts[source] ? sourcePath(book.project.texts[source]) : source;
     warnings.push({ ...located(first.spread, 'The header of ' + path + ' cannot be read: ' + header.message + ' (line ' + header.line + ').'),
       code: 'text-frontmatter-invalid', ...onPage(first.page), box: first.box, source, details: { line: header.line, path },
@@ -1674,7 +1688,7 @@ function flowText(template: Template, book: RenderProject, source: string, chain
   const path = book.project.texts[source] ? sourcePath(book.project.texts[source]) : source;
   // A `lang` header sets the text's language in every box it flows through, before the flow measures it (API-024).
   const textLang = meta?.lang === undefined ? undefined : languageTag(meta.lang);
-  if (meta?.lang !== undefined && !textLang) {
+  if (diagnostics && meta?.lang !== undefined && !textLang) {
     warnings.push({ ...located(first.spread, 'The lang header of ' + path + ' is not a language tag: ' + JSON.stringify(meta.lang) + '.'),
       code: 'text-lang-invalid', ...onPage(first.page), box: first.box, source, details: { path },
       suggestion: languageHint + ' Until then the text is set in the language of its box.' });
@@ -1686,22 +1700,25 @@ function flowText(template: Template, book: RenderProject, source: string, chain
   }
   // The box a text starts in decides its composition. A later box that names another is styled for a structure
   // the text does not have there.
-  const named = (name?: string) => name ? 'composition ' + name : 'no composition';
-  for (const other of chain) {
-    if (other.composition === first.composition) continue;
-    warnings.push({ ...located(other.spread, 'Text from ' + path + ' starts in a box with ' + named(first.composition) + ', but box ' + other.box + ' names ' + named(other.composition) + '. The text keeps the first.'),
-      code: 'text-composition-mixed', ...onPage(other.page), box: other.box, source,
-      details: { composition: first.composition ?? '', boxComposition: other.composition ?? '', path },
-      suggestion: 'Use layouts whose boxes name the same composition for every part of the text, or start the text in the layout whose composition it should have.' });
+  if (diagnostics) {
+    const named = (name?: string) => name ? 'composition ' + name : 'no composition';
+    for (const other of chain) {
+      if (other.composition === first.composition) continue;
+      warnings.push({ ...located(other.spread, 'Text from ' + path + ' starts in a box with ' + named(first.composition) + ', but box ' + other.box + ' names ' + named(other.composition) + '. The text keeps the first.'),
+        code: 'text-composition-mixed', ...onPage(other.page), box: other.box, source,
+        details: { composition: first.composition ?? '', boxComposition: other.composition ?? '', path },
+        suggestion: 'Use layouts whose boxes name the same composition for every part of the text, or start the text in the layout whose composition it should have.' });
+    }
   }
   let html: string;
   try { html = textHtml(template, book, source, first.composition, first.spread, first.page); } catch (error) {
-    errors.push({ ...located(first.spread, 'Composition ' + first.composition + ' could not compose ' + path + ': ' + (error instanceof Error ? error.message : String(error))),
+    if (diagnostics) errors.push({ ...located(first.spread, 'Composition ' + first.composition + ' could not compose ' + path + ': ' + (error instanceof Error ? error.message : String(error))),
       code: 'text-composition-failed', ...onPage(first.page), box: first.box, source, details: { composition: first.composition ?? '', path },
       suggestion: 'Fix the composition ' + first.composition + ' in the template. Until then the text flows as plain Markdown.' });
     html = markdownToHtml(book.texts[source], textDialect(book.project.texts, source));
   }
   const result = flow.run(html, boxes, 'columns', stages.map(({ group }) => group));
+  if (!diagnostics) return;
   // With alignHeads a rectangle can be too short for the room the opening head takes: it holds no text, and the flow
   // goes on in the next rectangle or box.
   result.results.forEach(({ bandBlocked }, i) => {
@@ -2573,9 +2590,11 @@ function coverTextBoxes(container: HTMLElement) {
 
 // Flows each text on the cover into its box. A cover box is a chain of its own (textAssignments): its text starts there
 // and what does not fit is a `text-overflow` finding. A box the layout does not draw is left to the declaration checks.
-function flowCoverTexts(covers: Template, book: RenderProject, texts: readonly TextTarget[], boxes: Map<string, HTMLElement>, errors: Issue[], warnings: Issue[]) {
+// A standalone capture that discards findings passes `diagnostics = false` on to `flowText`.
+function flowCoverTexts(covers: Template, book: RenderProject, texts: readonly TextTarget[], boxes: Map<string, HTMLElement>, errors: Issue[], warnings: Issue[],
+  diagnostics = true) {
   const located = (_spread: string, text: string): Issue => ({ message: text, ...coverLocation });
-  for (const target of texts) if (boxes.has(target.box)) flowText(covers, book, target.source, [target], () => boxes, located, errors, warnings);
+  for (const target of texts) if (boxes.has(target.box)) flowText(covers, book, target.source, [target], () => boxes, located, errors, warnings, diagnostics);
 }
 
 // What the drawn cover shows, with the checks of a drawn spread: its declaration, sources and files, and its text, with
@@ -3043,14 +3062,15 @@ export async function startRender(root: HTMLElement) {
         const images = decodable(root).filter((image) => !image.closest('.if-rendered-image'));
         await settle(images);
         if (myRun !== batchRun) return;
-        const photos = { pending: (id: string) => !!book.sources?.['photo:' + id]?.pending, resolution: newResolution(template.format.output.resolution?.min) };
+        // Standalone captures discard findings: validate structure, flow text into place and skip the checks and
+        // measurements that only build the findings the book view already reports.
         const containers = [...root.querySelectorAll<HTMLElement>('.if-spread-container')].filter(({ dataset }) => dataset.spread !== coverInstance);
         const validated = new Map(visible.map(({ spread }, n) =>
-          [spread.id, validateSpread(containers[n], spread, template, format, spread.id, [], [], photos)] as const));
+          [spread.id, validateSpread(containers[n], spread, template, format, spread.id, [], [], undefined, undefined, false)] as const));
         const coverContainer = root.querySelector<HTMLElement>('.if-spread-container[data-spread="' + coverInstance + '"]');
-        if (covers && coverContainer) flowCoverTexts(covers, book, coverTexts, coverTextBoxes(coverContainer), [], []);
+        if (covers && coverContainer) flowCoverTexts(covers, book, coverTexts, coverTextBoxes(coverContainer), [], [], false);
         for (const [source, chain] of activeChains) {
-          flowText(template, book, source, chain, (spread) => validated.get(spread)!.boxes, (spread, text) => ({ message: text, spread }), [], []);
+          flowText(template, book, source, chain, (spread) => validated.get(spread)!.boxes, (spread, text) => ({ message: text, spread }), [], [], false);
         }
         // Spreads mounted only to flow text into stay in React's tree, hidden: the next batch unmounts them with
         // `react.render(null)`, which fails on a node already taken out of the page.
@@ -3819,7 +3839,7 @@ export async function startRender(root: HTMLElement) {
     } else if (proof) {
       makeProofPages(root, sheets, sequence, format, spreads, where, errors, proof);
       await Promise.allSettled([...document.querySelectorAll<HTMLElement>('.if-proof-page')].flatMap((page) => decodable(page)).map((img) => img.decode()));
-    } else if (!check) {
+    } else if (!check && !bookStatusMode) {
       makePrintPages(root, sheets, sequence, format);
       await Promise.allSettled([...document.querySelectorAll<HTMLElement>('.if-print-page')].flatMap((page) => decodable(page)).map((img) => img.decode()));
     }
