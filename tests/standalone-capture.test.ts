@@ -4,6 +4,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import ts from 'typescript';
 
 // The render frame is a browser module, so its standalone-capture helpers are bundled with the text-flow package
 // replaced by a recorder and loaded here against a small DOM stand-in. The tests exercise the structural/diagnostic
@@ -111,7 +112,7 @@ const globals = globalThis as unknown as Record<string, unknown>;
 const previous = new Map<string, unknown>();
 
 before(async () => {
-  for (const key of ['HTMLElement', 'document', 'window']) previous.set(key, globals[key]);
+  for (const key of ['HTMLElement', 'document', 'window', '__flowRun']) previous.set(key, globals[key]);
   globals.HTMLElement = FakeElement;
   globals.document = { createRange: () => ({}) };
   globals.window = {};
@@ -313,11 +314,22 @@ test('cover text flow passes the silent mode through and default callers keep co
 
 test('standalone canvas and thumbnail capture wires silent validation and text flow', async () => {
   const source = await readFile(resolve('src/render.tsx'), 'utf8');
-  const start = source.indexOf('const runPanelBatch = async');
-  const end = source.indexOf('const startPanelBatch =', start);
-  assert.ok(start >= 0 && end > start);
-  const panel = source.slice(start, end);
-  assert.match(panel, /validateSpread\([\s\S]*?,\s*undefined,\s*undefined,\s*false\)/);
-  assert.match(panel, /flowCoverTexts\([\s\S]*?,\s*false\)/);
-  assert.match(panel, /flowText\([\s\S]*?,\s*false\)/);
+  const file = ts.createSourceFile('render.tsx', source, ts.ScriptTarget.Latest);
+  // Check the diagnostics argument of each call, including calls nested in map callbacks.
+  const flags = new Map([['validateSpread', 9], ['flowCoverTexts', 6], ['flowText', 8]]);
+  const seen = new Set<string>();
+  function visit(node: ts.Node, inPanel = false) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'runPanelBatch') inPanel = true;
+    if (inPanel && ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const name = node.expression.text;
+      const index = flags.get(name);
+      if (index !== undefined) {
+        assert.equal(node.arguments[index]?.kind, ts.SyntaxKind.FalseKeyword, name + ' must disable diagnostics');
+        seen.add(name);
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, inPanel));
+  }
+  visit(file);
+  assert.deepEqual(seen, new Set(flags.keys()));
 });

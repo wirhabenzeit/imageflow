@@ -107,7 +107,8 @@ try {
   await note.waitFor();
   const updates = 4;
   for (let index = 1; index <= updates; index++) {
-    const before = await statusState();
+    const before = await waitForStatus((state) => state.id === statusWindow && state.ready && Number.isInteger(state.runs),
+      'The warm book-status frame was unavailable before edit ' + index);
     const value = 'Note ' + index;
     await note.fill(value);
     await note.blur();
