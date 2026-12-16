@@ -178,10 +178,13 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
       if (help || overview || zoom.zoomed || zoom.nativeZoomed || (event.target as HTMLElement).closest('button')) return;
       choose(at + (event.clientX < innerWidth / 2 ? -1 : 1));
     }}>
-    {/* The artwork, scaled as a whole while zoomed; the notices, indicator and shortcuts above it keep their size. */}
-    <div ref={stage} className="presentation-stage" style={{ transform: zoom.transform }}>
+    {/* The artwork, scaled while zoomed; the notices, indicator and shortcuts above it keep their size. The spreads'
+        frame fills the window and scales its own artwork: Chromium draws only the visible part of a frame in another
+        process, so scaling the frame from here left black margins when a pinch zoomed back out, until it caught up.
+        The cover's frame is only as large as the cover sheet, so it is scaled from here. */}
+    <div ref={stage} className="presentation-stage">
       <div className="presentation-frame-host" style={overview && overviewGeometry ? { height: overviewGeometry.height } : undefined}>
-        <BookFrame project={summary.id} view="present" query={query} title="Presentation artwork" presentation={view}
+        <BookFrame project={summary.id} view="present" query={query} title="Presentation artwork" presentation={view} presentationZoom={zoom.view}
           onGeometry={(next) => { if (overviewRef.current && next?.overview) setOverviewGeometry(next); }} onStatus={(status) => {
             if (status.state === 'ready') { setReady(true); setError(''); setStale(''); setTemplate(status.template); }
             else if (ready) setStale(status.message);
@@ -197,7 +200,8 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
         })}
       </div>
       {/* Above the spreads' frame, which stays ready for the first spread. */}
-      {cover && <div className={'presentation-cover' + (onCover ? '' : ' presentation-cover-hidden')} aria-hidden={!onCover || undefined}>
+      {cover && <div className={'presentation-cover' + (onCover ? '' : ' presentation-cover-hidden')} aria-hidden={!onCover || undefined}
+        style={{ transform: zoom.transform }}>
         <div className="presentation-cover-sheet" style={sheet ? { aspectRatio: sheet.width / sheet.height,
           width: 'min(100%, calc((100vh - 48px) * ' + sheet.width / sheet.height + '))' } : { width: '100%', height: '100%' }}>
           <BookFrame project={summary.id} view="cover" title="Presentation cover artwork" onStatus={(status) => {

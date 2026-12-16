@@ -164,5 +164,6 @@ export function usePresentationZoom({ host, enabled, swipe }: {
   }, [host]);
   const zoomed = view.scale > 1;
   return { zoomed, nativeZoomed, panning: zoomed && panning, reset, zoomBy, scale: view.scale,
+    view: zoomed ? { x: view.x, y: view.y, scale: view.scale } : undefined,
     transform: zoomed ? `translate(${view.x}px, ${view.y}px) scale(${view.scale})` : undefined };
 }

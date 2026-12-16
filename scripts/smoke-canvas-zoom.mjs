@@ -65,17 +65,29 @@ try {
       samples.push({ width: node.getBoundingClientRect().width,
         liveSrc: node.querySelector('iframe.canvas-live-frame[data-current]')?.getAttribute('src'),
         liveCount: node.querySelectorAll('iframe.canvas-live-frame').length,
-        sheetY: sheetBox.top, sheetHeight: sheetBox.height, scrollTop: canvas.scrollTop });
+        sheetX: sheetBox.left, sheetY: sheetBox.top, sheetWidth: sheetBox.width, sheetHeight: sheetBox.height, scrollTop: canvas.scrollTop });
     }
     return samples;
   }, { delta, steps, point });
+  // The last frame of a pinch's preview is where its laid out zoom shows the sheet: nothing jumps when it settles.
+  const landsWhereShown = async (samples, label) => {
+    await page.waitForFunction(() => !document.querySelector('.canvas .stage').style.transform);
+    await settled();
+    const shown = samples.at(-1), laid = await secondSheet.boundingBox();
+    const off = [laid.x - shown.sheetX, laid.y - shown.sheetY, laid.width - shown.sheetWidth, laid.height - shown.sheetHeight];
+    assert.ok(off.every(pixels => Math.abs(pixels) < 3), label + ' settles where its preview showed the sheet; off by ' + JSON.stringify(off.map(Math.round)));
+  };
   const samples = await sendPinch(-Math.log(2) / .01, 22);
+  await landsWhereShown(samples, 'Pinching in');
   assert.ok(samples.every(sample => sample.liveSrc === initialLiveSrc && sample.liveCount === 1), 'Pinching keeps the single live sheet iframe without reloading');
   assert.ok(samples.every((sample, i) => i === 0 || sample.width >= samples[i - 1].width), 'Zoom progresses without reversing');
   const strayed = samples.map(sample => sample.sheetY + sample.sheetHeight * fraction.y - point.y);
   assert.ok(strayed.every(pixels => Math.abs(pixels) < 3), 'The same position stays under the pointer throughout the pinch; off by ' +
     JSON.stringify(strayed.map(pixels => Math.round(pixels * 10) / 10)) + ' px, ' + JSON.stringify({ point, before, canvas: bounds, scroll: samples.map(({ scrollTop }) => Math.round(scrollTop)) }));
   await page.waitForFunction(width => Math.abs(document.querySelector('.canvas .stage').getBoundingClientRect().width / width - 2) < .01, original.stage);
+  // The pinch previews as a transform and is laid out once it pauses.
+  await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent === '200%' &&
+    !document.querySelector('.canvas .stage').style.transform);
   await settled();
   const after = await paperOnScreen();
   assert.ok(Math.abs(after.x + after.width * fraction.x - point.x) < 3, 'Pinch retains the horizontal pointer anchor');
@@ -97,6 +109,7 @@ try {
   // Pinching back through 100% keeps moving locally, even after navigating elsewhere while enlarged.
   await canvas.evaluate(node => { node.scrollTop += 600; });
   const crossing = await sendPinch(Math.log(2 / .99) / .01, 22);
+  await landsWhereShown(crossing, 'Pinching out below Fit');
   assert.ok(crossing.at(-1).width < original.stage, 'The pinch continues below Fit');
   assert.ok(Math.abs(crossing.at(-1).scrollTop - original.top) > 80, 'Crossing Fit does not jump back to the original reading position');
   await fit();
@@ -123,6 +136,67 @@ try {
   await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent === '120%');
   await menuAction(app, 'Zoom to Fit');
   await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent === 'Fit');
+  const stageTransform = () => page.evaluate(() => document.querySelector('.canvas .stage').style.transform);
+  // Actual Size mid-pinch: the unsettled pinch is laid out first, no preview is left behind, and Actual Size lands on
+  // the same zoom from any zoom (a sheet's width is linear in the zoom, not proportional to it).
+  const actualSize = () => app.evaluate(({ Menu, BrowserWindow }) => {
+    const item = Menu.getApplicationMenu().getMenuItemById('zoom-actual');
+    item.click(item, BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === 'imageflow://editor/'));
+  });
+  await actualSize();
+  await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent !== 'Fit');
+  await settled();
+  const actualLabel = await page.locator('.canvas-zoom-value').textContent();
+  // From the main process, so the command arrives while the pinch shows its preview and before it settles (140 ms).
+  const previewed = await app.evaluate(async ({ Menu, BrowserWindow }, point) => {
+    const window = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === 'imageflow://editor/');
+    window.webContents.sendInputEvent({ type: 'mouseWheel', x: Math.round(point.x), y: Math.round(point.y), deltaX: 0, deltaY: 40, modifiers: ['control'] });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const shown = await window.webContents.executeJavaScript("document.querySelector('.canvas .stage').style.transform");
+    const item = Menu.getApplicationMenu().getMenuItemById('zoom-actual');
+    item.click(item, window);
+    return shown;
+  }, point);
+  assert.ok(previewed.includes('scale'), 'The pinch shows its preview before the command: ' + previewed);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(await stageTransform(), '', 'Actual Size mid-pinch leaves no pinch preview');
+  assert.equal(await page.locator('.canvas-zoom-value').textContent(), actualLabel, 'Actual Size is the same zoom from any zoom');
+  await fit();
+
+  // A scroll right after a pinch keeps the pinch's pointer anchor through its layout.
+  const anchoredBefore = await paperOnScreen();
+  const anchoredFraction = { x: (point.x - anchoredBefore.x) / anchoredBefore.width, y: (point.y - anchoredBefore.y) / anchoredBefore.height };
+  await stage.evaluate(async (node, point) => {
+    for (let i = 0; i < 6; i++) {
+      node.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -10, clientX: point.x, clientY: point.y, bubbles: true, cancelable: true }));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    node.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, clientX: point.x, clientY: point.y, bubbles: true, cancelable: true }));
+  }, point);
+  await page.waitForFunction(() => document.querySelector('.canvas-zoom-value').textContent !== 'Fit' && !document.querySelector('.canvas .stage').style.transform);
+  await settled();
+  const anchoredAfter = await paperOnScreen();
+  assert.ok(Math.abs(anchoredAfter.x + anchoredAfter.width * anchoredFraction.x - point.x) < 3 &&
+    Math.abs(anchoredAfter.y + anchoredAfter.height * anchoredFraction.y - point.y) < 3, 'A scroll right after a pinch keeps its pointer anchor');
+  await fit();
+
+  // A pinch pushed past 300% responds as soon as it reverses, without first unwinding the excess.
+  const reversal = await stage.evaluate(async (node, point) => {
+    const send = async (deltaY, count) => {
+      for (let i = 0; i < count; i++) {
+        node.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY, clientX: point.x, clientY: point.y, bubbles: true, cancelable: true }));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      return node.getBoundingClientRect().width;
+    };
+    const limit = await send(-100, 12);
+    const reversed = await send(20, 2);
+    return { limit, reversed };
+  }, point);
+  assert.ok(reversal.reversed < reversal.limit * .9, 'Reversing a pinch at the zoom limit zooms out at once: ' + JSON.stringify(reversal));
+  await page.waitForFunction(() => !document.querySelector('.canvas .stage').style.transform);
+  await fit();
+
   // Grid layouts retain their fitted width and scale relative to that width too.
   await menuAction(app, 'Grid');
   await page.waitForSelector('.canvas-grid');

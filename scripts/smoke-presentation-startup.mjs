@@ -172,8 +172,14 @@ try {
       'Leaving overview restores full photo quality');
     // Pinch to zoom (UI-021): the artwork enlarges around the pointer, a two-finger swipe pans rather than turning the
     // spread, and ⌘0, a double-click, Escape and turning the spread each show it whole; a second Escape still ends it.
-    const transform = () => page.locator('.presentation-stage').evaluate((stage) => stage.style.transform);
-    const zoomedTo = (zoomed) => page.waitForFunction((zoomed) => document.querySelector('.presentation-stage').style.transform.includes('scale') === zoomed, zoomed);
+    // The spreads' frame scales its own artwork, so it draws all of it (Presentation.tsx).
+    const transform = () => proof.locator('.if-presentation').evaluate((stage) => stage.style.transform);
+    const until = async (test, what) => {
+      for (const started = Date.now(); !test(await transform()); await new Promise((resolve) => setTimeout(resolve, 25))) {
+        assert.ok(Date.now() - started < 10000, what);
+      }
+    };
+    const zoomedTo = (zoomed) => until((value) => value.includes('scale') === zoomed, 'The presentation is ' + (zoomed ? 'zoomed' : 'whole'));
     const wheel = (init) => page.locator('.presentation').evaluate((host, init) => host.dispatchEvent(new WheelEvent('wheel',
       { clientX: 200, clientY: 150, bubbles: true, cancelable: true, ...init })), init);
     const pinch = async () => { await wheel({ ctrlKey: true, deltaY: -100 }); await zoomedTo(true); };
@@ -181,7 +187,7 @@ try {
     await pinch();
     const before = await transform();
     await wheel({ deltaX: -100 });
-    await page.waitForFunction((before) => document.querySelector('.presentation-stage').style.transform !== before, before);
+    await until((value) => value !== before, 'A two-finger swipe pans the zoomed presentation');
     await showing('p39');
     await page.keyboard.press('Meta+0');
     await zoomedTo(false);
