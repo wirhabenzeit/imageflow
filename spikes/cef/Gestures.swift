@@ -66,6 +66,18 @@ final class GestureBench {
         case "geometry": reply(geometry())
         case "prepare": prepare(command)
         case "run": run(command["ticks"] as? [[String: Any]] ?? [])
+        case "eval":
+            // Runs a script in the embedded editor and replies with its result (probes of the editor's own frames).
+            guard let app, let browser = app.browser else { return reply(["error": "no editor"]) }
+            let script = command["script"] as? String ?? ""
+            Task { @MainActor in
+                do { self.reply(["result": try await app.cefEvaluate(browser, script) ?? NSNull()]) }
+                catch { self.reply(["error": "\(error)"]) }
+            }
+        case "editor":
+            // Experiments: hide or show the embedded editor's view.
+            app?.browser?.isHidden = command["hidden"] as? Bool ?? false
+            reply(["hidden": app?.browser?.isHidden ?? false])
         default: reply(["error": "unknown command " + name])
         }
     }

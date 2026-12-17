@@ -26,6 +26,7 @@ bash spikes/cef/build.sh
 node spikes/canvas-bench/bench.mjs                  # both apps, every scenario, 3 repetitions
 node spikes/canvas-bench/bench.mjs --reps 1 --only pinch native
 node spikes/canvas-bench/bench.mjs --dry            # checks the drivers without recording; works while locked
+node spikes/canvas-bench/stall-probe.mjs --wait-disconnect   # the window-stall probe; see "What the numbers say"
 ```
 
 **Permissions:**
@@ -121,9 +122,11 @@ Medians of 3 repetitions. Drift below 2 pt is within the tracker's noise. Every 
 | scroll | native | 142 / 146 | 4 | 36.6 | 11.6 | 4.7 | | | |
 | scroll, editor stall | electron | 111 / 146 | 5 | 503.8 | 37.5 | 16.6 | | | |
 | scroll, editor stall | native | 141 / 146 | 5 | 35 | 29.3 | 5.3 | | | |
-| scroll, service stall | native | 101 / 146 | 21 | 236.8 | 7.4 | 0 | | | |
+| scroll, service stall ¹ | native | 101 / 146 | 21 | 236.8 | 7.4 | 0 | | | |
 | resize | electron | 117 / 120 | 3 | 30.4 | 30.4 | 21.9 | | | 13.5 |
 | resize | native | 117 / 120 | 2 | 37 | 37 | 12.9 | | | 0 |
+
+¹ Recorded after a Screen Sharing viewer disconnected, which most likely caused its stalls (below). It needs a rerun.
 
 Neither app showed a blank cached sheet on revisits (blank time 0 in every scroll run). Electron only has artwork for sheets it has already shown once.
 
@@ -142,12 +145,18 @@ None of these is a large margin.
 - **Electron, live-sheet stall:** stalling only the live-sheet frame drops frames with gaps of about 83 ms. That looks like Chromium waiting for the frame's new surface up to its deadline.
 - **Native, editor stall:** no effect.
 
-**The embedded CEF view can stall the whole native window.**
-- **What happens:** after the Node service was stopped for 500 ms, the window stopped presenting for about 236 ms once a second, for the rest of the run.
+**The once-a-second window stalls are most likely an artifact of Screen Sharing, not of the native app.**
+- **What was seen:** in two runs, the window stopped presenting for about 236 ms once a second. It was first read as the Node service stall, or the hidden editor, stalling the window through CEF.
 - **Not the main thread:** the driver kept applying input on time throughout, so the app's main thread kept running.
-- **Same pattern:** the editor's view hidden with `CANVAS_HIDE_EDITOR=1` shows the same once-a-second stall.
-- **Likely cause, not yet confirmed:** the window's commits waiting on CEF's compositor.
-- **Why it matters:** native isolation from a renderer is not complete. This has to be understood before relying on it.
+- **The stall doesn't cause it:**
+  - The pattern starts on a fixed 1 s beat, sometimes before the stall, and keeps going after it.
+  - In the same state the window was also re-presented every refresh with identical pixels, which a normal run doesn't do (about 110 identical frames per run against 5).
+  - `stall-probe.mjs` repeats the service stall, the editor stall and the hidden editor on demand, with the benchmark's fling and with a slow continuous scroll. None of these reproduces it.
+- **What it lines up with:** the Mac was driven over Screen Sharing.
+  - Every affected recording started after a remote viewer had disconnected: 14:07:14 and 14:14:16 local time in `pmset -g log`. That includes every scroll run of the hidden-editor run and the last three runs of the main one.
+  - Every recording made with a viewer connected is clean. That includes earlier runs of the same scenarios and the probes.
+- **Still to confirm:** `stall-probe.mjs --wait-disconnect` records a plain AppKit window (`Control.swift`, no CEF and no Node) and the native canvas before and after a viewer disconnects.
+  - If the plain window stalls too, the cause is the system state after Screen Sharing. The service-stall row above should then be rerun, not read as a result.
 
 **Pinch drift:**
 - **Both apps:** the point under the pointer holds (Electron 1.4 pt; native 4.5 pt, just above the tracker's noise).
@@ -171,4 +180,5 @@ None of these is a large margin.
   - in the native canvas, the embedded CEF view would take the magnify event itself. It needs a magnify monitor like the wheel monitor in `main.swift`.
 - **Divider drags:** the native spike has no side panels, so divider drags are not compared.
 - **Two windows:** Electron has panels beside the canvas, so its canvas and sheets are smaller. Both windows are the same size.
+- **Screen Sharing:** run the benchmark with a viewer connected, or with none since the Mac was last unlocked at its own keyboard. After a viewer disconnects, recordings show once-a-second stalls that most likely come from that state.
 - **Locked screen:** while the screen is locked, the window server reports windows at 0.9 of their size. The analyzer maps points through the content rectangle, so the capture's scale doesn't matter.
