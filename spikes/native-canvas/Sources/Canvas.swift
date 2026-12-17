@@ -300,7 +300,7 @@ final class SheetImageCache {
     /// Keeps only cached images belonging to the given sheets and evicts the rest.
     func retain(itemIDs: Set<UUID>) {
         retainedItemIDs = itemIDs
-        for key in images.keys where !itemIDs.contains(key.itemID) {
+        for key in Array(images.keys) where !itemIDs.contains(key.itemID) {
             images.removeValue(forKey: key)
             lastUse.removeValue(forKey: key)
         }
@@ -310,6 +310,25 @@ final class SheetImageCache {
         guard let image = images[key] else { return nil }
         touch(key)
         return image
+    }
+
+    /// Closest decoded bucket for an item, used while a new bucket decodes so
+    /// motion never falls back to a placeholder for an already decoded sheet.
+    func nearestImage(for itemID: UUID, near bucket: Int) -> CGImage? {
+        var bestKey: Key?
+        var bestImage: CGImage?
+        var bestDistance = Int.max
+        for (key, image) in images where key.itemID == itemID {
+            let distance = abs(key.bucket - bucket)
+            if distance < bestDistance || (distance == bestDistance && key.bucket > (bestKey?.bucket ?? 0)) {
+                bestKey = key
+                bestImage = image
+                bestDistance = distance
+            }
+        }
+        guard let bestKey else { return nil }
+        touch(bestKey)
+        return bestImage
     }
 
     /// Returns a cached image immediately, or starts an asynchronous decode and
@@ -388,6 +407,7 @@ final class CanvasScrollView: NSScrollView {
     var onViewportChange: (() -> Void)?
 
     private var isUpdatingLayout = false
+    private var lastClipOrigin = CGPoint.zero
     private var clipObservation: NSObjectProtocol?
     private var windowObservations: [NSObjectProtocol] = []
 
@@ -423,13 +443,22 @@ final class CanvasScrollView: NSScrollView {
         magnification = 1.0
         documentView = document
 
+        lastClipOrigin = contentView.bounds.origin
         contentView.postsBoundsChangedNotifications = true
         clipObservation = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: contentView,
             queue: nil
         ) { [weak self] _ in
-            self?.notifyViewportChange()
+            guard let self else { return }
+            let origin = self.contentView.bounds.origin
+            let moved = abs(origin.x - self.lastClipOrigin.x) > 0.01
+                || abs(origin.y - self.lastClipOrigin.y) > 0.01
+            self.lastClipOrigin = origin
+            if moved && !self.isUpdatingLayout {
+                self.document.scrollDidChange()
+            }
+            self.notifyViewportChange()
         }
     }
 
@@ -578,7 +607,7 @@ final class CanvasScrollView: NSScrollView {
         let constrained = clipView.constrainBoundsRect(proposed)
         clipView.scroll(to: constrained.origin)
         reflectScrolledClipView(clipView)
-        document.magnificationDidChange()
+        document.magnificationDidChange(interactive: false)
         isUpdatingLayout = previous
         if !previous {
             notifyViewportChange()
@@ -640,6 +669,7 @@ final class SheetDocumentView: NSView {
     private(set) var sheetFrames: [CGRect] = []
     /// Sheets last drawn as a placeholder because their preview was not decoded yet (the gesture benchmark counts them).
     private(set) var placeholders = Set<Int>()
+    private var retainedItemIDs: Set<UUID>?
 
     private let horizontalPadding: CGFloat = 24
     private let verticalPadding: CGFloat = 24
@@ -773,8 +803,46 @@ final class SheetDocumentView: NSView {
         return CGPoint(x: frame.minX + anchor.u * frame.width, y: frame.minY + anchor.v * frame.height)
     }
 
-    func magnificationDidChange() {
-        needsDisplay = true
+    private var isFastMotion = false
+    private var usedFastMotionDrawing = false
+    private var settleToken = 0
+    private static let settleDelay: TimeInterval = 0.12
+
+    private func scheduleMotionSettle() {
+        isFastMotion = true
+        settleToken &+= 1
+        let token = settleToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleDelay) { [weak self] in
+            guard let self, self.settleToken == token else { return }
+            self.isFastMotion = false
+            guard self.usedFastMotionDrawing else { return }
+            self.usedFastMotionDrawing = false
+            // Redraw the live viewport after motion so low-quality edge pixels
+            // and skipped intermediate thumbnail buckets are both replaced.
+            let visible = self.visibleRect
+            if !visible.isEmpty { self.setNeedsDisplay(visible) }
+        }
+    }
+
+    /// Interactive pinch steps redraw only the visible region. Pinch and active
+    /// scrolling use fast interpolation until the gesture pauses, then redraw
+    /// the full viewport at high quality and request the final bucket.
+    func magnificationDidChange(interactive: Bool = true) {
+        guard interactive else {
+            settleToken &+= 1
+            isFastMotion = false
+            usedFastMotionDrawing = false
+            let visible = visibleRect
+            if !visible.isEmpty { setNeedsDisplay(visible) }
+            return
+        }
+        scheduleMotionSettle()
+        let visible = visibleRect
+        if !visible.isEmpty { setNeedsDisplay(visible) }
+    }
+
+    func scrollDidChange() {
+        scheduleMotionSettle()
     }
 
     // MARK: - Geometry helpers
@@ -821,10 +889,11 @@ final class SheetDocumentView: NSView {
     // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        let dirty = dirtyRect.intersection(visibleRect)
-        guard !dirty.isEmpty else { return }
-
         let visible = visibleRect
+        let dirty = dirtyRect.intersection(visible)
+        guard !dirty.isEmpty else { return }
+        if isFastMotion { usedFastMotionDrawing = true }
+
         let cache = SheetImageCache.shared
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let magnification = enclosingScrollView?.magnification ?? 1
@@ -832,9 +901,11 @@ final class SheetDocumentView: NSView {
 
         // Retain the visible sheets plus one neighbour on each side; evict the rest.
         var visibleIndices: [Int] = []
-        for (index, frame) in sheetFrames.enumerated()
-            where index < sheets.count && frame.intersects(visible) {
-            visibleIndices.append(index)
+        for (index, frame) in sheetFrames.enumerated() where index < sheets.count {
+            let checkRect = index == selection
+                ? frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
+                : frame
+            if checkRect.intersects(visible) { visibleIndices.append(index) }
         }
         var keepIndices = Set<Int>()
         if let first = visibleIndices.first, let last = visibleIndices.last {
@@ -848,19 +919,28 @@ final class SheetDocumentView: NSView {
         for index in keepIndices where index < sheets.count {
             keepIDs.insert(sheets[index].id)
         }
-        cache.retain(itemIDs: keepIDs)
-
-        // Start decoding visible sheets and their immediate neighbours early.
-        for index in keepIndices.sorted() where index < sheetFrames.count {
-            let frame = sheetFrames[index]
-            guard frame.width > 0 else { continue }
-            let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
-            if cache.image(for: SheetImageCache.Key(itemID: sheets[index].id, bucket: bucket)) == nil {
-                requestThumbnail(index: index, bucket: bucket, cache: cache)
-            }
+        // Skip the cache scan while the viewport still retains the same sheets.
+        if retainedItemIDs != keepIDs {
+            retainedItemIDs = keepIDs
+            cache.retain(itemIDs: keepIDs)
         }
 
-        for (index, sheet) in sheets.enumerated() where index < sheetFrames.count {
+        // Start decoding visible sheets and their immediate neighbours early.
+        // During motion, reuse whatever bucket is already decoded and defer
+        // intermediate buckets; the settle redraw requests the final one.
+        for index in keepIndices.sorted() where index < sheetFrames.count && index < sheets.count {
+            let frame = sheetFrames[index]
+            guard frame.width > 0 else { continue }
+            let sheet = sheets[index]
+            let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
+            let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
+            if cache.image(for: key) != nil { continue }
+            if isFastMotion && cache.nearestImage(for: sheet.id, near: bucket) != nil { continue }
+            requestThumbnail(index: index, bucket: bucket, cache: cache)
+        }
+
+        for index in visibleIndices {
+            let sheet = sheets[index]
             let frame = sheetFrames[index]
             let highlightFrame = frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
             let checkRect = index == selection ? highlightFrame : frame
@@ -868,7 +948,15 @@ final class SheetDocumentView: NSView {
 
             let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
             let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
-            if let cgImage = cache.image(for: key) ?? requestThumbnail(index: index, bucket: bucket, cache: cache) {
+            if let cgImage = cache.image(for: key) {
+                drawThumbnail(cgImage, in: frame)
+                placeholders.remove(index)
+            } else if let fallback = cache.nearestImage(for: sheet.id, near: bucket) {
+                // Keep the already decoded sheet visible while the sharper
+                // target bucket decodes; its completion redraws this sheet.
+                drawThumbnail(fallback, in: frame)
+                placeholders.remove(index)
+            } else if let cgImage = requestThumbnail(index: index, bucket: bucket, cache: cache) {
                 drawThumbnail(cgImage, in: frame)
                 placeholders.remove(index)
             } else {
@@ -901,7 +989,8 @@ final class SheetDocumentView: NSView {
     private func drawThumbnail(_ image: CGImage, in frame: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
-        context.interpolationQuality = .high
+        // Full-quality resampling is restored as soon as motion pauses.
+        context.interpolationQuality = isFastMotion ? .low : .high
         context.translateBy(x: frame.minX, y: frame.maxY)
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(origin: .zero, size: frame.size))
