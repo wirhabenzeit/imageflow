@@ -24,6 +24,7 @@ IOSurface removed the sampled main-thread image preparation work in two traces. 
 - [Core Animation previews](CoreAnimation.md) compares persistent layers with the bitmap path and Electron.
 - [Instruments profiling](Instruments.md) identifies synchronous image copies during layer commits.
 - [Preview buffers and return-scroll caching](PreviewBuffers.md) lists the environment flags, recording results and profiling data for each variant.
+- [Local display follow-up](LocalDisplay.md) repeats ordinary gestures without Screen Sharing and separates those results from the decision about resizing and sidebar interactions.
 
 ## Running it
 
