@@ -188,7 +188,8 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
     // Option is allowed: German and Swiss layouts, among others, type the brackets with it.
     else if (turn && (event.key === '[' || event.key === ']') && !event.metaKey && !event.ctrlKey) {
       // A pending gesture saves first, so the turn applies to the crop on screen and is its own Undo step.
-      if (pending.current) commit();
+      if (drag.current) pointerUp();
+      else if (pending.current) commit();
       turn(event.key === '[' ? 'left' : 'right');
     }
     else if (plain && (event.key === '+' || event.key === '=')) {
