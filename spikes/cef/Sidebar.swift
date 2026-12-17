@@ -33,7 +33,9 @@ private func sidebarDecodeThumbnail(url: URL, maxPixelSize: Int) -> CGImage? {
 /// Bounded LRU keyed by `SheetItem.id`. Revisions create new identities, so a replaced
 /// sheet can never pick up the previous revision's image. Duplicate requests are coalesced.
 @MainActor
-private final class SidebarThumbnailStore {
+final class SidebarThumbnailStore {
+    /// Tiles configured without decoded artwork, cumulative (tests check it does not grow when previews are replaced).
+    var blankedTiles = 0
     static let shared = SidebarThumbnailStore()
 
     private let decodeQueue = DispatchQueue(
@@ -60,6 +62,14 @@ private final class SidebarThumbnailStore {
 
     func hasFailed(_ id: UUID) -> Bool {
         failed.contains(id)
+    }
+
+    /// Decodes a replacement before it is shown, so a tile never drops its old artwork for a loading state.
+    func prepare(_ item: SheetItem) async {
+        guard cachedImage(for: item.id) == nil, item.isReadable else { return }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            request(item: item) { _ in done.resume() }
+        }
     }
 
     /// Returns immediately for cached or failed items. Otherwise calls `completion`
@@ -1527,6 +1537,7 @@ private final class SidebarTileCell: NSTableCellView {
         } else if SidebarThumbnailStore.shared.hasFailed(item.id) {
             thumbnailView.loadState = failureState
         } else {
+            SidebarThumbnailStore.shared.blankedTiles += 1
             SidebarThumbnailStore.shared.request(item: item) { [weak self] image in
                 guard let self, self.itemID == item.id else { return }
                 self.thumbnailView.image = image

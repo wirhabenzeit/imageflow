@@ -1,6 +1,21 @@
 import AppKit
 
 extension CanvasApp {
+    /// Decodes a replacement preview for the canvas and the sidebar before it is swapped in.
+    /// Each SheetItem has a fresh ID, so without this both views show a placeholder until decoding finishes.
+    func prepareReplacement(_ item: SheetItem, at index: Int) async {
+        #if !WEBKIT
+        if sidebar != nil { await SidebarThumbnailStore.shared.prepare(item) }
+        #endif
+        // Last, with no suspension before the caller installs the item: any canvas draw
+        // evicts images whose ID is not yet in `sheets`.
+        let document = canvas.document
+        if document.sheetFrames.indices.contains(index), document.sheetFrames[index].intersects(document.visibleRect) {
+            let pixels = document.sheetFrames[index].width * window.backingScaleFactor * canvas.magnification
+            await SheetImageCache.shared.prepareReplacement(item, pixelWidth: pixels)
+        }
+    }
+
     func previewFile(_ index: Int) -> URL {
         #if !WEBKIT
         if let ids = sidebar?.state?.ids, ids.indices.contains(index) {
@@ -103,7 +118,11 @@ extension CanvasApp {
                 if let identity = cache.identity {
                     _ = storePreviewInCache(png, index: index, spread: spread(ofPreviewURL: urls[index]), identity: identity)
                 }
-                document.sheets[index] = SheetItem(url: file)
+                let item = SheetItem(url: file)
+                await prepareReplacement(item, at: index)
+                if Task.isCancelled { throw CancellationError() }
+                guard previewURLs[index] == urls[index] else { continue }
+                document.sheets[index] = item
                 #if !WEBKIT
                 sidebar?.previewReady(index)
                 #endif

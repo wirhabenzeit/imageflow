@@ -332,6 +332,18 @@ final class SheetImageCache {
         }
     }
 
+    /// The cached size of this sheet closest to `bucket`, preferring larger ones. Drawn while the exact size decodes
+    /// (for example after a resize changes the bucket), so the sheet never falls back to a placeholder.
+    func nearestImage(for id: UUID, bucket: Int) -> CGImage? {
+        let keys = images.keys.filter { $0.itemID == id }
+        guard let key = keys.min(by: { a, b in
+            let da = a.bucket >= bucket ? a.bucket - bucket : (bucket - a.bucket) * 4
+            let db = b.bucket >= bucket ? b.bucket - bucket : (bucket - b.bucket) * 4
+            return da < db
+        }) else { return nil }
+        return images[key]
+    }
+
     func image(for key: Key) -> CGImage? {
         guard let image = images[key] else { return nil }
         touch(key)
@@ -871,6 +883,8 @@ final class SheetDocumentView: NSView {
     private(set) var sheetFrames: [CGRect] = []
     /// Sheets last drawn as a placeholder because their preview was not decoded yet (the gesture benchmark counts them).
     private(set) var placeholders = Set<Int>()
+    /// Placeholder rectangles drawn to the screen, cumulative (tests check it does not grow when previews are replaced).
+    private(set) var placeholderDraws = 0
 
     private let horizontalPadding: CGFloat = 24
     private let verticalPadding: CGFloat = 24
@@ -1357,11 +1371,18 @@ final class SheetDocumentView: NSView {
 
             let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
             let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
-            if let cgImage = cache.image(for: key) ?? requestThumbnail(index: index, bucket: bucket, cache: cache) {
+            if let cgImage = cache.image(for: key) ?? requestThumbnail(index: index, bucket: bucket, cache: cache)
+                ?? cache.nearestImage(for: sheet.id, bucket: bucket) {
                 drawThumbnail(cgImage, in: frame)
                 placeholders.remove(index)
             } else {
                 placeholders.insert(index)
+                if NSGraphicsContext.current?.isDrawingToScreen == true {
+                    placeholderDraws += 1
+                    if ProcessInfo.processInfo.environment["CANVAS_TRACE_PLACEHOLDERS"] == "1" {
+                        fputs("PLACEHOLDER sheet \(index + 1) id \(sheet.id.uuidString.prefix(8))\n", stderr)
+                    }
+                }
                 NSColor.quaternaryLabelColor.setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
             }

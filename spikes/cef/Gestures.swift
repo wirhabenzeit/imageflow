@@ -97,7 +97,8 @@ final class GestureBench {
                    "rendered": app.previewTask == nil && document.sheets.allSatisfy { $0.isReadable },
                    "aligned": document.sheetFrames.indices.contains(app.requested) &&
                        app.browser?.frame == document.sheetFrames[app.requested],
-                   "items": document.sheets.map { $0.id.uuidString }, "status": app.status.stringValue])
+                   "items": document.sheets.map { $0.id.uuidString }, "status": app.status.stringValue,
+                   "placeholderDraws": document.placeholderDraws, "blankedTiles": SidebarThumbnailStore.shared.blankedTiles])
         case "prepare": prepare(command)
         case "run": run(command["ticks"] as? [[String: Any]] ?? [])
         case "eval":

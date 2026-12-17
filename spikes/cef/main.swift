@@ -982,11 +982,7 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                 try? data.write(to: URL(fileURLWithPath: dump).appendingPathComponent(String(format: "live-%03d.png", index + 1)))
                             }
                             let item = SheetItem(url: file)
-                            let frame = self.canvas.document.sheetFrames[index]
-                            if frame.intersects(self.canvas.document.visibleRect) {
-                                let pixels = frame.width * self.window.backingScaleFactor * self.canvas.magnification
-                                await SheetImageCache.shared.prepareReplacement(item, pixelWidth: pixels)
-                            }
+                            await self.prepareReplacement(item, at: index)
                             self.canvas.document.sheets[index] = item
                             #if !WEBKIT
                             self.sidebar?.previewReady(index)

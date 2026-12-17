@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const dir = await mkdtemp(join(tmpdir(), 'imageflow-sidebar-'));
 const child = spawn(resolve('.build/cef-canvas/CanvasCEF.app/Contents/MacOS/CanvasCEF'),
   [dir, process.execPath, resolve('spikes/node-service/worker.mjs'), '--use-mock-keychain', '--disable-background-networking'],
-  { env: { ...process.env, CANVAS_SIDEBAR: '1', CANVAS_GESTURES: '1', CANVAS_PREVIEW_CACHE: join(dir, 'cache') },
+  { env: { ...process.env, CANVAS_SIDEBAR: '1', CANVAS_GESTURES: '1', CANVAS_TRACE_PLACEHOLDERS: '1', CANVAS_PREVIEW_CACHE: join(dir, 'cache') },
     stdio: ['pipe', 'ignore', 'pipe'], detached: true });
 const output = createInterface({ input: child.stderr });
 const exited = new Promise(resolve => child.once('exit', resolve));
@@ -65,25 +65,33 @@ try {
   assert.ok(Math.abs((await action('toggle')).width - resized.width) < 2);
   await settled();
 
+  // From here on every preview replacement must be decoded before it is shown:
+  // no placeholder on the canvas and no tile dropping to its loading state.
+  const blanks = await settled();
+  const noFlicker = (state, step) => {
+    assert.equal(state.placeholderDraws, blanks.placeholderDraws, step + ': canvas drew a placeholder');
+    assert.equal(state.blankedTiles, blanks.blankedTiles, step + ': sidebar tile lost its artwork');
+    return state;
+  };
   const expected = initial.ids.slice();
   expected.splice(sheet + 1, 0, expected.splice(sheet, 1)[0]);
   await action('move', { sheet, target: sheet + 1 });
-  const moved = await settled();
+  const moved = noFlicker(await settled(), 'move');
   assert.deepEqual(moved.ids, expected);
   assert.equal(moved.selection, sheet + 1);
   assert.ok(moved.undo);
   await action('undo');
-  const undone = await settled();
+  const undone = noFlicker(await settled(), 'undo');
   assert.deepEqual(undone.ids, initial.ids);
   assert.ok(undone.redo);
   await action('redo');
-  assert.deepEqual((await settled()).ids, expected);
+  assert.deepEqual(noFlicker(await settled(), 'redo').ids, expected);
   const swap = moved.swappable.indexOf(true);
   assert.ok(swap >= 0, 'no editable facing-page spread');
   await action('select', { sheet: swap });
   const before = await settled();
   await action('swap', { sheet: swap });
-  const after = await settled();
+  const after = noFlicker(await settled(), 'swap');
   assert.equal(after.selection, swap);
   assert.notEqual(after.items[swap], before.items[swap]);
   assert.notEqual(after.revision, before.revision);
