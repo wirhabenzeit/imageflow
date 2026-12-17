@@ -126,7 +126,15 @@ Medians of 3 repetitions. Drift below 2 pt is within the tracker's noise. Every 
 | resize | electron | 117 / 120 | 3 | 30.4 | 30.4 | 21.9 | | | 13.5 |
 | resize | native | 117 / 120 | 2 | 37 | 37 | 12.9 | | | 0 |
 
-¹ Recorded after a Screen Sharing viewer disconnected, which most likely caused its stalls (below). It needs a rerun.
+¹ Recorded after a Screen Sharing viewer disconnected, which most likely caused its stalls (below). The rerun has no 236 ms stalls. In that rerun every scroll scenario was slower than in the run above, plain scroll included, so it is only comparable with itself. Medians of 3, from `2026-12-17T14-06-58-678Z`, with a viewer connected:
+
+| Scenario (native, rerun) | Frames / ticks | Hitches | Worst gap ms | First frame ms |
+|---|---:|---:|---:|---:|
+| scroll | 128 / 146 | 16 | 53.7 | 23.8 |
+| scroll, editor stall | 127 / 146 | 19 | 53.7 | 9.7 |
+| scroll, service stall | 131 / 146 | 14 | 52.5 | 7.9 |
+
+The service stall costs nothing over plain scrolling.
 
 Neither app showed a blank cached sheet on revisits (blank time 0 in every scroll run). Electron only has artwork for sheets it has already shown once.
 
@@ -160,6 +168,7 @@ None of these is a large margin.
   - The plain window drew 353–357 of about 355 refreshes. The native canvas drew 352–358 of 360 scrolling, with single missed refreshes of 30–35 ms.
   - Hiding the editor's view is a separate, milder effect. With it hidden, and in one run also after showing it again, the canvas missed one refresh every 70–130 ms (310 and 321 of 360). In an earlier probe the same steps missed only 6. Hiding the view isn't part of the product, but this needs a look if the editor's view is ever hidden while the canvas scrolls.
   - A disconnect now locks the Mac within seconds, so nothing could be recorded after one.
+- **Rerun of the service stall with a viewer connected:** no once-a-second stalls; it scrolls as well as plain scrolling in the same session (table above).
 - **Still to confirm:** `stall-probe.mjs --wait-disconnect` records a plain AppKit window (`Control.swift`, no CEF and no Node) and the native canvas before and after a viewer disconnects.
   - If the plain window stalls too, the cause is the system state after Screen Sharing. The service-stall row above should then be rerun, not read as a result.
 
