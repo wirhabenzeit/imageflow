@@ -199,7 +199,31 @@ export async function checkFlow(app, root) {
     const emptyKeptViolations = edgeViolations(intro + '<p class="date" data-keep-next></p><h3>Day Two</h3>' + body);
     const divFollowerViolations = edgeViolations(intro + '<h3 data-keep-next>Day Two</h3><div class="callout">' + 'Text directly inside a div element without a paragraph wrapper. '.repeat(4) + '</div>');
     const wrappedViolations = edgeViolations(intro + '<section class="day"><h2>Day Two</h2>' + body + '</section>');
-    return { failures, kept, unkept, marks, emptyKeptViolations, divFollowerViolations, wrappedViolations };
+    // A line that does not wrap, in the middle of a box whose following paragraphs fit: the box overflows all the same,
+    // so the wide paragraph moves on and the first box keeps its intro instead of clipping or emptying.
+    const wideCase = (markup) => {
+      document.body.replaceChildren();
+      const wideBoxes = [0, 1].map(() => {
+        const host = document.createElement('div');
+        host.className = 'host';
+        host.style.height = '64mm';
+        const box = document.createElement('div');
+        box.className = 'box';
+        Object.assign(box.style, { left: '0', top: '0', width: '60mm', height: '60mm' });
+        host.append(box);
+        document.body.append(host);
+        return box;
+      });
+      flow.run(markup, wideBoxes, 'columns');
+      return {
+        clipped: wideBoxes[0].scrollWidth > wideBoxes[0].clientWidth + 1,
+        keptIntro: wideBoxes[0].textContent.trim() === 'Short intro.',
+      };
+    };
+    const wide = wideCase('<p>Short intro.</p><p style="white-space: nowrap">' + 'A line that never wraps. '.repeat(12) + '</p><p>End.</p>');
+    const wideWithLongTail = wideCase('<p>Short intro.</p><p style="white-space: nowrap">' + 'A line that never wraps. '.repeat(4) +
+      '</p><p>' + 'Normal text that wraps cleanly inside the box after the wide line. '.repeat(5) + '</p>');
+    return { failures, kept, unkept, marks, emptyKeptViolations, divFollowerViolations, wrappedViolations, wide, wideWithLongTail };
   }, source);
   await page.close();
   assert.deepEqual(composed.failures, [], 'Randomized chains of a composed text');
@@ -209,5 +233,7 @@ export async function checkFlow(app, root) {
   assert.equal(composed.emptyKeptViolations, 0, 'Empty [data-keep-next] element stranded the following heading');
   assert.equal(composed.divFollowerViolations, 0, 'Kept heading stranded before a non-paragraph <div>');
   assert.equal(composed.wrappedViolations, 0, 'Heading inside a wrapper <section> stranded at end of box');
+  assert.deepEqual(composed.wide, { clipped: false, keptIntro: true }, 'A line that does not wrap stayed clipped or emptied the first box');
+  assert.deepEqual(composed.wideWithLongTail, { clipped: false, keptIntro: true }, 'A wide line followed by longer fitting text stayed clipped or emptied the first box');
   console.log('60 randomized composed-text flow checks passed.');
 }

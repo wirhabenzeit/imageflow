@@ -3,9 +3,10 @@
 // Two strategies decide where a box's content ends:
 //   "measure": lay the content out normally and find the first line below the box bottom,
 //              then apply orphan, widow, and keep-with-next rules in JavaScript.
-//   "columns": make the box a multi-column container of the same size and let Chrome's
+//   "columns": make the box a multi-column container of the same size and let the browser's
 //              fragmentation engine break the content; the break is the first character
-//              that lands in an overflow column. CSS orphans/widows/break-* rules apply.
+//              that lands outside the box: in an overflow column, or below it. CSS
+//              orphans/widows/break-* rules apply.
 // Both then split the DOM at that character with Range.extractContents(), which clones
 // partially selected ancestors, so inline formatting and list structure carry over.
 export const flow = (() => {
@@ -281,17 +282,80 @@ export const flow = (() => {
     return p >= index.total ? null : p;
   }
 
-  // "columns": first character that Chrome placed in an overflow column.
-  function columnsBreak(box, index) {
-    const left = box.getBoundingClientRect().left;
-    const rtl = getComputedStyle(box).direction === 'rtl';
-    const p = firstMatching(index, (rect) => !rect ||
-      (rtl ? rect.right < left - EPS : rect.left > left + box.clientWidth + EPS));
-    return p >= index.total ? null : p;
+  // The box's content area in client coordinates, and whether a rectangle lies outside it. Content flows down and
+  // then along the inline direction (into overflow columns), so for a right-to-left box overflow is to the left.
+  // Horizontal overhang allows the same 1 px slack as scrollWidth > clientWidth + 1 so sub-pixel italic overhang
+  // does not trip a false positive when WebKit opens a phantom overflow column.
+  function contentArea(box) {
+    const rect = box.getBoundingClientRect();
+    const left = rect.left + box.clientLeft;
+    const top = rect.top + box.clientTop;
+    return { left, top, right: left + box.clientWidth, bottom: top + box.clientHeight, rtl: getComputedStyle(box).direction === 'rtl' };
+  }
+  const outside = (area, rect, vertical, horizontal) => !!rect && (
+    (vertical && rect.bottom > area.bottom + EPS) ||
+    (horizontal && (area.rtl
+      ? rect.right < area.left - EPS || rect.left < area.left - 1
+      : rect.left > area.right + EPS || rect.right > area.right + 1))
+  );
+
+  // Fallback scan when binary search misses: a non-wrapping line in the middle of a box breaks monotonicity when
+  // fitting text follows it, and a character straddling the edge fails rect.left > area.right + EPS.
+  function firstOutside(index, area, vertical, horizontal) {
+    for (let n = 0; n < index.nodes.length; n++) {
+      const node = index.nodes[n];
+      if (!/\S/.test(node.data)) continue;
+      range.selectNodeContents(node);
+      if (![...range.getClientRects()].some((r) => r.width > 0 && r.height > 0 && outside(area, r, vertical, horizontal))) continue;
+      for (let offset = 0; offset < node.data.length; offset++) {
+        if (!/\S/.test(node.data[offset])) continue;
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 1);
+        const r = range.getClientRects()[0];
+        if (r && r.height > 0 && outside(area, r, vertical, horizontal)) return index.starts[n] + offset;
+      }
+    }
+    return null;
   }
 
+  // "columns": first character the browser placed outside the box: in an overflow column, or below the box (WebKit lays
+  // what follows a head that spans the columns out in a row of columns under it).
+  function columnsBreak(box, index) {
+    const area = contentArea(box);
+    const vertical = box.scrollHeight > box.clientHeight + 1;
+    const horizontal = box.scrollWidth > box.clientWidth + 1;
+    const p = firstMatching(index, (rect) => !rect ||
+      (vertical && rect.bottom > area.bottom + EPS) ||
+      (horizontal && (area.rtl ? rect.right < area.left - EPS : rect.left > area.right + EPS)));
+    if (p < index.total) return p;
+    return firstOutside(index, area, vertical, horizontal);
+  }
+
+  // Whether any of the box's content shows outside it on an axis that actually scrolled: a line of text (one rectangle
+  // per line, so a line that does not wrap counts), or an element's border box (a picture, a rule, a block whose
+  // padding or border spills). Margins and empty overflow columns have no rectangles.
+  function contentOutside(box, vertical, horizontal) {
+    const area = contentArea(box);
+    const visible = (r) => r.width > 0 && r.height > 0 && outside(area, r, vertical, horizontal);
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!/\S/.test(node.data)) continue;
+        range.selectNodeContents(node);
+        if ([...range.getClientRects()].some(visible)) return true;
+      } else if ([...node.getClientRects()].some(visible)) return true;
+    }
+    return false;
+  }
+
+  // Overflow by the scroll size, which is cheap, confirmed for "columns" by where the content is: WebKit opens an empty
+  // overflow column for the bottom margin of the last block, or after a head that spans the columns, so its scroll size
+  // says the box overflows when every line is in it.
   function overflows(box, strategy) {
-    return box.scrollHeight > box.clientHeight + 1 || (strategy === 'columns' && box.scrollWidth > box.clientWidth + 1);
+    const vertical = box.scrollHeight > box.clientHeight + 1;
+    const horizontal = strategy === 'columns' && box.scrollWidth > box.clientWidth + 1;
+    if (!vertical && !horizontal) return false;
+    return strategy !== 'columns' || contentOutside(box, vertical, horizontal);
   }
 
   function fill(box, queue, strategy) {
