@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 import ImageIO
+import IOSurface
+import QuartzCore
 import SwiftUI
 
 struct SheetCanvas: NSViewRepresentable {
@@ -266,7 +268,9 @@ func nextPreviewIndex(excluding completed: Set<Int>, selected: Int, frames: [CGR
 }
 
 /// Small LRU cache of downsampled thumbnails decoded off the main thread.
-/// Only the visible sheets and one neighbour on each side are retained.
+/// Only the visible sheets and one neighbour on each side are retained by default.
+/// With `CANVAS_RECENT=1`, extra recently used previews are retained in a bounded
+/// recent pool behind the prioritized visible/neighbour previews.
 final class SheetImageCache {
     static let shared = SheetImageCache()
 
@@ -275,7 +279,10 @@ final class SheetImageCache {
         let bucket: Int
     }
 
-    private let maxEntries = 6
+    private let recentPreviewsEnabled: Bool
+    private let maxEntries: Int
+    private let maxRecentEntries: Int
+    private let maxRecentBytes: Int
     private let buckets = [256, 384, 512, 768, 1024, 1280, 1536, 2048, 2400]
     private let decodeQueue = DispatchQueue(
         label: "dev.imageflow.canvas.sheet-decode",
@@ -289,6 +296,18 @@ final class SheetImageCache {
     private var clock = 0
     private var retainedItemIDs: Set<UUID> = []
 
+    init(
+        recentPreviewsEnabled: Bool = ProcessInfo.processInfo.environment["CANVAS_RECENT"] == "1",
+        maxEntries: Int = 6,
+        maxRecentEntries: Int = 24,
+        maxRecentBytes: Int = 64 * 1024 * 1024
+    ) {
+        self.recentPreviewsEnabled = recentPreviewsEnabled
+        self.maxEntries = max(1, maxEntries)
+        self.maxRecentEntries = max(0, maxRecentEntries)
+        self.maxRecentBytes = max(0, maxRecentBytes)
+    }
+
     static func bucket(forPixelWidth width: CGFloat) -> Int {
         let clamped = max(1, width)
         for step in [256, 384, 512, 768, 1024, 1280, 1536, 2048, 2400] where CGFloat(step) >= clamped {
@@ -297,10 +316,17 @@ final class SheetImageCache {
         return 2400
     }
 
-    /// Keeps only cached images belonging to the given sheets and evicts the rest.
+    /// Keeps cached images belonging to the given sheets. Everything else is
+    /// evicted by default; with the recent cache enabled, non-priority entries are
+    /// only trimmed to the recent count/byte bounds.
     func retain(itemIDs: Set<UUID>) {
         retainedItemIDs = itemIDs
-        for key in Array(images.keys) where !itemIDs.contains(key.itemID) {
+        if recentPreviewsEnabled {
+            trimRecent()
+            trimPriority()
+            return
+        }
+        for key in images.keys where !itemIDs.contains(key.itemID) {
             images.removeValue(forKey: key)
             lastUse.removeValue(forKey: key)
         }
@@ -310,25 +336,6 @@ final class SheetImageCache {
         guard let image = images[key] else { return nil }
         touch(key)
         return image
-    }
-
-    /// Closest decoded bucket for an item, used while a new bucket decodes so
-    /// motion never falls back to a placeholder for an already decoded sheet.
-    func nearestImage(for itemID: UUID, near bucket: Int) -> CGImage? {
-        var bestKey: Key?
-        var bestImage: CGImage?
-        var bestDistance = Int.max
-        for (key, image) in images where key.itemID == itemID {
-            let distance = abs(key.bucket - bucket)
-            if distance < bestDistance || (distance == bestDistance && key.bucket > (bestKey?.bucket ?? 0)) {
-                bestKey = key
-                bestImage = image
-                bestDistance = distance
-            }
-        }
-        guard let bestKey else { return nil }
-        touch(bestKey)
-        return bestImage
     }
 
     /// Returns a cached image immediately, or starts an asynchronous decode and
@@ -347,7 +354,7 @@ final class SheetImageCache {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.pending.remove(key)
-                if let decoded, self.retainedItemIDs.contains(key.itemID) {
+                if let decoded, self.shouldStore(key) {
                     self.store(decoded, for: key)
                 }
                 completion()
@@ -371,15 +378,60 @@ final class SheetImageCache {
         if let image { store(image, for: Key(itemID: item.id, bucket: bucket)) }
     }
 
-    private func store(_ image: CGImage, for key: Key) {
+    func store(_ image: CGImage, for key: Key) {
         images[key] = image
         touch(key)
+        if recentPreviewsEnabled {
+            trimRecent()
+            trimPriority()
+            return
+        }
         if images.count > maxEntries {
             let ordered = lastUse.sorted { $0.value < $1.value }
             for (oldKey, _) in ordered.prefix(images.count - maxEntries) {
                 images.removeValue(forKey: oldKey)
                 lastUse.removeValue(forKey: oldKey)
             }
+        }
+    }
+
+    private func shouldStore(_ key: Key) -> Bool {
+        recentPreviewsEnabled || retainedItemIDs.contains(key.itemID)
+    }
+
+    private func isPriority(_ key: Key) -> Bool {
+        retainedItemIDs.contains(key.itemID)
+    }
+
+    private func byteCost(of key: Key) -> Int {
+        guard let image = images[key] else { return 0 }
+        return max(0, image.bytesPerRow) * max(0, image.height)
+    }
+
+    private func trimRecent() {
+        let recent = images.keys
+            .filter { !isPriority($0) }
+            .sorted { (lastUse[$0] ?? 0) < (lastUse[$1] ?? 0) }
+        var count = recent.count
+        var bytes = recent.reduce(0) { $0 + byteCost(of: $1) }
+        for key in recent {
+            guard count > maxRecentEntries || bytes > maxRecentBytes else { break }
+            let cost = byteCost(of: key)
+            images.removeValue(forKey: key)
+            lastUse.removeValue(forKey: key)
+            count -= 1
+            bytes -= cost
+        }
+    }
+
+    private func trimPriority() {
+        let priority = images.keys
+            .filter { isPriority($0) }
+            .sorted { (lastUse[$0] ?? 0) < (lastUse[$1] ?? 0) }
+        guard priority.count > maxEntries else { return }
+        for key in priority.prefix(priority.count - maxEntries) {
+            images.removeValue(forKey: key)
+            lastUse.removeValue(forKey: key)
         }
     }
 
@@ -397,17 +449,160 @@ final class SheetImageCache {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceShouldCacheImmediately: true
         ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        switch ProcessInfo.processInfo.environment["CANVAS_BUFFER"] {
+        case "bitmap":
+            return SheetPreviewBuffer.bitmapImage(from: thumbnail) ?? thumbnail
+        case "surface":
+            return SheetPreviewBuffer.surfaceImage(from: thumbnail) ?? thumbnail
+        default:
+            return thumbnail
+        }
+    }
+}
+
+/// Opt-in worker-side preparation of preview buffers:
+/// `CANVAS_BUFFER=bitmap` eagerly renders into an sRGB premultiplied BGRA CGContext;
+/// `CANVAS_BUFFER=surface` renders into an immutable BGRA IOSurface and returns a
+/// CGImage backed directly by that surface.
+private enum SheetPreviewBuffer {
+    private static let pixelFormatBGRA: Int = 0x42475241 // 'BGRA'
+    private static let rowAlignment = 64
+    private static let surfacesLock = NSLock()
+    private static let surfaces = NSMapTable<AnyObject, AnyObject>(
+        keyOptions: [.weakMemory, .objectPointerPersonality],
+        valueOptions: [.weakMemory]
+    )
+
+    private static func alignedBytesPerRow(forWidth width: Int) -> Int? {
+        guard width > 0, width <= Int.max / 4 else { return nil }
+        let row = width * 4
+        guard row <= Int.max - (rowAlignment - 1) else { return nil }
+        return (row + rowAlignment - 1) & ~(rowAlignment - 1)
+    }
+
+    private static var colorSpace: CGColorSpace? {
+        CGColorSpace(name: CGColorSpace.sRGB)
+    }
+
+    private static var bitmapInfo: CGBitmapInfo {
+        CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    }
+
+    private static func draw(_ image: CGImage, into context: CGContext) {
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.clear(rect)
+        context.interpolationQuality = .high
+        context.draw(image, in: rect)
+    }
+
+    static func bitmapImage(from image: CGImage) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0,
+              let bytesPerRow = alignedBytesPerRow(forWidth: width),
+              let space = colorSpace,
+              let context = CGContext(
+                  data: nil,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: bytesPerRow,
+                  space: space,
+                  bitmapInfo: bitmapInfo.rawValue
+              ) else { return nil }
+        draw(image, into: context)
+        return context.makeImage()
+    }
+
+    static func surfaceImage(from image: CGImage) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0,
+              let requestedBytesPerRow = alignedBytesPerRow(forWidth: width),
+              let space = colorSpace else { return nil }
+        let properties: [CFString: Any] = [
+            kIOSurfaceWidth: width,
+            kIOSurfaceBytesPerElement: 4,
+            kIOSurfaceHeight: height,
+            kIOSurfaceBytesPerRow: requestedBytesPerRow,
+            kIOSurfacePixelFormat: pixelFormatBGRA,
+            kIOSurfaceAllocSize: requestedBytesPerRow * height
+        ]
+        guard let surface = IOSurfaceCreate(properties as CFDictionary) else { return nil }
+        guard IOSurfaceLock(surface, [], nil) == KERN_SUCCESS else { return nil }
+
+        let bytesPerRow = IOSurfaceGetBytesPerRow(surface)
+        let allocSize = IOSurfaceGetAllocSize(surface)
+        let baseAddress = IOSurfaceGetBaseAddress(surface)
+        var drew = false
+        if bytesPerRow >= requestedBytesPerRow,
+           bytesPerRow <= Int.max / height,
+           allocSize >= bytesPerRow * height,
+           let context = CGContext(
+               data: baseAddress,
+               width: width,
+               height: height,
+               bitsPerComponent: 8,
+               bytesPerRow: bytesPerRow,
+               space: space,
+               bitmapInfo: bitmapInfo.rawValue
+           ) {
+            draw(image, into: context)
+            drew = true
+        }
+        IOSurfaceUnlock(surface, [], nil)
+        guard drew else { return nil }
+
+        let info = Unmanaged.passRetained(surface)
+        guard let provider = CGDataProvider(
+            dataInfo: info.toOpaque(),
+            data: baseAddress,
+            size: allocSize,
+            releaseData: { info, _, _ in
+                guard let info else { return }
+                Unmanaged<IOSurface>.fromOpaque(info).release()
+            }
+        ) else {
+            info.release()
+            return nil
+        }
+        guard let result = CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: bytesPerRow,
+            space: space,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        ) else { return nil }
+
+        surfacesLock.lock()
+        surfaces.setObject(surface, forKey: result as AnyObject)
+        surfacesLock.unlock()
+        return result
+    }
+
+    static func layerContents(for image: CGImage) -> Any {
+        surfacesLock.lock()
+        let surface = surfaces.object(forKey: image as AnyObject) as? IOSurface
+        surfacesLock.unlock()
+        return surface ?? image
     }
 }
 
 final class CanvasScrollView: NSScrollView {
-    let document = SheetDocumentView()
+    let document = SheetDocumentView(frame: .zero)
 
     var onViewportChange: (() -> Void)?
 
     private var isUpdatingLayout = false
-    private var lastClipOrigin = CGPoint.zero
     private var clipObservation: NSObjectProtocol?
     private var windowObservations: [NSObjectProtocol] = []
 
@@ -443,22 +638,13 @@ final class CanvasScrollView: NSScrollView {
         magnification = 1.0
         documentView = document
 
-        lastClipOrigin = contentView.bounds.origin
         contentView.postsBoundsChangedNotifications = true
         clipObservation = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: contentView,
             queue: nil
         ) { [weak self] _ in
-            guard let self else { return }
-            let origin = self.contentView.bounds.origin
-            let moved = abs(origin.x - self.lastClipOrigin.x) > 0.01
-                || abs(origin.y - self.lastClipOrigin.y) > 0.01
-            self.lastClipOrigin = origin
-            if moved && !self.isUpdatingLayout {
-                self.document.scrollDidChange()
-            }
-            self.notifyViewportChange()
+            self?.notifyViewportChange()
         }
     }
 
@@ -526,6 +712,11 @@ final class CanvasScrollView: NSScrollView {
         notifyViewportChange()
     }
 
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        notifyViewportChange()
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         let anchor = document.viewportAnchor(in: self)
         let previous = isUpdatingLayout
@@ -559,6 +750,7 @@ final class CanvasScrollView: NSScrollView {
 
     private func notifyViewportChange() {
         guard !isUpdatingLayout else { return }
+        document.viewportDidChange()
         onViewportChange?()
     }
 
@@ -607,7 +799,7 @@ final class CanvasScrollView: NSScrollView {
         let constrained = clipView.constrainBoundsRect(proposed)
         clipView.scroll(to: constrained.origin)
         reflectScrolledClipView(clipView)
-        document.magnificationDidChange(interactive: false)
+        document.magnificationDidChange()
         isUpdatingLayout = previous
         if !previous {
             notifyViewportChange()
@@ -648,13 +840,23 @@ final class SheetDocumentView: NSView {
     }
 
     var sheets: [SheetItem] = [] {
-        didSet { needsDisplay = true }
+        didSet {
+            if previewLayersEnabled {
+                updatePreviewLayers(allowRefinement: false)
+            } else {
+                needsDisplay = true
+            }
+        }
     }
 
     var selection: Int = 0 {
         didSet {
             if oldValue != selection {
-                needsDisplay = true
+                if previewLayersEnabled {
+                    refreshSelectionLayer()
+                } else {
+                    needsDisplay = true
+                }
                 onSelectionChange?()
             }
         }
@@ -669,7 +871,6 @@ final class SheetDocumentView: NSView {
     private(set) var sheetFrames: [CGRect] = []
     /// Sheets last drawn as a placeholder because their preview was not decoded yet (the gesture benchmark counts them).
     private(set) var placeholders = Set<Int>()
-    private var retainedItemIDs: Set<UUID>?
 
     private let horizontalPadding: CGFloat = 24
     private let verticalPadding: CGFloat = 24
@@ -677,6 +878,46 @@ final class SheetDocumentView: NSView {
     // Windowed Chromium lays out its viewport in integer CSS pixels.
     var integralSheetFrames = false
     private let selectionOutset: CGFloat = 4
+
+    // Core Animation preview path. Opt in with CANVAS_LAYERS=1 for A/B comparisons.
+    private let previewLayersEnabled = ProcessInfo.processInfo.environment["CANVAS_LAYERS"] == "1"
+    private let previewSettleDelay: TimeInterval = 0.12
+    private var sheetLayers: [Int: CALayer] = [:]
+    private var sheetLayerItemIDs: [Int: UUID] = [:]
+    private var sheetLayerBuckets: [Int: Int] = [:]
+    private var selectionLayer: CALayer?
+    private var settleWorkItem: DispatchWorkItem?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        configurePreviewLayers()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configurePreviewLayers()
+    }
+
+    deinit {
+        settleWorkItem?.cancel()
+    }
+
+    private func configurePreviewLayers() {
+        guard previewLayersEnabled else { return }
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        layer?.isGeometryFlipped = isFlipped
+        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.masksToBounds = false
+    }
+
+    override func makeBackingLayer() -> CALayer {
+        let backing = super.makeBackingLayer()
+        backing.isGeometryFlipped = isFlipped
+        backing.backgroundColor = NSColor.clear.cgColor
+        backing.masksToBounds = false
+        return backing
+    }
 
     override var isFlipped: Bool { true }
 
@@ -755,7 +996,12 @@ final class SheetDocumentView: NSView {
         if bounds.size != newSize {
             setFrameSize(newSize)
         }
-        needsDisplay = true
+        if previewLayersEnabled {
+            updatePreviewLayers(allowRefinement: false)
+            schedulePreviewSettle()
+        } else {
+            needsDisplay = true
+        }
         return true
     }
 
@@ -803,46 +1049,219 @@ final class SheetDocumentView: NSView {
         return CGPoint(x: frame.minX + anchor.u * frame.width, y: frame.minY + anchor.v * frame.height)
     }
 
-    private var isFastMotion = false
-    private var usedFastMotionDrawing = false
-    private var settleToken = 0
-    private static let settleDelay: TimeInterval = 0.12
-
-    private func scheduleMotionSettle() {
-        isFastMotion = true
-        settleToken &+= 1
-        let token = settleToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleDelay) { [weak self] in
-            guard let self, self.settleToken == token else { return }
-            self.isFastMotion = false
-            guard self.usedFastMotionDrawing else { return }
-            self.usedFastMotionDrawing = false
-            // Redraw the live viewport after motion so low-quality edge pixels
-            // and skipped intermediate thumbnail buckets are both replaced.
-            let visible = self.visibleRect
-            if !visible.isEmpty { self.setNeedsDisplay(visible) }
+    func magnificationDidChange() {
+        if previewLayersEnabled {
+            viewportDidChange()
+        } else {
+            needsDisplay = true
         }
     }
 
-    /// Interactive pinch steps redraw only the visible region. Pinch and active
-    /// scrolling use fast interpolation until the gesture pauses, then redraw
-    /// the full viewport at high quality and request the final bucket.
-    func magnificationDidChange(interactive: Bool = true) {
-        guard interactive else {
-            settleToken &+= 1
-            isFastMotion = false
-            usedFastMotionDrawing = false
-            let visible = visibleRect
-            if !visible.isEmpty { setNeedsDisplay(visible) }
+    func viewportDidChange() {
+        guard previewLayersEnabled else { return }
+        updatePreviewLayers(allowRefinement: false)
+        schedulePreviewSettle()
+    }
+
+    // MARK: - Persistent preview layers
+
+    private var previewBackingScale: CGFloat {
+        window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+
+    private static func withoutLayerActions(_ body: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        body()
+        CATransaction.commit()
+    }
+
+    private func schedulePreviewSettle() {
+        guard previewLayersEnabled else { return }
+        settleWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.settleWorkItem = nil
+            self.updatePreviewLayers(allowRefinement: true)
+        }
+        settleWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + previewSettleDelay, execute: work)
+    }
+
+    private func desiredPreviewIndices(in visible: CGRect) -> [Int] {
+        let count = min(sheets.count, sheetFrames.count)
+        guard count > 0 else { return [] }
+        var visibleIndices: [Int] = []
+        for index in 0..<count where sheetFrames[index].intersects(visible) {
+            visibleIndices.append(index)
+        }
+        // Keep all visible sheets even in tall windows or at minimum zoom.
+        guard let first = visibleIndices.first, let last = visibleIndices.last else { return [] }
+        return Array(max(0, first - 1)...min(count - 1, last + 1))
+    }
+
+    private func ensureSheetLayer(_ index: Int, in root: CALayer) -> CALayer {
+        if let existing = sheetLayers[index] { return existing }
+        let sheetLayer = CALayer()
+        sheetLayer.name = "sheet-\(index)"
+        sheetLayer.zPosition = -2
+        sheetLayer.contentsGravity = .resize
+        sheetLayer.minificationFilter = .trilinear
+        sheetLayer.magnificationFilter = .linear
+        sheetLayer.masksToBounds = true
+        sheetLayer.cornerRadius = 6
+        root.addSublayer(sheetLayer)
+        sheetLayers[index] = sheetLayer
+        return sheetLayer
+    }
+
+    private func ensureSelectionLayer(in root: CALayer) -> CALayer {
+        if let existing = selectionLayer { return existing }
+        let overlay = CALayer()
+        overlay.name = "selection"
+        overlay.zPosition = -1
+        overlay.backgroundColor = NSColor.clear.cgColor
+        overlay.borderColor = NSColor.controlAccentColor.cgColor
+        overlay.borderWidth = 3
+        overlay.cornerRadius = 8
+        overlay.masksToBounds = false
+        root.addSublayer(overlay)
+        selectionLayer = overlay
+        return overlay
+    }
+
+    private func refreshSelectionLayer() {
+        guard previewLayersEnabled, let root = layer else { return }
+        Self.withoutLayerActions {
+            syncSelectionLayer(in: root)
+        }
+    }
+
+    private func syncSelectionLayer(in root: CALayer) {
+        let overlay = ensureSelectionLayer(in: root)
+        guard sheets.indices.contains(selection), sheetFrames.indices.contains(selection) else {
+            overlay.isHidden = true
             return
         }
-        scheduleMotionSettle()
-        let visible = visibleRect
-        if !visible.isEmpty { setNeedsDisplay(visible) }
+        overlay.isHidden = false
+        overlay.frame = sheetFrames[selection].insetBy(dx: -selectionOutset, dy: -selectionOutset)
+        overlay.borderColor = NSColor.controlAccentColor.cgColor
+        overlay.borderWidth = 3
+        overlay.cornerRadius = 8
+        overlay.contentsScale = previewBackingScale
     }
 
-    func scrollDidChange() {
-        scheduleMotionSettle()
+    private func showPlaceholder(on sheetLayer: CALayer, index: Int) {
+        sheetLayer.contents = nil
+        sheetLayer.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        sheetLayer.cornerRadius = 6
+        sheetLayer.masksToBounds = true
+        placeholders.insert(index)
+    }
+
+    private func installPreviewImage(_ image: CGImage, bucket: Int, index: Int, on sheetLayer: CALayer) {
+        sheetLayer.contents = SheetPreviewBuffer.layerContents(for: image)
+        sheetLayer.backgroundColor = NSColor.clear.cgColor
+        sheetLayer.cornerRadius = 0
+        sheetLayer.masksToBounds = false
+        sheetLayer.contentsGravity = .resize
+        sheetLayerBuckets[index] = bucket
+        placeholders.remove(index)
+    }
+
+    private func updatePreviewLayers(allowRefinement: Bool) {
+        guard previewLayersEnabled, let root = layer else { return }
+        let visible = visibleRect
+        let desired = desiredPreviewIndices(in: visible)
+        let desiredSet = Set(desired)
+        let cache = SheetImageCache.shared
+        let scale = previewBackingScale
+        let magnification = enclosingScrollView?.magnification ?? 1
+        let pixelScale = scale * magnification
+
+        for index in Array(sheetLayers.keys) where !desiredSet.contains(index) {
+            sheetLayers.removeValue(forKey: index)?.removeFromSuperlayer()
+            sheetLayerItemIDs.removeValue(forKey: index)
+            sheetLayerBuckets.removeValue(forKey: index)
+            placeholders.remove(index)
+        }
+
+        var keepIDs = Set<UUID>()
+        for index in desired where index < sheets.count {
+            keepIDs.insert(sheets[index].id)
+        }
+        cache.retain(itemIDs: keepIDs)
+
+        Self.withoutLayerActions {
+            for index in desired where index < sheets.count && index < sheetFrames.count {
+                let item = sheets[index]
+                let sheetLayer = ensureSheetLayer(index, in: root)
+                let frame = sheetFrames[index]
+
+                if sheetLayerItemIDs[index] != item.id {
+                    sheetLayerItemIDs[index] = item.id
+                    sheetLayerBuckets.removeValue(forKey: index)
+                    showPlaceholder(on: sheetLayer, index: index)
+                }
+                if sheetLayer.frame != frame {
+                    sheetLayer.frame = frame
+                }
+                if sheetLayer.contentsScale != scale {
+                    sheetLayer.contentsScale = scale
+                }
+                if sheetLayer.contents == nil {
+                    placeholders.insert(index)
+                } else if placeholders.contains(index) {
+                    placeholders.remove(index)
+                }
+
+                let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
+                let key = SheetImageCache.Key(itemID: item.id, bucket: bucket)
+                let installedBucket = sheetLayerBuckets[index]
+                let hasContents = sheetLayer.contents != nil
+
+                if let image = cache.image(for: key) {
+                    if !hasContents || (allowRefinement && installedBucket != bucket) || installedBucket == nil {
+                        installPreviewImage(image, bucket: bucket, index: index, on: sheetLayer)
+                    }
+                } else if !hasContents {
+                    if item.isReadable {
+                        requestThumbnail(index: index, bucket: bucket, cache: cache)
+                    }
+                } else if allowRefinement && installedBucket != bucket && item.isReadable {
+                    // Keep the existing preview on screen while the final bucket decodes.
+                    requestThumbnail(index: index, bucket: bucket, cache: cache)
+                }
+            }
+            syncSelectionLayer(in: root)
+        }
+    }
+
+    private func previewImageDecoded(index: Int, itemID: UUID, bucket: Int, cache: SheetImageCache) {
+        guard previewLayersEnabled else { return }
+        guard let sheetLayer = sheetLayers[index],
+              index < sheets.count, sheets[index].id == itemID,
+              index < sheetFrames.count,
+              sheetLayerItemIDs[index] == itemID else { return }
+        let key = SheetImageCache.Key(itemID: itemID, bucket: bucket)
+        guard let image = cache.image(for: key) else { return }
+        let scale = previewBackingScale
+        let magnification = enclosingScrollView?.magnification ?? 1
+        let desiredBucket = SheetImageCache.bucket(forPixelWidth: sheetFrames[index].width * scale * magnification)
+        let needsFallback = sheetLayer.contents == nil
+        let isFinalBucket = settleWorkItem == nil && bucket == desiredBucket
+        guard needsFallback || isFinalBucket else { return }
+
+        Self.withoutLayerActions {
+            let frame = sheetFrames[index]
+            if sheetLayer.frame != frame {
+                sheetLayer.frame = frame
+            }
+            if sheetLayer.contentsScale != scale {
+                sheetLayer.contentsScale = scale
+            }
+            installPreviewImage(image, bucket: bucket, index: index, on: sheetLayer)
+        }
     }
 
     // MARK: - Geometry helpers
@@ -889,11 +1308,12 @@ final class SheetDocumentView: NSView {
     // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        let visible = visibleRect
-        let dirty = dirtyRect.intersection(visible)
+        // Bitmap snapshots still need the drawing path. The screen uses sheet layers.
+        if previewLayersEnabled && NSGraphicsContext.current?.isDrawingToScreen == true { return }
+        let dirty = dirtyRect.intersection(visibleRect)
         guard !dirty.isEmpty else { return }
-        if isFastMotion { usedFastMotionDrawing = true }
 
+        let visible = visibleRect
         let cache = SheetImageCache.shared
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let magnification = enclosingScrollView?.magnification ?? 1
@@ -901,11 +1321,9 @@ final class SheetDocumentView: NSView {
 
         // Retain the visible sheets plus one neighbour on each side; evict the rest.
         var visibleIndices: [Int] = []
-        for (index, frame) in sheetFrames.enumerated() where index < sheets.count {
-            let checkRect = index == selection
-                ? frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
-                : frame
-            if checkRect.intersects(visible) { visibleIndices.append(index) }
+        for (index, frame) in sheetFrames.enumerated()
+            where index < sheets.count && frame.intersects(visible) {
+            visibleIndices.append(index)
         }
         var keepIndices = Set<Int>()
         if let first = visibleIndices.first, let last = visibleIndices.last {
@@ -919,28 +1337,19 @@ final class SheetDocumentView: NSView {
         for index in keepIndices where index < sheets.count {
             keepIDs.insert(sheets[index].id)
         }
-        // Skip the cache scan while the viewport still retains the same sheets.
-        if retainedItemIDs != keepIDs {
-            retainedItemIDs = keepIDs
-            cache.retain(itemIDs: keepIDs)
-        }
+        cache.retain(itemIDs: keepIDs)
 
         // Start decoding visible sheets and their immediate neighbours early.
-        // During motion, reuse whatever bucket is already decoded and defer
-        // intermediate buckets; the settle redraw requests the final one.
-        for index in keepIndices.sorted() where index < sheetFrames.count && index < sheets.count {
+        for index in keepIndices.sorted() where index < sheetFrames.count {
             let frame = sheetFrames[index]
             guard frame.width > 0 else { continue }
-            let sheet = sheets[index]
             let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
-            let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
-            if cache.image(for: key) != nil { continue }
-            if isFastMotion && cache.nearestImage(for: sheet.id, near: bucket) != nil { continue }
-            requestThumbnail(index: index, bucket: bucket, cache: cache)
+            if cache.image(for: SheetImageCache.Key(itemID: sheets[index].id, bucket: bucket)) == nil {
+                requestThumbnail(index: index, bucket: bucket, cache: cache)
+            }
         }
 
-        for index in visibleIndices {
-            let sheet = sheets[index]
+        for (index, sheet) in sheets.enumerated() where index < sheetFrames.count {
             let frame = sheetFrames[index]
             let highlightFrame = frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
             let checkRect = index == selection ? highlightFrame : frame
@@ -948,15 +1357,7 @@ final class SheetDocumentView: NSView {
 
             let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
             let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
-            if let cgImage = cache.image(for: key) {
-                drawThumbnail(cgImage, in: frame)
-                placeholders.remove(index)
-            } else if let fallback = cache.nearestImage(for: sheet.id, near: bucket) {
-                // Keep the already decoded sheet visible while the sharper
-                // target bucket decodes; its completion redraws this sheet.
-                drawThumbnail(fallback, in: frame)
-                placeholders.remove(index)
-            } else if let cgImage = requestThumbnail(index: index, bucket: bucket, cache: cache) {
+            if let cgImage = cache.image(for: key) ?? requestThumbnail(index: index, bucket: bucket, cache: cache) {
                 drawThumbnail(cgImage, in: frame)
                 placeholders.remove(index)
             } else {
@@ -981,16 +1382,19 @@ final class SheetDocumentView: NSView {
         return cache.request(item: item, bucket: bucket) { [weak self] in
             guard let self, index < self.sheets.count, index < self.sheetFrames.count,
                   self.sheets[index].id == item.id else { return }
-            let frame = self.sheetFrames[index].insetBy(dx: -self.selectionOutset, dy: -self.selectionOutset)
-            self.setNeedsDisplay(frame)
+            if self.previewLayersEnabled {
+                self.previewImageDecoded(index: index, itemID: item.id, bucket: bucket, cache: cache)
+            } else {
+                let frame = self.sheetFrames[index].insetBy(dx: -self.selectionOutset, dy: -self.selectionOutset)
+                self.setNeedsDisplay(frame)
+            }
         }
     }
 
     private func drawThumbnail(_ image: CGImage, in frame: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
-        // Full-quality resampling is restored as soon as motion pauses.
-        context.interpolationQuality = isFastMotion ? .low : .high
+        context.interpolationQuality = .high
         context.translateBy(x: frame.minX, y: frame.maxY)
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(origin: .zero, size: frame.size))

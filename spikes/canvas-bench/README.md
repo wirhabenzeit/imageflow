@@ -15,6 +15,16 @@ The two apps compared:
 
 Both open a fresh copy of the starter book in an 1100 × 840 point window, with the spread "The coast" (pages 4–5) live in the editor. Its bottom edge sits at the middle of the viewport, so the live sheet and the cached sheet below it are both in view.
 
+## Follow-up experiments
+
+The original bitmap renderer remains the default. The layer experiments are opt-in.
+IOSurface removed the sampled main-thread image preparation work in two traces. Visible scroll and pinch frame counts still overlapped the controls.
+
+- [Bitmap interpolation and offscreen drawing](Optimization.md) covers the earlier experiment at commit `c23cf3dd`. Use that revision to reproduce the motion candidate with [DrawBench](DrawBench.md).
+- [Core Animation previews](CoreAnimation.md) compares persistent layers with the bitmap path and Electron.
+- [Instruments profiling](Instruments.md) identifies synchronous image copies during layer commits.
+- [Preview buffers and return-scroll caching](PreviewBuffers.md) lists the environment flags, recording results and profiling data for each variant.
+
 ## Running it
 
 The screen must be unlocked and the display awake for the whole run. The window server composites nothing behind the lock screen, both apps stop drawing, and the recorder refuses to start. The windows float above others, but don't use the Mac during a run: anything else on screen competes for the GPU. It takes about 10 minutes with 3 repetitions.
