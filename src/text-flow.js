@@ -3,9 +3,10 @@
 // Two strategies decide where a box's content ends:
 //   "measure": lay the content out normally and find the first line below the box bottom,
 //              then apply orphan, widow, and keep-with-next rules in JavaScript.
-//   "columns": make the box a multi-column container of the same size and let Chrome's
+//   "columns": make the box a multi-column container of the same size and let the browser's
 //              fragmentation engine break the content; the break is the first character
-//              that lands in an overflow column. CSS orphans/widows/break-* rules apply.
+//              that lands outside the box: in an overflow column, or below it. CSS
+//              orphans/widows/break-* rules apply.
 // Both then split the DOM at that character with Range.extractContents(), which clones
 // partially selected ancestors, so inline formatting and list structure carry over.
 export const flow = (() => {
@@ -281,17 +282,65 @@ export const flow = (() => {
     return p >= index.total ? null : p;
   }
 
-  // "columns": first character that Chrome placed in an overflow column.
+  // The box's content area in client coordinates, and whether a rectangle lies outside it. Content flows down and
+  // then along the inline direction (into overflow columns), so for a right-to-left box overflow is to the left.
+  function contentArea(box) {
+    const rect = box.getBoundingClientRect();
+    const left = rect.left + box.clientLeft;
+    const top = rect.top + box.clientTop;
+    return { left, top, right: left + box.clientWidth, bottom: top + box.clientHeight, rtl: getComputedStyle(box).direction === 'rtl' };
+  }
+  const outside = (area, rect) => !!rect && (rect.bottom > area.bottom + EPS ||
+    (area.rtl ? rect.left < area.left - EPS : rect.right > area.right + EPS));
+
+  // "columns": first character the browser placed outside the box: in an overflow column, or below the box (WebKit lays
+  // what follows a head that spans the columns out in a row of columns under it).
   function columnsBreak(box, index) {
-    const left = box.getBoundingClientRect().left;
-    const rtl = getComputedStyle(box).direction === 'rtl';
+    const area = contentArea(box);
     const p = firstMatching(index, (rect) => !rect ||
-      (rtl ? rect.right < left - EPS : rect.left > left + box.clientWidth + EPS));
+      (rect.bottom > area.bottom + EPS || (area.rtl ? rect.right < area.left - EPS : rect.left > area.right + EPS)));
     return p >= index.total ? null : p;
   }
 
+  // Whether the end of the box's content lies outside it: its last visible character, or its last element without
+  // text (a picture, a rule), and the fragments of the elements that hold it, whose padding or border may spill.
+  // Content is laid out in order, so when its end is inside, all of it is.
+  function endOutside(box) {
+    const area = contentArea(box);
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let last = null;
+    for (let node = box.lastChild; node; node = node.lastChild) last = node;
+    for (walker.currentNode = last ?? box; walker.currentNode && walker.currentNode !== box; walker.previousNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const end = node.data.search(/\s*$/);
+        if (end <= 0) continue;
+        range.setStart(node, end - 1);
+        range.setEnd(node, end);
+        const rect = [...range.getClientRects()].find((r) => r.height > 0);
+        if (!rect) continue;
+        if (outside(area, rect)) return true;
+        break;
+      }
+      if (node.firstChild) continue;
+      const rects = [...node.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+      if (!rects.length) continue;
+      if (rects.some((r) => outside(area, r))) return true;
+      break;
+    }
+    if (walker.currentNode === box) return false;
+    for (let element = walker.currentNode.parentElement; element && element !== box; element = element.parentElement) {
+      if ([...element.getClientRects()].some((r) => r.height > 0 && outside(area, r))) return true;
+    }
+    return false;
+  }
+
+  // Overflow by the scroll size, which is cheap, confirmed for "columns" by where the content ends: WebKit opens an empty
+  // overflow column for the bottom margin of the last block, or after a head that spans the columns, so its scroll size
+  // says the box overflows when every line is in it.
   function overflows(box, strategy) {
-    return box.scrollHeight > box.clientHeight + 1 || (strategy === 'columns' && box.scrollWidth > box.clientWidth + 1);
+    const scrolls = box.scrollHeight > box.clientHeight + 1 || (strategy === 'columns' && box.scrollWidth > box.clientWidth + 1);
+    return scrolls && (strategy !== 'columns' || endOutside(box));
   }
 
   function fill(box, queue, strategy) {

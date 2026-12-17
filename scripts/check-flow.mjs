@@ -18,6 +18,29 @@ export async function checkFlow(app, root) {
     bundle: true, write: false, format: 'iife', globalName: 'ImageFlowTest',
   });
   const source = await readFile(join(root, 'scripts/fixtures/flow.md'), 'utf8');
+  // Clipped: a character, or an element without text (a picture, a rule), below the box or past its far edge. Not the
+  // scroll size: WebKit opens an empty overflow column for the bottom margin of the last block, so its scroll size
+  // passes the box when nothing is clipped. A tall glyph may rise above the box's top.
+  const clippedSource = `(box) => {
+    const b = box.getBoundingClientRect();
+    const past = (r) => r.height > 0 && (r.right > b.right + 0.5 || r.bottom > b.bottom + 0.5);
+    const range = document.createRange();
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (!node.firstChild && [...node.getClientRects()].some((r) => r.width > 0 && past(r))) return true;
+        continue;
+      }
+      for (let i = 0; i < node.data.length; i++) {
+        if (!/\\S/.test(node.data[i])) continue;
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        if ([...range.getClientRects()].some(past)) return true;
+      }
+    }
+    return false;
+  }`;
+
   const css = await readFile(join(root, 'tests/fixtures/field-notes/template/styles.css'), 'utf8');
   const fontRules = css.slice(0, css.indexOf('.field-notes'));
   const fonts = await Promise.all([...fontRules.matchAll(/url\("\.\/fonts\/([^"]+)"\)/g)].map(async ([url, file]) => [
@@ -47,7 +70,8 @@ export async function checkFlow(app, root) {
     .box a { overflow-wrap: anywhere; }
   </style>`);
   await page.addScriptTag({ content: outputFiles[0].text });
-  const results = await page.evaluate(async (source) => {
+  const results = await page.evaluate(async ({ source, clippedSource }) => {
+    const clipped = (0, eval)(clippedSource);
     await Promise.all([...document.fonts].map((font) => font.load()));
     const { flow, markdownToHtml } = ImageFlowTest;
     const html = markdownToHtml(source);
@@ -75,9 +99,7 @@ export async function checkFlow(app, root) {
       const result = flow.run(html, boxes, 'columns');
       const flowed = boxes.map((box) => box.textContent).join('') + result.overflowText;
       if (strip(flowed) !== strip(original.content.textContent)) failures.push({ trial, issue: 'content changed' });
-      if (boxes.some((box) => box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1)) {
-        failures.push({ trial, issue: 'clipped box' });
-      }
+      if (boxes.some(clipped)) failures.push({ trial, issue: 'clipped box' });
       const rules = boxes.flatMap((box, index) => index < boxes.length - 1 || result.overflowText ? flow.ruleViolations(box) : []);
       if (rules.length) failures.push({ trial, issue: rules.join(', ') });
       const numbers = new Map();
@@ -95,13 +117,14 @@ export async function checkFlow(app, root) {
       }
     }
     return failures;
-  }, source);
+  }, { source, clippedSource });
   assert.deepEqual(results, [], 'Randomized text-flow chains');
   console.log('120 randomized Markdown flow checks passed.');
 
   // A text a template composed: a date and a title before the blocks, every second-level heading replaced by the
   // template's own element, and an end mark after them.
-  const composed = await page.evaluate(async (source) => {
+  const composed = await page.evaluate(async ({ source, clippedSource }) => {
+    const clipped = (0, eval)(clippedSource);
     const { flow, composeHtml, markdownBlocks } = ImageFlowTest;
     const blocks = markdownBlocks(source);
     const place = (i) => '<if-block data-i="' + i + '"></if-block>';
@@ -139,7 +162,7 @@ export async function checkFlow(app, root) {
       const result = flow.run(html, boxes, 'columns');
       const fail = (issue) => failures.push({ trial, issue });
       if (strip(boxes.map((box) => box.textContent).join('') + result.overflowText) !== strip(original.content.textContent)) fail('content changed');
-      if (boxes.some((box) => box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1)) fail('clipped box');
+      if (boxes.some(clipped)) fail('clipped box');
       // A marked element at the end of a box counts as a heading there.
       const rules = boxes.flatMap((box, index) => index < boxes.length - 1 || result.overflowText ? flow.ruleViolations(box) : []);
       if (rules.length) fail(rules.join(', '));
@@ -200,7 +223,7 @@ export async function checkFlow(app, root) {
     const divFollowerViolations = edgeViolations(intro + '<h3 data-keep-next>Day Two</h3><div class="callout">' + 'Text directly inside a div element without a paragraph wrapper. '.repeat(4) + '</div>');
     const wrappedViolations = edgeViolations(intro + '<section class="day"><h2>Day Two</h2>' + body + '</section>');
     return { failures, kept, unkept, marks, emptyKeptViolations, divFollowerViolations, wrappedViolations };
-  }, source);
+  }, { source, clippedSource });
   await page.close();
   assert.deepEqual(composed.failures, [], 'Randomized chains of a composed text');
   assert.equal(composed.kept, 0, 'A marked element ends a box');
