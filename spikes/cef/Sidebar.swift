@@ -1253,8 +1253,8 @@ private final class SidebarTableView: NSTableView {
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
+        // NSTableView and NSScrollView don't implement draggingEnded:, so calling super throws.
         sidebarOwner?.destinationDragEnded()
-        super.draggingEnded(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -1316,8 +1316,8 @@ private final class SidebarScrollView: NSScrollView {
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
+        // NSTableView and NSScrollView don't implement draggingEnded:, so calling super throws.
         sidebarOwner?.destinationDragEnded()
-        super.draggingEnded(sender)
     }
 
     override func wantsPeriodicDraggingUpdates() -> Bool {
