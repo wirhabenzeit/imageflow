@@ -8,6 +8,8 @@
 import type { BuildContext, BuildOptions, BuildResult, TransformOptions, TransformResult } from 'esbuild';
 
 const defaultIdleMs = 30_000;
+// Node's setTimeout clamps values above 2^31 - 1 ms (~24.8 days) down to 1 ms; cap finite overrides here.
+const maxTimerMs = 2_147_483_647;
 type Esbuild = typeof import('esbuild');
 
 let loaded: Esbuild | undefined;
@@ -17,12 +19,19 @@ let serviceUsed = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let stopping: Promise<void> | undefined;
 
-/** How long esbuild may stay idle before its service is stopped. `IMAGEFLOW_ESBUILD_IDLE_MS` shortens or lengthens it. */
+/**
+ * How long esbuild may stay idle before its service is stopped. `IMAGEFLOW_ESBUILD_IDLE_MS` shortens or lengthens it;
+ * `off` or `Infinity` disables the idle stop.
+ */
 export function esbuildIdleMs() {
   const raw = process.env.IMAGEFLOW_ESBUILD_IDLE_MS;
-  if (raw === undefined || raw.trim() === '') return defaultIdleMs;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : defaultIdleMs;
+  if (raw === undefined) return defaultIdleMs;
+  const trimmed = raw.trim();
+  if (trimmed === '') return defaultIdleMs;
+  if (trimmed.toLowerCase() === 'off') return Number.POSITIVE_INFINITY;
+  const parsed = Number(trimmed);
+  if (parsed === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.min(parsed, maxTimerMs) : defaultIdleMs;
 }
 
 function cancelIdleStop() {
@@ -34,7 +43,9 @@ function cancelIdleStop() {
 
 function scheduleIdleStop() {
   if (timer !== undefined || active > 0 || contexts > 0 || !serviceUsed || !loaded) return;
-  timer = setTimeout(stopWhenIdle, esbuildIdleMs());
+  const delay = esbuildIdleMs();
+  if (!Number.isFinite(delay)) return;
+  timer = setTimeout(stopWhenIdle, delay);
   // Like esbuild's own child process, the idle timer must not keep a process alive by itself.
   timer.unref?.();
 }
@@ -90,21 +101,22 @@ export async function esbuildContext<T extends BuildOptions>(options: T): Promis
   return track(async (esbuild) => {
     const context = await (esbuild.context as (options: BuildOptions) => Promise<BuildContext>)(options) as BuildContext<T>;
     contexts++;
-    let disposed = false;
+    let disposing: Promise<void> | undefined;
     return {
       rebuild: () => track(() => context.rebuild()),
       watch: (watchOptions) => track(() => context.watch(watchOptions)),
       serve: (serveOptions) => track(() => context.serve(serveOptions)),
       cancel: () => track(() => context.cancel()),
-      dispose: async () => {
-        if (disposed) return;
-        disposed = true;
-        try {
-          await track(() => context.dispose());
-        } finally {
-          contexts--;
-          scheduleIdleStop();
-        }
+      dispose: () => {
+        disposing ??= (async () => {
+          try {
+            await track(() => context.dispose());
+          } finally {
+            contexts--;
+            scheduleIdleStop();
+          }
+        })();
+        return disposing;
       },
     };
   });

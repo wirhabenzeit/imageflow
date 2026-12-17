@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { build } from 'esbuild';
+import { esbuildBuild } from '../desktop/esbuild-idle';
 import { readDependencyManifest, rebuildDependencies, templateImports, templatePackages } from '../desktop/dependencies';
 import { bundleTemplate } from '../desktop/project';
 import { checkTemplateTypes } from '../desktop/typecheck';
@@ -132,7 +132,7 @@ async function typeChecker(t: TestContext, folder: string) {
   await cp(resolve('node_modules/@types/react'), join(runtime, 'authoring-types/react-runtime'), { recursive: true });
   await cp(resolve('node_modules/csstype'), join(runtime, 'authoring-types/csstype'), { recursive: true });
   await symlink(resolve('node_modules'), join(runtime, 'node_modules'));
-  await build({ entryPoints: ['desktop/typecheck-worker.ts'], outfile: join(runtime, 'typecheck-worker.cjs'),
+  await esbuildBuild({ entryPoints: ['desktop/typecheck-worker.ts'], outfile: join(runtime, 'typecheck-worker.cjs'),
     bundle: true, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent' });
   // Generous: on a loaded or slow machine the compiler alone can take longer than the app's 15 s.
   return () => checkTemplateTypes(folder, new AbortController().signal, runtime, 120_000);
