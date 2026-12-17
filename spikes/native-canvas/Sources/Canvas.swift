@@ -218,6 +218,23 @@ struct SheetItem {
         }
     }
 
+    /// Creates a non-readable sheet that still has a stable layout size, e.g.
+    /// for formats the canvas cannot decode itself.
+    init(url: URL, placeholderSize: CGSize) {
+        self.url = url
+        let width = placeholderSize.width
+        let height = placeholderSize.height
+        if width.isFinite, height.isFinite, width > 0, height > 0 {
+            self.pixelSize = placeholderSize
+            let ratio = width / height
+            self.aspectRatio = ratio.isFinite && ratio > 0 ? ratio : 4.0 / 3.0
+        } else {
+            self.pixelSize = CGSize(width: 4, height: 3)
+            self.aspectRatio = 4.0 / 3.0
+        }
+        self.isReadable = false
+    }
+
     /// Reads header properties (dimensions) without decoding the image.
     private static func readPixelSize(at url: URL) -> CGSize {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -230,6 +247,22 @@ struct SheetItem {
         }
         return CGSize(width: width, height: height)
     }
+}
+
+/// Fill visible gaps first, then back the live editor with a preview before
+/// working outwards. Otherwise leaving that sheet requires a blocking capture.
+func nextPreviewIndex(excluding completed: Set<Int>, selected: Int, frames: [CGRect], visible: CGRect) -> Int? {
+    let remaining = frames.indices.filter { !completed.contains($0) }
+    let gaps = remaining.filter { $0 != selected && frames[$0].intersects(visible) }
+    if let closest = gaps.min(by: { abs(frames[$0].midY - visible.midY) < abs(frames[$1].midY - visible.midY) }) {
+        return closest
+    }
+    if remaining.contains(selected) { return selected }
+    // All sheets are stacked vertically in the same column.
+    func distance(_ frame: CGRect) -> CGFloat {
+        max(visible.minY - frame.maxY, frame.minY - visible.maxY, 0)
+    }
+    return remaining.min { distance(frames[$0]) < distance(frames[$1]) }
 }
 
 /// Small LRU cache of downsampled thumbnails decoded off the main thread.
@@ -302,6 +335,21 @@ final class SheetImageCache {
             }
         }
         return nil
+    }
+
+    /// Warm a new sheet identity while the live editor still covers its old preview.
+    /// The normal draw path would otherwise show a placeholder for the first frame.
+    @MainActor
+    func prepareReplacement(_ item: SheetItem, pixelWidth: CGFloat) async {
+        let bucket = Self.bucket(forPixelWidth: pixelWidth)
+        let size = min(bucket, max(1, Int(item.pixelSize.width.rounded(.up))))
+        let url = item.url
+        let image: CGImage? = await withCheckedContinuation { continuation in
+            decodeQueue.async {
+                continuation.resume(returning: Self.decode(url: url, maxPixelSize: size))
+            }
+        }
+        if let image { store(image, for: Key(itemID: item.id, bucket: bucket)) }
     }
 
     private func store(_ image: CGImage, for key: Key) {
@@ -579,6 +627,8 @@ final class SheetDocumentView: NSView {
 
     var onSelect: ((Int) -> Void)?
     var onEditSheet: ((Int) -> Void)?
+    var onSelectedClick: ((Int, CGPoint) -> Void)?
+    private var clickStart: (index: Int, point: CGPoint)?
     var onSelectionChange: (() -> Void)?
 
     private(set) var sheetFrames: [CGRect] = []
@@ -731,14 +781,33 @@ final class SheetDocumentView: NSView {
     // MARK: - Mouse handling
 
     override func mouseDown(with event: NSEvent) {
+        clickStart = nil
         let point = convert(event.locationInWindow, from: nil)
         guard let index = indexOfSheet(at: point), index < sheets.count else { return }
         if index != selection {
             onSelect?(index)
+        } else if onSelectedClick != nil && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            clickStart = (index, point)
         }
         if event.clickCount >= 2 {
             onEditSheet?(index)
         }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = clickStart else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if hypot(point.x - start.point.x, point.y - start.point.y) > 4 { clickStart = nil }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { clickStart = nil }
+        guard let start = clickStart, selection == start.index, sheetFrames.indices.contains(selection) else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let rect = sheetFrames[selection]
+        guard rect.contains(point), hypot(point.x - start.point.x, point.y - start.point.y) <= 4 else { return }
+        onSelectedClick?(selection, CGPoint(x: (point.x - rect.minX) / rect.width,
+                                            y: (point.y - rect.minY) / rect.height))
     }
 
     // MARK: - Drawing

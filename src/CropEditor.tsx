@@ -68,7 +68,10 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
     // gets here before the field loses focus, and the field is gone before it would.
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && controls(focused)) focused.blur();
-    if (pending.current) commit();
+    // A drag can leave the embedded browser before it delivers pointerup.
+    // Commit the visible placement before Done or an outside click unmounts it.
+    if (drag.current) pointerUp();
+    else if (pending.current) commit();
     close();
   }
   useEffect(() => () => clearTimeout(pending.current), []);
@@ -238,7 +241,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
     onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
     {!settling && <img className="crop-ghost" src={src} alt="" draggable={false} style={{ left, top, ...image, ...hole }} />}
     <div ref={window_} className={'crop-window' + (custom ? ' custom' : '')} style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}
-      onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
+      onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onLostPointerCapture={pointerUp}>
       {!custom && <img src={src} alt="" draggable={false} style={{ left: left - frame.x, top: top - frame.y, ...image }} />}
     </div>
     {!settling && inspectorHost && createPortal(<section className="inspector selection-editor" aria-label={'Edit ' + label}

@@ -13,5 +13,5 @@ cat > "$contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 swiftc -O -D WEBKIT -target arm64-apple-macosx14.0 -framework WebKit \
-  spikes/native-canvas/Sources/Canvas.swift spikes/cef/main.swift \
+  spikes/native-canvas/Sources/Canvas.swift spikes/cef/main.swift spikes/cef/Progressive.swift \
   spikes/webkit-canvas/{Browser,Probe,Snapshot}.swift -o "$contents/MacOS/CanvasWebKit"

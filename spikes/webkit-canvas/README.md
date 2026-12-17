@@ -15,8 +15,9 @@ By default the WebKit build runs without Electron. `spikes/node-service/worker.m
 opens the book with `desktop/project.ts` in plain Node and serves the editor and
 render origins through the shared `spikes/cef/server.mjs`. Its first line lists a
 render URL per sheet, and `Snapshot.swift` renders each preview at 2400 px in an
-offscreen WKWebView that reports itself visible to WebKit. The snapshotter is
-released after the initial previews; a sheet changed by an edit is captured
+offscreen WKWebView that reports itself visible to WebKit. The selected
+spread opens after its first preview. The shared progressive queue then
+prioritizes the viewport and releases the snapshotter after the pass; a sheet changed by an edit is captured
 from the live editor view instead. The `--electron` path needs
 `node scripts/stage-desktop.mjs`.
 

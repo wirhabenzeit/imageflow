@@ -332,6 +332,17 @@ export async function createNodeBackend({ dist = join(root, 'dist') }: { dist?: 
             return { error: errorMessage(error) };
           }
         }
+        case 'reload': {
+          // Reload the opened book from disk, bundling its template again (the standalone service has no folder watcher).
+          try {
+            const next = await loadProject(bookFolder, join(work, 'cache'));
+            session.adoptExternal(next);
+            activate(next);
+            return { value: summary() };
+          } catch (error) {
+            return { error: errorMessage(error) };
+          }
+        }
         case 'history': {
           const [id, direction] = args as [string, 'undo' | 'redo'];
           try {

@@ -6,11 +6,13 @@
 //   stdout: {"id":0,"url":"http://127.0.0.1:PORT/s/SECRET/"}
 //   stdin:  {"id":1,"action":"open","sheet":3}
 //           {"id":2,"action":"finish","sheet":3}
+//           {"id":3,"action":"probe","sheet":3}   (CEF_SMOKE=1 only)
+//           {"id":4,"action":"reload","sheet":3}  (re-read the book and rebuild its template)
 //   reply:  {"id":1,"sheet":3}
-//           {"id":2,"sheet":3}   (no preview path; the native side snapshots previews with WebKit)
+//           {"id":2,"sheet":3}   (no preview path; the native side renders previews from the URLs)
 import { spawnSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 
@@ -59,6 +61,19 @@ async function handleCommand({ id, action, sheet }) {
       else await service.select(sheet);
       mounted = true;
       active = sheet;
+      return { id, sheet };
+    }
+    if (action === 'reload') {
+      const reloaded = await backend.call('reload', []);
+      if (reloaded.error) throw new Error(reloaded.error);
+      if (mounted && active !== undefined) await service.select(active);
+      return { id, sheet, ...(reloaded.value?.templateHash ? { templateHash: reloaded.value.templateHash } : {}) };
+    }
+    if (action === 'probe' && process.env.CEF_SMOKE === '1') {
+      const { probe } = await import('../cef/probe.mjs');
+      const { sampleMemory } = await import('../cef/memory.mjs');
+      sampleMemory();
+      await probe(Number(process.env.CEF_PROBE_PORT), join(outputDirectory, '..', 'sheet-004.png'));
       return { id, sheet };
     }
     if (action === 'finish') {

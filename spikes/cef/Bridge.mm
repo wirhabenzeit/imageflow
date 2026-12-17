@@ -22,12 +22,15 @@
 #include "include/capi/cef_browser_capi.h"
 #include "include/capi/cef_browser_process_handler_capi.h"
 #include "include/capi/cef_client_capi.h"
+#include "include/capi/cef_cookie_capi.h"
 #include "include/capi/cef_frame_capi.h"
 #include "include/capi/cef_life_span_handler_capi.h"
+#include "include/capi/cef_parser_capi.h"
 #include "include/capi/cef_values_capi.h"
 #include "include/internal/cef_types_mac.h"
 
 @class IFCefBrowserBox;
+@class IFCefDevToolsState;
 
 namespace {
 
@@ -203,9 +206,33 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @property(nonatomic, copy) NSString *pendingURL;
 @property(nonatomic, assign) BOOL closeRequested;
 @property(nonatomic, assign) BOOL closed;
+// Lazily attached DevTools observer for evaluations and snapshot captures.
+@property(nonatomic, strong) IFCefDevToolsState *devTools;
 @end
 
 @implementation IFCefBrowserBox
+@end
+
+@interface IFCefDevToolsPending : NSObject
+@property(nonatomic, copy) void (^scriptCompletion)(NSString *, NSString *);
+@property(nonatomic, copy) void (^captureCompletion)(NSData *, NSString *);
+@end
+
+@implementation IFCefDevToolsPending
+@end
+
+@interface IFCefDevToolsState : NSObject {
+  __weak IFCefBrowserBox *_box;
+  void *_observer;
+  void *_registration;
+  NSMutableDictionary<NSNumber *, IFCefDevToolsPending *> *_pending;
+  BOOL _invalidated;
+}
+- (instancetype)initWithBox:(IFCefBrowserBox *)box;
+- (void)evaluateJavaScript:(NSString *)expression completion:(void (^)(NSString *, NSString *))completion;
+- (void)captureX:(double)x y:(double)y width:(double)width height:(double)height scale:(double)scale completion:(void (^)(NSData *, NSString *))completion;
+- (void)handleResult:(int)messageID success:(BOOL)success data:(NSData *)data;
+- (void)invalidateWithError:(NSString *)error;
 @end
 
 @interface IFCefBrowserContainerView : NSView
@@ -426,6 +453,18 @@ IFClientGetLifeSpanHandler(cef_client_t *self) {
   return &handler->handler;
 }
 
+void IFSendBrowserClose(IFCefBrowserBox *box) {
+  if (!box || !box.browser) {
+    return;
+  }
+  cef_browser_host_t *host = box.browser->get_host(box.browser);
+  if (!host) {
+    return;
+  }
+  host->close_browser(host, 1);
+  host->base.release(&host->base);
+}
+
 void CEF_CALLBACK IFOnAfterCreated(cef_life_span_handler_t *self,
                                    cef_browser_t *browser) {
   auto *handler = reinterpret_cast<IFLifeSpanHandler *>(self);
@@ -446,7 +485,13 @@ void CEF_CALLBACK IFOnAfterCreated(cef_life_span_handler_t *self,
   // Keep the callback's reference as our stored browser reference.
   box.browser = browser;
 
-  if (!box.closeRequested && box.pendingURL.length > 0) {
+  if (box.closeRequested) {
+    // Close requested while creation was still pending.
+    IFSendBrowserClose(box);
+    return;
+  }
+
+  if (box.pendingURL.length > 0) {
     NSString *pending = box.pendingURL;
     box.pendingURL = nil;
     IFLoadURLInBrowser(browser, pending);
@@ -534,6 +579,10 @@ void CEF_CALLBACK IFOnBeforeClose(cef_life_span_handler_t *self,
   }
 
   if (box) {
+    if (box.devTools) {
+      [box.devTools invalidateWithError:@"The embedded browser closed."];
+      box.devTools = nil;
+    }
     if (box.browser) {
       cef_browser_t *stored = box.browser;
       box.browser = nullptr;
@@ -663,18 +712,504 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
 }
 
 void IFRequestCloseForBox(IFCefBrowserBox *box) {
-  if (!box || box.closed || box.closeRequested || !box.browser) {
+  if (!box || box.closed) {
+    return;
+  }
+  if (!box.browser) {
+    // Creation may still be pending; on_after_created will finish closing.
+    box.closeRequested = YES;
+    box.pendingURL = nil;
+    return;
+  }
+  if (box.closeRequested) {
     return;
   }
   box.closeRequested = YES;
-  cef_browser_host_t *host = box.browser->get_host(box.browser);
-  if (host) {
-    host->close_browser(host, 1);
-    host->base.release(&host->base);
+  IFSendBrowserClose(box);
+}
+
+// --- Cookie manager callback ------------------------------------------------
+
+struct IFCookieWait {
+  std::atomic<int> refs;
+  std::atomic<bool> done;
+  std::atomic<bool> success;
+};
+
+void IFCookieWaitUnref(IFCookieWait *wait) {
+  if (wait && wait->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+    delete wait;
   }
 }
 
+struct IFCookieCallback {
+  cef_set_cookie_callback_t handler;
+  std::atomic<int> refs;
+  IFCookieWait *wait;
+};
+
+void CEF_CALLBACK IFCookieCallbackAddRef(cef_base_ref_counted_t *base) {
+  auto *callback = reinterpret_cast<IFCookieCallback *>(base);
+  callback->refs.fetch_add(1, std::memory_order_relaxed);
+}
+
+int CEF_CALLBACK IFCookieCallbackRelease(cef_base_ref_counted_t *base) {
+  auto *callback = reinterpret_cast<IFCookieCallback *>(base);
+  if (callback->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+    if (callback->wait) {
+      IFCookieWaitUnref(callback->wait);
+      callback->wait = nullptr;
+    }
+    delete callback;
+    return 1;
+  }
+  return 0;
+}
+
+int CEF_CALLBACK IFCookieCallbackHasOneRef(cef_base_ref_counted_t *base) {
+  auto *callback = reinterpret_cast<IFCookieCallback *>(base);
+  return callback->refs.load(std::memory_order_acquire) == 1 ? 1 : 0;
+}
+
+int CEF_CALLBACK IFCookieCallbackHasAtLeastOneRef(cef_base_ref_counted_t *base) {
+  auto *callback = reinterpret_cast<IFCookieCallback *>(base);
+  return callback->refs.load(std::memory_order_acquire) >= 1 ? 1 : 0;
+}
+
+void CEF_CALLBACK IFCookieCallbackOnComplete(cef_set_cookie_callback_t *self,
+                                             int success) {
+  auto *callback = reinterpret_cast<IFCookieCallback *>(self);
+  if (!callback || !callback->wait) {
+    return;
+  }
+  IFCookieWait *wait = callback->wait;
+  callback->wait = nullptr;
+  wait->success.store(success != 0, std::memory_order_release);
+  wait->done.store(true, std::memory_order_release);
+  IFCookieWaitUnref(wait);
+}
+
+// --- DevTools protocol observer --------------------------------------------
+
+struct IFDevToolsObserver {
+  cef_dev_tools_message_observer_t handler;
+  std::atomic<int> refs;
+  void *owner;
+};
+
+void CEF_CALLBACK IFDevToolsObserverAddRef(cef_base_ref_counted_t *base) {
+  auto *observer = reinterpret_cast<IFDevToolsObserver *>(base);
+  observer->refs.fetch_add(1, std::memory_order_relaxed);
+}
+
+int CEF_CALLBACK IFDevToolsObserverRelease(cef_base_ref_counted_t *base) {
+  auto *observer = reinterpret_cast<IFDevToolsObserver *>(base);
+  if (observer->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+    delete observer;
+    return 1;
+  }
+  return 0;
+}
+
+int CEF_CALLBACK IFDevToolsObserverHasOneRef(cef_base_ref_counted_t *base) {
+  auto *observer = reinterpret_cast<IFDevToolsObserver *>(base);
+  return observer->refs.load(std::memory_order_acquire) == 1 ? 1 : 0;
+}
+
+int CEF_CALLBACK IFDevToolsObserverHasAtLeastOneRef(
+    cef_base_ref_counted_t *base) {
+  auto *observer = reinterpret_cast<IFDevToolsObserver *>(base);
+  return observer->refs.load(std::memory_order_acquire) >= 1 ? 1 : 0;
+}
+
+int CEF_CALLBACK IFDevToolsObserverOnMessage(
+    cef_dev_tools_message_observer_t *self,
+    cef_browser_t *browser,
+    const void *message,
+    size_t message_size) {
+  (void)self;
+  (void)browser;
+  (void)message;
+  (void)message_size;
+  // Return false so method results and events reach the callbacks below.
+  return 0;
+}
+
+void CEF_CALLBACK IFDevToolsObserverOnMethodResult(
+    cef_dev_tools_message_observer_t *self,
+    cef_browser_t *browser,
+    int message_id,
+    int success,
+    const void *result,
+    size_t result_size) {
+  (void)browser;
+  auto *observer = reinterpret_cast<IFDevToolsObserver *>(self);
+  if (!observer || !observer->owner) {
+    return;
+  }
+  IFCefDevToolsState *state =
+      (__bridge IFCefDevToolsState *)observer->owner;
+  NSData *data = result && result_size > 0
+                     ? [NSData dataWithBytes:result length:result_size]
+                     : [NSData data];
+  [state handleResult:message_id success:success != 0 data:data];
+}
+
+void CEF_CALLBACK IFDevToolsObserverOnEvent(
+    cef_dev_tools_message_observer_t *self,
+    cef_browser_t *browser,
+    const cef_string_t *method,
+    const void *params,
+    size_t params_size) {
+  (void)self;
+  (void)browser;
+  (void)method;
+  (void)params;
+  (void)params_size;
+}
+
+void CEF_CALLBACK IFDevToolsObserverOnAgentAttached(
+    cef_dev_tools_message_observer_t *self,
+    cef_browser_t *browser) {
+  (void)self;
+  (void)browser;
+}
+
+void CEF_CALLBACK IFDevToolsObserverOnAgentDetached(
+    cef_dev_tools_message_observer_t *self,
+    cef_browser_t *browser) {
+  (void)self;
+  (void)browser;
+}
+
 }  // namespace
+
+// --- DevTools protocol state ------------------------------------------------
+
+static NSString *IFDevToolsErrorText(id object, NSString *fallback) {
+  if ([object isKindOfClass:[NSDictionary class]]) {
+    NSDictionary *dictionary = (NSDictionary *)object;
+    id message = dictionary[@"message"];
+    if ([message isKindOfClass:[NSString class]] &&
+        [(NSString *)message length] > 0) {
+      return (NSString *)message;
+    }
+    id exception = dictionary[@"exceptionDetails"];
+    if ([exception isKindOfClass:[NSDictionary class]]) {
+      NSDictionary *details = (NSDictionary *)exception;
+      id inner = details[@"exception"];
+      if ([inner isKindOfClass:[NSDictionary class]]) {
+        id description = ((NSDictionary *)inner)[@"description"];
+        if ([description isKindOfClass:[NSString class]] &&
+            [(NSString *)description length] > 0) {
+          return (NSString *)description;
+        }
+      }
+      id text = details[@"text"];
+      if ([text isKindOfClass:[NSString class]] &&
+          [(NSString *)text length] > 0) {
+        return (NSString *)text;
+      }
+    }
+  }
+  return fallback ?: @"DevTools protocol request failed.";
+}
+
+static void IFDevToolsReleaseResources(void **observerSlot,
+                                       void **registrationSlot) {
+  if (registrationSlot && *registrationSlot) {
+    auto *registration = static_cast<cef_registration_t *>(*registrationSlot);
+    *registrationSlot = nullptr;
+    if (registration->base.release) {
+      registration->base.release(&registration->base);
+    }
+  }
+  if (observerSlot && *observerSlot) {
+    auto *observer = static_cast<IFDevToolsObserver *>(*observerSlot);
+    *observerSlot = nullptr;
+    observer->owner = nullptr;
+    if (observer->handler.base.release) {
+      observer->handler.base.release(&observer->handler.base);
+    }
+  }
+}
+
+@implementation IFCefDevToolsState
+
+- (instancetype)initWithBox:(IFCefBrowserBox *)box {
+  self = [super init];
+  if (self) {
+    _box = box;
+    _pending = [NSMutableDictionary dictionary];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  IFDevToolsReleaseResources(&_observer, &_registration);
+}
+
+- (NSString *)attachObserverIfNeeded {
+  if (_invalidated) {
+    return @"The embedded browser is closing.";
+  }
+  if (_registration) {
+    return nil;
+  }
+  if (!_box || !_box.browser) {
+    return @"The embedded browser is not ready.";
+  }
+  cef_browser_host_t *host = _box.browser->get_host(_box.browser);
+  if (!host) {
+    return @"The embedded browser is not ready.";
+  }
+  auto *observer = new (std::nothrow) IFDevToolsObserver{};
+  if (!observer) {
+    host->base.release(&host->base);
+    return @"Out of memory.";
+  }
+  observer->handler.base.size = sizeof(cef_dev_tools_message_observer_t);
+  observer->handler.base.add_ref = IFDevToolsObserverAddRef;
+  observer->handler.base.release = IFDevToolsObserverRelease;
+  observer->handler.base.has_one_ref = IFDevToolsObserverHasOneRef;
+  observer->handler.base.has_at_least_one_ref =
+      IFDevToolsObserverHasAtLeastOneRef;
+  observer->handler.on_dev_tools_message = IFDevToolsObserverOnMessage;
+  observer->handler.on_dev_tools_method_result =
+      IFDevToolsObserverOnMethodResult;
+  observer->handler.on_dev_tools_event = IFDevToolsObserverOnEvent;
+  observer->handler.on_dev_tools_agent_attached =
+      IFDevToolsObserverOnAgentAttached;
+  observer->handler.on_dev_tools_agent_detached =
+      IFDevToolsObserverOnAgentDetached;
+  observer->refs.store(2, std::memory_order_relaxed);
+  observer->owner = (__bridge void *)self;
+  cef_registration_t *registration =
+      host->add_dev_tools_message_observer(host, &observer->handler);
+  host->base.release(&host->base);
+  if (!registration) {
+    observer->owner = nullptr;
+    observer->handler.base.release(&observer->handler.base);
+    return @"Could not attach to the DevTools protocol.";
+  }
+  _observer = observer;
+  _registration = registration;
+  return nil;
+}
+
+- (NSString *)sendMethod:(NSString *)method
+                  params:(NSDictionary *)params
+                 pending:(IFCefDevToolsPending *)pending {
+  if (_invalidated) {
+    return @"The embedded browser is closing.";
+  }
+  NSString *attachError = [self attachObserverIfNeeded];
+  if (attachError) {
+    return attachError;
+  }
+  if (!_box || !_box.browser) {
+    return @"The embedded browser is not ready.";
+  }
+  cef_browser_host_t *host = _box.browser->get_host(_box.browser);
+  if (!host) {
+    return @"The embedded browser is not ready.";
+  }
+  NSError *jsonError = nil;
+  NSData *json = [NSJSONSerialization dataWithJSONObject:(params ?: @{})
+                                                 options:0
+                                                   error:&jsonError];
+  if (!json) {
+    host->base.release(&host->base);
+    return jsonError.localizedDescription ?: @"Could not encode DevTools parameters.";
+  }
+  cef_value_t *parsed = cef_parse_json_buffer(json.bytes, json.length,
+                                              JSON_PARSER_RFC);
+  if (!parsed) {
+    host->base.release(&host->base);
+    return @"Could not parse DevTools parameters.";
+  }
+  cef_dictionary_value_t *dictionary = parsed->get_dictionary(parsed);
+  if (!dictionary) {
+    parsed->base.release(&parsed->base);
+    host->base.release(&host->base);
+    return @"DevTools parameters must be a JSON object.";
+  }
+  cef_string_t cefMethod{};
+  if (!IFSetCefString(&cefMethod, method.UTF8String)) {
+    parsed->base.release(&parsed->base);
+    host->base.release(&host->base);
+    return @"Could not encode the DevTools method name.";
+  }
+  const int messageID =
+      host->execute_dev_tools_method(host, 0, &cefMethod, dictionary);
+  cef_string_clear(&cefMethod);
+  parsed->base.release(&parsed->base);
+  host->base.release(&host->base);
+  if (messageID <= 0) {
+    return @"Could not send the DevTools method.";
+  }
+  _pending[@(messageID)] = pending;
+  return nil;
+}
+
+- (void)evaluateJavaScript:(NSString *)expression
+                completion:(void (^)(NSString *, NSString *))completion {
+  if (!completion) {
+    return;
+  }
+  IFCefDevToolsPending *pending = [[IFCefDevToolsPending alloc] init];
+  pending.scriptCompletion = completion;
+  NSDictionary *params = @{
+    @"expression": expression ?: @"",
+    @"returnByValue": @YES,
+    @"awaitPromise": @YES,
+  };
+  NSString *error = [self sendMethod:@"Runtime.evaluate"
+                              params:params
+                             pending:pending];
+  if (error) {
+    completion(nil, error);
+  }
+}
+
+- (void)captureX:(double)x
+               y:(double)y
+           width:(double)width
+          height:(double)height
+           scale:(double)scale
+      completion:(void (^)(NSData *, NSString *))completion {
+  if (!completion) {
+    return;
+  }
+  const bool viewport = width == 0 && height == 0 && x == 0 && y == 0 && scale == 1;
+  if (!viewport && !(width > 0 && height > 0 && scale > 0)) {
+    completion(nil, @"Invalid snapshot bounds.");
+    return;
+  }
+  IFCefDevToolsPending *pending = [[IFCefDevToolsPending alloc] init];
+  pending.captureCompletion = completion;
+  NSMutableDictionary *params = [@{
+    @"format": @"png",
+    @"optimizeForSpeed": @YES,
+    @"fromSurface": @YES,
+    @"captureBeyondViewport": @NO,
+  } mutableCopy];
+  // A scaled clip temporarily changes Chromium's visible compositor surface.
+  // Only use it for the hidden startup renderer.
+  if (!viewport) {
+    params[@"clip"] = @{@"x": @(x), @"y": @(y), @"width": @(width),
+                        @"height": @(height), @"scale": @(scale)};
+  }
+  NSString *error = [self sendMethod:@"Page.captureScreenshot"
+                              params:params
+                             pending:pending];
+  if (error) {
+    completion(nil, error);
+  }
+}
+
+- (void)handleResult:(int)messageID
+             success:(BOOL)success
+                data:(NSData *)data {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self handleResult:messageID success:success data:data];
+    });
+    return;
+  }
+  NSNumber *key = @(messageID);
+  IFCefDevToolsPending *pending = _pending[key];
+  if (!pending) {
+    return;
+  }
+  [_pending removeObjectForKey:key];
+  NSDictionary *object = nil;
+  if (data.length > 0) {
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if ([parsed isKindOfClass:[NSDictionary class]]) {
+      object = (NSDictionary *)parsed;
+    }
+  }
+  if (pending.scriptCompletion) {
+    void (^completion)(NSString *, NSString *) = pending.scriptCompletion;
+    if (!success) {
+      completion(nil, IFDevToolsErrorText(object, @"DevTools Runtime.evaluate failed."));
+      return;
+    }
+    if (object[@"exceptionDetails"]) {
+      completion(nil, IFDevToolsErrorText(object, @"JavaScript evaluation failed."));
+      return;
+    }
+    id result = object[@"result"];
+    id value = [result isKindOfClass:[NSDictionary class]]
+                   ? ((NSDictionary *)result)[@"value"]
+                   : nil;
+    NSString *text = nil;
+    if ([value isKindOfClass:[NSString class]]) {
+      text = (NSString *)value;
+    } else if (value == nil || value == [NSNull null]) {
+      text = nil;
+    } else if ([value isKindOfClass:[NSDictionary class]] ||
+               [value isKindOfClass:[NSArray class]]) {
+      NSData *encoded = [NSJSONSerialization dataWithJSONObject:value
+                                                         options:0
+                                                           error:nil];
+      text = encoded ? [[NSString alloc] initWithData:encoded
+                                             encoding:NSUTF8StringEncoding]
+                     : [value description];
+    } else {
+      text = [value description];
+    }
+    completion(text, nil);
+    return;
+  }
+  if (pending.captureCompletion) {
+    void (^completion)(NSData *, NSString *) = pending.captureCompletion;
+    if (!success) {
+      completion(nil, IFDevToolsErrorText(object, @"DevTools Page.captureScreenshot failed."));
+      return;
+    }
+    id base64 = object[@"data"];
+    if (![base64 isKindOfClass:[NSString class]]) {
+      completion(nil, @"DevTools returned no screenshot data.");
+      return;
+    }
+    NSData *png = [[NSData alloc] initWithBase64EncodedString:(NSString *)base64
+                                                       options:0];
+    if (!png) {
+      completion(nil, @"DevTools returned an unreadable screenshot.");
+      return;
+    }
+    completion(png, nil);
+  }
+}
+
+- (void)invalidateWithError:(NSString *)error {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self invalidateWithError:error];
+    });
+    return;
+  }
+  if (_invalidated) {
+    return;
+  }
+  _invalidated = YES;
+  IFDevToolsReleaseResources(&_observer, &_registration);
+  NSDictionary<NSNumber *, IFCefDevToolsPending *> *pending = [_pending copy];
+  [_pending removeAllObjects];
+  NSString *message = error ?: @"The embedded browser closed.";
+  for (IFCefDevToolsPending *item in pending.allValues) {
+    if (item.scriptCompletion) {
+      item.scriptCompletion(nil, message);
+    }
+    if (item.captureCompletion) {
+      item.captureCompletion(nil, message);
+    }
+  }
+}
+
+@end
 
 // --- CefAppProtocol implementation on NSApplication -------------------------
 
@@ -872,6 +1407,52 @@ NSView *IFCreateBrowser(NSRect frame, const char *url) {
   }
 }
 
+void IFCloseBrowser(NSView *view) {
+  if (!view) {
+    return;
+  }
+  if (![NSThread isMainThread]) {
+    NSView *strongView = view;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      IFCloseBrowser(strongView);
+    });
+    return;
+  }
+  if (!gCEFInitialized || gCEFStopping) {
+    return;
+  }
+  IFCefBrowserBox *box = IFBoxForView(view);
+  if (!box || box.closed) {
+    return;
+  }
+  if (box.devTools) {
+    [box.devTools invalidateWithError:@"The embedded browser is closing."];
+    box.devTools = nil;
+  }
+  // Close only this browser's box. do_close returns true so CEF does not
+  // performClose: on the host window, leaving the editor alive.
+  IFRequestCloseForBox(box);
+  if (view.superview) {
+    [view removeFromSuperview];
+  }
+}
+
+void IFClickBrowser(NSView *view, int x, int y) {
+  IFCefBrowserBox *box = IFBoxForView(view);
+  if (!box || box.closed || !box.browser) return;
+  cef_browser_host_t *host = box.browser->get_host(box.browser);
+  if (!host) return;
+  cef_mouse_event_t event{};
+  event.x = x;
+  event.y = y;
+  host->set_focus(host, 1);
+  event.modifiers = EVENTFLAG_LEFT_MOUSE_BUTTON;
+  host->send_mouse_click_event(host, &event, MBT_LEFT, 0, 1);
+  event.modifiers = 0;
+  host->send_mouse_click_event(host, &event, MBT_LEFT, 1, 1);
+  host->base.release(&host->base);
+}
+
 void IFNavigate(NSView *view, const char *url) {
   if (!view || !url) {
     return;
@@ -922,6 +1503,167 @@ void IFNavigate(NSView *view, const char *url) {
   frame->base.release(&frame->base);
 }
 
+bool IFSetSessionCookie(const char *url, const char *name, const char *value) {
+  if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
+    return false;
+  }
+  if (!url || !*url || !name || !*name || !value) {
+    return false;
+  }
+  @autoreleasepool {
+    cef_cookie_manager_t *manager = cef_cookie_manager_get_global_manager(nullptr);
+    if (!manager) {
+      return false;
+    }
+    cef_cookie_t cookie{};
+    cookie.size = sizeof(cef_cookie_t);
+    cef_string_t cefURL{};
+    bool stringsOK = IFSetCefString(&cookie.name, name) &&
+                     IFSetCefString(&cookie.value, value) &&
+                     IFSetCefString(&cookie.path, "/") &&
+                     IFSetCefString(&cefURL, url);
+    if (!stringsOK) {
+      cef_string_clear(&cookie.name);
+      cef_string_clear(&cookie.value);
+      cef_string_clear(&cookie.path);
+      cef_string_clear(&cefURL);
+      manager->base.release(&manager->base);
+      return false;
+    }
+    cookie.httponly = 1;
+    cookie.secure = 0;
+    cookie.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
+
+    IFCookieWait *wait = new (std::nothrow) IFCookieWait{};
+    IFCookieCallback *callback = new (std::nothrow) IFCookieCallback{};
+    if (!wait || !callback) {
+      delete wait;
+      delete callback;
+      cef_string_clear(&cookie.name);
+      cef_string_clear(&cookie.value);
+      cef_string_clear(&cookie.path);
+      cef_string_clear(&cefURL);
+      manager->base.release(&manager->base);
+      return false;
+    }
+    wait->refs.store(2, std::memory_order_relaxed);  // caller + callback
+    wait->done.store(false, std::memory_order_relaxed);
+    wait->success.store(false, std::memory_order_relaxed);
+    callback->handler.base.size = sizeof(cef_set_cookie_callback_t);
+    callback->handler.base.add_ref = IFCookieCallbackAddRef;
+    callback->handler.base.release = IFCookieCallbackRelease;
+    callback->handler.base.has_one_ref = IFCookieCallbackHasOneRef;
+    callback->handler.base.has_at_least_one_ref = IFCookieCallbackHasAtLeastOneRef;
+    callback->handler.on_complete = IFCookieCallbackOnComplete;
+    callback->refs.store(2, std::memory_order_relaxed);  // local + CEF
+    callback->wait = wait;
+
+    const int accepted = manager->set_cookie(manager, &cefURL, &cookie,
+                                             &callback->handler);
+    manager->base.release(&manager->base);
+    cef_string_clear(&cookie.name);
+    cef_string_clear(&cookie.value);
+    cef_string_clear(&cookie.path);
+    cef_string_clear(&cefURL);
+    if (!accepted) {
+      callback->wait = nullptr;
+      IFCookieWaitUnref(wait);
+      IFCookieWaitUnref(wait);
+      callback->handler.base.release(&callback->handler.base);
+      return false;
+    }
+
+    const NSTimeInterval deadline =
+        [NSDate timeIntervalSinceReferenceDate] + 2.0;
+    while (!wait->done.load(std::memory_order_acquire) &&
+           [NSDate timeIntervalSinceReferenceDate] < deadline) {
+      if (gCEFInitialized && !gCEFInShutdown && !gPumpActive) {
+        IFPumpPerformWork();
+      }
+      [[NSRunLoop currentRunLoop]
+          runMode:NSDefaultRunLoopMode
+       beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+    }
+    const bool ok = wait->done.load(std::memory_order_acquire) &&
+                    wait->success.load(std::memory_order_acquire);
+    IFCookieWaitUnref(wait);
+    callback->handler.base.release(&callback->handler.base);
+    return ok;
+  }
+}
+
+void IFCEFEvaluateJavaScript(NSView *view, const char *expression,
+                             IFCEFScriptCompletion completion) {
+  if (!completion) {
+    return;
+  }
+  if (![NSThread isMainThread]) {
+    NSString *copied = expression ? [NSString stringWithUTF8String:expression] : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      IFCEFEvaluateJavaScript(view, copied.UTF8String, completion);
+    });
+    return;
+  }
+  if (!view || !expression || !*expression) {
+    completion(nil, @"Invalid JavaScript request.");
+    return;
+  }
+  if (!gCEFInitialized || gCEFStopping) {
+    completion(nil, @"CEF is not running.");
+    return;
+  }
+  IFCefBrowserBox *box = IFBoxForView(view);
+  if (!box || box.closed) {
+    completion(nil, @"The embedded browser is not ready.");
+    return;
+  }
+  if (!box.devTools) {
+    box.devTools = [[IFCefDevToolsState alloc] initWithBox:box];
+  }
+  NSString *script = [NSString stringWithUTF8String:expression];
+  if (!script) {
+    completion(nil, @"The JavaScript expression is not valid UTF-8.");
+    return;
+  }
+  [box.devTools evaluateJavaScript:script completion:completion];
+}
+
+void IFCEFCapturePNG(NSView *view, double x, double y, double width,
+                     double height, double scale,
+                     IFCEFCaptureCompletion completion) {
+  if (!completion) {
+    return;
+  }
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      IFCEFCapturePNG(view, x, y, width, height, scale, completion);
+    });
+    return;
+  }
+  if (!view) {
+    completion(nil, @"The embedded browser is not available.");
+    return;
+  }
+  if (!gCEFInitialized || gCEFStopping) {
+    completion(nil, @"CEF is not running.");
+    return;
+  }
+  IFCefBrowserBox *box = IFBoxForView(view);
+  if (!box || box.closed) {
+    completion(nil, @"The embedded browser is not ready.");
+    return;
+  }
+  if (!box.devTools) {
+    box.devTools = [[IFCefDevToolsState alloc] initWithBox:box];
+  }
+  [box.devTools captureX:x
+                      y:y
+                  width:width
+                 height:height
+                  scale:scale
+             completion:completion];
+}
+
 void IFStopCEF(void) {
   if (![NSThread isMainThread]) {
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -938,6 +1680,10 @@ void IFStopCEF(void) {
     // Drain AppKit views and Objective-C browser references while CEF is still alive.
     @autoreleasepool {
     for (IFCefBrowserBox *box in [gBoxes copy]) {
+      if (box.devTools) {
+        [box.devTools invalidateWithError:@"CEF is stopping."];
+        box.devTools = nil;
+      }
       IFRequestCloseForBox(box);
     }
 

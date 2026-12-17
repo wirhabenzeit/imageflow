@@ -9,9 +9,9 @@ const cwd = fileURLToPath(new URL('../../', import.meta.url));
 const webkit = process.argv.includes('--webkit');
 const engine = webkit ? 'webkit-canvas' : 'cef';
 const binary = webkit ? 'CanvasWebKit' : 'CanvasCEF';
-// WebKit runs on the Node document service and renders its own previews, with no Electron.
+// WebKit defaults to the Node document service; `--node` selects it for CEF too.
 // `--electron` keeps the hidden Electron worker and its captured previews for comparison.
-const node = webkit && !process.argv.includes('--electron');
+const node = !process.argv.includes('--electron') && (webkit || process.argv.includes('--node'));
 const worker = node ? 'spikes/node-service/worker.mjs' : 'spikes/native-canvas/worker.mjs';
 const cache = mkdtempSync(join(tmpdir(), 'imageflow-' + engine + '-'));
 try {

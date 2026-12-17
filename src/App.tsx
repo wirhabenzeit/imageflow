@@ -2771,9 +2771,11 @@ export function App() {
                 const { sheet, side, top, target } = locate(event);
                 // A cover without a layout yet has no saved state, and is selected all the same, to choose one.
                 if (!sheet || (sheet !== coverInstance && !sheetById(sheet))) return;
-                // Select the clicked page first, even when one image spans both halves. Only a click on the
-                // already selected page opens its content editor. The cover has no pages to choose between.
-                const current = spreadSelected && activeSheet?.id === sheet && (coverActive || selectedLayoutMode === 'page' || selectionSide === side);
+                // The native canvas already selected the whole spread and hides page selection.
+                // In the standalone editor a click still selects the page before opening its photo.
+                const embeddedPhoto = top?.type === 'photo' && document.documentElement.classList.contains('imageflow-live-editor-isolated');
+                const current = spreadSelected && activeSheet?.id === sheet &&
+                  (embeddedPhoto || coverActive || selectedLayoutMode === 'page' || selectionSide === side);
                 select(sheet, false, side);
                 // A held editor blocks clicks while the preview is out of date. A click on another field that replays once
                 // the held one applied its text (InlineTextEditor) opens that field when the book shows the save: the held
