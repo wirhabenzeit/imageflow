@@ -155,6 +155,11 @@ None of these is a large margin.
 - **What it lines up with:** the Mac was driven over Screen Sharing.
   - Every affected recording started after a remote viewer had disconnected: 14:07:14 and 14:14:16 local time in `pmset -g log`. That includes every scroll run of the hidden-editor run and the last three runs of the main one.
   - Every recording made with a viewer connected is clean. That includes earlier runs of the same scenarios and the probes.
+- **Probe runs with a viewer connected (17 December, 14:30–15:04):**
+  - No once-a-second stalls anywhere: the plain AppKit window, the native canvas, the Node service stall and the editor stall.
+  - The plain window drew 353–357 of about 355 refreshes. The native canvas drew 352–358 of 360 scrolling, with single missed refreshes of 30–35 ms.
+  - Hiding the editor's view is a separate, milder effect. With it hidden, and in one run also after showing it again, the canvas missed one refresh every 70–130 ms (310 and 321 of 360). In an earlier probe the same steps missed only 6. Hiding the view isn't part of the product, but this needs a look if the editor's view is ever hidden while the canvas scrolls.
+  - A disconnect now locks the Mac within seconds, so nothing could be recorded after one.
 - **Still to confirm:** `stall-probe.mjs --wait-disconnect` records a plain AppKit window (`Control.swift`, no CEF and no Node) and the native canvas before and after a viewer disconnects.
   - If the plain window stalls too, the cause is the system state after Screen Sharing. The service-stall row above should then be rerun, not read as a result.
 

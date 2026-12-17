@@ -156,7 +156,10 @@ async function controlStep(id) {
     console.log(`${id}: control window ${inRun(frames, t0, t1)} frames in ${Math.round((t1 - t0) / 1e6)} ms, gaps ${gaps(frames, t0, t1)}`);
   } finally {
     own.close();
-    control.kill();
+    // Closing stdin ends the control app; SIGKILL in case its run loop ignores that.
+    control.stdin.end();
+    control.kill('SIGKILL');
+    await sleep(500);
   }
 }
 
@@ -165,8 +168,18 @@ async function phase(name) {
   for (const [n, step] of steps.entries()) {
     const id = `${name}-${n + 1}-${step}`;
     await unlocked();
-    if (step === 'control') await controlStep(id);
-    else await nativeStep(id, step);
+    if (step === 'control') {
+      // A second capture stream left the native window's stream without frames: restart it afterwards.
+      recorder?.close();
+      recorder = undefined;
+      await controlStep(id);
+      continue;
+    }
+    if (!recorder) {
+      recorder = startRecorder(child.pid);
+      if (!(await recorder.ready).startsWith('ready')) throw new Error('recorder not ready');
+    }
+    await nativeStep(id, step);
   }
 }
 
@@ -174,9 +187,7 @@ try {
   const finished = await Promise.race([previewsReady, sleep(180000).then(() => null)]);
   if (!finished?.includes(', 0 failures')) throw new Error('previews: ' + finished);
   await command({ cmd: 'prepare', sheet: 2, bottom: 0.5, size: [1100, 840] });
-  // The recorder picks the app's largest on-screen window, so it starts once the window is in place.
-  recorder = startRecorder(child.pid);
-  if (!(await recorder.ready).startsWith('ready')) throw new Error('recorder not ready');
+  // The recorder picks the app's largest on-screen window, so it starts (in `phase`) once the window is in place.
   await phase(waitDisconnect ? 'before' : 'run');
   if (waitDisconnect) {
     if (sharing()) {
