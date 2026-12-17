@@ -105,59 +105,64 @@ Its noise floor is about 1.5 pt. Treat drifts below 2 pt as zero.
 
 **Setup:**
 - **Mac:** Apple M6 with 16 GB, macOS 27.3, a 60 Hz display at 2×.
-- **Electron:** the shipping editor at `9f2ac91d`.
-- **Native:** the CEF + Node hybrid from the same commit.
+- **Electron:** the shipping editor.
+- **Native:** the CEF + Node hybrid on this branch.
 
-Medians of 3 repetitions. Drift below 2 pt is within the tracker's noise.
+Medians of 3 repetitions. Drift below 2 pt is within the tracker's noise. Every native row comes from the later run, with input applied once per display refresh, except resize, which comes from the first run.
 
-| Scenario | App | Frames / ticks | Hitches | Worst gap ms | First frame ms | Settle ms | Pointer drift pt | Live-sheet drift pt | Blank ms | Reading drift pt |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| pinch | electron | 55 / 60 | 3 | 48.9 | 47 | 180.8 | 1.4 | 42 |  |  |
-| pinch, editor stall | electron | 37 / 60 | 2 | 346.2 | 40.3 | 187.6 | 1.4 | 5 |  |  |
-| pinch, sheet stall | electron | 41 / 60 | 7 | 82.8 | 42.9 | 104.8 | 1.4 | 5 |  |  |
-| scroll | electron | 139 / 146 | 6 | 40.8 | 40.8 | 18.1 |  |  | 0 |  |
-| scroll, editor stall | electron | 111 / 146 | 5 | 503.8 | 37.5 | 16.6 |  |  | 0 |  |
-| resize | electron | 117 / 120 | 3 | 30.4 | 30.4 | 21.9 |  |  |  | 13.5 |
-| pinch | native | 54 / 60 | 4 | 35.5 | 20.5 | 0.9 | 4.5 | 10.6 |  |  |
-| pinch, editor stall | native | 45 / 60 | 14 | 35.4 | 23.1 | 3.9 | 4.5 | 10.6 |  |  |
-| scroll | native | 123 / 146 | 22 | 36.7 | 6.4 | 1.8 |  |  | 0 |  |
-| scroll, editor stall | native | 119 / 146 | 26 | 36.5 | 13.5 | 0 |  |  | 0 |  |
-| scroll, service stall | native | 128 / 146 | 17 | 35.7 | 11.3 | 0 |  |  | 0 |  |
-| resize | native | 117 / 120 | 2 | 37 | 37 | 12.9 |  |  |  | 0 |
+| Scenario | App | Frames / ticks | Hitches | Worst gap ms | First frame ms | Settle ms | Pointer drift pt | Live-sheet drift pt | Reading drift pt |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| pinch | electron | 55 / 60 | 3 | 48.9 | 47 | 180.8 | 1.4 | 42 | |
+| pinch | native | 58 / 60 | 2 | 27.1 | 27 | 5.8 | 4.5 | 11.4 (noise) | |
+| pinch, editor stall | electron | 37 / 60 | 2 | 346.2 | 40.3 | 187.6 | 1.4 | 5 | |
+| pinch, editor stall | native | 58 / 60 | 2 | 27.3 | 26.9 | 5.6 | 4.5 | 11.4 (noise) | |
+| pinch, sheet stall | electron | 41 / 60 | 7 | 82.8 | 42.9 | 104.8 | 1.4 | 5 | |
+| scroll | electron | 139 / 146 | 6 | 40.8 | 40.8 | 18.1 | | | |
+| scroll | native | 142 / 146 | 4 | 36.6 | 11.6 | 4.7 | | | |
+| scroll, editor stall | electron | 111 / 146 | 5 | 503.8 | 37.5 | 16.6 | | | |
+| scroll, editor stall | native | 141 / 146 | 5 | 35 | 29.3 | 5.3 | | | |
+| scroll, service stall | native | 101 / 146 | 21 | 236.8 | 7.4 | 0 | | | |
+| resize | electron | 117 / 120 | 3 | 30.4 | 30.4 | 21.9 | | | 13.5 |
+| resize | native | 117 / 120 | 2 | 37 | 37 | 12.9 | | | 0 |
+
+Neither app showed a blank cached sheet on revisits (blank time 0 in every scroll run). Electron only has artwork for sheets it has already shown once.
 
 ### What the numbers say
 
-**A stalled web renderer freezes the Electron canvas, but not the native one.**
-- **Electron, editor stall:** a 500 ms stall of the editor's renderer stops the picture for 346 ms of a pinch and 504 ms of a scroll, the whole stall. Scrolling waits because the canvas's wheel listener is not passive and runs on that renderer's main thread.
-- **Electron, live-sheet stall:** stalling only the live-sheet frame costs frames, with gaps of about 83 ms. That is about 5 frames, and looks like Chromium waiting for the frame's new surface up to its deadline, not a shared process.
-- **Native:** with the embedded editor or the Node service stalled, the worst gap stays at 36 ms in every run.
+**Normal use:** the native canvas is a little smoother and responds sooner.
+- **Pinch:** 58 against 55 of 60 frames, worst gap 27 against 49 ms.
+- **Scroll:** 142 against 139 of 146 frames.
+- **First frame:** native shows a scroll's first frame in 12 ms; Electron takes 41 ms.
+- **Resize:** the same in both.
 
-**Under normal conditions, the native canvas measured no smoother. That may be the driver.**
-- **Pinch:** about equal (54 against 55 of 60 frames).
-- **Scroll:** native shows 123 of 146 frames, with gaps of 33 ms (30 fps) for stretches. Electron shows 139.
-- **Not the cause:**
-  - Drawing: the canvas drew 24 times during a whole scroll, none taking over 0.3 ms.
-  - The embedded editor: with its view hidden (`CANVAS_HIDE_EDITOR=1`), the 33 ms gaps remain.
-- **Likely cause, the benchmark's own driver:**
-  - That run applied input from a 60 Hz timer that drifts against the display, which leaves some refreshes without input and others with two.
-  - Chromium coalesces input per frame, and a real trackpad sends events faster than the display refreshes, so neither app sees this in use.
-  - The native driver now applies input once per display refresh. This needs a rerun before the scroll numbers mean anything.
-- **First frame:** native responds faster, 6–21 ms against 41–47 ms.
-- **A side effect of the experiment:** hiding the editor's view adds a stall of about 240 ms once a second.
+None of these is a large margin.
+
+**A stall in the editor's renderer freezes Electron, but not the native canvas.**
+- **Electron, editor stall:** a 500 ms stall stops the picture for 346 ms of a pinch and 504 ms of a scroll. Scrolling waits because the canvas's wheel listener is not passive and runs on that renderer's main thread.
+- **Electron, live-sheet stall:** stalling only the live-sheet frame drops frames with gaps of about 83 ms. That looks like Chromium waiting for the frame's new surface up to its deadline.
+- **Native, editor stall:** no effect.
+
+**The embedded CEF view can stall the whole native window.**
+- **What happens:** after the Node service was stopped for 500 ms, the window stopped presenting for about 236 ms once a second, for the rest of the run.
+- **Not the main thread:** the driver kept applying input on time throughout, so the app's main thread kept running.
+- **Same pattern:** the editor's view hidden with `CANVAS_HIDE_EDITOR=1` shows the same once-a-second stall.
+- **Likely cause, not yet confirmed:** the window's commits waiting on CEF's compositor.
+- **Why it matters:** native isolation from a renderer is not complete. This has to be understood before relying on it.
 
 **Pinch drift:**
-- **Both apps:** the point under the pointer holds.
+- **Both apps:** the point under the pointer holds (Electron 1.4 pt; native 4.5 pt, just above the tracker's noise).
 - **Electron, at settle:** when a pinch pauses, the zoom is laid out after 140 ms.
   - Sheet labels and gaps keep their size instead of scaling, so content one sheet away from the pointer lands 42 px (at 2×) from where the preview showed it.
   - It stays off through the zoom-out preview and snaps back at the last layout.
-  - With a stall, the paused layout didn't happen, so the stall runs show no jump.
-- **Native:** the live-sheet figure of about 10 pt is tracker noise, not the editor's view. It stays the same with the view hidden, and it follows a noisy estimate of the zoom on the native canvas's redrawn frames. There is no jump.
+  - Stall runs show no jump only because the stall swallowed the pause.
+- **Native:** the live-sheet figure is tracker noise. It stays the same with the editor's view hidden, and it follows a noisy estimate of the zoom on the native canvas's redrawn frames.
 
-**Resize:**
-- **Frames:** the same in both.
-- **Reading position (app-reported):** native holds it exactly. Electron's moves up to 13.5 pt during the drag.
+**Resize, as each app reports it:** native holds the reading position exactly. Electron's moves up to 13.5 pt during the drag (#513).
 
-**Blank sheets:** neither app showed a blank cached sheet on revisits. Electron only has artwork for sheets it has already shown once.
+### Corrections along the way
+
+- **Free-running timer (first run only):** the native driver applied input from a 60 Hz timer that drifts against the display. That left some refreshes without input, and native scrolling measured 30 fps for stretches (123 of 146 frames). Applying input once per display refresh, as AppKit and Chromium handle the input that arrived for a frame, gives 142.
+- **Analyzer filters:** the analyzer ignores frames without a visible change, and changes under 0.2 % of the window after input. Overlay scroll bars fade out for about 0.7 s after a scroll and a resize.
 
 ## Limits
 

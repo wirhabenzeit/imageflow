@@ -29,6 +29,7 @@ const targets = args.length ? args : ['electron', 'native'];
 // `-u` declares the user active, which also holds off an idle lock that `-d` alone does not; it needs a timeout.
 if (!dry) {
   const awake = spawn('caffeinate', ['-d', '-i', '-u', '-t', '7200'], { stdio: 'ignore' });
+  awake.unref();
   process.on('exit', () => awake.kill());
 }
 
