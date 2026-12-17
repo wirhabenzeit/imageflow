@@ -37,7 +37,13 @@ node spikes/canvas-bench/bench.mjs --dry            # checks the drivers without
 - `metrics.jsonl`: every repetition;
 - per run, the captured frames (`<run>.gray`, `<run>.json`) and the inputs and the app's own samples (`<run>.run.json`).
 
-`node spikes/canvas-bench/analyze.mjs .build/canvas-bench/<time>/<app>/<run>` re-analyses one run.
+To re-analyse results:
+- `node spikes/canvas-bench/analyze.mjs .build/canvas-bench/<time>/<app>/<run>` re-analyses one run. With `TRACK_DEBUG=1` it prints the pinch tracking frame by frame.
+- `node spikes/canvas-bench/analyze.mjs .build/canvas-bench/<time>` re-analyses all runs and rewrites `results.md`.
+
+`CANVAS_HIDE_EDITOR=1` hides the embedded editor's view in the native app, to measure the canvas alone.
+
+`bench.mjs` keeps the display awake with `caffeinate` while it runs. A sleeping display locks the screen, and nothing is composited then.
 
 ## How it works
 
@@ -94,6 +100,57 @@ On synthetic frames (a smooth texture zoomed 2× about P) the tracker recovered:
 - a 12 pt lag of the live sheet exactly.
 
 Its noise floor is about 1.5 pt. Treat drifts below 2 pt as zero.
+
+## Results (17 December 2026)
+
+**Setup:**
+- **Mac:** Apple M6 with 16 GB, macOS 27.3, a 60 Hz display at 2×.
+- **Electron:** the shipping editor at `9f2ac91d`.
+- **Native:** the CEF + Node hybrid from the same commit.
+
+Medians of 3 repetitions. Drift below 2 pt is within the tracker's noise.
+
+| Scenario | App | Frames / ticks | Hitches | Worst gap ms | First frame ms | Settle ms | Pointer drift pt | Live-sheet drift pt | Blank ms | Reading drift pt |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| pinch | electron | 55 / 60 | 3 | 48.9 | 47 | 180.8 | 1.4 | 42 |  |  |
+| pinch, editor stall | electron | 37 / 60 | 2 | 346.2 | 40.3 | 187.6 | 1.4 | 5 |  |  |
+| pinch, sheet stall | electron | 41 / 60 | 7 | 82.8 | 42.9 | 104.8 | 1.4 | 5 |  |  |
+| scroll | electron | 139 / 146 | 6 | 40.8 | 40.8 | 18.1 |  |  | 0 |  |
+| scroll, editor stall | electron | 111 / 146 | 5 | 503.8 | 37.5 | 16.6 |  |  | 0 |  |
+| resize | electron | 117 / 120 | 3 | 30.4 | 30.4 | 21.9 |  |  |  | 13.5 |
+| pinch | native | 54 / 60 | 4 | 35.5 | 20.5 | 0.9 | 4.5 | 10.6 |  |  |
+| pinch, editor stall | native | 45 / 60 | 14 | 35.4 | 23.1 | 3.9 | 4.5 | 10.6 |  |  |
+| scroll | native | 123 / 146 | 22 | 36.7 | 6.4 | 1.8 |  |  | 0 |  |
+| scroll, editor stall | native | 119 / 146 | 26 | 36.5 | 13.5 | 0 |  |  | 0 |  |
+| scroll, service stall | native | 128 / 146 | 17 | 35.7 | 11.3 | 0 |  |  | 0 |  |
+| resize | native | 117 / 120 | 2 | 37 | 37 | 12.9 |  |  |  | 0 |
+
+### What the numbers say
+
+**A stalled web renderer freezes the Electron canvas, but not the native one.**
+- **Electron, editor stall:** a 500 ms stall of the editor's renderer stops the picture for 346 ms of a pinch and 504 ms of a scroll, the whole stall. Scrolling waits because the canvas's wheel listener is not passive and runs on that renderer's main thread.
+- **Electron, live-sheet stall:** stalling only the live-sheet frame costs frames, with gaps of about 83 ms. That is about 5 frames, and looks like Chromium waiting for the frame's new surface up to its deadline, not a shared process.
+- **Native:** with the embedded editor or the Node service stalled, the worst gap stays at 36 ms in every run.
+
+**Under normal conditions the native canvas is not smoother.**
+- **Pinch:** about equal (54 against 55 of 60 frames).
+- **Scroll:** native shows 123 of 146 frames, with gaps of 33 ms (30 fps) for stretches. Electron shows 139.
+  - It isn't drawing: the canvas drew 24 times during a whole scroll, none taking over 0.3 ms.
+  - The suspect is the embedded CEF view scrolling inside the AppKit canvas. `CANVAS_HIDE_EDITOR=1` runs the canvas without that view, to test it. That run is still to do.
+- **First frame:** native responds faster, 6–21 ms against 41–47 ms.
+
+**Pinch drift: a different flaw in each app.** The point under the pointer holds in both.
+- **Electron, at settle:** when a pinch pauses, the zoom is laid out after 140 ms.
+  - Sheet labels and gaps keep their size instead of scaling, so content one sheet away from the pointer lands 42 px (at 2×) from where the preview showed it.
+  - It stays off through the zoom-out preview and snaps back at the last layout.
+  - With a stall, the paused layout didn't happen, so the stall runs show no jump.
+- **Native, during the gesture:** the embedded editor's view jitters ±7 pt from frame to frame against the canvas. It is composited a frame out of step, and it never adds up to a jump.
+
+**Resize:**
+- **Frames:** the same in both.
+- **Reading position (app-reported):** native holds it exactly. Electron's moves up to 13.5 pt during the drag.
+
+**Blank sheets:** neither app showed a blank cached sheet on revisits. Electron only has artwork for sheets it has already shown once.
 
 ## Limits
 

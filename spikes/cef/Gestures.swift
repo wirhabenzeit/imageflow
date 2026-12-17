@@ -101,6 +101,8 @@ final class GestureBench {
             let origin = clip.constrainBoundsRect(CGRect(x: 0, y: top, width: visible.width, height: visible.height)).origin
             clip.scroll(to: origin)
             app.canvas.reflectScrolledClipView(clip)
+            // Experiment: the canvas without the embedded editor's view.
+            if ProcessInfo.processInfo.environment["CANVAS_HIDE_EDITOR"] != nil { app.browser?.isHidden = true }
             // Let the previews of the new viewport decode and the editor settle.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 document.display()

@@ -25,6 +25,9 @@ const only = option('--only', '')?.split(',').filter(Boolean);
 const dry = args.includes('--dry') && !!args.splice(args.indexOf('--dry'), 1);
 const targets = args.length ? args : ['electron', 'native'];
 
+// Keep the display awake for the whole run: a sleeping display locks the screen, and nothing is composited then.
+if (!dry) spawn('caffeinate', ['-d', '-i', '-w', String(process.pid)], { stdio: 'ignore', detached: true }).unref();
+
 const out = resolve('.build/canvas-bench', new Date().toISOString().replace(/[:.]/g, '-'));
 mkdirSync(out, { recursive: true });
 const recorderBinary = resolve('.build/canvas-bench/recorder');

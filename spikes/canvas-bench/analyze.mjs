@@ -1,8 +1,11 @@
 // Metrics of one benchmark run from what the window showed (the recorder's frames) and what the app reported (its
 // per-frame samples). See README.md for what each one means.
 //
-//   node spikes/canvas-bench/analyze.mjs <dir>/<run-id>     re-analyses a run that bench.mjs saved
-import { readFileSync } from 'node:fs';
+//   node spikes/canvas-bench/analyze.mjs <dir>/<app>/<run-id>   re-analyses a run that bench.mjs saved
+//   node spikes/canvas-bench/analyze.mjs <dir>                  re-analyses all of them and rewrites results.md
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const HITCH_MS = 25; // one and a half frames at 60 Hz
 
@@ -12,7 +15,20 @@ export function analyze(base, run) {
   const pixels = readFileSync(base + '.gray');
   const { width: W, height: H } = meta;
   const size = W * H;
-  const frames = meta.frames.map((f, k) => ({ t: f.t, k }));
+  const changedShare = (k) => {
+    if (k === 0) return 1;
+    let changed = 0, n = 0;
+    for (let i = 0; i < size; i += 16, n++) if (Math.abs(pixels[k * size + i] - pixels[(k - 1) * size + i]) > 8) changed++;
+    return changed / n;
+  };
+  // ScreenCaptureKit also delivers frames whose luma did not change (a chroma or sub-pixel update). Only frames that
+  // visibly differ from the one before count: at least 20 of a 1-in-16 sample of pixels changed by more than 8 levels.
+  const frames = meta.frames.map((f, k) => ({ t: f.t, k })).filter(({ k }) => {
+    if (k === 0) return true;
+    let changed = 0;
+    for (let i = 0; i < size; i += 16) if (Math.abs(pixels[k * size + i] - pixels[(k - 1) * size + i]) > 8 && ++changed >= 20) return true;
+    return false;
+  });
   // The capture is the whole window at the window server's size for it, which need not be AppKit's (the lock screen
   // shows windows smaller, for one); the drivers give the content rectangle in AppKit points, at the window's bottom.
   const [cx, cy, cw, ch] = run.geometry.window;
@@ -49,7 +65,8 @@ export function analyze(base, run) {
   }
   const sorted = [...gaps].sort((a, b) => a - b);
   const first = frames.find((f) => f.t > inputStart);
-  const after = frames.filter((f) => f.t > inputEnd);
+  // After the input, only changes over 0.2 % of the window count: overlay scroll bars fade out for about 0.7 s.
+  const after = frames.filter((f) => f.t > inputEnd && changedShare(f.k) > 0.002);
   const metrics = {
     frames: shown, ticks: expected,
     hitches: gaps.filter((g) => g > HITCH_MS).length,
@@ -155,6 +172,7 @@ export function analyze(base, run) {
         else {
           const refined = search(f.k, tq, rq, [s], 2, 1, [q.ox, q.oy]);
           const d = Math.hypot(refined.ox - best.ox, refined.oy - best.oy);
+          if (process.env.TRACK_DEBUG) console.error(`${round((f.t - inputStart) / 1e6)} ms  zoom ${round(s, 3)}  pointer ${best.ox},${best.oy}  live ${refined.ox - best.ox},${refined.oy - best.oy}`);
           maxQ = Math.max(maxQ, d);
           endQ = d;
           qFrames++;
@@ -200,4 +218,22 @@ function round(value, digits = 1) {
   return value === undefined || value === null ? value : Math.round(value * 10 ** digits) / 10 ** digits;
 }
 
-if (process.argv[1] === new URL(import.meta.url).pathname) console.log(JSON.stringify(analyze(process.argv[2])));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const target = process.argv[2];
+  if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) console.log(JSON.stringify(analyze(target)));
+  else {
+    // A whole benchmark result: analyse every run again and rewrite metrics.jsonl and results.md.
+    const rows = [];
+    for (const app of readdirSync(target).filter((name) => statSync(join(target, name)).isDirectory())) {
+      for (const file of readdirSync(join(target, app)).filter((name) => name.endsWith('.run.json')).sort()) {
+        const base = join(target, app, file.slice(0, -'.run.json'.length));
+        const run = JSON.parse(readFileSync(base + '.run.json', 'utf8'));
+        rows.push({ app, scenario: run.scenario, rep: run.rep, ...analyze(base, run) });
+      }
+    }
+    writeFileSync(join(target, 'metrics.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    const table = markdown(rows);
+    writeFileSync(join(target, 'results.md'), table);
+    console.log(table);
+  }
+}
