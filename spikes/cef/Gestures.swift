@@ -151,27 +151,38 @@ final class GestureBench {
         let interval: UInt64 = 16_666_667
         let start = now + interval
         var index = 0
-        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
-        timer.schedule(deadline: .now() + .nanoseconds(Int(interval)), repeating: .nanoseconds(Int(interval)), leeway: .nanoseconds(0))
-        timer.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return timer.cancel() }
-                // Catch up on ticks a late timer missed, as a trackpad's events would have queued.
-                while index < ticks.count, self.now >= start + UInt64(index) * interval {
-                    let tick = ticks[index]
-                    let at = self.now
-                    self.perform(tick)
-                    events.append(["i": index, "t": at])
-                    index += 1
-                }
-                samples.append(["t": self.now, "blank": self.visibleBlanks(), "anchor": self.anchorOffset(anchor),
-                                "zoom": Double(app.canvas.magnification)])
-                if index >= ticks.count {
-                    timer.cancel()
-                    self.reply(["events": events, "samples": samples])
-                }
+        var finish: () -> Void = {}
+        // Input is applied once per display refresh, as AppKit handles the events that arrived for a frame: a tick is
+        // due when its time is before this frame's deadline. A free-running 60 Hz timer drifts against the display and
+        // leaves some refreshes without input and others with two, which showed up as 33 ms gaps that a trackpad
+        // (sending events faster than the display refreshes) would not cause. Chromium coalesces input per frame too.
+        let step = { [weak self] in
+            guard let self else { return finish() }
+            while index < ticks.count, self.now + 8_000_000 >= start + UInt64(index) * interval {
+                let tick = ticks[index]
+                let at = self.now
+                self.perform(tick)
+                events.append(["i": index, "t": at])
+                index += 1
+            }
+            samples.append(["t": self.now, "blank": self.visibleBlanks(), "anchor": self.anchorOffset(anchor),
+                            "zoom": Double(app.canvas.magnification)])
+            if index >= ticks.count {
+                finish()
+                self.reply(["events": events, "samples": samples])
             }
         }
+        if #available(macOS 14.0, *) {
+            let stepper = DisplayStepper { MainActor.assumeIsolated { step() } }
+            let link = app.canvas.displayLink(target: stepper, selector: #selector(DisplayStepper.step(_:)))
+            link.add(to: .main, forMode: .common)
+            finish = { link.invalidate() }
+            return
+        }
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+        timer.schedule(deadline: .now() + .nanoseconds(Int(interval)), repeating: .nanoseconds(Int(interval)), leeway: .nanoseconds(0))
+        timer.setEventHandler { MainActor.assumeIsolated { step() } }
+        finish = { timer.cancel() }
         timer.resume()
     }
 
@@ -213,4 +224,11 @@ final class GestureBench {
         default: break
         }
     }
+}
+
+/// The display link's target: it keeps a strong reference to this, not to the benchmark.
+final class DisplayStepper: NSObject {
+    let action: () -> Void
+    init(_ action: @escaping () -> Void) { self.action = action }
+    @available(macOS 14.0, *) @objc func step(_ link: CADisplayLink) { action() }
 }

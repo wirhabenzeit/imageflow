@@ -25,8 +25,12 @@ const only = option('--only', '')?.split(',').filter(Boolean);
 const dry = args.includes('--dry') && !!args.splice(args.indexOf('--dry'), 1);
 const targets = args.length ? args : ['electron', 'native'];
 
-// Keep the display awake for the whole run: a sleeping display locks the screen, and nothing is composited then.
-if (!dry) spawn('caffeinate', ['-d', '-i', '-w', String(process.pid)], { stdio: 'ignore', detached: true }).unref();
+// Keep the display awake and the screen unlocked for the whole run: nothing is composited behind the lock screen.
+// `-u` declares the user active, which also holds off an idle lock that `-d` alone does not; it needs a timeout.
+if (!dry) {
+  const awake = spawn('caffeinate', ['-d', '-i', '-u', '-t', '7200'], { stdio: 'ignore' });
+  process.on('exit', () => awake.kill());
+}
 
 const out = resolve('.build/canvas-bench', new Date().toISOString().replace(/[:.]/g, '-'));
 mkdirSync(out, { recursive: true });

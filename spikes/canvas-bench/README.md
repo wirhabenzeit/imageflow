@@ -132,19 +132,26 @@ Medians of 3 repetitions. Drift below 2 pt is within the tracker's noise.
 - **Electron, live-sheet stall:** stalling only the live-sheet frame costs frames, with gaps of about 83 ms. That is about 5 frames, and looks like Chromium waiting for the frame's new surface up to its deadline, not a shared process.
 - **Native:** with the embedded editor or the Node service stalled, the worst gap stays at 36 ms in every run.
 
-**Under normal conditions the native canvas is not smoother.**
+**Under normal conditions, the native canvas measured no smoother. That may be the driver.**
 - **Pinch:** about equal (54 against 55 of 60 frames).
 - **Scroll:** native shows 123 of 146 frames, with gaps of 33 ms (30 fps) for stretches. Electron shows 139.
-  - It isn't drawing: the canvas drew 24 times during a whole scroll, none taking over 0.3 ms.
-  - The suspect is the embedded CEF view scrolling inside the AppKit canvas. `CANVAS_HIDE_EDITOR=1` runs the canvas without that view, to test it. That run is still to do.
+- **Not the cause:**
+  - Drawing: the canvas drew 24 times during a whole scroll, none taking over 0.3 ms.
+  - The embedded editor: with its view hidden (`CANVAS_HIDE_EDITOR=1`), the 33 ms gaps remain.
+- **Likely cause, the benchmark's own driver:**
+  - That run applied input from a 60 Hz timer that drifts against the display, which leaves some refreshes without input and others with two.
+  - Chromium coalesces input per frame, and a real trackpad sends events faster than the display refreshes, so neither app sees this in use.
+  - The native driver now applies input once per display refresh. This needs a rerun before the scroll numbers mean anything.
 - **First frame:** native responds faster, 6–21 ms against 41–47 ms.
+- **A side effect of the experiment:** hiding the editor's view adds a stall of about 240 ms once a second.
 
-**Pinch drift: a different flaw in each app.** The point under the pointer holds in both.
+**Pinch drift:**
+- **Both apps:** the point under the pointer holds.
 - **Electron, at settle:** when a pinch pauses, the zoom is laid out after 140 ms.
   - Sheet labels and gaps keep their size instead of scaling, so content one sheet away from the pointer lands 42 px (at 2×) from where the preview showed it.
   - It stays off through the zoom-out preview and snaps back at the last layout.
   - With a stall, the paused layout didn't happen, so the stall runs show no jump.
-- **Native, during the gesture:** the embedded editor's view jitters ±7 pt from frame to frame against the canvas. It is composited a frame out of step, and it never adds up to a jump.
+- **Native:** the live-sheet figure of about 10 pt is tracker noise, not the editor's view. It stays the same with the view hidden, and it follows a noisy estimate of the zoom on the native canvas's redrawn frames. There is no jump.
 
 **Resize:**
 - **Frames:** the same in both.
