@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Loader } from 'esbuild';
+import { esbuildBuild } from './esbuild-idle';
 import { z } from 'zod';
 import type { TemplatePackage } from '../src/library';
 
@@ -102,9 +103,8 @@ const assetLoaders: Record<string, Loader> = Object.fromEntries(['.png', '.jpg',
 
 /** The bare imports of a template's own source, through its relative imports. */
 export async function templateImports(root: string) {
-  const { build } = await import('esbuild');
   const found = new Set<string>();
-  await build({
+  await esbuildBuild({
     entryPoints: [join(root, 'index.tsx')], bundle: true, write: false, format: 'esm', jsx: 'automatic', logLevel: 'silent',
     absWorkingDir: root, tsconfigRaw: {}, loader: { ...assetLoaders, '.css': 'empty' },
     plugins: [{ name: 'collect-imports', setup(builder) {
@@ -245,11 +245,10 @@ export async function rebuildDependencies(root: string, modules: string): Promis
   const conflicting = specifiers.filter((specifier) => own(packageName(specifier)));
   if (conflicting.length) throw new Error('ImageFlow provides React and imageflow; import them directly, not ' + conflicting.join(', ') + '.');
   await checkLinkedEntries(root);
-  const { build } = await import('esbuild');
   try {
     await mkdir(staging, { recursive: true });
     const outdir = join(staging, 'modules');
-    const result = await build({
+    const result = await esbuildBuild({
       entryPoints: specifiers.map((specifier, i) => ({ in: specifier, out: 'm' + i })),
       absWorkingDir: base, outdir, bundle: true, splitting: true, format: 'esm', platform: 'browser', target: 'es2022',
       minify: true, legalComments: 'none', metafile: true, write: true, logLevel: 'silent', chunkNames: 'chunk-[hash]',

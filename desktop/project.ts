@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { access, copyFile, mkdir, readFile, readdir, realpath, rm, rmdir, stat, utimes } from 'node:fs/promises';
 import * as ReactExports from 'react';
 import { dependencyWarning, isBareImport, missingDependency, readDependencyManifest, vendoredModule } from './dependencies';
+import { esbuildBuild } from './esbuild-idle';
 import { bundledFontCoverage } from './fonts';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { BuildFailure, Loader } from 'esbuild';
@@ -138,9 +139,7 @@ export async function bundleTemplate(folder: string) {
   });
   const dependencies = await dependencyWarning(root, manifest);
   try {
-    // esbuild reads its executable path when the module is first loaded.
-    const { build } = await import('esbuild');
-    const { outputFiles, metafile } = await build({
+    const { outputFiles, metafile } = await esbuildBuild({
       entryPoints: [entry],
       outfile: resolve(root, 'template.js'),
       assetNames: 'asset-[name]-[hash]',
