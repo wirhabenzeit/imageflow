@@ -13,3 +13,7 @@ Experiments that answered a question before the feature was built. Each folder's
 | [`apple-photos`](apple-photos/README.md) | What does PhotoKit give for linking photos from the Photos library? | [`desktop/native/photos.mm`](../desktop/native/photos.mm) and [`desktop/providers/photos.ts`](../desktop/providers/photos.ts); [ADR 0013](../docs/decisions/0013-apple-photos.md) |
 | [`cloudkit-web`](cloudkit-web/README.md) | Can a static web page list a user's iCloud-synced books with CloudKit JS and present one with the app's renderer, with no server? | The web viewer, [`viewer/`](../viewer/README.md) |
 | [`swiftui-webkit`](swiftui-webkit/README.md) | Can a SwiftUI shell render a book with WebKit and export a print PDF by post-processing WebKit's? | Not superseded: an experiment for #519 |
+| [`native-canvas`](native-canvas/README.md) | Can a native AppKit canvas show cached sheet previews and edit one spread with the existing React editor? | Not superseded: an experiment for #519 |
+| [`cef`](cef/README.md) | Can that canvas embed the editor in a CEF browser instead of a separate window? | Not superseded: an experiment for #519 |
+| [`webkit-canvas`](webkit-canvas/README.md) | Can it embed the editor in a `WKWebView`, with no bundled browser? | Not superseded: an experiment for #519 |
+| [`node-service`](webkit-canvas/README.md#without-electron) | Can a plain Node process replace the hidden Electron document service? | Not superseded: an experiment for #519 |
