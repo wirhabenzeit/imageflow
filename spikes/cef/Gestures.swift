@@ -74,6 +74,7 @@ final class GestureBench {
             case "move": if let target = command["target"] as? Int { host.list.onMove?(source, target) }
             case "swap": host.list.onSwap?(source)
             case "undo", "redo": host.list.onHistory?(command["op"] as! String)
+            case "rect": return reply(["rect": host.list.artworkScreenRect(row: source) ?? []])
             case "toggle": host.toggle()
             case "divider":
                 if let width = command["width"] as? Double { host.split.setPosition(width, ofDividerAt: 0) }

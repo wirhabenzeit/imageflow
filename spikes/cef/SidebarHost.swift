@@ -108,10 +108,10 @@ final class SidebarHost: NSObject, NSSplitViewDelegate {
                     canUndo: state.canUndo, canRedo: state.canRedo)
     }
 
-    func navigate(_ index: Int) {
+    func navigate(_ index: Int, animated: Bool = false) {
         guard !busy, app.canvas.document.sheetFrames.indices.contains(index) else { sync(); return }
         app.select(index)
-        app.canvas.focusSheetForEditing(index)
+        app.canvas.focusSheetForEditing(index, animated: animated)
         list.focusList()
     }
 
@@ -159,8 +159,11 @@ final class SidebarHost: NSObject, NSSplitViewDelegate {
         app.currentRevision = app.revision(ofPreviewURL: urls[selected])
         app.requested = selected
         app.canvas.document.selection = selected
+        let before = app.canvas.document.sheets.map(\.id)
         app.showItems(next.ids.map { old[$0]! })
-        navigate(selected)
+        // Slide the sheets to their new places and scroll, instead of jumping.
+        app.canvas.document.animateReorder(from: before)
+        navigate(selected, animated: true)
         refresh(urls, ids: next.ids, first: selected)
     }
 

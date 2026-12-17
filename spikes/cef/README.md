@@ -161,8 +161,17 @@ next to the canvas. The sidebar changes the book itself: move, page swap, undo a
 the production `spreadOrder`, `canSwapPagesOf`, `swapPages` and session history in
 `spikes/node-service/backend.ts`.
 
-- Drag a thumbnail to reorder it. An insertion line marks the drop, the list autoscrolls near its
-  edges and Esc cancels the drag. Drag one half of a facing-page spread onto the other half to swap.
+- Drag a thumbnail to reorder it. An insertion line marks the drop and Esc cancels the drag. Drag one
+  half of a facing-page spread onto the other half to swap: over its own spread the drag image shrinks
+  to the grabbed page, elsewhere it shows the whole spread. Reorders slide in the list and on the canvas
+  (0.3 s, off with Reduce Motion), and the canvas scrolls to the moved spread.
+- The list autoscrolls only in a band of at most 28 pt at its top and bottom edges, never while the
+  pointer is over the dragged spread, and only after 0.35 s, then ramps to at most 600 pt/s.
+  `NSTableView`'s own drop autoscroll moved the list by up to 130 pt during a swap, so the table is not
+  a drop destination; its scroll view is. `NSTableView` also never validates a drop over the dragged
+  row, so a swap is applied when the drag session ends over the other half.
+- Previews are decoded before a replacement or a reorder scroll is installed, and the canvas cache
+  keeps them until the animation ends. A long move (sheet 3 to 10) drew no placeholders.
 - With the list focused: arrows, Home/End and Page Up/Down select; ⌥⌘↑/↓ move; ⌥⌘←/→ or ⌥⌘S swap;
   ⌘Z/⇧⌘Z undo and redo. ⌃⌘S toggles the sidebar and ⌘1 focuses it.
 - The divider is limited to 150–340 pt and keeps at least 340 pt for the canvas. Collapsing restores

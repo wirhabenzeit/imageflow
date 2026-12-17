@@ -394,7 +394,9 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         tableView.refusesFirstResponder = false
         tableView.autoresizingMask = [.width]
         tableView.style = .plain
-        tableView.registerForDraggedTypes([sidebarSheetPasteboardType])
+        // Not a drop destination: as one, NSTableView autoscrolls on every drag update (private
+        // _autoscrollForDraggingInfo) and never reports drops over the dragged row, where page swaps happen.
+        // SidebarScrollView receives the drags and forwards them to ThumbnailSidebar instead.
         tableView.setDraggingSourceOperationMask(.move, forLocal: true)
         tableView.setDraggingSourceOperationMask([], forLocal: false)
         tableView.draggingDestinationFeedbackStyle = .none
@@ -436,8 +438,11 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     func update(items: [SheetItem], ids: [String], selection: Int, movable: [Bool], swappable: [Bool],
                 busy: Bool, canUndo: Bool, canRedo: Bool) {
         let newItemIDs = items.map(\.id)
-        let rowsChanged = newItemIDs != modelItemIDs || ids != modelIDs ||
-            movable != modelMovable || swappable != modelSwappable
+        // Rows are the spreads. New artwork for a spread (a fresh SheetItem after a preview refresh) only
+        // redraws that tile; it must not cancel a drag, or every drag during a background refresh does nothing.
+        let rowsChanged = ids != modelIDs || movable != modelMovable || swappable != modelSwappable ||
+            items.count != modelItemIDs.count
+        let artworkChanged = !rowsChanged ? IndexSet(newItemIDs.indices.filter { newItemIDs[$0] != modelItemIDs[$0] }) : IndexSet()
         let structuralChanged = rowsChanged || busy != isBusy
         let busyChanged = busy != isBusy
 
@@ -448,6 +453,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             }
         }
 
+        let previousIDs = modelIDs
         self.items = items
         self.modelIDs = ids
         self.modelItemIDs = newItemIDs
@@ -463,9 +469,15 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
 
         let desiredSelection = items.indices.contains(selection) ? selection : -1
-        if rowsChanged {
+        if rowsChanged && ids != previousIDs && ids.count == previousIDs.count && Set(ids) == Set(previousIDs)
+            && tableView.numberOfRows == ids.count {
+            animateRowMoves(from: previousIDs, to: ids, desiredSelection: desiredSelection)
+        } else if rowsChanged {
             reloadTablePreservingScroll(desiredSelection: desiredSelection, previousSelection: lastSyncedSelection)
         } else {
+            if !artworkChanged.isEmpty {
+                tableView.reloadData(forRowIndexes: artworkChanged, columnIndexes: IndexSet(integer: 0))
+            }
             syncSelection(desiredSelection)
         }
         lastSyncedSelection = desiredSelection
@@ -529,6 +541,40 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func updateEmptyState() {
         emptyLabel.stringValue = items.isEmpty ? (isBusy ? "Loading sheets…" : "No sheets") : ""
         emptyLabel.isHidden = !items.isEmpty
+    }
+
+    /// A reorder or undo of one: slide the existing rows to their new places, then refresh the moved range
+    /// (titles, captured row indices, artwork) once the rows have settled.
+    private func animateRowMoves(from previous: [String], to next: [String], desiredSelection: Int) {
+        var working = previous
+        var touched = IndexSet()
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = reduceMotion ? 0 : 0.3
+            context.allowsImplicitAnimation = !reduceMotion
+            tableView.beginUpdates()
+            for (target, id) in next.enumerated() {
+                guard let current = working.firstIndex(of: id), current != target else { continue }
+                tableView.moveRow(at: current, to: target)
+                working.insert(working.remove(at: current), at: target)
+                touched.insert(integersIn: min(current, target)...max(current, target))
+            }
+            tableView.endUpdates()
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let rows = touched.filteredIndexSet { $0 < self.tableView.numberOfRows }
+                if !rows.isEmpty { self.tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
+            }
+        })
+        isSyncingSelection = true
+        if desiredSelection >= 0 {
+            tableView.selectRowIndexes(IndexSet(integer: desiredSelection), byExtendingSelection: false)
+            tableView.scrollRowToVisible(desiredSelection)
+        } else {
+            tableView.deselectAll(nil)
+        }
+        isSyncingSelection = false
     }
 
     private func reloadTablePreservingScroll(desiredSelection: Int, previousSelection: Int) {
@@ -618,6 +664,16 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func rowHeight(for index: Int) -> CGFloat {
         artworkHeight(for: index) + 35
+    }
+
+    /// A row's artwork in global top-left screen points, scrolled into view first (UI tests post real drags at it).
+    func artworkScreenRect(row: Int) -> [Double]? {
+        guard items.indices.contains(row), let window else { return nil }
+        tableView.scrollRowToVisible(row)
+        layoutSubtreeIfNeeded()
+        let rect = window.convertToScreen(tableView.convert(artworkRect(forRow: row), to: nil))
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        return [rect.minX, height - rect.maxY, rect.width, rect.height].map(Double.init)
     }
 
     private func artworkRect(forRow row: Int) -> NSRect {
@@ -937,7 +993,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
                    willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
         guard let pending = pendingDrag, pending.revision == dragRevision, !isBusy,
               rowIndexes.contains(pending.source), items.indices.contains(pending.source),
-              items[pending.source].id == pending.itemID else {
+              id(at: pending.source) == pending.id else {
             pendingDrag = nil
             return
         }
@@ -950,10 +1006,28 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             draggingSourceCell = cell
             cell.setDraggingSource(true)
         }
+        // Poll the pointer for swap feedback, the drag image and autoscroll (see autoscrollTick).
+        dragPointerWindow = window.map { $0.convertPoint(fromScreen: screenPoint) }
+        dragImageMode = nil
+        edgeEnteredAt = nil
+        updateDragImage(atTablePoint: self.tableView.lastMouseDownPoint)
+        startAutoscrollTimerIfNeeded()
     }
 
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                    endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        // An accepted drop has already cleared activeDrag in commitDrop.
+        // Escape also ends the session without an operation; only a mouse release over the other page swaps.
+        // `screenPoint` is where the drag image ended up, not the pointer: use the pointer itself.
+        let pointer = window?.convertPoint(fromScreen: NSEvent.mouseLocation) ?? .zero
+        if operation == [], activeDrag != nil, window != nil, NSApp.currentEvent?.type != .keyDown,
+           case .swap(let index, _)? = dropTarget(forWindowPoint: pointer) {
+            invalidateDragFeedback(clearActive: true)
+            draggingSession = nil
+            pendingDrag = nil
+            onSwap?(index)
+            return
+        }
         draggingSession = nil
         pendingDrag = nil
         invalidateDragFeedback(clearActive: true)
@@ -961,7 +1035,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func isCurrentLocalDrag(_ info: NSDraggingInfo) -> Bool {
         guard let drag = activeDrag, drag.revision == dragRevision, !isBusy,
-              items.indices.contains(drag.source), items[drag.source].id == drag.itemID,
+              items.indices.contains(drag.source),
               id(at: drag.source) == drag.id else {
             return false
         }
@@ -977,7 +1051,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func dropTarget(forWindowPoint windowPoint: NSPoint) -> SidebarDropTarget? {
         guard let drag = activeDrag, drag.revision == dragRevision, !isBusy,
-              items.indices.contains(drag.source), items[drag.source].id == drag.itemID,
+              items.indices.contains(drag.source),
               id(at: drag.source) == drag.id else {
             return nil
         }
@@ -1003,7 +1077,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func updateDragFeedback(forWindowPoint windowPoint: NSPoint) -> NSDragOperation {
         guard let drag = activeDrag, drag.revision == dragRevision, !isBusy,
-              items.indices.contains(drag.source), items[drag.source].id == drag.itemID,
+              items.indices.contains(drag.source),
               id(at: drag.source) == drag.id else {
             clearDropFeedback()
             stopAutoscrollTimer()
@@ -1137,12 +1211,45 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     fileprivate func destinationDragEnded() {
-        draggingSession = nil
-        pendingDrag = nil
-        invalidateDragFeedback(clearActive: true)
+        // AppKit ends the destination before the source. Keep activeDrag: the source's endedAt still has to
+        // decide whether a release over the source's opposite page is a swap, and clears everything after.
+        invalidateDragFeedback(clearActive: false)
     }
 
     // MARK: - Edge autoscroll
+
+    private var edgeEnteredAt: TimeInterval?
+
+    // MARK: - Drag image: one page over the source spread, the whole spread elsewhere
+
+    private enum DragImageMode { case page, spread }
+    private var dragImageMode: DragImageMode?
+
+    /// Over its own thumbnail a page drag shows the grabbed page (it can only swap there); anywhere else it shows
+    /// the spread it would move. The image keeps the point under the pointer that was grabbed.
+    private func updateDragImage(atTablePoint point: NSPoint) {
+        guard let drag = activeDrag, let session = draggingSession, items.indices.contains(drag.source),
+              let image = SidebarThumbnailStore.shared.cachedImage(for: items[drag.source].id) else { return }
+        let art = artworkRect(forRow: drag.source)
+        let mode: DragImageMode = drag.grabSide != nil && art.contains(point) ? .page : .spread
+        guard mode != dragImageMode else { return }
+        dragImageMode = mode
+        let grab = tableView.lastMouseDownPoint
+        var rect = art
+        var contents: CGImage? = image
+        if mode == .page, let side = drag.grabSide {
+            rect = NSRect(x: side == .left ? art.minX : art.midX, y: art.minY, width: art.width / 2, height: art.height)
+            let half = image.width / 2
+            contents = image.cropping(to: CGRect(x: side == .left ? 0 : half, y: 0, width: half, height: image.height))
+        }
+        guard let contents else { return }
+        // The grabbed point stays under the pointer: offset the image by how far the pointer moved.
+        let frame = rect.offsetBy(dx: point.x - grab.x, dy: point.y - grab.y)
+        let picture = NSImage(cgImage: contents, size: frame.size)
+        session.enumerateDraggingItems(options: [], for: tableView, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in
+            item.setDraggingFrame(frame, contents: picture)
+        }
+    }
 
     private func startAutoscrollTimerIfNeeded() {
         guard autoscrollTimer == nil else { return }
@@ -1158,8 +1265,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     @objc private func autoscrollTick() {
-        guard let drag = activeDrag, drag.revision == dragRevision, !isBusy,
-              dragPointerWindow != nil, let window = window else {
+        guard let drag = activeDrag, drag.revision == dragRevision, !isBusy, let window = window else {
             stopAutoscrollTimer()
             return
         }
@@ -1174,12 +1280,19 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
         let scrollPoint = scrollView.convert(windowPoint, from: nil)
         guard scrollView.bounds.contains(scrollPoint) else {
             clearDropFeedback()
-            stopAutoscrollTimer()
             return
         }
+        let polled = dropTarget(forWindowPoint: windowPoint)
+        if case .swap? = polled {
+            applyDropFeedback(polled)
+        } else if case .swap? = currentDropTarget {
+            // Left the opposite page: drop the highlight; validateDrop resumes move feedback.
+            applyDropFeedback(polled)
+        }
 
+        updateDragImage(atTablePoint: tableView.convert(windowPoint, from: nil))
         let bounds = scrollView.bounds
-        let edge = max(24, min(48, bounds.height / 3))
+        let edge = min(28, bounds.height / 4)
         let distanceFromTop = scrollView.isFlipped ? scrollPoint.y - bounds.minY : bounds.maxY - scrollPoint.y
         let distanceFromBottom = scrollView.isFlipped ? bounds.maxY - scrollPoint.y : scrollPoint.y - bounds.minY
         var direction: CGFloat = 0
@@ -1191,12 +1304,22 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
             direction = 1
             strength = min(1, max(0, (edge - distanceFromBottom) / edge))
         }
-        guard direction != 0, strength > 0 else { return }
+        // Hovering the source's own artwork is a page swap in progress: never scroll it away.
+        let overSource = artworkRect(forRow: drag.source).contains(tableView.convert(windowPoint, from: nil))
+        guard direction != 0, strength > 0, !overSource else {
+            edgeEnteredAt = nil
+            return
+        }
+        // Only scroll after resting in the edge zone briefly, then ramp up, so passing near an edge does nothing.
+        let entered = edgeEnteredAt ?? now
+        edgeEnteredAt = entered
+        let ramp = min(1, max(0, (now - entered - 0.35) / 0.4))
+        guard ramp > 0 else { return }
 
         let clipView = scrollView.contentView
         let maxY = max(0, tableView.frame.height - clipView.bounds.height)
         let origin = clipView.bounds.origin
-        let newY = min(max(0, origin.y + direction * strength * 720 * deltaTime), maxY)
+        let newY = min(max(0, origin.y + direction * strength * CGFloat(ramp) * 600 * deltaTime), maxY)
         guard abs(newY - origin.y) > 0.01 else { return }
         clipView.scroll(to: NSPoint(x: origin.x, y: newY))
         scrollView.reflectScrolledClipView(clipView)
@@ -1210,6 +1333,7 @@ final class ThumbnailSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate
 private final class SidebarTableView: NSTableView {
     weak var sidebarOwner: ThumbnailSidebar?
     var lastMouseDownPoint: NSPoint = .zero
+
     private var pendingWidthNotification = false
 
     override var acceptsFirstResponder: Bool { true }
