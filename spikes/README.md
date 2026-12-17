@@ -17,3 +17,4 @@ Experiments that answered a question before the feature was built. Each folder's
 | [`cef`](cef/README.md) | Can that canvas embed the editor in a CEF browser instead of a separate window? | Not superseded: an experiment for #519 |
 | [`webkit-canvas`](webkit-canvas/README.md) | Can it embed the editor in a `WKWebView`, with no bundled browser? | Not superseded: an experiment for #519 |
 | [`node-service`](webkit-canvas/README.md#without-electron) | Can a plain Node process replace the hidden Electron document service? | Not superseded: an experiment for #519 |
+| [`canvas-bench`](canvas-bench/README.md) | Does native ownership of the canvas improve pinch, scroll and resize over the Electron editor, including with a stalled renderer? | Not superseded: an experiment for #519 |

@@ -472,10 +472,16 @@ final class CanvasScrollView: NSScrollView {
     }
 
     override func magnify(with event: NSEvent) {
-        let factor = max(0.05, 1 + event.magnification)
+        magnify(by: event.magnification, atWindowPoint: event.locationInWindow)
+    }
+
+    /// A pinch step, as `magnify(with:)` handles one. Also called by the gesture benchmark, which cannot give a
+    /// synthesized event a window location.
+    func magnify(by magnificationDelta: CGFloat, atWindowPoint windowPoint: CGPoint) {
+        let factor = max(0.05, 1 + magnificationDelta)
         let target = min(max(magnification * factor, minMagnification), maxMagnification)
         guard abs(target - magnification) > 0.0001 else { return }
-        let point = contentView.convert(event.locationInWindow, from: nil)
+        let point = contentView.convert(windowPoint, from: nil)
         let previous = isUpdatingLayout
         isUpdatingLayout = true
         setMagnification(target, centeredAt: point)
@@ -632,6 +638,8 @@ final class SheetDocumentView: NSView {
     var onSelectionChange: (() -> Void)?
 
     private(set) var sheetFrames: [CGRect] = []
+    /// Sheets last drawn as a placeholder because their preview was not decoded yet (the gesture benchmark counts them).
+    private(set) var placeholders = Set<Int>()
 
     private let horizontalPadding: CGFloat = 24
     private let verticalPadding: CGFloat = 24
@@ -862,7 +870,9 @@ final class SheetDocumentView: NSView {
             let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
             if let cgImage = cache.image(for: key) ?? requestThumbnail(index: index, bucket: bucket, cache: cache) {
                 drawThumbnail(cgImage, in: frame)
+                placeholders.remove(index)
             } else {
+                placeholders.insert(index)
                 NSColor.quaternaryLabelColor.setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
             }

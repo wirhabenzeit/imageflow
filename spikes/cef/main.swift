@@ -62,6 +62,9 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var settling: DispatchWorkItem?
     var lastSelection = 0.0
     var wheelMonitor: Any?
+    #if !WEBKIT
+    var gestures: GestureBench?
+    #endif
     var probed = false
     #if WEBKIT
     var snapshotter: SheetSnapshotter? = SheetSnapshotter()
@@ -157,6 +160,9 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return nil
             }
             try startWorker()
+            #if !WEBKIT
+            gestures = GestureBench(self)
+            #endif
         } catch { report(error.localizedDescription) }
     }
 
@@ -748,7 +754,9 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func viewportChanged() {
         placeBrowser()
         #if !WEBKIT
-        guard benchmark == nil else { return }
+        // Neither benchmark picks a new spread on scroll: the switch benchmark selects its own, and the gesture
+        // benchmark keeps the live spread, as the Electron editor does on scroll.
+        guard benchmark == nil, gestures == nil else { return }
         #endif
         guard !smoke else { return }
         settling?.cancel()
