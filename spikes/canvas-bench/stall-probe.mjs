@@ -34,6 +34,15 @@ awake.unref();
 process.on('exit', () => awake.kill());
 
 const sharing = () => execFileSync('pmset', ['-g', 'assertions'], { encoding: 'utf8' }).includes('Remote user is connected');
+const locked = () => { try { execFileSync(controlBinary, ['--locked']); return true; } catch { return false; } };
+/** Recording needs an unlocked, awake screen: wait for one rather than fail. */
+async function unlocked() {
+  if (!locked()) return;
+  console.log(`  screen locked or asleep (${clock()}): waiting for it to be unlocked…`);
+  while (locked()) await sleep(2000);
+  console.log(`  unlocked (${clock()}, Screen Sharing viewer ${sharing() ? 'connected' : 'not connected'})`);
+  await sleep(2000);
+}
 const clock = () => new Date().toTimeString().slice(0, 8);
 
 /** A process answering one line per command on stdout. */
@@ -155,6 +164,7 @@ async function phase(name) {
   console.log(`\n${name} (${clock()}, Screen Sharing viewer ${sharing() ? 'connected' : 'not connected'})`);
   for (const [n, step] of steps.entries()) {
     const id = `${name}-${n + 1}-${step}`;
+    await unlocked();
     if (step === 'control') await controlStep(id);
     else await nativeStep(id, step);
   }

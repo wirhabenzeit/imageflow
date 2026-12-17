@@ -3,6 +3,7 @@
 //
 //   swiftc -O -parse-as-library spikes/canvas-bench/Control.swift -o .build/canvas-bench/control
 //   control            then `run <seconds>` on stdin; prints `done` when finished
+//   control --locked   exits 0 if the screen is locked or the display asleep, 1 otherwise
 import AppKit
 import QuartzCore
 
@@ -34,6 +35,11 @@ final class Target: NSObject {
 @main
 struct Control {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--locked") {
+            let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+            let locked = (session["CGSSessionScreenIsLocked"] as? Bool ?? false) || CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            exit(locked ? 0 : 1)
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let screen = NSScreen.screens[0].frame
