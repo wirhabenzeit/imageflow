@@ -7,11 +7,16 @@ import { fileURLToPath } from 'node:url';
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
 const webkit = process.argv.includes('--webkit');
+const sidebar = process.argv.includes('--sidebar') || process.env.CANVAS_SIDEBAR === '1';
+if (sidebar && (webkit || process.argv.includes('--electron') || process.env.CANVAS_FIXTURE)) {
+  throw new Error('The native sidebar uses CEF and Node with generated previews. Remove --webkit, --electron and CANVAS_FIXTURE.');
+}
+if (sidebar) process.env.CANVAS_SIDEBAR = '1';
 const engine = webkit ? 'webkit-canvas' : 'cef';
 const binary = webkit ? 'CanvasWebKit' : 'CanvasCEF';
 // WebKit defaults to the Node document service; `--node` selects it for CEF too.
 // `--electron` keeps the hidden Electron worker and its captured previews for comparison.
-const node = !process.argv.includes('--electron') && (webkit || process.argv.includes('--node'));
+const node = !process.argv.includes('--electron') && (sidebar || webkit || process.argv.includes('--node'));
 const worker = node ? 'spikes/node-service/worker.mjs' : 'spikes/native-canvas/worker.mjs';
 const cache = mkdtempSync(join(tmpdir(), 'imageflow-' + engine + '-'));
 try {

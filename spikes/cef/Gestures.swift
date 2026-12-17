@@ -64,6 +64,40 @@ final class GestureBench {
               let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
         switch name {
         case "geometry": reply(geometry())
+        case "sidebar":
+            guard let app, let host = app.sidebar, let state = host.state else {
+                return reply(["ready": false])
+            }
+            let source = command["sheet"] as? Int ?? app.requested
+            switch command["op"] as? String {
+            case "select": host.list.onSelect?(source)
+            case "move": if let target = command["target"] as? Int { host.list.onMove?(source, target) }
+            case "swap": host.list.onSwap?(source)
+            case "undo", "redo": host.list.onHistory?(command["op"] as! String)
+            case "toggle": host.toggle()
+            case "divider":
+                if let width = command["width"] as? Double { host.split.setPosition(width, ofDividerAt: 0) }
+            case "key":
+                host.focus()
+                if let code = command["code"] as? UInt16, let event = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: app.window.windowNumber, context: nil, characters: "\u{F701}",
+                    charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: code) {
+                    app.window.firstResponder?.keyDown(with: event)
+                }
+            default: break
+            }
+            app.window.contentView?.layoutSubtreeIfNeeded()
+            let document = app.canvas.document
+            let ready = !host.busy && app.pending == nil && app.active == app.requested && app.browser?.alphaValue == 1
+            reply(["ready": ready, "ids": state.ids, "movable": state.movable, "swappable": state.swappable,
+                   "undo": state.canUndo, "redo": state.canRedo, "selection": app.requested,
+                   "revision": app.currentRevision ?? "", "canvasWidth": app.canvas.frame.width,
+                   "width": host.list.frame.width, "hidden": host.list.isHidden, "focus": host.hasFocus,
+                   "rendered": app.previewTask == nil && document.sheets.allSatisfy { $0.isReadable },
+                   "aligned": document.sheetFrames.indices.contains(app.requested) &&
+                       app.browser?.frame == document.sheetFrames[app.requested],
+                   "items": document.sheets.map { $0.id.uuidString }, "status": app.status.stringValue])
         case "prepare": prepare(command)
         case "run": run(command["ticks"] as? [[String: Any]] ?? [])
         case "eval":

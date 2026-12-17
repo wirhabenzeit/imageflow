@@ -31,7 +31,9 @@ import { configureSourceStore } from '../../desktop/source-store';
 import { readTemplatePreview } from '../../desktop/template-preview-file';
 import { parseOrientation, upright } from '../../src/spread';
 import { pageSequence } from '../../src/format';
-import { layoutFootprint } from '../../src/layouts';
+import { layoutFootprint, swapPages } from '../../src/layouts';
+import { canSwapPagesOf } from '../../src/spread-commands';
+import { spreadOrder } from '../../src/spread-order';
 import { chooseFormat, normalizeTemplate, runtime, templateInfo, templateSchema, unsupportedTemplate } from '../../src/template';
 import type { Issue, RenderStatus, TemplateInfo } from '../../src/desktop';
 
@@ -240,6 +242,113 @@ export async function createNodeBackend({ dist = join(root, 'dist') }: { dist?: 
     };
   }
 
+  function emitProjectChanged() {
+    statusListener?.('projectChanged', { value: summary() });
+  }
+
+  type SidebarRequest = { op?: unknown; sheet?: unknown; target?: unknown; spread?: unknown };
+  type SidebarMetadata = { ids: string[]; movable: boolean[]; swappable: boolean[]; canUndo: boolean; canRedo: boolean };
+
+  function sheetIds(book: OpenProject) {
+    return [...(book.project.cover ? ['.cover'] : []), ...book.project.spreads.map((spread) => spread.id)];
+  }
+
+  async function sidebarMetadata(): Promise<SidebarMetadata> {
+    const book = session.book;
+    const { info } = await loadTemplateInfo(book);
+    const spreads = book.project.spreads;
+    const coverCount = book.project.cover ? 1 : 0;
+    const ids = sheetIds(book);
+    const sequence = pageSequence(spreads.map((spread) => layoutFootprint(spread, info.spreads)), info.format);
+    const movable = ids.map((id, sheetIndex) => {
+      if (sheetIndex < coverCount) return false;
+      const start = spreadIndexById(spreads, id);
+      if (start < 0) return false;
+      for (let target = 0; target < spreads.length; target++) {
+        if (target !== start && spreadOrder(spreads, id, target, info)) return true;
+      }
+      return false;
+    });
+    const swappable = ids.map((id, sheetIndex) => sheetIndex >= coverCount &&
+      canSwapPagesOf({ spreads, template: info, sequence }, id));
+    const history = session.history;
+    return { ids, movable, swappable, canUndo: !!history.undo, canRedo: !!history.redo };
+  }
+
+  function spreadIndexById(spreads: OpenProject['project']['spreads'], id: string) {
+    return spreads.findIndex((spread) => spread.id === id);
+  }
+
+  async function sidebarCommand(request: SidebarRequest) {
+    if (!request || typeof request !== 'object') throw new Error('Invalid sidebar request.');
+    const op = request.op;
+    if (op !== 'move' && op !== 'swap' && op !== 'undo' && op !== 'redo' && op !== 'state') throw new Error('Unknown sidebar action.');
+    const sheet = request.sheet;
+    const idsBefore = sheetIds(session.book);
+    if (!Number.isInteger(sheet) || (sheet as number) < 0 || (sheet as number) >= idsBefore.length) throw new Error('Invalid spread.');
+    const sheetIndex = sheet as number;
+    if (op === 'state') {
+      return { sheet: sheetIndex, sidebar: await sidebarMetadata(), changed: false };
+    }
+    if (typeof request.spread !== 'string' || request.spread !== idsBefore[sheetIndex]) {
+      throw new Error('The book changed. Refresh the sidebar and try again.');
+    }
+    const sourceId = request.spread;
+    const coverCount = session.book.project.cover ? 1 : 0;
+    if (sheetIndex < coverCount) {
+      throw new Error(op === 'swap' ? 'The cover has no pages to swap.' : op === 'move' ? 'The cover cannot be moved.' : 'The cover has no pages to change.');
+    }
+    if (op === 'move') {
+      const target = request.target;
+      if (!Number.isInteger(target) || (target as number) < coverCount || (target as number) >= idsBefore.length) {
+        throw new Error('Invalid position.');
+      }
+      if (target === sheetIndex) {
+        return { sheet: sheetIndex, sidebar: await sidebarMetadata(), changed: false };
+      }
+      const { info } = await loadTemplateInfo(session.book);
+      const files = structuredClone({ project: session.book.project, photoIndex: session.book.photoIndex });
+      const ordered = spreadOrder(files.project.spreads, sourceId, (target as number) - coverCount, info);
+      if (!ordered) {
+        throw new Error('This move would put a spread where ' + info.format.label + ' does not allow it: the book must open on a single right page and close on a single left page, with full spreads between them. Spreads cannot move into or out of those ends.');
+      }
+      files.project.spreads = ordered;
+      const next = await session.save(files, 'Spread moved');
+      activate(next);
+      emitProjectChanged();
+      const sidebar = await sidebarMetadata();
+      const selected = sidebar.ids.indexOf(sourceId);
+      return { sheet: selected >= 0 ? selected : target as number, sidebar, changed: true };
+    }
+    if (op === 'swap') {
+      const { info } = await loadTemplateInfo(session.book);
+      const sequence = pageSequence(session.book.project.spreads.map((spread) => layoutFootprint(spread, info.spreads)), info.format);
+      if (!canSwapPagesOf({ spreads: session.book.project.spreads, template: info, sequence }, sourceId)) {
+        throw new Error('This spread has no pages to swap.');
+      }
+      const files = structuredClone({ project: session.book.project, photoIndex: session.book.photoIndex });
+      const spread = files.project.spreads.find((item) => item.id === sourceId);
+      if (!spread) throw new Error('Spread ' + sourceId + ' does not exist.');
+      swapPages(spread);
+      const next = await session.save(files, 'Pages swapped');
+      activate(next);
+      emitProjectChanged();
+      const sidebar = await sidebarMetadata();
+      const selected = sidebar.ids.indexOf(sourceId);
+      return { sheet: selected >= 0 ? selected : sheetIndex, sidebar, changed: true };
+    }
+    const history = session.history;
+    if (op === 'undo' && !history.undo) throw new Error('Nothing to undo.');
+    if (op === 'redo' && !history.redo) throw new Error('Nothing to redo.');
+    const next = await session.undo(op);
+    activate(next);
+    emitProjectChanged();
+    const sidebar = await sidebarMetadata();
+    const selected = sidebar.ids.indexOf(sourceId);
+    const fallback = Math.min(sheetIndex, Math.max(0, sidebar.ids.length - 1));
+    return { sheet: selected >= 0 ? selected : fallback, sidebar, changed: true };
+  }
+
   // Edit render data as production serves it: 1400 px preview renditions. render.tsx swaps in thumbnails
   // only for its thumbs/layouts panels; view=sheet renders as view=book with full previews.
   function renderDataFor(book: OpenProject, id: string) {
@@ -369,6 +478,14 @@ export async function createNodeBackend({ dist = join(root, 'dist') }: { dist?: 
           const [project] = args as [string];
           await requestBookStatus(project);
           return null;
+        }
+        case 'sidebar': {
+          const [request] = args as [SidebarRequest];
+          try {
+            return { value: await sidebarCommand(request) };
+          } catch (error) {
+            return { error: errorMessage(error) };
+          }
         }
         default:
           throw new Error('Bridge method is not allowlisted.');

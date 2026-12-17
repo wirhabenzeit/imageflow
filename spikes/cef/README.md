@@ -153,6 +153,30 @@ saved, the text aligned to within one pixel and 42 compositor samples had no
 blank text. The cached numbers exclude the cost
 of producing and validating a reusable cache.
 
+## Native thumbnail sidebar
+
+`node spikes/cef/run.mjs --sidebar` opens a disposable copy of the starter book in CEF with the Node
+document service and an AppKit sidebar (`Sidebar.swift`, `SidebarHost.swift`) in an `NSSplitView`
+next to the canvas. The sidebar changes the book itself: move, page swap, undo and redo go through
+the production `spreadOrder`, `canSwapPagesOf`, `swapPages` and session history in
+`spikes/node-service/backend.ts`.
+
+- Drag a thumbnail to reorder it. An insertion line marks the drop, the list autoscrolls near its
+  edges and Esc cancels the drag. Drag one half of a facing-page spread onto the other half to swap.
+- With the list focused: arrows, Home/End and Page Up/Down select; ⌥⌘↑/↓ move; ⌥⌘←/→ or ⌥⌘S swap;
+  ⌘Z/⇧⌘Z undo and redo. ⌃⌘S toggles the sidebar and ⌘1 focuses it.
+- The divider is limited to 150–340 pt and keeps at least 340 pt for the canvas. Collapsing restores
+  the previous width.
+- One structural edit runs at a time. The host finishes the active editor first, keeps previews
+  attached to spread IDs and regenerates only the spreads whose contents or position changed.
+- If a mutation leaves the same sheet index selected, the worker opens another sheet and then that
+  one again, so the editor reloads the saved revision. That costs one extra open, about 130 to 360 ms.
+
+Checks: `node spikes/node-service/sidebar-test.mjs` (headless) and, after `bash spikes/cef/build.sh`,
+`node spikes/cef/sidebar-smoke.mjs` (opens a window; the Mac must be unlocked). The smoke test drives
+selection, keyboard navigation, divider resize, collapse and restore, move, undo, redo and swap, and
+checks that the embedded editor shows the selected spread at the saved revision after each step.
+
 ## Checks
 
 Run `CEF_SMOKE=1 CEF_RAPID_CLICK=1 PROBE_SHEET=2 node spikes/cef/run.mjs --node`

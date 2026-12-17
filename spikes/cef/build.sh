@@ -51,5 +51,5 @@ for suffix in '' ' (GPU)' ' (Renderer)' ' (Plugin)' ' (Alerts)'; do
 done
 clang++ "${flags[@]}" -c spikes/cef/Bridge.mm -o "$out/Bridge.o"
 swiftc -O -target arm64-apple-macosx13.0 -import-objc-header spikes/cef/Bridge.h \
-  spikes/native-canvas/Sources/Canvas.swift spikes/cef/main.swift spikes/cef/Progressive.swift spikes/cef/Benchmark.swift spikes/cef/Gestures.swift "$out/Bridge.o" \
+  spikes/native-canvas/Sources/Canvas.swift spikes/cef/main.swift spikes/cef/Sidebar.swift spikes/cef/SidebarHost.swift spikes/cef/Progressive.swift spikes/cef/Benchmark.swift spikes/cef/Gestures.swift "$out/Bridge.o" \
   -F "$frameworks" -framework "$name" -lc++ -o "$bundle/MacOS/CanvasCEF"

@@ -2,17 +2,28 @@ import AppKit
 
 extension CanvasApp {
     func previewFile(_ index: Int) -> URL {
-        directory.appendingPathComponent(String(format: "sheet-%03d.png", index + 1))
+        #if !WEBKIT
+        if let ids = sidebar?.state?.ids, ids.indices.contains(index) {
+            return directory.appendingPathComponent("spread-" + sha256Hex(Data(ids[index].utf8)) + ".png")
+        }
+        #endif
+        return directory.appendingPathComponent(String(format: "sheet-%03d.png", index + 1))
     }
 
     /// One renderer at a time, independent of the live editor. The starter has a
     /// uniform sheet format, so the first bitmap fixes the complete scroll layout.
-    func generatePreviews(_ urls: [String], first: Int) async throws {
+    func generatePreviews(_ urls: [String], first: Int, refreshing: Set<Int>? = nil) async throws {
         guard urls.indices.contains(first) else { throw CanvasPreviewError("Invalid initial sheet.") }
         try await authorizePreviews()
         let started = ProcessInfo.processInfo.systemUptime
         let dump = ProcessInfo.processInfo.environment["CANVAS_SNAPSHOT_DUMP"]
-        let cache = await preparePreviewCache(urls: urls, first: first, dump: dump, started: started)
+        let cache: PreviewCacheLoad
+        if let refreshing {
+            cache = PreviewCacheLoad(identity: nil, cachedIndices: Set(urls.indices).subtracting(refreshing), allCached: false)
+        } else {
+            cache = await preparePreviewCache(urls: urls, first: first, dump: dump, started: started)
+        }
+        try Task.checkCancellation()
         if cache.allCached {
             let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
             fputs("Preview pass finished: \(urls.count) sheets, 0 failures in \(elapsed) ms (all cached)\n", stderr)
@@ -30,7 +41,7 @@ extension CanvasApp {
             throw CanvasPreviewError("Cannot create preview browser.")
         }
         renderer.alphaValue = 0.01
-        window.contentView?.addSubview(renderer, positioned: .below, relativeTo: canvas)
+        window.contentView?.addSubview(renderer, positioned: .below, relativeTo: sidebar?.split ?? canvas)
         defer { IFCloseBrowser(renderer) }
         func capture(_ url: String) async throws -> Data {
             // The preview browser never goes back. Replace its one history
@@ -44,7 +55,7 @@ extension CanvasApp {
 
         var completed: Set<Int> = cache.cachedIndices
         var failures = 0
-        if completed.isEmpty {
+        if completed.isEmpty && refreshing == nil {
             let initial = try await capture(urls[first])
             try Task.checkCancellation()
             let file = try writePreview(initial, index: first, dump: dump)
@@ -82,17 +93,20 @@ extension CanvasApp {
                 break
             }
             completed.insert(index)
-            guard !document.sheets[index].isReadable, previewURLs[index] == urls[index] else { continue }
+            guard refreshing != nil || !document.sheets[index].isReadable, previewURLs[index] == urls[index] else { continue }
             do {
                 let png = try await capture(urls[index])
                 try Task.checkCancellation()
                 // A save can finish while the old revision is being captured.
-                guard previewURLs[index] == urls[index], !document.sheets[index].isReadable else { continue }
+                guard previewURLs[index] == urls[index], refreshing != nil || !document.sheets[index].isReadable else { continue }
                 let file = try writePreview(png, index: index, dump: dump)
                 if let identity = cache.identity {
                     _ = storePreviewInCache(png, index: index, spread: spread(ofPreviewURL: urls[index]), identity: identity)
                 }
                 document.sheets[index] = SheetItem(url: file)
+                #if !WEBKIT
+                sidebar?.previewReady(index)
+                #endif
                 fputs("Preview ready: sheet \(index + 1)\n", stderr)
             } catch {
                 try Task.checkCancellation()

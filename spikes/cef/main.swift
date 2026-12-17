@@ -1,7 +1,17 @@
 import AppKit
 import CryptoKit
 
+struct SidebarState: Decodable {
+    let ids: [String]
+    let movable: [Bool]
+    let swappable: [Bool]
+    let canUndo: Bool
+    let canRedo: Bool
+}
+
 struct Reply: Decodable {
+    var sheet: Int? = nil
+    var sidebar: SidebarState? = nil
     let id: Int
     let url: String?
     let path: String?
@@ -63,6 +73,7 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var lastSelection = 0.0
     var wheelMonitor: Any?
     #if !WEBKIT
+    var sidebar: SidebarHost?
     var gestures: GestureBench?
     #endif
     var probed = false
@@ -112,20 +123,38 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hint.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for view in [canvas, status, hint] {
+        var workspace: NSView = canvas
+        var statusStart = content.leadingAnchor
+        #if !WEBKIT
+        if ProcessInfo.processInfo.environment["CANVAS_SIDEBAR"] == "1" {
+            let host = SidebarHost(self)
+            sidebar = host
+            workspace = host.split
+            let button = host.installControls(in: content, menu: menu)
+            statusStart = button.trailingAnchor
+        }
+        #endif
+        for view in [workspace, status, hint] {
             content.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
         }
+        #if !WEBKIT
+        // Constrain the toggle only once `hint` shares its superview; earlier activation throws.
+        if let button = sidebar?.toggleButton {
+            button.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10).isActive = true
+            button.centerYAnchor.constraint(equalTo: hint.centerYAnchor).isActive = true
+        }
+        #endif
         NSLayoutConstraint.activate([
             hint.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
             hint.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
-            status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
+            status.leadingAnchor.constraint(equalTo: statusStart, constant: 18),
             status.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -8),
             status.centerYAnchor.constraint(equalTo: hint.centerYAnchor),
-            canvas.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 10),
-            canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            canvas.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            workspace.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 10),
+            workspace.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            workspace.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            workspace.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -169,6 +198,9 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func showItems(_ items: [SheetItem]) {
         canvas.document.integralSheetFrames = true
         canvas.document.sheets = items
+        #if !WEBKIT
+        sidebar?.sync()
+        #endif
         window.contentView!.layoutSubtreeIfNeeded()
         canvas.updateDocumentLayout(preservingViewport: false)
     }
@@ -756,7 +788,7 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #if !WEBKIT
         // Neither benchmark picks a new spread on scroll: the switch benchmark selects its own, and the gesture
         // benchmark keeps the live spread, as the Electron editor does on scroll.
-        guard benchmark == nil, gestures == nil else { return }
+        guard benchmark == nil, gestures == nil, sidebar?.busy != true else { return }
         #endif
         guard !smoke else { return }
         settling?.cancel()
@@ -779,10 +811,14 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settling?.cancel()
         lastSelection = ProcessInfo.processInfo.systemUptime
         #if !WEBKIT
+        if sidebar?.busy == true { return }
         if index != requested { queuedClick = nil }
         #endif
         requested = index
         if canvas.document.selection != index { canvas.document.selection = index }
+        #if !WEBKIT
+        sidebar?.sync()
+        #endif
         advance()
     }
 
@@ -800,7 +836,16 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func advance() {
-        guard let base, pending == nil, active != requested else { return }
+        guard let base, pending == nil else { return }
+        #if !WEBKIT
+        if let sidebar, sidebar.busy {
+            queuedClick = nil
+            if let active { send("finish", active) }
+            else { sidebar.sendEdit() }
+            return
+        }
+        #endif
+        guard active != requested else { return }
         if let active {
             send("finish", active)
             return
@@ -832,22 +877,34 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         send("open", index)
     }
 
-    func send(_ action: String, _ index: Int) {
+    func send(_ action: String, _ index: Int, extra: [String: Any] = [:]) {
         serial += 1
         pending = serial
         operation = action
         started = ProcessInfo.processInfo.systemUptime
         do {
-            let command: [String: Any] = ["id": serial, "action": action, "sheet": index]
+            var command = extra
+            command["id"] = serial
+            command["action"] = action
+            command["sheet"] = index
             var data = try JSONSerialization.data(withJSONObject: command)
             data.append(10)
             try input.fileHandleForWriting.write(contentsOf: data)
-        } catch { pending = nil; report(error.localizedDescription) }
+        } catch {
+            pending = nil
+            #if !WEBKIT
+            if let sidebar, sidebar.busy { sidebar.fail(error.localizedDescription); return }
+            #endif
+            report(error.localizedDescription)
+        }
     }
 
     func receive(_ reply: Reply) {
         if reply.id == 0, let url = reply.url {
             base = URL(string: url)
+            #if !WEBKIT
+            sidebar?.accept(reply.sidebar)
+            #endif
             if let previews = reply.previews {
                 if canvas.document.sheets.isEmpty {
                     let first = smoke ? (Int(ProcessInfo.processInfo.environment["PROBE_SHEET"] ?? "") ?? 3) : requested
@@ -869,13 +926,23 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             select(smoke ? (Int(ProcessInfo.processInfo.environment["PROBE_SHEET"] ?? "") ?? 3) : requested)
             return
         }
-        guard reply.id == pending, let index = active else { return }
+        guard reply.id == pending else { return }
+        #if !WEBKIT
+        if operation == "sidebar", let sidebar {
+            pending = nil
+            sidebar.receive(reply)
+            return
+        }
+        sidebar?.accept(reply.sidebar)
+        #endif
+        guard let index = active else { return }
         pending = nil
         let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
         fputs("\(operation) spread \(index + 1): \(elapsed) ms\n", stderr)
         if let error = reply.error {
             #if !WEBKIT
             queuedClick = nil
+            if sidebar?.busy == true { sidebar?.fail(error) }
             #endif
             report(error)
             if operation == "open" { active = nil }
@@ -921,6 +988,9 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                 await SheetImageCache.shared.prepareReplacement(item, pixelWidth: pixels)
                             }
                             self.canvas.document.sheets[index] = item
+                            #if !WEBKIT
+                            self.sidebar?.previewReady(index)
+                            #endif
                             self.canvas.document.displayIfNeeded()
                             // Store the recaptured sheet under the new content revision so a
                             // later launch with this edited book reuses it instead of the old preview.
@@ -949,11 +1019,18 @@ final class CanvasApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 canvas.document.displayIfNeeded()
             }
             browser?.alphaValue = 0.01
+            #if WEBKIT
             window.makeFirstResponder(canvas)
+            #else
+            if sidebar?.hasFocus != true { window.makeFirstResponder(canvas) }
+            #endif
             active = nil
             advance()
             return
         }
+        #if !WEBKIT
+        if sidebar?.busy == true { advance(); return }
+        #endif
         if requested != index { advance(); return }
         placeBrowser()
         browser?.alphaValue = 1

@@ -8,8 +8,12 @@
 //           {"id":2,"action":"finish","sheet":3}
 //           {"id":3,"action":"probe","sheet":3}   (CEF_SMOKE=1 only)
 //           {"id":4,"action":"reload","sheet":3}  (re-read the book and rebuild its template)
+//           {"id":5,"action":"sidebar","op":"move"|"swap"|"undo"|"redo"|"state",
+//            "sheet":2,"target":3,"spread":"arriving"}  (indices include the cover at 0; target is final)
 //   reply:  {"id":1,"sheet":3}
 //           {"id":2,"sheet":3}   (no preview path; the native side renders previews from the URLs)
+//           {"id":5,"sheet":3,"previews":[...],"sidebar":{"ids":[...],"movable":[...],"swappable":[...],"canUndo":true,"canRedo":false}}
+//   CANVAS_SIDEBAR=1 also includes sidebar metadata in the id=0 hello and finish replies.
 import { spawnSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -37,11 +41,14 @@ if (built.status !== 0) process.exit(built.status ?? 1);
 const { createNodeBackend } = await import('./backend.generated.mjs');
 const { startEditor } = await import('../cef/server.mjs');
 
+const sidebarEnabled = process.env.CANVAS_SIDEBAR === '1';
 let backend;
 let service;
 let mounted = false;
 let active;
 let sheetList = [];
+let editorSheet;
+let refreshPending = false;
 let cleaned = false;
 
 async function cleanup() {
@@ -53,15 +60,63 @@ async function cleanup() {
   backend = undefined;
 }
 
-async function handleCommand({ id, action, sheet }) {
+async function refreshEditor(sheet) {
+  if (editorSheet === sheet) {
+    const other = sheetList.findIndex((_, index) => index !== sheet);
+    if (other >= 0) {
+      // service.select() returns its cached ready state for the same sheet index; bounce through another
+      // sheet so the browser remounts this spread from the saved revision.
+      await service.select(other);
+      editorSheet = other;
+      await service.select(sheet);
+      editorSheet = sheet;
+      return;
+    }
+    // A one-sheet book cannot bounce; projectChanged has reloaded the editor, wait for it to settle.
+    await service.finish();
+    return;
+  }
+  await service.select(sheet);
+  editorSheet = sheet;
+}
+
+async function handleCommand(command) {
+  const { id, action, sheet } = command;
   try {
     if (!Number.isInteger(sheet) || !sheetList[sheet]) throw new Error('Invalid spread');
     if (action === 'open') {
-      if (!mounted) await service.ready(sheet);
-      else await service.select(sheet);
-      mounted = true;
+      if (!mounted) {
+        await service.ready(sheet);
+        mounted = true;
+        editorSheet = sheet;
+        refreshPending = false;
+      } else if (refreshPending) {
+        refreshPending = false;
+        await refreshEditor(sheet);
+      } else {
+        await service.select(sheet);
+        editorSheet = sheet;
+      }
       active = sheet;
       return { id, sheet };
+    }
+    if (action === 'sidebar') {
+      const op = command.op;
+      if (op !== 'move' && op !== 'swap' && op !== 'undo' && op !== 'redo' && op !== 'state') {
+        throw new Error('Unknown sidebar action.');
+      }
+      if (op !== 'state' && active !== undefined) throw new Error('Finish the active editor before changing the book.');
+      const result = await backend.call('sidebar', [{ op, sheet, target: command.target, spread: command.spread }]);
+      if (result.error) throw new Error(result.error);
+      const { sheet: selected, sidebar, changed } = result.value;
+      sheetList = sidebar.ids;
+      if (changed) {
+        refreshPending = true;
+        // Wait for the editor to receive and render the projectChanged event before replying. The native
+        // host opens the selected sheet as soon as this reply arrives.
+        if (mounted) await service.finish().catch((error) => console.error('ImageFlow sidebar refresh failed: ' + (error instanceof Error ? error.message : String(error))));
+      }
+      return { id, sheet: selected, previews: await previewURLs(), sidebar };
     }
     if (action === 'reload') {
       const reloaded = await backend.call('reload', []);
@@ -80,7 +135,17 @@ async function handleCommand({ id, action, sheet }) {
       const saved = await service.finish();
       active = undefined;
       const finished = Number.isInteger(saved?.sheet) ? saved.sheet : sheet;
-      return { id, sheet: finished, preview: (await previewURLs())[finished] };
+      if (mounted) editorSheet = finished;
+      let sidebar;
+      if (sidebarEnabled) {
+        const state = await backend.call('sidebar', [{ op: 'state', sheet: finished }]);
+        if (state.error) throw new Error(state.error);
+        sidebar = state.value.sidebar;
+        sheetList = sidebar.ids;
+      }
+      const reply = { id, sheet: finished, preview: (await previewURLs())[finished] };
+      if (sidebar) reply.sidebar = sidebar;
+      return reply;
     }
     throw new Error('Unknown editor action');
   } catch (error) {
@@ -124,7 +189,14 @@ try {
   process.exit(1);
 }
 
-process.stdout.write(JSON.stringify({ id: 0, url: service?.url, previews: await previewURLs() }) + '\n');
+let initialSidebar;
+if (sidebarEnabled) {
+  const state = await backend.call('sidebar', [{ op: 'state', sheet: 0 }]);
+  if (state.error) throw new Error(state.error);
+  initialSidebar = state.value.sidebar;
+  sheetList = initialSidebar.ids;
+}
+process.stdout.write(JSON.stringify({ id: 0, url: service?.url, previews: await previewURLs(), ...(initialSidebar ? { sidebar: initialSidebar } : {}) }) + '\n');
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 try {
   for await (const rawLine of lines) {
