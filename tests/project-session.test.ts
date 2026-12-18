@@ -9,6 +9,8 @@ import { updateProject } from '../desktop/project';
 import type { OpenProject } from '../desktop/project';
 import { ProjectSession } from '../desktop/project-session';
 import { removeSources } from '../desktop/source-actions';
+import { storedCover, withDefaultCover } from '../src/default-cover';
+import type { CoverOffer } from '../src/default-cover';
 import { projectSchema } from '../src/project';
 import type { ProjectFiles } from '../src/project';
 import './persistence-root';
@@ -20,26 +22,29 @@ const withTitle = (book: ProjectFiles, title: string): ProjectFiles => {
   return files;
 };
 
-async function writeManifests(book: OpenProject) {
+async function writeManifests(book: OpenProject, canonical = false) {
+  // The way the app writes a book (projectJson); the compact form keeps most of these tests' files small.
+  const json = (value: unknown) => canonical ? JSON.stringify(value, null, 2) + '\n' : JSON.stringify(value);
   const manifests = {
-    'project.json': Buffer.from(JSON.stringify(book.project)),
-    'photos.json': Buffer.from(JSON.stringify(book.photoIndex)),
+    'project.json': Buffer.from(json(book.project)),
+    'photos.json': Buffer.from(json(book.photoIndex)),
   };
   await writeFile(join(book.folder, 'project.json'), manifests['project.json']);
   await writeFile(join(book.folder, 'photos.json'), manifests['photos.json']);
   return { ...book, manifests };
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, canonical = false) {
   const folder = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-history-')));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const book: OpenProject = {
     folder, cache: join(folder, 'cache'), readOnly: false,
-    project: projectSchema.parse({ schemaVersion: 1, title: 'Original', template: { id: 'test', version: '1' }, spreads: [{ id: 'one', definition: 'main' }] }),
+    project: projectSchema.parse({ schemaVersion: 1, title: 'Original', template: { id: 'test', version: '1' }, spreads: [{ id: 'one', definition: 'main' }],
+      ...(canonical ? { bookId: '2b803c14-9dd5-4e0b-8c0a-6a7d1b1d3a11' } : {}) }),
     photoIndex: {}, assets: { files: new Map(), urls: {}, pictureScopes: {} }, photos: new Map(), texts: {}, files: {},
     manifests: { 'project.json': Buffer.alloc(0), 'photos.json': Buffer.alloc(0) },
   };
-  const session = new ProjectSession(await writeManifests(book));
+  const session = new ProjectSession(await writeManifests(book, canonical));
   t.after(() => session.close());
   return session;
 }
@@ -213,4 +218,57 @@ test('asset removal Undo preserves later imports and unrelated source-location r
   assert.deepEqual(session.book.project.texts, { removed: 'texts/removed.md', kept: 'texts/relocated.md', later: 'texts/later.md' });
   await session.undo('redo');
   assert.deepEqual(session.book.project.texts, { kept: 'texts/relocated.md', later: 'texts/later.md' });
+});
+
+// What the editor sends for an edit: the book as it shows it (an empty cover completed), edited, with the cover left as the
+// file has it where the edit did not change it (App.edit).
+const coverTemplate: CoverOffer = { formatId: 'default', formats: {}, coverFormats: { default: {} }, coverLayouts: { wrap: {} } };
+function editedAsShown(session: ProjectSession, change: (files: ProjectFiles) => void): ProjectFiles {
+  const files: ProjectFiles = { project: withDefaultCover(structuredClone(session.book.project), coverTemplate), photoIndex: structuredClone(session.book.photoIndex) };
+  change(files);
+  files.project = storedCover(withDefaultCover(files.project, coverTemplate), session.book.project, coverTemplate);
+  return files;
+}
+
+test('an edit that leaves the cover alone, and its Undo, leave project.json without a cover and byte for byte as it was', async (t) => {
+  const session = await fixture(t, true);
+  const file = join(session.book.folder, 'project.json');
+  const original = await readFile(file);
+  await session.save(editedAsShown(session, ({ project }) => { project.title = 'Edited'; }), 'Title edit');
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.title, 'Edited');
+  assert.equal(Object.hasOwn(saved, 'cover'), false);
+  assert.equal(saved.schemaVersion, 1);
+  // The book it holds is the file's, not the view's, so a second edit from the view is not "changed on disk".
+  assert.equal(Object.hasOwn(session.book.project, 'cover'), false);
+  await session.save(editedAsShown(session, ({ project }) => { project.title = 'Edited again'; }), 'Title edit');
+  await session.undo('undo');
+  await session.undo('undo');
+  assert.deepEqual(await readFile(file), original);
+});
+
+test('an edit that changes the cover writes it, and Undo takes it away again', async (t) => {
+  const session = await fixture(t);
+  const file = join(session.book.folder, 'project.json');
+  await session.save(editedAsShown(session, ({ project }) => { project.cover!.params = { title: 'Coast' }; }), 'Cover edit');
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.cover, { definition: 'wrap', params: { title: 'Coast' }, boxes: {}, elements: {} });
+  assert.equal(saved.schemaVersion, 3);
+  await session.undo('undo');
+  const undone = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(Object.hasOwn(undone, 'cover'), false);
+  assert.equal(undone.schemaVersion, 1);
+  await session.undo('redo');
+  assert.equal(session.book.project.cover?.params.title, 'Coast');
+});
+
+test('choosing the default layout of an untouched cover is no edit: nothing is written and nothing is undoable', async (t) => {
+  const session = await fixture(t);
+  const file = join(session.book.folder, 'project.json');
+  const original = await readFile(file);
+  const files = editedAsShown(session, ({ project }) => { project.cover!.definition = 'wrap'; });
+  assert.equal(Object.hasOwn(files.project, 'cover'), false);
+  await session.save(files, 'Cover layout');
+  assert.deepEqual(await readFile(file), original);
+  assert.equal(session.history.undo, undefined);
 });
