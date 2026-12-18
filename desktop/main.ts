@@ -3326,7 +3326,7 @@ void app.whenReady().then(async () => {
     const source = chosen[0];
     if (request.action === 'jump') {
       if (request.spread === coverInstance) {
-        if (!document.book.project.cover || !document.menuState?.view) throw new Error('The active format does not show the exterior cover.');
+        if ((!document.book.project.cover && !document.menuState?.coverBoxIds) || !document.menuState?.view) throw new Error('The active format does not show the exterior cover.');
       } else if (!document.book.project.spreads.some(({ id }) => id === request.spread)) throw new Error('This spread no longer exists.');
       document.window.webContents.send(channels.sourceCommand, { action: 'jump', spread: request.spread }); focus(document.window);
       return { summary: document.summary };

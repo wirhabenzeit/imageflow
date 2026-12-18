@@ -13,6 +13,7 @@ import { coverLayoutsFor, resolveCover } from '../src/cover';
 import type { AuthoringDiagnostic } from '../src/authoring';
 import type { ActiveBookEditor, ImportRequest } from '../src/desktop';
 import { applyProjectCommands, ProjectCommandError } from '../src/project-commands';
+import { withDefaultCover } from '../src/default-cover';
 import { pageLabel, pageSequence } from '../src/format';
 import { inspectedKept, inspectedSets } from '../src/page-editor';
 import { sourceUsage } from '../src/editing';
@@ -1004,7 +1005,9 @@ export function createAuthoringService(hooks: Hooks) {
           (!project?.format || !Object.keys(template.formats).length || project.format === template.formatId)
           ? template.coverFormats[template.formatId] : undefined;
         const cover = template && sequence ? resolveCover({ interior: template.format, cover: coverFormat }, sequence.count) : undefined;
-        const savedCover = project?.cover;
+        // The cover the app shows: a format that offers one always has it, empty until it is filled, though the saved file
+        // may not hold it yet (withDefaultCover). An agent sees what the app shows; its commands start from this cover too.
+        const savedCover = project && template ? withDefaultCover(project, template).cover : project?.cover;
         const availableCover = cover?.status === 'unavailable' ? undefined : cover;
         const coverLayouts = availableCover && template ? coverLayoutsFor(template.coverLayouts, template.formatId) : {};
         const coverLayout = savedCover && Object.hasOwn(coverLayouts, savedCover.definition) ? coverLayouts[savedCover.definition] : undefined;
@@ -1022,7 +1025,7 @@ export function createAuthoringService(hooks: Hooks) {
             ...offsetGuessOf(session.book.photos.get(id) ?? session.book.unavailablePhotos?.[id]), usage: sourcePlaces(usage.photo[id]) })),
           ...Object.entries(project?.texts ?? {}).map(([id, path]) => ({ kind: 'text', id, path: sourcePath(path), linked: sourceLinked(path), usage: sourcePlaces(usage.text[id]) })),
           ...Object.entries(project?.files ?? {}).map(([id, path]) => ({ kind: 'file', id, path: sourcePath(path), linked: sourceLinked(path) })),
-        ] : view === 'cover' ? (project?.cover ? [project.cover] : [])
+        ] : view === 'cover' ? (savedCover ? [savedCover] : [])
           : project?.spreads.filter((spread) => !inspected || spread.id === inspected).map((spread) => ({ ...omitDefinition(spread),
           // A sheet shown as pages displays pages.left/right.definition. Its own definition only names the spread-wide
           // layout a merge restores, so it is not reported as `definition`, which reads as what is shown (F-017).

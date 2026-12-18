@@ -564,8 +564,8 @@ export type TemplateInfo = {
   // Arranges the document parameters' controls in Book settings; all of them in declaration order when absent.
   controls?: ControlItem[];
   // Families of layouts, by ID. `picker` is set when the family supplies its own picker. `component: true` says it has a
-  // component (which stays in the render frame): the editor draws that, with `choice` or `choices` the fallback a host
-  // without picker components draws; a picker without one is drawn from its axes.
+  // component (which stays in the render frame): the editor draws that, with `choices` the fallback a host
+  // without picker components is to draw (never `choice`: a component beside it fails 1.0's rule); a picker without a component is drawn from its axes.
   layoutFamilies?: Record<string, { label: string; picker?: { label?: string; component?: true; choice?: { tag: string; options: Record<string, string> }; choices?: { tag: string; label: string; options: Record<string, string> }[] } }>;
   // The spreads a new book from this template starts with; empty when it starts without spreads.
   openingSpreads?: import('./editing').OpeningSpreadInput[];

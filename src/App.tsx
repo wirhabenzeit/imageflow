@@ -9,6 +9,7 @@ import { boxDeclaration, takePhotoOut } from './photo-sets';
 import { leavesEditorAlone } from './agent-footprint';
 import type { AgentFootprint } from './agent-footprint';
 import { coverLayoutsFor, coverPlaceholderHeight, resolveCover } from './cover';
+import { storedCover, withDefaultCover } from './default-cover';
 import { sheetTemplate } from './cover-sheet';
 import { CoverGuides } from './CoverGuides';
 import type { PageSide } from './project';
@@ -194,19 +195,35 @@ export function App() {
   const { panels, bottomMaximum, toggle: togglePanelState, show: showPanelState, resize: resizePanelState,
     surface, focusMode, focus, set: setPanelMode, dragging: panelDragging, modes: panelModes } = usePanels(resizing, side => beforePanelChange(side));
   const leftPanel = surface('left'), rightPanel = surface('right'), bottomPanel = surface('bottom');
-  const [summary, setSummary] = useState<ProjectSummary>();
+  const [savedSummary, setSummary] = useState<ProjectSummary>();
   // Thumbnail artwork waits for the first canvas to show. On a cold open it would otherwise make its own render and
   // picture work beside the canvas and hold the canvas back (#337); later revisions capture alongside it.
   const [thumbsReleased, setThumbsReleased] = useState(false);
-  const title = summary ? bookTitle(summary.project.title, summary.folder) : undefined;
+  const title = savedSummary ? bookTitle(savedSummary.project.title, savedSummary.folder) : undefined;
   useEffect(() => { if (title) document.title = title; }, [title]);
-  const photoView = usePhotoView(summary?.viewKey ?? summary?.folder);
+  const photoView = usePhotoView(savedSummary?.viewKey ?? savedSummary?.folder);
   const [projectInstance, setProjectInstance] = useState(0);
   const current = useRef<ProjectSummary>(undefined);
   const [spreadId, setSpreadId] = useState('');
   const [selectedSide, setSelectedSide] = useState<PageSide>();
   useToolbarDrag();
   const [template, setTemplate] = useState<TemplateInfo>();
+  // The book as the app shows it: when the template's format offers an exterior cover, the book always has one (in the
+  // first cover layout, possibly empty). What is saved may lack it: opening a book writes nothing, and `edit` writes the
+  // cover only once a change touches it (storedCover).
+  // The completed book is the same object for as long as the saved one and the cover it completes to are: the template
+  // arrives anew with every render report, and what follows the book (usage, the panels) must not recompute for that.
+  const completedSummary = useRef<{ saved: ProjectSummary; value: ProjectSummary }>(undefined);
+  const summary = useMemo(() => {
+    if (!savedSummary || !template) return savedSummary;
+    const project = withDefaultCover(savedSummary.project, template);
+    if (project === savedSummary.project) return savedSummary;
+    const kept = completedSummary.current;
+    if (kept?.saved === savedSummary && JSON.stringify(kept.value.project.cover) === JSON.stringify(project.cover)) return kept.value;
+    const value = { ...savedSummary, project };
+    completedSummary.current = { saved: savedSummary, value };
+    return value;
+  }, [savedSummary, template]);
   // Whether the exterior cover, the book's first sheet when its format has one, is the selected sheet.
   const [coverPicked, setCoverPicked] = useState(false);
   const [render, setRender] = useState<RenderStatus>();
@@ -747,8 +764,11 @@ export function App() {
       const before = current.current;
       if (!api || !before || agentLocked.current || reloading.current || generation !== inputGeneration.current ||
           (canvasId && (before.id !== canvasId || readyId.current !== canvasId))) return;
-      const files = structuredClone({ project: before.project, photoIndex: before.photoIndex });
+      // The change sees the cover the book shows (withDefaultCover) and a format it switches to gets that format's. What it
+      // leaves as the saved book completes to is not written: no `cover` key, no schema bump, and no change on its own account.
+      const files = structuredClone({ project: template ? withDefaultCover(before.project, template) : before.project, photoIndex: before.photoIndex });
       if (change(files) === false) return;
+      if (template) files.project = storedCover(withDefaultCover(files.project, template), before.project, template);
       if (template) files.project.template.version = template.version;
       if (JSON.stringify(files.project) === JSON.stringify(before.project) &&
           JSON.stringify(files.photoIndex) === JSON.stringify(before.photoIndex)) { applied = true; return; }
@@ -1170,7 +1190,7 @@ export function App() {
       if (current.current && current.current.id === id) {
         shownLayouts.current = {
           ...Object.fromEntries(current.current.project.spreads.map((item) => [item.id, layoutOf(item)])),
-          [coverInstance]: layoutOf(coverSheet(current.current.project.cover) ?? emptyCoverSheet),
+          [coverInstance]: layoutOf(coverSheet(withDefaultCover(current.current.project, status.template).cover) ?? emptyCoverSheet),
         };
       }
 

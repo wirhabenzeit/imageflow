@@ -8,7 +8,7 @@ import { coverInstance } from '../src/project';
 type Entry = { document: DocumentSession; window: BrowserWindow; spread: string };
 // A spread of the book, or its exterior cover once it has one.
 const presentable = (document: DocumentSession, spread: string) =>
-  spread === coverInstance ? !!document.book.project.cover : document.book.project.spreads.some(({ id }) => id === spread);
+  spread === coverInstance ? !!document.book.project.cover || !!document.menuState?.coverBoxIds : document.book.project.spreads.some(({ id }) => id === spread);
 
 // A presentation is a read-only view of one open book. Its fullscreen state never belongs to the editor.
 export class PresentationWindows {

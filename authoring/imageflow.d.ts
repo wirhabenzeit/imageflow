@@ -509,16 +509,18 @@ export type VariantAxis = VariantChoice & { label: string };
  * variant. A picker is a `choice` (preferred: the app draws it), `choices` (one segmented choice per tag, for variants told
  * apart by several tags, such as a size and a style) or, for choices tags cannot express, a `component`.
  *
- * A `component` is an enhancement: ImageFlow's desktop app draws it, but a host that cannot run template components in
- * its panel (the `picker-components` capability) draws the declared `choice` or `choices` instead, so declare the axes
- * beside the component, as `component` with `choices` (a 1.0 build ignores the extra key and draws the component, so it
- * needs no entry in `requires`; `component` with `choice` fails 1.0's rule of exactly one form). A component alone leaves
- * such a host with one variant of the family.
+ * A `component` is an enhancement: ImageFlow's desktop app draws it, and a host that cannot run template components in
+ * its panel (one without the `picker-components` capability) is to draw the axes instead. Declare them beside the
+ * component as `choices`, with one axis for a single tag. `component` with `choice` is rejected: ImageFlow 1.0 requires
+ * exactly one of the two. A 1.0 build ignores `choices` and draws the component, so the template needs no `requires`
+ * entry; such a build shows the harmless warning "ImageFlow does not know property choices and ignores it", which suggests
+ * renaming `choices` to `choice`. Do not follow that suggestion: a 1.0 build would then fail to load the template. A
+ * component alone leaves a host without picker components with one variant of the family.
  */
 export type LayoutFamily = {
   label: string;
   picker?: { label?: string } & (
-    | { choice: VariantChoice; choices?: never; component?(props: LayoutPickerProps): ImageFlowNode }
+    | { choice: VariantChoice; choices?: never; component?: never }
     | { choices: ReadonlyArray<VariantAxis>; choice?: never; component?(props: LayoutPickerProps): ImageFlowNode }
     | { component(props: LayoutPickerProps): ImageFlowNode; choice?: never; choices?: never });
 };
@@ -962,9 +964,14 @@ export type SpreadDefinition<D extends Parameters = Parameters, F extends string
 };
 /**
  * Known feature names. The contract-1 baseline needs no `requires` entry; the extensions after it are listed in
- * `requires` by a template that uses them: `memoize`, `layout-family-choices` (`picker: { choices }` alone), and the
- * host surfaces `picker-components` and `panel-editors`, which a template lists only to refuse a host that lacks one;
- * test them with `capabilities.includes(...)` to adapt instead.
+ * `requires` by a template that uses them: `memoize` and `layout-family-choices` (`picker: { choices }` alone).
+ *
+ * The host surfaces `picker-components` and `panel-editors` are different: a 1.0 build does not list them, yet draws
+ * template components and editors. A template that lists one in `requires` is refused by every 1.0 build, and on one
+ * `capabilities.includes('picker-components')` is false although it draws the component. List a surface only when the
+ * template cannot work without it and 1.0 builds may refuse it. To adapt at run time, treat a build that predates the
+ * names as having the surface: `!capabilities.includes('layout-family-choices') || capabilities.includes('picker-components')`
+ * (a build that lists `layout-family-choices` knows the surface names).
  */
 export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' |
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |

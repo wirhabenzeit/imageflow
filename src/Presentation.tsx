@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookFrame } from './BookFrame';
+import { withDefaultCover } from './default-cover';
 import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { hasFacingPages } from './format';
@@ -40,7 +41,8 @@ export function Presentation({ summary, start, close, onLoadingDone, onViewChang
   const [stale, setStale] = useState('');
   // Navigation uses messages after startup; keep the initial URL stable while choosing other spreads.
   const [query] = useState(() => new URLSearchParams({ spread: start }).toString());
-  const cover = !!template && presentsCover(summary.project.cover, template);
+  // A book whose format offers a cover always has one, empty until it is filled, though its file may not hold it yet.
+  const cover = !!template && presentsCover(withDefaultCover(summary.project, template).cover, template);
   // The cover's sheet, once its frame has drawn it, to fit it to the screen.
   const [sheet, setSheet] = useState<Exclude<CoverResolution, { status: 'unavailable' }>['geometry']['sheet']>();
   const [coverError, setCoverError] = useState('');

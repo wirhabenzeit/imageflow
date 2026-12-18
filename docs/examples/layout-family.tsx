@@ -43,9 +43,12 @@ function GridPicker({ variants, current, choose, find, readOnly }: LayoutPickerP
 }
 
 // The same two choices, declared as `choices`. ImageFlow's desktop app draws GridPicker, which disables the missing
-// combination; an app that cannot run template components in its panel draws these axes instead and, for a combination
-// no variant has (3×3 with text), picks the closest variant. Declare the axes beside every component: a component alone
-// leaves such an app with one variant. `component` with `choices` needs no `requires` (a 1.0 build ignores `choices`).
+// combination. An app that cannot run template components in its panel is to draw these axes instead and, for a
+// combination no variant has (3×3 with text), to pick the closest variant; no such app exists yet. Declare the axes
+// beside every component: a component alone would leave such an app with one variant. Write them as `choices`, not
+// `choice`: ImageFlow 1.0 rejects a component beside a `choice`. `component` with `choices` needs no `requires`: a 1.0
+// build ignores `choices` and draws the component, with a harmless warning that suggests renaming it to `choice`,
+// which must not be followed.
 const axes: VariantAxis[] = [
   { tag: 'size', label: 'Grid size', options: { '2x2': '2 × 2', '3x3': '3 × 3' } },
   { tag: 'text', label: 'Text box', options: { false: 'Photos only', true: 'With text' } },
