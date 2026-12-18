@@ -1,6 +1,7 @@
 import { adjustsInspector } from './panels';
 import { appliesOnReturn, composingKey } from './editor-keys';
 import { compactParameter } from './compact-controls';
+import { visibleControls } from './controls';
 import { CloseButton, DiscardPrompt, DoneButton } from './EditingBar';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -14,11 +15,12 @@ import { isParameterValue, sameValue } from './parameters';
 import { scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { PageSide, Project, SpreadState, Values } from './project';
-import { arrange, editorOwns, shownFields } from './inspector-model';
-import type { Shown } from './inspector-model';
+import { editBlocks, editorOwns, fieldPath, fieldsOf, withDrafts, writeField } from './inspector-model';
+import type { InspectorNode } from './inspector-model';
+import { usePanelModel } from './panel-model';
 
 type Value = Values[string];
-const scopeLabel = { spread: '', document: 'Book', element: '', box: '' } as const;
+const scopeLabel = { spread: '', cover: '', document: 'Book', element: '', box: '' } as const;
 
 // Fields for parameters marked on a node, saved as each is applied, for places that show them beside another
 // editor (the selected photo's toolbar).
@@ -49,21 +51,31 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   const editors = template.spreads[scopeSpread(spread, page)?.definition ?? '']?.elements ?? {};
   const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page, scopeSpread(spread, page))).filter((target): target is EditTarget =>
     !!target && !editorOwns(editors, target));
-  const shown = arrange(targets, template, scopeSpread(spread, page) ?? spread, drafts);
-  const visible = shownFields(shown);
+  // What the node edits, as the model describes it (blocks in the order of the node's paths), shown by the conditions of
+  // each block's values with the unsaved drafts laid over them: one draft changes what shows, never the model.
+  const model = usePanelModel(template, project, { sheet: spread.id, ...(page ? { page } : {}), edits }, undefined);
+  const blocks = model ? editBlocks(model, targets) : [];
+  const shown = blocks.flatMap((block) => visibleControls(block.nodes, withDrafts(block, drafts)));
+  const visible = fieldsOf(shown);
+  // Every field the node can show: what a draft, a pending value or an applied edit is looked up in, by its path.
+  const fields = new Map(blocks.flatMap(({ nodes }) => fieldsOf(nodes)).map((field) => [fieldPath(field.target), field]));
 
   // Values handed to `edit` that the saved project does not show yet. They are not applied again: Return applies a
   // field as it leaves it and then applies the bar, and so does Done after the press that took the focus. The second
   // edit would change nothing and clear the notice of the first.
   const sent = useRef<Record<string, Value>>({});
   function apply(changes: Record<string, Value>) {
-    const valid = targets.filter(({ path, param }) => path in changes && isParameterValue(param, changes[path]) &&
-      !sameValue(changes[path], readEdit(project, spread, targets.find((target) => target.path === path)!)) &&
-      !(path in sent.current && sameValue(sent.current[path], changes[path])));
+    // In the order of the node's paths, which the notice names them in.
+    const valid = targets.flatMap(({ path }) => {
+      const field = fields.get(path);
+      return field && path in changes && isParameterValue(field.param, changes[path]) && !sameValue(changes[path], field.value) &&
+        !(path in sent.current && sameValue(sent.current[path], changes[path])) ? [{ path, field }] : [];
+    });
     if (!valid.length || blocked) return;
     for (const { path } of valid) { typed.current.delete(path); sent.current[path] = changes[path]; }
-    edit(({ project: files }) => { for (const target of valid) writeEdit(files, spread.id, target, changes[target.path]); },
-      valid.map(({ param }) => param.label).join(', ') + ' updated');
+    // Each value is written where its field's address says: the one `set_parameter` takes.
+    edit(({ project: files }) => { for (const { path, field } of valid) writeField(files, field.target, changes[path]); },
+      valid.map(({ field }) => field.param.label).join(', ') + ' updated');
     setDrafts((previous) => ({ ...previous, ...Object.fromEntries(valid.map(({ path }) => [path, changes[path]])) }));
   }
   // Applied values stay shown until the saved project catches up, then the project is the source again.
@@ -71,8 +83,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     sent.current = {};
     setDrafts((previous) => {
       const pending = Object.entries(previous).filter(([path, value]) => {
-        const target = targets.find((item) => item.path === path);
-        return target && !sameValue(readEdit(project, spread, target), value);
+        const field = fields.get(path);
+        return field && !sameValue(field.value, value);
       });
       return pending.length === Object.keys(previous).length ? previous : Object.fromEntries(pending);
     });
@@ -83,7 +95,10 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   const typed = useRef(new Set<string>());
   const held = useRef<string[]>([]);
   const [asking, setAsking] = useState<{ subject: string; focus: HTMLElement | null }>();
-  const pendingTyping = () => targets.filter((target) => typed.current.has(target.path) && target.path in drafts && !sameValue(drafts[target.path], readEdit(project, spread, target)));
+  const pendingTyping = () => targets.flatMap(({ path }) => {
+    const field = fields.get(path);
+    return field && typed.current.has(path) && path in drafts && !sameValue(drafts[path], field.value) ? [{ path, field }] : [];
+  });
   function keepEditing() {
     const focus = asking?.focus;
     held.current = [];
@@ -95,7 +110,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     const pending = pendingTyping();
     if (!pending.length) { close(); return; }
     held.current = pending.map(({ path }) => path);
-    setAsking({ subject: pending.map(({ path, param }) => visible.find(({ target }) => target.path === path)?.label ?? param.label).join(', '),
+    setAsking({ subject: pending.map(({ path, field }) => visible.find(({ target }) => fieldPath(target) === path)?.label ?? field.param.label).join(', '),
       focus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
   }
   const commit = () => apply(drafts);
@@ -166,7 +181,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     ? <>{only.label}{scopeLabel[only.target.scope] && <span className="muted"> · {scopeLabel[only.target.scope]}</span>}</>
     : ownerLabel() ?? 'Edit');
   let index = 0;
-  const render = (items: Shown[], inline = false): ReactNode => items.map((item, i) => {
+  const render = (items: readonly InspectorNode[], inline = false): ReactNode => items.map((item, i) => {
     if (item.kind === 'group') {
       return <fieldset key={'group ' + i + ' ' + item.label} className="control-group">
         <legend>{item.label}</legend>
@@ -174,24 +189,25 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
         {render(item.children)}
       </fieldset>;
     }
-    const { target, label, description } = item;
+    const { target, label, description, param, value } = item;
+    const path = fieldPath(target);
     const first = index++ === 0;
-    return <div className={inline ? 'ep-field compact-field' : 'ep-field'} title={inline ? label : undefined} key={target.path}>
-      {!inline && (visible.length > 1 || (docked && title)) && target.param.type !== 'boolean' && <span className="ep-label">{label}
+    return <div className={inline ? 'ep-field compact-field' : 'ep-field'} title={inline ? label : undefined} key={path}>
+      {!inline && (visible.length > 1 || (docked && title)) && param.type !== 'boolean' && <span className="ep-label">{label}
         {scopeLabel[target.scope] && <span className="muted"> · {scopeLabel[target.scope]}</span>}</span>}
-      <ParamControl param={label === target.param.label ? target.param : { ...target.param, label }} value={readEdit(project, spread, target)}
-        draft={drafts[target.path]} autoFocus={first} compact={inline} commitOnBlur
-        setDraft={(value) => {
-          if (target.param.type === 'string' || target.param.type === 'number' || target.param.type === 'integer') typed.current.add(target.path);
+      <ParamControl param={label === param.label ? param : { ...param, label }} value={value}
+        draft={drafts[path]} autoFocus={first} compact={inline} commitOnBlur
+        setDraft={(next) => {
+          if (param.type === 'string' || param.type === 'number' || param.type === 'integer') typed.current.add(path);
           // Typing on answers the question: keep editing.
           if (asking) { held.current = []; setAsking(undefined); }
-          delete sent.current[target.path];
-          setDrafts((previous) => ({ ...previous, [target.path]: value }));
+          delete sent.current[path];
+          setDrafts((previous) => ({ ...previous, [path]: next }));
         }}
-        apply={(value) => { if (!held.current.includes(target.path)) apply({ [target.path]: value }); }} />
+        apply={(next) => { if (!held.current.includes(path)) apply({ [path]: next }); }} />
       {description && <small className="field-description">{description}</small>}
-      {textFallback?.parameter === target.path && <small className="field-description">
-        {String(drafts[target.path] ?? readEdit(project, spread, target)).trim() ? 'Leave empty to use ' : 'Using '}
+      {textFallback?.parameter === path && <small className="field-description">
+        {String(drafts[path] ?? value).trim() ? 'Leave empty to use ' : 'Using '}
         {textFallback.label}: {textFallback.text}
       </small>}
     </div>;
@@ -210,8 +226,8 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     {docked && blocked && <p role="status">{blocked}</p>}
     <fieldset className={compact ? 'ep-compact-row' : undefined} disabled={!!blocked}>
       {children}
-      {compact ? <CompactRow items={shown} fits={(item) => item.kind === 'field' && compactParameter(item.target.param)} draw={render}
-        typing={(items) => { const paths = shownFields(items).map(({ target }) => target.path); return pendingTyping().some(({ path }) => paths.includes(path)); }} /> : render(shown)}
+      {compact ? <CompactRow items={shown} fits={(item) => item.kind === 'field' && item.compact} draw={render}
+        typing={(items) => { const paths = fieldsOf(items).map(({ target }) => fieldPath(target)); return pendingTyping().some(({ path }) => paths.includes(path)); }} /> : render(shown)}
     </fieldset>
     {asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />}
     {compact && <DoneButton shortcut="↩" done={finish} />}

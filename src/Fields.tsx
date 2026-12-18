@@ -2,12 +2,11 @@ import { appliesOnReturn, composingKey } from './editor-keys';
 import { createContext, Fragment, useContext, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { FittingChoice } from './choice';
-import { compactParameter } from './compact-controls';
-import { controlLayout } from './controls';
-import type { ControlItem, ControlNode } from './controls';
+import { visibleControls } from './controls';
+import type { FieldNode, InspectorNode } from './inspector-model';
 import type { Values } from './project';
-import type { ListItem, ListParameter, Parameter, Parameters, ScalarParameter } from './parameters';
-import { isParameterValue, newItemId, resolveParams, resolveValue, sameValue } from './parameters';
+import type { ListItem, ListParameter, Parameter, ScalarParameter } from './parameters';
+import { isParameterValue, newItemId, resolveValue, sameValue } from './parameters';
 import { OverflowFlyout, useBarFlyout } from './EditingBar';
 import { Icon } from './Icon';
 import { Slider } from './Slider';
@@ -291,32 +290,32 @@ export function Field({ param, value, change, description, compact = false }: { 
   </div>;
 }
 
-export type FieldNode = Extract<ControlNode, { kind: 'field' }>;
-// A control layout: fields, and titled groups of fields. `field` draws one field; its label is already applied to
-// the parameter, so controls and their accessible names use it.
-export function ControlList({ nodes, field }: { nodes: ControlNode[]; field: (node: FieldNode, param: Parameter) => ReactNode }) {
+// The nodes of an inspector model section: fields, and titled groups of fields. `field` draws one field; its label is
+// already applied to the parameter, so controls and their accessible names use it.
+export function ModelList({ nodes, field }: { nodes: readonly InspectorNode[]; field: (node: FieldNode, param: Parameter) => ReactNode }) {
   return nodes.map((node, i) => node.kind === 'field'
-    ? <Fragment key={node.key}>{field(node, node.label === node.param.label ? node.param : { ...node.param, label: node.label })}</Fragment>
+    ? <Fragment key={node.target.key}>{field(node, node.label === node.param.label ? node.param : { ...node.param, label: node.label })}</Fragment>
     : <fieldset key={'group ' + i + ' ' + node.label} className="control-group">
       <legend>{node.label}</legend>
       {node.description && <p className="control-description">{node.description}</p>}
-      <ControlList nodes={node.children} field={field} />
+      <ModelList nodes={node.children} field={field} />
     </fieldset>);
 }
 
-// Generated controls for a scope, arranged by its `controls` (all parameters when absent). `exclude` leaves out
-// parameters edited elsewhere, such as by a custom editor or on the page.
-export function Fields({ schema, values, update, controls, exclude, compact = false }: {
-  schema: Parameters; values: Values; update: (id: string, value: Value) => void; controls?: ControlItem[]; exclude?: readonly string[]; compact?: boolean;
+// The generated controls of a model section, the way the Inspector draws them (ADR 0016: Electron is the reference
+// renderer of the description). `nodes` are the section's full tree; the controls to show are those whose conditions hold
+// for `values`, the section's resolved values with whatever the caller has not saved yet laid over them. `update` is
+// given the field, whose `target` is the address of its parameter, and the new value.
+export function ModelFields({ nodes, values, update, compact = false }: {
+  nodes: readonly InspectorNode[]; values: Values; update: (field: FieldNode, value: Value) => void; compact?: boolean;
 }) {
-  const current = resolveParams(schema, values);
-  const nodes = controlLayout(schema, controls, current, exclude);
+  const shown = visibleControls(nodes, values);
   const field = (inline: boolean) => (node: FieldNode, param: Parameter) =>
-    <Field key={node.key} compact={inline} param={param} value={current[node.key]} description={node.description} change={(next) => update(node.key, next)} />;
-  if (!compact) return <ControlList nodes={nodes} field={field(false)} />;
+    <Field key={node.target.key} compact={inline} param={param} value={values[node.target.key]} description={node.description} change={(next) => update(node, next)} />;
+  if (!compact) return <ModelList nodes={shown} field={field(false)} />;
   return <div className="compact-fields">
-    <CompactRow items={nodes} fits={(node) => node.kind === 'field' && compactParameter(node.param)}
-      draw={(items, inline) => <ControlList nodes={items} field={field(inline)} />} />
+    <CompactRow items={shown} fits={(node) => node.kind === 'field' && node.compact}
+      draw={(items, inline) => <ModelList nodes={items} field={field(inline)} />} />
   </div>;
 }
 

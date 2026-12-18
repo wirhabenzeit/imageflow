@@ -8,9 +8,10 @@ import type { BookGeometry, Rect, TemplateInfo } from './desktop';
 import type { Edit } from './Inspector';
 import { isParameterValue, resolveParams } from './parameters';
 import { scopeSpread } from './project';
-import type { SpreadState, Values } from './project';
-import { controlLayout } from './controls';
-import { CompactListsContext, ControlList, Field, ProjectFilesContext } from './Fields';
+import type { Project, SpreadState, Values } from './project';
+import { visibleControls } from './controls';
+import { CompactListsContext, Field, ModelList, ProjectFilesContext } from './Fields';
+import { usePanelModel } from './panel-model';
 import { CloseButton, DoneButton } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, queuedEditorSave } from './editor-session';
@@ -27,9 +28,10 @@ import type { EditorState, EditorTarget } from './editor-session';
 // redraws, scrolls or zooms around it; only its position and scale follow. The element's other parameters, and
 // moving the editor to the panel, sit in a toolbar under the canvas, so no panel covers the artwork.
 export type InlinePlacement = Rect & { zoom: number };
-export function ElementEditorDialog({ project, template, spread: sheet, params, target, blocked, canvasReady, edit, close, importFile, prepare, network = '', host, inspectorHost, geometry,
+export function ElementEditorDialog({ project, book, template, spread: sheet, params, target, blocked, canvasReady, edit, close, importFile, prepare, network = '', host, inspectorHost, geometry,
   presentation = 'dialog', placement, stage, shown, click }: {
-  project: string; template: TemplateInfo; spread: SpreadState; params: Values; target: EditorTarget;
+  // `project` is the render session the frame reads; `book` the saved book, which the generated controls are described from.
+  project: string; book: Project; template: TemplateInfo; spread: SpreadState; params: Values; target: EditorTarget;
   blocked?: string; canvasReady: boolean; host?: HTMLElement | null; inspectorHost?: HTMLElement | null;
   geometry?: BookGeometry;
   presentation?: 'dialog' | 'inline';
@@ -186,8 +188,11 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
   const owned = editor?.parameters ?? [];
   const saved = resolveParams(definition?.parameters ?? {}, spread.elements[element]?.params ?? {});
   const current = { ...saved, ...frameDraft, ...local };
-  // A document editor's other document parameters stay in template controls.
-  const generated = definition ? controlLayout(definition.parameters, definition.controls, current, owned) : [];
+  // The controls for the element's parameters the editor does not own (a document editor's other document parameters
+  // stay in template controls), as the model describes them; which show is decided here by `current`, the saved
+  // values with the frame's and these controls' own drafts laid over them.
+  const model = usePanelModel(definition ? template : undefined, book, { sheet: sheet.id, ...(target.page ? { page: target.page } : {}), owner: { type: 'element', id: element } });
+  const generated = visibleControls(model?.sections.find(({ id }) => id === 'element:' + element)?.nodes ?? [], current);
 
   async function apply(reported: Values, reportedSpread: Values, generatedValues: Values) {
     if (rejected.current || failed || stale || blocked || !editor || !declared || !layout) return false;
@@ -320,9 +325,9 @@ export function ElementEditorDialog({ project, template, spread: sheet, params, 
     node.kind === 'field' ? node.param.type === 'list' : node.kind === 'group' && node.children.some(hasList);
   const inInspector = (node: typeof generated[number]) => inline && !!inspectorHost && !hasList(node);
   const side = generated.filter(inInspector);
-  const fieldsFor = (nodes: typeof generated, compact: boolean) => nodes.length > 0 && <ProjectFilesContext.Provider value={filesForFields}><ControlList nodes={nodes} field={(node, param) => <Field key={node.key} param={param} value={current[node.key]}
+  const fieldsFor = (nodes: typeof generated, compact: boolean) => nodes.length > 0 && <ProjectFilesContext.Provider value={filesForFields}><ModelList nodes={nodes} field={(node, param) => <Field key={node.target.key} param={param} value={current[node.target.key]}
     description={compact ? undefined : node.description} change={(next) => {
-      const updated = { ...local, [node.key]: next };
+      const updated = { ...local, [node.target.key]: next };
       setLocal(updated);
       void apply(draft.current, spreadDraft.current, updated);
     }} />} /></ProjectFilesContext.Provider>;

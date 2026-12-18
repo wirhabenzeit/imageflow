@@ -12,7 +12,7 @@ import { axisOptions, pickerAxes, pickerFamily } from './layouts';
 import { resolveParams } from './parameters';
 import type { Parameter, ParameterValue } from './parameters';
 import { boxDeclaration } from './photo-sets';
-import { coverInstance, scopeSpread, sheetIn } from './project';
+import { coverInstance, scopeSpread, scopeState, sheetIn } from './project';
 import type { PageSide, Project, SpreadState, Values } from './project';
 
 // What the editor's panel shows for a selection, as plain data. Electron draws its Inspector from this; a host that
@@ -221,6 +221,74 @@ export function arrange(targets: EditTarget[], template: TemplateInfo, spread: S
       (node, children) => ({ kind: 'group', label: node.label, ...(node.description ? { description: node.description } : {}), children }));
   });
 }
+
+/* ---------- drawing and writing the model's fields (the Electron panel, the reference renderer) ---------- */
+
+/** The fields of a tree, in order, groups flattened. */
+export const fieldsOf = (nodes: readonly InspectorNode[]): FieldNode[] => nodes.flatMap((node) => node.kind === 'field' ? [node] : fieldsOf(node.children));
+
+/** The edit path a field has on the page (`heading`, `document.paper`, `boxes.hero.caption`): the inverse of `resolveEditPath`. */
+export const fieldPath = ({ scope, owner, key }: FieldTarget) =>
+  scope === 'document' ? 'document.' + key : scope === 'spread' || scope === 'cover' ? key : (scope === 'element' ? 'elements.' : 'boxes.') + owner + '.' + key;
+
+/**
+ * Sets a field's value in the layout state it is in: a layout setting, or a box's or element's parameter (an entry a box
+ * or element has not got yet is made). `state` is what the target's sheet and page name: the spread, the page's state
+ * or the cover. The one write behind every edit the panel makes, so it lands where `set_parameter` would put the value.
+ */
+export function writeFieldIn(state: Pick<SpreadState, 'params' | 'boxes' | 'elements'>, target: FieldTarget, value: Values[string]) {
+  if (target.scope === 'spread' || target.scope === 'cover') { state.params[target.key] = value; return; }
+  const group = target.scope === 'element' ? state.elements : state.boxes;
+  (group[target.owner!] ??= { params: {} }).params[target.key] = value;
+}
+
+/** The sheet a target is on: its spread, or the cover; none for a document parameter. */
+export const sheetOfField = (project: Pick<Project, 'spreads' | 'cover'>, target: FieldTarget) =>
+  target.scope === 'document' ? undefined : sheetIn(project, target.cover || target.scope === 'cover' ? coverInstance : target.spread);
+
+/** The layout state a target is in: the sheet's own, or its page's. */
+export const stateOfField = (project: Pick<Project, 'spreads' | 'cover'>, target: FieldTarget) => {
+  const sheet = sheetOfField(project, target);
+  return sheet && scopeState(sheet, target.page);
+};
+
+/** Writes `value` where the target says, in a project being edited. Nothing is written for a sheet or page the book does not have. */
+export function writeField(project: Project, target: FieldTarget, value: Values[string]) {
+  if (target.scope === 'document') { project.params[target.key] = value; return; }
+  const state = stateOfField(project, target);
+  if (state) writeFieldIn(state, target, value);
+}
+
+/** Nodes with the values their conditions read: a scope's resolved values, which a block of the popover has its own of. */
+export type NodeBlock = { nodes: InspectorNode[]; values: Values };
+
+/**
+ * What the edit popover of a marked node shows, as blocks in the order of the node's edit paths: a box's or element's
+ * own parameters as one block (its section), and any other marked parameter alone (the `marked` section). `targets`
+ * are the node's resolved edit targets, which give the order, as `arrange` takes it.
+ */
+export function editBlocks(model: InspectorModel, targets: readonly Pick<EditTarget, 'path' | 'scope' | 'owner'>[]): NodeBlock[] {
+  const marked = new Map(fieldsOf(model.sections.find(({ kind }) => kind === 'marked')?.nodes ?? []).map((field) => [fieldPath(field.target), field]));
+  const done = new Set<string>();
+  return targets.flatMap(({ path, scope, owner }): NodeBlock[] => {
+    const section = scope === 'box' || scope === 'element' ? model.sections.find(({ id }) => id === scope + ':' + owner) : undefined;
+    if (section) {
+      if (done.has(section.id)) return [];
+      done.add(section.id);
+      return [{ nodes: section.nodes, values: section.values }];
+    }
+    // A path named twice shows once.
+    const field = done.has(path) ? undefined : marked.get(path);
+    done.add(path);
+    return field ? [{ nodes: [field], values: {} }] : [];
+  });
+}
+
+/** `values` with the drafts of a block's fields (by edit path) laid over them, so a condition sees what is typed before it is saved. */
+export const withDrafts = (block: NodeBlock, drafts: Record<string, Values[string]>): Values => ({
+  ...block.values,
+  ...Object.fromEntries(fieldsOf(block.nodes).flatMap(({ target }) => fieldPath(target) in drafts ? [[target.key, drafts[fieldPath(target)]]] : [])),
+});
 
 /* ---------- the model ---------- */
 
