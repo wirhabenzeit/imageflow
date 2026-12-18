@@ -91,6 +91,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `facing-page` | `ctx.facing()` on page layouts: the facing page's measured boxes, elements, captions and resolved parameters on a split sheet, plus `geometry.mirror` ([Aligning with the facing page](page-layouts.md#aligning-with-the-facing-page)). |
 | `cover-text` | Markdown boxes in cover layouts, drawn with `ctx.MarkdownBox`: a text such as a flap text that starts and ends on the cover, assigned and checked as on a page; `cover: true` on its placement in `ctx.book.texts` ([Texts on the cover](print-formats.md#texts-on-the-cover)). |
 | `memoize` | `memoize(fn)`: cache a pure calculation with primitive arguments; frozen results, bounded and cleared when the template changes ([Caching expensive calculations](render-function.md#caching-expensive-calculations)). |
+| `layout-family-choices` | `picker.choices` on a layout family: one app-drawn segmented choice per variant tag, for variants told apart by several tags ([Layout families](layout-families.md#layout-families)). |
 
 
 Use `requires` for extensions beyond the contract-1 baseline. Unsupported extensions are rejected when the template loads, with an update hint. Listing baseline features in `requires` is also valid.

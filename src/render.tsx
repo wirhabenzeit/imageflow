@@ -49,7 +49,7 @@ import { bookIndex, chooseFormat, pageTitles, CoverSheet, coverTemplate, current
 import type { AnchorLookup, FacingPage, FacingResolution, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
 import type { FlowPosition, Template } from './template';
 import { resolveEditPath } from './editing';
-import { declaredInTemplate, editorLayoutPreviews, editorLayoutTarget, familyLayouts } from './layouts';
+import { axisOptions, declaredInTemplate, editorLayoutPreviews, editorLayoutTarget, familyLayouts } from './layouts';
 import type { VariantTags } from './layouts';
 import { markedEdits, markedNodes, numberOccurrences } from './edit-targets';
 import { declaredName, declaredNode, declaredNodes, findDeclared, notDrawnMessage, onPage, ownerOf, ownTarget, pageAttribute, pageOf } from './page-scope';
@@ -2400,7 +2400,7 @@ type PickerTarget = Extract<ReturnType<typeof parsePreviewRequest>['target'], { 
 /**
  * Draws a layout family's picker for check_book, as the settings show it, and optionally clicks the control named by
  * `choose` to report the variant the picker would switch to (API-008). It runs the template's own picker component, or
- * the app's choice for a `choice` picker, and saves nothing: `choose` only records the choice.
+ * the app's choices for a `choice` or `choices` picker, and saves nothing: `choose` only records the choice.
  */
 async function renderPickerArtwork(book: RenderProject, template: Template, target: PickerTarget, width: number) {
   const sheet = book.project.spreads.find(({ id }) => id === target.spread);
@@ -2454,6 +2454,13 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
       const options = ids.map((id) => ({ value: id, label: choice.options[String(template.spreads[id].variant?.[choice.tag])] ?? id }));
       return React.createElement(Choice<string>, { label: family.picker!.label ?? family.label, hideLabel: true, value: draft, options, onChange: choose });
     }
+    // `choices`: one control per axis, labelled, as the settings draw them.
+    if (family.picker!.choices) {
+      return React.createElement('div', null, family.picker!.choices.map((axis) => {
+        const { options, shown } = axisOptions(template.spreads, familyId!, draft, axis, family.picker!.choices);
+        return React.createElement(Choice<string>, { key: axis.tag, label: axis.label, value: shown, options, onChange: choose });
+      }));
+    }
     return React.createElement(family.picker!.component!, {
       variants, current: draft, saved, choose, find, document, format, readOnly: false, commit: () => {}, cancel: () => {},
     });
@@ -2493,7 +2500,7 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
   const height = Math.max(1, Math.ceil(frame.getBoundingClientRect().height));
   frame.style.height = height + 'px';
   const metadata: PickerPreviewMetadata = { kind: 'picker', width, height, spread: sheet.id, ...(target.page ? { page: target.page } : {}),
-    family: familyId, picker: family.picker.choice ? 'choice' : 'component', variants, current: saved,
+    family: familyId, picker: family.picker.choice ? 'choice' : family.picker.choices ? 'choices' : 'component', variants, current: saved,
     ...(chosen !== undefined ? { chosen } : {}), ...(notices.length ? { notices } : {}) };
   return { frame, metadata };
 }

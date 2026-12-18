@@ -497,16 +497,24 @@ export type LayoutPickerProps = {
  */
 export type VariantChoice = { tag: string; options: Record<string, string> };
 /**
+ * One axis of a multi-axis picker: a segmented choice by the variant tag `tag`, drawn under `label`. Choosing an option
+ * picks the variant with that value of `tag` that keeps the other axes' current values (the closest one when none has
+ * them all), so give every combination of axis values its own variant.
+ */
+export type VariantAxis = VariantChoice & { label: string };
+/**
  * Layouts that are variants of one design, such as a 2×2 and a 3×3 photo grid. Each variant is an ordinary layout
  * that names the family with `family`; variants must have the same `span`. With a `picker`, the sidebar shows the
  * family as one preview and its controls first among the selected spread's settings; without one, it shows each
- * variant. A picker is a `choice` (preferred: the app draws it) or, for choices one tag cannot express, a `component`.
+ * variant. A picker is a `choice` (preferred: the app draws it), `choices` (one segmented choice per tag, for variants told
+ * apart by several tags, such as a size and a style) or, for choices tags cannot express, a `component`.
  */
 export type LayoutFamily = {
   label: string;
   picker?: { label?: string } & (
-    | { choice: VariantChoice; component?: never }
-    | { component(props: LayoutPickerProps): ImageFlowNode; choice?: never });
+    | { choice: VariantChoice; choices?: never; component?: never }
+    | { choices: ReadonlyArray<VariantAxis>; choice?: never; component?: never }
+    | { component(props: LayoutPickerProps): ImageFlowNode; choice?: never; choices?: never });
 };
 /** Rejects properties a declaration does not have, such as a misspelt `flowOrdr`, in object literals and helpers alike. */
 type Exact<T, Allowed> = { [X in Exclude<keyof T, keyof Allowed>]: never };
@@ -947,13 +955,14 @@ export type SpreadDefinition<D extends Parameters = Parameters, F extends string
   readonly [typedCompositions]?: C;
 };
 /**
- * Known feature names. All of them are included in the contract-1 baseline, exterior covers (`physical-covers`) too.
+ * Known feature names. The contract-1 baseline needs no `requires` entry; the extensions after it, `memoize` and
+ * `layout-family-choices` (`picker: { choices }`), are listed in `requires` by a template that uses them.
  */
 export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' |
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
   'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' |
   'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' |
-  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize';
+  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize' | 'layout-family-choices';
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 

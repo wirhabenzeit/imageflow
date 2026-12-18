@@ -340,6 +340,87 @@ test('layout families: a built-in choice picker names one option per variant by 
     /A picker has either a choice or a component/);
 });
 
+test('layout families: multi-axis choices pick the variant by every axis tag', async () => {
+  const { pickerAxes, resolveVariant } = await import('../src/layouts');
+  const render = () => null;
+  const photo = (size: string, style: string) => ({ label: 'Photo', family: 'photo', render, variant: { size, style } });
+  const axes: { tag: string; label: string; options: Record<string, string> }[] = [
+    { tag: 'size', label: 'Size', options: { s: 'Small', l: 'Large' } },
+    { tag: 'style', label: 'Style', options: { plain: 'Plain', framed: 'Framed' } },
+  ];
+  const parse = (spreads: Record<string, unknown>, choices: unknown = axes) => templateSchema.safeParse({ id: 't', version: '1', contract: 1, format,
+    requires: ['layout-family-choices'], layoutFamilies: { photo: { label: 'Photo', picker: { choices } } }, spreads });
+  const problems = (result: ReturnType<typeof parse>) => result.success ? [] : result.error.issues.map(({ path, message }) => path.join('.') + ': ' + message);
+  const all = { sp: photo('s', 'plain'), sf: photo('s', 'framed'), lp: photo('l', 'plain'), lf: photo('l', 'framed') };
+
+  const valid = parse(all);
+  assert.ok(valid.success, problems(valid).join('\n'));
+  // The declaration (which carries no component) reaches the editor as plain data.
+  assert.deepEqual(valid.success && templateInfo(valid.data as never).layoutFamilies?.photo.picker, { choices: axes });
+  // An axis tag every variant has, naming every value, and no two variants with the same combination.
+  assert.match(problems(parse({ ...all, lf: photo('l', 'rounded') })).join('\n'), /choices\.1\.options: Family photo's Style choice names no option for style: "rounded" \(layout lf\)/);
+  assert.match(problems(parse({ ...all, lf: photo('l', 'plain') })).join('\n'), /Layouts lp and lf of family photo have the same size and style/);
+  // A missing combination is fine (the closest variant is chosen); a value no variant has is not.
+  assert.ok(parse({ sp: photo('s', 'plain'), sf: photo('s', 'framed'), lp: photo('l', 'plain') }).success);
+  assert.match(problems(parse({ sp: photo('s', 'plain'), sf: photo('s', 'framed') })).join('\n'),
+    /choices\.0\.options\.l: Family photo's Size choice offers "l", but no layout of the family has size: "l"/);
+  assert.match(problems(parse(all, [axes[0], axes[0]])).join('\n'), /name the tag size twice/);
+  assert.match(problems(parse(all, [])).join('\n'), /Choices name at least one axis/);
+  assert.match(problems(templateSchema.safeParse({ id: 't', version: '1', contract: 1, format, spreads: all, requires: ['layout-family-choices'],
+    layoutFamilies: { photo: { label: 'Photo', picker: { choice: { tag: 'size', options: axes[0].options }, choices: axes } } } })).join('\n'),
+    /A picker has either a choice or a component/);
+  // A template whose picker is `choices` lists the capability: a 1.0 build ignores `choices` and would only say that a picker
+  // needs a choice or a component. The message names the fix; with it listed, a build without the capability asks for an update.
+  const unrequired = templateSchema.safeParse({ id: 't', version: '1', contract: 1, format, layoutFamilies: { photo: { label: 'Photo', picker: { choices: axes } } }, spreads: all });
+  assert.match(problems(unrequired).join('\n'), /layoutFamilies\.photo\.picker\.choices: Family photo's picker uses choices.*Add 'layout-family-choices' to the template's requires/);
+  assert.ok(parse(all).success);
+  const { unsupportedTemplate } = await import('../src/template');
+  const { capabilities } = await import('../src/runtime-exports');
+  assert.ok((capabilities as readonly string[]).includes('layout-family-choices'));
+  assert.equal(unsupportedTemplate({ contract: 1, requires: ['layout-family-choices'] }), undefined);
+  assert.equal(unsupportedTemplate({ contract: 1, requires: ['layout-family-choices-next'] })?.message.startsWith(
+    'This template requires ImageFlow features this app does not provide: layout-family-choices-next. Update ImageFlow.'), true);
+  // `choices` is a known property: no unknown-property finding for it.
+  const declared = { id: 't', version: '1', contract: 1, layoutFamilies: { photo: { label: 'Photo', picker: { choices: axes } } }, spreads: all };
+  assert.deepEqual(check(declared, templateSchema as unknown as Schema).filter(({ path }) => path.includes('picker')), []);
+
+  // One control per axis; the single choice stays one axis, labelled as its picker.
+  assert.deepEqual(pickerAxes({ label: 'Photo', picker: { choices: axes } }).map(({ tag }) => tag), ['size', 'style']);
+  assert.deepEqual(pickerAxes({ label: 'Photo', picker: { label: 'Grid size', choice: axes[0] } }).map(({ label, tag }) => [label, tag]), [['Grid size', 'size']]);
+  assert.deepEqual(pickerAxes({ label: 'Photo', picker: {} }), []);
+  // Choosing a value of one axis keeps the other's current value; without such a variant, the closest.
+  const layouts = Object.fromEntries(Object.entries(all).map(([id, layout]) => [id, { ...layout, span: 'spread' as const, boxes: {}, elements: {}, parameters: {} }]));
+  assert.equal(resolveVariant(layouts as never, 'photo', 'sp', 'size', 'l'), 'lp');
+  assert.equal(resolveVariant(layouts as never, 'photo', 'sp', 'style', 'framed'), 'sf');
+  assert.equal(resolveVariant(layouts as never, 'photo', 'lf', 'size', 's'), 'sf');
+  const { lf: _lf, ...partial } = layouts;
+  assert.equal(resolveVariant(partial as never, 'photo', 'sf', 'size', 'l'), 'lp');
+  assert.equal(resolveVariant(partial as never, 'photo', 'sp', 'size', 'xl'), undefined);
+
+  // What a control shows: an option per value, each the variant it leads to, and the current variant's own value.
+  const { axisOptions } = await import('../src/layouts');
+  assert.deepEqual(axisOptions(layouts as never, 'photo', 'sp', axes[0], axes), { options: [{ value: 'sp', label: 'Small' }, { value: 'lp', label: 'Large' }], shown: 'sp' });
+  // A missing combination keeps an option per value and shows the current variant's.
+  assert.deepEqual(axisOptions(partial as never, 'photo', 'sf', axes[0], axes), { options: [{ value: 'sf', label: 'Small' }, { value: 'lp', label: 'Large' }], shown: 'sf' });
+  // No current layout, or one outside the family: every option is offered and none is shown as chosen.
+  assert.equal(axisOptions(layouts as never, 'photo', '', axes[0], axes).shown, undefined);
+  assert.equal(axisOptions(layouts as never, 'photo', 'elsewhere', axes[1], axes).shown, undefined);
+  assert.equal(axisOptions(layouts as never, 'photo', '', axes[0], axes).options.length, 2);
+  // A single choice is one axis: its options are the variants themselves, in the order named, as before choices existed.
+  const sizes = { s: { ...layouts.sp, variant: { size: 's' } }, l: { ...layouts.lp, variant: { size: 'l' } } };
+  assert.deepEqual(axisOptions(sizes as never, 'photo', 'l', axes[0]), { options: [{ value: 's', label: 'Small' }, { value: 'l', label: 'Large' }], shown: 'l' });
+  // Number tags match their option keys.
+  const columns = { two: { ...layouts.sp, variant: { columns: 2 } }, three: { ...layouts.sp, variant: { columns: 3 } } };
+  assert.deepEqual(axisOptions(columns as never, 'photo', 'three', { tag: 'columns', label: 'Columns', options: { 2: 'Two', 3: 'Three' } }),
+    { options: [{ value: 'two', label: 'Two' }, { value: 'three', label: 'Three' }], shown: 'three' });
+  // Only the picker's axes decide the closest variant: a tag no control chooses by does not.
+  const tagged = { sp: { ...layouts.sp, variant: { size: 's', style: 'plain', tone: 'dark' } }, sf: { ...layouts.sf, variant: { size: 's', style: 'framed', tone: 'dark' } },
+    lf: { ...layouts.lf, variant: { size: 'l', style: 'framed', tone: 'light' } }, lp: { ...layouts.lp, variant: { size: 'l', style: 'plain', tone: 'light' } } };
+  const { lp: _lp, ...gap } = tagged;
+  assert.equal(resolveVariant(gap as never, 'photo', 'sp', 'size', 'l', ['size', 'style']), 'lf');
+  assert.equal(resolveVariant(tagged as never, 'photo', 'sp', 'style', 'framed', ['size', 'style']), 'sf');
+});
+
 test('templateInfo reports families and each layout\'s family and tags, without the picker component', async () => {
   const { templateInfo } = await import('../src/template');
   const render = () => null;

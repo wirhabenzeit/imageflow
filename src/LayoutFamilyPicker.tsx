@@ -4,7 +4,7 @@ import { renderOrigin } from './desktop';
 import type { TemplateInfo } from './desktop';
 import { scopeSpread } from './project';
 import type { PageSide, SpreadState, Values } from './project';
-import { familyLayouts } from './layouts';
+import { axisOptions, familyLayouts, pickerAxes } from './layouts';
 import { useEditorFrame } from './editor-frame';
 import { Choice } from './choice';
 
@@ -67,27 +67,25 @@ export function LayoutFamilyPicker({ project, template, spread, params, family, 
   </div>;
 }
 
-// A family whose picker is a `choice`: the app's own segmented control, drawn at once, with no frame or template code.
+// A family whose picker is a `choice` or multi-axis `choices`: the app's own segmented controls, drawn at once, with no
+// frame or template code. Each axis is one control; choosing a value picks the variant that has it and the other axes'
+// current values (resolveVariant), so the variant changes along one axis at a time.
 export function FamilyChoice({ template, spread, family, page, readOnly, blocked, chooseLayout }: {
   template: TemplateInfo; spread: SpreadState; family: string; page?: PageSide; readOnly: boolean; blocked?: string; chooseLayout: (definition: string) => void;
 }) {
   const declared = template.layoutFamilies?.[family];
-  const choice = declared?.picker?.choice;
+  const axes = pickerAxes(declared);
   const selected = scopeSpread(spread, page);
   const current = spread.split && !page ? '' : selected?.definition ?? '';
-  if (!choice) return null;
-  const variants = familyLayouts(template.spreads, family);
-  const title = declared.picker?.label ?? declared.label;
-  // In the order the choice names them; the template check makes sure every variant has exactly one option.
-  const options = Object.entries(choice.options).flatMap(([value, label]) => {
-    const id = variants.find((variant) => String(template.spreads[variant].variant?.[choice.tag]) === value);
-    return id ? [{ value: id, label }] : [];
+  if (!declared || !axes.length) return null;
+  const body = axes.map((axis, index) => {
+    // In the order the axis names them; the template check makes sure every value is some variant's.
+    const { options, shown } = axisOptions(template.spreads, family, current, axis, axes);
+    return <Choice key={axis.tag + index} label={axis.label} value={shown} options={options} disabled={readOnly || !!blocked}
+      onChange={(next) => { if (next !== current) chooseLayout(next); }} />;
   });
-  // The choice draws its own labelled field, spaced like the settings below it.
-  return <div className="layout-family-field" role="region" aria-label={title} title={blocked}>
-    <Choice label={title} value={current} options={options} disabled={readOnly || !!blocked}
-      onChange={(next) => { if (next !== current) chooseLayout(next); }} />
-  </div>;
+  // The choices draw their own labelled fields, spaced like the settings below them.
+  return <div className="layout-family-field" role="region" aria-label={declared.picker?.label ?? declared.label} title={blocked}>{body}</div>;
 }
 
 // Keeps the picker on show until the one replacing it, for another spread, page or family, shows its choice: a new

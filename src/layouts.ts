@@ -29,7 +29,12 @@ export type VariantTags = Record<string, string | number | boolean>;
 // chooses one of its variants; the choice is an ordinary layout switch.
 // A built-in picker: one segmented choice between the family's variants by one tag, `options` naming each tag value.
 export type VariantChoice = { tag: string; options: Record<string, string> };
-export type LayoutFamilies = Record<string, { label: string; picker?: { label?: string; choice?: VariantChoice } }>;
+// A built-in picker over several tags at once (a multi-axis family, such as size and style): one segmented choice per axis.
+// Each axis names its tag, a label for its control and each tag value; choosing a value picks the variant that has it
+// and the other axes' current values (`resolveVariant`).
+export type VariantAxis = VariantChoice & { label: string };
+export type LayoutFamilies = Record<string, { label: string; picker?: { label?: string; choice?: VariantChoice; choices?: ReadonlyArray<VariantAxis> } }>;
+type FamilyPicker = NonNullable<LayoutFamilies[string]['picker']>;
 
 const own = <T,>(record: Record<string, T>, key: string) => Object.hasOwn(record, key) ? record[key] : undefined;
 const typeName = (param: Parameter) => param.type === 'enum' ? 'an enum' : param.type === 'integer' ? 'an integer' : 'a ' + param.type;
@@ -178,6 +183,7 @@ export function familyProblems(layouts: Layouts, families: LayoutFamilies = {}) 
           ' have the same variant tags, so a picker cannot tell them apart. Give each variant its own tags.' });
       } else seen.set(key, id);
     }
+    if (picker?.choices) problems.push(...axisProblems(layouts, family, ids, picker));
     // A built-in choice tells the variants apart by one tag, and names every value they have.
     const choice = picker?.choice;
     if (choice && ids.length >= 2) {
@@ -206,6 +212,57 @@ export function familyProblems(layouts: Layouts, families: LayoutFamilies = {}) 
           JSON.stringify(key) + ', but no layout of the family has ' + choice.tag + ': ' + JSON.stringify(key) + '.' });
       }
     }
+  }
+  return problems;
+}
+
+// What is wrong with a family's multi-axis `choices`: every variant carries every axis's tag with a value its axis names,
+// every named value is some variant's, and no two variants share all the axes' values, so each combination of choices
+// picks one variant. Messages name the layouts to fix.
+function axisProblems(layouts: Layouts, family: string, ids: string[], picker: FamilyPicker) {
+  const problems: { path: (string | number)[]; message: string }[] = [];
+  const base = ['layoutFamilies', family, 'picker'];
+  if (picker.choice && picker.choices) {
+    problems.push({ path: base, message: 'Family ' + family + '\'s picker has both a choice and choices. Use choice for one tag, choices for several.' });
+    return problems;
+  }
+  const axes = picker.choices ?? [];
+  const tags = new Set<string>();
+  axes.forEach((axis, index) => {
+    if (tags.has(axis.tag)) problems.push({ path: [...base, 'choices', index, 'tag'], message: 'Family ' + family + '\'s choices name the tag ' + axis.tag + ' twice. Each axis chooses by its own tag.' });
+    tags.add(axis.tag);
+  });
+  if (ids.length < 2) return problems;
+  for (const [index, axis] of axes.entries()) {
+    const seen = new Set<string>();
+    for (const id of ids) {
+      const value = layouts[id].variant?.[axis.tag];
+      if (value === undefined) {
+        problems.push({ path: ['spreads', id, 'variant'], message: 'Layout ' + id + ' of family ' + family + ' has no tag ' + axis.tag + ', which the family\'s ' +
+          axis.label + ' choice chooses by. Give it ' + axis.tag + ': ' + Object.keys(axis.options).map((key) => JSON.stringify(key)).join(' or ') + '.' });
+        continue;
+      }
+      seen.add(String(value));
+      if (!Object.hasOwn(axis.options, String(value))) {
+        problems.push({ path: [...base, 'choices', index, 'options'], message: 'Family ' + family + '\'s ' + axis.label + ' choice names no option for ' +
+          axis.tag + ': ' + JSON.stringify(String(value)) + ' (layout ' + id + '). Add ' + JSON.stringify(String(value)) + ' to options.' });
+      }
+    }
+    for (const key of Object.keys(axis.options)) if (!seen.has(key)) {
+      problems.push({ path: [...base, 'choices', index, 'options', key], message: 'Family ' + family + '\'s ' + axis.label + ' choice offers ' +
+        JSON.stringify(key) + ', but no layout of the family has ' + axis.tag + ': ' + JSON.stringify(key) + '.' });
+    }
+  }
+  const named = new Map<string, string>();
+  for (const id of ids) {
+    const variant = layouts[id].variant ?? {};
+    if (axes.some((axis) => variant[axis.tag] === undefined)) continue;
+    const key = JSON.stringify(axes.map((axis) => String(variant[axis.tag])));
+    const first = named.get(key);
+    if (first) {
+      problems.push({ path: ['spreads', id, 'variant'], message: 'Layouts ' + first + ' and ' + id + ' of family ' + family + ' have the same ' +
+        axes.map((axis) => axis.tag).join(' and ') + ', so the family\'s choices cannot tell them apart. Give each variant its own combination.' });
+    } else named.set(key, id);
   }
   return problems;
 }
@@ -742,4 +799,42 @@ export function shownLayoutStates(spread: SpreadState) {
     const state = scopeSpread(spread, page);
     return state?.definition ? [{ page, state }] : [];
   });
+}
+
+// The axes a family's built-in picker chooses along: its one `choice` (labelled as the picker or the family), or its
+// multi-axis `choices`. Empty for a component picker or none.
+export function pickerAxes(family: { label: string; picker?: Pick<FamilyPicker, 'label' | 'choice' | 'choices'> } | undefined): VariantAxis[] {
+  const picker = family?.picker;
+  if (!picker) return [];
+  if (picker.choices?.length) return picker.choices.map((axis) => ({ ...axis }));
+  return picker.choice ? [{ ...picker.choice, label: picker.label ?? family!.label }] : [];
+}
+
+// What one axis's segmented control shows for the variant `current`: an option per axis value, each the variant choosing it
+// leads to (`resolveVariant`), and the option that has the current variant's value of the axis. A current layout outside
+// the family (or none) shows the control unset.
+export function axisOptions(layouts: Layouts, family: string, current: string, axis: VariantAxis, axes: readonly VariantAxis[] = [axis]) {
+  const tagOf = (id: string) => String(layouts[id]?.variant?.[axis.tag]);
+  const options = Object.entries(axis.options).flatMap(([value, label]) => {
+    const id = resolveVariant(layouts, family, current, axis.tag, value, axes.map(({ tag }) => tag));
+    return id ? [{ value: id, label }] : [];
+  });
+  const shown = options.find(({ value }) => current && tagOf(value) === tagOf(current))?.value ?? (familyLayouts(layouts, family).includes(current) ? current : undefined);
+  return { options, shown };
+}
+
+// The variant that results from choosing `value` of `tag` while the others keep their tags from `current`: the
+// variant that has all of them, else the one that has `value` and agrees with the most of the others, first declared
+// on a tie. Undefined when no variant has `value`. With `among`, only those tags count as the others: a picker's axes,
+// so a tag no control chooses by (one a component or the template reads) never decides between two variants.
+export function resolveVariant(layouts: Layouts, family: string, current: string | undefined, tag: string, value: string, among?: readonly string[]) {
+  const held = current !== undefined && own(layouts, current)?.variant ? layouts[current].variant! : {};
+  let best: { id: string; score: number } | undefined;
+  for (const id of familyLayouts(layouts, family)) {
+    const tags = layouts[id].variant ?? {};
+    if (!Object.hasOwn(tags, tag) || String(tags[tag]) !== value) continue;
+    const score = Object.entries(held).filter(([key, held]) => key !== tag && (!among || among.includes(key)) && Object.hasOwn(tags, key) && tags[key] === held).length;
+    if (!best || score > best.score) best = { id, score };
+  }
+  return best?.id;
 }

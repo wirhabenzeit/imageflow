@@ -92,5 +92,8 @@ export const capabilities = [
   // `memoize(fn)`: cache the result of a pure calculation with primitive arguments, frozen and bounded, for the
   // lifetime of the template in a render frame (#210).
   'memoize',
+  // `picker: { choices: [...] }` on a layout family: one app-drawn segmented choice per variant tag (#541). A 1.0 build
+  // does not know `choices`, so a template using it as its only picker form lists this in `requires`.
+  'layout-family-choices',
 ] as const;
 export type Capability = typeof capabilities[number];

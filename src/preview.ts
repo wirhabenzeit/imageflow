@@ -70,7 +70,7 @@ export type ContactSheetMetadata = {
 };
 // A layout family's picker, drawn as the settings show it (API-008). `chosen` is the variant a `choose` click picked.
 export type PickerPreviewMetadata = {
-  kind: 'picker'; width: number; height: number; spread: string; page?: 'left' | 'right'; family: string; picker: 'choice' | 'component';
+  kind: 'picker'; width: number; height: number; spread: string; page?: 'left' | 'right'; family: string; picker: 'choice' | 'choices' | 'component';
   variants: { id: string; label: string; variant: Record<string, string | number | boolean> }[];
   current: string; chosen?: string; notices?: string[];
 };
