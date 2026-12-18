@@ -1412,7 +1412,9 @@
       "facing-page",
       "cover-text",
       "memoize",
-      "layout-family-choices"
+      "layout-family-choices",
+      "picker-components",
+      "panel-editors"
     ],
     "declarations": {
       "imageflow.d.ts": {
@@ -1494,7 +1496,7 @@
         "LayoutPickerProps": "export type LayoutPickerProps = { variants: readonly LayoutVariant[]; current: string; saved: string; choose(id: string): void; find(tags: VariantTags): string | undefined; document: Values; format: ResolvedFormat; readOnly: boolean; commit(): void; cancel(): void; };",
         "VariantChoice": "export type VariantChoice = { tag: string; options: Record<string, string>; };",
         "VariantAxis": "export type VariantAxis = VariantChoice & { label: string; };",
-        "LayoutFamily": "export type LayoutFamily = { label: string; picker?: { label?: string; } & ({ choice: VariantChoice; choices?: never; component?: never; } | { choices: ReadonlyArray<VariantAxis>; choice?: never; component?: never; } | { component(props: LayoutPickerProps): ImageFlowNode; choice?: never; choices?: never; }); };",
+        "LayoutFamily": "export type LayoutFamily = { label: string; picker?: { label?: string; } & ({ choice: VariantChoice; choices?: never; component?(props: LayoutPickerProps): ImageFlowNode; } | { choices: ReadonlyArray<VariantAxis>; choice?: never; component?(props: LayoutPickerProps): ImageFlowNode; } | { component(props: LayoutPickerProps): ImageFlowNode; choice?: never; choices?: never; }); };",
         "Exact": "type Exact<T, Allowed> = { [X in Exclude<keyof T, keyof Allowed>]: never; };",
         "ParametersChecked": "type ParametersChecked<P> = { [K in keyof P]: Exact<P[K], Extract<Parameter, { type: P[K] extends { type: infer T; } ? T : never; }>>; };",
         "OwnParametersChecked": "type OwnParametersChecked<T> = T extends { parameters: infer P; } ? { parameters: ParametersChecked<P>; } : unknown;",
@@ -1553,7 +1555,7 @@
         "FirstStatement #134": "declare const typedCompositions: unique symbol;",
         "BoxCompositions": "type BoxCompositions<B> = { [K in keyof B]: B[K] extends { composition: infer C extends string; } ? C : never; }[keyof B];",
         "SpreadDefinition": "export type SpreadDefinition<D extends Parameters = Parameters, F extends string = string, C extends string = never> = SpreadDeclaration & { render(context: UntypedRenderContext): ImageFlowNode; anchors?(context: AnchorContext): readonly AnchorDeclaration[]; credits?(context: CreditContext): readonly CreditDeclaration[]; title?(context: TitleContext): string | undefined; readonly [typedDocument]?: D; readonly [typedFamily]?: F; readonly [typedCompositions]?: C; };",
-        "Capability": "export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' | 'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' | 'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' | 'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' | 'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize' | 'layout-family-choices';",
+        "Capability": "export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' | 'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' | 'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' | 'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' | 'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize' | 'layout-family-choices' | 'picker-components' | 'panel-editors';",
         "FirstStatement #138": "export const capabilities: readonly Capability[];",
         "CoverRenderContext": "export type CoverRenderContext = Omit<UntypedRenderContext, 'pageNumbers' | 'side' | 'spread' | 'facing' | 'geometry' | 'PhotoSetTarget'> & { cover: ResolvedCover; interiorPageCount: number; geometry: Pick<BoundGeometry, 'inset' | 'grid' | 'css'>; };",
         "CoverLayout": "export type CoverLayout<C extends string = string> = { label: string; formats?: string[]; parameters?: Parameters; controls?: Controls; boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls; } | { type: 'markdown'; label: string; composition?: C; flowOrder?: undefined; parameters?: Parameters; controls?: Controls; }>; elements?: Record<string, ElementDeclaration>; render: (context: CoverRenderContext) => ImageFlowNode; };",
