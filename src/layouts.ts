@@ -813,10 +813,10 @@ export function pickerAxes(family: { label: string; picker?: Pick<FamilyPicker, 
 // What one axis's segmented control shows for the variant `current`: an option per axis value, each the variant choosing it
 // leads to (`resolveVariant`), and the option that has the current variant's value of the axis. A current layout outside
 // the family (or none) shows the control unset.
-export function axisOptions(layouts: Layouts, family: string, current: string, axis: VariantAxis) {
+export function axisOptions(layouts: Layouts, family: string, current: string, axis: VariantAxis, axes: readonly VariantAxis[] = [axis]) {
   const tagOf = (id: string) => String(layouts[id]?.variant?.[axis.tag]);
   const options = Object.entries(axis.options).flatMap(([value, label]) => {
-    const id = resolveVariant(layouts, family, current, axis.tag, value);
+    const id = resolveVariant(layouts, family, current, axis.tag, value, axes.map(({ tag }) => tag));
     return id ? [{ value: id, label }] : [];
   });
   const shown = options.find(({ value }) => current && tagOf(value) === tagOf(current))?.value ?? (familyLayouts(layouts, family).includes(current) ? current : undefined);
@@ -825,14 +825,15 @@ export function axisOptions(layouts: Layouts, family: string, current: string, a
 
 // The variant that results from choosing `value` of `tag` while the others keep their tags from `current`: the
 // variant that has all of them, else the one that has `value` and agrees with the most of the others, first declared
-// on a tie. Undefined when no variant has `value`.
-export function resolveVariant(layouts: Layouts, family: string, current: string | undefined, tag: string, value: string) {
+// on a tie. Undefined when no variant has `value`. With `among`, only those tags count as the others: a picker's axes,
+// so a tag no control chooses by (one a component or the template reads) never decides between two variants.
+export function resolveVariant(layouts: Layouts, family: string, current: string | undefined, tag: string, value: string, among?: readonly string[]) {
   const held = current !== undefined && own(layouts, current)?.variant ? layouts[current].variant! : {};
   let best: { id: string; score: number } | undefined;
   for (const id of familyLayouts(layouts, family)) {
     const tags = layouts[id].variant ?? {};
     if (!Object.hasOwn(tags, tag) || String(tags[tag]) !== value) continue;
-    const score = Object.entries(held).filter(([key, held]) => key !== tag && Object.hasOwn(tags, key) && tags[key] === held).length;
+    const score = Object.entries(held).filter(([key, held]) => key !== tag && (!among || among.includes(key)) && Object.hasOwn(tags, key) && tags[key] === held).length;
     if (!best || score > best.score) best = { id, score };
   }
   return best?.id;

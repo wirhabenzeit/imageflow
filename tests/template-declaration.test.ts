@@ -396,6 +396,29 @@ test('layout families: multi-axis choices pick the variant by every axis tag', a
   const { lf: _lf, ...partial } = layouts;
   assert.equal(resolveVariant(partial as never, 'photo', 'sf', 'size', 'l'), 'lp');
   assert.equal(resolveVariant(partial as never, 'photo', 'sp', 'size', 'xl'), undefined);
+
+  // What a control shows: an option per value, each the variant it leads to, and the current variant's own value.
+  const { axisOptions } = await import('../src/layouts');
+  assert.deepEqual(axisOptions(layouts as never, 'photo', 'sp', axes[0], axes), { options: [{ value: 'sp', label: 'Small' }, { value: 'lp', label: 'Large' }], shown: 'sp' });
+  // A missing combination keeps an option per value and shows the current variant's.
+  assert.deepEqual(axisOptions(partial as never, 'photo', 'sf', axes[0], axes), { options: [{ value: 'sf', label: 'Small' }, { value: 'lp', label: 'Large' }], shown: 'sf' });
+  // No current layout, or one outside the family: every option is offered and none is shown as chosen.
+  assert.equal(axisOptions(layouts as never, 'photo', '', axes[0], axes).shown, undefined);
+  assert.equal(axisOptions(layouts as never, 'photo', 'elsewhere', axes[1], axes).shown, undefined);
+  assert.equal(axisOptions(layouts as never, 'photo', '', axes[0], axes).options.length, 2);
+  // A single choice is one axis: its options are the variants themselves, in the order named, as before choices existed.
+  const sizes = { s: { ...layouts.sp, variant: { size: 's' } }, l: { ...layouts.lp, variant: { size: 'l' } } };
+  assert.deepEqual(axisOptions(sizes as never, 'photo', 'l', axes[0]), { options: [{ value: 's', label: 'Small' }, { value: 'l', label: 'Large' }], shown: 'l' });
+  // Number tags match their option keys.
+  const columns = { two: { ...layouts.sp, variant: { columns: 2 } }, three: { ...layouts.sp, variant: { columns: 3 } } };
+  assert.deepEqual(axisOptions(columns as never, 'photo', 'three', { tag: 'columns', label: 'Columns', options: { 2: 'Two', 3: 'Three' } }),
+    { options: [{ value: 'two', label: 'Two' }, { value: 'three', label: 'Three' }], shown: 'three' });
+  // Only the picker's axes decide the closest variant: a tag no control chooses by does not.
+  const tagged = { sp: { ...layouts.sp, variant: { size: 's', style: 'plain', tone: 'dark' } }, sf: { ...layouts.sf, variant: { size: 's', style: 'framed', tone: 'dark' } },
+    lf: { ...layouts.lf, variant: { size: 'l', style: 'framed', tone: 'light' } }, lp: { ...layouts.lp, variant: { size: 'l', style: 'plain', tone: 'light' } } };
+  const { lp: _lp, ...gap } = tagged;
+  assert.equal(resolveVariant(gap as never, 'photo', 'sp', 'size', 'l', ['size', 'style']), 'lf');
+  assert.equal(resolveVariant(tagged as never, 'photo', 'sp', 'style', 'framed', ['size', 'style']), 'sf');
 });
 
 test('templateInfo reports families and each layout\'s family and tags, without the picker component', async () => {

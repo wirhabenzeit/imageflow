@@ -80,7 +80,7 @@ export function FamilyChoice({ template, spread, family, page, readOnly, blocked
   if (!declared || !axes.length) return null;
   const body = axes.map((axis, index) => {
     // In the order the axis names them; the template check makes sure every value is some variant's.
-    const { options, shown } = axisOptions(template.spreads, family, current, axis);
+    const { options, shown } = axisOptions(template.spreads, family, current, axis, axes);
     return <Choice key={axis.tag + index} label={axis.label} value={shown} options={options} disabled={readOnly || !!blocked}
       onChange={(next) => { if (next !== current) chooseLayout(next); }} />;
   });

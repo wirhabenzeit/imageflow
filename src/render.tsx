@@ -2457,7 +2457,7 @@ async function renderPickerArtwork(book: RenderProject, template: Template, targ
     // `choices`: one control per axis, labelled, as the settings draw them.
     if (family.picker!.choices) {
       return React.createElement('div', null, family.picker!.choices.map((axis) => {
-        const { options, shown } = axisOptions(template.spreads, familyId!, draft, axis);
+        const { options, shown } = axisOptions(template.spreads, familyId!, draft, axis, family.picker!.choices);
         return React.createElement(Choice<string>, { key: axis.tag, label: axis.label, value: shown, options, onChange: choose });
       }));
     }
