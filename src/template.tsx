@@ -444,13 +444,16 @@ const variantChoice = z.object({
   tag: z.string().min(1),
   options: z.record(z.string(), z.string().min(1)).refine((options) => Object.keys(options).length >= 2, 'A choice offers at least two options.'),
 }).strict();
+// `choices`: one segmented choice per axis, for variants told apart by several tags (such as a size and a style).
+const variantAxis = variantChoice.extend({ label: z.string().min(1) });
 const layoutFamily = z.object({
   label: z.string().min(1),
   picker: z.object({
     label: z.string().min(1).optional(),
     component: z.custom<(props: LayoutPickerProps) => ReactNode>((value) => typeof value === 'function', 'Expected a picker component.').optional(),
     choice: variantChoice.optional(),
-  }).refine((picker) => !!picker.component !== !!picker.choice, 'A picker has either a choice or a component.').optional(),
+    choices: z.array(variantAxis).min(1, 'Choices name at least one axis.').optional(),
+  }).refine((picker) => [picker.component, picker.choice, picker.choices].filter(Boolean).length === 1, 'A picker has either a choice or a component; choices (several tags) count as a choice.').optional(),
 });
 // A document editor owns some document parameters. Nodes marked only with those parameters open it, with the context
 // of the spread they are on. Its parameters get no control in the template controls.
@@ -660,8 +663,16 @@ export const templateSchema = z.preprocess(withSpans, z.object({
   }
   // A document parameter a document editor owns has no generated control, as for element editors.
   checkControls(context, parameters, controls, [...owners.keys()]);
-}).superRefine(({ spreads, layoutFamilies }, context) => {
+}).superRefine(({ spreads, layoutFamilies, requires }, context) => {
   for (const { path, message } of familyProblems(spreads, layoutFamilies)) context.addIssue({ code: 'custom', message, path });
+  // A 1.0 build ignores `choices` and would say only "A picker has either a choice or a component". Listing the capability
+  // makes such a build refuse the template as one for a newer app (`unsupportedTemplate`), so require it.
+  for (const [id, { picker }] of Object.entries(layoutFamilies ?? {})) {
+    if (picker?.choices && !picker.choice && !picker.component && !requires?.includes('layout-family-choices')) {
+      context.addIssue({ code: 'custom', path: ['layoutFamilies', id, 'picker', 'choices'],
+        message: 'Family ' + id + '\'s picker uses choices, which older ImageFlow versions do not know. Add \'layout-family-choices\' to the template\'s requires.' });
+    }
+  }
 }).superRefine((template, context) => {
   for (const issue of openingSpreadProblems(template)) context.addIssue({ code: 'custom', ...issue });
   const { format, formats, coverFormats, coverLayouts } = template;
@@ -791,8 +802,9 @@ export type TemplateDeclaration = {
   parameters?: Parameters;
   controls?: ControlItem[];
   layoutFamilies?: Record<string, { label: string; picker?: { label?: string } & (
-    { choice: { tag: string; options: Record<string, string> }; component?: never } |
-    { component: (props: LayoutPickerProps) => ReactNode; choice?: never }) }>;
+    { choice: { tag: string; options: Record<string, string> }; choices?: never; component?: never } |
+    { choices: ReadonlyArray<{ tag: string; label: string; options: Record<string, string> }>; choice?: never; component?: never } |
+    { component: (props: LayoutPickerProps) => ReactNode; choice?: never; choices?: never }) }>;
   spreads: Record<string, DeclaredSpread> | ((tools: { spread: typeof spreadBuilder; page: typeof pageBuilder }) => Record<string, DeclaredSpread>);
   openingSpreads?: import('./editing').OpeningSpreadInput[];
   coverFormats?: Record<string, CoverFormat>;
@@ -826,7 +838,7 @@ export function templateInfo(template: Template): TemplateInfo {
       [id, { ...(label ? { label } : {}), parameters, presentation }])) } : {}),
     ...(template.network?.length ? { network: [...new Set(template.network)] } : {}),
     layoutFamilies: Object.fromEntries(Object.entries(template.layoutFamilies ?? {}).map(([id, { label, picker }]) => [id, {
-      label, ...(picker ? { picker: { ...(picker.label ? { label: picker.label } : {}), ...(picker.choice ? { choice: picker.choice } : {}) } } : {}),
+      label, ...(picker ? { picker: { ...(picker.label ? { label: picker.label } : {}), ...(picker.choice ? { choice: picker.choice } : {}), ...(picker.choices ? { choices: picker.choices } : {}) } } : {}),
     }])),
     // Functions (render, editor components) stay in the render frame; the editor gets plain declarations.
     spreads: Object.fromEntries(Object.entries(template.spreads).map(([id, { render: _render, anchors: _anchors, credits: _credits, title: _title, elements, ...info }]) => [id, {

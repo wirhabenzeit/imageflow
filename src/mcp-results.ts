@@ -97,7 +97,7 @@ export const imageSchema = z.union([
   }),
   z.looseObject({
     kind: z.literal('picker'), width: z.number(), height: z.number(), spread: z.string(), page: z.enum(['left', 'right']).optional(),
-    family: z.string(), picker: z.enum(['choice', 'component']),
+    family: z.string(), picker: z.enum(['choice', 'choices', 'component']),
     variants: z.array(z.looseObject({ id: z.string(), label: z.string(), variant: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])) })),
     current: z.string().describe('The variant shown as chosen.'), chosen: z.string().optional().describe('The variant the choose click picked.'),
     notices: z.array(z.string()).optional(), ...imageFlags,

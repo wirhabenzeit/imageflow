@@ -207,6 +207,34 @@ defineTemplate({ id: 't', version: '1', contract: 1, format,
   // @ts-expect-error
   layoutFamilies: { grid: { label: 'Photo grid', picker: { choice: { tag: 'size', options: { a: 1 } } } } },
   spreads: ({ spread }) => ({ four: spread({ label: '2×2', family: 'grid', render: () => <Spread /> }) }) });
+// `choices` draws one app-chosen control per tag; a template using it lists 'layout-family-choices' in `requires`.
+defineTemplate({ id: 't', version: '1', contract: 1, format, requires: ['layout-family-choices'],
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { choices: [
+    { tag: 'size', label: 'Size', options: { '2x2': '2 × 2', '3x3': '3 × 3' } },
+    { tag: 'style', label: 'Style', options: { plain: 'Plain', framed: 'Framed' } },
+  ] } } },
+  spreads: ({ spread }) => ({
+    four: spread({ label: '2×2', family: 'grid', variant: { size: '2x2', style: 'plain' }, render: () => <Spread /> }),
+    nine: spread({ label: '3×3', family: 'grid', variant: { size: '3x3', style: 'plain' }, render: () => <Spread /> }),
+  }) });
+// A picker has one form for now: not choices with a choice or a component.
+defineTemplate({ id: 't', version: '1', contract: 1, format,
+  // @ts-expect-error
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { choices: [{ tag: 'size', label: 'Size', options: {} }], choice: { tag: 'size', options: {} } } } },
+  spreads: ({ spread }) => ({ four: spread({ label: '2×2', family: 'grid', render: () => <Spread /> }) }) });
+defineTemplate({ id: 't', version: '1', contract: 1, format,
+  // @ts-expect-error
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { choices: [{ tag: 'size', label: 'Size', options: {} }], component: GridPicker } } },
+  spreads: ({ spread }) => ({ four: spread({ label: '2×2', family: 'grid', render: () => <Spread /> }) }) });
+// Every axis names its control, and its options are strings.
+defineTemplate({ id: 't', version: '1', contract: 1, format,
+  // @ts-expect-error
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { choices: [{ tag: 'size', options: { a: 'A' } }] } } },
+  spreads: ({ spread }) => ({ four: spread({ label: '2×2', family: 'grid', render: () => <Spread /> }) }) });
+defineTemplate({ id: 't', version: '1', contract: 1, format,
+  // @ts-expect-error
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { choices: [{ tag: 'size', label: 'Size', options: { a: 1 } }] } } },
+  spreads: ({ spread }) => ({ four: spread({ label: '2×2', family: 'grid', render: () => <Spread /> }) }) });
 // Without layoutFamilies, no family can be named.
 // @ts-expect-error
 defineTemplate({ id: 't', version: '1', contract: 1, format, spreads: ({ spread }) => ({

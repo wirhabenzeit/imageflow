@@ -10,7 +10,7 @@ import sharp from 'sharp';
 import { closeApp, testBook } from './ui-actions.mjs';
 
 // Layout-family pickers through check_book (API-008): the picker drawn as the settings show it, and a click on one of
-// its controls reported as the variant it chooses, for a built-in choice and a template component. Nothing is saved.
+// its controls reported as the variant it chooses, for a built-in choice, several choices and a template component. Nothing is saved.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'mcp-picker-'));
 const folder = join(work, 'Picker.imageflow');
@@ -32,10 +32,15 @@ function GridPicker({ variants, current, choose, find, readOnly }: LayoutPickerP
 }
 const plain = (label: string) => ({ label, render: () => <Spread><p>{label}</p></Spread> });
 export default defineTemplate({ id: 'mcp-picker', version: '1', contract: 1,
+  requires: ['layout-family-choices'],
   format: printFormat({ label: 'Square', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5), ends: 'inside-covers', pageCount: { min: 2, max: 100, step: 2 } }),
   layoutFamilies: {
     pair: { label: 'Photo pair', picker: { label: 'Arrangement', choice: { tag: 'arrangement', options: { stacked: 'Stacked', side: 'Side by side' } } } },
     grid: { label: 'Photo grid', picker: { label: 'Grid size', component: GridPicker } },
+    photo: { label: 'Photo', picker: { choices: [
+      { tag: 'size', label: 'Size', options: { s: 'Small', l: 'Large' } },
+      { tag: 'style', label: 'Style', options: { plain: 'Plain', framed: 'Framed' } },
+    ] } },
   },
   spreads: {
     stacked: { ...plain('Stacked pair'), family: 'pair', variant: { arrangement: 'stacked' } },
@@ -43,11 +48,15 @@ export default defineTemplate({ id: 'mcp-picker', version: '1', contract: 1,
     g22: { ...plain('Grid 2 × 2'), family: 'grid', variant: { columns: 2, rows: 2 } },
     g32: { ...plain('Grid 3 × 2'), family: 'grid', variant: { columns: 3, rows: 2 } },
     g33: { ...plain('Grid 3 × 3'), family: 'grid', variant: { columns: 3, rows: 3 } },
+    sp: { ...plain('Small plain'), family: 'photo', variant: { size: 's', style: 'plain' } },
+    sf: { ...plain('Small framed'), family: 'photo', variant: { size: 's', style: 'framed' } },
+    lp: { ...plain('Large plain'), family: 'photo', variant: { size: 'l', style: 'plain' } },
+    lf: { ...plain('Large framed'), family: 'photo', variant: { size: 'l', style: 'framed' } },
     text: plain('Text'),
   },
 });`);
   const project = { schemaVersion: 1, title: 'Picker', template: { id: 'mcp-picker', version: '1' },
-    spreads: [{ id: 'pair', definition: 'stacked' }, { id: 'grid', definition: 'g22' }, { id: 'text', definition: 'text' }] };
+    spreads: [{ id: 'pair', definition: 'stacked' }, { id: 'grid', definition: 'g22' }, { id: 'photo', definition: 'lp' }, { id: 'text', definition: 'text' }] };
   await writeFile(join(folder, 'project.json'), JSON.stringify(project));
   await writeFile(join(folder, 'photos.json'), '{}');
   app = await _electron.launch({ executablePath: electron, args: [join(root, '.build/desktop'), '--user-data-dir=' + join(work, 'profile')],
@@ -84,6 +93,12 @@ export default defineTemplate({ id: 'mcp-picker', version: '1', contract: 1,
   assert.equal(size.width, shown.data.image.width);
   assert.equal(size.height, shown.data.image.height);
   assert.equal((await picker({ spread: 'pair', choose: 'Side by side' })).data.image.chosen, 'side');
+
+  // Several choices by tags: one control per axis, and a click keeps the other axis's value.
+  const axes = await picker({ spread: 'photo', choose: 'Framed' });
+  assert.equal(axes.data.image.picker, 'choices');
+  assert.equal(axes.data.image.chosen, 'lf');
+  assert.equal((await picker({ spread: 'photo', current: 'lf', choose: 'Small' })).data.image.chosen, 'sf');
 
   // A template's component picker with two independent choices, from another current variant.
   const grid = await picker({ spread: 'grid', choose: '3 columns' });
