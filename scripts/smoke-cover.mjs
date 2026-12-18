@@ -71,16 +71,26 @@ try {
 
   // The cover is the book's first sheet, in the canvas and the thumbnails; selecting it shows it in the Inspector.
   await window.locator(coverLabel('623 × 316 mm')).waitFor();
-  // A book without a cover yet is not wrong: the cover's place is a strip that offers to choose a layout, with no finding.
-  const coverStrip = await window.locator('.sheet-label[data-canvas-spread=".cover"]').evaluate((label) => {
-    const stage = document.querySelector('.canvas .stage').getBoundingClientRect();
-    return { width: label.getBoundingClientRect().width, frame: stage.width };
-  });
+  // A book whose format offers a cover always has one: an empty cover in the first cover layout, a sheet like the
+  // others, never a strip that asks to choose a layout. Opening the book does not write it into the file.
+  assert.equal((await readProject()).cover, undefined, 'merely opening the book did not write a cover');
   const placeHeight = await window.locator('.canvas-sheet[data-canvas-spread=".cover"] .canvas-sheet-frame').evaluate((node) => node.getBoundingClientRect().height / node.getBoundingClientRect().width);
-  assert.ok(placeHeight < .1, 'a cover without a layout holds a strip, not a blank sheet');
-  assert.ok(coverStrip.width > coverStrip.frame * .8);
+  assert.ok(placeHeight > .3, 'the cover is a sheet, not a strip');
+  assert.equal(await window.locator('.canvas-sheet-cover-unset').count(), 0, 'no cover is left unset');
+  assert.equal(await window.getByRole('button', { name: 'Choose a cover layout', exact: true }).count(), 0);
+  // Nothing is wrong with a cover nobody has touched: its empty photo box raises no finding until the cover is saved.
   assert.equal(await window.locator('.cover-thumb .issue-dot, .sheet-label[data-canvas-spread=".cover"] .issue-dot').count(), 0);
-  await window.getByRole('button', { name: 'Choose a cover layout', exact: true }).click();
+  // An agent sees the cover the app shows, and a command that leaves it as it is writes nothing.
+  const shown = (await call('inspect_book', { project: handle, view: 'cover' })).data.cover;
+  assert.equal(shown.layout, 'wrapPhoto');
+  assert.deepEqual(shown.artwork, { definition: 'wrapPhoto', params: {}, boxes: {}, elements: {} });
+  const summary = (await call('inspect_book', { project: handle, view: 'summary' })).data;
+  const unchanged = (await call('apply_book_changes', { project: handle, expectedRevision: summary.revision, idempotencyKey: 'default-cover-layout',
+    label: 'Default cover layout', operations: [{ op: 'switch_layout', cover: true, definition: 'wrapPhoto' }] })).data;
+  assert.deepEqual(unchanged.changes, []);
+  assert.equal((await readProject()).cover, undefined, 'the cover layout it already shows was not written');
+  assert.equal((await readProject()).schemaVersion, project.schemaVersion);
+  await window.locator('.cover-thumb').click();
   await window.locator('.cover-thumb[aria-pressed="true"]').waitFor();
   // The arrows step off the cover onto the first spread, and back.
   await window.locator('.canvas').focus();
@@ -141,26 +151,13 @@ try {
   // The Inspector shows the cover as it shows a spread: its layouts as previews, and what is on it.
   const layouts = window.getByRole('radiogroup', { name: 'Layout', exact: true });
   await layoutArtworkReady(window);
-  // A layout dragged onto the cover is chosen for it, as one dragged onto a spread is.
   const waitCover = async (matches, message) => {
     for (let wait = Date.now(); !matches((await readProject()).cover); await new Promise((resolve) => setTimeout(resolve, 100))) {
       if (Date.now() - wait > 20000) throw new Error(message);
     }
   };
-  const sheet = await window.locator('.canvas-sheet[data-canvas-spread=".cover"] .canvas-sheet-frame').boundingBox();
-  await window.evaluate(({ x, y }) => {
-    const data = new DataTransfer();
-    data.setData('application/x-imageflow-layout', 'wrapPhoto');
-    for (const type of ['dragover', 'drop']) document.querySelector('.canvas').dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: data }));
-  }, { x: sheet.x + sheet.width / 2, y: sheet.y + sheet.height / 2 });
-  await waitCover((cover) => cover?.definition === 'wrapPhoto', 'The layout dropped on the cover was not chosen.');
-  await undoBook(window, 'undo', false);
-  await waitCover((cover) => cover === undefined, 'Undo did not take the cover layout back.');
-  await window.getByRole('button', { name: 'Choose a cover layout', exact: true }).waitFor();
   await window.locator(ready).waitFor();
-  // An unset cover stays as a translucent host strip without mounting a live iframe.
-  assert.equal(await window.locator('.canvas-sheet-cover-unset iframe.canvas-live-frame').count(), 0, 'unset cover mounts no live iframe');
-  await layouts.getByRole('radio', { name: 'Photo wrap', exact: true }).click();
+  await window.locator(coverReady).waitFor();
   await onCover(window, '[data-box="hero"]').waitFor();
   await layouts.getByRole('radio', { name: 'Photo wrap', exact: true, checked: true }).waitFor();
   const contents = window.locator('.inspector .spread-contents');

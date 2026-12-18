@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { TemplateInfo } from '../src/desktop';
 import { formatSchema, mm } from '../src/format';
 import { p } from '../src/parameters';
-import { photoIndexSchema, projectSchema } from '../src/project';
+import { bookFormatOf, photoIndexSchema, projectSchema } from '../src/project';
 import type { ProjectFiles } from '../src/project';
 import { applyProjectCommands, ProjectCommandError, projectOperationsSchema } from '../src/project-commands';
 import type { ProjectCommandErrorCode } from '../src/project-commands';
@@ -622,4 +622,79 @@ test('a layout that does not exist is answered with the likely ones and their la
   };
   assert.equal(message('minimla'), 'The template has no layout minimla. Did you mean minimal (Minimal)?');
   assert.equal(message('somethingElse'), 'The template has no layout somethingElse. Layouts are listed in the template declarations (get_authoring_context).');
+});
+
+// A book whose format offers an exterior cover always shows one, empty until it is filled; the file gets it only from a
+// command that changes it. `wrap` is the first layout of both formats, `flap` only `wide`'s.
+const withCovers = (info: TemplateInfo = template): TemplateInfo => ({ ...info, coverFormats: { standard: {}, wide: {} }, coverLayouts: {
+  wrap: { label: 'Wrap', parameters: { title: p.string({ label: 'Title', default: '' }) }, boxes: { front: photo }, elements: {} },
+  flap: { label: 'Flap', formats: ['wide'], parameters: {}, boxes: { front: photo }, elements: {} },
+} } as never);
+// A book as 1.0 saved it: format 1 (spreads of definition and boxes only) or format 2 (a spread that also keeps what it set aside).
+function bookOf(format: 1 | 2): ProjectFiles {
+  const book = files();
+  if (format === 2) book.project.spreads[1].displaced = [{ from: 'spread', box: 'hero', state: { photo: 'p1', params: {} } }];
+  book.project = projectSchema.parse(structuredClone(book.project));
+  assert.equal(book.project.schemaVersion, format);
+  return book;
+}
+
+for (const format of [1, 2] as const) {
+  test('a command that leaves the cover alone writes no cover and keeps book format ' + format, () => {
+    const book = bookOf(format);
+    const result = applyProjectCommands(book, withCovers(), [{ op: 'set_title', title: 'Another' }, { op: 'set_parameter', scope: 'document', key: 'paper', value: 'cream' }]);
+    assert.equal(Object.hasOwn(result.files.project, 'cover'), false);
+    assert.equal(result.files.project.schemaVersion, format);
+    assert.equal(projectSchema.parse(result.files.project).schemaVersion, format, 'what a save writes');
+    assert.equal(bookFormatOf(result.files.project, result.files.photoIndex), format);
+    assert.equal(Object.hasOwn(book.project, 'cover'), false, 'the book it was given is not changed');
+  });
+
+  test('a command that changes the cover writes it and raises book format ' + format + ' to 3', () => {
+    const result = applyProjectCommands(bookOf(format), withCovers(), [{ op: 'set_parameter', scope: 'cover', key: 'title', value: 'Coast' }]);
+    assert.deepEqual(result.files.project.cover, { definition: 'wrap', params: { title: 'Coast' }, boxes: {}, elements: {} });
+    assert.equal(projectSchema.parse(result.files.project).schemaVersion, 3);
+    assert.equal(result.affectedCover, true);
+  });
+}
+
+test('cover commands work on a book that has no saved cover, without choosing a layout first', () => {
+  const info = withCovers();
+  const assigned = applyProjectCommands(files(), info, [{ op: 'assign_source', cover: true, box: 'front', kind: 'photo', source: 'p1' }]);
+  assert.equal(assigned.files.project.cover?.definition, 'wrap');
+  assert.equal(assigned.files.project.cover?.boxes.front.photo, 'p1');
+  const parameter = applyProjectCommands(files(), info, [{ op: 'set_parameter', scope: 'cover', key: 'title', value: 'Coast' },
+    { op: 'reset_parameter', scope: 'cover', key: 'title' }]);
+  assert.equal(Object.hasOwn(parameter.files.project, 'cover'), false, 'set and reset again leave the cover as the file has it');
+  const layout = applyProjectCommands(files(), withCovers({ ...template, formatId: 'wide' }), [{ op: 'switch_layout', cover: true, definition: 'flap' }]);
+  assert.equal(layout.files.project.cover?.definition, 'flap');
+});
+
+test('choosing the default layout of an untouched cover writes nothing', () => {
+  const book = files();
+  const result = applyProjectCommands(book, withCovers(), [{ op: 'switch_layout', cover: true, definition: 'wrap' }]);
+  assert.equal(Object.hasOwn(result.files.project, 'cover'), false);
+  assert.deepEqual(result.changes, []);
+  // Choosing another one and coming back leaves the file as it was too.
+  const back = applyProjectCommands(book, withCovers({ ...template, formatId: 'wide' }), [{ op: 'switch_layout', cover: true, definition: 'flap' }, { op: 'switch_layout', cover: true, definition: 'wrap' }]);
+  assert.equal(Object.hasOwn(back.files.project, 'cover'), false);
+});
+
+test('a cover saved in a layout the format lacks keeps its saved layout through a format switch and an edit elsewhere', () => {
+  const book = files();
+  book.project = projectSchema.parse({ ...structuredClone(book.project), format: 'wide', cover: { definition: 'flap', params: { title: 'Coast' }, boxes: {}, elements: {} } });
+  const result = applyProjectCommands(book, withCovers({ ...template, formatId: 'wide' }), [{ op: 'select_format', format: 'standard' }, { op: 'set_title', title: 'Other' }]);
+  assert.equal(result.files.project.format, 'standard');
+  assert.deepEqual(result.files.project.cover, book.project.cover);
+  // The commands after the switch see the cover the format shows, in its first layout, with the saved content.
+  const edited = applyProjectCommands(book, withCovers({ ...template, formatId: 'wide' }), [{ op: 'select_format', format: 'standard' },
+    { op: 'set_parameter', scope: 'cover', key: 'title', value: 'Dunes' }]);
+  assert.deepEqual(edited.files.project.cover, { definition: 'wrap', params: { title: 'Dunes' }, boxes: {}, elements: {} });
+});
+
+test('selecting a format that offers a cover leaves no cover in the file for a book that had none', () => {
+  const info = { ...withCovers(), coverFormats: { wide: {} } } as never as TemplateInfo;
+  const result = applyProjectCommands(files(), info, [{ op: 'select_format', format: 'wide' }]);
+  assert.equal(result.files.project.format, 'wide');
+  assert.equal(Object.hasOwn(result.files.project, 'cover'), false);
 });

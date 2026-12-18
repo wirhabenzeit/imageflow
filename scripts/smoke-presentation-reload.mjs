@@ -187,11 +187,10 @@ try {
   await cover.locator('.canvas-live-frame[data-current][data-ready]').waitFor({ timeout: 180_000 });
   await cover.locator('.cover-thumb').click();
   await layoutArtworkReady(cover, { timeout: 60_000 });
-  await cover.getByRole('radiogroup', { name: 'Layout', exact: true }).getByRole('radio', { name: 'Photo wrap', exact: true }).click();
-  await waitForProject(cover, ({ project }) => !!project.cover);
+  await cover.getByRole('radiogroup', { name: 'Layout', exact: true }).getByRole('radio', { name: 'Photo wrap', exact: true, checked: true }).waitFor();
   await cover.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor({ timeout: 60_000 });
-  // The sheet is also ready while the cover is empty. The editor presents the cover only once it has the chosen layout
-  // itself (the saved project reaches it after the main process has it), so wait for its label to name it.
+  // The book has its cover from the start, empty and in the first cover layout, though its file holds none until the
+  // next save; the label names the layout it shows.
   await cover.locator('.sheet-label[data-canvas-spread=".cover"]:has-text("Photo wrap")').waitFor({ timeout: 60_000 });
   const showing = await present(cover);
   await showing.locator('.presentation-cover:not(.presentation-cover-hidden) .book-frame-cover[data-ready]').waitFor({ timeout: 20_000 })

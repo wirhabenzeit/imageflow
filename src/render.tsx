@@ -45,6 +45,7 @@ import type { Parameters } from './parameters';
 import { flow } from './text-flow';
 import { coverPhotoSets, declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
+import { withDefaultCover } from './default-cover';
 import { bookIndex, chooseFormat, pageTitles, CoverSheet, coverTemplate, currentPhotoRenderFailures, watchPhotoRenderFailures, editorContext, normalizeTemplate, photoNearEvent, refreshedEditorContext, setLivePlacement, withEditorDraft, withEditorGeometry, runtime, setTemplateAssets, setTemplateFiles, SpreadError, SpreadView, templateInfo, templateIssueSchema, templateSchema, unsupportedTemplate, textComposition } from './template';
 import type { AnchorLookup, FacingPage, FacingResolution, PhotoRenderFailure, EditorContext, EditorPresentation } from './template';
 import type { FlowPosition, Template } from './template';
@@ -2898,6 +2899,14 @@ export async function startRender(root: HTMLElement) {
     document.documentElement.lang = template.language ?? 'en';
     // Known before the ID check, so a failed load still reports the declared ID (the template library reads it).
     info = templateInfo(template);
+    // A book whose format offers an exterior cover always has one (withDefaultCover): every revision the frame reads is
+    // completed here, before anything draws, checks or places content on the cover, so a book saved without one shows it.
+    const completeCover = (next: RenderProject) => {
+      const completed = withDefaultCover(next.project, info!);
+      if (!next.project.cover && completed.cover) next.coverUnsaved = true;
+      next.project = completed;
+    };
+    completeCover(book);
     // A fork may take an ID of its own and name the template the book was made from as `basedOn` (API-003).
     if (template.id !== book.project.template.id && template.basedOn?.id !== book.project.template.id) {
       throw new DeclarationError('The template ID does not match project.json.', [{ path: 'id',
@@ -2934,6 +2943,7 @@ export async function startRender(root: HTMLElement) {
       ? (query.get('view') === 'thumbs' ? 'thumbs' : query.get('view') === 'layouts' ? 'layouts' : query.get('view') === 'canvas' ? 'canvas' : undefined) : undefined;
     if (panelView) {
       const preparePanelBook = (next: RenderProject) => {
+        completeCover(next);
         if (panelView !== 'canvas') {
           for (const photo of Object.values(next.photos)) photo.src = photo.src.replace(/\/photo\/([\w-]+)$/, '/thumb/$1');
         }
@@ -3183,6 +3193,7 @@ export async function startRender(root: HTMLElement) {
       };
 
       const applySheet = async (nextBook: RenderProject, revisionId: string, isUpdate: boolean) => {
+        completeCover(nextBook);
         currentBook = nextBook;
         nextBook.view = frameView('sheet');
         setTemplateFiles(nextBook.files);
@@ -3275,7 +3286,7 @@ export async function startRender(root: HTMLElement) {
           [spread.id, validateSpread(containers[n], spread, template, format, whereSheet[i],
             spread.id === targetId ? sheetWarnings : [], spread.id === targetId ? sheetErrors : [], photos)] as const));
         const coverContainer = root.querySelector<HTMLElement>('.if-spread-container[data-spread="' + coverInstance + '"]');
-        if (isCover && covered && covers && coverContainer && nextBook.project.cover) {
+        if (isCover && covered && covers && coverContainer && nextBook.project.cover && !nextBook.coverUnsaved) {
           for (const found of [coverPlanFindings(nextBook, covers, covered, sequence, false), coverSheetFindings(nextBook, covers, covered, coverContainer, photos, coverTexts)]) {
             sheetErrors.push(...found.errors);
             sheetWarnings.push(...found.warnings);
@@ -3452,6 +3463,7 @@ export async function startRender(root: HTMLElement) {
     const startOf = (book: RenderProject) => book.project.spreads.find(({ id }) => id === query.get('spread'))?.id ?? book.project.spreads[0]?.id ?? '';
     // What each revision of the book needs before it renders: photo URLs for this view, and the picture settings.
     const prepare = (book: RenderProject) => {
+      completeCover(book);
       if (present) book.mode = 'export';
       if (edit && view !== 'book') {
         for (const photo of Object.values(book.photos)) photo.src = photo.src.replace(/\/photo\/([\w-]+)$/, '/thumb/$1');
@@ -3753,10 +3765,11 @@ export async function startRender(root: HTMLElement) {
     }));
     if (layoutFailures.size) throw new LayoutRenderError(layoutFailures);
     const validated = layouts as Map<string, NonNullable<ReturnType<typeof validateSpread>>>;
-    // The cover's findings join the book view's, which is the editor's live Book check, once the book has a cover: a
-    // format that offers one does not make a book without it wrong. Exporting the cover still refuses without a layout.
+    // The cover's findings join the book view's, which is the editor's live Book check, once the book has a saved cover: a
+    // format that offers one does not make a book without it wrong, and the empty cover the frame completes for it
+    // (coverUnsaved) is not one to check. Exporting the cover still checks it, and refuses without a layout.
     const coverContainer = root.querySelector<HTMLElement>('.if-spread-container[data-spread="' + coverInstance + '"]');
-    if (covered && covers && coverContainer && view === 'book' && book.project.cover) {
+    if (covered && covers && coverContainer && view === 'book' && book.project.cover && !book.coverUnsaved) {
       for (const found of [coverPlanFindings(book, covers, covered, sequence, false), coverSheetFindings(book, covers, covered, coverContainer, photos, coverTexts)]) {
         errors.push(...found.errors);
         warnings.push(...found.warnings);

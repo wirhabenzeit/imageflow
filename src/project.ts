@@ -289,6 +289,9 @@ export type RenderProject = {
   proofScale?: number;
   // Where this render is shown, set by the render frame from its URL before rendering (never saved or sent).
   view?: RenderView;
+  // Set by the render frame when the saved project had no cover and the frame completed one in memory (withDefaultCover).
+  // Such a cover is the book's to show, not to check: it raises no finding until it is saved (never saved or sent).
+  coverUnsaved?: true;
   // A synthetic authoring fixture book. Its artwork carries a banner and fixture labels so it is never mistaken for the book.
   fixture?: FixtureMarking;
   // The network origins this frame may reach (ADR 0006), when the app decides them for the book. Declared origins

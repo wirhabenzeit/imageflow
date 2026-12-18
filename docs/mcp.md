@@ -423,7 +423,7 @@ Layout findings use one envelope: `code`, `severity`, `stage`, `message`, an opt
 | `declaration-span-unused` | A layout for facing pages in a template that has no format with facing pages, so no book can use it; `details.spread` and `span`. A warning. |
 | `declaration-ends-missing` | A format with `ends: 'single-pages'` and no page layout that allows the side such a book opens or closes on; `details.side`. A warning. |
 | `anchor-missing`, `anchor-ambiguous` | The spread whose `ctx.book.anchor(id)` found no anchor, or several; `anchor`, and `declared` for ambiguous lookups. |
-| `cover-layout-unavailable` | The cover, when the format has an exterior cover and no cover layout is chosen for it. |
+| `cover-layout-unavailable` | The cover, when the format has an exterior cover and its cover layout is not one the template declares for it. |
 | `cover-text-near-fold` | Box or element on the cover whose text crosses a fold avoidance area of the cover format. |
 | `source-reshaped` | Photo box and source, for a photo from a provider (Lightroom Classic, Apple Photos) that has another aspect ratio there than when it was placed. A warning: check its crop. |
 | `source-mirrored` | Linked texts and parameter files whose original cannot be read on this Mac: one warning for all of them, with its `occurrences` where a text is placed and `details.texts`, `details.files` and `details.oldest` (when the oldest copy was read). They are shown and printed from their copies in the book, which are whole, so nothing needs to be done unless the original may have changed since. |
@@ -463,7 +463,7 @@ ImageFlow bundles each template with an external source map. It is never linked 
 
 ### Exterior covers
 
-Use `inspect_book` with `view: "cover"` for the saved artwork and the active format’s cover geometry. If the format has no cover, a saved cover is still returned with `status: "unavailable"`. In the elements view, pass `cover: true` to measure the sheet.
+Use `inspect_book` with `view: "cover"` for the cover's artwork and the active format’s cover geometry. A book whose format has an exterior cover always has one, in the format's first cover layout and empty until it is filled, as the app shows it; `project.json` gets a `cover` only when a change fills or alters it, so cover commands need no layout chosen first. If the format has no cover, a saved cover is still returned with `status: "unavailable"`. In the elements view, pass `cover: true` to measure the sheet.
 
 Send `cover: true` to `check_book` for cover diagnostics, or send `preview: { "target": { "cover": true } }` for cover artwork and diagnostics. Include `box` or `element` for a close-up. A provisional image includes both `interiorPages` and `previewPages`. To check both surfaces in one request, combine a cover check with an interior preview or inspection.
 
