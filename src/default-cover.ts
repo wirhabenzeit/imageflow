@@ -64,10 +64,13 @@ function same(a: unknown, b: unknown): boolean {
  * What to write of an edited project whose cover was completed in memory: when the edit left the cover as `saved`
  * completes in the edit's format (a format switch included, and a cover saved in a layout the new format lacks), the cover
  * stays exactly as it was saved, absent if it was absent, so the file gains no `cover` key and its `schemaVersion` does
- * not rise to 3. An edit that changed the cover is returned as it is, and the cover is written.
+ * not rise to 3. The same holds for the cover `saved` completes to in its own format: an edit starts from that one, and
+ * a switch to a format without a cover leaves it in the project untouched. An edit that changed the cover is returned
+ * as it is, and the cover is written.
  */
 export function storedCover<P extends { format?: string; cover?: CoverState }>(result: P, saved: P, template: CoverOffer): P {
-  if (!same(result.cover, withDefaultCover({ ...saved, format: result.format }, template).cover)) return result;
+  if (!same(result.cover, withDefaultCover({ ...saved, format: result.format }, template).cover) &&
+      !same(result.cover, withDefaultCover(saved, template).cover)) return result;
   // The cover keeps its place among the keys, so a file that is written back unchanged is byte for byte as it was.
   if (saved.cover !== undefined) return { ...result, cover: saved.cover };
   if (!Object.hasOwn(result, 'cover')) return result;

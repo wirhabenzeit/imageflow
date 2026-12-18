@@ -110,6 +110,9 @@ test('a format switch is read in the new format: the blank cover it completes to
   assert.equal(Object.hasOwn(written(withDefaultCover({ format: 'square' }, several), saved), 'cover'), false);
   // Switching to a format with no cover leaves nothing to write either.
   assert.equal(Object.hasOwn(written({ format: 'landscape' }, { format: 'square' }), 'cover'), false);
+  // As an edit makes that switch: it starts from the completed book, so the blank cover of the old format is still in it.
+  assert.equal(Object.hasOwn(written({ ...withDefaultCover<Book>({ format: 'square' }, several), format: 'landscape' }, { format: 'square' }), 'cover'), false);
+  assert.equal(Object.hasOwn(written({ ...withDefaultCover<Book>({}, several), format: 'landscape' }, {}), 'cover'), false);
   // From `jacket`, whose first layout is the same, to `square`: still the blank default.
   assert.equal(Object.hasOwn(written({ format: 'square', cover: blankCover('wrap') }, { format: 'jacket' }), 'cover'), false);
 });

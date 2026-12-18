@@ -210,8 +210,19 @@ export function App() {
   // The book as the app shows it: when the template's format offers an exterior cover, the book always has one (in the
   // first cover layout, possibly empty). What is saved may lack it: opening a book writes nothing, and `edit` writes the
   // cover only once a change touches it (storedCover).
-  const summary = useMemo(() => savedSummary && template ? { ...savedSummary, project: withDefaultCover(savedSummary.project, template) } : savedSummary,
-    [savedSummary, template]);
+  // The completed book is the same object for as long as the saved one and the cover it completes to are: the template
+  // arrives anew with every render report, and what follows the book (usage, the panels) must not recompute for that.
+  const completedSummary = useRef<{ saved: ProjectSummary; value: ProjectSummary }>(undefined);
+  const summary = useMemo(() => {
+    if (!savedSummary || !template) return savedSummary;
+    const project = withDefaultCover(savedSummary.project, template);
+    if (project === savedSummary.project) return savedSummary;
+    const kept = completedSummary.current;
+    if (kept?.saved === savedSummary && JSON.stringify(kept.value.project.cover) === JSON.stringify(project.cover)) return kept.value;
+    const value = { ...savedSummary, project };
+    completedSummary.current = { saved: savedSummary, value };
+    return value;
+  }, [savedSummary, template]);
   // Whether the exterior cover, the book's first sheet when its format has one, is the selected sheet.
   const [coverPicked, setCoverPicked] = useState(false);
   const [render, setRender] = useState<RenderStatus>();

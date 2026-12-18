@@ -692,6 +692,15 @@ test('a cover saved in a layout the format lacks keeps its saved layout through 
   assert.deepEqual(edited.files.project.cover, { definition: 'wrap', params: { title: 'Dunes' }, boxes: {}, elements: {} });
 });
 
+test('selecting a format without a cover leaves no cover in the file for a book that had none', () => {
+  // The commands start from the completed book, so the old format's blank cover is in the project when the format changes.
+  const info = { ...withCovers(), coverFormats: { standard: {} } } as never as TemplateInfo;
+  const result = applyProjectCommands(files(), info, [{ op: 'select_format', format: 'wide' }, { op: 'set_title', title: 'Other' }]);
+  assert.equal(result.files.project.format, 'wide');
+  assert.equal(Object.hasOwn(result.files.project, 'cover'), false);
+  assert.equal(result.files.project.schemaVersion, files().project.schemaVersion);
+});
+
 test('selecting a format that offers a cover leaves no cover in the file for a book that had none', () => {
   const info = { ...withCovers(), coverFormats: { wide: {} } } as never as TemplateInfo;
   const result = applyProjectCommands(files(), info, [{ op: 'select_format', format: 'wide' }]);
