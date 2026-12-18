@@ -39,8 +39,14 @@ try {
       return current && current.getAttribute('data-revision') !== url;
     }, old, { timeout: 30000 });
   };
+  // The live frame renders only the selected sheet (#511): select a spread before reading or clicking into it.
+  const showSpread = async (id) => {
+    const live = 'iframe.canvas-live-frame[data-spread="' + id + '"][data-current]';
+    if (!await w.locator(live).count()) await w.locator('.spread-thumb[data-spread="' + id + '"]').click();
+    await w.locator(live + '[data-ready]').waitFor({ timeout: 30000 });
+  };
   const route = '[data-spread="road"] [data-element="route"]';
-  const trackLine = async () => { await settled(); return frame.locator(route + ' polyline').count(); };
+  const trackLine = async () => { await showSpread('road'); await settled(); return frame.locator(route + ' polyline').count(); };
   const messages = async (kind) => (await status())[kind].map(({ message }) => message).join('\n');
   const routeDialog = w.getByRole('dialog', { name: 'Edit route' });
   const routeEditor = w.frameLocator('iframe.element-editor-frame');
@@ -73,6 +79,7 @@ try {
   // Clicking the inset opens its Edit route editor, which owns the GPX track and the viewport. Returns the track
   // control, ImageFlow's own file control inside the template's editor.
   const openRoute = async () => {
+    await showSpread('road');
     await frame.locator(route).scrollIntoViewIfNeeded();
     await w.waitForTimeout(200);
     const box = await frame.locator(route).boundingBox();
@@ -87,7 +94,9 @@ try {
   // Empty photo boxes of the fixture are reported as such, and nothing else.
   const clean = await status();
   assert.deepEqual([...clean.errors, ...clean.warnings].filter(({ code }) => code !== 'photo-box-empty'), []);
+  await showSpread('headlands');
   assert.equal(await frame.locator('[data-spread="headlands"] [data-element="route"]').getAttribute('class'), 'route-map empty');
+  await showSpread('road');
 
   // The route map saves each zoom/move while open; each action is undoable.
   const viewBox = () => frame.locator(route + ' svg').getAttribute('viewBox');
@@ -116,6 +125,7 @@ try {
   for (let i = 0; i < 3; i++) await rerendered(() => w.getByRole('button', { name: 'Undo', exact: true }).click());
   assert.equal(await viewBox(), '0.000 0.000 100.000 100.000');
   // Without a track the editor says what is missing.
+  await showSpread('headlands');
   const empty = frame.locator('[data-spread="headlands"] [data-element="route"]');
   await empty.scrollIntoViewIfNeeded();
   await w.waitForTimeout(200);

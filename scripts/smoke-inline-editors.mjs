@@ -78,6 +78,9 @@ try {
   const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
   let page = w.frameLocator(ready);
   await w.locator(ready).waitFor();
+  // The live frame renders only the selected sheet (#511): select the Map spread first.
+  await w.locator('.spread-thumb[data-spread="route"]').click();
+  await w.locator('iframe.canvas-live-frame[data-spread="route"][data-current][data-ready]').waitFor();
   const map = page.locator('[data-element="map"]');
   await map.scrollIntoViewIfNeeded();
   // The page's map has been drawn from the local style, so the preview and editor use the same server.
@@ -258,6 +261,8 @@ try {
   await w.setViewportSize({ width: 1500, height: 1000 }).catch(() => {});
   page = w.frameLocator(ready);
   await w.locator(ready).waitFor();
+  await w.locator('.spread-thumb[data-spread="jan"]').click();
+  await w.locator('iframe.canvas-live-frame[data-spread="jan"][data-current][data-ready]').waitFor();
   const january = page.locator('.month').first();
   const days = january.locator('.days');
   await days.scrollIntoViewIfNeeded();
