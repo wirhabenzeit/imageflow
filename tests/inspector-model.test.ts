@@ -212,9 +212,17 @@ test('the cover is a sheet of its own, with its layout\'s settings', () => {
   const seal = inspectorModel(base, book(), select(coverInstance, { owner: { type: 'element', id: 'seal' } }));
   assert.deepEqual(fieldsOf(section(seal, 'element:seal').nodes).map(({ target }) => target), [{ scope: 'element', cover: true, owner: 'seal', key: 'shape' }]);
   assert.equal(seal.family, undefined);
-  // Without a saved cover state there is no layout, and the book's settings are still there.
-  const none = inspectorModel(base, book([story()], null), select(coverInstance));
-  assert.deepEqual([none.sheet.problem, none.sections.map(({ id }) => id)], ['no-layout', ['document', 'document-editor:markedDays']]);
+  // A book whose file holds no cover has the one its format offers, as every view and the commands see it: the first
+  // cover layout, with defaults, and a field of it is a command the book accepts although nothing is saved yet.
+  const unsaved = book([story()], null);
+  const none = inspectorModel(base, unsaved, select(coverInstance));
+  assert.deepEqual([none.sheet.layout, none.sheet.problem, keys(section(none, 'layout').nodes)], ['wrap', undefined, ['tint', 'spine']]);
+  const field = fieldsOf(section(none, 'layout').nodes)[0];
+  const applied = applyProjectCommands({ project: unsaved, photoIndex: photoIndexSchema.parse({}) }, base, [{ op: 'set_parameter', ...field.target, value: '#102030' }]);
+  assert.equal(fieldsOf(section(inspectorModel(base, applied.files.project, select(coverInstance)), 'layout').nodes)[0].value, '#102030');
+  assert.equal(Object.hasOwn(unsaved, 'cover'), false, 'the project it was given is not changed');
+  // A page named with the cover is not the cover's: its settings are read from the cover itself.
+  assert.deepEqual(inspectorModel(base, book([story()]), select(coverInstance, { page: 'left' })).sheet, { id: coverInstance, cover: true, split: false, layout: 'wrap' });
 });
 
 test('a box has its own section in the order controls give, a photo set item the set\'s parameters', () => {
@@ -492,4 +500,62 @@ test('the model reads the project and template without changing them', () => {
   const before = structuredClone({ project, base });
   inspectorModel(base, project, select('s1', { owner: { type: 'box', id: 'hero' } }));
   assert.deepEqual({ project, base }, before);
+});
+
+// `controlLayout` as it was before it was defined through `controlTree` and `visibleControls`, word for word: the
+// panel's controls must come out the same from both for every declaration and every value of the conditions.
+function controlLayoutBefore(parameters: Parameters, controls: ControlItem[] | undefined, values: Values, exclude: readonly string[] = []): ControlNode[] {
+  const field = (key: string, label?: string, description?: string): ControlNode[] => {
+    const param = Object.hasOwn(parameters, key) && !exclude.includes(key) ? parameters[key] : undefined;
+    return param ? [{ kind: 'field', key, param, label: label ?? param.label, ...(description ? { description } : {}) }] : [];
+  };
+  const walk = (items: ControlItem[]): ControlNode[] => items.flatMap((item): ControlNode[] => {
+    if (typeof item === 'string') return field(item);
+    if (!matches(item.when, values)) return [];
+    if ('group' in item) {
+      const children = walk(item.controls);
+      return children.length ? [{ kind: 'group', label: item.group, ...(item.description ? { description: item.description } : {}), children }] : [];
+    }
+    return field(item.parameter, item.label, item.description);
+  });
+  return controls ? walk(controls) : Object.keys(parameters).flatMap((key) => field(key));
+}
+
+test('controlLayout gives what it gave before the tree and its conditions were separated', () => {
+  const parameters: Parameters = {
+    mode: p.enum({ label: 'Mode', options: ['a', 'b', 'c'], default: 'a' }), on: p.boolean({ label: 'On', default: false }),
+    size: p.number({ label: 'Size', default: 1 }), note: p.string({ label: 'Note', default: '' }), owned: p.string({ label: 'Owned', default: '' }),
+    constructor: p.string({ label: 'Constructor', default: '' }),
+  };
+  const declarations: (ControlItem[] | undefined)[] = [
+    undefined,
+    [],
+    ['mode', 'missing', 'owned', 'constructor'],
+    [{ parameter: 'mode', label: 'Kind', description: 'Which one' }, { parameter: 'size', when: { mode: ['b', 'c'] } }, { parameter: 'missing', when: { on: true } }],
+    // A group whose condition hides it, one whose children are all hidden or owned, and groups in groups.
+    [{ group: 'Outer', description: 'All of it', when: { on: true }, controls: ['mode', { group: 'Inner', when: { mode: 'b' }, controls: ['size', { parameter: 'note', when: { size: 2 } }] }] },
+      { group: 'Owned only', controls: ['owned'] }, { group: 'Hidden children', controls: [{ parameter: 'note', when: { mode: 'c' } }] },
+      { group: 'Empty', controls: [] }, 'on'],
+    // A condition on a parameter that does not exist, and one on a value no option has.
+    [{ parameter: 'note', when: { nowhere: 1 } }, { group: 'Never', when: { mode: 'z' }, controls: ['size'] }, { parameter: 'on', when: {} }],
+  ];
+  const values: Values[] = (['a', 'b', 'c'] as const).flatMap((mode) => [false, true].flatMap((on) => [1, 2].map((size) => ({ mode, on, size, note: '', owned: '', constructor: '' }))));
+  let compared = 0;
+  for (const controls of declarations) for (const exclude of [[], ['owned'], ['owned', 'mode']]) for (const value of values) {
+    assert.deepEqual(controlLayout(parameters, controls, value, exclude), controlLayoutBefore(parameters, controls, value, exclude),
+      JSON.stringify({ controls, exclude, value }));
+    compared += 1;
+  }
+  assert.equal(compared, declarations.length * 3 * values.length);
+});
+
+test('a family variant without an axis\'s tag shows nothing as chosen on that axis', () => {
+  const axis = { tag: 'size', options: { s: 'Small', l: 'Large' } };
+  const layout = (variant: Record<string, string>) => ({ ...base.spreads.story, family: 'sizes', variant });
+  const info: TemplateInfo = { ...base, layoutFamilies: { sizes: { label: 'Sizes', picker: { choice: axis } } },
+    spreads: { ...base.spreads, small: layout({ size: 's' }), large: layout({ size: 'l' }), odd: layout({}) } };
+  const chosen = inspectorModel(info, book([story({ definition: 'large' })]), select('s1')).family;
+  assert.deepEqual(chosen?.axes.map(({ current }) => current), ['l']);
+  const odd = inspectorModel(info, book([story({ definition: 'odd' })]), select('s1')).family;
+  assert.equal(odd === undefined || odd.axes.every((item) => !Object.hasOwn(item, 'current')), true);
 });

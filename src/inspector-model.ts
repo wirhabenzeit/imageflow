@@ -2,6 +2,7 @@ import { compactParameter } from './compact-controls';
 import { controlTree, visibleControls } from './controls';
 import type { Condition, ControlTree } from './controls';
 import { sheetTemplate } from './cover-sheet';
+import { withDefaultCover } from './default-cover';
 import type { SpreadDefinition, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { EditTarget } from './editing';
@@ -255,9 +256,15 @@ function plainFields(owned: readonly { param: Parameter; target: FieldTarget; va
  * The inspector for a selection: plain data (see the header). `project` is read, never changed; the same inputs give the
  * same model. A selection the book cannot show is not an error: the model says why in `sheet.problem` and keeps the
  * sections that do not depend on it.
+ *
+ * `saved` is the project as the file has it. The model describes the book as every view shows it and as the commands
+ * see it: with the exterior cover its format offers, in the first cover layout when none is saved or the saved one is
+ * not this format's (withDefaultCover). A host need not complete the project first, and a field of a cover no file
+ * holds yet is still a `set_parameter` the commands accept.
  */
-export function inspectorModel(info: TemplateInfo, project: Project, selection: InspectorSelection,
+export function inspectorModel(info: TemplateInfo, saved: Project, selection: InspectorSelection,
   options: InspectorOptions = {}): InspectorModel {
+  const project = withDefaultCover(saved, info);
   const cover = selection.sheet === coverInstance;
   const sheetState = sheetIn(project, selection.sheet);
   const split = !!sheetState?.split;
@@ -285,7 +292,8 @@ export function inspectorModel(info: TemplateInfo, project: Project, selection: 
       const tagOf = (id: string, tag: string) => String(layouts[id]?.variant?.[tag]);
       model.family = { id: familyId, label: declared.label, component: !!declared.picker?.component, axes: axes.map((axis) => {
         const { options: choices, shown } = axisOptions(layouts, familyId, definition, axis, axes);
-        return { family: familyId, label: axis.label, tag: axis.tag, ...(shown !== undefined ? { current: tagOf(shown, axis.tag) } : {}),
+        // A variant that lacks the axis's tag has no value of it: nothing is shown as chosen, as in the desktop app's control.
+        return { family: familyId, label: axis.label, tag: axis.tag, ...(shown !== undefined && layouts[shown]?.variant?.[axis.tag] !== undefined ? { current: tagOf(shown, axis.tag) } : {}),
           options: choices.map(({ value, label }) => ({ value: tagOf(value, axis.tag), label, definition: value })) };
       }) };
     }
@@ -294,13 +302,13 @@ export function inspectorModel(info: TemplateInfo, project: Project, selection: 
     const exclude = [...(options.onPage ?? []), ...editorSpreadSettings(layout)];
     const values = resolveParams(layout.parameters, state.params);
     const nodes = nodesOf(controlTree(layout.parameters, layout.controls, exclude), (key) => parameterAddress(sheet, { scope: 'spread', key }), values);
-    if (nodes.length) sections.push({ id: 'layout', kind: cover ? 'cover' : 'layout', title: cover ? 'Cover settings' : selection.page ? 'Page settings' : 'Spread settings', nodes, values });
+    if (nodes.length) sections.push({ id: 'layout', kind: cover ? 'cover' : 'layout', title: cover ? 'Cover settings' : sheet.page ? 'Page settings' : 'Spread settings', nodes, values });
 
     // What the selected node edits. The editor's own filter applies: an element editor's parameters are edited in it.
     const owner = selection.owner;
     const declaredOwner = !owner ? undefined : owner.type === 'element' ? own(layout.elements, owner.id) : boxDeclaration(layout, state, owner.id, { beyondMax: true });
     const paths = selection.edits ?? (owner && declaredOwner ? ownerEditPaths(owner.type, owner.id, declaredOwner.parameters) : []);
-    const targets = paths.map((path) => resolveEditPath(template, definition, path, selection.page, state)).filter((target): target is EditTarget => !!target && !editorOwns(layout.elements, target));
+    const targets = paths.map((path) => resolveEditPath(template, definition, path, sheet.page, state)).filter((target): target is EditTarget => !!target && !editorOwns(layout.elements, target));
     const marked: FieldNode[] = [];
     for (const block of blocksOf(targets, template, state)) {
       if (block.kind === 'bare') {
@@ -338,7 +346,9 @@ export function inspectorModel(info: TemplateInfo, project: Project, selection: 
       ...[...new Set(element.editor.spread ?? [])].filter((key) => Object.hasOwn(layout.parameters, key))
         .map((key) => ({ param: layout.parameters[key], target: parameterAddress(sheet, { scope: 'spread', key }), value: layoutValues[key] as ParameterValue })),
     ];
-    if (owned.length) sections.push({ id: 'element-editor:' + id, kind: 'editor-fallback', title: element.editor.label ?? element.label, nodes: plainFields(owned), values, editor: { kind: 'element', id } });
+    if (owned.length) sections.push({ id: 'element-editor:' + id, kind: 'editor-fallback', title: element.editor.label ?? element.label, nodes: plainFields(owned),
+      // The values of both scopes the fields are of, the element's own first in line where a key is in both.
+      values: { ...Object.fromEntries((element.editor.spread ?? []).filter((key) => Object.hasOwn(layoutValues, key)).map((key) => [key, layoutValues[key]])), ...values }, editor: { kind: 'element', id } });
   }
   return model;
 }
