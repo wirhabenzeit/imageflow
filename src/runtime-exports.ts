@@ -85,15 +85,35 @@ export const contract1Capabilities = [
   // the cover, such as a flap text, assigned and checked as on a page; `cover: true` on its `ctx.book.texts` placement.
   'cover-text',
 ] as const;
+// What an app shell (a host) draws or runs of a template's own code in its panel. The desktop app has all of them; a
+// shell that cannot run template components there (a native one, which does not exist yet) is to lack them, and each surface
+// a host lacks is to degrade to what the declaration already says: a family's `choices`, an editor's generated controls (ADR 0016).
+// Extensions like the rest of the list, appended only; `capabilitiesFor` removes the ones a host lacks. A 1.0 build knows
+// neither name, so a template must not list one in `requires` unless 1.0 builds may refuse it, and tests one at run time
+// only on a build that lists `layout-family-choices` (the names are appended after it).
+export const hostSurfaces = [
+  // The host draws a layout family's `picker.component`. Without it the family is to show its declared `choices`.
+  'picker-components',
+  // The host shows custom element and document editors in its panel, `presentation: 'inline'` editors' panel fallback
+  // included. Without it the parameters an editor owns are to be shown as generated controls.
+  'panel-editors',
+] as const;
+export type HostSurface = typeof hostSurfaces[number];
 // All supported features, including the baseline names accepted in older templates' `requires` lists. Since v1.0.0
 // additive extensions are appended here only, and templates using them declare them in `requires` (ADR 0007, 0008).
-export const capabilities = [
-  ...contract1Capabilities,
+const extensions = [
   // `memoize(fn)`: cache the result of a pure calculation with primitive arguments, frozen and bounded, for the
   // lifetime of the template in a render frame (#210).
   'memoize',
   // `picker: { choices: [...] }` on a layout family: one app-drawn segmented choice per variant tag (#541). A 1.0 build
   // does not know `choices`, so a template using it as its only picker form lists this in `requires`.
   'layout-family-choices',
+  ...hostSurfaces,
 ] as const;
+// The capabilities of a host that lacks some surfaces; with none missing, the full list the desktop app provides. A
+// template reads its host's list as `capabilities`, or lists a surface in `requires` to refuse a host without it.
+export function capabilitiesFor({ without = [] }: { without?: readonly HostSurface[] } = {}): readonly string[] {
+  return [...contract1Capabilities, ...extensions].filter((name) => !(without as readonly string[]).includes(name));
+}
+export const capabilities = capabilitiesFor() as readonly [...typeof contract1Capabilities, ...typeof extensions];
 export type Capability = typeof capabilities[number];

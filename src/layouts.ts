@@ -33,7 +33,11 @@ export type VariantChoice = { tag: string; options: Record<string, string> };
 // Each axis names its tag, a label for its control and each tag value; choosing a value picks the variant that has it
 // and the other axes' current values (`resolveVariant`).
 export type VariantAxis = VariantChoice & { label: string };
-export type LayoutFamilies = Record<string, { label: string; picker?: { label?: string; choice?: VariantChoice; choices?: ReadonlyArray<VariantAxis> } }>;
+export type LayoutFamilies = Record<string, { label: string; picker?: {
+  label?: string; choice?: VariantChoice; choices?: ReadonlyArray<VariantAxis>;
+  // The template's picker component (a flag in the editor's copy of the declaration); the layout rules ignore it.
+  component?: unknown;
+} }>;
 type FamilyPicker = NonNullable<LayoutFamilies[string]['picker']>;
 
 const own = <T,>(record: Record<string, T>, key: string) => Object.hasOwn(record, key) ? record[key] : undefined;
@@ -203,7 +207,7 @@ export function familyProblems(layouts: Layouts, families: LayoutFamilies = {}) 
         const first = named.get(key);
         if (first) {
           problems.push({ path: ['spreads', id, 'variant'], message: 'Layouts ' + first + ' and ' + id + ' of family ' + family + ' have the same ' +
-            choice.tag + ' (' + JSON.stringify(key) + '), so the family\'s choice cannot tell them apart. Use a component picker for more than one tag.' });
+            choice.tag + ' (' + JSON.stringify(key) + '), so the family\'s choice cannot tell them apart. Use choices for more than one tag.' });
         } else named.set(key, id);
       }
       // Among the values found: a variant without the tag must not match an option named "undefined".
@@ -801,13 +805,20 @@ export function shownLayoutStates(spread: SpreadState) {
   });
 }
 
+type PickedFamily = { label: string; picker?: Pick<FamilyPicker, 'label' | 'choice' | 'choices' | 'component'> } | undefined;
 // The axes a family's built-in picker chooses along: its one `choice` (labelled as the picker or the family), or its
-// multi-axis `choices`. Empty for a component picker or none.
-export function pickerAxes(family: { label: string; picker?: Pick<FamilyPicker, 'label' | 'choice' | 'choices'> } | undefined): VariantAxis[] {
+// multi-axis `choices`. Empty for a component-only picker or none; with a component beside them (`choices`) they are its fallback.
+export function pickerAxes(family: PickedFamily): VariantAxis[] {
   const picker = family?.picker;
   if (!picker) return [];
   if (picker.choices?.length) return picker.choices.map((axis) => ({ ...axis }));
   return picker.choice ? [{ ...picker.choice, label: picker.label ?? family!.label }] : [];
+}
+
+// Whether the desktop app draws the family's picker from its axes: it has them and no component. A component, with axes
+// beside it as the fallback for a host that cannot run it, is what the desktop app draws (ADR 0016).
+export function drawsAxes(family: PickedFamily) {
+  return !family?.picker?.component && pickerAxes(family).length > 0;
 }
 
 // What one axis's segmented control shows for the variant `current`: an option per axis value, each the variant choosing it

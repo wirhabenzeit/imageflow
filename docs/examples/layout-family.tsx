@@ -1,6 +1,6 @@
-// Choose photo grid variants with a picker.
+// Choose photo grid variants with a picker: a component for the desktop app, with the same choices declared as axes.
 import { box, Choice, defineTemplate, mm, p, printFormat, pt, Spread } from 'imageflow';
-import type { LayoutPickerProps, RenderContext } from 'imageflow';
+import type { LayoutPickerProps, RenderContext, VariantAxis } from 'imageflow';
 
 const format = printFormat({
   label: 'Example · 20 × 20 cm', trim: { width: mm(200), height: mm(200) },
@@ -42,10 +42,22 @@ function GridPicker({ variants, current, choose, find, readOnly }: LayoutPickerP
   </>;
 }
 
+// The same two choices, declared as `choices`. ImageFlow's desktop app draws GridPicker, which disables the missing
+// combination. An app that cannot run template components in its panel is to draw these axes instead and, for a
+// combination no variant has (3×3 with text), to pick the closest variant; no such app exists yet. Declare the axes
+// beside every component: a component alone would leave such an app with one variant. Write them as `choices`, not
+// `choice`: ImageFlow 1.0 rejects a component beside a `choice`. `component` with `choices` needs no `requires`: a 1.0
+// build ignores `choices` and draws the component, with a harmless warning that suggests renaming it to `choice`,
+// which must not be followed.
+const axes: VariantAxis[] = [
+  { tag: 'size', label: 'Grid size', options: { '2x2': '2 × 2', '3x3': '3 × 3' } },
+  { tag: 'text', label: 'Text box', options: { false: 'Photos only', true: 'With text' } },
+];
+
 export default defineTemplate({
   id: 'example-layout-family', version: '1.0.0', contract: 1,
   format,
-  layoutFamilies: { grid: { label: 'Photo grid', picker: { label: 'Photo grid', component: GridPicker } } },
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { label: 'Photo grid', component: GridPicker, choices: axes } } },
   spreads: ({ spread }) => ({
     grid4: spread({
       label: 'Grid 2×2', family: 'grid', variant: { size: '2x2', text: false },

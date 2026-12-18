@@ -75,7 +75,7 @@ import { ProjectFilesContext } from './Fields';
 import { centered, getCrop, orientationKey, orientationOf, orientedSize, orientedSource, placementIn, placementOf, setPlacement, turn, turnNotice } from './spread';
 import type { Placement, Turn } from './spread';
 import { continuedSpread, editorLayoutsAt, firstEditorLayouts, newEditorSpread, openingSpreadStates, readEdit, resolveEditPath } from './editing';
-import { describeLayoutChange, dragContent, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, pickerAxes, pickerFamily, stateLayout, swapContent, sheetLayoutLabel, swapPages, switchLayout } from './layouts';
+import { describeLayoutChange, dragContent, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, drawsAxes, pickerFamily, stateLayout, swapContent, sheetLayoutLabel, swapPages, switchLayout } from './layouts';
 import { Fields } from './Fields';
 import { Inspector } from './Inspector';
 import type { Edit } from './Inspector';
@@ -2598,7 +2598,7 @@ export function App() {
         open={openInspectorOwner}
         openTarget={openInspectorTarget} place={placeInspector} chooseLayout={chooseInspectorLayout} showSource={showInspectorSource} editCaption={editInspectorCaption} adopt={adoptSource}
         holdPreviews={(!render && !!lastReady) || awaitingFirstRender} targetsStale={targetsStale}
-        familyPicker={template && !coverActive && spread && layoutFamily && !awaitingFirstRender && (pickerAxes(template.layoutFamilies?.[layoutFamily]).length
+        familyPicker={template && !coverActive && spread && layoutFamily && !awaitingFirstRender && (drawsAxes(template.layoutFamilies?.[layoutFamily])
           ? <FamilyChoice template={template} spread={spread} page={selectedPage} family={layoutFamily} readOnly={!writable}
             blocked={previewNotice || undefined} chooseLayout={chooseInspectorLayout} />
           : <HeldPicker

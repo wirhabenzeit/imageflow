@@ -439,7 +439,12 @@ export type LayoutPickerProps = {
   find: (tags: VariantTags) => string | undefined;
   document: Values; format: ResolvedFormat; readOnly: boolean; commit: () => void; cancel: () => void;
 };
-// A family's picker is the app's own segmented choice by one variant tag (`choice`), or the template's `component`.
+// A family's picker is the app's own segmented choice by one variant tag (`choice`) or several (`choices`), or the template's
+// `component`. A component is an enhancement over the axes: with `choices` beside it, Electron draws the component and a
+// host that cannot run template components is to draw the axes instead (ADR 0016). Never beside `choice`: ImageFlow 1.0
+// requires exactly one of `choice` and `component`, so a 1.0 build would refuse that pair; the axes beside a component go
+// in `choices` (one axis for a single tag), which a 1.0 build ignores.
+const componentWithChoiceMessage = 'A picker cannot have a component beside a choice. Declare the axis as picker.choices with one axis beside the component, because ImageFlow 1.0 rejects a component beside a choice.';
 const variantChoice = z.object({
   tag: z.string().min(1),
   options: z.record(z.string(), z.string().min(1)).refine((options) => Object.keys(options).length >= 2, 'A choice offers at least two options.'),
@@ -453,7 +458,11 @@ const layoutFamily = z.object({
     component: z.custom<(props: LayoutPickerProps) => ReactNode>((value) => typeof value === 'function', 'Expected a picker component.').optional(),
     choice: variantChoice.optional(),
     choices: z.array(variantAxis).min(1, 'Choices name at least one axis.').optional(),
-  }).refine((picker) => [picker.component, picker.choice, picker.choices].filter(Boolean).length === 1, 'A picker has either a choice or a component; choices (several tags) count as a choice.').optional(),
+  }).superRefine((picker, context) => {
+    if (picker.choice && picker.choices) context.addIssue({ code: 'custom', message: 'A picker has either a choice (one tag) or choices (several tags), not both.' });
+    else if (picker.component && picker.choice) context.addIssue({ code: 'custom', message: componentWithChoiceMessage });
+    else if (!picker.component && !picker.choice && !picker.choices) context.addIssue({ code: 'custom', message: 'A picker has a choice, choices or a component.' });
+  }).optional(),
 });
 // A document editor owns some document parameters. Nodes marked only with those parameters open it, with the context
 // of the spread they are on. Its parameters get no control in the template controls.
@@ -580,21 +589,21 @@ function withSpans(template: unknown) {
 /** A template made for a later template contract: this app cannot run it, and says so as a newer book does. */
 export const newerContractMessage = (contract: number) => 'This template was made for a newer version of ImageFlow (template contract ' +
   contract + '; this version runs contract 1). Update ImageFlow to use it.';
-const missingCapabilitiesMessage = (missing: string[]) => 'This template requires ImageFlow features this app does not provide: ' +
-  missing.join(', ') + '. Update ImageFlow. This app provides: ' + capabilities.join(', ') + '.';
-const missingCapabilities = (required: unknown) => Array.isArray(required)
-  ? required.filter((name): name is string => typeof name === 'string' && !(capabilities as readonly string[]).includes(name)) : [];
+const missingCapabilitiesMessage = (missing: string[], host: readonly string[] = capabilities) => 'This template requires ImageFlow features this app does not provide: ' +
+  missing.join(', ') + '. Update ImageFlow. This app provides: ' + host.join(', ') + '.';
+const missingCapabilities = (required: unknown, host: readonly string[] = capabilities) => Array.isArray(required)
+  ? required.filter((name): name is string => typeof name === 'string' && !host.includes(name)) : [];
 /**
  * Why this app cannot run a template at all, when it was made for a later one: a later contract, or a capability this
- * app does not have. Asked before the declaration is checked (as `unsupportedBookMessage` is for a book), because such a
+ * app does not have (`host`: the capability list of the app shell, such as one without `picker-components`). Asked before the declaration is checked (as `unsupportedBookMessage` is for a book), because such a
  * template may declare what contract 1 does not know, and those findings would bury the one thing to do: update.
  */
-export function unsupportedTemplate(declared: unknown): { path: string; message: string } | undefined {
+export function unsupportedTemplate(declared: unknown, host: readonly string[] = capabilities): { path: string; message: string } | undefined {
   if (!plainRecord(declared)) return undefined;
   const { contract, requires } = declared;
   if (typeof contract === 'number' && Number.isInteger(contract) && contract > 1) return { path: 'contract', message: newerContractMessage(contract) };
-  const missing = missingCapabilities(requires);
-  return missing.length ? { path: 'requires', message: missingCapabilitiesMessage(missing) } : undefined;
+  const missing = missingCapabilities(requires, host);
+  return missing.length ? { path: 'requires', message: missingCapabilitiesMessage(missing, host) } : undefined;
 }
 export const templateSchema = z.preprocess(withSpans, z.object({
   id: identifier,
@@ -665,8 +674,10 @@ export const templateSchema = z.preprocess(withSpans, z.object({
   checkControls(context, parameters, controls, [...owners.keys()]);
 }).superRefine(({ spreads, layoutFamilies, requires }, context) => {
   for (const { path, message } of familyProblems(spreads, layoutFamilies)) context.addIssue({ code: 'custom', message, path });
-  // A 1.0 build ignores `choices` and would say only "A picker has either a choice or a component". Listing the capability
-  // makes such a build refuse the template as one for a newer app (`unsupportedTemplate`), so require it.
+  // A 1.0 build ignores `choices` and would say only that a picker needs a choice or a component. Listing the capability
+  // makes such a build refuse the template as one for a newer app (`unsupportedTemplate`), so require it. With a component
+  // beside them, `choices` need no entry: a 1.0 build draws the component and ignores the extra key (with the warning
+  // that it does not know `choices`, which suggests renaming it to `choice`; the rename would make the template fail there).
   for (const [id, { picker }] of Object.entries(layoutFamilies ?? {})) {
     if (picker?.choices && !picker.choice && !picker.component && !requires?.includes('layout-family-choices')) {
       context.addIssue({ code: 'custom', path: ['layoutFamilies', id, 'picker', 'choices'],
@@ -803,7 +814,7 @@ export type TemplateDeclaration = {
   controls?: ControlItem[];
   layoutFamilies?: Record<string, { label: string; picker?: { label?: string } & (
     { choice: { tag: string; options: Record<string, string> }; choices?: never; component?: never } |
-    { choices: ReadonlyArray<{ tag: string; label: string; options: Record<string, string> }>; choice?: never; component?: never } |
+    { choices: ReadonlyArray<{ tag: string; label: string; options: Record<string, string> }>; choice?: never; component?: (props: LayoutPickerProps) => ReactNode } |
     { component: (props: LayoutPickerProps) => ReactNode; choice?: never; choices?: never }) }>;
   spreads: Record<string, DeclaredSpread> | ((tools: { spread: typeof spreadBuilder; page: typeof pageBuilder }) => Record<string, DeclaredSpread>);
   openingSpreads?: import('./editing').OpeningSpreadInput[];
@@ -838,7 +849,9 @@ export function templateInfo(template: Template): TemplateInfo {
       [id, { ...(label ? { label } : {}), parameters, presentation }])) } : {}),
     ...(template.network?.length ? { network: [...new Set(template.network)] } : {}),
     layoutFamilies: Object.fromEntries(Object.entries(template.layoutFamilies ?? {}).map(([id, { label, picker }]) => [id, {
-      label, ...(picker ? { picker: { ...(picker.label ? { label: picker.label } : {}), ...(picker.choice ? { choice: picker.choice } : {}), ...(picker.choices ? { choices: picker.choices } : {}) } } : {}),
+      // `component: true` says a component exists (it stays in the render frame): the editor draws it over the axes.
+      label, ...(picker ? { picker: { ...(picker.label ? { label: picker.label } : {}), ...(picker.choice ? { choice: picker.choice } : {}), ...(picker.choices ? { choices: picker.choices } : {}),
+        ...(picker.component ? { component: true as const } : {}) } } : {}),
     }])),
     // Functions (render, editor components) stay in the render frame; the editor gets plain declarations.
     spreads: Object.fromEntries(Object.entries(template.spreads).map(([id, { render: _render, anchors: _anchors, credits: _credits, title: _title, elements, ...info }]) => [id, {

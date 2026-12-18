@@ -192,7 +192,8 @@ defineTemplate({ id: 't', version: '1', contract: 1, format, layoutFamilies: { g
   four: { label: '2×2', family: 'grid', render: () => <Spread /> },
   nine: { label: '3×3', family: 'grids', render: () => <Spread /> },
 } });
-// A picker may instead be the app's own choice by one tag: plain data, and never both a choice and a component.
+// A picker may instead be the app's own choice by one tag: plain data. A component does not stand beside a `choice`:
+// ImageFlow 1.0 requires exactly one of the two. It goes with `choices`, with one axis for a single tag.
 defineTemplate({ id: 't', version: '1', contract: 1, format,
   layoutFamilies: { grid: { label: 'Photo grid', picker: { label: 'Grid size', choice: { tag: 'size', options: { '2x2': '2 × 2', '3x3': '3 × 3' } } } } },
   spreads: ({ spread }) => ({
@@ -201,8 +202,17 @@ defineTemplate({ id: 't', version: '1', contract: 1, format,
   }) });
 defineTemplate({ id: 't', version: '1', contract: 1, format,
   // @ts-expect-error
-  layoutFamilies: { grid: { label: 'Photo grid', picker: { choice: { tag: 'size', options: {} }, component: GridPicker } } },
-  spreads: ({ spread }) => ({ four: spread({ label: '2×2', family: 'grid', render: () => <Spread /> }) }) });
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { choice: { tag: 'size', options: { '2x2': '2 × 2', '3x3': '3 × 3' } }, component: GridPicker } } },
+  spreads: ({ spread }) => ({
+    four: spread({ label: '2×2', family: 'grid', variant: { size: '2x2' }, render: () => <Spread /> }),
+    nine: spread({ label: '3×3', family: 'grid', variant: { size: '3x3' }, render: () => <Spread /> }),
+  }) });
+defineTemplate({ id: 't', version: '1', contract: 1, format,
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { component: GridPicker, choices: [{ tag: 'size', label: 'Grid size', options: { '2x2': '2 × 2', '3x3': '3 × 3' } }] } } },
+  spreads: ({ spread }) => ({
+    four: spread({ label: '2×2', family: 'grid', variant: { size: '2x2' }, render: () => <Spread /> }),
+    nine: spread({ label: '3×3', family: 'grid', variant: { size: '3x3' }, render: () => <Spread /> }),
+  }) });
 defineTemplate({ id: 't', version: '1', contract: 1, format,
   // @ts-expect-error
   layoutFamilies: { grid: { label: 'Photo grid', picker: { choice: { tag: 'size', options: { a: 1 } } } } },
@@ -217,14 +227,20 @@ defineTemplate({ id: 't', version: '1', contract: 1, format, requires: ['layout-
     four: spread({ label: '2×2', family: 'grid', variant: { size: '2x2', style: 'plain' }, render: () => <Spread /> }),
     nine: spread({ label: '3×3', family: 'grid', variant: { size: '3x3', style: 'plain' }, render: () => <Spread /> }),
   }) });
-// A picker has one form for now: not choices with a choice or a component.
+// A picker has one set of axes: not a choice with choices. A component may go with `choices` (it then needs no `requires`:
+// a 1.0 build ignores the key and draws the component).
+defineTemplate({ id: 't', version: '1', contract: 1, format,
+  layoutFamilies: { grid: { label: 'Photo grid', picker: { component: GridPicker, choices: [
+    { tag: 'size', label: 'Size', options: { '2x2': '2 × 2', '3x3': '3 × 3' } },
+    { tag: 'style', label: 'Style', options: { plain: 'Plain', framed: 'Framed' } },
+  ] } } },
+  spreads: ({ spread }) => ({
+    four: spread({ label: '2×2', family: 'grid', variant: { size: '2x2', style: 'plain' }, render: () => <Spread /> }),
+    nine: spread({ label: '3×3', family: 'grid', variant: { size: '3x3', style: 'plain' }, render: () => <Spread /> }),
+  }) });
 defineTemplate({ id: 't', version: '1', contract: 1, format,
   // @ts-expect-error
   layoutFamilies: { grid: { label: 'Photo grid', picker: { choices: [{ tag: 'size', label: 'Size', options: {} }], choice: { tag: 'size', options: {} } } } },
-  spreads: ({ spread }) => ({ four: spread({ label: '2×2', family: 'grid', render: () => <Spread /> }) }) });
-defineTemplate({ id: 't', version: '1', contract: 1, format,
-  // @ts-expect-error
-  layoutFamilies: { grid: { label: 'Photo grid', picker: { choices: [{ tag: 'size', label: 'Size', options: {} }], component: GridPicker } } },
   spreads: ({ spread }) => ({ four: spread({ label: '2×2', family: 'grid', render: () => <Spread /> }) }) });
 // Every axis names its control, and its options are strings.
 defineTemplate({ id: 't', version: '1', contract: 1, format,

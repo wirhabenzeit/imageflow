@@ -334,10 +334,19 @@ test('layout families: a built-in choice picker names one option per variant by 
   assert.match(problems(parse({ four: { ...grid(), variant: { size: '2x2', text: true } }, nine: { ...grid(), variant: { size: '2x2', text: false } } },
     choice({ '2x2': '2 × 2', '3x3': '3 × 3' }))).join('\n'), /^spreads\.nine\.variant: Layouts four and nine of family grid have the same size \("2x2"\)/m);
   assert.match(problems(parse({ four: grid('2x2'), nine: grid('3x3') }, choice({ '2x2': '2 × 2' }))).join('\n'), /A choice offers at least two options/);
-  assert.match(problems(parse({ four: grid('2x2'), nine: grid('3x3') },
-    { grid: { label: 'Photo grid', picker: { choice: { tag: 'size', options }, component: () => null } } })).join('\n'), /A picker has either a choice or a component/);
+  // A component stands beside `choices`, never beside `choice`: ImageFlow 1.0 requires exactly one of `choice` and `component`, so a
+  // 1.0 build would refuse that pair. One axis in `choices` declares a single tag; its axes are checked all the same.
+  const component = () => null;
+  const withComponent = (spreads: Record<string, unknown>) => parse(spreads, { grid: { label: 'Photo grid',
+    picker: { component, choices: [{ tag: 'size', label: 'Grid size', options }] } } });
+  const both = withComponent({ four: grid('2x2'), nine: grid('3x3') });
+  assert.ok(both.success, problems(both).join('\n'));
+  assert.match(problems(withComponent({ four: grid('2x2'), nine: grid('4x4') })).join('\n'),
+    /^layoutFamilies\.grid\.picker\.choices\.0\.options: Family grid's Grid size choice names no option for size: "4x4" \(layout nine\)/m);
+  const rejected = parse({ four: grid('2x2'), nine: grid('3x3') }, { grid: { label: 'Photo grid', picker: { choice: { tag: 'size', options }, component } } });
+  assert.deepEqual(problems(rejected), ['layoutFamilies.grid.picker: A picker cannot have a component beside a choice. Declare the axis as picker.choices with one axis beside the component, because ImageFlow 1.0 rejects a component beside a choice.']);
   assert.match(problems(parse({ four: grid('2x2'), nine: grid('3x3') }, { grid: { label: 'Photo grid', picker: { label: 'Grid size' } } })).join('\n'),
-    /A picker has either a choice or a component/);
+    /A picker has a choice, choices or a component/);
 });
 
 test('layout families: multi-axis choices pick the variant by every axis tag', async () => {
@@ -368,12 +377,21 @@ test('layout families: multi-axis choices pick the variant by every axis tag', a
   assert.match(problems(parse(all, [])).join('\n'), /Choices name at least one axis/);
   assert.match(problems(templateSchema.safeParse({ id: 't', version: '1', contract: 1, format, spreads: all, requires: ['layout-family-choices'],
     layoutFamilies: { photo: { label: 'Photo', picker: { choice: { tag: 'size', options: axes[0].options }, choices: axes } } } })).join('\n'),
-    /A picker has either a choice or a component/);
-  // A template whose picker is `choices` lists the capability: a 1.0 build ignores `choices` and would only say that a picker
-  // needs a choice or a component. The message names the fix; with it listed, a build without the capability asks for an update.
+    /A picker has either a choice \(one tag\) or choices \(several tags\), not both/);
+  // A template whose picker is `choices` alone lists the capability: a 1.0 build ignores `choices` and would only say that a
+  // picker needs a choice or a component. The message names the fix; with it listed, a build without the capability asks for an update.
   const unrequired = templateSchema.safeParse({ id: 't', version: '1', contract: 1, format, layoutFamilies: { photo: { label: 'Photo', picker: { choices: axes } } }, spreads: all });
   assert.match(problems(unrequired).join('\n'), /layoutFamilies\.photo\.picker\.choices: Family photo's picker uses choices.*Add 'layout-family-choices' to the template's requires/);
   assert.ok(parse(all).success);
+  // With a component beside them the axes are its fallback, and a 1.0 build draws the component: no `requires` entry. The
+  // axes are checked as without a component.
+  const component = () => null;
+  const enhanced = (choices: unknown, spreads: Record<string, unknown> = all) => templateSchema.safeParse({ id: 't', version: '1', contract: 1, format,
+    layoutFamilies: { photo: { label: 'Photo', picker: { component, choices } } }, spreads });
+  assert.ok(enhanced(axes).success, problems(enhanced(axes) as never).join('\n'));
+  assert.match(problems(enhanced(axes, { ...all, lf: photo('l', 'rounded') }) as never).join('\n'), /choices\.1\.options: Family photo's Style choice names no option for style: "rounded" \(layout lf\)/);
+  assert.match(problems(enhanced(axes, { ...all, lf: photo('l', 'plain') }) as never).join('\n'), /Layouts lp and lf of family photo have the same size and style/);
+  assert.match(problems(enhanced([]) as never).join('\n'), /Choices name at least one axis/);
   const { unsupportedTemplate } = await import('../src/template');
   const { capabilities } = await import('../src/runtime-exports');
   assert.ok((capabilities as readonly string[]).includes('layout-family-choices'));
@@ -388,6 +406,12 @@ test('layout families: multi-axis choices pick the variant by every axis tag', a
   assert.deepEqual(pickerAxes({ label: 'Photo', picker: { choices: axes } }).map(({ tag }) => tag), ['size', 'style']);
   assert.deepEqual(pickerAxes({ label: 'Photo', picker: { label: 'Grid size', choice: axes[0] } }).map(({ label, tag }) => [label, tag]), [['Grid size', 'size']]);
   assert.deepEqual(pickerAxes({ label: 'Photo', picker: {} }), []);
+  // A component beside the axes: the axes stay (they are the fallback), but the desktop app draws the component.
+  const { drawsAxes } = await import('../src/layouts');
+  assert.deepEqual(pickerAxes({ label: 'Photo', picker: { component: true, choices: axes } }).map(({ tag }) => tag), ['size', 'style']);
+  assert.deepEqual([{ choices: axes }, { choice: axes[0] }, { component: true, choices: axes }, { component: true }, {}].map((picker) => drawsAxes({ label: 'Photo', picker })),
+    [true, true, false, false, false]);
+  assert.equal(drawsAxes(undefined), false);
   // Choosing a value of one axis keeps the other's current value; without such a variant, the closest.
   const layouts = Object.fromEntries(Object.entries(all).map(([id, layout]) => [id, { ...layout, span: 'spread' as const, boxes: {}, elements: {}, parameters: {} }]));
   assert.equal(resolveVariant(layouts as never, 'photo', 'sp', 'size', 'l'), 'lp');
@@ -431,10 +455,12 @@ test('templateInfo reports families and each layout\'s family and tags, without 
       a: { label: 'A', family: 'pairs', render }, b: { label: 'B', family: 'pairs', render },
     } });
   const info = templateInfo(chooseFormat(parsed));
-  assert.deepEqual(info.layoutFamilies, { grid: { label: 'Photo grid', picker: { label: 'Grid size' } }, pairs: { label: 'Pairs' } });
+  // The component itself stays in the render frame; the editor learns only that one exists.
+  assert.deepEqual(info.layoutFamilies, { grid: { label: 'Photo grid', picker: { label: 'Grid size', component: true } }, pairs: { label: 'Pairs' } });
   assert.equal(info.spreads.nine.family, 'grid');
   assert.deepEqual(info.spreads.nine.variant, { size: 3 });
-  assert.equal(JSON.stringify(info).includes('component'), false);
+  // Plain data: it survives structured cloning, which refuses a function.
+  assert.doesNotThrow(() => structuredClone(info));
   // A built-in choice is plain data, so the editor draws it itself.
   const chosen = templateInfo(chooseFormat(templateSchema.parse({ id: 't', version: '1', contract: 1, format,
     layoutFamilies: { grid: { label: 'Photo grid', picker: { label: 'Grid size', choice: { tag: 'size', options: { 2: '2 × 2', 3: '3 × 3' } } } } },
@@ -547,4 +573,166 @@ test('an unknown property of a photo box, a Markdown box or a photo set is repor
   const unknown = declarationWarnings(declared).filter(({ code }) => code === 'declaration-unknown-property').map(({ path }) => path);
   assert.deepEqual(unknown.sort(), ['spreads.main.boxes.body.flowOder', 'spreads.main.boxes.hero.lable', 'spreads.main.boxes.hero.parameters.caption.defualt',
     'spreads.main.boxes.phones.maxx', 'spreads.main.boxes.phones.parameters.caption.defualt']);
+});
+
+test('layout families: the editor gets the axes and a flag that a component exists, never the component', () => {
+  const render = () => null;
+  const photo = (size: string) => ({ label: 'Photo', family: 'photo', render, variant: { size } });
+  const axis = { tag: 'size', label: 'Size', options: { s: 'Small', l: 'Large' } };
+  const info = (picker: Record<string, unknown>) => {
+    const parsed = templateSchema.safeParse({ id: 't', version: '1', contract: 1, format, requires: ['layout-family-choices'],
+      layoutFamilies: { photo: { label: 'Photo', picker } }, spreads: { s: photo('s'), l: photo('l') } });
+    assert.ok(parsed.success, parsed.success ? '' : parsed.error.issues.map(({ message }) => message).join('\n'));
+    return templateInfo(parsed.data as never).layoutFamilies?.photo.picker;
+  };
+  assert.deepEqual(info({ component: () => null, choices: [axis] }), { component: true, choices: [axis] });
+  assert.deepEqual(info({ label: 'Size', choice: { tag: 'size', options: axis.options } }), { label: 'Size', choice: { tag: 'size', options: axis.options } });
+  assert.deepEqual(info({ component: () => null }), { component: true });
+  assert.deepEqual(info({ choices: [axis] }), { choices: [axis] });
+  // The editor gets the declaration across a structured clone, which a function would break: the component is a flag only.
+  const cloned = structuredClone(info({ component: () => null, choices: [axis] }));
+  assert.deepEqual(cloned, { component: true, choices: [axis] });
+  assert.equal(cloned?.component, true);
+});
+
+test('a component beside choices loads on a 1.0 build, and a component beside a choice does not', async () => {
+  const { z } = await import('zod');
+  // The picker of ImageFlow 1.0, frozen (v1.0.0 src/template.tsx): `choices` is not a key it knows, so it is dropped, and
+  // exactly one of `choice` and `component` must remain.
+  const picker10 = z.object({
+    label: z.string().min(1).optional(),
+    component: z.custom<() => null>((value) => typeof value === 'function').optional(),
+    choice: z.object({ tag: z.string().min(1), options: z.record(z.string(), z.string().min(1)) }).strict().optional(),
+  }).refine((picker) => !!picker.component !== !!picker.choice, 'A picker has either a choice or a component.');
+  const options = { s: 'Small', l: 'Large' };
+  const choice = { tag: 'size', options };
+  const choices = [{ tag: 'size', label: 'Size', options }];
+  const component = () => null;
+  // The recommended form: the extra key is dropped and the component remains.
+  const recommended = picker10.safeParse({ label: 'Size', component, choices });
+  assert.ok(recommended.success);
+  assert.equal(recommended.data.component, component);
+  assert.equal('choices' in recommended.data, false);
+  // The rejected form, and the 1.0 forms that stay valid.
+  assert.equal(picker10.safeParse({ label: 'Size', component, choice }).success, false);
+  assert.ok(picker10.safeParse({ component }).success);
+  assert.ok(picker10.safeParse({ choice }).success);
+  // 1.0 warns of the unknown key and suggests renaming it: the suggestion must not be followed.
+  assert.equal(closest('choices', ['label', 'component', 'choice']), 'choice');
+  // This build agrees with 1.0 on all three forms, and gives the pair that 1.0 rejects its own explanation.
+  const render = () => null;
+  const photo = (size: string) => ({ label: 'Photo', family: 'photo', render, variant: { size } });
+  const loads = (picker: Record<string, unknown>) => templateSchema.safeParse({ id: 't', version: '1', contract: 1, format, layoutFamilies: { photo: { label: 'Photo', picker } },
+    spreads: { s: photo('s'), l: photo('l') } }).success;
+  assert.equal(loads({ component, choices }), picker10.safeParse({ component, choices }).success);
+  assert.equal(loads({ component, choice }), picker10.safeParse({ component, choice }).success);
+  assert.equal(loads({ component }), picker10.safeParse({ component }).success);
+  assert.equal(loads({ choice }), picker10.safeParse({ choice }).success);
+});
+
+test('a picker with a component and choices is drawn as the component, and reports the axes', async () => {
+  const { drawsAxes, pickerAxes } = await import('../src/layouts');
+  const render = () => null;
+  const photo = (size: string) => ({ label: 'Photo', family: 'photo', render, variant: { size } });
+  const axis = { tag: 'size', label: 'Size', options: { s: 'Small', l: 'Large' } };
+  const parsed = templateSchema.safeParse({ id: 't', version: '1', contract: 1, format,
+    layoutFamilies: { photo: { label: 'Photo', picker: { component: () => null, choices: [axis] } } }, spreads: { s: photo('s'), l: photo('l') } });
+  assert.ok(parsed.success, parsed.success ? '' : parsed.error.issues.map(({ message }) => message).join('\n'));
+  const family = templateInfo(parsed.data as never).layoutFamilies?.photo;
+  assert.deepEqual(family?.picker, { component: true, choices: [axis] });
+  // The desktop app draws the component; the axes beside it are for a host without components.
+  assert.equal(drawsAxes(family), false);
+  assert.deepEqual(pickerAxes(family), [axis]);
+});
+
+test('a picker that is a component only is warned about; one with axes, or a built-in one, is not', () => {
+  const render = () => null;
+  const photo = (size: string) => ({ label: 'Photo', family: 'photo', render, variant: { size } });
+  const options = { s: 'Small', l: 'Large' };
+  const warned = (picker: Record<string, unknown>) => declarationWarnings({ id: 't', version: '1', contract: 1, format,
+    layoutFamilies: { photo: { label: 'Photo', picker } }, spreads: { s: photo('s'), l: photo('l') } })
+    .filter(({ code }) => code === 'declaration-picker-component-only');
+  const [only] = warned({ component: () => null });
+  assert.equal(only.path, 'layoutFamilies.photo.picker');
+  assert.deepEqual(only.details, { family: 'photo' });
+  assert.match(only.message, /the picker of family Photo is a component only\. Apps that draw their own controls can show only one variant of the family\./);
+  assert.match(only.suggestion, /Declare the axes .* as picker\.choices/);
+  assert.deepEqual(warned({ component: () => null, choices: [{ tag: 'size', label: 'Size', options }] }), []);
+  assert.deepEqual(warned({ choice: { tag: 'size', options } }), []);
+});
+
+test('a host without a surface gets a warning for what degrades; the desktop app gets none', async () => {
+  const { hostSurfaceWarnings } = await import('../src/declaration-check');
+  const { capabilities, capabilitiesFor, hostSurfaces, contract1Capabilities } = await import('../src/runtime-exports');
+  const render = () => null;
+  const component = () => null;
+  const options = { s: 'Small', l: 'Large' };
+  const photo = (size: string) => ({ label: 'Photo', family: 'photo', render, variant: { size } });
+  const editor = { label: 'Pick days', parameters: ['days', 'mode'], component, presentation: 'dialog' as const };
+  const declared = {
+    id: 't', version: '1', contract: 1, format,
+    layoutFamilies: {
+      photo: { label: 'Photo', picker: { component, choices: [{ tag: 'size', label: 'Size', options }] } },
+      single: { label: 'Single', picker: { component } },
+      plain: { label: 'Plain', picker: { choice: { tag: 'size', options } } },
+    },
+    parameters: { days: p.string({ label: 'Days', default: '' }), mode: p.string({ label: 'Mode', default: '' }) },
+    editors: { calendar: editor },
+    spreads: { s: photo('s'), l: photo('l'), map: { label: 'Map', render, elements: { pin: { label: 'Pin', parameters: { x: p.number({ label: 'X', default: 0 }) },
+      editor: { parameters: ['x'], spread: ['zoom'], component, presentation: 'inline' as const } }, plain: { label: 'Plain', parameters: {} } } } },
+  };
+  // The desktop app has every surface, so the check finds nothing; so does the list `declarationWarnings` defaults to.
+  assert.deepEqual(hostSurfaceWarnings(declared, capabilities), []);
+  assert.deepEqual(declarationWarnings(declared).filter(({ code }) => code.startsWith('declaration-host-')), []);
+  // The surfaces are the last capabilities, after the contract-1 baseline, and `capabilitiesFor` only removes what is named.
+  assert.deepEqual(capabilitiesFor(), capabilities);
+  assert.deepEqual(hostSurfaces, ['picker-components', 'panel-editors']);
+  assert.ok(hostSurfaces.every((name) => capabilities.includes(name) && !(contract1Capabilities as readonly string[]).includes(name)));
+  assert.deepEqual(capabilitiesFor({ without: ['panel-editors'] }), capabilities.filter((name) => name !== 'panel-editors'));
+  assert.deepEqual(capabilitiesFor({ without: [...hostSurfaces] }), capabilities.filter((name) => !(hostSurfaces as readonly string[]).includes(name)));
+  // A host without picker components: a family with axes shows them, one without reaches one variant; a built-in picker is unaffected.
+  const noPickers = hostSurfaceWarnings(declared, capabilitiesFor({ without: ['picker-components'] }));
+  assert.deepEqual(noPickers.map(({ code, path, details }) => [code, path, details.shown]), [
+    ['declaration-host-picker', 'layoutFamilies.photo.picker', 'choices'], ['declaration-host-picker', 'layoutFamilies.single.picker', 'none']]);
+  assert.match(noPickers[0].message, /does not draw picker components\. The picker of family Photo is shown as its declared choices\./);
+  assert.match(noPickers[1].message, /The picker of family Single is not shown, so only one variant of the family is reachable\./);
+  // A host without panel editors: each document and element editor, named, with the parameters it owns.
+  const noEditors = hostSurfaceWarnings(declared, capabilitiesFor({ without: ['panel-editors'] }));
+  assert.deepEqual(noEditors.map(({ code, path, details }) => [code, path, details.parameters]), [
+    ['declaration-host-editor', 'editors.calendar', 'days, mode'],
+    ['declaration-host-editor', 'spreads.map.elements.pin.editor', 'x, zoom (layout)']]);
+  assert.match(noEditors[0].message, /The document editor calendar owns days, mode, which are shown as generated controls\./);
+  assert.match(noEditors[1].message, /The editor of element pin in layout map owns x, zoom \(layout\), which are shown as generated controls\./);
+  // Both missing: both lists, in the same order; the warnings flow through declarationWarnings for a given host.
+  const bare = capabilitiesFor({ without: [...hostSurfaces] });
+  assert.equal(hostSurfaceWarnings(declared, bare).length, 4);
+  assert.equal(check(declared, templateSchema as unknown as Schema, bare).filter(({ code }) => code.startsWith('declaration-host-')).length, 4);
+  // Other declarations are unaffected: no editors, no families, no findings.
+  assert.deepEqual(hostSurfaceWarnings({ id: 't', version: '1', contract: 1, format, spreads: { s: photo('s') } }, bare), []);
+  assert.deepEqual(hostSurfaceWarnings(undefined, bare), []);
+});
+
+test('a host without surfaces still lists layout-family-choices, which a template reads to tell a build that knows the surface names', async () => {
+  const { capabilitiesFor, hostSurfaces, contract1Capabilities } = await import('../src/runtime-exports');
+  const bare = capabilitiesFor({ without: [...hostSurfaces] });
+  // The test the docs give: a build without `layout-family-choices` predates the names (1.0 does), so an absent surface is unknown there.
+  const hasSurface = (host: readonly string[], name: string) => !host.includes('layout-family-choices') || host.includes(name);
+  assert.equal(hasSurface(capabilitiesFor(), 'picker-components'), true);
+  assert.equal(hasSurface(bare, 'picker-components'), false);
+  assert.equal(hasSurface(contract1Capabilities, 'picker-components'), true);
+  assert.equal(hasSurface(contract1Capabilities, 'panel-editors'), true);
+  // The surface names come after `layout-family-choices`, so a build that lists them lists it.
+  const all = capabilitiesFor();
+  for (const name of hostSurfaces) assert.ok(all.indexOf(name) > all.indexOf('layout-family-choices'));
+});
+
+test('a template can require a host surface, and a host without it refuses the template as one for a newer app', async () => {
+  const { capabilitiesFor } = await import('../src/runtime-exports');
+  const bare = capabilitiesFor({ without: ['picker-components'] });
+  for (const name of ['picker-components', 'panel-editors']) assert.equal(unsupportedTemplate({ contract: 1, requires: [name] }), undefined);
+  assert.equal(unsupportedTemplate({ contract: 1, requires: ['panel-editors'] }, bare), undefined);
+  const refused = unsupportedTemplate({ contract: 1, requires: ['memoize', 'picker-components'] }, bare);
+  assert.equal(refused?.path, 'requires');
+  assert.match(refused!.message, /^This template requires ImageFlow features this app does not provide: picker-components\. Update ImageFlow\. This app provides: anchors, /);
+  assert.ok(!refused!.message.includes('provides: ' + capabilitiesFor().join(', ')));
 });
