@@ -23,7 +23,9 @@ type Value = Values[string];
 const scopeLabel = { spread: '', cover: '', document: 'Book', element: '', box: '' } as const;
 
 // Fields for parameters marked on a node, saved as each is applied, for places that show them beside another
-// editor (the selected photo's toolbar).
+// editor (the selected photo's toolbar). Not drawn from the model's `marked` section: that leaves out a parameter an
+// element editor owns and puts another box's or element's parameters in a section of its own, in its `controls` order
+// and with its labels, whereas every path named here is one plain field, which is what this has always shown.
 export function MarkedFields({ project, spread, template, edits, edit, compact = false, page }: {
   page?: PageSide; compact?: boolean; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; edit: (change: Edit, notice?: string) => void;
 }) {

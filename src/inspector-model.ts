@@ -31,9 +31,9 @@ import type { PageSide, Project, SpreadState, Values } from './project';
 //
 // Conditions. A section holds its FULL tree: a node whose `when` fails for the saved values is still in it, with its
 // condition kept as data, together with the section's resolved `values`. `visibleControls(section.nodes, values)` is the
-// tree to show now, which is what the Electron Inspector (`Fields`: saved values) shows; the edit popover evaluates the
-// same tree against values with its unsaved drafts laid over them (`arrange`). A host that re-evaluates as the user edits
-// never has to ask for a new model to reveal a control.
+// tree to show now, which is what the Electron Inspector (`ModelFields`: saved values) shows; the edit popover evaluates
+// the same tree against values with its unsaved drafts laid over them (`editBlocks`, `withDrafts`). A host that
+// re-evaluates as the user edits never has to ask for a new model to reveal a control.
 //
 // Custom editors. The parameters an editor owns are left out of the normal sections, as the editor itself shows them, and
 // returned again as `editor-fallback` sections of generated controls. Whether a host draws them is its decision, from its
@@ -206,6 +206,9 @@ function mapTree<L, G>(tree: readonly ControlTree[], leaf: (node: Extract<Contro
 }
 
 /**
+ * The edit popover's arrangement before it was drawn from the model; the model and `editBlocks` give the same fields and
+ * order, which the tests hold them to. Kept as the plain reading of the rules below.
+ *
  * Orders the targets of a node for display. A box's or element's own parameters follow its `controls` (order, groups,
  * labels, conditions on the current values, with `drafts`, values not saved yet, laid over them); parameters it leaves
  * out are not shown. Other marked parameters, such as a spread heading on a ctx.Text node, are explicit requests to edit
