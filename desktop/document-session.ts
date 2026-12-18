@@ -2460,7 +2460,7 @@ export class DocumentSession {
     // A book with an exterior cover can have it on the proof's first sheet, the whole wrap with its folds (F-061): one
     // whose format has a cover and whose cover has a layout, as the editor last reported (coverBoxIds), not a cover state
     // kept from another format.
-    const choice = opened.project.cover && this.menuState?.coverBoxIds
+    const choice = this.menuState?.coverBoxIds
       ? await showSavePanel<[ProofDensity, boolean]>(owner, panel, density, { label: 'Include cover', value: DocumentSession.proofCover })
       : await showSavePanel<[ProofDensity]>(owner, panel, density);
     if (!choice || owner.isDestroyed() || job.signal.aborted) return null;
@@ -2478,7 +2478,7 @@ export class DocumentSession {
     const id = randomUUID();
     this.renders.set(id, { book: this.marked(book), mode: 'export', network: () => this.originsFor(book), pictures: this.previewPictures });
     // The cover renders on its own, as Export Cover PDF's does, from the same book and renditions.
-    const coverId = withCover && book.project.cover ? randomUUID() : undefined;
+    const coverId = withCover && this.menuState?.coverBoxIds ? randomUUID() : undefined;
     if (coverId) this.renders.set(coverId, { book: this.marked(book), mode: 'export', network: () => this.originsFor(book), pictures: this.previewPictures });
     // Cancel stops an export at any stage.
     const dock = this.dockProgress?.(owner);

@@ -14,6 +14,7 @@ import { removeFromBook, storedLayouts } from './source-removal';
 import { assetUsage } from './asset-usage';
 import { closestIds } from './closest-ids';
 import { coverLayoutsFor } from './cover';
+import { storedCover, withDefaultCover } from './default-cover';
 import type { LayoutState, PageSide, ProjectFiles, SpreadState, Values } from './project';
 import { maxZoom, orientationOf, reorient, setPlacement } from './spread';
 import { insertionProblem, spreadOrder } from './spread-order';
@@ -209,7 +210,10 @@ export function applyProjectCommands(
     throw new ProjectCommandError('INVALID_OPERATION', issue.message,
       typeof issue.path[0] === 'number' ? issue.path[0] : undefined);
   }
-  const next: ProjectFiles = { project: structuredClone(files.project), photoIndex: structuredClone(files.photoIndex) };
+  // A book whose format offers an exterior cover always has one (withDefaultCover): the commands see it, so cover commands
+  // need no cover layout chosen first. What is returned goes through storedCover, so the cover is written only if a
+  // command changed it.
+  const next: ProjectFiles = { project: withDefaultCover(structuredClone(files.project), template), photoIndex: structuredClone(files.photoIndex) };
   const { project, photoIndex } = next;
   const references: Record<string, string> = {};
   const changes: string[] = [];
@@ -469,6 +473,10 @@ export function applyProjectCommands(
           project.format = operation.format;
           changed('Selected print format ' + operation.format, allSpreads(), true);
         }
+        // The new format's cover: one it offers gets an empty one if the book had none, and a cover in a layout this format
+        // lacks shows its first, keeping its content. Where the result is what the saved book completes to, it stays unwritten.
+        project.cover = withDefaultCover(project, template).cover;
+        if (project.cover === undefined) delete project.cover;
         break;
       case 'set_parameter': {
         const { spread, target, values } = parameterTarget(operation);
@@ -890,6 +898,7 @@ export function applyProjectCommands(
     operationIndex++;
   }
   const renumbered = renumberedSpreads(files.project.spreads, template.format, project.spreads, format, template.spreads, affected);
+  next.project = storedCover(next.project, files.project, template);
   return { files: next, changes, ...(unchanged.length ? { unchanged } : {}), affectedSpreads: inBookOrder(affected, files.project.spreads, project.spreads),
     ...(renumbered ? { renumbered } : {}), ...(affectedCover ? { affectedCover: true as const } : {}),
     ...(removedSources ? { removedSources: true as const } : {}), references, reflow };

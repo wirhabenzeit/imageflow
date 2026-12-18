@@ -4,10 +4,16 @@ import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import type { TestContext } from 'node:test';
+import * as React from 'react';
+import * as jsx from 'react/jsx-runtime';
 import { loadProject } from '../desktop/project';
 import { configureSourceStore, SourceStore } from '../desktop/source-store';
+import { withDefaultCover } from '../src/default-cover';
 import { bookFormatVersion, projectSchema } from '../src/project';
+import { applyProjectCommands } from '../src/project-commands';
+import { chooseFormat, normalizeTemplate, runtime, templateInfo, templateSchema } from '../src/template';
 
 // The compatibility books (tests/compat/README.md) keep opening with the current app without being rewritten.
 // Rendering, checking and exporting them is covered by scripts/smoke-compat-books.mjs in the desktop suite.
@@ -68,6 +74,37 @@ for (const name of names) {
     assert.deepEqual(book.assets.warnings ?? [], []);
     assert.equal(book.templateHash, book.project.template.hash);
     assert.deepEqual(await contents(folder), before);
+  });
+}
+
+for (const name of names) {
+  test(name + ' compatibility book: a command that does not touch the cover leaves it without one, in the format it was saved in', async (t) => {
+    const { folder, cache } = await copy(t, name);
+    const book = await loadProject(folder, cache);
+    const saved = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
+    assert.equal(Object.hasOwn(saved, 'cover'), false, 'the 1.0 compatibility books were saved without a cover');
+    // The book's own template, declared as the app reads it (the render frame's load, without the page).
+    Object.assign(globalThis, { ImageFlowRuntime: runtime, ImageFlowReact: React, ImageFlowJSX: jsx });
+    const bundle = join(folder, '..', 'template.mjs');
+    await writeFile(bundle, book.assets.files.get('template.js')!);
+    const declared = templateSchema.parse(normalizeTemplate((await import(pathToFileURL(bundle).href)).default));
+    const info = templateInfo(chooseFormat(declared, book.project.format));
+    const result = applyProjectCommands(book, info, [{ op: 'set_title', title: 'Another title' }]);
+    assert.equal(Object.hasOwn(result.files.project, 'cover'), false);
+    assert.equal(result.files.project.schemaVersion, book.project.schemaVersion);
+    assert.equal(projectSchema.parse(result.files.project).schemaVersion, book.project.schemaVersion);
+    // A format with an exterior cover shows one all the same; the starter's has two.
+    const shown = withDefaultCover(book.project, info).cover;
+    assert.equal(shown !== undefined, !!info.coverFormats && Object.hasOwn(info.coverFormats, info.formatId), name);
+    if (name === 'starter') assert.ok(shown, 'the starter\'s format has a cover');
+    // A cover command works on it at once, and is what writes the cover.
+    if (shown) {
+      const same = applyProjectCommands(book, info, [{ op: 'switch_layout', cover: true, definition: shown.definition }]);
+      assert.equal(Object.hasOwn(same.files.project, 'cover'), false, 'the layout it shows is no change');
+      const titled = applyProjectCommands(book, info, [{ op: 'set_parameter', scope: 'cover', key: 'title', value: 'Coast' }]);
+      assert.equal(titled.files.project.cover?.params.title, 'Coast');
+      assert.equal(projectSchema.parse(titled.files.project).schemaVersion, 3);
+    }
   });
 }
 

@@ -116,6 +116,28 @@ test('replays the 1 December Portugal incident: merges template, other spread an
   assert.match(result.conflicts[0].label, /zoom.*7\.45.*8\.35/);
 });
 
+test('a cover the other Mac chose merges with a title edited here, as neither Mac wrote a cover of its own before', () => {
+  // The editor completes an empty cover in memory only (storedCover), so a Mac that edited something else saved no `cover`:
+  // against a base without one, only the other Mac changed it.
+  const base = baseState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  local.project.title = 'Portugal 2026';
+  remote.project.cover = { definition: 'cover-b', params: { spine: 'Portugal' }, boxes: { front: { photo: 'p1', params: {} } }, elements: {} };
+  const result = mergeBookStates({ base, local, remote });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.conflicts, []);
+  assert.equal(result.project.title, 'Portugal 2026');
+  assert.deepEqual(result.project.cover, remote.project.cover);
+  // The other way round, and with no Mac writing a cover: nothing appears.
+  const mirrored = mergeBookStates({ base, local: remote, remote: local });
+  assert.equal(mirrored.ok && mirrored.conflicts.length, 0);
+  assert.deepEqual(mirrored.ok && mirrored.project.cover, remote.project.cover);
+  const neither = mergeBookStates({ base, local, remote: structuredClone(base) });
+  assert.equal(neither.ok && Object.hasOwn(neither.project, 'cover'), false);
+});
+
 test('disjoint edits across pages, boxes, crops, list params, cover and photo metadata merge with zero conflicts', () => {
   const base = baseState();
   base.project.cover = { definition: 'cover-a', params: { spine: 'Portugal' }, boxes: { front: { photo: 'p1', params: {} } }, elements: {} };
