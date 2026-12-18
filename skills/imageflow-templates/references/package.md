@@ -29,7 +29,7 @@ The app bundles `index.tsx` with esbuild. `react` and `imageflow` are provided b
 | `file-input.tsx` | An optional CSV file input, parsed by the template, with a structured finding for bad lines. |
 | `editing-levels.tsx` | Editing UI at three levels: generated controls, arranged `controls` with a condition, and a custom editor using `Control`. |
 | `responsive.tsx` | Two formats and one layout that arranges itself by the shape of the chosen format. |
-| `layout-family.tsx` | A layout family of three variants (grid size × text box, one combination missing) with a picker of two independent choices. |
+| `layout-family.tsx` | A layout family of three variants (grid size × text box, one combination missing) with a picker component of two independent choices, and the same choices declared as `choices` for apps that do not run the component. |
 | `inline-editor.tsx` | An element editor on the page (`presentation: 'inline'`): a focus ring dragged into place where it prints. |
 | `list-parameter.tsx` | A list parameter: timeline stops the user adds, reorders and removes, each with a place, a date and a colour. |
 | `photo-frames.tsx` | Photo boxes drawn by render callbacks: SVG shapes that mask the photo. |
@@ -91,8 +91,12 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `facing-page` | `ctx.facing()` on page layouts: the facing page's measured boxes, elements, captions and resolved parameters on a split sheet, plus `geometry.mirror` ([Aligning with the facing page](page-layouts.md#aligning-with-the-facing-page)). |
 | `cover-text` | Markdown boxes in cover layouts, drawn with `ctx.MarkdownBox`: a text such as a flap text that starts and ends on the cover, assigned and checked as on a page; `cover: true` on its placement in `ctx.book.texts` ([Texts on the cover](print-formats.md#texts-on-the-cover)). |
 | `memoize` | `memoize(fn)`: cache a pure calculation with primitive arguments; frozen results, bounded and cleared when the template changes ([Caching expensive calculations](render-function.md#caching-expensive-calculations)). |
-| `layout-family-choices` | `picker.choices` on a layout family: one app-drawn segmented choice per variant tag, for variants told apart by several tags ([Layout families](layout-families.md#layout-families)). |
+| `layout-family-choices` | `picker.choices` on a layout family: one app-drawn segmented choice per variant tag, for variants told apart by several tags ([Layout families](layout-families.md#layout-families)). Needed in `requires` only when the picker has no `component`: `component` with `choices` is understood by every build. |
+| `picker-components` | A host surface: the app draws a family's `picker.component`. A host without it draws the family's `choice` or `choices` instead, or shows one variant when it declares neither ([Editing UI](editing-ui.md#what-the-template-owns-and-what-the-app-draws)). |
+| `panel-editors` | A host surface: the app shows custom element and document editors in its panel, including the panel fallback of `presentation: 'inline'` editors. A host without it shows the parameters an editor owns as generated controls ([Editing UI](editing-ui.md#what-the-template-owns-and-what-the-app-draws)). |
 
+
+The last two are *host surfaces*: ImageFlow's desktop app has both, and an app shell that cannot run template components in its panel (a native one) lacks them. A template tests `capabilities.includes('panel-editors')` to adapt, or lists a surface in `requires` to refuse a host without it, which then reports the usual update message. Neither is needed for the fallbacks below, which work without any declaration.
 
 Use `requires` for extensions beyond the contract-1 baseline. Unsupported extensions are rejected when the template loads, with an update hint. Listing baseline features in `requires` is also valid.
 

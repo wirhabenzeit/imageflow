@@ -36,7 +36,11 @@ export default defineTemplate({ id: 'mcp-picker', version: '1', contract: 1,
   format: printFormat({ label: 'Square', trim: { width: mm(100), height: mm(100) }, bleed: mm(0), safe: mm(5), ends: 'inside-covers', pageCount: { min: 2, max: 100, step: 2 } }),
   layoutFamilies: {
     pair: { label: 'Photo pair', picker: { label: 'Arrangement', choice: { tag: 'arrangement', options: { stacked: 'Stacked', side: 'Side by side' } } } },
-    grid: { label: 'Photo grid', picker: { label: 'Grid size', component: GridPicker } },
+    // A component with the axes beside it as the fallback of a host that cannot run it: this app still draws the component.
+    grid: { label: 'Photo grid', picker: { label: 'Grid size', component: GridPicker, choices: [
+      { tag: 'columns', label: 'Columns', options: { 2: '2 columns', 3: '3 columns' } },
+      { tag: 'rows', label: 'Rows', options: { 2: '2 rows', 3: '3 rows' } },
+    ] } },
     photo: { label: 'Photo', picker: { choices: [
       { tag: 'size', label: 'Size', options: { s: 'Small', l: 'Large' } },
       { tag: 'style', label: 'Style', options: { plain: 'Plain', framed: 'Framed' } },
@@ -100,7 +104,8 @@ export default defineTemplate({ id: 'mcp-picker', version: '1', contract: 1,
   assert.equal(axes.data.image.chosen, 'lf');
   assert.equal((await picker({ spread: 'photo', current: 'lf', choose: 'Small' })).data.image.chosen, 'sf');
 
-  // A template's component picker with two independent choices, from another current variant.
+  // A template's component picker with two independent choices, from another current variant. Its declared axes do not
+  // replace the component here: it keeps disabling the combination no variant has (below).
   const grid = await picker({ spread: 'grid', choose: '3 columns' });
   assert.equal(grid.data.image.picker, 'component');
   assert.equal(grid.data.image.chosen, 'g32');

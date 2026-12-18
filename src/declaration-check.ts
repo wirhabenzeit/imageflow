@@ -2,13 +2,15 @@ import type { PageSide } from './project';
 import { controlCycles, controlsSchema } from './controls';
 import type { ControlItem } from './controls';
 import type { Parameters } from './parameters';
+import { capabilities } from './runtime-exports';
 
 // Findings about a template declaration that the schema accepts but that are probably mistakes. They are warnings,
 // not errors, so a contract-1 template that loaded before keeps loading. The authoring types reject the same
 // mistakes at compile time; this covers untyped templates and spreads typed separately with spreadFor().
 export type DeclarationWarning = {
   code: 'declaration-unknown-property' | 'declaration-document-mismatch' | 'declaration-control-cycle' | 'declaration-control-missing'
-    | 'declaration-span-unused' | 'declaration-ends-missing';
+    | 'declaration-span-unused' | 'declaration-ends-missing' | 'declaration-picker-component-only'
+    | 'declaration-host-picker' | 'declaration-host-editor';
   message: string; path: string; details: Record<string, string>; suggestion: string;
 };
 
@@ -205,16 +207,84 @@ function documentMismatches(declared: Record<string, unknown>, found: Declaratio
   }
 }
 
-// `schema` is the template schema (src/template.tsx), passed in to keep this module free of an import cycle.
-export function declarationWarnings(declared: unknown, schema: Schema): DeclarationWarning[] {
+// `schema` is the template schema (src/template.tsx), passed in to keep this module free of an import cycle. `host` is the
+// capability list of the app shell drawing the book; with the desktop app's own list, the host warnings find nothing.
+export function declarationWarnings(declared: unknown, schema: Schema, host: readonly string[] = capabilities): DeclarationWarning[] {
   const found: DeclarationWarning[] = [];
   unknownKeys(declared, schema, [], found);
   if (plain(declared)) documentMismatches(declared, found);
   if (plain(declared)) controlCycleWarnings(declared, found);
   if (plain(declared)) missingControlWarnings(declared, found);
   if (plain(declared)) spanWarnings(declared, found);
+  if (plain(declared)) found.push(...pickerComponentWarnings(declared), ...hostSurfaceWarnings(declared, host));
   // A misspelling repeated in many layouts is reported for each; cap the list like schema errors.
   return found.slice(0, 50);
+}
+
+// The picker a family declares, as the parts the warnings read: the axes (`choice` or `choices`) and whether a component exists.
+function familyPickers(declared: Record<string, unknown>) {
+  return Object.entries(record(declared.layoutFamilies)).flatMap(([id, family]) => {
+    const { picker, label } = record(family);
+    if (!plain(picker)) return [];
+    const axes = (plain(picker.choice) ? [picker.choice] : Array.isArray(picker.choices) ? picker.choices : []).filter(plain);
+    return [{ id, name: typeof label === 'string' ? label : id, axes: axes.length > 0, component: typeof picker.component === 'function' }];
+  });
+}
+
+// A picker that is a component alone: the desktop app draws it, but a host that draws its own controls (it cannot run
+// template components in its panel) has nothing to draw and reaches one variant only. The axes beside it are the fallback.
+function pickerComponentWarnings(declared: Record<string, unknown>): DeclarationWarning[] {
+  return familyPickers(declared).filter(({ axes, component }) => component && !axes).map(({ id, name }) => ({
+    code: 'declaration-picker-component-only', path: 'layoutFamilies.' + id + '.picker',
+    message: 'layoutFamilies → ' + id + ': the picker of family ' + name + ' is a component only. Apps that draw their own controls can show only one variant of the family.',
+    details: { family: id },
+    suggestion: 'Declare the axes the component chooses along as picker.choices (or picker.choice for one tag) beside the component; the component stays the desktop app\'s picker, and other apps draw the axes.',
+  }));
+}
+
+// What a host without a surface (`hostSurfaces` in runtime-exports) shows of this declaration instead: a component picker
+// as its declared choices, or as one variant when it has none; a custom editor's parameters as generated controls. Each
+// warning names what degrades. A host that has every surface gets none, so the desktop app reports nothing.
+export function hostSurfaceWarnings(declared: unknown, host: readonly string[]): DeclarationWarning[] {
+  const template = record(declared);
+  const found: DeclarationWarning[] = [];
+  if (!host.includes('picker-components')) {
+    for (const { id, name, axes, component } of familyPickers(template)) {
+      if (!component) continue;
+      found.push({
+        code: 'declaration-host-picker', path: 'layoutFamilies.' + id + '.picker',
+        message: 'layoutFamilies → ' + id + ': this app does not draw picker components. The picker of family ' + name + ' is ' +
+          (axes ? 'shown as its declared choices.' : 'not shown, so only one variant of the family is reachable.'),
+        details: { family: id, shown: axes ? 'choices' : 'none' },
+        suggestion: axes ? 'Keep the choices and the component consistent: the choices are what this app draws.' : 'Declare the axes as picker.choices beside the component.',
+      });
+    }
+  }
+  if (!host.includes('panel-editors')) {
+    const names = (value: unknown) => Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [];
+    // An editor owns document parameters (`parameters`) or an element's, with the layout's it edits beside them (`spread`).
+    const degraded = (path: string, who: string, editor: Record<string, unknown>, details: Record<string, string>) => {
+      const owned = [...names(editor.parameters), ...names(editor.spread).map((key) => key + ' (layout)')];
+      found.push({
+        code: 'declaration-host-editor', path,
+        message: path.split('.').join(' → ') + ': this app does not show custom editors. ' + who + ' owns ' + owned.join(', ') + ', which are shown as generated controls.',
+        details: { ...details, parameters: owned.join(', ') },
+        suggestion: 'Give each of those parameters a label and the limits a generated control needs; no declaration is needed for the fallback.',
+      });
+    };
+    for (const [id, editor] of Object.entries(record(template.editors))) {
+      if (plain(editor)) degraded('editors.' + id, 'The document editor ' + id, editor, { editor: id });
+    }
+    for (const group of ['spreads', 'coverLayouts'] as const) {
+      for (const [layout, definition] of Object.entries(record(template[group]))) {
+        for (const [key, element] of Object.entries(record(record(definition).elements))) {
+          const editor = record(element).editor;
+          if (plain(editor)) degraded(group + '.' + layout + '.elements.' + key + '.editor', 'The editor of element ' + key + ' in layout ' + layout, editor, { layout, element: key });
+        }
+      }
+    }
+  }
+  return found;
 }
 
 // Page layouts fit both format kinds; spread layouts need facing pages.

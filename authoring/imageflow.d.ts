@@ -508,12 +508,18 @@ export type VariantAxis = VariantChoice & { label: string };
  * family as one preview and its controls first among the selected spread's settings; without one, it shows each
  * variant. A picker is a `choice` (preferred: the app draws it), `choices` (one segmented choice per tag, for variants told
  * apart by several tags, such as a size and a style) or, for choices tags cannot express, a `component`.
+ *
+ * A `component` is an enhancement: ImageFlow's desktop app draws it, but a host that cannot run template components in
+ * its panel (the `picker-components` capability) draws the declared `choice` or `choices` instead, so declare the axes
+ * beside the component, as `component` with `choices` (a 1.0 build ignores the extra key and draws the component, so it
+ * needs no entry in `requires`; `component` with `choice` fails 1.0's rule of exactly one form). A component alone leaves
+ * such a host with one variant of the family.
  */
 export type LayoutFamily = {
   label: string;
   picker?: { label?: string } & (
-    | { choice: VariantChoice; choices?: never; component?: never }
-    | { choices: ReadonlyArray<VariantAxis>; choice?: never; component?: never }
+    | { choice: VariantChoice; choices?: never; component?(props: LayoutPickerProps): ImageFlowNode }
+    | { choices: ReadonlyArray<VariantAxis>; choice?: never; component?(props: LayoutPickerProps): ImageFlowNode }
     | { component(props: LayoutPickerProps): ImageFlowNode; choice?: never; choices?: never });
 };
 /** Rejects properties a declaration does not have, such as a misspelt `flowOrdr`, in object literals and helpers alike. */
@@ -955,14 +961,16 @@ export type SpreadDefinition<D extends Parameters = Parameters, F extends string
   readonly [typedCompositions]?: C;
 };
 /**
- * Known feature names. The contract-1 baseline needs no `requires` entry; the extensions after it, `memoize` and
- * `layout-family-choices` (`picker: { choices }`), are listed in `requires` by a template that uses them.
+ * Known feature names. The contract-1 baseline needs no `requires` entry; the extensions after it are listed in
+ * `requires` by a template that uses them: `memoize`, `layout-family-choices` (`picker: { choices }` alone), and the
+ * host surfaces `picker-components` and `panel-editors`, which a template lists only to refuse a host that lacks one;
+ * test them with `capabilities.includes(...)` to adapt instead.
  */
 export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issues' | 'typed-components' |
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
   'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' |
   'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' |
-  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize' | 'layout-family-choices';
+  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize' | 'layout-family-choices' | 'picker-components' | 'panel-editors';
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 

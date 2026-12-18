@@ -28,6 +28,7 @@ Without the MCP server, type-check with the template's generated `.imageflow-sdk
 - A spread layout renders inside `<Spread>`; a `page()` layout renders inside `<Page>` in page-local coordinates. Position with millimetres: `geometry` rectangles and the `rect` prop, or `geometry.css(rect)`.
 - IDs are identity: a box, element or parameter ID means the same thing in every layout, so content carries over when a spread switches layout. Rename an ID only with intent.
 - Choose the smallest editing level that does what was asked: a parameter with generated controls before arranged controls, and those before a custom editor.
+- Editing on the page is the template's job; controls in the app's panel are declared by the template and drawn by the app. A panel component (a family's `picker.component`, a custom editor) is an enhancement a host may replace: declare a family's `choice` or `choices` beside its component, and give the parameters of a custom editor labels and limits that make sense as generated controls.
 - Give a parameter a `description` when its meaning, unit or direction is not obvious from its label.
 - `react` and `imageflow` come from the host. Other npm packages go through the saved dependency bundle.
 
@@ -44,7 +45,7 @@ Without the MCP server, type-check with the template's generated `.imageflow-sdk
 | Set trim, bleed and safe area; offer several sizes; single pages | `printFormat`, `formats`, `span`, `facingPages` | [print-formats](references/print-formats.md) |
 | Choose the spreads of a new book and the library preview | `openingSpreads`, `preview` | [template-library](references/template-library.md) |
 | Make layouts interchangeable without losing content | shared IDs, `switch_layout` | [switching-layouts](references/switching-layouts.md) |
-| Offer variants of one design (2×2 or 3×3 grid) | `layoutFamilies`, `family`, `variant` | [layout-families](references/layout-families.md) |
+| Offer variants of one design (2×2 or 3×3 grid) | `layoutFamilies`, `family`, `variant`; picker: `choice`, `choices`, or `component` with `choices` | [layout-families](references/layout-families.md) |
 | Use an npm package such as a map library | `template/package.json`, dependency bundle | [dependencies](references/dependencies.md) |
 | Read parameters, boxes and photo capture data while rendering | `render(ctx)`, `ctx.params`, `ctx.boxes`, `ctx.view` | [render-function](references/render-function.md) |
 | Draw something asynchronously, such as a WebGL map | `<RenderedImage draw>` | [rendered-images](references/rendered-images.md) |
@@ -76,7 +77,7 @@ Without the MCP server, type-check with the template's generated `.imageflow-sdk
 | [grid-bleed](examples/grid-bleed.tsx) | A photo grid inside the safe area and a full-bleed panorama with a caption. |
 | [responsive](examples/responsive.tsx) | One layout that arranges photo and text by the shape of the chosen format. |
 | [photo-frames](examples/photo-frames.tsx) | Photo boxes drawn by render callbacks: SVG shapes that mask the photo. |
-| [layout-family](examples/layout-family.tsx) | A photo grid in 2×2 and 3×3 as a layout family, chosen with a picker. |
+| [layout-family](examples/layout-family.tsx) | A photo grid in 2×2 and 3×3 as a layout family, chosen with a picker component whose choices are also declared as axes. |
 | [list-parameter](examples/list-parameter.tsx) | A timeline of up to eight stops as a list parameter. |
 | [file-input](examples/file-input.tsx) | An optional CSV file drawn as a chart, with a structured finding for bad files. |
 | [generated-element](examples/generated-element.tsx) | A trip summary drawn from element parameters, edited by clicking it. |

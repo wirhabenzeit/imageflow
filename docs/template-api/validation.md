@@ -43,6 +43,9 @@ Book check, PDF export and `check_book` report findings with stable kebab-case c
 | `declaration-control-cycle` | `controls` `when` conditions form a cycle. |
 | `declaration-ends-missing` | A `single-pages` format has no layout allowed on a book end. |
 | `declaration-span-unused` | A declared layout's `span` cannot be used in any format of the template. |
+| `declaration-picker-component-only` | A layout family's picker is a component with no `choice` or `choices`, so apps that draw their own controls can show only one variant of it. |
+| `declaration-host-picker` | Only on a host without `picker-components`: a family's picker component is replaced by its declared choices, or by one variant. |
+| `declaration-host-editor` | Only on a host without `panel-editors`: a custom editor's parameters are shown as generated controls. |
 | `typescript-error` | TypeScript diagnostic reported when `check_book` runs with `typescript: true`. |
 | `typescript-unavailable` | TypeScript checking could not run. |
 

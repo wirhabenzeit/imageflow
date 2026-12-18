@@ -62,6 +62,10 @@ Before 1.0.0 these names of the template API changed, without aliases. A templat
 
 A template that declares one of the old `output` names, or `maxFileSize` as an object, fails to load, with an error naming the old field and the new one. An old context name reads as `undefined`: type checking the template (`tsc`, or `check_book` with `typescript: true`) reports each use, and without it a page number is missing or the layout fails to render with the JavaScript error. `anchor.page`, `geometry.page()`, the `page` builder, `<Page>`, `credit.pages` and a spread's `pages` in `ctx.book.spreads` keep their names.
 
+## Panel components and hosts
+
+Controls in the app's panel are declared by the template and drawn by the app; a template component there (a family's `picker.component`, a custom editor in the panel) is an enhancement a host may replace. Two additive capabilities name the surfaces, `picker-components` and `panel-editors`, appended after the contract-1 baseline ([capabilities](package.md#requirements-and-compatibility)); contract 1 itself is unchanged. A template written for 1.0 loads and behaves as before in the desktop app, which has both. The only new finding for such a template is `declaration-picker-component-only`, a warning, for a family picker that is a component with no `choice` or `choices`. A picker of `component` with `choices` is understood by every build, since a 1.0 build ignores the extra key; `component` with `choice` is valid from the build with these capabilities on, and a 1.0 build rejects it.
+
 ## Preview limitations
 
 The editor renders the whole book for the canvas and again for thumbnails. Layout choices render independently and restart Markdown from the beginning; they are composition previews, not previews of the actual continuation fragment. Review the main book and exported proof for final flow. Large-book latency and memory use need separate measurement.
