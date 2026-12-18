@@ -37,15 +37,15 @@ Book check, PDF export and `check_book` report findings with stable kebab-case c
 | `template-dependencies` | Template npm dependencies are missing or out of date. |
 | `template-preview-aspect` | Template `preview` image aspect ratio differs from the default format. |
 | `template-preview-invalid` | Template `preview` image is missing, unreadable or too large. |
-| `declaration-unknown-property` | Unknown property in a declaration, with a "did you mean" hint. |
+| `declaration-unknown-property` | Unknown property in a declaration, with a "did you mean" hint. A 1.0 build reports `choices` beside a picker component this way and suggests renaming it to `choice`: the warning is harmless, and the rename would make the template fail to load there ([Layout families](layout-families.md#layout-families)). |
 | `declaration-document-mismatch` | A `spreadFor` layout expects document parameters the template does not match. |
 | `declaration-control-missing` | `controls` references a parameter ID not declared in that scope. |
 | `declaration-control-cycle` | `controls` `when` conditions form a cycle. |
 | `declaration-ends-missing` | A `single-pages` format has no layout allowed on a book end. |
 | `declaration-span-unused` | A declared layout's `span` cannot be used in any format of the template. |
-| `declaration-picker-component-only` | A layout family's picker is a component with no `choice` or `choices`, so apps that draw their own controls can show only one variant of it. |
-| `declaration-host-picker` | Only on a host without `picker-components`: a family's picker component is replaced by its declared choices, or by one variant. |
-| `declaration-host-editor` | Only on a host without `panel-editors`: a custom editor's parameters are shown as generated controls. |
+| `declaration-picker-component-only` | A layout family's picker is a component with no `choices`, so an app that draws its own controls could show only one variant of it. |
+| `declaration-host-picker` | Only for a host without `picker-components` (the desktop app has it; no other host exists yet): a family's picker component is to be replaced by its declared choices, or by one variant. |
+| `declaration-host-editor` | Only for a host without `panel-editors`: a custom editor's parameters are to be shown as generated controls. |
 | `typescript-error` | TypeScript diagnostic reported when `check_book` runs with `typescript: true`. |
 | `typescript-unavailable` | TypeScript checking could not run. |
 

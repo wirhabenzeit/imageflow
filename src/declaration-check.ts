@@ -221,7 +221,8 @@ export function declarationWarnings(declared: unknown, schema: Schema, host: rea
   return found.slice(0, 50);
 }
 
-// The picker a family declares, as the parts the warnings read: the axes (`choice` or `choices`) and whether a component exists.
+// The picker a family declares, as the parts the warnings read: the axes (`choice` or `choices`) and whether a component exists. A component
+// beside `choice` does not load (ADR 0016), so in a loaded template the axes beside a component are `choices`.
 function familyPickers(declared: Record<string, unknown>) {
   return Object.entries(record(declared.layoutFamilies)).flatMap(([id, family]) => {
     const { picker, label } = record(family);
@@ -238,7 +239,7 @@ function pickerComponentWarnings(declared: Record<string, unknown>): Declaration
     code: 'declaration-picker-component-only', path: 'layoutFamilies.' + id + '.picker',
     message: 'layoutFamilies → ' + id + ': the picker of family ' + name + ' is a component only. Apps that draw their own controls can show only one variant of the family.',
     details: { family: id },
-    suggestion: 'Declare the axes the component chooses along as picker.choices (or picker.choice for one tag) beside the component; the component stays the desktop app\'s picker, and other apps draw the axes.',
+    suggestion: 'Declare the axes the component chooses along as picker.choices beside the component, with one axis for a single tag. The component stays the desktop app\'s picker and other apps draw the axes; ImageFlow 1.0 ignores choices and draws the component.',
   }));
 }
 

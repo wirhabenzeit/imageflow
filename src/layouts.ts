@@ -807,7 +807,7 @@ export function shownLayoutStates(spread: SpreadState) {
 
 type PickedFamily = { label: string; picker?: Pick<FamilyPicker, 'label' | 'choice' | 'choices' | 'component'> } | undefined;
 // The axes a family's built-in picker chooses along: its one `choice` (labelled as the picker or the family), or its
-// multi-axis `choices`. Empty for a component-only picker or none; with a component beside them they are its fallback.
+// multi-axis `choices`. Empty for a component-only picker or none; with a component beside them (`choices`) they are its fallback.
 export function pickerAxes(family: PickedFamily): VariantAxis[] {
   const picker = family?.picker;
   if (!picker) return [];

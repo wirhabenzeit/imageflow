@@ -1496,7 +1496,7 @@
         "LayoutPickerProps": "export type LayoutPickerProps = { variants: readonly LayoutVariant[]; current: string; saved: string; choose(id: string): void; find(tags: VariantTags): string | undefined; document: Values; format: ResolvedFormat; readOnly: boolean; commit(): void; cancel(): void; };",
         "VariantChoice": "export type VariantChoice = { tag: string; options: Record<string, string>; };",
         "VariantAxis": "export type VariantAxis = VariantChoice & { label: string; };",
-        "LayoutFamily": "export type LayoutFamily = { label: string; picker?: { label?: string; } & ({ choice: VariantChoice; choices?: never; component?(props: LayoutPickerProps): ImageFlowNode; } | { choices: ReadonlyArray<VariantAxis>; choice?: never; component?(props: LayoutPickerProps): ImageFlowNode; } | { component(props: LayoutPickerProps): ImageFlowNode; choice?: never; choices?: never; }); };",
+        "LayoutFamily": "export type LayoutFamily = { label: string; picker?: { label?: string; } & ({ choice: VariantChoice; choices?: never; component?: never; } | { choices: ReadonlyArray<VariantAxis>; choice?: never; component?(props: LayoutPickerProps): ImageFlowNode; } | { component(props: LayoutPickerProps): ImageFlowNode; choice?: never; choices?: never; }); };",
         "Exact": "type Exact<T, Allowed> = { [X in Exclude<keyof T, keyof Allowed>]: never; };",
         "ParametersChecked": "type ParametersChecked<P> = { [K in keyof P]: Exact<P[K], Extract<Parameter, { type: P[K] extends { type: infer T; } ? T : never; }>>; };",
         "OwnParametersChecked": "type OwnParametersChecked<T> = T extends { parameters: infer P; } ? { parameters: ParametersChecked<P>; } : unknown;",

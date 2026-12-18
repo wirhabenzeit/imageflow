@@ -440,8 +440,11 @@ export type LayoutPickerProps = {
   document: Values; format: ResolvedFormat; readOnly: boolean; commit: () => void; cancel: () => void;
 };
 // A family's picker is the app's own segmented choice by one variant tag (`choice`) or several (`choices`), or the template's
-// `component`. A component is an enhancement over the axes: with `choices` (or `choice`) beside it, Electron draws the
-// component and a host that cannot run template components draws the axes instead (ADR 0016).
+// `component`. A component is an enhancement over the axes: with `choices` beside it, Electron draws the component and a
+// host that cannot run template components is to draw the axes instead (ADR 0016). Never beside `choice`: ImageFlow 1.0
+// requires exactly one of `choice` and `component`, so a 1.0 build would refuse that pair; the axes beside a component go
+// in `choices` (one axis for a single tag), which a 1.0 build ignores.
+const componentWithChoiceMessage = 'A picker cannot have a component beside a choice. Declare the axis as picker.choices with one axis beside the component, because ImageFlow 1.0 rejects a component beside a choice.';
 const variantChoice = z.object({
   tag: z.string().min(1),
   options: z.record(z.string(), z.string().min(1)).refine((options) => Object.keys(options).length >= 2, 'A choice offers at least two options.'),
@@ -457,6 +460,7 @@ const layoutFamily = z.object({
     choices: z.array(variantAxis).min(1, 'Choices name at least one axis.').optional(),
   }).superRefine((picker, context) => {
     if (picker.choice && picker.choices) context.addIssue({ code: 'custom', message: 'A picker has either a choice (one tag) or choices (several tags), not both.' });
+    else if (picker.component && picker.choice) context.addIssue({ code: 'custom', message: componentWithChoiceMessage });
     else if (!picker.component && !picker.choice && !picker.choices) context.addIssue({ code: 'custom', message: 'A picker has a choice, choices or a component.' });
   }).optional(),
 });
@@ -672,7 +676,8 @@ export const templateSchema = z.preprocess(withSpans, z.object({
   for (const { path, message } of familyProblems(spreads, layoutFamilies)) context.addIssue({ code: 'custom', message, path });
   // A 1.0 build ignores `choices` and would say only that a picker needs a choice or a component. Listing the capability
   // makes such a build refuse the template as one for a newer app (`unsupportedTemplate`), so require it. With a component
-  // beside them, `choices` need no entry: a 1.0 build draws the component and ignores the extra key.
+  // beside them, `choices` need no entry: a 1.0 build draws the component and ignores the extra key (with the warning
+  // that it does not know `choices`, which suggests renaming it to `choice`; the rename would make the template fail there).
   for (const [id, { picker }] of Object.entries(layoutFamilies ?? {})) {
     if (picker?.choices && !picker.choice && !picker.component && !requires?.includes('layout-family-choices')) {
       context.addIssue({ code: 'custom', path: ['layoutFamilies', id, 'picker', 'choices'],
@@ -808,7 +813,7 @@ export type TemplateDeclaration = {
   parameters?: Parameters;
   controls?: ControlItem[];
   layoutFamilies?: Record<string, { label: string; picker?: { label?: string } & (
-    { choice: { tag: string; options: Record<string, string> }; choices?: never; component?: (props: LayoutPickerProps) => ReactNode } |
+    { choice: { tag: string; options: Record<string, string> }; choices?: never; component?: never } |
     { choices: ReadonlyArray<{ tag: string; label: string; options: Record<string, string> }>; choice?: never; component?: (props: LayoutPickerProps) => ReactNode } |
     { component: (props: LayoutPickerProps) => ReactNode; choice?: never; choices?: never }) }>;
   spreads: Record<string, DeclaredSpread> | ((tools: { spread: typeof spreadBuilder; page: typeof pageBuilder }) => Record<string, DeclaredSpread>);
