@@ -1,3 +1,4 @@
+import { settingsOnPage } from './inspector-model';
 import type { InspectorTarget } from './inspector-targets';
 import { plainFormatted } from './formatted-text';
 import { assetMenuState } from './asset-menu';
@@ -318,14 +319,6 @@ function contentState(summary: ProjectSummary, spread: SpreadState, id: string, 
 // showed the layout, or as the Layout section's previews draw it, so a layout change shows the right settings at once.
 const editedOnPage = new Map<string, string[]>();
 const layoutKey = (templateHash: string | undefined, definition: string) => JSON.stringify([templateHash ?? '', definition]);
-// The spread or page settings a layout's page edits: by a marked node (other than one inside an element with its own
-// editor, which opens that editor instead), or by an element editor that declares them.
-function settingsOnPage(targets: readonly Pick<InspectorTarget, 'owner' | 'edits'>[], definition: TemplateInfo['spreads'][string] | undefined) {
-  return new Set<string>([...targets.filter(({ owner }) => !(owner?.type === 'element' && definition?.elements[owner.id]?.editor))
-    .flatMap(({ edits }) => edits.filter((path) => !path.includes('.'))),
-  ...Object.values(definition?.elements ?? {}).flatMap(({ editor }) => editor?.spread ?? [])]);
-}
-
 function contextMenuKey(event: KeyboardEvent<HTMLElement>) {
   if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
   event.preventDefault();

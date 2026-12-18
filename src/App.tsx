@@ -76,6 +76,7 @@ import type { Placement, Turn } from './spread';
 import { continuedSpread, editorLayoutsAt, firstEditorLayouts, newEditorSpread, openingSpreadStates, readEdit, resolveEditPath } from './editing';
 import { describeLayoutChange, dragContent, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, drawsAxes, pickerFamily, stateLayout, swapContent, sheetLayoutLabel, swapPages, switchLayout } from './layouts';
 import { Fields } from './Fields';
+import { attachedEditPaths, ownerEditPaths } from './inspector-model';
 import { Inspector } from './Inspector';
 import type { Edit } from './Inspector';
 import { BookCheckIndicator } from './BookCheck';
@@ -1740,11 +1741,11 @@ export function App() {
     const declared = type === 'element' ? layout?.elements[owner.id] : boxDeclaration(layout, scopeSpread(sheetById(spread), owner.page), owner.id, { beyondMax: true });
     if (!sheet || !declared) return undefined;
     return { x: sheet.x + 12, y: sheet.y + 12, width: 0, height: 0, spread, page: owner.page, occurrence: 0, owner: { type, id: owner.id }, hidden: true,
-      edits: Object.keys(declared.parameters).map((key) => (type === 'element' ? 'elements.' : 'boxes.') + owner.id + '.' + key) };
+      edits: ownerEditPaths(type, owner.id, declared.parameters) };
   }
   // Parameters a template marked on a box besides its own, such as a spread setting shown in its caption.
   const attachedEdits = (target: Target | undefined, owner: Owner) =>
-    target?.edits.filter((path) => !path.startsWith((owner.type === 'element' ? 'elements.' : 'boxes.') + owner.id + '.')) ?? [];
+    target ? attachedEditPaths(target.edits, { type: owner.type === 'element' ? 'element' : 'box', id: owner.id }) : [];
   const ownerKey = (spread: string, id: string, page?: PageSide) => spread + (page ? '@' + page : '') + '|#' + id;
   // A marked node is found by its key when the editor opens, and afterwards by where it was on its sheet, since a
   // re-render can shift the occurrence numbers of its field. The anchor belongs to one editor session: opening

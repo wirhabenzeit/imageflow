@@ -124,24 +124,50 @@ export type ControlNode =
   | { kind: 'field'; key: string; param: Parameter; label: string; description?: string }
   | { kind: 'group'; label: string; description?: string; children: ControlNode[] };
 
+// The controls of a scope as declared, before any value decides what shows: `controlLayout` without applying conditions.
+// Each node keeps its `when`, so a caller can re-evaluate it as values change (`visibleControls`) or hand it to a host
+// that does. Parameters in `exclude` are left out. A group none of whose controls can ever show is left out; one whose
+// controls are only hidden for now stays.
+export type ControlTree =
+  | { kind: 'field'; key: string; param: Parameter; label: string; description?: string; when?: Condition }
+  | { kind: 'group'; label: string; description?: string; when?: Condition; children: ControlTree[] };
+
+export function controlTree(parameters: Parameters, controls: ControlItem[] | undefined, exclude: readonly string[] = []): ControlTree[] {
+  const field = (key: string, label?: string, description?: string, when?: Condition): ControlTree[] => {
+    const param = Object.hasOwn(parameters, key) && !exclude.includes(key) ? parameters[key] : undefined;
+    return param ? [{ kind: 'field', key, param, label: label ?? param.label, ...(description ? { description } : {}), ...(when ? { when } : {}) }] : [];
+  };
+  const walk = (items: ControlItem[]): ControlTree[] => items.flatMap((item): ControlTree[] => {
+    if (typeof item === 'string') return field(item);
+    if ('group' in item) {
+      const children = walk(item.controls);
+      return children.length ? [{ kind: 'group', label: item.group, ...(item.description ? { description: item.description } : {}), ...(item.when ? { when: item.when } : {}), children }] : [];
+    }
+    return field(item.parameter, item.label, item.description, item.when);
+  });
+  return controls ? walk(controls) : Object.keys(parameters).flatMap((key) => field(key));
+}
+
+type Conditional = { kind: 'field'; when?: Condition } | { kind: 'group'; when?: Condition; children: Conditional[] };
+// The nodes to show for these values: those whose condition holds, in a group that holds, and groups left with nothing
+// are dropped. Works on any tree of this shape, so the editor's and a host's nodes share it.
+export function visibleControls<N extends Conditional>(nodes: readonly N[], values: Values): N[] {
+  return nodes.flatMap((node): N[] => {
+    if (!matches(node.when, values)) return [];
+    if (node.kind === 'field') return [node];
+    const children = visibleControls(node.children as N[], values);
+    return children.length ? [{ ...node, children }] : [];
+  });
+}
+
 // The controls to show now, in order: the declared `controls` with conditions applied to the resolved values, or
 // one control per parameter in declaration order. Parameters in `exclude` (owned by a custom editor, or shown
 // elsewhere) never appear. Groups with nothing to show are left out.
 export function controlLayout(parameters: Parameters, controls: ControlItem[] | undefined, values: Values, exclude: readonly string[] = []): ControlNode[] {
-  const field = (key: string, label?: string, description?: string): ControlNode[] => {
-    const param = Object.hasOwn(parameters, key) && !exclude.includes(key) ? parameters[key] : undefined;
-    return param ? [{ kind: 'field', key, param, label: label ?? param.label, ...(description ? { description } : {}) }] : [];
-  };
-  const walk = (items: ControlItem[]): ControlNode[] => items.flatMap((item): ControlNode[] => {
-    if (typeof item === 'string') return field(item);
-    if (!matches(item.when, values)) return [];
-    if ('group' in item) {
-      const children = walk(item.controls);
-      return children.length ? [{ kind: 'group', label: item.group, ...(item.description ? { description: item.description } : {}), children }] : [];
-    }
-    return field(item.parameter, item.label, item.description);
-  });
-  return controls ? walk(controls) : Object.keys(parameters).flatMap((key) => field(key));
+  const plain = (node: ControlTree): ControlNode => node.kind === 'field'
+    ? { kind: 'field', key: node.key, param: node.param, label: node.label, ...(node.description ? { description: node.description } : {}) }
+    : { kind: 'group', label: node.label, ...(node.description ? { description: node.description } : {}), children: node.children.map(plain) };
+  return visibleControls(controlTree(parameters, controls, exclude), values).map(plain);
 }
 
 // The fields of a layout, flattened, for callers that only need to know what is editable.

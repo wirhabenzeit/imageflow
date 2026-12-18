@@ -10,56 +10,15 @@ import { readEdit, resolveEditPath, writeEdit } from './editing';
 import type { EditTarget } from './editing';
 import type { Edit } from './Inspector';
 import { CompactRow, Field, ParamControl } from './Fields';
-import { isParameterValue, resolveParams, sameValue } from './parameters';
+import { isParameterValue, sameValue } from './parameters';
 import { scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { PageSide, Project, SpreadState, Values } from './project';
-import { controlLayout } from './controls';
-import type { ControlNode } from './controls';
+import { arrange, editorOwns, shownFields } from './inspector-model';
+import type { Shown } from './inspector-model';
 
 type Value = Values[string];
 const scopeLabel = { spread: '', document: 'Book', element: '', box: '' } as const;
-
-type Shown =
-  | { kind: 'field'; target: EditTarget; label: string; description?: string }
-  | { kind: 'group'; label: string; description?: string; children: Shown[] };
-const shownFields = (items: Shown[]): Extract<Shown, { kind: 'field' }>[] =>
-  items.flatMap((item) => item.kind === 'field' ? [item] : shownFields(item.children));
-
-// Orders the targets for display. A box's or element's own parameters follow its `controls` (order, groups, labels,
-// conditions on the current values); parameters it leaves out are not shown. Other marked parameters, such as a
-// spread heading on a ctx.Text node, are explicit requests to edit them here and always show.
-function arrange(targets: EditTarget[], template: TemplateInfo, spread: SpreadState, drafts: Record<string, Value>): Shown[] {
-  const layout = template.spreads[spread.definition];
-  const shown: Shown[] = [];
-  const done = new Set<string>();
-  for (const target of targets) {
-    if (done.has(target.path)) continue;
-    // A set item's parameters are its set's (boxDeclaration).
-    const declaration = target.scope === 'box' ? boxDeclaration(layout, spread, target.owner!, { beyondMax: true }) : target.scope === 'element' ? layout?.elements[target.owner!] : undefined;
-    if (!declaration) {
-      done.add(target.path);
-      shown.push({ kind: 'field', target, label: target.param.label });
-      continue;
-    }
-    const same = targets.filter((item) => item.scope === target.scope && item.owner === target.owner);
-    for (const item of same) done.add(item.path);
-    const saved = (target.scope === 'box' ? spread.boxes : spread.elements)[target.owner!]?.params ?? {};
-    const values = { ...resolveParams(declaration.parameters, saved),
-      ...Object.fromEntries(same.filter(({ path }) => path in drafts).map(({ key, path }) => [key, drafts[path]])) };
-    const byKey = new Map(same.map((item) => [item.key, item]));
-    const prune = (nodes: ControlNode[]): Shown[] => nodes.flatMap((node): Shown[] => {
-      if (node.kind === 'field') {
-        const item = byKey.get(node.key);
-        return item ? [{ kind: 'field', target: item, label: node.label, ...(node.description ? { description: node.description } : {}) }] : [];
-      }
-      const children = prune(node.children);
-      return children.length ? [{ kind: 'group', label: node.label, ...(node.description ? { description: node.description } : {}), children }] : [];
-    });
-    shown.push(...prune(controlLayout(declaration.parameters, declaration.controls, values)));
-  }
-  return shown;
-}
 
 // Fields for parameters marked on a node, saved as each is applied, for places that show them beside another
 // editor (the selected photo's toolbar).
@@ -89,7 +48,7 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   // Parameters owned by a template-supplied element editor are edited there; the popover offers it as an action.
   const editors = template.spreads[scopeSpread(spread, page)?.definition ?? '']?.elements ?? {};
   const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page, scopeSpread(spread, page))).filter((target): target is EditTarget =>
-    !!target && !(target.scope === 'element' && editors[target.owner!]?.editor?.parameters.includes(target.key)));
+    !!target && !editorOwns(editors, target));
   const shown = arrange(targets, template, scopeSpread(spread, page) ?? spread, drafts);
   const visible = shownFields(shown);
 
