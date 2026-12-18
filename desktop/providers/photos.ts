@@ -106,12 +106,16 @@ export function photosRevisions(facts: PhotosFacts): Revisions {
 export function photosFacts(facts: PhotosFacts): ProvidedFacts {
   const captured = capturedAt(facts.created, facts.offsetMinutes);
   const caption = facts.caption?.trim() ? facts.caption : undefined;
+  // The addon reads the photo's keywords with its other facts; they ride the fact's `extra`, whose keys beyond
+  // the curation marks are the provider's own (ADR 0014), so a host can let its search reach them.
+  const keywords = facts.keywords?.filter((word) => typeof word === 'string' && word.trim());
   return {
     width: facts.width, height: facts.height,
     ...(captured ? { captured } : {}),
     ...(Number.isFinite(facts.latitude) && Number.isFinite(facts.longitude) ? { location: { latitude: facts.latitude!, longitude: facts.longitude! } } : {}),
     ...(caption ? { provided: { caption } } : {}),
     extra: { ...(facts.type ? { type: facts.type } : {}), ...(facts.filename ? { fileName: facts.filename } : {}), ...(facts.favorite === true ? { favorite: true } : {}),
+      ...(keywords?.length ? { keywords: keywords.map((word) => word.trim()) } : {}),
       // The offset of `captured` is this Mac's, not the photo's own: not known yet, or the original records none.
       ...(captured && facts.offsetGuessed === true ? { offsetGuessed: true } : {}) },
   };
