@@ -146,7 +146,7 @@ try {
     if (Menu.getApplicationMenu().getMenuItemById('print')) throw new Error('Separate print export still exists');
   });
   // The short sample is invalid for printing; book-end validation can add further diagnostics.
-  const exported = await exportToPdf(instance, window, output);
+  const exported = await exportToPdf(instance, window, output, { answer: 1 });
   assert.ok(exported.saved, JSON.stringify(exported));
   await window.waitForFunction(() => /Book check · [1-9]\d* errors?/.test(document.querySelector('.book-check-toggle')?.getAttribute('title') ?? ''));
   await window.locator('.book-check-toggle').click();

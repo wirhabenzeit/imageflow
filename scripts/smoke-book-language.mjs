@@ -89,7 +89,7 @@ try {
   // language is not hyphenated, so its long words break only where the column ends (overflow-wrap).
   const output = join(work, 'sprache.pdf');
   // The book is too short to print and has a warning; export it as a proof.
-  const exported = await exportToPdf(app, w, output);
+  const exported = await exportToPdf(app, w, output, { answer: 1 });
   assert.ok(exported.saved, JSON.stringify(exported));
   const pageText = (page) => {
     try { return execFileSync('pdftotext', ['-f', String(page), '-l', String(page), '-raw', output, '-']).toString(); } catch (error) {

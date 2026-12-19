@@ -43,8 +43,10 @@ test('a changed smoke runs itself, whatever the limit', () => {
 test('shared and unknown files run the pull request list, never nothing', () => {
   const list = prList.map((name) => 'smoke-' + name).sort();
   for (const file of ['scripts/ui-actions.mjs', 'scripts/run-smokes.mjs', 'src/App.tsx', 'package.json', 'new/kind.of']) {
-    const { run, dropped } = smokesFor([file], { limit: 100 });
-    assert.deepEqual([...run, ...dropped].sort(), list, file);
+    // With the default limit: the pull request list is never cut short.
+    const { run, dropped } = smokesFor([file]);
+    assert.deepEqual([...run].sort(), list, file);
+    assert.deepEqual(dropped, [], file);
   }
 });
 
@@ -55,8 +57,11 @@ test('files no smoke reads run none', async () => {
 
 test('the limit takes from each area in turn and says what it left out', () => {
   const { run, dropped } = smokesFor(['desktop/sync-pull.ts', 'src/EditBar.tsx', 'src/App.tsx'], { limit: 3 });
-  assert.equal(run.length, 3);
-  assert.equal(run.filter((name) => /sync|library/.test(name)).length, 1, String(run));
+  // src/App.tsx has no rule, so the whole pull request list runs; the limit counts what the areas add to it.
+  const added = run.filter((name) => !prList.includes(name.slice('smoke-'.length)));
+  assert.equal(run.length - added.length, prList.length);
+  assert.equal(added.length, 3);
+  assert.equal(added.filter((name) => /sync|library/.test(name)).length >= 1, true, String(added));
   assert.equal(run.filter((name) => smokes('photo-captions inline-text inline-editors cover').includes(name)).length >= 1, true, String(run));
   assert.ok(dropped.length > 0 && dropped.every((name) => !run.includes(name)));
 });

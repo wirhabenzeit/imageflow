@@ -332,7 +332,7 @@ try {
     const filePath = join(work, 'proof-' + destination++ + '.pdf');
     // A name clicks the export icon, which exports the shown view; a function exports another way, such as the menu.
     const exported = await exportToPdf(app, window, filePath,
-      { click: typeof name === 'function' ? name : () => window.getByRole('button', { name, exact: true }).click() });
+      { answer: expectCoverLimit ? 1 : undefined, click: typeof name === 'function' ? name : () => window.getByRole('button', { name, exact: true }).click() });
     assert.ok(exported.saved, JSON.stringify(exported));
     assert.equal(exported.questions.some(({ detail }) => /the format allows 0 MB/.test(detail ?? '')), expectCoverLimit);
     const pdf = await PDFDocument.load(await readFile(filePath));

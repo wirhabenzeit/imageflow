@@ -134,7 +134,7 @@ try {
   // where its heading falls and where it ends.
   const output = join(work, 'composed.pdf');
   // The book is too short to print and has a deliberate error; export it as a proof.
-  const exported = await exportToPdf(app, w, output);
+  const exported = await exportToPdf(app, w, output, { answer: 1 });
   assert.ok(exported.saved, JSON.stringify(exported));
   const pageText = (page) => {
     try { return execFileSync('pdftotext', ['-f', String(page), '-l', String(page), '-layout', output, '-']).toString(); } catch (error) {

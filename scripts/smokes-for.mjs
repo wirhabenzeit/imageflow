@@ -104,8 +104,8 @@ export const areas = [
 
 /**
  * The smokes to run for `files` (paths from the repository root), without the `smoke-` prefix in the tables above but
- * with it in the result: `run` holds the changed smoke scripts and then, up to `limit` in all, one smoke of each matched
- * area in turn; `dropped` holds the rest.
+ * with it in the result: `run` holds the changed smoke scripts, the whole pull request list when a file has no rule of
+ * its own, and then up to `limit` more, one smoke of each matched area in turn; `dropped` holds the rest.
  */
 export function smokesFor(files, { limit = 8 } = {}) {
   const order = (names) => [...names].sort((a, b) => prList.includes(b) - prList.includes(a) || bySpeed.indexOf(a) - bySpeed.indexOf(b));
@@ -120,15 +120,16 @@ export function smokesFor(files, { limit = 8 } = {}) {
     // ui-actions.mjs and run-smokes.mjs are every smoke's, so they get the fallback like any file without a rule.
     if (!matched.length && desktopRelevant([file]) && !/^tests\/[^/]+\.test\.ts$/.test(file)) fallback = true;
   }
-  if (fallback) groups.set('pull request list', order(prList));
-  const run = [...changed];
+  // The pull request list is never cut short: it is what such a change would be checked with anyway.
+  const run = [...new Set([...changed, ...(fallback ? order(prList) : [])])];
+  const always = run.length;
   const rest = [];
   const lists = [...groups.values()];
   for (let at = 0; lists.some((list) => at < list.length); at++) {
     for (const list of lists) {
       const name = list[at];
       if (name === undefined || run.includes(name) || rest.includes(name)) continue;
-      (run.length < limit ? run : rest).push(name);
+      (run.length - always < limit ? run : rest).push(name);
     }
   }
   const full = (names) => names.map((name) => 'smoke-' + name);
@@ -143,5 +144,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { run, dropped } = files.length ? smokesFor(files) : { run: [], dropped: [] };
   if (run.length) console.log(run.join(' '));
   else console.error(files.length ? 'No smoke reads these files.' : 'No changed files.');
-  if (dropped.length) console.error('Left out (at most 8): ' + dropped.join(' '));
+  if (dropped.length) console.error('Left out (at most 8 beyond the pull request list): ' + dropped.join(' '));
+  const known = Object.keys(JSON.parse(readFileSync(new URL('./known-failing-smokes.json', import.meta.url), 'utf8'))).filter((name) => run.includes(name));
+  if (known.length) console.error('Known to fail (scripts/known-failing-smokes.json): ' + known.join(' '));
+  const visible = ['smoke-inline-editors', 'smoke-mcp-context'].filter((name) => run.includes(name));
+  if (visible.length) console.error('Skipped without --visible: ' + visible.join(' '));
 }

@@ -138,15 +138,19 @@ export async function readSpreads(page, ids, inFrame) {
 /**
  * Exports the book from its window to `path` and returns what came of it: `saved` (the app wrote a PDF there), `path`, the
  * export's `errors` and `warnings` as the app got them back, `error` when the export failed, the `questions` it asked
- * ("Export PDF with errors?", answered with button `answer`) and the `notice` shown afterwards. `click` starts the export
- * another way than the toolbar's Export button.
+ * ("Export PDF with errors?") and the `notice` shown afterwards. A caller that expects a question passes the button to
+ * answer it with as `answer`; without one, a question cancels the export and fails the smoke, as the real dialog would
+ * by never being answered. `click` starts the export another way than the toolbar's Export button. The dialogs are the
+ * book's own again once the export has its result.
  */
-export async function exportToPdf(app, page, path, { answer = 1, click, timeout = 120000 } = {}) {
+export async function exportToPdf(app, page, path, { answer, click, timeout = 120000 } = {}) {
   await app.evaluate(({ dialog, ipcMain }, { path, answer }) => {
     const run = globalThis.exportRun = { questions: [] };
+    const dialogs = { showSaveDialog: dialog.showSaveDialog, showMessageBox: dialog.showMessageBox };
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
-    dialog.showMessageBox = async (...args) => { run.questions.push(args.at(-1)); return { response: answer }; };
+    dialog.showMessageBox = async (...args) => { run.questions.push(args.at(-1)); return { response: answer ?? 0 }; };
     const channel = 'project:export';
+    // Electron keeps its invoke handlers in this private map; without it this throws, and the helper needs another way.
     const original = ipcMain._invokeHandlers.get(channel);
     if (!original) throw new Error('No export handler');
     const handle = (handler) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, handler); };
@@ -154,6 +158,7 @@ export async function exportToPdf(app, page, path, { answer = 1, click, timeout 
       handle(original);
       try { return run.result = await original(...args); }
       catch (error) { run.result = { error: String(error) }; throw error; }
+      finally { Object.assign(dialog, dialogs); }
     });
   }, { path, answer });
   if (click) await click();
@@ -165,6 +170,7 @@ export async function exportToPdf(app, page, path, { answer = 1, click, timeout 
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   const { result, questions } = run;
+  if (answer === undefined && questions.length) throw new Error('The export asked a question the smoke does not expect: ' + JSON.stringify(questions.map(({ message, detail }) => ({ message, detail }))));
   const saved = !!result.value;
   if (saved) await access(path);
   // The notice follows the result; a cancelled export leaves none.
