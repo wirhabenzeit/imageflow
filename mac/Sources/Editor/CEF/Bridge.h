@@ -60,6 +60,10 @@ void IFNavigate(NSView *view, const char *url);
 /// confirms (or a short timeout expires). Call from the main thread.
 bool IFSetSessionCookie(const char *url, const char *name, const char *value);
 
+/// Deletes the cookie `name` for `url` from the global cookie store, without
+/// waiting for CEF to do it. Call from the main thread.
+void IFDeleteSessionCookie(const char *url, const char *name);
+
 /// Evaluates JavaScript in the main frame of the browser hosted by `view`
 /// via the DevTools protocol (Runtime.evaluate with awaitPromise and
 /// returnByValue). The completion is called on the main thread. `result` is

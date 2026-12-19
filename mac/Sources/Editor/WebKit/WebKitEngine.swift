@@ -53,15 +53,20 @@ final class WebKitEngine: EditorEngine {
 
     private static let previewWidth = 2400
 
-    func makePreviewRenderer(window: NSWindow, base: URL, secret: String) async throws -> PreviewRenderer {
+    func makePreviewRenderer(window: NSWindow, base: URL, cookieName: String,
+                             secret: String) async throws -> PreviewRenderer {
         let snapshotter = SheetSnapshotter()
-        guard let host = base.host,
-              let cookie = HTTPCookie(properties: [.name: "if_session", .value: secret, .domain: host, .path: "/"]) else {
-            throw EditorError("The document service URL has no host.")
+        // Parsed from a header because HTTPCookiePropertyKey has no HttpOnly: page script must not read the secret.
+        let header = "\(cookieName)=\(secret); Path=/; HttpOnly; SameSite=Strict"
+        guard let cookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: base).first else {
+            throw EditorError("Could not set the preview session cookie.")
         }
         await snapshotter.setCookie(cookie)
         return WebKitPreviewRenderer(snapshotter)
     }
+
+    /// Nothing to remove: every web view has a non-persistent store of its own, released with the view.
+    func removeSessionCookie(base: URL, name: String) {}
 
     func stop() { WebKitRuntime.shared.stop() }
 }

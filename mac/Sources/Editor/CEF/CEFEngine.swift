@@ -55,12 +55,16 @@ final class CEFEngine: EditorEngine {
         return try await capture(view, .zero, scale: 1)
     }
 
-    func makePreviewRenderer(window: NSWindow, base: URL, secret: String) async throws -> PreviewRenderer {
-        guard IFSetSessionCookie(base.absoluteString, "if_session", secret) else {
+    func makePreviewRenderer(window: NSWindow, base: URL, cookieName: String,
+                             secret: String) async throws -> PreviewRenderer {
+        guard IFSetSessionCookie(base.absoluteString, cookieName, secret) else {
             throw EditorError("Could not set the preview session cookie.")
         }
         return CEFPreviewRenderer(engine: self, window: window)
     }
+
+    /// Every browser shares CEF's global cookie store.
+    func removeSessionCookie(base: URL, name: String) { IFDeleteSessionCookie(base.absoluteString, name) }
 
     func stop() { IFStopCEF() }
 }

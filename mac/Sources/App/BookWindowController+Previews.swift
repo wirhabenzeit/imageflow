@@ -63,7 +63,7 @@ extension BookWindowController {
     func generatePreviews(_ urls: [String], first: Int, refreshing: Set<Int>? = nil) async throws {
         // A sidebar edit that finishes while the window is closing must not start another preview pass.
         guard !coordinator.isClosing else { throw CancellationError() }
-        guard urls.indices.contains(first), let base, let secret = ServiceURL.secret(base) else {
+        guard urls.indices.contains(first), let base, let cookieName, let secret = ServiceURL.secret(base) else {
             throw EditorError("The document service sent no previews.")
         }
         let started = ProcessInfo.processInfo.systemUptime
@@ -80,7 +80,8 @@ extension BookWindowController {
             fputs("Preview pass finished: \(urls.count) sheets, all cached\n", stderr)
             return
         }
-        let renderer = try await engine.makePreviewRenderer(window: window, base: base, secret: secret)
+        let renderer = try await engine.makePreviewRenderer(window: window, base: base, cookieName: cookieName,
+                                                            secret: secret)
         do {
             var failures = 0
             if completed.isEmpty && refreshing == nil {
