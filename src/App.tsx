@@ -63,7 +63,7 @@ import { revealIn } from './reveal';
 import { EditPopover, MarkedFields } from './EditPopover';
 import { CropEditor } from './CropEditor';
 import { ElementEditorDialog } from './ElementEditor';
-import { documentEditorFor, editorOwnedDocument, editorTargetGone } from './editor-session';
+import { documentEditorFor, editorTargetGone } from './editor-session';
 import { anchoredTarget, clickWithin, elementRect, hiddenOccurrence, inlinePlacement, presentationFor } from './inline-editors';
 import type { OpenEditor } from './inline-editors';
 import { FamilyChoice, HeldPicker, LayoutFamilyPicker } from './LayoutFamilyPicker';
@@ -76,8 +76,9 @@ import { centered, getCrop, orientationKey, orientationOf, orientedSize, oriente
 import type { Placement, Turn } from './spread';
 import { continuedSpread, editorLayoutsAt, firstEditorLayouts, newEditorSpread, openingSpreadStates, readEdit, resolveEditPath } from './editing';
 import { describeLayoutChange, dragContent, editorLayoutChoices, editorLayoutPreviews, editorLayoutTarget, drawsAxes, pickerFamily, stateLayout, swapContent, sheetLayoutLabel, swapPages, switchLayout } from './layouts';
-import { Fields } from './Fields';
-import { attachedEditPaths, ownerEditPaths } from './inspector-model';
+import { ModelFields } from './Fields';
+import { attachedEditPaths, ownerEditPaths, sheetOfField, writeField, writeFieldIn } from './inspector-model';
+import { usePanelModel } from './panel-model';
 import { Inspector } from './Inspector';
 import type { Edit } from './Inspector';
 import { BookCheckIndicator } from './BookCheck';
@@ -474,6 +475,9 @@ export function App() {
   const selectedPage = spread?.split ? selectedSide ?? 'left' : undefined;
   const selectedState = scopeSpread(spread, selectedPage);
   const layoutFamily = selectedState && template && pickerFamily(template.spreads, selectedState.definition, template.layoutFamilies);
+  // What the panel shows for the selected sheet, as the model describes it (ADR 0016): the Book settings and the layout
+  // family's axes are drawn from it. Built once per saved book, template content and selection.
+  const panelModel = usePanelModel(template, summary?.project, { sheet: spread?.id ?? '', ...(selectedPage ? { page: selectedPage } : {}) });
   const sequence = useMemo(() => template && pageSequence(spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format), [spreads, template]);
   const coverLayouts = useMemo(() => coverLayoutsFor(template?.coverLayouts, template?.formatId ?? ''), [template]);
   const coverGeometry = useMemo(() => {
@@ -2574,13 +2578,17 @@ export function App() {
   // Temporary previews must never reparent a live editor; an Inspector pinned in Focus Mode is expanded and hosts it.
   const editorDock = rightPanel.expanded && !selectedSource ? inspectorHost : null;
   const dock = currentContent ? editorDock : null;
+  // The box's own parameters as the model describes them, for the layout the crop was opened in (a layout changed under
+  // it ends the crop: the settings are not drawn for another one meanwhile).
+  const cropModel = usePanelModel(cropping ? template : undefined, summary?.project, { sheet: cropping?.spread ?? '', ...(cropping?.page ? { page: cropping.page } : {}), owner: { type: 'box', id: cropping?.box ?? '' } });
+  const cropFields = cropping && cropModel?.sheet.layout === cropping.layout ? cropModel.sections.find(({ id }) => id === 'box:' + cropping.box) : undefined;
   const cropSettings = cropping && summary && <>
     {cropBox && Object.keys(cropBox.parameters).length > 0 && <div className={dock ? 'photo-settings' : 'crop-params'}>
-      <Fields compact={!dock} schema={cropBox.parameters} controls={cropBox.controls} values={cropState?.params ?? {}} update={(key, value) => edit(({ project }) => {
-        const state = editableSpread(sheetIn(project, cropping.spread), cropping.page);
+      <ModelFields compact={!dock} nodes={cropFields?.nodes ?? []} values={cropFields?.values ?? {}} update={({ target, param }, value) => edit(({ project }) => {
+        const state = editableSpread(sheetOfField(project, target), target.page);
         if (state?.definition !== cropping.layout || state.boxes[cropping.box]?.photo !== cropPhoto) return;
-        state.boxes[cropping.box].params[key] = value;
-      }, cropBox.parameters[key].label + ' updated')} />
+        writeFieldIn(state, target, value);
+      }, param.label + ' updated')} />
     </div>}
     {cropAttached.length > 0 && <div className={dock ? 'photo-settings' : 'crop-params'}>
       <MarkedFields compact={!dock} project={summary.project} spread={sheetById(cropping.spread)!} page={cropping.page} template={templateOf(cropping.spread)!}
@@ -2600,7 +2608,7 @@ export function App() {
         openTarget={openInspectorTarget} place={placeInspector} chooseLayout={chooseInspectorLayout} showSource={showInspectorSource} editCaption={editInspectorCaption} adopt={adoptSource}
         holdPreviews={(!render && !!lastReady) || awaitingFirstRender} targetsStale={targetsStale}
         familyPicker={template && !coverActive && spread && layoutFamily && !awaitingFirstRender && (drawsAxes(template.layoutFamilies?.[layoutFamily])
-          ? <FamilyChoice template={template} spread={spread} page={selectedPage} family={layoutFamily} readOnly={!writable}
+          ? <FamilyChoice template={template} family={layoutFamily} axes={panelModel?.family?.axes ?? []} current={panelModel?.sheet.layout ?? ''} readOnly={!writable}
             blocked={previewNotice || undefined} chooseLayout={chooseInspectorLayout} />
           : <HeldPicker
           id={JSON.stringify([summary.handle, spread.id, selectedPage, layoutFamily, summary.templateHash, template.format, summary.network])}>
@@ -2609,8 +2617,9 @@ export function App() {
             readOnly={!writable} blocked={previewNotice || undefined} onShowing={showing} />}
         </HeldPicker>)}
         edit={editFromPanel} highlight={setHighlight} select={selectFromPanel} compact={inspectorCompact} />),
-    [inspectorCompact, summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
+    [inspectorCompact, summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, panelModel, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
 
+  const bookSection = panelModel?.sections.find(({ id }) => id === 'document');
   const nativeDocumentTitle = navigator.platform.includes('Mac');
   return <ProjectFilesContext.Provider value={projectFiles}><div className={(nativeDocumentTitle ? 'studio mac-studio' : 'studio') + (busyCursor ? ' is-busy' : '')}>
     <div className="editor-shell">
@@ -2683,8 +2692,8 @@ export function App() {
                 {missingFormat && <option value={summary.project.format} disabled>{summary.project.format} (not in the template)</option>}
                 {Object.entries(template.formats).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </select></label>}
-            <Fields schema={template.parameters} values={summary.project.params} controls={template.controls} exclude={editorOwnedDocument(template)}
-              update={(id, value) => edit(({ project }) => { project.params[id] = value; }, template.parameters[id].label + ' updated')} />
+            <ModelFields nodes={bookSection?.nodes ?? []} values={bookSection?.values ?? {}}
+              update={({ target, param }, value) => edit(({ project }) => { writeField(project, target, value); }, param.label + ' updated')} />
           </fieldset>
         </PanelSection>}
         {summary && template && bookSettings[0] && <PanelDivider side="settings" size={settingsHeight} maximum={settingsMaximum} resize={resizeSettings} onResizing={setResizing} />}
@@ -2981,7 +2990,7 @@ export function App() {
       </div>
     </div>
     {summary && template && elementEditor && !editorTargetGone(summary.project, elementEditor) &&
-      <ElementEditorDialog inspectorHost={onActivePage(elementEditor) ? editorDock : null} host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} template={templateOf(elementEditor.spread)!}
+      <ElementEditorDialog inspectorHost={onActivePage(elementEditor) ? editorDock : null} host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} book={summary.project} template={templateOf(elementEditor.spread)!}
         presentation={elementEditor.presentation} placement={placement} click={elementEditor.click} stage={stage.current} shown={setInlineShown}
         spread={sheetById(elementEditor.spread)!} params={summary.project.params} target={elementEditor}
         // A quiet reload (texts, photos or files changed outside the app) leaves the editor usable: its saves wait for the

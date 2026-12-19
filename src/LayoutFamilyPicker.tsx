@@ -4,7 +4,8 @@ import { renderOrigin } from './desktop';
 import type { TemplateInfo } from './desktop';
 import { scopeSpread } from './project';
 import type { PageSide, SpreadState, Values } from './project';
-import { axisOptions, familyLayouts, pickerAxes } from './layouts';
+import { familyLayouts } from './layouts';
+import type { FamilyAxis } from './inspector-model';
 import { useEditorFrame } from './editor-frame';
 import { Choice } from './choice';
 
@@ -68,20 +69,18 @@ export function LayoutFamilyPicker({ project, template, spread, params, family, 
 }
 
 // A family whose picker is a `choice` or multi-axis `choices`: the app's own segmented controls, drawn at once, with no
-// frame or template code. Each axis is one control; choosing a value picks the variant that has it and the other axes'
-// current values (resolveVariant), so the variant changes along one axis at a time.
-export function FamilyChoice({ template, spread, family, page, readOnly, blocked, chooseLayout }: {
-  template: TemplateInfo; spread: SpreadState; family: string; page?: PageSide; readOnly: boolean; blocked?: string; chooseLayout: (definition: string) => void;
+// frame or template code, from the axes the inspector model describes (`model.family.axes`). Each axis is one control;
+// choosing a value picks the variant that has it and the other axes' current values (the option's `definition`), so the
+// variant changes along one axis at a time. `current` is the layout the sheet or page has now.
+export function FamilyChoice({ template, family, axes, current, readOnly, blocked, chooseLayout }: {
+  template: TemplateInfo; family: string; axes: readonly FamilyAxis[]; current: string; readOnly: boolean; blocked?: string; chooseLayout: (definition: string) => void;
 }) {
   const declared = template.layoutFamilies?.[family];
-  const axes = pickerAxes(declared);
-  const selected = scopeSpread(spread, page);
-  const current = spread.split && !page ? '' : selected?.definition ?? '';
   if (!declared || !axes.length) return null;
   const body = axes.map((axis, index) => {
     // In the order the axis names them; the template check makes sure every value is some variant's.
-    const { options, shown } = axisOptions(template.spreads, family, current, axis, axes);
-    return <Choice key={axis.tag + index} label={axis.label} value={shown} options={options} disabled={readOnly || !!blocked}
+    const options = axis.options.map(({ definition, label }) => ({ value: definition, label }));
+    return <Choice key={axis.tag + index} label={axis.label} value={axis.options.find(({ value }) => value === axis.current)?.definition} options={options} disabled={readOnly || !!blocked}
       onChange={(next) => { if (next !== current) chooseLayout(next); }} />;
   });
   // The choices draw their own labelled fields, spaced like the settings below them.

@@ -1,11 +1,12 @@
-import { settingsOnPage } from './inspector-model';
+import { fieldIsOn, settingsOnPage, writeFieldIn } from './inspector-model';
+import { usePanelModel } from './panel-model';
 import type { InspectorTarget } from './inspector-targets';
 import { plainFormatted } from './formatted-text';
 import { assetMenuState } from './asset-menu';
 import { sourceFileName } from './source-locations';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Fields } from './Fields';
+import { ModelFields } from './Fields';
 import { resolveParams, sameValue } from './parameters';
 import { PanelSection } from './PanelSection';
 import { Icon } from './Icon';
@@ -405,6 +406,10 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   if (!targetsStale && definition) editedOnPage.set(shownKey, [...measured]);
   const remembered = targetsStale ? editedOnPage.get(shownKey) : undefined;
   const claimed = remembered ? new Set(remembered) : measured;
+  // The layout's settings as the model describes them, without those the page edits (`claimed`). The section is as the saved
+  // book has it, so typing in a field never rebuilds it.
+  const model = usePanelModel(template, summary.project, { sheet: sheet.id, ...(selectedPage ? { page: selectedPage } : {}) }, { onPage: [...claimed] });
+  const layout = model?.sections.find(({ id }) => id === 'layout');
   // A layout not shown yet keeps this spread's section as it was, not editable, until the book view shows it.
   const sectionKey = sheet.id + ':' + (selectedPage ?? '');
   const held = targetsStale && !remembered && definition && heldSettings.current?.key === sectionKey ? heldSettings.current.section : undefined;
@@ -496,8 +501,13 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
   }
   const fields = template && definition && settingIds.length > 0 ? <>
     {/* Keyed by spread: a rejected or unsaved draft must not carry over to another spread's field. */}
-    <Fields key={spread.id + ':' + (selectedPage ?? '') + ':' + spread.definition} schema={definition.parameters} controls={definition.controls} exclude={[...claimed]}
-      values={spread.params} update={(id, value) => changeSpread((item) => { item.params[id] = value; }, definition.parameters[id].label + ' updated')} />
+    <ModelFields key={spread.id + ':' + (selectedPage ?? '') + ':' + spread.definition} nodes={layout?.nodes ?? []} values={layout?.values ?? {}}
+      update={({ target, param }, value) => {
+        // The write is by the model's address, and only for a field of this very sheet and page; `changeSpread` then
+        // refuses it if the sheet's layout changed under the edit.
+        if (!fieldIsOn(target, sheet.id, selectedPage)) return;
+        changeSpread((item) => writeFieldIn(item, target, value), param.label + ' updated');
+      }} />
   </> : null;
   // A layout whose page settings are not known yet keeps this spread's fields as they were, not editable.
   // A layout without settings holds nothing: no empty section meanwhile.
