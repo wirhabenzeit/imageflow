@@ -389,14 +389,15 @@ try {
   const loose = join(work, 'Loose.md');
   await writeFile(loose, 'To [[Sagres|the cape]].');
   // The book may still be finishing a reload of the sources above, on a slow runner for seconds: a busy answer has not
-  // started the import, so it is asked again.
+  // started the import, so it is asked again. So is the answer that the book changed, when the reload replaced the book
+  // between reading its ID and the import (seen twice on the packaged-app runner).
   let notes;
   for (const deadline = Date.now() + 30000;;) {
     notes = await page.evaluate(async (paths) => {
       const { value } = await window.imageflow.currentProject();
       return window.imageflow.importFiles(value.id, { kind: 'markdown', paths, mode: 'link' });
     }, [note, loose]);
-    if (notes.code !== 'BOOK_BUSY' || Date.now() > deadline) break;
+    if ((notes.code !== 'BOOK_BUSY' && !notes.error?.startsWith('The book changed.')) || Date.now() > deadline) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.ok(notes.value, JSON.stringify(notes));
