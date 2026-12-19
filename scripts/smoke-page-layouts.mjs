@@ -6,7 +6,7 @@ import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { PDFDocument } from 'pdf-lib';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, layoutArtworkReady, exportAction, menuAction, pickLayout, popupAction, testBook } from './ui-actions.mjs';
+import { closeApp, layoutArtworkReady, menuAction, pickLayout, popupAction, testBook, exportToPdf } from './ui-actions.mjs';
 
 // ADR 0009 phases 3–5: page checks, selection, Inspector, layout changes, swap, Undo and export through the real app.
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -163,10 +163,8 @@ export default defineTemplate({ id: 'page-smoke', version: '1', contract: 1,
   assert.equal(saved.spreads[0].pages.left.params.heading, 'Left');
   assert.deepEqual(saved.spreads[0].params, {});
   const pdfPath = join(work, 'Pages.pdf');
-  await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, pdfPath);
-  await exportAction(w);
-  await w.waitForFunction(() => document.querySelector('.status-error') || (document.querySelector('.status')?.textContent ?? '').startsWith('PDF saved'), null, { timeout: 120000 });
-  assert.match(await w.locator('.status').textContent(), /^PDF saved/);
+  const exported = await exportToPdf(app, w, pdfPath);
+  assert.ok(exported.saved, JSON.stringify(exported));
   assert.equal((await PDFDocument.load(await readFile(pdfPath))).getPageCount(), 4);
   console.log('Independent inline editing and PDF export passed.');
   assert.equal(await inspector.getByRole('button', { name: 'Swap pages', exact: true }).count(), 0);

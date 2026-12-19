@@ -1,4 +1,4 @@
-import { exportAction, testBook } from './ui-actions.mjs';
+import { testBook, exportToPdf } from './ui-actions.mjs';
 import { packagedMacExecutable } from './mac-paths.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -79,12 +79,8 @@ try {
     near(trim[1], want.trimPoints[1], name + ' trim height');
 
     const file = join(work, name + '.pdf');
-    await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, file);
-    const saved = 'PDF saved';
-    await exportAction(w);
-    await w.waitForFunction((saved) => document.querySelector('.status-error') ||
-      (document.querySelector('.status')?.textContent ?? '').startsWith(saved), saved, { timeout: 180000 });
-    assert.match(await w.locator('.status').textContent(), new RegExp('^' + saved), name);
+    const exported = await exportToPdf(app, w, file, { timeout: 180000 });
+    assert.ok(exported.saved, name + ': ' + JSON.stringify(exported));
     const pdf = await PDFDocument.load(await readFile(file));
     assert.equal(pdf.getPageCount(), want.pages, name + ' PDF pages');
     for (const [index, page] of pdf.getPages().entries()) {

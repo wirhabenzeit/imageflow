@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { bookShows, canvasArtworkBounds, closeApp, menuAction, nextPresentation, testBook } from './ui-actions.mjs';
+import { bookShows, canvasArtworkBounds, closeApp, menuAction, nextPresentation, testBook, pressClosing } from './ui-actions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build/ui-polish-'));
@@ -122,7 +122,7 @@ try {
   assert.match(await presentation.locator('.presentation-indicator').textContent(), /p\. 1 /);
   await presentation.keyboard.press('1'); await presentation.keyboard.press('3'); await presentation.keyboard.press('Enter');
   const closed = presentation.waitForEvent('close');
-  await presentation.keyboard.press('Escape').catch((error) => { if (!presentation.isClosed()) throw error; });
+  await pressClosing(presentation, 'Escape');
   await closed;
   assert.equal(await page.locator('.spread-thumb[data-spread="s6"]').getAttribute('aria-current'), 'page');
   await ready(page);

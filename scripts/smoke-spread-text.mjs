@@ -1,4 +1,4 @@
-import { closeApp, showSpread, testBook } from './ui-actions.mjs';
+import { closeApp, testBook, readSpreads } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -63,8 +63,7 @@ try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(60000);
   await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
-  // The live frame renders only the selected sheet (#511): read each spread after selecting it.
-  const read = async (spread) => w.frameLocator(await showSpread(w, spread)).locator('body').evaluate(async (body, spread) => {
+  const read = await readSpreads(w, spreads.map(([id]) => id), async (body, spread) => {
     await document.fonts.ready;
     const spans = (element) => getComputedStyle(element).columnSpan === 'all';
     // How far below the top of the box its columns start, in the box's own CSS pixels: the bottom of the heads or the
@@ -91,8 +90,6 @@ try {
         text: box.textContent.trim().length,
       };
     });
-    const { errors, warnings } = window.imageflowRenderStatus;
-    const finding = ({ code, spread, box }) => ({ code, spread, box });
     return {
       rects,
       extra: sheet.querySelectorAll('[data-box-rect]').length,
@@ -104,20 +101,15 @@ try {
         const lead = [...box.children].slice(0, [...box.children].indexOf(head)).every((sibling) => spans(sibling) && /\S/.test(sibling.textContent));
         return !head.hasAttribute('data-band-grown') || box.dataset.rect === undefined || !lead;
       }).length,
-      errors: errors.map(finding), warnings: warnings.map(finding),
     };
-  }, spread);
-  const shown = { spreads: {}, extra: {}, grownHeads: 0, leaks: 0, errors: [], warnings: [] };
+  });
+  const shown = { spreads: {}, extra: {}, grownHeads: 0, leaks: 0, errors: read.errors, warnings: read.warnings };
   for (const [id] of spreads) {
-    const { rects, extra, grownHeads, leaks, errors, warnings } = await read(id);
+    const { rects, extra, grownHeads, leaks } = read.spreads[id];
     shown.spreads[id] = rects;
     shown.extra[id] = extra;
     shown.grownHeads += grownHeads;
     shown.leaks += leaks;
-    // Spreads that continue one text report its findings from either of their frames: count each once.
-    for (const [list, found] of [[shown.errors, errors], [shown.warnings, warnings]]) {
-      for (const finding of found) if (!list.some((known) => JSON.stringify(known) === JSON.stringify(finding))) list.push(finding);
-    }
   }
 
   const [first, second] = shown.spreads.aligned;

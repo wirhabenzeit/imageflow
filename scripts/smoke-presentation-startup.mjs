@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { closeApp, menuAction, nextPresentation, testBook } from './ui-actions.mjs';
+import { closeApp, menuAction, nextPresentation, testBook, pressClosing } from './ui-actions.mjs';
 import { buildMacHeaderState, macHeaderState } from './mac-header-state.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -218,7 +218,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.presentation-indicator').textContent.includes('39 / 40'));
     await zoomedTo(false);
     const closed = page.waitForEvent('close');
-    await page.keyboard.press('Escape').catch((error) => { if (!page.isClosed()) throw error; });
+    await pressClosing(page, 'Escape');
     await closed;
     await checkHeader();
     const reopened = nextPresentation(app);
@@ -251,7 +251,7 @@ try {
         await repeated.locator('.book-frame-present[data-current][data-ready]').waitFor({ timeout: 5000 });
         timings.push(Math.round(performance.now() - started));
         const closed = repeated.waitForEvent('close', { timeout: 5000 });
-        await repeated.keyboard.press('Escape').catch((error) => { if (!repeated.isClosed()) throw error; });
+        await pressClosing(repeated, 'Escape');
         await closed;
       }
       console.log('20 repeated presentation openings (ms):', JSON.stringify(timings));

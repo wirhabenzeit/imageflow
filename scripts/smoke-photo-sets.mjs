@@ -9,7 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, layoutArtworkReady, exportAction, pickLayout, testBook, undoBook } from './ui-actions.mjs';
+import { closeApp, layoutArtworkReady, pickLayout, testBook, undoBook, exportToPdf } from './ui-actions.mjs';
 
 // Photo sets in the real app (issue 423), on the starter's Day by day layouts: a spread switched to the layout, photos
 // dropped on its target and on an item, one added by an agent, one removed and two reordered on the page, the page and
@@ -309,10 +309,8 @@ try {
   assert.equal(await frame.locator('[data-spread="' + spreadId + '"] [data-set="days"]').count(), 4);
   assert.equal(await readFile(join(folder, 'project.json'), 'utf8'), before, 'reopening changes nothing');
   const pdfPath = join(work, 'Sets.pdf');
-  await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, pdfPath);
-  await exportAction(w);
-  await w.waitForFunction(() => document.querySelector('.status-error') || (document.querySelector('.status')?.textContent ?? '').startsWith('PDF saved'), null, { timeout: 180000 });
-  assert.match(await w.locator('.status').textContent(), /^PDF saved/);
+  const exported = await exportToPdf(app, w, pdfPath, { timeout: 180000 });
+  assert.ok(exported.saved, JSON.stringify(exported));
   assert.equal((await PDFDocument.load(await readFile(pdfPath))).getPageCount(), 32);
   assert.deepEqual(errors, []);
   console.log('Photo sets passed: drops, an agent’s add, format 7, removal, reorder, page/spread switches, reopen and a 32-page PDF.');

@@ -1,4 +1,4 @@
-import { closeApp, exportAction, recordCaptures, showSpread, testBook } from './ui-actions.mjs';
+import { closeApp, recordCaptures, testBook, exportToPdf, bookFindings, readSpreads } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -50,30 +50,24 @@ try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(30000);
   await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
-  // The live frame holds one spread at a time, so read each after selecting it.
-  const shown = { langs: {}, lines: {}, findings: [] };
-  for (const spread of ['german', 'control', 'french', 'wrong']) {
-    const live = await showSpread(w, spread);
-    const read = await w.frameLocator(live).locator('body').evaluate((body, spread) => {
-      const box = document.querySelector('[data-spread="' + spread + '"] [data-box="story"]');
-      const { errors, warnings } = window.imageflowRenderStatus;
-      // The box's paragraph as laid out: its lines.
-      const range = document.createRange();
-      range.selectNodeContents(box.querySelector('p'));
-      return {
-        html: document.documentElement.lang,
-        lang: box.closest('[lang]').lang,
-        lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
-        hyphens: getComputedStyle(box).hyphens,
-        findings: [...errors, ...warnings].filter(({ code }) => /^text-/.test(code)).map(({ code, spread }) => [code, spread]),
-      };
-    }, spread);
-    shown.langs[spread] = read.lang;
-    shown.lines[spread] = read.lines;
-    // Each frame reports the findings of the sheet it renders.
-    shown.findings.push(...read.findings);
-    if (spread === 'german') Object.assign(shown, { html: read.html, hyphens: read.hyphens });
-    else assert.equal(read.html, shown.html, 'Every spread\'s frame is in the template language');
+  const read = await readSpreads(w, ['german', 'control', 'french', 'wrong'], (body, spread) => {
+    const box = document.querySelector('[data-spread="' + spread + '"] [data-box="story"]');
+    // The box's paragraph as laid out: its lines.
+    const range = document.createRange();
+    range.selectNodeContents(box.querySelector('p'));
+    return {
+      html: document.documentElement.lang,
+      lang: box.closest('[lang]').lang,
+      lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+      hyphens: getComputedStyle(box).hyphens,
+    };
+  });
+  const shown = { langs: {}, lines: {}, html: read.spreads.german.html, hyphens: read.spreads.german.hyphens,
+    findings: [...read.errors, ...read.warnings].filter(({ code }) => /^text-/.test(code)).map(({ code, spread }) => [code, spread]) };
+  for (const [spread, { html, lang, lines }] of Object.entries(read.spreads)) {
+    shown.langs[spread] = lang;
+    shown.lines[spread] = lines;
+    assert.equal(html, shown.html, 'Every spread\'s frame is in the template language');
   }
   assert.equal(shown.html, 'de-CH', 'The book frame is in the template language, in its canonical form');
   assert.deepEqual(shown.langs, { german: 'de-CH', control: 'zxx', french: 'fr', wrong: 'de-CH' },
@@ -88,21 +82,15 @@ try {
   assert.equal(thumbnailCapture.value, 'de-CH', 'The thumbnails render in the template language');
 
   // The Book check renders the book again in its own frame: the same findings.
-  const checked = await w.evaluate(async () => window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {}));
-  assert.ok(checked.value, JSON.stringify(checked.error));
-  assert.deepEqual(checked.value.diagnostics.filter(({ code }) => /^text-/.test(code)).map(({ code }) => code), ['text-lang-invalid']);
+  const checked = await bookFindings(w);
+  assert.deepEqual([...checked.errors, ...checked.warnings].filter(({ code }) => /^text-/.test(code)).map(({ code }) => code), ['text-lang-invalid']);
 
   // The exported PDF is hyphenated in German: Chromium sets a hyphen (U+2010) where it broke a word. Text in no
   // language is not hyphenated, so its long words break only where the column ends (overflow-wrap).
   const output = join(work, 'sprache.pdf');
-  await app.evaluate(({ dialog }, filePath) => {
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
-    // The book is too short to print and has a warning; export it as a proof.
-    dialog.showMessageBox = async () => ({ response: 1 });
-  }, output);
-  await exportAction(w);
-  await w.waitForFunction(() => document.querySelector('.status-error') || document.querySelector('.status')?.textContent?.startsWith('PDF saved'), null, { timeout: 45000 });
-  assert.match(await w.locator('.status').textContent(), /^PDF saved\./);
+  // The book is too short to print and has a warning; export it as a proof.
+  const exported = await exportToPdf(app, w, output);
+  assert.ok(exported.saved, JSON.stringify(exported));
   const pageText = (page) => {
     try { return execFileSync('pdftotext', ['-f', String(page), '-l', String(page), '-raw', output, '-']).toString(); } catch (error) {
       if (error.code === 'ENOENT') throw new Error('Install Poppler to run the book language PDF checks.');

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { execFileSync } from 'node:child_process';
 import { _electron } from 'playwright-core';
-import { bookShows, checkCompositionKeys, closeApp, copySpreadStarter, testBook, clickPage } from './ui-actions.mjs';
+import { bookShows, checkCompositionKeys, closeApp, copySpreadStarter, testBook, clickPage, keyDown } from './ui-actions.mjs';
 import { copySample } from '../desktop/sample-book.mjs';
 
 // A real desktop session: editing typography/occurrences, pending typing, composition, plain paste, fallback,
@@ -57,15 +57,8 @@ try {
     await input().waitFor();
     await w.locator('.inline-text-editor.showing').waitFor();
   }
-  // Escape, Tab and single-line Enter close or replace the editor frame on key-down. Playwright's keyboard.press then
-  // waits for a key-up the gone frame never acknowledges, which hung CI on a slow runner. Send the key-down to the field
-  // instead: it runs the same handler as the real key and doesn't wait on the replaced frame.
-  async function frameKey(combo) {
-    const key = combo.replace('Shift+', '');
-    await input().evaluate((node, { key, shiftKey }) => {
-      node.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
-    }, { key, shiftKey: combo.startsWith('Shift+') });
-  }
+  // The editor's frame may close or be replaced on the key-down.
+  const frameKey = (combo) => keyDown(input(), combo);
   // A real click inside the editor's frame. Just after the frame appears, Chromium can still send the pointer to the
   // app's page (an out-of-process frame's hit testing lags its layout), and the field loses the focus. Move until the
   // frame receives the pointer, then click.
