@@ -9,15 +9,22 @@ import type { Project } from './project';
 // book and selection, and each surface lays its own drafts over the values it holds.
 
 // The template arrives anew with every render report, as an equal copy. A model built from each copy would be rebuilt for
-// nothing, so equal copies are one object: the first one seen. The last template alone is remembered, as a book has one.
+// nothing, so equal copies are one object: the first one seen. A book has one template, but the panel also holds the
+// cover's reading of it (sheetTemplate), which arrives anew alongside it: the last few are remembered, so the two do not
+// take each other's place with every report.
 const canonical = new WeakMap<TemplateInfo, TemplateInfo>();
-let last: { json: string; template: TemplateInfo } | undefined;
+const recent = new Map<string, TemplateInfo>();
+const remembered = 4;
 export function stableTemplate(info: TemplateInfo): TemplateInfo {
   let known = canonical.get(info);
   if (!known) {
     const json = JSON.stringify(info);
-    if (last?.json !== json) last = { json, template: info };
-    canonical.set(info, known = last.template);
+    known = recent.get(json) ?? info;
+    // Most recently seen last, the oldest dropped first.
+    recent.delete(json);
+    recent.set(json, known);
+    if (recent.size > remembered) recent.delete(recent.keys().next().value!);
+    canonical.set(info, known);
   }
   return known;
 }

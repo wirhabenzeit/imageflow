@@ -245,9 +245,16 @@ export function writeFieldIn(state: Pick<SpreadState, 'params' | 'boxes' | 'elem
   (group[target.owner!] ??= { params: {} }).params[target.key] = value;
 }
 
+/** The ID of the sheet a target is on: its spread, or the cover (a cover setting names no sheet, a cover box says `cover`); none for a document parameter. */
+export const sheetIdOfField = (target: FieldTarget) =>
+  target.scope === 'document' ? undefined : target.cover || target.scope === 'cover' ? coverInstance : target.spread;
+
+/** Whether a target is a field of this very sheet and page: what a panel showing them may write. */
+export const fieldIsOn = (target: FieldTarget, sheet: string, page?: PageSide) => sheetIdOfField(target) === sheet && target.page === page;
+
 /** The sheet a target is on: its spread, or the cover; none for a document parameter. */
 export const sheetOfField = (project: Pick<Project, 'spreads' | 'cover'>, target: FieldTarget) =>
-  target.scope === 'document' ? undefined : sheetIn(project, target.cover || target.scope === 'cover' ? coverInstance : target.spread);
+  target.scope === 'document' ? undefined : sheetIn(project, sheetIdOfField(target));
 
 /** The layout state a target is in: the sheet's own, or its page's. */
 export const stateOfField = (project: Pick<Project, 'spreads' | 'cover'>, target: FieldTarget) => {

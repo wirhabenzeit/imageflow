@@ -1,4 +1,4 @@
-import { settingsOnPage, writeFieldIn } from './inspector-model';
+import { fieldIsOn, settingsOnPage, writeFieldIn } from './inspector-model';
 import { usePanelModel } from './panel-model';
 import type { InspectorTarget } from './inspector-targets';
 import { plainFormatted } from './formatted-text';
@@ -505,7 +505,7 @@ export function Inspector({ summary, spread, source, template, render, usage, ed
       update={({ target, param }, value) => {
         // The write is by the model's address, and only for a field of this very sheet and page; `changeSpread` then
         // refuses it if the sheet's layout changed under the edit.
-        if ((target.cover ? coverInstance : target.spread) !== sheet.id || target.page !== selectedPage) return;
+        if (!fieldIsOn(target, sheet.id, selectedPage)) return;
         changeSpread((item) => writeFieldIn(item, target, value), param.label + ' updated');
       }} />
   </> : null;

@@ -12,7 +12,7 @@ import { resolveEditPath } from '../src/editing';
 import type { EditTarget } from '../src/editing';
 import { formatSchema, mm } from '../src/format';
 import { CompactRow, Field, ModelFields } from '../src/Fields';
-import { arrange, editBlocks, editorSpreadSettings, fieldPath, fieldsOf, inspectorModel, shownFields, withDrafts, writeField } from '../src/inspector-model';
+import { arrange, editBlocks, editorSpreadSettings, fieldIsOn, fieldPath, fieldsOf, inspectorModel, shownFields, withDrafts, writeField } from '../src/inspector-model';
 import type { FieldNode, InspectorModel, InspectorNode, InspectorSelection, Shown } from '../src/inspector-model';
 import { Choice } from '../src/choice';
 import { axisOptions, pickerAxes } from '../src/layouts';
@@ -362,6 +362,34 @@ test('a template that arrives again as an equal copy is one object, so the model
   const changed = structuredClone(base);
   changed.spreads.story.label = 'Other';
   assert.notEqual(stableTemplate(changed), first);
+  // The panel holds the template and the cover's reading of it, and both arrive anew with every render report: neither
+  // takes the other's place, so each keeps the object it had.
+  const root = stableTemplate(structuredClone(base)), asCover = stableTemplate(sheetTemplate(structuredClone(base), coverInstance));
+  for (let report = 0; report < 3; report += 1) {
+    const next = structuredClone(base);
+    assert.equal(stableTemplate(next), root);
+    assert.equal(stableTemplate(sheetTemplate(next, coverInstance)), asCover);
+  }
+});
+
+test('the Inspector writes a layout setting only for the sheet and page it shows, the cover among them', () => {
+  const split = { id: 'sp', definition: 'story', params: {}, boxes: {}, elements: {}, split: true,
+    pages: { left: { definition: 'plain', params: {}, boxes: {}, elements: {} }, right: { definition: 'story', params: {}, boxes: {}, elements: {} } } };
+  const project = book([story(), split]);
+  const settings = (selection: InspectorSelection) => fieldsOf(inspectorModel(base, project, selection).sections.find(({ id }) => id === 'layout')?.nodes ?? []);
+  // A cover setting names no sheet (scope `cover`), and it is the cover's all the same.
+  const cover = settings(select(coverInstance));
+  assert.ok(cover.length > 0);
+  for (const { target } of cover) {
+    assert.equal(fieldIsOn(target, coverInstance), true, JSON.stringify(target));
+    assert.equal(fieldIsOn(target, 's1'), false);
+  }
+  const plain = settings(select('s1'));
+  assert.ok(plain.length > 0);
+  for (const { target } of plain) assert.deepEqual([fieldIsOn(target, 's1'), fieldIsOn(target, 'sp'), fieldIsOn(target, 's1', 'left'), fieldIsOn(target, coverInstance)], [true, false, false, false]);
+  const right = settings(select('sp', { page: 'right' }));
+  assert.ok(right.length > 0);
+  for (const { target } of right) assert.deepEqual([fieldIsOn(target, 'sp', 'right'), fieldIsOn(target, 'sp', 'left'), fieldIsOn(target, 'sp')], [true, false, false]);
 });
 
 test('a cover template as the Inspector holds it describes the cover as the template does', () => {
