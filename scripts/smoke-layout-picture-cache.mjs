@@ -109,7 +109,14 @@ try {
   await layoutArtworkReady(page);
   await captures.waitFor((record) => record.view === 'layouts' && record.spread === 'title');
   await selectCapture('arriving');
-  const drawnSoFar = captures.records.filter((record) => record.view === 'layouts').flatMap((record) => record.value?.details ?? []);
+  // Count only once every layouts capture has been read: one still loading, or one that failed, would hide its draws.
+  const layoutCaptures = () => captures.records.filter((record) => record.view === 'layouts');
+  for (let n = 0; !layoutCaptures().every(({ done }) => done); n++) {
+    assert.ok(n < 600, 'Every layout capture finishes: ' + JSON.stringify(layoutCaptures().map(({ spread, done, error }) => ({ spread, done, error }))));
+    await page.waitForTimeout(100);
+  }
+  assert.deepEqual(layoutCaptures().filter(({ error }) => error).map(({ spread, error }) => ({ spread, error })), [], 'Every layout capture was read');
+  const drawnSoFar = layoutCaptures().flatMap((record) => record.value.details);
   assert.equal(drawnSoFar.length, mapLayouts, 'The first layout previews draw each map layout once: ' + JSON.stringify(drawnSoFar));
   assert.equal(new Set(drawnSoFar.map(({ width, height }) => width + 'x' + height)).size, mapLayouts,
     'Each draw is for a layout of its own: ' + JSON.stringify(drawnSoFar));

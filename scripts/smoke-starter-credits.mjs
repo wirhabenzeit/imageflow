@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, showSpread, testBook, bookFindings } from './ui-actions.mjs';
+import { closeApp, showSpread, testBook, bookFindings, readSpreads } from './ui-actions.mjs';
 
 // Test actual starter credit declarations and printed markup, without depending on tile services.
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -58,6 +58,11 @@ try {
       assert.deepEqual((await printed.getAttribute('data-credits')).split(' '),
         expected.length === 3 ? ['openstreetmap', 'openfreemap', 'mapterhorn'] : ['openstreetmap', 'openfreemap']);
     }
+    // One attribution for the whole book: no other sheet prints a credits block.
+    const others = await readSpreads(window, project.spreads.map(({ id }) => id).filter((id) => id !== 'closing'),
+      () => document.querySelectorAll('.book-credits').length);
+    assert.equal(Object.keys(others.spreads).length, project.spreads.length - 1);
+    assert.deepEqual(Object.entries(others.spreads).filter(([, blocks]) => blocks), [], 'Only the closing sheet prints the credits');
   }
   console.log('Starter credits: actual resource use, deduplication, conditional terrain, no page ranges, one attribution, and no-maps case passed.');
 } finally {

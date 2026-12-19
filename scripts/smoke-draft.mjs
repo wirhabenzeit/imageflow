@@ -1,5 +1,5 @@
 import { packagedMacExecutable } from './mac-paths.mjs';
-import { copySpreadStarter, testBook, menuAction, exportAction } from './ui-actions.mjs';
+import { copySpreadStarter, testBook, menuAction, exportToPdf, bookFindings } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -107,13 +107,19 @@ try {
   assert.deepEqual(bookCheck.errors, []);
   assert.deepEqual(bookCheck.warnings, [], bookCheck.warnings.map(({ where, message }) => where + ' · ' + message).join('\n'));
 
-  await chooseSave(pdf);
-  await exportAction(window);
   // A 32-page export takes about 5 s locally and has passed 45 s on a busy signing runner: the wait is generous.
-  await window.waitForFunction(() => document.querySelector('.status-error') || document.querySelector('.status')?.textContent?.startsWith('PDF saved.'), null, { timeout: 180000 });
+  const exported = await exportToPdf(app, window, pdf, { timeout: 180000 });
+  assert.ok(exported.saved, JSON.stringify(exported));
+  assert.ok(exported.notice.startsWith('PDF saved'), exported.notice);
   // The fixture's three layout families have a component picker without axes, which the Book check reports
-  // (declaration-picker-component-only); the spreads themselves have no findings, as asserted above.
-  assert.equal(await status(), 'PDF saved. 3 warnings in Book check.');
+  // (declaration-picker-component-only), once each; the spreads themselves have no findings, as asserted above. The
+  // export finds the same.
+  const found = await bookFindings(window);
+  const codes = ({ errors, warnings }) => ({ errors: errors.map(({ code }) => code), warnings: warnings.map(({ code }) => code) });
+  const expected = { errors: [], warnings: Array(3).fill('declaration-picker-component-only') };
+  assert.deepEqual(codes(found), expected, JSON.stringify(found));
+  assert.deepEqual(codes(exported), expected, JSON.stringify(exported));
+  assert.deepEqual(found.warnings.map(({ details }) => details.family).sort(), ['feature', 'grid', 'story']);
   const pages = (await PDFDocument.load(await readFile(pdf))).getPages();
   assert.equal(pages.length, 32);
   assert.equal(pages[0].getTrimBox().x, 0);
