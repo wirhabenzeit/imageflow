@@ -35,6 +35,7 @@ This opens a temporary copy of the Photobook starter with hot reloading. Edits t
 ```sh
 npm run build          # build and type-check the app, templates and API examples
 npm run test:unit      # unit tests
+npm run test:unit -- layouts edit-bar   # only tests/layouts.test.ts and tests/edit-bar.test.ts
 npm run test:desktop   # build, unit tests and hidden desktop suite
 npm run package:mac    # package an ad-hoc-signed Mac app
 ```

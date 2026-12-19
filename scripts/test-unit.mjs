@@ -22,8 +22,15 @@ const store = process.argv.find((arg) => arg.startsWith('--store='))?.slice('--s
 if (store !== undefined && !storeReruns.includes(store)) throw new Error('Choose a store rerun: ' + storeReruns.join(', ') + '.');
 if ((withoutStores || store !== undefined) && !full) throw new Error('--without-stores and --store are parts of --full.');
 const reruns = new Set(storeReruns.map((name) => name + '.test.ts'));
-const tests = (await readdir(join(root, 'tests'))).filter((name) => name.endsWith('.test.ts') &&
-  (store !== undefined ? name === store + '.test.ts' : (full && !withoutStores) || !reruns.has(name)));
+// Other arguments name the test files to run (`node scripts/test-unit.mjs edit-bar layouts`, or their paths), for a quick
+// run while working on one area; without any, every file runs.
+const named = process.argv.slice(2).filter((arg) => !arg.startsWith('--'))
+  .map((arg) => arg.split('/').pop().replace(/(\.test)?(\.ts)?$/, '') + '.test.ts');
+const all = (await readdir(join(root, 'tests'))).filter((name) => name.endsWith('.test.ts'));
+const unknown = named.filter((name) => !all.includes(name));
+if (unknown.length) throw new Error('No such test file in tests/: ' + unknown.join(', ') + '.');
+const tests = named.length ? named : all.filter((name) =>
+  store !== undefined ? name === store + '.test.ts' : (full && !withoutStores) || !reruns.has(name));
 await build({
   entryPoints: tests.map((name) => join(root, 'tests', name)), outdir: out, outExtension: { '.js': '.mjs' },
   bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'warning',
