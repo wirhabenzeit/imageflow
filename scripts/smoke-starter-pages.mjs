@@ -100,12 +100,21 @@ try {
       return current && current.getAttribute('data-revision') !== before;
     }, before);
   };
+  // A click selects an unselected page; on the selected one it opens whatever is under the pointer, such as a full-bleed
+  // photo's crop. Which page showSpread's thumbnail click selects depends on the pixel its centre, on the fold, falls on,
+  // so click only a page that is not selected yet.
+  const selectedSideOf = id => w.evaluate(id => (document.querySelector('.canvas .active-spread-page[data-canvas-spread="' + id + '"]')?.dataset.page
+    ?? document.querySelector('.canvas .sheet-selection[data-canvas-spread="' + id + '"]')?.dataset.side), id);
   const selectSide = async (id, side) => {
     await showSpread(w, id);
     await w.locator('.sheet-label[data-canvas-spread="' + id + '"]').scrollIntoViewIfNeeded();
-    const bounds = await frame.locator('[data-spread="' + id + '"] .if-sheet').boundingBox();
-    assert.ok(bounds);
-    await w.mouse.click(bounds.x + bounds.width * (side === 'left' ? .2 : .8), bounds.y + 4);
+    if (await selectedSideOf(id) !== side) {
+      const bounds = await frame.locator('[data-spread="' + id + '"] .if-sheet').boundingBox();
+      assert.ok(bounds);
+      await w.mouse.click(bounds.x + bounds.width * (side === 'left' ? .2 : .8), bounds.y + 4);
+    }
+    await w.locator('.canvas [data-canvas-spread="' + id + '"]:is(.active-spread-page[data-page="' + side + '"], .sheet-selection[data-side="' + side + '"])').waitFor({ state: 'attached' });
+    assert.equal(await w.locator('.crop-editor, .edit-popover, .element-editor').count(), 0, 'Selecting a page opens no editor');
     await inspector.locator('details > summary').first().filter({ hasText: 'Layout' }).waitFor();
   };
   // A shared full-spread photo still requires selecting the opposite page before opening its editor.
