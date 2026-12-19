@@ -28,6 +28,28 @@ export const controlsSchema = z.array(controlItem).optional();
 
 const keyOf = (item: Exclude<ControlItem, { group: string }>) => typeof item === 'string' ? item : item.parameter;
 
+// `bar` names the parameters of a box or element that show in its edit bar's row, in this order (ADR 0017); the rest
+// go under More settings. Absent, the bar chooses by its own rule. An empty list shows none in the row.
+export const barSchema = z.array(identifier).optional();
+
+// What is wrong with a `bar` list for these parameters: the names `controls` would refuse (controlProblems). `owned`
+// are parameters a custom editor edits, which have no generated control.
+export function barProblems(parameters: Parameters, bar: readonly string[] | undefined, owned: readonly string[] = []) {
+  const problems: string[] = [];
+  const listed = new Set<string>();
+  for (const key of bar ?? []) {
+    if (!Object.hasOwn(parameters, key)) problems.push('Bar item ' + key + ' names a parameter this scope does not declare.');
+    else if (owned.includes(key)) problems.push('Bar item ' + key + ' is edited by the custom editor, so it has no generated control.');
+    else if (listed.has(key)) problems.push('Bar item ' + key + ' is listed twice.');
+    listed.add(key);
+  }
+  return problems;
+}
+
+/** Every parameter a `controls` list names, its groups' included. */
+export const controlKeys = (items: readonly ControlItem[]): string[] => items.flatMap((item) =>
+  typeof item === 'object' && 'group' in item ? controlKeys(item.controls) : [keyOf(item)]);
+
 // What is wrong with a controls list for these parameters. `owned` are parameters a custom editor edits, which
 // have no generated control.
 export function controlProblems(parameters: Parameters, controls: ControlItem[] | undefined, owned: readonly string[] = []) {

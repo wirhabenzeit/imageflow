@@ -83,6 +83,13 @@ test('the element bar: its status line, its title, and controls in one line that
   assert.match(off, /title="Done \(⌘↩\)" disabled="">/);
 });
 
+test('the element bar\'s More settings stands outside its one-line fields, and goes off with them', () => {
+  const chosen = nodes.map((node, index): InspectorNode => node.kind === 'field' ? { ...node, bar: index ? false : 0 } : { ...node, children: node.children.map((child) => ({ ...child, bar: false as const })) });
+  const element = (disabled = false) => elementBar({ element: 'map', subject: 'Route', revision: 0, nodes: chosen, inspectorHosted: false, disabled, flushing: false });
+  assert.match(html(element()), /<\/fieldset><fieldset class="inline-editor-more"><div class="bar-overflow"><button type="button" class="bar-overflow-trigger"[^>]*aria-label="More settings"/);
+  assert.match(html(element(true)), /<fieldset class="inline-editor-more" disabled="">/);
+});
+
 const source = textSourceMenu({ name: 'Arrival', assigned: true, readable: true, present: true, linked: false, quickLook: true, others: [], flow: { part: 1, parts: 2 } });
 const popover = (blocked?: string) => popoverBar({ id: 'body', revision: 0, title: 'Story', nodes: [flag('a'), field('size', p.number({ label: 'Size', default: 1, min: 0, max: 5 }))],
   content: [source], actions: [{ kind: 'button', id: 'adjust-crop', label: 'Adjust Crop', enabled: true }],

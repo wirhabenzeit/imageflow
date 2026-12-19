@@ -60,6 +60,9 @@ export type FieldNode = {
   when?: Condition;
   // Whether it fits one row of a bar (`compactParameter`).
   compact: boolean;
+  // Only where the box or element it belongs to declares `bar`: its place in that list, or false when the list leaves it
+  // out. The edit bar's builders read it (ADR 0017); a panel does not.
+  bar?: number | false;
 };
 export type GroupNode = { kind: 'group'; label: string; description?: string; when?: Condition; children: InspectorNode[] };
 export type InspectorNode = FieldNode | GroupNode;
@@ -171,7 +174,7 @@ export const shownFields = (items: Shown[]): Extract<Shown, { kind: 'field' }>[]
 // give the order, groups and conditions), and any other marked parameter alone.
 type Block =
   | { kind: 'bare'; target: EditTarget }
-  | { kind: 'owner'; scope: 'box' | 'element'; owner: string; label: string; targets: EditTarget[]; values: Values; tree: ControlTree[] };
+  | { kind: 'owner'; scope: 'box' | 'element'; owner: string; label: string; targets: EditTarget[]; values: Values; tree: ControlTree[]; bar?: string[] };
 
 function blocksOf(targets: EditTarget[], template: TemplateInfo, spread: SpreadState): Block[] {
   const layout = template.spreads[spread.definition];
@@ -190,7 +193,8 @@ function blocksOf(targets: EditTarget[], template: TemplateInfo, spread: SpreadS
     for (const item of same) done.add(item.path);
     const saved = (target.scope === 'box' ? spread.boxes : spread.elements)[target.owner!]?.params ?? {};
     blocks.push({ kind: 'owner', scope: target.scope as 'box' | 'element', owner: target.owner!, label: declaration.label, targets: same,
-      values: resolveParams(declaration.parameters, saved), tree: controlTree(declaration.parameters, declaration.controls) });
+      values: resolveParams(declaration.parameters, saved), tree: controlTree(declaration.parameters, declaration.controls),
+      ...(declaration.bar ? { bar: declaration.bar } : {}) });
   }
   return blocks;
 }
@@ -320,16 +324,18 @@ export function parameterAddress(sheet: Sheet, target: Pick<EditTarget, 'scope' 
   return { scope: target.scope, ...where, owner: target.owner!, key: target.key };
 }
 
-const fieldOf = (target: FieldTarget, param: Parameter, value: ParameterValue, more: { label?: string; description?: string; when?: Condition } = {}): FieldNode => ({
+const fieldOf = (target: FieldTarget, param: Parameter, value: ParameterValue, more: { label?: string; description?: string; when?: Condition; bar?: number | false } = {}): FieldNode => ({
   kind: 'field', target, param, label: more.label ?? param.label, ...(more.description ? { description: more.description } : {}), value,
-  ...(more.when ? { when: more.when } : {}), compact: compactParameter(param),
+  ...(more.when ? { when: more.when } : {}), compact: compactParameter(param), ...(more.bar !== undefined ? { bar: more.bar } : {}),
 });
 
 // A control tree as nodes, each field addressed by `address` (a field it gives none for is left out) and valued from `values`.
-function nodesOf(tree: readonly ControlTree[], address: (key: string) => FieldTarget | undefined, values: Values): InspectorNode[] {
+// `bar` is the declaration's, which each field gets its place in.
+function nodesOf(tree: readonly ControlTree[], address: (key: string) => FieldTarget | undefined, values: Values, bar?: readonly string[]): InspectorNode[] {
   return mapTree<FieldNode, GroupNode>(tree, (node) => {
     const target = address(node.key);
-    return target && fieldOf(target, node.param, values[node.key] as ParameterValue, node);
+    const place = bar?.indexOf(node.key);
+    return target && fieldOf(target, node.param, values[node.key] as ParameterValue, { ...node, ...(place === undefined ? {} : { bar: place < 0 ? false : place }) });
   }, (node, children) => ({ kind: 'group', label: node.label, ...(node.description ? { description: node.description } : {}), ...(node.when ? { when: node.when } : {}), children }));
 }
 
@@ -403,7 +409,7 @@ export function inspectorModel(info: TemplateInfo, saved: Project, selection: In
         continue;
       }
       const byKey = new Map(block.targets.map((item) => [item.key, item]));
-      const owned = nodesOf(block.tree, (key) => byKey.has(key) ? parameterAddress(sheet, byKey.get(key)!) : undefined, block.values);
+      const owned = nodesOf(block.tree, (key) => byKey.has(key) ? parameterAddress(sheet, byKey.get(key)!) : undefined, block.values, block.bar);
       if (owned.length) sections.push({ id: block.scope + ':' + block.owner, kind: block.scope, title: block.label, nodes: owned, values: block.values });
     }
     if (marked.length) sections.push({ id: 'marked', kind: 'marked', title: 'On the page', nodes: marked, values: {} });

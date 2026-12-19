@@ -1,7 +1,7 @@
 import type { PageSide } from './project';
-import { controlCycles, controlsSchema } from './controls';
-import type { ControlItem } from './controls';
-import type { Parameters } from './parameters';
+import { compactParameter, compactSlots } from './compact-controls';
+import { barSchema, controlCycles, controlKeys, controlsSchema } from './controls';
+import type { Parameter, Parameters } from './parameters';
 import { capabilities } from './runtime-exports';
 
 // Findings about a template declaration that the schema accepts but that are probably mistakes. They are warnings,
@@ -10,7 +10,7 @@ import { capabilities } from './runtime-exports';
 export type DeclarationWarning = {
   code: 'declaration-unknown-property' | 'declaration-document-mismatch' | 'declaration-control-cycle' | 'declaration-control-missing'
     | 'declaration-span-unused' | 'declaration-ends-missing' | 'declaration-picker-component-only'
-    | 'declaration-host-picker' | 'declaration-host-editor';
+    | 'declaration-host-picker' | 'declaration-host-editor' | 'declaration-bar-ignored';
   message: string; path: string; details: Record<string, string>; suggestion: string;
 };
 
@@ -216,6 +216,7 @@ export function declarationWarnings(declared: unknown, schema: Schema, host: rea
   if (plain(declared)) controlCycleWarnings(declared, found);
   if (plain(declared)) missingControlWarnings(declared, found);
   if (plain(declared)) spanWarnings(declared, found);
+  if (plain(declared)) barWarnings(declared, found);
   if (plain(declared)) found.push(...pickerComponentWarnings(declared), ...hostSurfaceWarnings(declared, host));
   // A misspelling repeated in many layouts is reported for each; cap the list like schema errors.
   return found.slice(0, 50);
@@ -366,15 +367,7 @@ function missingControlWarnings(declared: Record<string, unknown>, found: Declar
   if (!plain(declared.parameters)) return;
   const controls = controlsSchema.safeParse(declared.controls);
   if (!controls.success || !controls.data?.length) return;
-  const listed = new Set<string>();
-  const walk = (items: ControlItem[]) => {
-    for (const item of items) {
-      if (typeof item === 'string') listed.add(item);
-      else if ('group' in item) walk(item.controls);
-      else listed.add(item.parameter);
-    }
-  };
-  walk(controls.data);
+  const listed = new Set(controlKeys(controls.data));
   const owned = new Set(Object.values(plain(declared.editors) ? declared.editors : {})
     .flatMap((editor) => plain(editor) && Array.isArray(editor.parameters) ? editor.parameters.filter((key): key is string => typeof key === 'string') : []));
   for (const key of Object.keys(declared.parameters)) {
@@ -385,6 +378,57 @@ function missingControlWarnings(declared: Record<string, unknown>, found: Declar
       details: { parameter: key, controls: key, layout: '', edit: 'document.' },
       suggestion: 'Add ' + key + ' to controls, or mark it on the page with ctx.edit or ctx.Text as document.' + key + '. Leave it out only when the user should not change it.',
     });
+  }
+}
+
+// What a box's or element's `bar` names and its edit bar does not show in its row, although the declaration loads
+// (ADR 0017): a parameter without a generated control, one a box's row cannot draw or has no room for, and a `bar` on an
+// element that has no bar. Names the schema rejects (barProblems) are left to it. A row takes `compactSlots` controls of
+// the kinds `compactParameter` accepts; the element bar takes any number of any kind.
+function barWarnings(declared: Record<string, unknown>, found: DeclarationWarning[]) {
+  const check = (scope: unknown, path: string[], kind: 'boxes' | 'elements') => {
+    if (!plain(scope) || scope.bar === undefined) return;
+    const bar = barSchema.safeParse(scope.bar);
+    if (!bar.success) return;
+    const where = path.join(' → ') + ': ';
+    const warn = (reason: string, message: string, suggestion: string, details: Record<string, string> = {}) => found.push({
+      code: 'declaration-bar-ignored', path: [...path, 'bar'].join('.'), message: where + message, details: { reason, ...details }, suggestion,
+    });
+    const editor = record(scope.editor);
+    if (kind === 'elements' && editor.presentation !== 'inline') {
+      warn('no-bar', 'bar has no effect: only an element with an inline editor has an edit bar.', 'Remove bar, or give the element an editor with presentation: \'inline\'.');
+      return;
+    }
+    const parameters = record(scope.parameters);
+    const controls = controlsSchema.safeParse(scope.controls);
+    const controlled = controls.success && controls.data ? new Set(controlKeys(controls.data)) : undefined;
+    const owned = Array.isArray(editor.parameters) ? editor.parameters : [];
+    const inline: string[] = [];
+    for (const key of new Set(bar.data)) {
+      if (!Object.hasOwn(parameters, key) || owned.includes(key)) continue;
+      const parameter = record(parameters[key]);
+      if (controlled && !controlled.has(key)) {
+        warn('no-control', 'bar names ' + key + ', which controls leaves out, so it has no generated control to show.',
+          'Add ' + key + ' to controls, or remove it from bar.', { parameter: key });
+      } else if (kind === 'elements') continue;
+      else if (compactParameter(parameter as unknown as Parameter)) inline.push(key);
+      else if (typeof parameter.type === 'string') {
+        warn('not-inline', 'bar names ' + key + ', which a row cannot show, so it stays under More settings. A row shows switches, numbers and choices of up to four.',
+          'Remove ' + key + ' from bar.', { parameter: key });
+      }
+    }
+    if (inline.length > compactSlots) {
+      const beyond = inline.slice(compactSlots).join(', ');
+      warn('too-many', 'bar names ' + inline.length + ' controls and a row shows ' + compactSlots + ' at a time: ' + beyond +
+        ' go under More settings unless conditions hide earlier ones.', 'Name at most ' + compactSlots + ' parameters in bar.', { parameters: beyond });
+    }
+  };
+  for (const group of ['spreads', 'coverLayouts'] as const) {
+    for (const [layout, definition] of Object.entries(record(declared[group]))) {
+      for (const kind of ['boxes', 'elements'] as const) {
+        for (const [key, scope] of Object.entries(record(record(definition)[kind]))) check(scope, [group, layout, kind, key], kind);
+      }
+    }
   }
 }
 

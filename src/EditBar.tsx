@@ -142,6 +142,8 @@ export function EditBar({ bar, onAction, panels = {}, surfaces = {}, parameter, 
     if (id.startsWith('settings:')) return <div className="crop-params"><div className="compact-fields">{content}</div></div>;
     if (id === 'format') return <span className="inline-text-format" role="group" aria-label="Formatting">{content}</span>;
     if (id === 'fields') return <fieldset className="crop-params inline-editor-fields" disabled={parametersOf(items).every(({ enabled }) => !enabled)}>{content}</fieldset>;
+    // The element bar's More settings, off with its fields; outside their one-line styles.
+    if (id === 'more') return <fieldset className="inline-editor-more" disabled={parametersOf(items).every(({ enabled }) => !enabled)}>{content}</fieldset>;
     if (id === 'actions' && bar.owner.kind === 'popover') return <div className="ep-actions">{content}</div>;
     return content;
   }

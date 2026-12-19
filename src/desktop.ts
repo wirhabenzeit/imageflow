@@ -538,14 +538,14 @@ export type DesktopApi = {
 
 // `editor` describes a template-supplied editor for some of the element's parameters, and for the layout (spread)
 // parameters it lists in `spread` (the component itself stays in the render frame).
-// `controls` arranges the generated controls of a scope's parameters (src/controls.ts).
+// `controls` arranges the generated controls of a scope's parameters; `bar` names those in the edit bar's row (src/controls.ts).
 export type ElementDefinition = {
-  label: string; parameters: Parameters; controls?: ControlItem[]; editor?: { label?: string; parameters: string[]; spread?: string[]; presentation: 'dialog' | 'inline' };
+  label: string; parameters: Parameters; controls?: ControlItem[]; bar?: string[]; editor?: { label?: string; parameters: string[]; spread?: string[]; presentation: 'dialog' | 'inline' };
 };
-export type BoxDefinition = { type: 'photo' | 'markdown'; label: string; parameters: Parameters; flowOrder?: number; composition?: string; controls?: ControlItem[] };
+export type BoxDefinition = { type: 'photo' | 'markdown'; label: string; parameters: Parameters; flowOrder?: number; composition?: string; controls?: ControlItem[]; bar?: string[] };
 // A photo set (issue 423): an ordered list of photos, each an item with the set's parameters (src/photo-sets.ts reads a
 // layout's sets against a state). Templates cannot declare one yet; covers never do.
-export type PhotoSetDefinition = { type: 'photoSet'; label: string; parameters: Parameters; min?: number; max?: number; controls?: ControlItem[] };
+export type PhotoSetDefinition = { type: 'photoSet'; label: string; parameters: Parameters; min?: number; max?: number; controls?: ControlItem[]; bar?: string[] };
 // `family` names the layout family this layout is a variant of; `variant` holds the template's tags for it.
 export type SpreadDefinition = {
   sides?: PageSide[];

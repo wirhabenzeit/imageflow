@@ -276,13 +276,22 @@ export type Controls<K extends string = string> = readonly ControlItem<K>[];
 
 // Declarations
 
-export type BoxDeclaration = { type: 'photo' | 'markdown'; label: string; parameters?: Parameters; flowOrder?: number; composition?: string; controls?: Controls };
+/**
+ * A photo or Markdown box. `bar` chooses which of its parameters show in the row of its edit bar (the toolbar under the
+ * page of a selected photo or a Markdown box), and in which order: `bar: ['fit', 'caption']`. Every other parameter goes
+ * under More settings, in its usual order; `bar: []` shows none in the row. A named parameter is skipped while `when`
+ * hides it. Without `bar`, the first four switches, numbers and choices of up to four show. The row takes four at a
+ * time, and only those kinds; anything else named stays under More settings, with a Book check warning. Elements take
+ * `bar` too, for the bar of their inline editor, which takes any number of any type. A `bar` on a cover layout's box
+ * needs `requires: ['cover-box-bar']`.
+ */
+export type BoxDeclaration = { type: 'photo' | 'markdown'; label: string; parameters?: Parameters; flowOrder?: number; composition?: string; controls?: Controls; bar?: readonly string[] };
 /**
  * A photo set: an ordered list of photos, for spread and page layouts. Each item has the set's `parameters`. The layout
  * shows the first `max` items; the Book check warns when the set has fewer than `min` or more than `max`. Declare it
  * with `box.photoSet`.
  */
-export type PhotoSetDeclaration = { type: 'photoSet'; label: string; parameters?: Parameters; min?: number; max?: number; controls?: Controls };
+export type PhotoSetDeclaration = { type: 'photoSet'; label: string; parameters?: Parameters; min?: number; max?: number; controls?: Controls; bar?: readonly string[] };
 /**
  * Props of a template-supplied element editor. `values` holds all of the element's parameters with the draft
  * applied, including changes in the dialog's generated controls as the user makes them, so the editor can preview
@@ -450,7 +459,7 @@ export type DocumentEditor<D extends Parameters = Parameters, K extends keyof D 
    */
   presentation?: EditorPresentation;
 };
-export type ElementDeclaration = { label: string; parameters?: Parameters; controls?: Controls; editor?: ElementEditor };
+export type ElementDeclaration = { label: string; parameters?: Parameters; controls?: Controls; bar?: readonly string[]; editor?: ElementEditor };
 export type SpreadDeclaration = {
   label: string;
   /** Default `'spread'`, or `'page'` when no format of the template has facing pages. `page()` sets `'page'`. */
@@ -533,10 +542,10 @@ type OwnParametersChecked<T> = T extends { parameters: infer P } ? { parameters:
  * Types each element's `controls` and `editor.parameters` with that element's own parameter IDs, and its editor's
  * props with its parameters, the IDs the editor lists, and the document parameters `D`.
  */
-type ElementsChecked<E, D extends Parameters = Parameters, S extends Parameters = Parameters> = { [K in keyof E]: { controls?: Controls<ParameterKeys<E[K]>>;
+type ElementsChecked<E, D extends Parameters = Parameters, S extends Parameters = Parameters> = { [K in keyof E]: { controls?: Controls<ParameterKeys<E[K]>>; bar?: readonly ParameterKeys<E[K]>[];
   editor?: ElementEditor<ParameterKeys<E[K]>, ParametersOf<E[K]>, EditorKeys<E[K]> & keyof ParametersOf<E[K]> & string, D, S, EditorSpreadKeys<E[K]> & keyof S & string> }
   & Exact<E[K], ElementDeclaration> & OwnParametersChecked<E[K]> };
-type BoxesChecked<B> = { [K in keyof B]: { controls?: Controls<ParameterKeys<B[K]>> } & (B[K] extends { type: 'photo' } ? { composition?: never } : unknown)
+type BoxesChecked<B> = { [K in keyof B]: { controls?: Controls<ParameterKeys<B[K]>>; bar?: readonly ParameterKeys<B[K]>[] } & (B[K] extends { type: 'photo' } ? { composition?: never } : unknown)
   & Exact<B[K], B[K] extends { type: 'photoSet' } ? PhotoSetDeclaration : BoxDeclaration> & OwnParametersChecked<B[K]> };
 
 // Anchors
@@ -977,7 +986,7 @@ export type Capability = 'anchors' | 'geometry' | 'box-helpers' | 'template-issu
   'spread-builder' | 'bound-geometry' | 'text-component' | 'format-helper' | 'box-records' | 'editor-controls' | 'editor-native-controls' |
   'layout-families' | 'editor-spread-parameters' | 'opening-spreads' | 'single-pages' | 'page-layouts' | 'editor-context' | 'document-editors' |
   'editor-network' | 'rendered-images' | 'rendered-vectors' | 'font-coverage' | 'book-credits' | 'inline-editors' | 'inline-text' | 'inline-caption' | 'list-parameters' | 'template-preview' | 'photo-render' |
-  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize' | 'layout-family-choices' | 'picker-components' | 'panel-editors';
+  'formatted-text' | 'app-controls' | 'text-metadata' | 'text-composition' | 'template-lineage' | 'book-language' | 'text-paragraphs' | 'physical-covers' | 'photo-sets' | 'page-titles' | 'facing-page' | 'cover-text' | 'memoize' | 'layout-family-choices' | 'picker-components' | 'panel-editors' | 'cover-box-bar';
 /** All features this app provides, including the contract-1 baseline and any later extensions. */
 export const capabilities: readonly Capability[];
 
@@ -1007,8 +1016,8 @@ export type CoverLayout<C extends string = string> = {
    * it never continues on a page, so a cover box has no `flowOrder`, and text that does not fit is a `text-overflow`
    * finding. `composition` names one of the template's `compositions`, as on a page.
    */
-  boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls } |
-    { type: 'markdown'; label: string; composition?: C; flowOrder?: undefined; parameters?: Parameters; controls?: Controls }>;
+  boxes?: Record<string, { type: 'photo'; label: string; parameters?: Parameters; controls?: Controls; bar?: readonly string[] } |
+    { type: 'markdown'; label: string; composition?: C; flowOrder?: undefined; parameters?: Parameters; controls?: Controls; bar?: readonly string[] }>;
   /** Elements as a spread layout declares them: an element editor opens over the cover as it does on a page. */
   elements?: Record<string, ElementDeclaration>;
   render: (context: CoverRenderContext) => ImageFlowNode;
@@ -1354,11 +1363,11 @@ export function Element(props: Styling & Placement & EditMarker & IssueMarker & 
  * `boxes: { hero: box.photo('Main photo', { caption }), body: box.markdown('Story', { flowOrder: 1 }) }`.
  */
 export const box: {
-  photo<const P extends Parameters = {}>(label: string, parameters?: P & ParametersChecked<P>, options?: { controls?: Controls<keyof P & string> }):
-    { type: 'photo'; label: string; parameters: P; controls?: Controls<keyof P & string> };
+  photo<const P extends Parameters = {}>(label: string, parameters?: P & ParametersChecked<P>, options?: { controls?: Controls<keyof P & string>; bar?: readonly (keyof P & string)[] }):
+    { type: 'photo'; label: string; parameters: P; controls?: Controls<keyof P & string>; bar?: readonly (keyof P & string)[] };
   /** `composition` names one of the template's `compositions` for the text that starts in this box. */
-  markdown<const P extends Parameters = {}, const C extends string = never, const O extends number = never>(label: string, options?: { flowOrder?: O; composition?: C; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string> }):
-    { type: 'markdown'; label: string; parameters: P; controls?: Controls<keyof P & string> }
+  markdown<const P extends Parameters = {}, const C extends string = never, const O extends number = never>(label: string, options?: { flowOrder?: O; composition?: C; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string>; bar?: readonly (keyof P & string)[] }):
+    { type: 'markdown'; label: string; parameters: P; controls?: Controls<keyof P & string>; bar?: readonly (keyof P & string)[] }
       // Inferred from `options` only, never from where the box is used, so an omitted option stays absent.
       & ([NoInfer<C>] extends [never] ? { composition?: undefined } : { composition: NoInfer<C> })
       & ([NoInfer<O>] extends [never] ? { flowOrder?: undefined } : { flowOrder: NoInfer<O> });
@@ -1373,8 +1382,8 @@ export const box: {
    * `phones: box.photoSet('Phone photos', { max: 60, parameters: { caption } })`. `min` and `max` are non-negative
    * integers; the layout shows the first `max` items. Included in the contract-1 baseline (`photo-sets`).
    */
-  photoSet<const P extends Parameters = {}>(label: string, options?: { min?: number; max?: number; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string> }):
-    { type: 'photoSet'; label: string; parameters: P; min?: number; max?: number; controls?: Controls<keyof P & string> };
+  photoSet<const P extends Parameters = {}>(label: string, options?: { min?: number; max?: number; parameters?: P & ParametersChecked<P>; controls?: Controls<keyof P & string>; bar?: readonly (keyof P & string)[] }):
+    { type: 'photoSet'; label: string; parameters: P; min?: number; max?: number; controls?: Controls<keyof P & string>; bar?: readonly (keyof P & string)[] };
 };
 
 // Geometry

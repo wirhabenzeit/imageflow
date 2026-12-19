@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { commandLabel } from './commands';
-import { splitCompact } from './compact-controls';
+import { compactSlots, splitCompact } from './compact-controls';
 import { fieldPath, fieldsOf } from './inspector-model';
 import type { FieldNode, FieldTarget, InspectorNode } from './inspector-model';
 import { isParameterValue, parameterSchema } from './parameters';
@@ -89,6 +89,7 @@ const fieldTargetSchema = z.strictObject({
 const fieldSchema = z.strictObject({
   kind: z.literal('field'), target: fieldTargetSchema, param: parameterSchema, label: z.string(), description: z.string().optional(),
   value: z.union([scalar, z.array(z.object({ id: z.string() }).catchall(scalar))]), when: condition.optional(), compact: z.boolean(),
+  bar: z.union([z.int().nonnegative(), z.literal(false)]).optional(),
 });
 const shortcut = z.strictObject({ key: z.string().min(1), modifiers: z.array(z.enum(['meta', 'shift', 'alt', 'ctrl'])).optional() });
 const common = { id: z.string().min(1), label: z.string(), enabled: z.boolean(), icon: z.string().optional(), hint: z.string().optional(),
@@ -252,7 +253,7 @@ const done = (key: '↩' | '⌘↩', enabled = true): EditBarCommand => button('
   { shortcut: { key: 'Enter', ...(key === '⌘↩' ? { modifiers: ['meta' as const] } : {}) }, primary: true, hint: 'Done (' + key + ')', enabled });
 
 // What is written above a full control: its name, unless the control names itself (a switch).
-const named = (field: FieldNode) => field.param.type === 'boolean' ? undefined : field.label;
+const labelled = (field: FieldNode) => field.param.type === 'boolean' ? undefined : field.label;
 
 // A run of nodes as the entries of a flyout or group, in order: `draw` draws a field, and a titled group stays a group.
 function entriesOf(nodes: readonly InspectorNode[], draw: (field: FieldNode) => EditBarEntry[], path = ''): EditBarEntry[] {
@@ -274,11 +275,38 @@ function unique<T extends EditBarItem>(items: readonly T[], seen = new Set<strin
   });
 }
 
+// The fields that a declaration's `bar` names (`field.bar`), in its order; where a row holds two such owners, the first
+// one's come first.
+function namedFields(nodes: readonly InspectorNode[]): FieldNode[] {
+  const fields = fieldsOf([...nodes]);
+  const owners = [...new Set(fields.map(({ target }) => target.scope + ':' + target.owner))];
+  const owner = ({ target }: FieldNode) => owners.indexOf(target.scope + ':' + target.owner);
+  return fields.filter(({ bar }) => typeof bar === 'number').sort((a, b) => owner(a) - owner(b) || (a.bar as number) - (b.bar as number));
+}
+
+// The nodes without the fields a row already draws; a group left empty goes with them.
+const without = (nodes: readonly InspectorNode[], drawn: ReadonlySet<InspectorNode>): InspectorNode[] => nodes.flatMap((node): InspectorNode[] => {
+  if (drawn.has(node)) return [];
+  if (node.kind === 'field') return [node];
+  const children = without(node.children, drawn);
+  return children.length ? [{ ...node, children }] : [];
+});
+
+// What a row draws inline and what it leaves to More settings. The fields a `bar` names come first, wherever their
+// `controls` group puts them, and those it leaves out are never inline; fields no `bar` speaks about then fill what is
+// left, by the rule of `splitCompact`. A row holds `compactSlots` controls.
+function splitRow(nodes: readonly InspectorNode[]) {
+  const fits = (node: InspectorNode) => node.kind === 'field' && node.compact;
+  const inline: InspectorNode[] = [...namedFields(nodes).filter(fits), ...splitCompact(nodes, (node) => fits(node) && (node as FieldNode).bar === undefined).inline]
+    .slice(0, compactSlots);
+  return { inline, overflow: without(nodes, new Set(inline)) };
+}
+
 // How a row words its controls: what is written above a full one, and a line of text after one.
 type RowWording = { label: (field: FieldNode) => string | undefined; note?: (field: FieldNode) => EditBarLabel | undefined };
 
-function row(name: string, nodes: readonly InspectorNode[], enabled: boolean, wording: RowWording = { label: named }): EditBarItem[] {
-  const { inline, overflow } = splitCompact(nodes, (node) => node.kind === 'field' && node.compact);
+function row(name: string, nodes: readonly InspectorNode[], enabled: boolean, wording: RowWording = { label: labelled }): EditBarItem[] {
+  const { inline, overflow } = splitRow(nodes);
   const draw = (presentation: EditBarParameter['presentation']) => (field: FieldNode): (EditBarParameter | EditBarLabel)[] => {
     const note = wording.note?.(field);
     return [parameter(field, enabled, presentation, presentation === 'full' ? wording.label(field) : undefined), ...(note ? [note] : [])];
@@ -290,8 +318,9 @@ function row(name: string, nodes: readonly InspectorNode[], enabled: boolean, wo
 }
 
 /**
- * A bar's one row of settings (CompactRow): the first four top-level fields that fit a row (`field.compact`: a switch, a number,
- * a choice of up to four), each inline, and every other node in full under More settings. `nodes` are the nodes to show now,
+ * A bar's one row of settings: the first four top-level fields that fit a row (`field.compact`: a switch, a number,
+ * a choice of up to four), each inline, and every other node in full under More settings. A declaration's `bar`
+ * (`field.bar`) chooses and orders the inline ones instead (`splitRow`). `nodes` are the nodes to show now,
  * conditions already applied (`visibleControls`). `name` keeps the ids of two rows in one bar apart.
  */
 export const settingsRow = (name: string, nodes: readonly InspectorNode[], enabled = true): EditBarItem[] => unique(row(name, nodes, enabled));
@@ -413,13 +442,18 @@ const holdsList = (node: InspectorNode): boolean => node.kind === 'field' ? node
 export function elementBar(input: ElementBarInput): EditBar {
   const shown = input.inspectorHosted ? input.nodes.filter(holdsList) : input.nodes;
   // Every control is a full one in a one-line place; a list is a button there, which names it.
-  const draw = (field: FieldNode): EditBarEntry[] =>
-    [{ ...parameter(field, !input.disabled, 'full', field.param.type === 'list' ? undefined : named(field)), oneLine: true }];
+  const draw = (field: FieldNode): EditBarEntry[] => [{ ...parameter(field, !input.disabled, 'full', field.param.type === 'list' ? undefined : labelled(field)), oneLine: true }];
+  // With a `bar` on the element, the row holds the fields it names, of any kind and number, and More settings the rest.
+  const named = fieldsOf([...shown]).some(({ bar }) => bar !== undefined) ? namedFields(shown) : undefined;
+  const rest = named ? without(shown, new Set(named)) : [];
+  const more: EditBarItem[] = rest.length ? [{ kind: 'flyout', id: 'more-settings:fields', label: 'More settings', icon: 'cog', enabled: !input.disabled,
+    items: entriesOf(rest, (field) => [parameter(field, !input.disabled, 'full', labelled(field))]) }] : [];
   return compose({ kind: 'element', id: input.element }, input.revision, input.title ?? 'Edit ' + input.subject, [
     group('status', input.status ? [text('status', input.status.message, input.status.error ? 'error' : undefined, input.status.message)] : []),
     group('title', [text('title', input.subject, 'title')]),
-    // The row is not limited to four: whatever the element has to show shows, and a template group stays a group.
-    group('fields', entriesOf(shown, draw)),
+    // The row is not limited to four: without a `bar`, whatever the element has to show shows, and a template group stays a group.
+    group('fields', entriesOf(named ?? shown, draw)),
+    group('more', more),
     group('done', [done('⌘↩', !input.flushing)]),
   ]);
 }
@@ -447,7 +481,7 @@ export function popoverBar(input: PopoverBarInput): EditBar {
   const wording: RowWording = {
     // A lone control needs no name above it; a parameter of the whole book says so.
     label: (field) => {
-      const name = fields.length > 1 ? named(field) : undefined;
+      const name = fields.length > 1 ? labelled(field) : undefined;
       return name && name + (field.target.scope === 'document' ? ' · Book' : '');
     },
     note: (field) => {
