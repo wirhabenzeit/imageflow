@@ -1,8 +1,7 @@
 import { adjustsInspector } from './panels';
 import { composingKey } from './editor-keys';
-import { DoneButton } from './EditingBar';
-import { Icon } from './Icon';
-import { Slider } from './Slider';
+import { CropBar } from './CropBar';
+import type { CropBarContent } from './CropBar';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
@@ -20,9 +19,9 @@ import type { Dimensions, Placement, Turn } from './spread';
 // A box the template draws with a render callback (`custom`) is not covered by a plain copy of the photo: the book frame
 // draws the gesture's placement through the template (`preview`), and the frame here only takes the gestures, so the
 // template's mask or artwork follows the crop. The faded photo still shows around the frame.
-export function CropEditor({ label, frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, inspectorHost, inspector, custom = false, preview, children }: {
-  // The box's label, which names the toolbar as the other bars are named: "Edit Main photo".
-  label: string; inspectorHost?: HTMLElement | null; inspector?: ReactNode;
+export function CropEditor({ box, label, frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, inspectorHost, inspector, custom = false, preview, bar }: {
+  // The box, and its label, which names the toolbar as the other bars are named: "Edit Main photo".
+  box: string; label: string; inspectorHost?: HTMLElement | null; inspector?: ReactNode;
   frame: Rect; photo: Dimensions; src: string; placement?: Placement; toolbarHost?: HTMLElement | null;
   // Backspace or Delete: takes the photo out of its box (UI-020), as Remove photo does.
   remove?: () => void;
@@ -30,7 +29,8 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   settling: boolean;
   // `notice` replaces the status line's "Crop updated", for Reset Crop.
   save: (placement: Placement, notice?: string) => void; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
-  children?: ReactNode;
+  // What the toolbar shows besides the crop (CropBar).
+  bar: CropBarContent;
 }) {
   const aspect = frame.width / frame.height;
   const normal = (value?: Placement) => placementOf(getCrop(photo, value ?? centered, aspect), value?.zoom ?? 1);
@@ -82,7 +82,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   const left = frame.x - crop.x * width;
   const top = frame.y - crop.y * height;
   const ppi = inchesPerPixel ? photo.width * crop.width / (frame.width * inchesPerPixel) : undefined;
-  const quality = ppi === undefined || !resolution ? '' : ppi < resolution.min ? ' low' : ppi < resolution.target ? ' fair' : '';
+  const quality = ppi === undefined || !resolution ? '' : ppi < resolution.min ? 'low' : ppi < resolution.target ? 'fair' : '';
 
   // Moves the view so the photo point (u, v) sits at stage point (x, y) at the given zoom, then clamps it.
   function place(zoom: number, u: number, v: number, x: number, y: number) {
@@ -234,7 +234,7 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
   useEffect(() => () => preview?.(undefined), []);
   // The faded photo around a custom box leaves the frame clear, so the template's artwork shows unchanged inside it.
   const hole = custom ? { clipPath: `path(evenodd, 'M0 0H${width}V${height}H0Z M${frame.x - left} ${frame.y - top}h${frame.width}v${frame.height}h${-frame.width}Z')` } : {};
-  const zoomButton = (factor: number) => () => {
+  const zoomButton = (factor: number) => {
     zoomAround(factor);
     commit();
   };
@@ -250,27 +250,17 @@ export function CropEditor({ label, frame, photo, src, placement: saved, inchesP
       <div className="ep-head"><span>{label}</span><button type="button" className="primary" onClick={finish}>Done</button></div>
       {inspector}
     </section>, inspectorHost)}
-    {!settling && toolbarHost && createPortal(<div ref={toolbar} className="item-controls editing-bar crop-toolbar" role="toolbar" aria-label={'Edit ' + label}
-      onPointerDown={(event) => event.stopPropagation()}>
-      <button type="button" aria-label="Zoom out" title="Zoom Out (−)" onClick={zoomButton(1 / 1.25)}><Icon name="minus" /></button>
-      <Slider aria-label="Zoom" min={0} max={Math.log(maxZoom)} step={0.01} value={Math.log(placement.zoom)}
-        onChange={(event) => {
-          zoomAround(Math.exp(event.target.valueAsNumber) / latest.current.zoom);
-          // Keys and drags on the slider save after a pause, so a run of steps is one Undo step.
-          commitSoon();
-        }} onPointerUp={() => commit()} />
-      <button type="button" aria-label="Zoom in" title="Zoom In (+)" onClick={zoomButton(1.25)}><Icon name="plus" /></button>
-      <span className="crop-zoom">{placement.zoom.toFixed(1)}×</span>
-      {ppi !== undefined && <span className={'crop-ppi' + quality}
-        title={resolution ? 'Print resolution · minimum ' + resolution.min + ' ppi, target ' + resolution.target + ' ppi' : 'Print resolution'}>
-        {Math.round(ppi)} ppi</span>}
-      <button type="button" title="Fit the photo to its frame. Arrow keys move the photo, ⇧ with them in larger steps." onClick={() => {
+    {!settling && toolbarHost && createPortal(<CropBar ref={toolbar} {...bar} box={box} label={label} zoom={placement.zoom} maxZoom={maxZoom}
+      ppi={ppi === undefined ? undefined : { value: ppi, quality, resolution }}
+      slide={(value) => {
+        zoomAround(Math.exp(value) / latest.current.zoom);
+        // Keys and drags on the slider save after a pause, so a run of steps is one Undo step.
+        commitSoon();
+      }} commit={() => commit()} zoomBy={zoomButton}
+      reset={() => {
         latest.current = normal(centered);
         setPlacement(latest.current);
         commit('Crop reset');
-      }}>Reset Crop</button>
-      {children}
-      <DoneButton shortcut="↩" done={finish} />
-    </div>, toolbarHost)}
+      }} done={finish} />, toolbarHost)}
   </div>;
 }

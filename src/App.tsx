@@ -60,8 +60,10 @@ import { AgentStatus } from './AgentStatus';
 import { SyncStatus } from './SyncStatus';
 import { SyncConflictHost } from './SyncConflictDialog';
 import { revealIn } from './reveal';
-import { EditPopover, MarkedFields } from './EditPopover';
+import { EditPopover, markedNodes, MarkedFields } from './EditPopover';
 import { CropEditor } from './CropEditor';
+import type { CropSettingsRow } from './CropBar';
+import { visibleControls } from './controls';
 import { ElementEditorDialog } from './ElementEditor';
 import type { HostSurface } from './runtime-exports';
 import { documentEditorFor, editorTargetGone } from './editor-session';
@@ -70,8 +72,8 @@ import type { OpenEditor } from './inline-editors';
 import { FamilyChoice, HeldPicker, LayoutFamilyPicker } from './LayoutFamilyPicker';
 import { InlineTextEditor } from './InlineTextEditor';
 import { textEditorOwner, textFits } from './inline-text';
-import { PhotoContent, TextContent } from './BoxContent';
-import { CaptionButton, captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';
+import { boxPhoto, PhotoContent, textSource } from './BoxContent';
+import { captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';
 import { ProjectFilesContext } from './Fields';
 import { centered, getCrop, orientationKey, orientationOf, orientedSize, orientedSource, placementIn, placementOf, setPlacement, turn, turnNotice } from './spread';
 import type { Placement, Turn } from './spread';
@@ -95,7 +97,8 @@ import type { PhotoFilter } from './source-properties';
 import type { SourceKind, SourceRef, SourcesTab } from './source-items';
 import { pageNumbers, pageLabel, pageSequence, pagesText, resolveFormat, sheetPages } from './format';
 import type { ResolvedFormat } from './format';
-import type { ProjectFiles, SpreadState } from './project';
+import type { ProjectFiles, SpreadState, Values } from './project';
+import type { FieldNode } from './inspector-model';
 import { useListSelection } from './list-selection';
 import { insertionProblem, spreadOrder, spreadSelectionOrder } from './spread-order';
 import { spreadMime, useSpreadReorder } from './useSpreadReorder';
@@ -2588,21 +2591,35 @@ export function App() {
   // it ends the crop: the settings are not drawn for another one meanwhile).
   const cropModel = usePanelModel(cropping ? template : undefined, summary?.project, { sheet: cropping?.spread ?? '', ...(cropping?.page ? { page: cropping.page } : {}), owner: { type: 'box', id: cropping?.box ?? '' } });
   const cropFields = cropping && cropModel?.sheet.layout === cropping.layout ? cropModel.sections.find(({ id }) => id === 'box:' + cropping.box) : undefined;
+  // Saves a setting of the selected photo's box: the Inspector's when it is docked, else the crop toolbar's.
+  function saveCropSetting({ target, param }: FieldNode, value: Values[string]) {
+    edit(({ project }) => {
+      const state = editableSpread(sheetOfField(project, target), target.page);
+      if (!cropping || state?.definition !== cropping.layout || state.boxes[cropping.box]?.photo !== cropPhoto) return;
+      writeFieldIn(state, target, value);
+    }, param.label + ' updated');
+  }
+  // The box's own settings, and the parameters marked on it besides them.
+  const cropOwn = !!cropBox && Object.keys(cropBox.parameters).length > 0;
+  const cropMarked = cropping && summary && cropAttached.length > 0
+    ? { project: summary.project, spread: sheetById(cropping.spread)!, page: cropping.page, template: templateOf(cropping.spread)!, edits: cropAttached } : undefined;
   const cropSettings = cropping && summary && <>
-    {cropBox && Object.keys(cropBox.parameters).length > 0 && <div className={dock ? 'photo-settings' : 'crop-params'}>
-      <ModelFields compact={!dock} nodes={cropFields?.nodes ?? []} values={cropFields?.values ?? {}} update={({ target, param }, value) => edit(({ project }) => {
-        const state = editableSpread(sheetOfField(project, target), target.page);
-        if (state?.definition !== cropping.layout || state.boxes[cropping.box]?.photo !== cropPhoto) return;
-        writeFieldIn(state, target, value);
-      }, param.label + ' updated')} />
+    {cropOwn && <div className="photo-settings">
+      <ModelFields nodes={cropFields?.nodes ?? []} values={cropFields?.values ?? {}} update={saveCropSetting} />
     </div>}
-    {cropAttached.length > 0 && <div className={dock ? 'photo-settings' : 'crop-params'}>
-      <MarkedFields compact={!dock} project={summary.project} spread={sheetById(cropping.spread)!} page={cropping.page} template={templateOf(cropping.spread)!}
-        edits={cropAttached} edit={(change, notice) => edit((files) => {
-          if (editableSpread(sheetIn(files.project, cropping.spread), cropping.page)?.definition === cropping.layout) change(files);
-        }, notice)} />
+    {cropMarked && <div className="photo-settings">
+      <MarkedFields {...cropMarked} edit={(change, notice) => edit((files) => {
+        if (editableSpread(sheetIn(files.project, cropping.spread), cropping.page)?.definition === cropping.layout) change(files);
+      }, notice)} />
     </div>}
   </>;
+  // The same as rows of the crop toolbar.
+  const cropRows: CropSettingsRow[] | undefined = cropping && !dock ? [
+    ...(cropOwn ? [{ id: 'box', nodes: visibleControls(cropFields?.nodes ?? [], cropFields?.values ?? {}), write: saveCropSetting }] : []),
+    ...(cropMarked ? [{ id: 'marked', nodes: markedNodes(cropMarked), write: ({ target, param }: FieldNode, value: Values[string]) => edit(({ project }) => {
+      if (editableSpread(sheetIn(project, cropping.spread), cropping.page)?.definition === cropping.layout) writeField(project, target, value);
+    }, param.label + ' updated') }] : []),
+  ] : undefined;
   // A compact Inspector shows a rail of its own; a preview of it, the whole Inspector.
   const inspectorCompact = rightPanel.mode === 'compact' && !rightPanel.props['data-preview'];
   const inspectorPanel = useMemo(() => (summary && activeSheet && <Inspector summary={summary} writable={writable}
@@ -2917,7 +2934,7 @@ export function App() {
               {moving?.kind === 'text' && summary && <span className="text-move-ghost" style={{ left: moving.x, top: moving.y }}>
                 <span className="content-kind" aria-hidden="true">Aa</span>{sourceTitle(summary, 'text', moving.source)}</span>}
               {cropping && cropFrame && cropPhoto && cropSize && summary && <CropEditor key={cropping.spread + ':' + cropping.box + ':' + orientationKey(orientationOf(cropState))}
-                label={cropBox?.label ?? cropping.box} frame={cropFrame} photo={cropSize} src={orientedSource(photoPreviewUrl(summary, cropPhoto), cropState)}
+                box={cropping.box} label={cropBox?.label ?? cropping.box} frame={cropFrame} photo={cropSize} src={orientedSource(photoPreviewUrl(summary, cropPhoto), cropState)}
                 turn={turnCropped}
                 placement={cropPlacement} settling={!!cropping.settling}
                 inchesPerPixel={cropPrint && cropSheet ? cropPrint.width / cropSheet.width / 25.4 : undefined}
@@ -2933,19 +2950,18 @@ export function App() {
                     }))}>{summary.photoIndex[cropPhoto].caption || 'Add caption…'}</button>}
                   {cropSettings}
                 </>}
-                toolbarHost={canvasWrap.current}>
-                {/* The box's photo and its own parameters (such as Show caption) sit with the selected photo. Replacing or
-                    removing the photo ends the selection. */}
-                {cropState && summary && <div className="crop-params">
-                  <PhotoContent summary={summary} spread={scopeSpread(sheetById(cropping.spread), cropping.page)!} box={cropping.box} compact values
-                    label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} turn={turnCropped}
-                    change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />
-                </div>}
-                {!dock && cropSettings}
-                {cropPhoto && summary.photoIndex[cropPhoto] && <CaptionButton key={cropPhoto} summary={summary} photo={cropPhoto} usage={usage}
-                  request={captionAsked(cropping.spread, cropping.box, cropping.page)} printed={captionPrinted(cropping.layout, cropping.box, cropping.spread, cropping.page)}
-                  save={(text) => saveCaption({ spread: cropping.spread, box: cropping.box, page: cropping.page, layout: cropping.layout }, cropPhoto, text)} />}
-              </CropEditor>}
+                toolbarHost={canvasWrap.current}
+                // The box's photo and its own parameters (such as Show caption) sit with the selected photo. Replacing or
+                // removing the photo ends the selection.
+                bar={{
+                  summary,
+                  photo: cropState && boxPhoto({ summary, spread: scopeSpread(sheetById(cropping.spread), cropping.page)!, box: cropping.box,
+                    label: cropBox?.label ?? cropping.box, assigned: deselectPhoto, change: (update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page) }),
+                  turn: turnCropped, settings: cropRows,
+                  caption: summary.photoIndex[cropPhoto] ? { photo: cropPhoto, usage,
+                    request: captionAsked(cropping.spread, cropping.box, cropping.page), printed: captionPrinted(cropping.layout, cropping.box, cropping.spread, cropping.page),
+                    save: (text) => saveCaption({ spread: cropping.spread, box: cropping.box, page: cropping.page, layout: cropping.layout }, cropPhoto, text) } : undefined,
+                }} />}
               {editing && inline && summary && textInline && <InlineTextEditor key={editing.session}
                 projectId={summary.id} book={summary.viewKey ?? summary.folder} project={summary.project} spread={editSpread ?? { ...inline.spread, definition: '' }} template={editTemplate ?? inline.template} target={inline.target}
                 zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={!holdPreview && render?.state !== 'error' && sheetInteractive(editing.spread)} blocked={blockedInline || undefined}
@@ -2956,10 +2972,14 @@ export function App() {
                 blocked={blockedInline || undefined}
                 edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}
                 actions={!editing.owner && editPhotoBox && !cropBlocked(editing.spread, editPhotoBox)
-                  ? <button type="button" onClick={() => startCrop(editing.spread, editPhotoBox, inline.target.page)}>Adjust Crop</button>
+                  ? [{ id: 'adjust-crop', label: 'Adjust Crop', run: () => startCrop(editing.spread, editPhotoBox, inline.target.page) }]
                   : editElement && editorOf(editing.spread, editElement)
-                    ? <button type="button" onClick={() => openElementEditor(editing.spread, editElement, inline.target.page)}>
-                      {(editorOf(editing.spread, editElement)!.label ?? 'Open editor') + '…'}</button> : undefined}>
+                    ? [{ id: 'open-editor', label: (editorOf(editing.spread, editElement)!.label ?? 'Open editor') + '…',
+                      run: () => openElementEditor(editing.spread, editElement, inline.target.page) }] : undefined}
+                source={editing.owner?.type === 'markdown' ? textSource({ summary, spread: scopeSpread(inline.spread, inline.target.page)!, box: editing.owner.id,
+                  label: ownerLabel(inline.spread, editing.owner), change: changeSpreadInline, quickLook: setQuick, failure: setError,
+                  flow: readyFlow?.[editing.spread + ':' + (inline.target.page ? inline.target.page + ':' : '') + editing.owner.id],
+                  importText: () => importFiles({ kind: 'markdown', target: { spread: editing.spread, box: editing.owner!.id, page: inline.target.page } }) }) : undefined}>
 
                 {editing.owner?.type === 'photo' && <PhotoContent summary={summary} spread={scopeSpread(inline.spread, inline.target.page)!} box={editing.owner.id}
                   label={ownerLabel(inline.spread, editing.owner)} change={changeSpreadInline} inspect={choose} values={!!boxSource(editing.spread, editing.owner.id, inline.target.page)}
@@ -2968,10 +2988,6 @@ export function App() {
                     save: (photo, text) => saveCaption({ spread: inline.spread.id, box: editing.owner!.id, page: inline.target.page,
                       layout: scopeSpread(inline.spread, inline.target.page)?.definition ?? '' }, photo, text) }}
                   adjustCrop={cropBlocked(editing.spread, editing.owner.id, inline.target.page) ? undefined : () => startCrop(editing.spread, editing.owner!.id, inline.target.page)} />}
-                {editing.owner?.type === 'markdown' && <TextContent compact quickLook={setQuick} failure={setError} summary={summary} spread={scopeSpread(inline.spread, inline.target.page)!} box={editing.owner.id}
-                  label={ownerLabel(inline.spread, editing.owner)} change={changeSpreadInline} inspect={choose}
-                  flow={readyFlow?.[editing.spread + ':' + (inline.target.page ? inline.target.page + ':' : '') + editing.owner.id]}
-                  importText={() => importFiles({ kind: 'markdown', target: { spread: editing.spread, box: editing.owner!.id, page: inline.target.page } })} />}
               </EditPopover>}
             </div>}
             {/* A book that cannot open says why; one that takes long says so below (openingLong). */}

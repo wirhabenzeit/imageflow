@@ -123,28 +123,24 @@ export function CaptionField({ summary, photo, label = 'Caption', usage, save, a
   </div>;
 }
 
-// The crop toolbar's Caption… button, beside the box's own settings such as Show caption, and its small panel. At a box
-// that doesn't print captions (`printed` false) there is no button, as a caption typed there looks like a failed edit
+// The panel of the crop toolbar's Caption… button (`CropBar`), beside the box's own settings such as Show caption. At a
+// box that doesn't print captions (`printed` false) there is no button, as a caption typed there looks like a failed edit
 // (UI-017); Edit Caption… still opens the panel, which says so.
-export function CaptionButton({ summary, photo, usage, save, request, printed }: {
-  summary: ProjectSummary; photo: string; usage: SourceUsage; save: (caption: string) => void; printed?: boolean;
-  // Opens the panel at once, for Edit Caption… in a context menu; a new number asks again.
-  request?: number;
+export function CaptionPanel({ summary, photo, usage, save, printed, hide }: {
+  summary: ProjectSummary; photo: string; usage: SourceUsage; save: (caption: string) => void; printed?: boolean; hide: () => void;
 }) {
-  const root = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(request !== undefined);
+  // The toolbar's part that holds the button and this panel.
+  const root = useRef<HTMLElement | null>(null);
   // Focus goes back to Caption…, or, at a box without one, to the toolbar's first other control, as the panel goes away.
   const close = () => {
     const own = root.current?.querySelector<HTMLElement>('button[aria-expanded]');
     const other = [...root.current?.parentElement?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? []].find((button) => !root.current!.contains(button));
-    setOpen(false);
+    hide();
     (own ?? other)?.focus({ preventScroll: true });
   };
-  useEffect(() => { if (request !== undefined) setOpen(true); }, [request]);
   useEffect(() => {
-    if (!open) return;
     root.current?.querySelector('textarea')?.focus({ preventScroll: true });
-    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
+    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) hide(); };
     // After the field's own handler, which keeps Escape to itself while there is typing to ask about. While the field
     // asks, Escape from anywhere else in the panel keeps editing too: closing would save the caption being asked about.
     const keys = (event: KeyboardEvent) => {
@@ -157,13 +153,9 @@ export function CaptionButton({ summary, photo, usage, save, request, printed }:
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', keys);
     return () => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', keys); };
-  }, [open]);
-  if (printed === false && !open) return null;
-  return <div ref={root} className="crop-actions">
-    {printed !== false && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Caption…</button>}
-    {open && <div className="bar-flyout crop-action-panel" role="dialog" aria-label="Photo caption">
-      <header><strong>Caption</strong><CloseButton label="Close caption" close={close} /></header>
-      <CaptionField key={photo} summary={summary} photo={photo} usage={usage} save={save} autoFocus done={close} label="Text" printed={printed} />
-    </div>}
+  }, []);
+  return <div ref={(node) => { root.current = node?.parentElement ?? null; }} className="bar-flyout crop-action-panel" role="dialog" aria-label="Photo caption">
+    <header><strong>Caption</strong><CloseButton label="Close caption" close={close} /></header>
+    <CaptionField key={photo} summary={summary} photo={photo} usage={usage} save={save} autoFocus done={close} label="Text" printed={printed} />
   </div>;
 }

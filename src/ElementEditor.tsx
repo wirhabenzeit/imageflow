@@ -7,16 +7,20 @@ import { renderOrigin } from './desktop';
 import type { BookGeometry, Rect, TemplateInfo } from './desktop';
 import type { Edit } from './Inspector';
 import { isParameterValue, resolveParams } from './parameters';
+import type { ParameterValue } from './parameters';
 import { scopeSpread } from './project';
 import type { Project, SpreadState, Values } from './project';
 import { visibleControls } from './controls';
-import { CompactListsContext, Field, ModelFields, ModelList, ProjectFilesContext } from './Fields';
+import { Field, ModelFields, ModelList, ProjectFilesContext } from './Fields';
 import { editableSpread } from './page-editor';
 import { editorFallback, fieldIsOn, sheetOfField, writeField, writeFieldIn } from './inspector-model';
 import type { FieldNode } from './inspector-model';
 import type { HostSurface } from './runtime-exports';
 import { usePanelModel } from './panel-model';
-import { CloseButton, DoneButton } from './EditingBar';
+import { CloseButton } from './EditingBar';
+import { elementBar, resolveEditBarAction } from './edit-bar';
+import type { EditBarAction } from './edit-bar';
+import { EditBar, useBarRevision } from './EditBar';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
@@ -359,25 +363,42 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     node.kind === 'field' ? node.param.type === 'list' : node.kind === 'group' && node.children.some(hasList);
   const inInspector = (node: typeof generated[number]) => inline && !!inspectorHost && !hasList(node);
   const side = generated.filter(inInspector);
-  const fieldsFor = (nodes: typeof generated, compact: boolean) => nodes.length > 0 && <ProjectFilesContext.Provider value={filesForFields}><ModelList nodes={nodes} field={(node, param) => <Field key={node.target.key} param={param} value={current[node.target.key]}
-    description={compact ? undefined : node.description} change={(next) => {
-      const updated = { ...local, [node.target.key]: next };
-      setLocal(updated);
-      void apply(draft.current, spreadDraft.current, updated);
-    }} />} /></ProjectFilesContext.Provider>;
+  const change = (key: string, value: Values[string]) => {
+    const updated = { ...local, [key]: value };
+    setLocal(updated);
+    void apply(draft.current, spreadDraft.current, updated);
+  };
+  const fieldsFor = (nodes: typeof generated) => nodes.length > 0 && <ProjectFilesContext.Provider value={filesForFields}><ModelList nodes={nodes} field={(node, param) => <Field key={node.target.key} param={param} value={current[node.target.key]}
+    description={node.description} change={(next) => change(node.target.key, next)} />} /></ProjectFilesContext.Provider>;
 
-  const fields = fieldsFor(side.length ? generated.filter(node => !inInspector(node)) : generated, inline);
+  // On the page: one line at most, above the toolbar, so a problem never moves the toolbar or the page.
+  const problem = saveRejected ? 'The last change could not be saved. Reopen the editor to retry.'
+    : stale ? subject + ' changed. Reopen the editor to continue.'
+      : error || (blocked ?? '') || (warnings.length ? warnings.length + ' editor warnings: ' + warnings.join(' ') : '');
+  // The bar on the page, as `elementBar` describes it, showing the drafts over the saved values.
+  const drafted = (nodes: typeof generated): typeof generated => nodes.map((node) => node.kind === 'field'
+    ? { ...node, value: current[node.target.key] as ParameterValue } : { ...node, children: drafted(node.children) });
+  const described = (off: boolean) => elementBar({
+    element: target.kind === 'element' ? element : target.editor, subject, revision: 0, title: editor?.label, nodes: drafted(generated),
+    inspectorHosted: !!inspectorHost, disabled: off, flushing: flushing !== undefined,
+    status: problem ? { message: problem, error: !!(error || stale || saveRejected) } : undefined,
+  });
+  const bar = useBarRevision(described(disabled));
+  function act(action: EditBarAction) {
+    // A field being typed in as editing stops still sends what was typed as it loses the focus. It stays in these
+    // controls' draft, to be saved once editing goes on (`apply` saves nothing meanwhile).
+    const result = resolveEditBarAction(disabled ? { ...described(false), revision: bar.revision } : bar, action);
+    if (!result.ok) return;
+    if ('target' in result) change(result.target.key, result.value);
+    else if (result.itemId === 'done') requestClose();
+  }
   if (inline) {
-    // One line at most, above the toolbar, so a problem never moves the toolbar or the page.
-    const problem = saveRejected ? 'The last change could not be saved. Reopen the editor to retry.'
-      : stale ? subject + ' changed. Reopen the editor to continue.'
-        : error || (blocked ?? '') || (warnings.length ? warnings.length + ' editor warnings: ' + warnings.join(' ') : '');
     return <>
       {inspectorHost && side.length > 0 && createPortal(<section ref={inspector} className="inspector selection-editor" aria-label={title} {...contain}>
         <div className="ep-head"><span>{subject}</span>
           <button type="button" className="primary" disabled={flushing !== undefined} onClick={() => requestClose()}>Done</button>
         </div>
-        <fieldset disabled={disabled}>{fieldsFor(side, false)}</fieldset>
+        <fieldset disabled={disabled}>{fieldsFor(side)}</fieldset>
       </section>, inspectorHost)}
       {stage && at && createPortal(<div ref={inlineBox} className={'inline-editor' + (showing ? ' showing' : '')} aria-hidden={!showing || undefined} {...contain}
         style={{ left: at.x, top: at.y, width: at.width / at.zoom, height: at.height / at.zoom, transform: 'scale(' + at.zoom + ')',
@@ -390,14 +411,9 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
         style={{ left: at.x, top: at.y, width: at.width, height: at.height }}>
         <span className="inline-editor-loading-label" role="status"><span className="status-spinner" aria-hidden="true" />Loading {subject}…</span>
       </div>, stage)}
-      {host && createPortal(<div ref={panel} className="item-controls editing-bar inline-editor-bar" role="toolbar" aria-label={title} {...contain}>
-        {problem && <p className={'inline-editor-status' + (error || stale || saveRejected ? ' error-text' : '')} role={error || stale || saveRejected ? 'alert' : 'status'}
-          title={problem}>{problem}</p>}
-        <strong className="inline-editor-title">{subject}</strong>
-        {fields && <fieldset className="crop-params inline-editor-fields" disabled={disabled}>
-          <CompactListsContext.Provider value={true}>{fields}</CompactListsContext.Provider></fieldset>}
-        <DoneButton shortcut="⌘↩" disabled={flushing !== undefined} done={() => requestClose()} />
-      </div>, host)}
+      {host && createPortal(<ProjectFilesContext.Provider value={filesForFields}>
+        <EditBar ref={panel} className="item-controls editing-bar inline-editor-bar" bar={bar} onAction={act} {...contain} />
+      </ProjectFilesContext.Provider>, host)}
     </>;
   }
 
@@ -420,7 +436,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     {prepared && !noFrame && <iframe ref={frame} className="element-editor-frame" inert={!!blocked || saveRejected} title={title} src={source}
       style={failed && ownedSection ? { display: 'none' } : { height }} />}
     {fallback ? (ownedSection || elementSection) && <fieldset className="ee-fields" disabled={!!blocked}>{fallbackFields}</fieldset>
-      : fields && <fieldset className="ee-fields" disabled={disabled}>{fields}</fieldset>}
+      : generated.length > 0 && <fieldset className="ee-fields" disabled={disabled}>{fieldsFor(generated)}</fieldset>}
     </div>
   </div>, host);
 }
