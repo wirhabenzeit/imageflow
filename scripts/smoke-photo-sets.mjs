@@ -70,6 +70,14 @@ try {
     }
     throw new Error(message + ': ' + JSON.stringify(sheetOf(await readBook())));
   };
+  // The frame is the app's own document in another origin: its items are counted through the frame, until they are there
+  // (the saved book and the live frame are two views of one edit, and the frame can trail the file by a few milliseconds).
+  const drawn = async (count, within = '') => {
+    const shown = () => frame.locator('[data-spread="' + spreadId + '"] ' + within + '[data-set="days"]').count();
+    for (const until = Date.now() + 30000; await shown() !== count; await new Promise((resolve) => setTimeout(resolve, 100))) {
+      if (Date.now() > until) throw new Error('The spread draws ' + await shown() + ' of ' + count + ' items: ' + JSON.stringify(await status()).slice(0, 1500));
+    }
+  };
   const clean = async () => {
     const current = await status();
     assert.equal(current.state, 'ready', JSON.stringify(current));
@@ -225,7 +233,7 @@ try {
   book = await saved((book) => sheetOf(book).split && sheetOf(book).pages?.left?.definition === 'dayByDayPage', 'The left page switched to Days');
   assert.deepEqual(items(sheetOf(book).pages.left), kept.order);
   for (const key of kept.order) assert.deepEqual(sheetOf(book).pages.left.boxes[key], kept.boxes[key]);
-  assert.equal(await frame.locator('[data-spread="' + spreadId + '"] [data-if-page="left"] [data-set="days"]').count(), 4);
+  await drawn(4, '[data-if-page="left"] ');
   await clean();
   // On the page, a drag within the set reorders it too: the editor reads a page as a copy of its state, and two copies
   // once passed for two states, which swapped the photos instead (#426).
@@ -255,19 +263,12 @@ try {
   await pickLayout(w, inspector().getByRole('radio', { name: 'Day by day', exact: true }));
   book = await saved((book) => sheetOf(book).definition === 'dayByDay', 'The spread switched back to Day by day again');
   assert.deepEqual(items(sheetOf(book)), kept.order);
-  assert.equal(await frame.locator('[data-spread="' + spreadId + '"] [data-set="days"]').count(), 4);
+  await drawn(4);
   await clean();
   console.log('Switching between the page and spread variants, and to a layout without the set, kept the items.');
 
   // A full set over more days than a page has room for still draws every photo with an area: 29 days, and one day
   // with 31 photos. The layout says the rows are very small and raises nothing else, no text over another.
-  // The frame is the app's own document in another origin: its items are counted through the frame, until they are there.
-  const drawn = async (count) => {
-    const shown = () => frame.locator('[data-spread="' + spreadId + '"] [data-set="days"]').count();
-    for (const until = Date.now() + 30000; await shown() !== count; await new Promise((resolve) => setTimeout(resolve, 100))) {
-      if (Date.now() > until) throw new Error('The spread draws ' + await shown() + ' of ' + count + ' items: ' + JSON.stringify(await status()).slice(0, 1500));
-    }
-  };
   const change = async (key, label, operations) => assert.equal((await call('apply_book_changes', { project,
     expectedRevision: (await call('get_authoring_context', { project })).revision, idempotencyKey: key, label, operations })).committed, true);
   // First many photos on one of two days: the row narrows its gaps, and photos too narrow for a time have none under
