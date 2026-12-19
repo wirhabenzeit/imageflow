@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { compactParameter, splitCompact } from '../src/compact-controls';
 import { visibleControls } from '../src/controls';
 import type { TemplateInfo } from '../src/desktop';
-import { cropBar, editBarActionSchema, editBarSchema, elementBar, popoverBar, resolveEditBarAction, settingsRow, textBar, textSourceMenu } from '../src/edit-bar';
+import { cropBar, editBarActionSchema, editBarSchema, editBarSignature, elementBar, popoverBar, resolveEditBarAction, settingsRow, textBar, textSourceMenu } from '../src/edit-bar';
 import type { EditBar, EditBarAction, EditBarItem, EditBarParameter } from '../src/edit-bar';
 import { CompactRow } from '../src/Fields';
 import { fieldPath, fieldsOf, inspectorModel } from '../src/inspector-model';
@@ -321,7 +321,10 @@ test('the text source menu offers what the Markdown box\'s menu does, enabled as
   assert.deepEqual(list(menu(true, { linked: true })).map(([id]) => id).slice(2, 4), ['quick-look', 'open-file']);
   const submenu = menu(true).kind === 'menu' ? (menu(true) as { options: { id: string; options?: { id: string }[] }[] }).options.find(({ id }) => id === 'replace-text') : undefined;
   assert.deepEqual(submenu?.options?.map(({ id }) => id), ['assign-text:notes', 'import-text']);
-  assert.equal(menu(true, { flow: { part: 2, parts: 3 } }).label, 'Story 2/3');
+  // Which part of a flowing text the box shows is beside the name, and the name alone is the tooltip.
+  const named = (entry: ReturnType<typeof menu>) => entry.kind === 'menu' && [entry.label, entry.detail, entry.hint];
+  assert.deepEqual(named(menu(true, { flow: { part: 2, parts: 3 } })), ['Story', '2/3', 'Story']);
+  assert.deepEqual(named(menu(true, { flow: { part: 1, parts: 1 } })), ['Story', undefined, 'Story']);
   // A linked text is told apart from one of the same name by its file, as a tooltip.
   const filed = menu(true, { others: [{ id: 'notes', title: 'Notes', file: '/texts/notes.md' }, { id: 'more', title: 'Notes' }] });
   assert.deepEqual(filed.kind === 'menu' && filed.options.find(({ id }) => id === 'replace-text')?.options?.map(({ hint }) => hint),
@@ -399,7 +402,7 @@ test('a bar that differs only in values keeps its revision, so the next step of 
   assert.notDeepEqual(after, before);
   assert.equal(after.revision, before.revision);
   assert.deepEqual(ids(after), ids(before));
-  const next = resolveEditBarAction(after, act(before, 'zoom', Math.log(3.5)));
+  const next = resolveEditBarAction(after, act(before, 'zoom', Math.log(3.5), { phase: 'change' }));
   assert.deepEqual(next.ok && 'itemId' in next && [next.itemId, next.value], ['zoom', Math.log(3.5)]);
 });
 
@@ -418,10 +421,10 @@ test('an action names a control the bar has and that is on, with a value it take
   assert.equal(reason(act(bar, 'mode', 'a')), 'ok');
   assert.equal(reason(act(bar, 'reset-crop', 1)), 'invalid-value');
   assert.equal(reason(act(bar, 'caption', 'yes')), 'invalid-value');
-  assert.equal(reason(act(bar, 'zoom', 99)), 'invalid-value');
-  assert.equal(reason(act(bar, 'zoom', -1)), 'invalid-value');
-  assert.equal(reason(act(bar, 'zoom', Number.NaN)), 'invalid-value');
-  assert.equal(reason(act(bar, 'zoom', '1')), 'invalid-value');
+  assert.equal(reason(act(bar, 'zoom', 99, { phase: 'change' })), 'invalid-value');
+  assert.equal(reason(act(bar, 'zoom', -1, { phase: 'change' })), 'invalid-value');
+  assert.equal(reason(act(bar, 'zoom', Number.NaN, { phase: 'change' })), 'invalid-value');
+  assert.equal(reason(act(bar, 'zoom', '1', { phase: 'change' })), 'invalid-value');
   assert.equal(reason(act(bar, 'photo-actions', 'nothing')), 'invalid-value');
   assert.equal(reason(act(bar, 'photo-actions')), 'invalid-value');
   assert.equal(reason(act(bar, 'param:boxes.hero.gap', 'wide')), 'invalid-value');
@@ -433,13 +436,58 @@ test('an action names a control the bar has and that is on, with a value it take
   assert.deepEqual(resolveEditBarAction(off, act(off, 'param:boxes.hero.a', true)), { ok: false, reason: 'disabled' });
 });
 
+test('a slider takes each step of a gesture and then its commit, and no other control has a phase', () => {
+  const bar = actionable();
+  const result = (itemId: string, value: unknown, phase?: EditBarAction['phase']) => {
+    const done = resolveEditBarAction(bar, act(bar, itemId, value, phase ? { phase } : {}));
+    return done.ok ? 'itemId' in done ? [done.phase, done.value] : 'ok' : done.reason;
+  };
+  assert.deepEqual(result('zoom', 1, 'change'), ['change', 1]);
+  assert.deepEqual(result('zoom', undefined, 'commit'), ['commit', undefined]);
+  // A change carries the value, the commit none, and a value alone says neither.
+  assert.equal(result('zoom', undefined, 'change'), 'invalid-value');
+  assert.equal(result('zoom', 1, 'commit'), 'invalid-value');
+  assert.equal(result('zoom', 1), 'invalid-value');
+  assert.equal(result('reset-crop', undefined, 'commit'), 'invalid-value');
+  assert.equal(result('param:boxes.hero.gap', 3, 'change'), 'invalid-value');
+  assert.equal(editBarActionSchema.safeParse(act(bar, 'zoom', 1, { phase: 'change' })).success, true);
+  assert.equal(editBarActionSchema.safeParse({ ...act(bar, 'zoom', 1), phase: 'end' }).success, false);
+});
+
+test('what opens a surface of the host\'s own says so, and only that', () => {
+  const bar = cropBar(crop);
+  const menu = item(bar, 'photo-actions');
+  assert.deepEqual(menu.kind === 'menu' && menu.options.filter(({ opens }) => opens).map(({ id, opens }) => [id, opens]), [['replace-photo', 'panel'], ['crop-values', 'panel']]);
+  const caption = item(bar, 'caption');
+  assert.equal(caption.kind === 'toggle' && caption.opens, 'panel');
+  roundTrips(bar);
+  assert.equal(editBarSchema.safeParse({ ...bar, groups: [{ id: 'x', items: [{ ...caption, opens: 'window' }] }] }).success, false);
+});
+
+test('a settings row is there with nothing showing in it, and any other empty group is left out', () => {
+  const bar = cropBar({ ...crop, photoActions: false, caption: undefined, settings: [{ id: 'box', nodes: [] }] });
+  assert.deepEqual(shape(bar).map(([id]) => id), ['zoom', 'crop', 'settings:box', 'done']);
+  assert.deepEqual(shape(bar)[2], ['settings:box', []]);
+  roundTrips(bar);
+});
+
+test('a bar\'s signature follows its controls and what is on, never their values', () => {
+  const nodes = [number('gap'), flag('shadow')];
+  const signed = (more: Partial<Parameters<typeof cropBar>[0]> = {}) => editBarSignature(cropBar({ ...crop, settings: [{ id: 'box', nodes }], ...more }));
+  assert.equal(signed({ zoom: 7, caption: { open: true }, settings: [{ id: 'box', nodes: [{ ...nodes[0], value: 4 }, nodes[1]] }] }), signed());
+  assert.equal(signed({ revision: 9 }), signed());
+  assert.notEqual(signed({ assigned: false }), signed());
+  assert.notEqual(signed({ settings: [{ id: 'box', nodes: nodes.slice(0, 1) }] }), signed());
+  assert.notEqual(signed({ box: 'other' }), signed());
+});
+
 test('a command resolves to its item and value, and a parameter to the address of its field', () => {
   const bar = actionable();
   const reset = resolveEditBarAction(bar, act(bar, 'reset-crop'));
   assert.ok(reset.ok && 'itemId' in reset);
   assert.deepEqual(reset.ok && 'itemId' in reset && [reset.itemId, reset.item.kind, reset.value], ['reset-crop', 'button', undefined]);
-  const slid = resolveEditBarAction(bar, act(bar, 'zoom', 1.5));
-  assert.deepEqual(slid.ok && 'itemId' in slid && [slid.itemId, slid.value], ['zoom', 1.5]);
+  const slid = resolveEditBarAction(bar, act(bar, 'zoom', 1.5, { phase: 'change' }));
+  assert.deepEqual(slid.ok && 'itemId' in slid && [slid.itemId, slid.value, slid.phase], ['zoom', 1.5, 'change']);
   const turned = resolveEditBarAction(bar, act(bar, 'photo-actions', 'rotate-left'));
   assert.deepEqual(turned.ok && 'itemId' in turned && [turned.itemId, turned.value], ['photo-actions', 'rotate-left']);
   // A toggle without a value flips.

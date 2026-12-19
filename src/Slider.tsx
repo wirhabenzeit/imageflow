@@ -1,6 +1,6 @@
 import type { CSSProperties, InputHTMLAttributes } from 'react';
 
-type SliderProps = Pick<InputHTMLAttributes<HTMLInputElement>, 'aria-label' | 'onChange' | 'onPointerUp' | 'onKeyUp'> & {
+type SliderProps = Pick<InputHTMLAttributes<HTMLInputElement>, 'aria-label' | 'disabled' | 'onChange' | 'onPointerUp' | 'onKeyUp'> & {
   min: number; max: number; step: number; value: number;
 };
 

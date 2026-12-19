@@ -29,8 +29,11 @@ type Common = {
   // The bar's primary button (Done).
   primary?: boolean;
 };
-/** A choice of a menu's submenu. Ids are unique within the whole menu. */
-export type EditBarChoice = { id: string; label: string; enabled: boolean; hint?: string; shortcut?: EditBarShortcut; separatorBefore?: boolean };
+/**
+ * A choice of a menu's submenu. Ids are unique within the whole menu. `opens: 'panel'` marks a choice that opens a surface
+ * the description does not hold (Replace Photo…), which the host draws itself (ADR 0017).
+ */
+export type EditBarChoice = { id: string; label: string; enabled: boolean; hint?: string; shortcut?: EditBarShortcut; separatorBefore?: boolean; opens?: 'panel' };
 /** A choice of a menu. One with `options` opens them as a submenu and takes no action itself. */
 export type EditBarOption = EditBarChoice & { options?: EditBarChoice[] };
 export type EditBarLabel = Common & { kind: 'label'; tone?: 'title' | 'warning' | 'error' };
@@ -51,16 +54,18 @@ export type EditBarFieldGroup = { kind: 'group'; id: string; label: string; desc
 /** What a flyout or a group holds: parameter controls, lines of text, and groups of the same. */
 export type EditBarEntry = EditBarParameter | EditBarLabel | EditBarFieldGroup;
 /**
- * A command. `button` presses; `toggle` is on or off (`active`); `slider` takes a number in `min`..`max`; `menu` takes the
- * id of one of its `options` (or of one in a submenu); `label` shows text and takes no action. `flyout` is the control that
+ * A command. `button` presses; `toggle` is on or off (`active`), and with `opens: 'panel'` it is on while the host's own
+ * panel is open; `slider` takes a number in `min`..`max`, as changes of a gesture that is then committed (`EditBarAction`);
+ * `menu` takes the id of one of its `options` (or of one in a submenu), and `detail` is a short text drawn beside its
+ * `label` (which part of a flowing text a box shows); `label` shows text and takes no action. `flyout` is the control that
  * holds the rest of a row (More settings): the parameter controls that did not fit it, in full, under their own titles,
  * drawn by the host in a panel opened from the control.
  */
 export type EditBarCommand =
   | (Common & { kind: 'button' })
-  | (Common & { kind: 'toggle'; active: boolean })
+  | (Common & { kind: 'toggle'; active: boolean; opens?: 'panel' })
   | (Common & { kind: 'slider'; value: number; min: number; max: number; step: number })
-  | (Common & { kind: 'menu'; options: EditBarOption[] })
+  | (Common & { kind: 'menu'; detail?: string; options: EditBarOption[] })
   | EditBarLabel
   | (Common & { kind: 'flyout'; items: EditBarEntry[] });
 export type EditBarItem = EditBarCommand | EditBarParameter | EditBarFieldGroup;
@@ -89,7 +94,7 @@ const shortcut = z.strictObject({ key: z.string().min(1), modifiers: z.array(z.e
 const common = { id: z.string().min(1), label: z.string(), enabled: z.boolean(), icon: z.string().optional(), hint: z.string().optional(),
   shortcut: shortcut.optional(), primary: z.boolean().optional() };
 const choiceShape = { id: z.string().min(1), label: z.string(), enabled: z.boolean(), hint: z.string().optional(), shortcut: shortcut.optional(),
-  separatorBefore: z.boolean().optional() };
+  separatorBefore: z.boolean().optional(), opens: z.literal('panel').optional() };
 const option = z.strictObject({ ...choiceShape, options: z.array(z.strictObject(choiceShape)).optional() });
 const parameterItem = z.strictObject({
   kind: z.literal('parameter'), id: z.string().min(1), enabled: z.boolean(), field: fieldSchema, presentation: z.enum(['inline', 'full']),
@@ -107,10 +112,10 @@ const choiceIds = (options: readonly EditBarOption[]): string[] => options.flatM
 const item = z.discriminatedUnion('kind', [
   parameterItem, labelItem, groupItem,
   z.strictObject({ ...common, kind: z.literal('button') }),
-  z.strictObject({ ...common, kind: z.literal('toggle'), active: z.boolean() }),
+  z.strictObject({ ...common, kind: z.literal('toggle'), active: z.boolean(), opens: z.literal('panel').optional() }),
   z.strictObject({ ...common, kind: z.literal('slider'), value: finite, min: finite, max: finite, step: finite.positive() })
     .refine(({ min, max }) => min <= max, 'A slider\'s min cannot be more than its max.'),
-  z.strictObject({ ...common, kind: z.literal('menu'), options: z.array(option) })
+  z.strictObject({ ...common, kind: z.literal('menu'), detail: z.string().optional(), options: z.array(option) })
     .refine(({ options }) => new Set(choiceIds(options)).size === choiceIds(options).length, 'An option id is used twice in the menu.'),
   z.strictObject({ ...common, kind: z.literal('flyout'), items: z.array(entry) }),
 ]);
@@ -135,9 +140,13 @@ export const editBarSchema: z.ZodType<EditBar> = barShape.superRefine((bar, cont
   }
 });
 
-/** What a host sends when the user uses a control. `value` is the new value; a button has none. */
-export type EditBarAction = { owner: EditBarOwner; revision: number; itemId: string; value?: unknown };
-const action = z.strictObject({ owner, revision, itemId: z.string().min(1), value: z.unknown().optional() });
+/**
+ * What a host sends when the user uses a control. `value` is the new value; a button has none. A slider sends `phase`:
+ * each `change` of a gesture (a drag, a run of arrow keys) carries the value, which shows at once, and the `commit` that
+ * ends it carries none and saves what shows, as one Undo step. A host that sets a value in one go sends both.
+ */
+export type EditBarAction = { owner: EditBarOwner; revision: number; itemId: string; value?: unknown; phase?: 'change' | 'commit' };
+const action = z.strictObject({ owner, revision, itemId: z.string().min(1), value: z.unknown().optional(), phase: z.enum(['change', 'commit']).optional() });
 export const editBarActionSchema: z.ZodType<EditBarAction> = action;
 
 // The schemas and the types above are the same shapes: a property added to one and not the other does not compile.
@@ -157,8 +166,8 @@ export type EditBarRejection = 'stale' | 'owner' | 'unknown-item' | 'disabled' |
 export type EditBarResolution =
   // A parameter item: the address of the field, as `set_parameter` takes it, and the value to set.
   | { ok: true; item: EditBarParameter; target: FieldTarget; value: ParameterValue }
-  // A command: the item (and, for a menu, the option) and the value as the host sent it.
-  | { ok: true; item: Exclude<EditBarItem, EditBarParameter | EditBarFieldGroup>; itemId: string; value?: unknown }
+  // A command: the item (and, for a menu, the option) and the value as the host sent it; a slider's phase.
+  | { ok: true; item: Exclude<EditBarItem, EditBarParameter | EditBarFieldGroup>; itemId: string; value?: unknown; phase?: 'change' | 'commit' }
   | { ok: false; reason: EditBarRejection };
 
 const find = (bar: EditBar, id: string): EditBarItem | undefined => {
@@ -190,6 +199,7 @@ const findOption = (options: readonly EditBarOption[], id: string): { choice: Ed
  * Checks an action against the bar the host last drew. An action for another owner, or for an earlier revision of this one,
  * is rejected, so that a late click never reaches a bar that has since changed. A control that is disabled takes no action,
  * and a value must be one the control accepts (a parameter's own validation, a slider's range, one of a menu's options).
+ * Only a slider has a `phase`, and needs one.
  */
 export function resolveEditBarAction(bar: EditBar, action: EditBarAction): EditBarResolution {
   if (action.owner.kind !== bar.owner.kind || action.owner.id !== bar.owner.id) return { ok: false, reason: 'owner' };
@@ -199,6 +209,7 @@ export function resolveEditBarAction(bar: EditBar, action: EditBarAction): EditB
   if (!target || target.kind === 'label' || target.kind === 'group' || target.kind === 'flyout') return { ok: false, reason: 'unknown-item' };
   if (!target.enabled) return { ok: false, reason: 'disabled' };
   const value = action.value;
+  if ((target.kind === 'slider') !== (action.phase !== undefined)) return { ok: false, reason: 'invalid-value' };
   switch (target.kind) {
     case 'parameter':
       return isParameterValue(target.field.param, value) ? { ok: true, item: target, target: target.field.target, value: value as ParameterValue } : { ok: false, reason: 'invalid-value' };
@@ -207,14 +218,27 @@ export function resolveEditBarAction(bar: EditBar, action: EditBarAction): EditB
     case 'toggle':
       return value === undefined || typeof value === 'boolean' ? { ok: true, item: target, itemId: target.id, value: value ?? !target.active } : { ok: false, reason: 'invalid-value' };
     case 'slider':
+      if (action.phase === 'commit') return value === undefined ? { ok: true, item: target, itemId: target.id, phase: 'commit' } : { ok: false, reason: 'invalid-value' };
       return typeof value === 'number' && Number.isFinite(value) && value >= target.min && value <= target.max
-        ? { ok: true, item: target, itemId: target.id, value } : { ok: false, reason: 'invalid-value' };
+        ? { ok: true, item: target, itemId: target.id, value, phase: 'change' } : { ok: false, reason: 'invalid-value' };
     case 'menu': {
       const found = typeof value === 'string' ? findOption(target.options, value) : undefined;
       // A submenu only opens other options.
       return !found || found.choice.options ? { ok: false, reason: 'invalid-value' } : !found.enabled ? { ok: false, reason: 'disabled' } : { ok: true, item: target, itemId: target.id, value };
     }
   }
+}
+
+/**
+ * What a bar's revision follows: its items, their targets, the menu options and what is enabled, and never a value. Whoever
+ * builds a bar gives it a new revision when this changes.
+ */
+export function editBarSignature(bar: EditBar): string {
+  const item = (held: EditBarItem): unknown => [held.kind, held.id, held.kind === 'group' ? true : held.enabled,
+    held.kind === 'parameter' ? held.field.target : undefined,
+    held.kind === 'menu' ? held.options.map((choice) => [choice.id, choice.enabled, (choice.options ?? []).map(({ id, enabled }) => [id, enabled])]) : undefined,
+    held.kind === 'flyout' || held.kind === 'group' ? held.items.map(item) : undefined];
+  return JSON.stringify([bar.owner, bar.groups.map(({ id, items }) => [id, items.map(item)])]);
 }
 
 // ---- Builders ----
@@ -275,10 +299,11 @@ export const settingsRow = (name: string, nodes: readonly InspectorNode[], enabl
 /** A row of settings: the nodes to show now, drawn as one `settingsRow`. */
 export type SettingsRow = { id: string; nodes: readonly InspectorNode[] };
 
-const compose = (owner: EditBarOwner, revision: number, label: string, groups: (EditBarGroup | undefined)[], hint?: string): EditBar => {
+// A group with nothing in it is left out, except a settings row: the row is there, with nothing showing in it.
+const compose = (owner: EditBarOwner, revision: number, label: string, groups: EditBarGroup[], hint?: string): EditBar => {
   const seen = new Set<string>();
   return { schema: 1, owner, revision, label, ...(hint ? { hint } : {}),
-    groups: groups.filter((group): group is EditBarGroup => !!group && group.items.length > 0).map(({ id, items }) => ({ id, items: unique(items, seen) })) };
+    groups: groups.filter(({ id, items }) => items.length > 0 || id.startsWith('settings:')).map(({ id, items }) => ({ id, items: unique(items, seen) })) };
 };
 const group = (id: string, items: EditBarItem[]): EditBarGroup => ({ id, items });
 
@@ -295,17 +320,19 @@ export type CropBarInput = {
   photoActions: boolean;
   // The box has a photo (the photo's actions that need one), the crop can be shown as numbers, and the photo can be turned.
   assigned: boolean; cropValues: boolean; canTurn: boolean;
-  // The box's settings rows and the attached ones, when the Inspector does not show them (no docked panel).
+  // The box's settings rows and the attached ones, when the Inspector does not show them (no docked panel). A row keeps
+  // its group even while none of its controls shows.
   settings?: readonly SettingsRow[];
-  // The Caption… button, when the box prints captions, and whether its panel is open.
+  // The Caption… button, when the box prints captions, and whether its panel is open. A box that prints none has no
+  // button, though its panel can still be open (Edit Caption… in the context menu).
   caption?: { open: boolean };
 };
 export function cropBar(input: CropBarInput): EditBar {
   const { zoom, maxZoom, ppi, assigned } = input;
   const options: EditBarOption[] = [
-    { id: 'replace-photo', label: 'Replace Photo…', enabled: true },
+    { id: 'replace-photo', label: 'Replace Photo…', enabled: true, opens: 'panel' },
     { id: 'remove-photo', label: commandLabel('box-remove-photo'), enabled: assigned, shortcut: { key: 'Backspace' } },
-    ...(input.cropValues && assigned ? [{ id: 'crop-values', label: 'Crop Values…', enabled: true }] : []),
+    ...(input.cropValues && assigned ? [{ id: 'crop-values', label: 'Crop Values…', enabled: true, opens: 'panel' as const }] : []),
     ...(input.canTurn && assigned ? [
       { id: 'rotate-left', label: commandLabel('box-rotate-left'), enabled: true, shortcut: { key: '[' }, separatorBefore: true },
       { id: 'rotate-right', label: commandLabel('box-rotate-right'), enabled: true, shortcut: { key: ']' } },
@@ -325,7 +352,7 @@ export function cropBar(input: CropBarInput): EditBar {
     group('crop', [button('reset-crop', 'Reset Crop', { hint: 'Fit the photo to its frame. Arrow keys move the photo, ⇧ with them in larger steps.' })]),
     group('photo', input.photoActions ? [{ kind: 'menu', id: 'photo-actions', label: 'More photo actions', icon: 'more', enabled: true, options }] : []),
     ...(input.settings ?? []).map((settings) => group('settings:' + settings.id, row(settings.id, settings.nodes, true))),
-    group('caption', input.caption ? [{ kind: 'toggle', id: 'caption', label: 'Caption…', enabled: true, active: input.caption.open }] : []),
+    group('caption', input.caption ? [{ kind: 'toggle', id: 'caption', label: 'Caption…', enabled: true, active: input.caption.open, opens: 'panel' }] : []),
     group('done', [done('↩')]),
   ]);
 }
@@ -460,5 +487,6 @@ export function textSourceMenu(input: {
     { id: 'reveal-file', label: commandLabel('asset-reveal'), enabled: input.present },
     { id: 'remove-text', label: commandLabel('box-remove-text'), enabled: input.assigned, separatorBefore: true },
   ];
-  return { kind: 'menu', id: 'text-source', label: input.name + (input.flow && input.flow.parts > 1 ? ' ' + input.flow.part + '/' + input.flow.parts : ''), icon: 'document', hint: input.name, enabled: true, options };
+  const detail = input.flow && input.flow.parts > 1 ? input.flow.part + '/' + input.flow.parts : undefined;
+  return { kind: 'menu', id: 'text-source', label: input.name, ...(detail ? { detail } : {}), icon: 'document', hint: input.name, enabled: true, options };
 }
