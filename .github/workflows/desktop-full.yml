@@ -87,3 +87,23 @@ jobs:
       - run: npm run test:desktop:suite -- --visible
         env:
           SMOKE_SHARD: ${{ matrix.shard }}
+
+  native:
+    # The native Mac app's tests that need no window: the Swift unit tests, and the document service and embedded
+    # editor checks in a headless Chromium. The checks that drive the app itself need an unlocked Mac and stay local
+    # (`npm run test:mac`).
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+          cache: npm
+      - run: npm ci
+      - name: Install the Chromium the checks drive
+        run: npx playwright-core install chromium
+      - run: npm run build
+      - run: npm run test:mac:headless

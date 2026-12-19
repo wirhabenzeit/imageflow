@@ -29,6 +29,9 @@ test('the nightly jobs together run the complete desktop suite', async () => {
   assert.deepEqual(shards.map((shard) => Number(shard.split('/')[1])), shards.map(() => shards.length));
   assert.deepEqual(shards.flatMap((shard) => shardOf(smokes, shard)).sort(), [...smokes].sort());
   assert.ok(smokes.length > 50 && new Set(smokes).size === smokes.length);
+  // The native app's tests that need no window run nightly too, and `npm run test:mac` runs them before the rest.
+  assert.match(workflow, /npm run test:mac:headless/);
+  assert.match(scripts['test:mac'], /npm run build && npm run test:mac:headless && /);
   // `npm run test:desktop` is all of it at once, and passes its arguments on.
   assert.match(scripts['test:desktop'], /test-unit\.mjs --full && npm run test:desktop:suite --$/);
 });
