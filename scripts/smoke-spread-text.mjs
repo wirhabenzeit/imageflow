@@ -1,4 +1,4 @@
-import { closeApp, testBook } from './ui-actions.mjs';
+import { closeApp, showSpread, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -63,8 +63,8 @@ try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(60000);
   await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
-  const frame = w.frameLocator('iframe.canvas-live-frame[data-current]');
-  const shown = await frame.locator('body').evaluate(async () => {
+  // The live frame renders only the selected sheet (#511): read each spread after selecting it.
+  const read = async (spread) => w.frameLocator(await showSpread(w, spread)).locator('body').evaluate(async (body, spread) => {
     await document.fonts.ready;
     const spans = (element) => getComputedStyle(element).columnSpan === 'all';
     // How far below the top of the box its columns start, in the box's own CSS pixels: the bottom of the heads or the
@@ -79,8 +79,8 @@ try {
       }
       return bottom;
     };
-    const sheet = (spread) => document.querySelector('[data-spread="' + spread + '"] .if-sheet');
-    const rects = (spread) => [...sheet(spread).querySelectorAll('.if-markdown')].map((box) => {
+    const sheet = document.querySelector('[data-spread="' + spread + '"] .if-sheet');
+    const rects = [...sheet.querySelectorAll('.if-markdown')].map((box) => {
       const line = parseFloat(getComputedStyle(box).lineHeight);
       return {
         id: box.dataset.box ?? box.dataset.boxRect, rect: Number(box.dataset.rect ?? 0), band: band(box), line,
@@ -93,21 +93,32 @@ try {
     });
     const { errors, warnings } = window.imageflowRenderStatus;
     const finding = ({ code, spread, box }) => ({ code, spread, box });
-    const ids = [...document.querySelectorAll('[data-spread]')].map((node) => node.dataset.spread);
     return {
-      spreads: Object.fromEntries(ids.map((spread) => [spread, rects(spread)])),
-      extra: Object.fromEntries(ids.map((spread) => [spread, sheet(spread).querySelectorAll('[data-box-rect]').length])),
-      grownHeads: document.querySelectorAll('[data-band-grown]').length,
+      rects,
+      extra: sheet.querySelectorAll('[data-box-rect]').length,
+      grownHeads: sheet.querySelectorAll('[data-band-grown]').length,
       // A head grown to the room stays in the leading run of a later rectangle; one that was moved on must not carry the
       // growth along, and nothing else gets an inline min-height.
-      leaks: [...document.querySelectorAll('.if-markdown [style*="min-height"], .if-markdown [data-band-grown]')].filter((head) => {
+      leaks: [...sheet.querySelectorAll('.if-markdown [style*="min-height"], .if-markdown [data-band-grown]')].filter((head) => {
         const box = head.closest('.if-markdown');
         const lead = [...box.children].slice(0, [...box.children].indexOf(head)).every((sibling) => spans(sibling) && /\S/.test(sibling.textContent));
         return !head.hasAttribute('data-band-grown') || box.dataset.rect === undefined || !lead;
       }).length,
       errors: errors.map(finding), warnings: warnings.map(finding),
     };
-  });
+  }, spread);
+  const shown = { spreads: {}, extra: {}, grownHeads: 0, leaks: 0, errors: [], warnings: [] };
+  for (const [id] of spreads) {
+    const { rects, extra, grownHeads, leaks, errors, warnings } = await read(id);
+    shown.spreads[id] = rects;
+    shown.extra[id] = extra;
+    shown.grownHeads += grownHeads;
+    shown.leaks += leaks;
+    // Spreads that continue one text report its findings from either of their frames: count each once.
+    for (const [list, found] of [[shown.errors, errors], [shown.warnings, warnings]]) {
+      for (const finding of found) if (!list.some((known) => JSON.stringify(known) === JSON.stringify(finding))) list.push(finding);
+    }
+  }
 
   const [first, second] = shown.spreads.aligned;
   // alignHeads: the head that opens the first rectangle leaves the same room at the top of the second, down to a rounding error.
