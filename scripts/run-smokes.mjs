@@ -12,12 +12,19 @@
 // that passes the second time is reported as flaky in a warning annotation and the summary, and does not fail the run,
 // so a hosted-runner hiccup doesn't turn the nightly red while a script that fails twice still does. Timeouts are not
 // retried: they cost the full limit and usually mean a hang rather than a hiccup.
+//
+// scripts/known-failing-smokes.json names scripts that fail for a known reason, each with that reason. Such a script
+// still runs, once, and its failure is reported but does not fail the run, so a run is red only for a new failure. When
+// it passes, the summary says to take it off the list. Each entry is to be fixed or its script deleted; the list is not
+// a place to keep them.
 import { spawn, execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shardOf } from './test-parts.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const knownFailing = JSON.parse(readFileSync(join(root, 'scripts', 'known-failing-smokes.json'), 'utf8'));
 const visible = process.argv.includes('--visible');
 const shard = process.argv.find((arg) => arg.startsWith('--shard='))?.slice('--shard='.length) ?? process.env.SMOKE_SHARD;
 const named = process.argv.slice(2).filter((arg) => arg !== '--visible' && !arg.startsWith('--shard='));
@@ -81,7 +88,7 @@ for (const name of names) {
     failures.push(result.reason);
     console.error(`✖ ${name} ${result.reason}`);
     killLeftovers();
-    if (result.timedOut || failures.length > retries) break;
+    if (result.timedOut || failures.length > retries || name in knownFailing) break;
     console.log(`\n↻ ${name} failed once; running it again.`);
     result = await run(name);
   }
@@ -89,15 +96,27 @@ for (const name of names) {
     result.flaky = failures[0];
     console.log(`⚠ ${name} passed on retry after: ${failures[0]}`);
     if (annotate) console.log(`::warning title=${name} is flaky::${name} failed (${failures[0]}) and then passed on retry.`);
+  } else if (!result.ok && name in knownFailing) {
+    result.known = knownFailing[name];
+    if (annotate) console.log(`::warning title=${name} is known to fail::${name} ${result.reason}. Known: ${result.known}`);
   } else if (!result.ok && annotate) console.log(`::error title=${name}::${name} ${result.reason}`);
+  if (result.ok && name in knownFailing) {
+    result.recovered = true;
+    if (annotate) console.log(`::warning title=${name} passes again::Remove ${name} from scripts/known-failing-smokes.json.`);
+  }
   results.push(result);
 }
 
-const failed = results.filter(({ ok }) => !ok);
+const failed = results.filter(({ ok, known }) => !ok && !known);
+const known = results.filter(({ known }) => known);
 console.log('\nSmoke scripts:');
-for (const { name, ok, seconds, reason, flaky } of results) {
-  console.log(`  ${ok ? flaky ? '⚠' : '✓' : '✖'} ${name} (${seconds} s)${ok ? flaky ? ' — flaky: passed on retry after ' + flaky : '' : ' — ' + reason}`);
+for (const { name, ok, seconds, reason, flaky, known, recovered } of results) {
+  console.log(`  ${ok ? flaky ? '⚠' : '✓' : known ? '◌' : '✖'} ${name} (${seconds} s)${ok
+    ? (flaky ? ' — flaky: passed on retry after ' + flaky : '') + (recovered ? ' — passes again: remove it from scripts/known-failing-smokes.json' : '')
+    : known ? ' — known to fail: ' + known : ' — ' + reason}`);
 }
-console.log((failed.length ? `\n${failed.length} of ${results.length} failed.` : `\nAll ${results.length} passed.`)
+console.log((failed.length ? `\n${failed.length} of ${results.length} failed.`
+  : known.length ? `\nNo new failures in ${results.length}.` : `\nAll ${results.length} passed.`)
+  + (known.length ? ` ${known.length} known to fail.` : '')
   + (skipped.length ? ` ${skipped.length} skipped (require --visible).` : ''));
 process.exit(failed.length ? 1 : 0);

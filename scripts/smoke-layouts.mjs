@@ -282,6 +282,8 @@ try {
   const pickerFrame = w.frameLocator('.layout-family-field iframe');
   const gridSize = (name) => pickerFrame.getByRole('radio', { name, exact: true });
   const pickerReady = async () => {
+    // During a switch the previous picker stays on show while the new one loads on top of it, so there are two.
+    await w.waitForFunction(() => !document.querySelector('.held-picker-pending'));
     await pickerRegion.waitFor();
     await gridSize('2 × 2').waitFor();
     await w.waitForFunction(() => document.querySelector('.layout-family-field')?.getAttribute('aria-busy') !== 'true');
