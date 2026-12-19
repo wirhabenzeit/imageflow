@@ -14,6 +14,9 @@ import { CompactListsContext, Field } from './Fields';
 import { Icon } from './Icon';
 import { Slider } from './Slider';
 
+// Revisions are counted over all bars: a box or field of the same name opened later never has a closed bar's revision.
+let revisions = 0;
+
 /**
  * The bar with the revision it has now: a new one when its items, their targets, its menus' options or what is enabled
  * change (`editBarSignature`). Builders are given revision 0.
@@ -21,7 +24,7 @@ import { Slider } from './Slider';
 export function useBarRevision(bar: Bar): Bar {
   const last = useRef({ signature: '', revision: 0 });
   const signature = editBarSignature(bar);
-  if (signature !== last.current.signature) last.current = { signature, revision: last.current.revision + 1 };
+  if (signature !== last.current.signature) last.current = { signature, revision: ++revisions };
   return { ...bar, revision: last.current.revision };
 }
 
