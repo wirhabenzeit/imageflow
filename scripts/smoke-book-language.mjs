@@ -1,4 +1,4 @@
-import { closeApp, exportAction, recordCaptures, testBook } from './ui-actions.mjs';
+import { closeApp, exportAction, recordCaptures, showSpread, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -50,23 +50,31 @@ try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(30000);
   await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
-  const shown = await w.frameLocator('iframe.canvas-live-frame[data-current]').locator('body').evaluate(() => {
-    const box = (spread) => document.querySelector('[data-spread="' + spread + '"] [data-box="story"]');
-    const { errors, warnings } = window.imageflowRenderStatus;
-    return {
-      html: document.documentElement.lang,
-      langs: Object.fromEntries(['german', 'control', 'french', 'wrong'].map((spread) => [spread, box(spread).closest('[lang]').lang])),
-      // Each box's paragraph as laid out: its lines, and whether a word runs out of the column.
-      lines: Object.fromEntries(['german', 'control'].map((spread) => {
-        const paragraph = box(spread).querySelector('p');
-        const range = document.createRange();
-        range.selectNodeContents(paragraph);
-        return [spread, new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size];
-      })),
-      hyphens: getComputedStyle(box('german')).hyphens,
-      findings: [...errors, ...warnings].filter(({ code }) => /^text-/.test(code)).map(({ code, spread }) => [code, spread]),
-    };
-  });
+  // The live frame holds one spread at a time, so read each after selecting it.
+  const shown = { langs: {}, lines: {}, findings: [] };
+  for (const spread of ['german', 'control', 'french', 'wrong']) {
+    const live = await showSpread(w, spread);
+    const read = await w.frameLocator(live).locator('body').evaluate((body, spread) => {
+      const box = document.querySelector('[data-spread="' + spread + '"] [data-box="story"]');
+      const { errors, warnings } = window.imageflowRenderStatus;
+      // The box's paragraph as laid out: its lines.
+      const range = document.createRange();
+      range.selectNodeContents(box.querySelector('p'));
+      return {
+        html: document.documentElement.lang,
+        lang: box.closest('[lang]').lang,
+        lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+        hyphens: getComputedStyle(box).hyphens,
+        findings: [...errors, ...warnings].filter(({ code }) => /^text-/.test(code)).map(({ code, spread }) => [code, spread]),
+      };
+    }, spread);
+    shown.langs[spread] = read.lang;
+    shown.lines[spread] = read.lines;
+    // Each frame reports the findings of the sheet it renders.
+    shown.findings.push(...read.findings);
+    if (spread === 'german') Object.assign(shown, { html: read.html, hyphens: read.hyphens });
+    else assert.equal(read.html, shown.html, 'Every spread\'s frame is in the template language');
+  }
   assert.equal(shown.html, 'de-CH', 'The book frame is in the template language, in its canonical form');
   assert.deepEqual(shown.langs, { german: 'de-CH', control: 'zxx', french: 'fr', wrong: 'de-CH' },
     'Spread lang and a text\'s lang header override the template language; an invalid header keeps the box\'s');

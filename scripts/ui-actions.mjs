@@ -93,6 +93,15 @@ export async function canvasArtworkBounds(page, selector) {
     width: rect.width * parent.scaleX, height: rect.height * parent.scaleY };
 }
 
+// The live canvas frame renders only the selected sheet (#511): selects `id` and returns the selector of its ready
+// frame, to read or click into that spread.
+export async function showSpread(page, id, { timeout = 30000 } = {}) {
+  const live = '.canvas iframe.canvas-live-frame[data-spread="' + id + '"][data-current]:not(.canvas-live-frame-pending)';
+  if (!await page.locator(live).count()) await page.locator('.spread-thumb[data-spread="' + id + '"]').click();
+  await page.locator(live + '[data-ready]').waitFor({ state: 'attached', timeout });
+  return live + '[data-ready]';
+}
+
 // Generic spread-editor regressions use this fixed book rather than depending on the evolving page starter: the
 // sample book of Photobook starter 0.9.0, whose layouts are all spreads, with its template kept on the current
 // template API. Only the temporary book title changes.

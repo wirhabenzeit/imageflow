@@ -1,5 +1,4 @@
 {
-  "smoke-book-language": "locator.evaluate: Cannot read properties of null (reading 'closest'); nightly since 2026-12-17",
   "smoke-documents": "Editing does not render a cover in the background; nightly since 2026-12-17",
   "smoke-layout-picture-cache": "The first layout previews draw each map layout once; nightly since 2026-12-17",
   "smoke-panel-hover": "Inspector preview keeps the canvas fixed; nightly since 2026-12-17",
