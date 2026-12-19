@@ -110,8 +110,10 @@ try {
   await chooseSave(pdf);
   await exportAction(window);
   // A 32-page export takes about 5 s locally and has passed 45 s on a busy signing runner: the wait is generous.
-  await window.waitForFunction(() => document.querySelector('.status-error') || document.querySelector('.status')?.textContent === 'PDF saved.', null, { timeout: 180000 });
-  assert.equal(await status(), 'PDF saved.');
+  await window.waitForFunction(() => document.querySelector('.status-error') || document.querySelector('.status')?.textContent?.startsWith('PDF saved.'), null, { timeout: 180000 });
+  // The fixture's three layout families have a component picker without axes, which the Book check reports
+  // (declaration-picker-component-only); the spreads themselves have no findings, as asserted above.
+  assert.equal(await status(), 'PDF saved. 3 warnings in Book check.');
   const pages = (await PDFDocument.load(await readFile(pdf))).getPages();
   assert.equal(pages.length, 32);
   assert.equal(pages[0].getTrimBox().x, 0);
