@@ -155,6 +155,8 @@ book are watched where they are; photos of Apple Photos and Lightroom Classic ar
 
 1. The app starts the document service. It loads the book, reads its template and replies with the editor URL, a render URL per sheet,
    and the sidebar state.
+   The render URLs answer only with the book's session cookie, named in the same reply: cookies are scoped by host, not by
+   port, so each server has a name of its own.
 2. Previews come from those render URLs, one sheet at a time in a hidden browser: visible sheets first, then the
    selected one, then outwards. Cached previews from an earlier launch show at once.
 3. Selecting a sheet places the editor over it. Leaving it asks the service to finish and save, captures the live

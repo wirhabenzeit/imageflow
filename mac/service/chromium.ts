@@ -60,7 +60,7 @@ async function chromiumExecutable(build: ChromiumBuild): Promise<string | undefi
 /** What one visit to a render URL needs: the session cookie the render origin requires, the idle budget a waiting
  *  render allows before it reports its own timeout (src/render-budget.ts, by render mode), and the origins the book's
  *  template may reach. */
-export type RenderSession = { secret: string; renderOrigin: string; budget: 'export' | 'check'; network: readonly string[] };
+export type RenderSession = { secret: string; cookieName: string; renderOrigin: string; budget: 'export' | 'check'; network: readonly string[] };
 
 export type FrameResponse = { status: number; headers: Record<string, string>; body: Buffer };
 /** A loaded `view=declarations` page. What it returns is JSON written by a page the template controls. */
@@ -123,7 +123,7 @@ export class ServiceChromium {
     const context = await browser.newContext(session.network.length ? {} : { proxy: { server: nowhere, bypass: new URL(session.renderOrigin).host } });
     try {
       // HttpOnly: the template must not read the session's secret.
-      await context.addCookies([{ name: 'if_session', value: session.secret, url: session.renderOrigin, httpOnly: true, sameSite: 'Strict' }]);
+      await context.addCookies([{ name: session.cookieName, value: session.secret, url: session.renderOrigin, httpOnly: true, sameSite: 'Strict' }]);
       const page = await context.newPage();
       context.on('page', (popup) => { void popup.close().catch(() => {}); });
       try {

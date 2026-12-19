@@ -6,6 +6,8 @@ struct ServiceReply: Decodable {
     var id: Int? = nil
     var sheet: Int? = nil
     var url: String? = nil
+    /// The name of the session cookie the render origin requires; rides the startup reply with the URL.
+    var cookieName: String? = nil
     var error: String? = nil
     /// Render URLs of every sheet at the current revision, at startup and after a sidebar edit.
     var previews: [String]? = nil

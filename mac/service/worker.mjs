@@ -669,7 +669,7 @@ try {
   const initialRevision = initial.value.revision ?? summary.id;
   lastRevision = initialRevision;
   protocolWrite(JSON.stringify({
-    id: 0, url: service.url, previews: await previewURLs(initialRevision), sidebar: initial.value.sidebar,
+    id: 0, url: service.url, cookieName: service.cookieName, previews: await previewURLs(initialRevision), sidebar: initial.value.sidebar,
     revision: initialRevision,
     history: initial.value.history ?? { canUndo: !!initial.value.sidebar.canUndo, canRedo: !!initial.value.sidebar.canRedo },
     assets: await assetsForReply(),

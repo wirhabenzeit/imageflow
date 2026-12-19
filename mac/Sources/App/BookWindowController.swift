@@ -71,6 +71,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     let presentation = EditorPresentation()
     /// The editor URL from the document service.
     private(set) var base: URL?
+    /// Set with `base`; nil once the book's session cookie has been removed.
+    private(set) var cookieName: String?
     /// The sheet the editor shows, from its open request until it finishes.
     var active: Int? { coordinator.active }
     /// The serial number of the command awaiting its reply (or the capture blocking further commands).
@@ -1127,6 +1129,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         if id == 0, let url = reply.url {
             base = URL(string: url)
+            cookieName = reply.cookieName
             coordinator.serviceReady()
             sidebar.accept(reply.sidebar)
             // A book opens on its first spread, as Electron's does, the cover being one click above it.
@@ -1564,13 +1567,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// A shutdown between creation and use closes the fresh browser instead of leaking it.
     private func renderLayoutBatch(_ url: String) async throws -> PreviewBatchResult {
         try Task.checkCancellation()
-        guard !coordinator.isClosing, let base, let secret = ServiceURL.secret(base) else {
+        guard !coordinator.isClosing, let base, let cookieName, let secret = ServiceURL.secret(base) else {
             throw CancellationError()
         }
         if let renderer = layoutPreviewRenderer {
             return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth)
         }
-        let renderer = try await engine.makePreviewRenderer(window: window, base: base, secret: secret)
+        let renderer = try await engine.makePreviewRenderer(window: window, base: base, cookieName: cookieName,
+                                                            secret: secret)
         if Task.isCancelled || coordinator.isClosing {
             await renderer.close()
             throw CancellationError()
@@ -1706,6 +1710,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         removeEventMonitors()
         captureTask?.cancel()
         captureTask = nil
+        removeSessionCookie()
         service.stop()
         // Leave shouldTerminate before asking AppKit to terminate again.
         Task { @MainActor in NSApp.terminate(nil) }
@@ -1729,6 +1734,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     private func serviceStopped(_ stopped: String) {
         let message = startFailure ?? stopped
+        removeSessionCookie()
         jobs.serviceStopped()
         let effects = coordinator.serviceStopped(message: message, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
         if !effects.isEmpty {
@@ -1745,7 +1751,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         captureTask?.cancel()
         closeLayoutPreviewRenderer()
         removeEventMonitors()
+        removeSessionCookie()
         service.stop()
+    }
+
+    /// The book's servers are stopping or gone: its session cookie must not stay in the browser's store.
+    private func removeSessionCookie() {
+        if let base, let cookieName { engine.removeSessionCookie(base: base, name: cookieName) }
+        cookieName = nil
     }
 
     /// Takes down the wheel and pinch monitors; the two paths that end the window's life both run this.

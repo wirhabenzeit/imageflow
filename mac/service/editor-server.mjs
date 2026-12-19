@@ -6,7 +6,7 @@
 //   backend.fetchRender(url, init)          // `{ status, headers, body }` for an imageflow://render URL
 //   backend.frameHtml?(url, origins)        // `/render/<id>` HTML response with the render CSP
 //   backend.subscribe?(emit)                // bookStatus / projectChanged events
-//   backend.setOrigins?.(origins)           // called once both loopback origins exist
+//   backend.setOrigins?.(origins)           // called once both origins exist, with the session secret and cookie name
 //   backend.close?.()                       // cleanup when the editor server closes
 //   backend.hostWithout?.()                 // the panel surfaces the app lacks, for the bridge (ADR 0016)
 //
@@ -22,6 +22,7 @@
 //     reload(revision?),    // reloads the mounted spread at a revision (fresh live frame, no spread bounce)
 //     dispose(),            // disposes the browser lifecycle, then closes the server
 //     secret, origins,      // session secret and the two loopback origins
+//     cookieName,           // the name the render origin expects the secret's cookie under
 //   }
 //
 // Browser endpoints (all under the secret base path, same-origin, Host-checked):
@@ -133,6 +134,9 @@ export async function startEditor(backend) {
 
   const secret = randomBytes(32).toString('hex');
   const basePath = '/s/' + secret + '/';
+  // Cookies are scoped by host, not by port, and every book's servers are on 127.0.0.1: each needs a name of its own,
+  // or one book's cookie replaces another's. Not derived from the secret, which a cookie name must not reveal.
+  const cookieName = 'if_session_' + randomBytes(8).toString('hex');
   const bridgeSource = await readFile(bridgeSourcePath, 'utf8');
   const liveEditorSource = await readFile(liveEditorSourcePath, 'utf8');
 
@@ -306,7 +310,7 @@ export async function startEditor(backend) {
   function requireRenderSession(req) {
     const cookies = parseCookies(req.headers.cookie);
     const header = req.headers['x-imageflow-secret'];
-    if (safeEqual(cookies.if_session, secret) || safeEqual(header, secret)) return;
+    if (safeEqual(cookies[cookieName], secret) || safeEqual(header, secret)) return;
     const authorization = req.headers.authorization;
     if (typeof authorization === 'string' && authorization.startsWith('Bearer ') && safeEqual(authorization.slice(7), secret)) return;
     throw new HttpError(403, 'Render origin requires the editor session.');
@@ -817,7 +821,7 @@ export async function startEditor(backend) {
         // Strict is safe for both flows that carry it: the editor page's render iframes (same-site: both
         // loopback hosts) and the host's own preview browser (a fresh top-level navigation). The cookie's
         // value stays the session secret because the app's engines set exactly that (CEFEngine/WebKitEngine).
-        'Set-Cookie': 'if_session=' + secret + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600',
+        'Set-Cookie': cookieName + '=' + secret + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600',
       });
       res.end(req.method === 'HEAD' ? undefined : body);
       return;
@@ -1066,7 +1070,7 @@ export async function startEditor(backend) {
   editorOrigin = 'http://127.0.0.1:' + editorPort;
   renderOrigin = 'http://127.0.0.1:' + renderPort;
 
-  backend.setOrigins?.({ editorOrigin, renderOrigin, secret });
+  backend.setOrigins?.({ editorOrigin, renderOrigin, secret, cookieName });
 
   // Subscribe the document service's events so the browser's requestBookStatus() gets template/status/pictures events.
   let unsubscribeEvents;
@@ -1116,6 +1120,7 @@ export async function startEditor(backend) {
     reload,
     dispose,
     secret,
+    cookieName,
     origins: { editor: editorOrigin, render: renderOrigin },
   };
 }

@@ -23,8 +23,12 @@ protocol EditorEngine: AnyObject {
     func evaluate(_ view: NSView, _ expression: String) async throws -> String?
     /// A PNG of the live sheet, whose iframe covers `rect` (CSS pixels) of the editor view.
     func captureLiveSheet(_ view: NSView, rect: CGRect) async throws -> Data
-    /// A renderer for full-resolution previews, given the editor session the render origin requires.
-    func makePreviewRenderer(window: NSWindow, base: URL, secret: String) async throws -> PreviewRenderer
+    /// A renderer for full-resolution previews, given the editor session the render origin requires: the service's
+    /// cookie name and the secret it holds.
+    func makePreviewRenderer(window: NSWindow, base: URL, cookieName: String,
+                             secret: String) async throws -> PreviewRenderer
+    /// Takes the session cookie of a book whose servers stop out of any store that outlives the book's views.
+    func removeSessionCookie(base: URL, name: String)
     func stop()
 }
 

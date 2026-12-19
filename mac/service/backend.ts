@@ -339,9 +339,10 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   let activeId = '';
   let editorOrigin = '';
   let renderOrigin = '';
-  // The editor session's secret, handed over with the origins: the service's own Chromium renders carry it as
-  // the `if_session` cookie the render origin requires.
+  // The editor session's secret and cookie name, handed over with the origins: the service's own Chromium renders
+  // carry the cookie the render origin requires.
   let renderSecret = '';
+  let renderCookie = '';
   let closed = false;
   // Long jobs (a print export, an authoring check) and outside changes of the book report to this one listener; the
   // worker turns each event into a protocol line for the app. The book state of a command rides its reply instead.
@@ -2270,7 +2271,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
           exportReport(surface === 'cover' ? 'Rendering cover…' : 'Rendering spreads…');
           let target: ReturnType<typeof printTarget> | undefined;
           const { status, bytes } = await serviceChromium.printPdf(url,
-            { secret: renderSecret, renderOrigin, budget: 'export', network: originsFor(book) }, job.signal,
+            { secret: renderSecret, cookieName: renderCookie, renderOrigin, budget: 'export', network: originsFor(book) }, job.signal,
             (ready) => { target = printTarget(ready, surface); return target; });
           job.signal.throwIfAborted();
           const { bytes: finished, warnings, errors } =
@@ -2358,7 +2359,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
         renders.set(id, { id, book: snapshot, mode: 'export', pictureSession: makePictureSession(snapshot) });
         try {
           const status = await serviceChromium.renderStatus(renderOrigin + '/render/' + id + '?view=check',
-            { secret: renderSecret, renderOrigin, budget: 'check', network: originsFor(snapshot) }, signal);
+            { secret: renderSecret, cookieName: renderCookie, renderOrigin, budget: 'check', network: originsFor(snapshot) }, signal);
           if (status.state !== 'ready') throw new Error(status.message ?? 'The book did not render.');
           return { status: status as Extract<RenderStatus, { state: 'ready' }> };
         } finally {
@@ -2456,10 +2457,11 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     get renderOrigin() { return renderOrigin; },
     hostWithout,
 
-    setOrigins(origins: { editorOrigin: string; renderOrigin: string; secret?: string }) {
+    setOrigins(origins: { editorOrigin: string; renderOrigin: string; secret?: string; cookieName?: string }) {
       editorOrigin = origins.editorOrigin;
       renderOrigin = origins.renderOrigin;
       if (typeof origins.secret === 'string') renderSecret = origins.secret;
+      if (typeof origins.cookieName === 'string') renderCookie = origins.cookieName;
     },
 
     async subscribe(listener: (channel: string, payload: unknown) => void) {

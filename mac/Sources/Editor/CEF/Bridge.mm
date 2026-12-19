@@ -1655,7 +1655,7 @@ bool IFSetSessionCookie(const char *url, const char *name, const char *value) {
     }
     cookie.httponly = 1;
     cookie.secure = 0;
-    cookie.same_site = CEF_COOKIE_SAME_SITE_LAX_MODE;
+    cookie.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
 
     IFCookieWait *wait = new (std::nothrow) IFCookieWait{};
     IFCookieCallback *callback = new (std::nothrow) IFCookieCallback{};
@@ -1712,6 +1712,30 @@ bool IFSetSessionCookie(const char *url, const char *name, const char *value) {
     IFCookieWaitUnref(wait);
     callback->handler.base.release(&callback->handler.base);
     return ok;
+  }
+}
+
+void IFDeleteSessionCookie(const char *url, const char *name) {
+  if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
+    return;
+  }
+  if (!url || !*url || !name || !*name) {
+    return;
+  }
+  @autoreleasepool {
+    cef_cookie_manager_t *manager = cef_cookie_manager_get_global_manager(nullptr);
+    if (!manager) {
+      return;
+    }
+    cef_string_t cefURL{};
+    cef_string_t cefName{};
+    if (IFSetCefString(&cefURL, url) && IFSetCefString(&cefName, name)) {
+      // Nothing waits for the deletion, so no callback.
+      manager->delete_cookies(manager, &cefURL, &cefName, nullptr);
+    }
+    cef_string_clear(&cefURL);
+    cef_string_clear(&cefName);
+    manager->base.release(&manager->base);
   }
 }
 
