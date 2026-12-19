@@ -55,14 +55,22 @@ try {
   // Send several wheel events in each frame to model a real trackpad pinch, including closely spaced events.
   const sendPinch = (delta, steps) => stage.evaluate(async (node, { delta, steps, point }) => {
     const samples = [];
+    // The preview places the sheet under the pointer (or nearest it) where the laid out zoom will show it. The other
+    // sheets move by the labels and gaps between, which keep their size, so only that sheet is measured.
+    const distance = (frame) => {
+      const box = frame.getBoundingClientRect();
+      return Math.max(0, box.top - point.y, point.y - box.bottom) * 1e4 + Math.max(0, box.left - point.x, point.x - box.right);
+    };
+    const frames = [...node.querySelectorAll('.canvas-sheet-frame')];
+    const index = frames.indexOf([...frames].sort((a, b) => distance(a) - distance(b))[0]);
     for (let i = 0; i < steps; i++) {
       for (let j = 0; j < 3; j++) node.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: delta / steps / 3,
         clientX: point.x, clientY: point.y, bubbles: true, cancelable: true }));
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const canvas = node.closest('.canvas');
-      const sheet = node.querySelectorAll('.canvas-sheet-frame')[1];
+      const sheet = node.querySelectorAll('.canvas-sheet-frame')[index];
       const sheetBox = sheet.getBoundingClientRect();
-      samples.push({ width: node.getBoundingClientRect().width,
+      samples.push({ index, width: node.getBoundingClientRect().width,
         liveSrc: node.querySelector('iframe.canvas-live-frame[data-current]')?.getAttribute('src'),
         liveCount: node.querySelectorAll('iframe.canvas-live-frame').length,
         sheetX: sheetBox.left, sheetY: sheetBox.top, sheetWidth: sheetBox.width, sheetHeight: sheetBox.height, scrollTop: canvas.scrollTop });
@@ -73,11 +81,12 @@ try {
   const landsWhereShown = async (samples, label) => {
     await page.waitForFunction(() => !document.querySelector('.canvas .stage').style.transform);
     await settled();
-    const shown = samples.at(-1), laid = await secondSheet.boundingBox();
+    const shown = samples.at(-1), laid = await canvas.locator('.canvas-sheet-frame').nth(shown.index).boundingBox();
     const off = [laid.x - shown.sheetX, laid.y - shown.sheetY, laid.width - shown.sheetWidth, laid.height - shown.sheetHeight];
     assert.ok(off.every(pixels => Math.abs(pixels) < 3), label + ' settles where its preview showed the sheet; off by ' + JSON.stringify(off.map(Math.round)));
   };
   const samples = await sendPinch(-Math.log(2) / .01, 22);
+  assert.equal(samples[0].index, 1, 'the first pinch is on the second sheet, whose place under the pointer is checked');
   await landsWhereShown(samples, 'Pinching in');
   assert.ok(samples.every(sample => sample.liveSrc === initialLiveSrc && sample.liveCount === 1), 'Pinching keeps the single live sheet iframe without reloading');
   assert.ok(samples.every((sample, i) => i === 0 || sample.width >= samples[i - 1].width), 'Zoom progresses without reversing');
