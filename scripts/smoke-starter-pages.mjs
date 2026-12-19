@@ -6,7 +6,7 @@ import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { PDFDocument } from 'pdf-lib';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, menuAction, pickLayout, testBook } from './ui-actions.mjs';
+import { bookFindings, closeApp, menuAction, pickLayout, showSpread, testBook } from './ui-actions.mjs';
 
 // The shipped starter, rather than a synthetic page template: real pictures, text flow, folios and export.
 // The starter's detail grid leaves two of its four boxes for the reader's own photos: those, and only those, are reported
@@ -44,7 +44,8 @@ try {
   original = (await w.evaluate(async () => window.imageflow.currentProject())).value.project;
   arrival = original.spreads.find(sheet => sheet.id === 'arriving');
   assert.equal(initial.state, 'ready', JSON.stringify(initial));
-  assert.deepEqual(initial.errors, [], 'The unedited starter has no Book check errors: ' + JSON.stringify(initial.errors));
+  const findings = await bookFindings(w);
+  assert.deepEqual(findings.errors, [], 'The unedited starter has no Book check errors: ' + JSON.stringify(findings.errors));
   assert.equal(initial.pages, 32);
   assert.deepEqual(Object.entries(initial.template.spreads).filter(([, layout]) => layout.span === 'spread').map(([id]) => id).sort(),
     ['dayByDay', 'map', 'opener', 'panorama', 'storySpread'], 'Only designs that cross the fold remain spread templates (Day by day sets its days on the same lines across both pages, Story spread flows one Markdown box across both pages)');
@@ -54,6 +55,8 @@ try {
   const contentsPagePair = original.spreads.find(sheet => sheet.id === 'contents');
   assert.equal(contentsPagePair.pages.left.definition, 'photo');
   assert.equal(contentsPagePair.pages.right.definition, 'contents');
+  // The live frame holds one spread at a time (#511): select a spread before reading it.
+  await showSpread(w, 'contents');
   assert.ok(await frame.locator('[data-spread="contents"] [data-if-page="right"] .contents li').count() > 0,
     'The page-local contents design still lists the book anchors');
   assert.equal(initial.template.spreads.pictures, undefined, 'One picture-list design covers ordinary and closing uses');
@@ -66,21 +69,28 @@ try {
       assert.ok(initial.template.spreads[state.definition], 'The page has a declared layout: ' + state.definition);
     }
   }
-  assert.equal(await frame.locator('[data-if-page]').count(), split.length * 2);
-  for (const sheet of split) for (const side of ['left', 'right']) {
-    const state = sheet.pages[side];
-    if (!state?.definition) continue;
-    assert.equal(initial.template.spreads[state.definition].span, 'page');
-    assert.equal(await frame.locator('[data-spread="' + sheet.id + '"] [data-if-page="' + side + '"] .if-page').count(), 1);
+  let pageDesigns = 0;
+  for (const sheet of original.spreads) {
+    await showSpread(w, sheet.id);
+    pageDesigns += await frame.locator('[data-spread="' + sheet.id + '"] [data-if-page]').count();
+    if (sheet.split) for (const side of ['left', 'right']) {
+      const state = sheet.pages[side];
+      if (!state?.definition) continue;
+      assert.equal(initial.template.spreads[state.definition].span, 'page');
+      assert.equal(await frame.locator('[data-spread="' + sheet.id + '"] [data-if-page="' + side + '"] .if-page').count(), 1);
+    }
   }
+  assert.equal(pageDesigns, split.length * 2);
   assert.ok(initial.anchors.some(anchor => anchor.spread === 'arriving' && anchor.side === textSide), 'Story anchor belongs to its text page');
+  await showSpread(w, 'closing');
   const pictureText = await frame.locator('[data-spread="closing"]').innerText();
   assert.match(pictureText, /Pictures/);
   assert.match(pictureText, /Page/);
-  assert.ok(initial.flow['arriving:' + textSide + ':body'], 'The starter text flow has a page-scoped key');
+  await showSpread(w, 'arriving');
+  assert.ok((await status()).flow['arriving:' + textSide + ':body'], 'The starter text flow has a page-scoped key');
 
-  console.log('Starter warnings: ' + JSON.stringify(initial.warnings));
-  assert.deepEqual(sampleWarnings(initial.warnings), [], 'The unedited starter has no other Book check warnings');
+  console.log('Starter warnings: ' + JSON.stringify(findings.warnings));
+  assert.deepEqual(sampleWarnings(findings.warnings), [], 'The unedited starter has no other Book check warnings');
   console.log('Starter render passed: 32 pages, 11 split sheets, three genuine spread designs, clean findings, anchors and picture list.');
   const rerendered = async action => {
     const before = await w.locator(ready).getAttribute('data-revision');
@@ -91,6 +101,7 @@ try {
     }, before);
   };
   const selectSide = async (id, side) => {
+    await showSpread(w, id);
     await w.locator('.sheet-label[data-canvas-spread="' + id + '"]').scrollIntoViewIfNeeded();
     const bounds = await frame.locator('[data-spread="' + id + '"] .if-sheet').boundingBox();
     assert.ok(bounds);
@@ -185,9 +196,10 @@ try {
     }
     const current = await status();
     assert.equal(current.template.formatId, format);
-    console.log(format + ' warnings: ' + JSON.stringify(current.warnings));
-    assert.deepEqual(sampleWarnings(current.warnings), [], format + ' Book check warnings');
-    assert.deepEqual(current.errors, [], format + ' errors: ' + JSON.stringify(current.errors));
+    const findings = await bookFindings(w);
+    console.log(format + ' warnings: ' + JSON.stringify(findings.warnings));
+    assert.deepEqual(sampleWarnings(findings.warnings), [], format + ' Book check warnings');
+    assert.deepEqual(findings.errors, [], format + ' errors: ' + JSON.stringify(findings.errors));
     const output = join(work, 'Starter-' + format + '.pdf');
     await app.evaluate(({ dialog }, output) => {
       globalThis.starterExportPrompts = [];
@@ -218,9 +230,10 @@ try {
   const reopenedStatus = await reopened.frameLocator(ready).locator('body').evaluate(() => window.imageflowRenderStatus);
   assert.equal(reopenedStatus.state, 'ready', JSON.stringify(reopenedStatus));
   assert.equal(reopenedStatus.pages, 32);
-  console.log('Reopened warnings: ' + JSON.stringify(reopenedStatus.warnings));
-  assert.deepEqual(reopenedStatus.errors, []);
-  assert.deepEqual(sampleWarnings(reopenedStatus.warnings), []);
+  const reopenedFindings = await bookFindings(reopened);
+  console.log('Reopened warnings: ' + JSON.stringify(reopenedFindings.warnings));
+  assert.deepEqual(reopenedFindings.errors, []);
+  assert.deepEqual(sampleWarnings(reopenedFindings.warnings), []);
   assert.deepEqual(await readBook(), savedBeforeClose, 'Closing and reopening preserves all page states exactly');
   console.log('Save, close and reopen preserves the schema-2 book and clean 32-page render.');
   await mkdir(join(root, '.build', 'testing'), { recursive: true });

@@ -102,6 +102,16 @@ export async function showSpread(page, id, { timeout = 30000 } = {}) {
   return live + '[data-ready]';
 }
 
+// A live frame reports only the sheet it renders (#511): these are the whole book's findings, from the Book check, one
+// entry per place where it groups several.
+export async function bookFindings(page) {
+  const checked = await page.evaluate(async () => window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {}));
+  if (!checked.value) throw new Error('The Book check did not run: ' + JSON.stringify(checked.error));
+  const findings = checked.value.diagnostics.flatMap(({ occurrences, location, ...issue }) =>
+    (occurrences ?? [location ?? {}]).map((at) => ({ ...issue, ...at })));
+  return { errors: findings.filter(({ severity }) => severity === 'error'), warnings: findings.filter(({ severity }) => severity === 'warning') };
+}
+
 // Generic spread-editor regressions use this fixed book rather than depending on the evolving page starter: the
 // sample book of Photobook starter 0.9.0, whose layouts are all spreads, with its template kept on the current
 // template API. Only the temporary book title changes.
