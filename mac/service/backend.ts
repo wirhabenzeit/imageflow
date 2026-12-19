@@ -41,9 +41,10 @@ import { PreviewPictureCache, ensurePreviewPictureScope, respondPreviewPicture }
 import { hostWithout, setHostWithout } from '../../desktop/host-surfaces';
 import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-hash.mjs';
 import { renderPolicy } from '../../desktop/csp';
+import { keepBookIn } from '../../desktop/book-folders';
 import { acquireProjectLock, configurePersistence } from '../../desktop/persistence';
 import type { ProjectLock } from '../../desktop/persistence';
-import { configureSourceStore, SourceStore } from '../../desktop/source-store';
+import { SourceStore } from '../../desktop/source-store';
 import { configureSourceAccess } from '../../desktop/source-access';
 import { AssetFacts } from '../../desktop/asset-facts';
 import { readTemplatePreview } from '../../desktop/template-preview-file';
@@ -168,16 +169,71 @@ function notFound(message = 'Not found.') {
 // running beside this service reconnects the plugin to whoever wrote the file last. Photos pictures are read through
 // PhotoKit where the addon runs; the plain Node process has no bundle, so its status is 'unsupported-build' and its
 // photos show as unreadable — the app process picks and names photos for the import (BookWindowController), and this
-// service writes the locators. Registered once per process; the bridge closes with the backend.
-let providersRegistered = false;
+// service writes the locators.
 let lightroom: LightroomBridge | undefined;
+let unregisterProviders: (() => void)[] = [];
 function registerSourceProviders(userData: string) {
-  if (providersRegistered) return;
-  providersRegistered = true;
+  for (const unregister of unregisterProviders) unregister();
   // The bridge file the plugin reads (resources/ImageFlow.lrplugin/Bridge.lua): the fixed place the Electron app writes.
   lightroom = new LightroomBridge({ file: join(userData, 'lightroom-bridge.json'), version: 'native' });
-  registerProvider(lightroomProvider(lightroom));
-  registerProvider(photosProvider(photosLibrary()));
+  unregisterProviders = [registerProvider(lightroomProvider(lightroom)), registerProvider(photosProvider(photosLibrary()))];
+}
+
+// What the process holds once, whatever number of books it serves: where machine-local state is (under the desktop
+// app's userData folder, as desktop/main.ts configures it), the source providers and the Lightroom bridge. The first
+// book sets them up; books that open beside it find them as they are.
+let stateFolder: string | undefined;
+// Books between the start of their open and the end of their close, and those of them that are not closing.
+let openBooks = 0;
+let servingBooks = 0;
+let bridgeWork: Promise<unknown> = Promise.resolve();
+// In turn: a stop still running would remove the bridge file a later start wrote.
+function bridge(action: 'start' | 'stop') {
+  const current = lightroom;
+  bridgeWork = bridgeWork.then(() => current?.[action]())
+    .catch((error) => console.error('ImageFlow document service could not ' + action + ' the Lightroom bridge:', errorMessage(error)));
+  return bridgeWork;
+}
+
+function joinProcess(userData: string) {
+  const folder = resolve(userData);
+  if (openBooks && folder !== stateFolder) {
+    throw new Error('The document service keeps its state in ' + stateFolder + ' while a book is open, and cannot use ' + folder + ' too.');
+  }
+  // Not again beside an open book: configuring source access drops the approvals it has read.
+  if (!openBooks) {
+    configurePersistence(join(folder, 'persistence'));
+    configureSourceAccess(join(folder, 'source-access'));
+    if (folder !== stateFolder) registerSourceProviders(folder);
+    stateFolder = folder;
+  }
+  openBooks++;
+  servingBooks++;
+  let closing: Promise<unknown> | undefined;
+  let left = false;
+  // With the last book the bridge stops as its close begins, so that a job waiting for Lightroom fails at once.
+  const close = () => closing ??= --servingBooks ? Promise.resolve() : bridge('stop');
+  return {
+    // The plugin connects while the service runs, exactly as it does to the Electron app; a book that holds no
+    // Lightroom photos asks it for nothing (the bridge only polls the photos a book tracks).
+    startBridge: () => bridge('start'),
+    closing: close,
+    async left() {
+      await close();
+      if (!left) openBooks--;
+      left = true;
+    },
+  };
+}
+
+// One photo decode at a time in the whole process, however many books it serves: when a format falls back to sharp,
+// four concurrent full-size decodes from desktop/photos.ts's 4 slots retain several hundred MB in libvips/allocator
+// arenas (measured ~430 MB for the nine thumbnails of the starter, against ~150-220 MB serialized).
+let photoWork: Promise<unknown> = Promise.resolve();
+function inPhotoTurn<T>(work: () => Promise<T>) {
+  const next = photoWork.then(work);
+  photoWork = next.then(() => undefined, () => undefined);
+  return next;
 }
 
 /** The desktop app's userData folder: app.getPath('userData') for the product name ImageFlow, which the released app
@@ -220,7 +276,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   let workspace: ProjectWorkspace | undefined;
   // Held from before the load until close, for a book edited in place only.
   let releaseLock: ProjectLock | undefined;
-  let bridgeStarted = false;
+  let shared: ReturnType<typeof joinProcess> | undefined;
   // Only empty folders are removed here: the workspace cleans itself, and nothing else is written into the work folder.
   const removeWork = async () => {
     await workspace?.cleanup().catch((error) => console.error('ImageFlow document service could not clean its workspace:', errorMessage(error)));
@@ -241,31 +297,32 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   let loaded: OpenProject;
   let bookFolder: string;
   let cache: string;
+  let kept = false;
   try {
+    shared = joinProcess(userData);
     workspace = await createProjectWorkspace({ workRoot: work,
       ...(edit ? { projectFolder: edit } : source ? { copyFolder: source } : { bookName: 'Along the coast' }) });
     ({ bookFolder, cache } = workspace);
-    // The same Electron-free machine-local stores production configures under app.getPath('userData')
-    // (desktop/main.ts). A book edited in place shares the writer lock, save journal and history, and the approvals of
-    // linked originals, with the desktop app; a disposable copy keeps them in its workspace.
+    // A book edited in place shares the writer lock, save journal and history, and the approvals of linked originals,
+    // with the desktop app. A disposable copy keeps them in its workspace: under userData they would stay behind,
+    // keyed by a folder that is gone. The source cache is each book's own either way.
     const persistent = workspace.mode === 'persistent';
-    configurePersistence(persistent ? join(userData, 'persistence') : workspace.persistence);
     if (persistent) releaseLock = await acquireProjectLock(bookFolder);
-    configureSourceStore(workspace.sourceCache);
-    configureSourceAccess(join(persistent ? userData : workspace.root, 'source-access'));
-    registerSourceProviders(userData);
-    // The plugin connects while the service runs, exactly as it does to the Electron app; a book that holds no
-    // Lightroom photos asks it for nothing (the bridge only polls the photos a book tracks).
-    bridgeStarted = true;
-    await lightroom?.start().catch((error) => console.error('ImageFlow document service could not start the Lightroom bridge:', errorMessage(error)));
+    // Only now: an open the lock refused must leave the folders of the book that holds it.
+    await keepBookIn(bookFolder, { sourceCache: workspace.sourceCache,
+      ...(persistent ? {} : { persistence: workspace.persistence, sourceAccess: join(workspace.root, 'source-access') }) });
+    kept = true;
+    await shared.startBridge();
     loaded = await loadProject(bookFolder, cache, false, false, { previews: 'none' });
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
     await templateChromium.close().catch(() => {});
-    if (bridgeStarted) await lightroom?.stop().catch(() => {});
+    await shared?.closing();
+    if (kept) await SourceStore.release(bookFolder!).catch(() => {});
     if (releaseLock) await AssetFacts.release(bookFolder!).catch(() => {});
     await unlock();
     await removeWork();
+    await shared?.left();
     throw error;
   }
   const session = new ProjectSession(loaded);
@@ -1934,14 +1991,12 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     return release;
   }
 
-  // One photo decode at a time: when a format falls back to sharp, four concurrent full-size decodes
-  // from desktop/photos.ts's 4 slots retain several hundred MB in libvips/allocator arenas (measured
-  // ~430 MB for the nine thumbnails of the starter, against ~150-220 MB serialized).
-  let photoWork: Promise<unknown> = Promise.resolve();
   function queuedPhotoFile(...args: Parameters<typeof photoFile>) {
-    const next = photoWork.then(() => photoFile(...args));
-    photoWork = next.then(() => undefined, () => undefined);
-    return next;
+    // Not for a book closed while it waited: its work folder is gone, and other books wait behind it.
+    return inPhotoTurn(async () => {
+      if (closed) throw new Error('The book is closed.');
+      return photoFile(...args);
+    });
   }
 
   // The import commands, the document service's share of desktop/main.ts's source actions: the book steps run here in
@@ -2723,9 +2778,9 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       watcher.discard();
       clearTimeout(linkedTimer);
       linkedWatch?.stop();
-      // The Lightroom bridge removes its own file only while the token is still this run's, so a concurrently
-      // running Electron app keeps its connection.
-      await lightroom?.stop().catch(() => {});
+      // The Lightroom bridge, stopped with the process's last book, removes its own file only while the token is still
+      // this run's, so a concurrently running Electron app keeps its connection.
+      await shared!.closing();
       // Long jobs stop with the service: a running export or check aborts, its Chromium closes, and nobody's
       // staged PDF survives the workspace.
       exportJob?.abort();
@@ -2752,6 +2807,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       if (idle) await unlock();
       else console.error('ImageFlow document service closed with a write still running; its writer lock ends with the process.');
       await removeWork();
+      await shared!.left();
     },
   };
 
