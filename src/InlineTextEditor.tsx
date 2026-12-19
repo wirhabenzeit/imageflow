@@ -5,7 +5,10 @@ import { renderOrigin } from './desktop';
 import type { BookGeometry, ProjectSummary, TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath } from './editing';
 import type { SourceUsage } from './editing';
-import { DiscardPrompt, DoneButton } from './EditingBar';
+import { resolveEditBarAction, textBar } from './edit-bar';
+import type { EditBarAction } from './edit-bar';
+import { EditBar, useBarRevision } from './EditBar';
+import { DiscardPrompt } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
 import { captionElsewhere, captionPhoto, printedCaption, saveInlineCaption } from './inline-caption';
 import type { CaptionPlace } from './inline-caption';
@@ -206,24 +209,19 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   // but it is this editor's save, not a change to warn about, so no recovery message shows meanwhile.
   const message = problem || (stale ? (opened.caption ? 'This caption' : 'This field') + ' changed while you were typing. Copy your text below, then choose Discard to continue.'
     : blocked && !finishing ? blocked + ' Your typing is kept. Wait, or copy it below and choose Discard to continue.' : '') || error;
-  const toolbar = host && createPortal(<div className="item-controls editing-bar inline-editor-bar" ref={panel} role="toolbar"
-    aria-label={'Edit ' + opened.param.label} onPointerDown={(event) => event.stopPropagation()}
-    onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
-      event.stopPropagation();
-      if (event.key !== 'Escape' || composingKey(event.nativeEvent)) return;
-      event.preventDefault();
-      if (confirming) keepEditing(); else requestDiscard();
-    }}>
-    <strong>{opened.param.label}</strong>
-    {elsewhere && <span className="inline-caption-elsewhere" title="The caption belongs to the photo, wherever it is placed.">{elsewhere}</span>}
-    {opened.param.type === 'string' && opened.param.markdown === 'inline' && <span className="inline-text-format" role="group" aria-label="Formatting">
-      {([['bold', 'B', 'Bold (⌘B)'], ['italic', 'I', 'Italic (⌘I)'], ['strike', 'S', 'Strikethrough (⇧⌘X)']] as const).map(([mark, letter, title]) =>
-        <button key={mark} type="button" className={'format-' + mark} title={title} aria-label={title} disabled={disabled || !ready}
-          // Keep focus and the selection in the text while clicking.
-          onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
-          onClick={() => frame.current?.contentWindow?.postMessage({ type: 'text-format', mark }, renderOrigin)}>{letter}</button>)}
-    </span>}
-    {confirming && !finishing ? <DiscardPrompt subject={opened.param.label} keep={keepEditing} discard={close} />
+  // The bar as `textBar` describes it; the question and messages above its actions are the app's own surfaces.
+  const bar = useBarRevision(textBar({
+    field: opened.key, label: opened.param.label, revision: 0, formatting: opened.param.type === 'string' && opened.param.markdown === 'inline',
+    ready, blocked: !!blocked, stale, finishing, flushing: flushing !== undefined, saveKey, elsewhere,
+  }));
+  function act(action: EditBarAction) {
+    const result = resolveEditBarAction(bar, action);
+    if (!result.ok || !('itemId' in result)) return;
+    if (result.itemId === 'discard') close();
+    else if (result.itemId === 'done') requestClose();
+    else frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: result.itemId }, renderOrigin);
+  }
+  const above = confirming && !finishing ? <DiscardPrompt subject={opened.param.label} keep={keepEditing} discard={close} />
     : message ? <div className="bar-flyout inline-text-recovery" role="alert"><p>{message}</p>
       <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>
     : recovered && !finishing && <div className="bar-flyout inline-text-note inline-text-restore" role="status">
@@ -232,10 +230,15 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
       <div className="inline-text-actions">
         <button type="button" disabled={disabled || !ready} onClick={() => restore(recovered)}>Restore</button>
         <button type="button" onClick={() => dismissRestore(recovered)}>Dismiss</button>
-      </div></div>}
-    <button type="button" disabled={finishing} onClick={close}>Discard</button>
-    <DoneButton shortcut={saveKey} disabled={finishing || flushing !== undefined} done={() => requestClose()} />
-  </div>, host);
+      </div></div>;
+  const toolbar = host && createPortal(<EditBar className="item-controls editing-bar inline-editor-bar" ref={panel}
+    bar={bar} onAction={act} surfaces={{ actions: above }} onPointerDown={(event) => event.stopPropagation()}
+    onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
+      event.stopPropagation();
+      if (event.key !== 'Escape' || composingKey(event.nativeEvent)) return;
+      event.preventDefault();
+      if (confirming) keepEditing(); else requestDiscard();
+    }} />, host);
   return <>
     <div ref={inlineBox} className={'inline-editor inline-text-editor' + (ready && !failed ? ' showing' : '')}
       style={{ left: target.x, top: target.y, width: target.width / zoom, height: Math.max(target.height / zoom, textHeight),
