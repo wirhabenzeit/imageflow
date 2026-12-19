@@ -11,14 +11,15 @@ const nightly = { skip: process.env.IMAGEFLOW_TEST_FULL === '1' ? false : 'runs 
 
 test('a command sent while an outside change loads queues behind the reload and knows the book moved', nightly, async (t) => {
   const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-outside-')));
-  t.after(() => rm(work, { recursive: true, force: true }));
   const folder = join(work, 'Mine.imageflow');
   await cp(resolve('tests/compat/books/starter'), folder, { recursive: true });
-  const backend = await createNodeBackend({ userData: join(work, 'user-data'), book: '', edit: folder });
-  t.after(() => backend.close());
+  let backend: Awaited<ReturnType<typeof createNodeBackend>> | undefined;
+  // One hook, in this order: the book closes before its folder goes.
+  t.after(async () => { await backend?.close(); await rm(work, { recursive: true, force: true }); });
+  backend = await createNodeBackend({ userData: join(work, 'user-data'), book: '', edit: folder });
 
   type Reply = { value?: any; error?: string };
-  const call = (method: string, ...args: unknown[]) => backend.call(method, args) as Promise<Reply>;
+  const call = (method: string, ...args: unknown[]) => backend!.call(method, args) as Promise<Reply>;
   const before = (await call('currentProject')).value;
   const files = structuredClone({ project: before.project, photoIndex: before.photoIndex });
   files.project.title = 'From the editor';
@@ -27,7 +28,7 @@ test('a command sent while an outside change loads queues behind the reload and 
 
   let queued: Promise<Reply[]> | undefined;
   const reloaded = new Promise<any>((done, failed) => {
-    backend.setJobListener((event) => {
+    backend!.setJobListener((event) => {
       if (event.kind !== 'bookChanged') return;
       // The reload holds the book now: these wait for it.
       if ('building' in event.change) {

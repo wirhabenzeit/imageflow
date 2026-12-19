@@ -403,7 +403,8 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   function scheduleLinkedReload() {
     clearTimeout(linkedTimer);
     linkedTimer = setTimeout(() => void serializedMutation(async () => {
-      if (!linkedChanges.size) return;
+      // Queued before the book closed: nothing is loaded once its sources and lock are being given up.
+      if (closed || !linkedChanges.size) return;
       // Changed photos alone leave the editor's controls as they are while it renders them (quiet).
       const quiet = [...linkedChanges].every((path) => path.startsWith('@photo/'));
       linkedChanges.clear();
@@ -2199,12 +2200,13 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       // Renames the book's own copy of a text or file (renameSource): a stored file's name changes on disk, so, as in the
       // Electron app, the step is present in the book but not undoable.
       if (typeof request.key !== 'string' || !request.key) throw new Error('Choose one asset to rename.');
-      // The rename rewrites the folder: the watcher is paused, so that it does not load the book again for it.
-      watcher.stop();
-      let next: OpenProject;
-      try { next = await renameSource(book, request.key, request.name); }
-      finally { if (!closed) watcher.watch(book.folder); }
+      const stored = (of: OpenProject) => (sourceEntries({ project: of.project, photoIndex: of.photoIndex })
+        .find(({ key }) => key === request.key) as FileSourceEntry | undefined)?.path;
+      const next = await renameSource(book, request.key, request.name);
       if (next === book) return { changed: false };
+      // The rename is the service's own write: the name that is gone and the one that came are recorded, so the watcher
+      // does not load the book again for them. It keeps watching meanwhile, and an outside change is still seen.
+      for (const path of new Set([stored(book), stored(next)])) if (path) await watcher.recordWrite(book.folder, join(book.folder, path));
       const name = sourceEntries({ project: next.project, photoIndex: next.photoIndex }).find(({ key }) => key === request.key)?.name;
       return await commitLocation(book, next, 'Renamed to ' + name + '.');
     }
