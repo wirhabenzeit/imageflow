@@ -81,7 +81,9 @@ The names `picker-components` and `panel-editors` do not exist in 1.0's capabili
 | An element, of a spread, page or cover layout | Loads with `declaration-unknown-property`; its element bar shows every control. | None |
 | A box of a cover layout | Refuses a box written as an object, as an unknown key. | `'cover-box-bar'`, which makes 1.0 say that the template is for a newer ImageFlow |
 
-The entry is required on a cover box however the box is written, so a template with one does not load on 1.0.
+The entry is required on a cover box however the box is written, so a template with one does not load on 1.0. Leave `bar` off cover boxes to keep 1.0 builds.
+
+`bar` is now a checked property. A template that already had a property named `bar` on a box, photo set or element for another purpose, which 1.0 only reported as unknown, fails to load if that value is not a list of the scope's own parameter names. No released template or sample has one.
 
 ## Preview limitations
 

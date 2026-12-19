@@ -179,7 +179,10 @@ test('the Book check warns of a name the bar cannot show, and of a bar on an ele
   assert.deepEqual(found(declare({ hero: photo(['b', 'a'], { controls: ['a'] }) })), [['spreads.main.boxes.hero.bar', 'no-control', 'b']]);
   assert.deepEqual(found(elementOf({ bar: ['note', 'tracks', 'a', 'b', 'c', 'd'] })), []);
   assert.deepEqual(found(elementOf({ bar: ['a'], controls: ['b'] })), [['spreads.main.elements.map.bar', 'no-control', 'a']]);
-  assert.deepEqual(found(declare({}, {}, { map: { label: 'Map', parameters, bar: ['a'] } })), [['spreads.main.elements.map.bar', 'no-bar', undefined]]);
+  // An element without an editor is edited in the popover, whose row has a box's limits.
+  assert.deepEqual(found(declare({}, {}, { map: { label: 'Map', parameters, bar: ['a'] } })), []);
+  assert.deepEqual(found(declare({}, {}, { map: { label: 'Map', parameters, bar: ['note', 'a'] } })), [['spreads.main.elements.map.bar', 'not-inline', 'note']]);
+  assert.deepEqual(found(declare({}, {}, { map: { label: 'Map', parameters, bar: ['e', 'd', 'c', 'b', 'a'] } })), [['spreads.main.elements.map.bar', 'too-many', 'a']]);
   assert.deepEqual(found(elementOf({ bar: ['a'], editor: { ...editor, presentation: 'dialog' } })), [['spreads.main.elements.map.bar', 'no-bar', undefined]]);
   // Unknown names are the schema's to report.
   assert.deepEqual(found(declare({ hero: photo(['nope']) })), []);

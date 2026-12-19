@@ -282,7 +282,8 @@ export type Controls<K extends string = string> = readonly ControlItem<K>[];
  * under More settings, in its usual order; `bar: []` shows none in the row. A named parameter is skipped while `when`
  * hides it. Without `bar`, the first four switches, numbers and choices of up to four show. The row takes four at a
  * time, and only those kinds; anything else named stays under More settings, with a Book check warning. Elements take
- * `bar` too, for the bar of their inline editor, which takes any number of any type. A `bar` on a cover layout's box
+ * `bar` too: the bar of an inline editor takes any number of any type, an element without an editor has a row like a
+ * box's, and one whose editor opens as a dialog has no bar. A `bar` on a cover layout's box
  * needs `requires: ['cover-box-bar']`.
  */
 export type BoxDeclaration = { type: 'photo' | 'markdown'; label: string; parameters?: Parameters; flowOrder?: number; composition?: string; controls?: Controls; bar?: readonly string[] };

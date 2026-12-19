@@ -383,8 +383,9 @@ function missingControlWarnings(declared: Record<string, unknown>, found: Declar
 
 // What a box's or element's `bar` names and its edit bar does not show in its row, although the declaration loads
 // (ADR 0017): a parameter without a generated control, one a box's row cannot draw or has no room for, and a `bar` on an
-// element that has no bar. Names the schema rejects (barProblems) are left to it. A row takes `compactSlots` controls of
-// the kinds `compactParameter` accepts; the element bar takes any number of any kind.
+// element whose editor is a dialog, which has no bar. Names the schema rejects (barProblems) are left to it. A row (a
+// box's, and the popover's for an element without an editor) takes `compactSlots` controls of the kinds
+// `compactParameter` accepts; the bar of an element with an inline editor takes any number of any kind.
 function barWarnings(declared: Record<string, unknown>, found: DeclarationWarning[]) {
   const check = (scope: unknown, path: string[], kind: 'boxes' | 'elements') => {
     if (!plain(scope) || scope.bar === undefined) return;
@@ -395,8 +396,11 @@ function barWarnings(declared: Record<string, unknown>, found: DeclarationWarnin
       code: 'declaration-bar-ignored', path: [...path, 'bar'].join('.'), message: where + message, details: { reason, ...details }, suggestion,
     });
     const editor = record(scope.editor);
-    if (kind === 'elements' && editor.presentation !== 'inline') {
-      warn('no-bar', 'bar has no effect: only an element with an inline editor has an edit bar.', 'Remove bar, or give the element an editor with presentation: \'inline\'.');
+    // An element without an editor is edited in the click-to-edit popover, whose row has a box's limits; one with an
+    // inline editor has the element bar; one with a dialog editor has neither.
+    const row = kind === 'boxes' || scope.editor === undefined;
+    if (!row && editor.presentation !== 'inline') {
+      warn('no-bar', 'bar has no effect: an element whose editor opens as a dialog has no edit bar.', 'Remove bar, or give the editor presentation: \'inline\'.');
       return;
     }
     const parameters = record(scope.parameters);
@@ -410,7 +414,7 @@ function barWarnings(declared: Record<string, unknown>, found: DeclarationWarnin
       if (controlled && !controlled.has(key)) {
         warn('no-control', 'bar names ' + key + ', which controls leaves out, so it has no generated control to show.',
           'Add ' + key + ' to controls, or remove it from bar.', { parameter: key });
-      } else if (kind === 'elements') continue;
+      } else if (!row) continue;
       else if (compactParameter(parameter as unknown as Parameter)) inline.push(key);
       else if (typeof parameter.type === 'string') {
         warn('not-inline', 'bar names ' + key + ', which a row cannot show, so it stays under More settings. A row shows switches, numbers and choices of up to four.',

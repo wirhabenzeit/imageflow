@@ -1473,8 +1473,8 @@ elements: { map: { label: 'Map', parameters: mapParameters, bar: ['style'], edit
 - A named parameter is skipped while `when` hides it.
 - `bar` is about the declaring box's or element's own parameters. Others that a node marks on it, such as a layout setting shown in a caption, follow the usual rule: in a photo's toolbar in a row of their own, and in a Markdown box's bar in the room `bar` leaves.
 - **A box's row** holds four controls, and only those that fit it. A named string, list, date, colour, file or long choice stays under **More settings**, as does every name after the fourth that shows; the Book check reports both as `declaration-bar-ignored`.
-- **An element's bar** already shows every generated control, of any type and number. With `bar` it shows the named ones and puts the rest under **More settings**. Only an element with an inline editor has a bar: on any other element `bar` has no effect, and the Book check says so. A document editor's bar shows no generated controls, so document editors take no `bar`.
-- `bar` changes no control's existence: a name `controls` leaves out shows nowhere (`declaration-bar-ignored`). The panel and the popover ignore `bar`.
+- **An element's bar** already shows every generated control, of any type and number. With `bar` it shows the named ones and puts the rest under **More settings**. That is the bar of an element with an inline editor. An element without an editor is edited in the popover, whose row follows `bar` with a box's limits: four controls, of the kinds a row can draw. An element whose editor opens as a dialog has no bar: there `bar` has no effect, and the Book check says so. A document editor's bar shows no generated controls, so document editors take no `bar`.
+- `bar` changes no control's existence: a name `controls` leaves out shows nowhere (`declaration-bar-ignored`). The panel ignores `bar`.
 - The authoring types check the names. Loading the template reports unknown or repeated names and a parameter the element's custom editor owns, as for `controls`.
 - A `bar` on a **cover layout's box** needs `requires: ['cover-box-bar']`; nowhere else does it need an entry ([compatibility](#the-edit-bars-parameters-bar)).
 
@@ -1872,7 +1872,7 @@ Book check, PDF export and `check_book` report findings with stable kebab-case c
 | `declaration-document-mismatch` | A `spreadFor` layout expects document parameters the template does not match. |
 | `declaration-control-missing` | `controls` references a parameter ID not declared in that scope. |
 | `declaration-control-cycle` | `controls` `when` conditions form a cycle. |
-| `declaration-bar-ignored` | A box's or element's `bar` names a parameter its edit bar does not show in the row (it cannot draw it, it is the fifth or later, or `controls` leaves it out), or the element has no inline editor and so no bar ([`bar`](#what-the-edit-bar-shows-bar)). |
+| `declaration-bar-ignored` | A box's or element's `bar` names a parameter its edit bar does not show in the row (it cannot draw it, it is the fifth or later, or `controls` leaves it out), or the element's editor opens as a dialog and so it has no bar ([`bar`](#what-the-edit-bar-shows-bar)). |
 | `declaration-ends-missing` | A `single-pages` format has no layout allowed on a book end. |
 | `declaration-span-unused` | A declared layout's `span` cannot be used in any format of the template. |
 | `declaration-picker-component-only` | A layout family's picker is a component with no `choices`, so an app that draws its own controls could show only one variant of it. |
@@ -2111,7 +2111,9 @@ The names `picker-components` and `panel-editors` do not exist in 1.0's capabili
 | An element, of a spread, page or cover layout | Loads with `declaration-unknown-property`; its element bar shows every control. | None |
 | A box of a cover layout | Refuses a box written as an object, as an unknown key. | `'cover-box-bar'`, which makes 1.0 say that the template is for a newer ImageFlow |
 
-The entry is required on a cover box however the box is written, so a template with one does not load on 1.0.
+The entry is required on a cover box however the box is written, so a template with one does not load on 1.0. Leave `bar` off cover boxes to keep 1.0 builds.
+
+`bar` is now a checked property. A template that already had a property named `bar` on a box, photo set or element for another purpose, which 1.0 only reported as unknown, fails to load if that value is not a list of the scope's own parameter names. No released template or sample has one.
 
 ### Preview limitations
 
