@@ -29,11 +29,13 @@ The document service declares what this app cannot draw once, at start (`setHost
 
 - The native Inspector draws a layout family's `choice` or `choices` and never mounts its `picker.component`. A
   component-only picker shows nothing, and the Book check warns of every component picker
-  (`declaration-host-picker`). A template that lists `picker-components` in `requires` is refused with the
-  usual "requires ImageFlow features … Update ImageFlow" message, although no update of this app will add it.
+  (`declaration-host-picker`). A template that lists `picker-components` in `requires` is refused as one that
+  requires controls this app does not draw, without advice to update.
 - `panel-editors` is present: an element's or a document's custom editor opens in the embedded page, over the sheet
-  (or on the page, for `presentation: 'inline'`), from a click on its element or marked node. As in the Electron app,
-  the Inspector gives the document parameters an editor owns no control of their own.
+  (or on the page, for `presentation: 'inline'`), from a click on its element or marked node. Neither needs that node
+  to be drawn: every document editor has a row under the sidebar's Book settings, which opens it as a dialog on the
+  selected sheet (one with a layout), and an element's On this spread row opens its editor. As in the Electron app,
+  the document parameters an editor owns get no control of their own.
 
 ## Off-screen CEF editor (#537)
 
@@ -98,7 +100,7 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `service` | The document service: `worker.mjs` (JSON lines with the app), `backend.ts` (the book, through `desktop/project.ts` and `desktop/project-session.ts`), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
-| `checks` | `service.mjs` checks the document service in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `sidebar.mjs` drives the app window. |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `sidebar.mjs` drives the app window. |
 | `Tests` | Swift unit tests of the canvas and caches (`swift test --package-path mac`). |
 
 ## Editing a book in place

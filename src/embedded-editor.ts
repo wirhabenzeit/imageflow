@@ -53,10 +53,15 @@ export interface EmbeddedSpreadOptions {
   revision?: string;
 }
 
+/** An editor the host opens by name, with no click on the page: a document editor, or an element's on the open sheet. */
+export type EmbeddedEditorRequest = ({ editor: string } | { element: string }) & { page?: 'left' | 'right' };
+
 export interface EmbeddedEditor {
   openSpread(id: string, options?: EmbeddedSpreadOptions): Promise<EmbeddedSpreadInfo>;
   finishEditing(): Promise<CommittedRevision>;
   reload(revision: string): Promise<EmbeddedSpreadInfo>;
+  /** False where there is nothing to open: no such editor, or a sheet with no layout. */
+  openEditor(request: EmbeddedEditorRequest): Promise<boolean>;
   dispose(): Promise<void>;
 }
 

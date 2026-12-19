@@ -479,6 +479,28 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         }
     }
 
+    /// A document editor's row in Book settings: the page opens that editor's dialog itself, on the sheet it shows,
+    /// so no marked node has to be drawn (editor-bridge.js `__imageflowOpenEditor`).
+    func openDocumentEditor(_ editor: DocumentEditorEntry) {
+        let target: [String: Any] = ["editor": editor.id, "page": inspectorState?.page ?? NSNull()]
+        guard !busy, !book.coordinator.isClosing, let browser = book.browser, browser.alphaValue >= 0.5,
+              book.pending == nil,
+              let data = try? JSONSerialization.data(withJSONObject: target),
+              let arguments = String(data: data, encoding: .utf8) else {
+            NSSound.beep()
+            return
+        }
+        let script = "window.__imageflowOpenEditor(\(arguments)).then((reply) => String(reply.opened))"
+        let session = book
+        Task { @MainActor in
+            let reply = try? await session.engine.evaluate(browser, script)
+            if reply?.contains("true") != true {
+                session.report("\(editor.label) could not be opened on this sheet.")
+                NSSound.beep()
+            }
+        }
+    }
+
     // MARK: - Edits
 
     /// A choice clicked in the picker: the sheet's layout switches like a sidebar edit — the live editor

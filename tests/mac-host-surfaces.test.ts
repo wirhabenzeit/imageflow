@@ -58,15 +58,15 @@ test('the native service declares picker components missing to the template, the
   // The template module the service evaluates reads the reduced list.
   assert.equal(status.state, 'ready', status.message);
   assert.equal(status.template.spreads.g2.label, 'picker-components false, panel-editors true');
-  // A render frame builds `capabilities` from its book's data (render.tsx), and the preview cache keys on the summary.
+  // A render frame builds `capabilities` from its book's data (render.tsx).
   const data = await backend.fetchRender('imageflow://render/render/' + book.id + '/data');
   assert.deepEqual(JSON.parse(data.body.toString()).without, ['picker-components']);
-  assert.deepEqual(book.without, ['picker-components']);
-  // The Inspector draws the component picker's axes. `paper` belongs to an editor the embedded page does open, so it has
-  // no control here, as in the desktop app.
+  // The Inspector draws the component picker's axes. `paper` belongs to an editor, so it has no control here, as in the
+  // desktop app; the editor is listed for the Inspector to open, although the template marks no node with `paper`.
   const { value: state } = (await backend.call('inspector', [{ op: 'state', sheet: book.sheets.indexOf('one') }])) as { value: any };
   assert.deepEqual(state.familyChoices.map((choice: any) => [choice.tag, choice.options.length]), [['columns', 2]]);
   assert.deepEqual(state.sections.flatMap((section: any) => section.fields.map((field: any) => field.key)), ['accent']);
+  assert.deepEqual(state.documentEditors, [{ id: 'paper', label: 'Edit paper' }]);
 });
 
 test('a template that requires picker components is refused, and one that requires panel editors loads', async (t) => {
@@ -74,8 +74,8 @@ test('a template that requires picker components is refused, and one that requir
   t.after(() => refused.backend.close());
   assert.equal(refused.status.state, 'error');
   const provided = capabilities.filter((name) => name !== 'picker-components').join(', ');
-  assert.equal(refused.status.message, 'Template → requires: This template requires ImageFlow features this app does not provide: ' +
-    'picker-components. Update ImageFlow. This app provides: ' + provided + '.');
+  assert.equal(refused.status.message, 'Template → requires: This template requires controls this app does not draw: ' +
+    'picker-components. This app provides: ' + provided + '.');
   const loaded = await open('Editors', ['layout-family-choices', 'panel-editors']);
   t.after(() => loaded.backend.close());
   assert.equal(loaded.status.state, 'ready', loaded.status.message);

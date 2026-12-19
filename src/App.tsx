@@ -107,7 +107,7 @@ import { openMarkdown } from './markdown-open';
 import { isTextField } from './text-focus';
 import { BookTitle } from './BookTitle';
 import { COVER_SPREAD_ID, EMBEDDED_EDITOR_GLOBAL, EMBEDDED_EDITOR_READY_EVENT, EmbeddedEditorError, embeddedSheetIds, embeddedSheetIndex, finishEmbeddedEdits } from './embedded-editor';
-import type { CommittedRevision, EmbeddedEditor, EmbeddedFinishRef, EmbeddedSpreadInfo, EmbeddedSpreadOptions } from './embedded-editor';
+import type { CommittedRevision, EmbeddedEditor, EmbeddedEditorRequest, EmbeddedFinishRef, EmbeddedSpreadInfo, EmbeddedSpreadOptions } from './embedded-editor';
 
 const noSurfaces: readonly HostSurface[] = [];
 type Owner = { page?: PageSide; type: 'photo' | 'markdown' | 'element'; id: string };
@@ -2037,14 +2037,19 @@ export function App() {
   // A node marked only with document parameters a document editor owns opens that editor, with this spread's context.
   function openDocumentEditor(target: Target, click?: OpenEditor['click']) {
     const editor = template && documentEditorFor(template, target.edits);
-    const layout = scopeSpread(sheetById(target.spread), target.page)?.definition;
-    if (!editor || !layout || !sheetInteractive(target.spread)) return false;
+    if (!editor) return false;
+    const presentation = target.hidden ? 'dialog' : presentationFor(template.editors?.[editor]?.presentation, target);
+    return showDocumentEditor(editor, target.spread, target.page, presentation,
+      presentation === 'inline' ? { at: targetKey(target), ...(click ? { click } : {}) } : {});
+  }
+  function showDocumentEditor(editor: string, spread: string, page: PageSide | undefined, presentation: OpenEditor['presentation'],
+    anchor: { at?: string; click?: OpenEditor['click'] } = {}) {
+    const layout = scopeSpread(sheetById(spread), page)?.definition;
+    if (!layout || !sheetInteractive(spread)) return false;
     setEditing(undefined);
     deselectPhoto();
-    select(target.spread, false, target.page);
-    const presentation = target.hidden ? 'dialog' : presentationFor(template.editors?.[editor]?.presentation, target);
-    setElementEditor({ kind: 'document', spread: target.spread, page: target.page, layout, editor, presentation,
-      ...(presentation === 'inline' ? { at: targetKey(target), ...(click ? { click } : {}) } : {}) });
+    select(spread, false, page);
+    setElementEditor({ kind: 'document', spread, page, layout, editor, presentation, ...anchor });
     return true;
   }
   // An inline document editor follows the marked node it was opened from (see anchoredTarget), and both kinds follow
@@ -2882,6 +2887,28 @@ export function App() {
     book = current.current!;
     return { spreadId: expected, sheet: embeddedSheetIndex(shownProject(book.project), expected, coverIsSheet(book.project)) ?? null, revision: book.id, geometry: null };
   }
+  // Opens an editor the host names, without a node on the page to click: a document editor of the template, as a
+  // dialog, or an element's on the selected sheet. Undefined while the sheet is still updating.
+  function showEmbeddedEditor(request: EmbeddedEditorRequest): boolean | undefined {
+    const spread = embeddedSelectedSpread();
+    if (!spread || ('editor' in request && !template?.editors?.[request.editor])) return false;
+    const page = request.page ?? (sheetById(spread)?.split ? 'left' : undefined);
+    if (!sheetInteractive(spread)) return undefined;
+    return 'element' in request ? openElementEditor(spread, request.element, page) : showDocumentEditor(request.editor, spread, page, 'dialog');
+  }
+  const showEmbeddedRef = useRef(showEmbeddedEditor);
+  showEmbeddedRef.current = showEmbeddedEditor;
+  async function openEmbeddedEditor(request: EmbeddedEditorRequest) {
+    // The editor open before this one saves and closes first, as when the host leaves the sheet.
+    await finishEmbeddedEditingNow();
+    let opened = false;
+    await waitForEmbedded(() => {
+      const shown = showEmbeddedRef.current(request);
+      opened = !!shown;
+      return shown !== undefined;
+    }, 30000, 'the sheet to be ready');
+    return opened;
+  }
   async function disposeEmbeddedEditor() {
     if (lifecycleDisposed.current) return;
     lifecycleDisposed.current = true;
@@ -2904,6 +2931,7 @@ export function App() {
     openSpread: openEmbeddedSpread,
     finishEditing: finishEmbeddedEditingNow,
     reload: reloadEmbeddedSpread,
+    openEditor: openEmbeddedEditor,
     dispose: disposeEmbeddedEditor,
   };
   useEffect(() => { notifyEmbeddedWaiters(); });
@@ -2919,6 +2947,7 @@ export function App() {
       openSpread: (id, options) => embeddedActionsRef.current!.openSpread(id, options),
       finishEditing: () => embeddedActionsRef.current!.finishEditing(),
       reload: (revision) => embeddedActionsRef.current!.reload(revision),
+      openEditor: (request) => embeddedActionsRef.current!.openEditor(request),
       dispose: () => embeddedActionsRef.current!.dispose(),
     };
     embeddedGlobalRef.current = editor;

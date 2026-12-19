@@ -35,7 +35,7 @@ import type { BoxDefinition, PhotoSetDefinition, SpreadDefinition, TemplateInfo 
 import { boundGeometry, geometry, lenientFormat } from './geometry';
 import type { BoundGeometry, Rect } from './geometry';
 import { coverFlowMessage, coverSetMessage, rememberDocument } from './declaration-check';
-import { capabilities, runtimeExports } from './runtime-exports';
+import { capabilities, hostSurfaces, runtimeExports } from './runtime-exports';
 import { barProblems, barSchema, controlProblems, controlsSchema } from './controls';
 import type { ControlItem } from './controls';
 import { previewPath } from './template-preview';
@@ -599,8 +599,16 @@ function withSpans(template: unknown) {
 /** A template made for a later template contract: this app cannot run it, and says so as a newer book does. */
 export const newerContractMessage = (contract: number) => 'This template was made for a newer version of ImageFlow (template contract ' +
   contract + '; this version runs contract 1). Update ImageFlow to use it.';
-const missingCapabilitiesMessage = (missing: string[], host: readonly string[] = capabilities) => 'This template requires ImageFlow features this app does not provide: ' +
-  missing.join(', ') + '. Update ImageFlow. This app provides: ' + host.join(', ') + '.';
+// A surface a host does not draw (`hostSurfaces`) is told apart from a feature a later app has: no update adds it.
+const missingCapabilitiesMessage = (missing: string[], host: readonly string[] = capabilities) => {
+  const surfaces = missing.filter((name) => (hostSurfaces as readonly string[]).includes(name));
+  const later = missing.filter((name) => !surfaces.includes(name));
+  return [
+    ...(later.length ? ['This template requires ImageFlow features this app does not provide: ' + later.join(', ') + '. Update ImageFlow.'] : []),
+    ...(surfaces.length ? ['This template requires controls this app does not draw: ' + surfaces.join(', ') + '.'] : []),
+    'This app provides: ' + host.join(', ') + '.',
+  ].join(' ');
+};
 const missingCapabilities = (required: unknown, host: readonly string[] = capabilities) => Array.isArray(required)
   ? required.filter((name): name is string => typeof name === 'string' && !host.includes(name)) : [];
 /**

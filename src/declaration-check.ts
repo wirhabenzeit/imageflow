@@ -217,7 +217,8 @@ export function declarationWarnings(declared: unknown, schema: Schema, host: rea
   if (plain(declared)) missingControlWarnings(declared, found);
   if (plain(declared)) spanWarnings(declared, found);
   if (plain(declared)) barWarnings(declared, found);
-  if (plain(declared)) found.push(...pickerComponentWarnings(declared), ...hostSurfaceWarnings(declared, host));
+  // A host without picker components reports each of them as `declaration-host-picker`, which says the same and more.
+  if (plain(declared)) found.push(...(host.includes('picker-components') ? pickerComponentWarnings(declared) : []), ...hostSurfaceWarnings(declared, host));
   // A misspelling repeated in many layouts is reported for each; cap the list like schema errors.
   return found.slice(0, 50);
 }

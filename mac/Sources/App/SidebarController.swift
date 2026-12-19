@@ -77,6 +77,10 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         list.bookSettings.onChangeParameter = { [weak self] key, value in
             self?.commitBookSetting(key, value)
         }
+        // A document editor's row opens that editor in the live editor, whatever the sheet draws.
+        list.bookSettings.onOpenEditor = { [weak self] editor in
+            self?.book.inspector.openDocumentEditor(editor)
+        }
         // The Format selector changes the book's format as one undoable step, a sidebar edit like any other.
         list.bookSettings.onChangeFormat = { [weak self] format in
             self?.commitFormat(format)
