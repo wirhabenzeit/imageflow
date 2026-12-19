@@ -30,6 +30,9 @@ jobs:
           node-version: '22.x'
           cache: npm
       - run: npm ci
+      # The native app's document service reads book templates in this (tests/mac-*.test.ts).
+      - name: Install the Chromium the native app's tests drive
+        run: npx playwright-core install chromium
       - run: npm run build
       - run: npm run test:unit:full -- --without-stores
 

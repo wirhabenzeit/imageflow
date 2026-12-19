@@ -22,6 +22,19 @@ npm run test:mac:headless  # the part that needs no window; it also runs nightly
 
 The first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum.
 
+The document service needs Playwright's Chromium (`npx playwright-core install chromium`): it reads the book's
+template in it before it can show the book.
+
+## Template code
+
+A book's `template.js` is code from whoever made the book. The document service, which has the file system and the
+network, never evaluates it. `service/template-reader.ts` loads it in a hidden page of the service's Chromium, in the
+render app the editor's frames use (`view=declarations`), and takes the declarations and sheet names back as data,
+which it checks. That page's requests are answered from memory: it has no server, session cookie or network. The frames
+that export and check the book run in the same Chromium, sandboxed, with no popups, no WebRTC around the proxy and,
+unless the template is a trusted one with declared origins, no network but the render origin.
+`tests/mac-service-template-isolation.test.ts` fails if the service evaluates template code again.
+
 ## Template panel surfaces (ADR 0016)
 
 The document service declares what this app cannot draw once, at start (`setHostWithout` in `service/backend.ts`):
@@ -100,7 +113,7 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll. |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
-| `service` | The document service: `worker.mjs` (JSON lines with the app), `backend.ts` (the book, through `desktop/project.ts` and `desktop/project-session.ts`), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
+| `service` | The document service: `worker.mjs` (JSON lines with the app), `backend.ts` (the book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts` and `chromium.ts` (the template, export and check, in a headless Chromium), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
 | `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `sidebar.mjs` drives the app window. |
 | `Tests` | Swift unit tests of the canvas and caches (`swift test --package-path mac`). |
 
@@ -140,7 +153,7 @@ book are watched where they are; photos of Apple Photos and Lightroom Classic ar
 
 ## How the pieces work together
 
-1. The app starts the document service. It loads the book and replies with the editor URL, a render URL per sheet,
+1. The app starts the document service. It loads the book, reads its template and replies with the editor URL, a render URL per sheet,
    and the sidebar state.
 2. Previews come from those render URLs, one sheet at a time in a hidden browser: visible sheets first, then the
    selected one, then outwards. Cached previews from an earlier launch show at once.

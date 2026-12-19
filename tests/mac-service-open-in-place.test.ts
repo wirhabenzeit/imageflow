@@ -53,6 +53,11 @@ async function lockRecord(folder: string) {
 
 type Backend = Awaited<ReturnType<typeof createNodeBackend>>;
 const exists = (path: string) => stat(path).then(() => true, () => false);
+// The two that run every time start no Chromium to read the template in (there is none where pull requests are
+// checked), and need nothing of it.
+const templates: NonNullable<Parameters<typeof createNodeBackend>[0]>['templates'] = {
+  info: () => Promise.reject(new Error('This test reads no template.')), titles: async () => ({}), close: async () => {},
+};
 // Each test opens a book through the whole service, which takes seconds on a CI runner. The two that guard a real book
 // (the lock, and a path left in the environment) run every time; the rest run with IMAGEFLOW_TEST_FULL=1, which
 // `npm run test:unit:full` (nightly) sets.
@@ -73,17 +78,17 @@ async function sidebar(backend: Backend, request: Record<string, unknown>) {
 test('a book opened in place is locked until close, which leaves it byte-identical when nothing was edited', async (t) => {
   const folder = await copy(t);
   const before = await contents(folder);
-  const backend = await open(t, { edit: folder });
+  const backend = await open(t, { edit: folder, templates });
   assert.equal(backend.bookFolder, folder);
   assert.equal(await lockRecord(folder), true);
   const work = backend.workDirectory;
 
   // The desktop app's own lock call sees the service's, and a second service is refused with the lock's message.
   await assert.rejects(acquireProjectLock(folder), /already open for editing in another ImageFlow session/);
-  await assert.rejects(createNodeBackend({ userData, edit: folder }), /already open for editing in another ImageFlow session/);
+  await assert.rejects(createNodeBackend({ userData, edit: folder, templates }), /already open for editing in another ImageFlow session/);
   // The refused opener gave up nothing that was not its own.
   assert.equal(await lockRecord(folder), true);
-  await sidebar(backend, { op: 'state', sheet: 0 });
+  assert.ok((await backend.call('currentProject', []) as { value?: unknown }).value);
 
   await backend.close();
   assert.equal(await lockRecord(folder), false);
@@ -173,7 +178,7 @@ test('a book path left in the environment opens nothing in place without the lau
   process.env.IMAGEFLOW_EDIT = folder;
   delete process.env.IMAGEFLOW_EDIT_LAUNCH;
   // What a check does: the service's defaults, with a private state folder.
-  const stray = await createNodeBackend({ userData, book: '' });
+  const stray = await createNodeBackend({ userData, book: '', templates });
   t.after(() => stray.close());
   assert.equal(basename(stray.bookFolder), 'Along the coast.imageflow');
   assert.notEqual(stray.bookFolder, folder);
@@ -183,7 +188,7 @@ test('a book path left in the environment opens nothing in place without the lau
 
   // `mac/run.mjs --edit` sets the marker beside the path.
   process.env.IMAGEFLOW_EDIT_LAUNCH = '1';
-  const meant = await createNodeBackend({ userData, book: '' });
+  const meant = await createNodeBackend({ userData, book: '', templates });
   t.after(() => meant.close());
   assert.equal(meant.bookFolder, folder);
   assert.equal(await lockRecord(folder), true);
