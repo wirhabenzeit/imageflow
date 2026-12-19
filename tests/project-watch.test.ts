@@ -104,8 +104,8 @@ describe('project watch', { concurrency: true }, () => {
     }
     await book.told(['building', 'value:Two']);
     await sleep(300);
+    // Not the number of loads: a repeated write that lands during the load is read once more, and found unchanged.
     assert.deepEqual(book.kinds(), ['building', 'value:Two']);
-    assert.equal(book.state.loads, 1);
   });
 
   test('the app’s own save, with the bytes the loaded book has, does not reload', async (t) => {

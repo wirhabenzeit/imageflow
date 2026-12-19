@@ -3,11 +3,12 @@
 // imports, so that a host without a window can use it as `DocumentSession` does.
 //
 // A host provides (`ProjectWatchHost`):
-// - `revision`: the revision on show, the same object until another is published, `undefined` before the first. Its
+// - `revision`: the revision on show, the same object until another is published and a new object for every one
+//   published (a reload tells by identity whether the book moved on while it loaded), `undefined` before the first. Its
 //   book's `manifests` are the bytes of project.json and photos.json as the app last read or wrote them, and its
 //   `folder` is the real path `loadProject` returns, the one given to `watch`: manifests are read only from inside it.
 // - `busy` and `claim`: the book's one-at-a-time hold. A reload waits while the book is busy, and claims it while it
-//   loads and adopts.
+//   loads and adopts. `claim` holds at once: `busy` is true when it returns, with nothing awaited in between.
 // - `load` and `adopt`: read the folder, then take that book as an outside change and publish it as a new revision.
 // - `notify`: tell the editor. A reload says `building`, and then ends in a `value` or an `error`.
 // - `inputs`: the book's input index, told of every change.
@@ -36,7 +37,7 @@ export type ProjectWatchHost = {
   /** Nobody is left to tell, such as a destroyed window: a reload under way publishes nothing. */
   gone(): boolean;
   busy(): boolean;
-  /** Holds the book, which is not busy, until the returned function is called. */
+  /** Holds the book, which is not busy, until the returned function is called. `busy()` is true as soon as it returns. */
   claim(): () => void;
   inputs(): Pick<ProjectInputIndex, 'invalidate'> | undefined;
   /** The book as it is on disk. Whatever must be ready before it can be shown belongs here: `adopt` cannot wait. */
