@@ -29,6 +29,8 @@ test('two books on one host keep their sessions apart', async (t) => {
     servers.push(editor);
     const page = await fetch(editor.url);
     const [name, value] = page.headers.get('set-cookie')!.split(';')[0].split('=');
+    // A session cookie: it lasts as long as the book is open, not an hour.
+    assert.doesNotMatch(page.headers.get('set-cookie')!, /max-age|expires/i);
     // The host and the service's own Chromium are told the name the server set.
     assert.equal(name, editor.cookieName);
     assert.equal(told.cookieName, editor.cookieName);
@@ -52,5 +54,8 @@ test('two books on one host keep their sessions apart', async (t) => {
     assert.equal(await status(own.frame, [[other.name, jar.get(other.name)!]]), 403);
     // The other book's secret under this book's name is refused as well.
     assert.equal(await status(own.frame, [[own.name, jar.get(other.name)!]]), 403);
+    // A second cookie of this book's name, as a page could set with a longer path (sent first), does not
+    // replace the book's own.
+    assert.equal(await status(own.frame, [[own.name, 'forged'], [own.name, jar.get(own.name)!]]), 200);
   }
 });

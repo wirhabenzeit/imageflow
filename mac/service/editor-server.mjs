@@ -821,7 +821,10 @@ export async function startEditor(backend) {
         // Strict is safe for both flows that carry it: the editor page's render iframes (same-site: both
         // loopback hosts) and the host's own preview browser (a fresh top-level navigation). The cookie's
         // value stays the session secret because the app's engines set exactly that (CEFEngine/WebKitEngine).
-        'Set-Cookie': cookieName + '=' + secret + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600',
+        // No Max-Age: a book stays open for hours, and nothing sets the editor view's cookie again, so one that
+        // expired would refuse the live editor's frames. A session cookie also stays out of the browser's
+        // cookie file; the host removes it when the book's servers stop.
+        'Set-Cookie': cookieName + '=' + secret + '; Path=/; HttpOnly; SameSite=Strict',
       });
       res.end(req.method === 'HEAD' ? undefined : body);
       return;
