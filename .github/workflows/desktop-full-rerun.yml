@@ -1,0 +1,32 @@
+name: Rerun unstarted nightly jobs
+
+# GitHub sometimes has no macOS arm64 runner for a job of the nightly suite: the job is cancelled after a quarter of an
+# hour without having run a step, and half the smoke scripts then go unchecked that night. This runs such jobs once more.
+# Only for the scheduled run and only once, so a run someone cancelled by hand, or one started from Actions, stays as it is.
+on:
+  workflow_run:
+    workflows: ['Full desktop suite']
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.event == 'schedule' && github.event.workflow_run.run_attempt == 1
+      && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rerun the jobs that never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          unstarted=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0)] | length')
+          echo "$unstarted job(s) were cancelled before their first step."
+          if [ "$unstarted" -gt 0 ]; then gh run rerun "$RUN" --repo "$REPO" --failed; fi
