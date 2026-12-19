@@ -7,11 +7,10 @@ import { CropPhotoPanel } from './BoxContent';
 import type { BoxPhoto } from './BoxContent';
 import { CaptionPanel } from './CaptionField';
 import type { ProjectSummary } from './desktop';
-import { cropBar, resolveEditBarAction } from './edit-bar';
+import { cropBar, idsOf, resolveEditBarAction } from './edit-bar';
 import type { CropBarInput, EditBarAction } from './edit-bar';
 import { EditBar, useBarRevision } from './EditBar';
 import type { SourceUsage } from './editing';
-import { fieldsOf } from './inspector-model';
 import type { FieldNode, InspectorNode } from './inspector-model';
 import type { ParameterValue } from './parameters';
 import type { Turn } from './spread';
@@ -57,7 +56,9 @@ export function CropBar({ ref, box, label, zoom, maxZoom, ppi, summary, photo, t
     const result = resolveEditBarAction(bar, action);
     if (!result.ok) return;
     if ('target' in result) {
-      settings?.find((row) => fieldsOf([...row.nodes]).includes(result.item.field))?.write(result.item.field, result.value);
+      // The row is found by its group, not by the field object: a builder may hand on a copy of the field.
+      const group = bar.groups.find(({ items }) => idsOf(items).includes(result.item.id))?.id;
+      settings?.find((row) => 'settings:' + row.id === group)?.write(result.item.field, result.value);
       return;
     }
     switch (result.itemId) {

@@ -123,7 +123,7 @@ const owner = z.strictObject({ kind: z.enum(editBarOwnerKinds), id: z.string() }
 const revision = z.int().nonnegative();
 
 /** Every id an item answers to: its own, and those of the items a flyout or group holds. Options are named by the action's `value`. */
-const idsOf = (items: readonly EditBarItem[]): string[] => items.flatMap((held) => held.kind === 'flyout' || held.kind === 'group' ? [held.id, ...idsOf(held.items)] : [held.id]);
+export const idsOf = (items: readonly EditBarItem[]): string[] => items.flatMap((held) => held.kind === 'flyout' || held.kind === 'group' ? [held.id, ...idsOf(held.items)] : [held.id]);
 
 const barShape = z.strictObject({
   schema: z.literal(1), owner, revision, label: z.string(), hint: z.string().optional(),
