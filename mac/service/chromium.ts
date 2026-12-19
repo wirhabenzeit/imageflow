@@ -94,8 +94,11 @@ export class SharedChromium {
   constructor(private readonly build: ChromiumBuild = 'full') {}
 
   async ensure(): Promise<Browser> {
-    if (this.browser) return this.browser;
+    if (this.browser?.isConnected()) return this.browser;
     if (this.closed) throw new Error('The service renderer is closed.');
+    // A browser that crashed took every book's pages with it. The jobs that were running have failed; the next one
+    // starts a new browser, so that the books still open do not stay without one.
+    if (this.browser) { this.browser = undefined; this.launch = undefined; }
     if (!this.launch) {
       this.launch = (async () => {
         const executablePath = await chromiumExecutable(this.build);
@@ -112,6 +115,8 @@ export class SharedChromium {
       this.launch.catch(() => { if (this.launch) this.launch = undefined; });
     }
     const browser = await this.launch;
+    // Closed while it started: close() has this launch and closes its browser.
+    if (this.closed) throw new Error('The service renderer is closed.');
     if (!this.browser) this.browser = browser;
     return browser;
   }
