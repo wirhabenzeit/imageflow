@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, testBook } from './ui-actions.mjs';
+import { closeApp, showSpread, testBook } from './ui-actions.mjs';
 
 // Test actual starter credit declarations and printed markup, without depending on tile services.
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -42,12 +42,16 @@ try {
     project.spreads = [opening, ...sheets, closing];
     await writeFile(file, JSON.stringify(project));
     const window = await testBook(app, folder);
-    const ready = 'iframe.canvas-live-frame[data-current][data-ready]';
-    await window.locator(ready).waitFor({ state: 'attached' });
-    const frame = window.frameLocator(ready);
+    // The live frame renders only the selected sheet (#511): the credits print on the last page.
+    const live = await showSpread(window, 'closing');
+    const frame = window.frameLocator(live);
     const status = await frame.locator('body').evaluate(() => window.imageflowRenderStatus);
     assert.equal(status.state, 'ready', JSON.stringify(status));
-    assert.ok(![...status.errors, ...status.warnings].some(issue => issue.code.startsWith('credit-')), JSON.stringify(status));
+    // Only a render of the whole book can tell whether a used credit is printed nowhere, so ask the Book check.
+    const checked = await window.evaluate(async () => window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {}));
+    assert.ok(checked.value, JSON.stringify(checked.error));
+    const findings = [...status.errors, ...status.warnings, ...checked.value.diagnostics];
+    assert.ok(!findings.some(issue => issue.code.startsWith('credit-')), JSON.stringify(findings));
     const printed = frame.locator('.book-credits');
     assert.equal(await printed.count(), expected.length ? 1 : 0);
     if (expected.length) {

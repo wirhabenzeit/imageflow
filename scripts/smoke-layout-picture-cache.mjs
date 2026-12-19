@@ -104,8 +104,15 @@ try {
     await layoutArtworkReady(page);
     return captures.waitFor((record) => captures.records.indexOf(record) >= from && record.view === 'layouts' && record.spread === spread);
   }
-  const first = await selectCapture('arriving');
-  assert.equal(first.value.draws, mapLayouts, 'The first layout previews draw each map layout once: ' + JSON.stringify(first.value.details));
+  // The spread selected at startup, title, has its choices captured first, and they draw the map layout they offer.
+  // Wait for them: otherwise it is chance whether they have drawn it when the next selection replaces their capture.
+  await layoutArtworkReady(page);
+  await captures.waitFor((record) => record.view === 'layouts' && record.spread === 'title');
+  await selectCapture('arriving');
+  const drawnSoFar = captures.records.filter((record) => record.view === 'layouts').flatMap((record) => record.value?.details ?? []);
+  assert.equal(drawnSoFar.length, mapLayouts, 'The first layout previews draw each map layout once: ' + JSON.stringify(drawnSoFar));
+  assert.equal(new Set(drawnSoFar.map(({ width, height }) => width + 'x' + height)).size, mapLayouts,
+    'Each draw is for a layout of its own: ' + JSON.stringify(drawnSoFar));
 
   // A preview of another spread reuses the map picture already drawn for each layout.
   for (const spread of ['settlements', 'last-notes', 'headlands']) {

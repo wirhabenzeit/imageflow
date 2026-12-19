@@ -93,6 +93,25 @@ export async function canvasArtworkBounds(page, selector) {
     width: rect.width * parent.scaleX, height: rect.height * parent.scaleY };
 }
 
+// The live canvas frame renders only the selected sheet (#511): selects `id` and returns the selector of its ready
+// frame, to read or click into that spread.
+export async function showSpread(page, id, { timeout = 30000 } = {}) {
+  const live = '.canvas iframe.canvas-live-frame[data-spread="' + id + '"][data-current]:not(.canvas-live-frame-pending)';
+  if (!await page.locator(live).count()) await page.locator('.spread-thumb[data-spread="' + id + '"]').click();
+  await page.locator(live + '[data-ready]').waitFor({ state: 'attached', timeout });
+  return live + '[data-ready]';
+}
+
+// A live frame reports only the sheet it renders (#511): these are the whole book's findings, from the Book check, one
+// entry per place where it groups several.
+export async function bookFindings(page) {
+  const checked = await page.evaluate(async () => window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {}));
+  if (!checked.value) throw new Error('The Book check did not run: ' + JSON.stringify(checked.error));
+  const findings = checked.value.diagnostics.flatMap(({ occurrences, location, ...issue }) =>
+    (occurrences ?? [location ?? {}]).map((at) => ({ ...issue, ...at })));
+  return { errors: findings.filter(({ severity }) => severity === 'error'), warnings: findings.filter(({ severity }) => severity === 'warning') };
+}
+
 // Generic spread-editor regressions use this fixed book rather than depending on the evolving page starter: the
 // sample book of Photobook starter 0.9.0, whose layouts are all spreads, with its template kept on the current
 // template API. Only the temporary book title changes.

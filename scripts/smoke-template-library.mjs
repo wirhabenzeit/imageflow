@@ -217,11 +217,19 @@ try {
   assert.equal(await editorReach(), 'allowed', 'the open editor keeps the sites of a book made here');
   await editor.getByRole('toolbar', { name: 'Edit map' }).getByRole('button', { name: 'Done', exact: true }).click();
   const unchanged = await editor.locator('iframe.canvas-live-frame[data-current][data-ready]').getAttribute('src');
+  const checkedBefore = await editor.locator('.canvas .stage').getAttribute('data-rendered-revision');
   await writeFile(join(book, 'template', 'index.tsx'), retitled('1.1.0'));
   await editor.waitForFunction((src) => {
     const frame = document.querySelector('iframe.canvas-live-frame[data-current][data-ready]');
     return frame && frame.getAttribute('src') !== src;
   }, unchanged);
+  // The app asks about a new template version's sites once its background check of the book has reported, which can be
+  // after the view shows it. Wait for that report: the direct editorNetwork calls below bypass the app's record of what
+  // it has asked, so a later report would ask a second time.
+  await editor.waitForFunction((before) => {
+    const stage = document.querySelector('.canvas .stage');
+    return stage.dataset.renderedRevision !== before && stage.dataset.renderedRevision === stage.dataset.revision;
+  }, checkedBefore);
   assert.deepEqual(await editorNetwork(editor), ['https://tiles.openfreemap.org']);
   assert.deepEqual(await messages(), [], 'editing the template of a book made here never asks');
 
@@ -264,7 +272,9 @@ try {
   await choose([travel]);
   await settings.getByRole('button', { name: 'Import…' }).click();
   await settings.getByText('Travel journal 1.1.0 replaced the earlier version in the library.').waitFor();
-  assert.equal((await messages())[0].message, 'Import Travel journal 1.1.0?', 'a new version is reviewed again');
+  await shown('Import Travel journal 1.1.0?');
+  assert.deepEqual((await messages()).map(({ message }) => message), ['Import Travel journal 1.1.0?'],
+    'a new version is reviewed again, and the open book is not asked about again');
   await list.getByText('1.1.0').waitFor();
 
   // Removing the library entry never affects the book.

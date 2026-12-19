@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { execFileSync } from 'node:child_process';
 import { _electron } from 'playwright-core';
-import { checkCompositionKeys, closeApp, copySpreadStarter, testBook, clickPage } from './ui-actions.mjs';
+import { bookShows, checkCompositionKeys, closeApp, copySpreadStarter, testBook, clickPage } from './ui-actions.mjs';
 import { copySample } from '../desktop/sample-book.mjs';
 
 // A real desktop session: editing typography/occurrences, pending typing, composition, plain paste, fallback,
@@ -65,6 +65,21 @@ try {
     await input().evaluate((node, { key, shiftKey }) => {
       node.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
     }, { key, shiftKey: combo.startsWith('Shift+') });
+  }
+  // A real click inside the editor's frame. Just after the frame appears, Chromium can still send the pointer to the
+  // app's page (an out-of-process frame's hit testing lags its layout), and the field loses the focus. Move until the
+  // frame receives the pointer, then click.
+  async function clickEditor(x, y) {
+    await input().evaluate(() => {
+      window.__pointerSeen = false;
+      window.addEventListener('mousemove', () => { window.__pointerSeen = true; }, { once: true, capture: true });
+    });
+    for (let n = 0; !await input().evaluate(() => window.__pointerSeen); n++) {
+      assert.ok(n < 100, 'the pointer reaches the editor frame');
+      await w.mouse.move(x + n % 2, y);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    await w.mouse.click(x, y);
   }
   // Escape with unsaved typing asks before discarding it.
   const discardPrompt = () => w.getByRole('alertdialog', { name: 'Discard changes' });
@@ -336,7 +351,7 @@ try {
   assert.equal(await input().evaluate((node) => getComputedStyle(node).display), 'inline-block');
   // A click in the editor beside the (empty) text keeps the field: it lands on the hidden sheet around it.
   const besideBox = await w.locator('.inline-text-editor').boundingBox();
-  await w.mouse.click(besideBox.x + besideBox.width * .9, besideBox.y + besideBox.height * .5);
+  await clickEditor(besideBox.x + besideBox.width * .9, besideBox.y + besideBox.height * .5);
   await w.keyboard.type('Ana');
   assert.equal(await input().innerText(), 'Ana');
   await done();
@@ -350,7 +365,9 @@ try {
     await w.locator('.inline-text-editor.showing').waitFor();
     await w.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
-  await w.keyboard.press('End');
+  // To the end of the line. On macOS the End key does not move the caret: it scrolls the book away, with an animation
+  // the click below would race.
+  await w.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
   await w.keyboard.press('Backspace');
   await w.keyboard.press('Backspace');
   {
@@ -359,10 +376,14 @@ try {
       const rect = node.getBoundingClientRect();
       return { right: rect.right, middle: rect.top + rect.height / 2, width: innerWidth };
     });
-    const frame = await w.locator('.inline-text-editor').boundingBox();
-    const scale = frame.width / width;
-    assert.ok(width - right > 20, 'room beside the text to click');
-    await w.mouse.click(frame.x + (right + width) / 2 * scale, frame.y + middle * scale);
+    const frame = await w.locator('.inline-text-editor').evaluate((node) => {
+      const { x, y, width } = node.getBoundingClientRect();
+      return { x, y, scale: width / node.offsetWidth };
+    });
+    assert.ok(width - right > 40, 'room beside the text to click');
+    // Just past the text rather than halfway to the frame's edge: after a save the box can still shrink to the saved
+    // text's width while it shows, and a click outside it lands on the canvas, which saves and closes the editor.
+    await clickEditor(frame.x + (right + 20) * frame.scale, frame.y + middle * frame.scale);
   }
   await w.keyboard.type('le');
   assert.equal(await input().innerText(), 'Ale');
@@ -384,13 +405,19 @@ try {
   for (let n = 0; n < 50 && await input().innerText() !== 'Native typing'; n++) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(await input().innerText(), 'Native typing');
   await done();
+  // The file changes before the app has moved to the new revision and the book view shows it; an editor opened in
+  // between belongs to the earlier revision, and is disabled or gone once the view catches up. Wait for the view.
+  const revision = () => w.evaluate(async () => (await window.imageflow.currentProject()).value.id);
+  let since = await revision();
   await w.getByRole('button', { name: 'Undo', exact: true }).click();
   for (let n = 0; n < 50 && await saved() !== ''; n++) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(await saved(), '', 'one book Undo reverses a whole typing session');
-  await w.locator(ready).waitFor();
+  await bookShows(w, { since });
+  since = await revision();
   await w.getByRole('button', { name: 'Redo', exact: true }).click();
   for (let n = 0; n < 50 && await saved() !== 'Native typing'; n++) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(await saved(), 'Native typing');
+  await bookShows(w, { since });
   console.log('native typing and book Undo/Redo passed');
 
   await open();
