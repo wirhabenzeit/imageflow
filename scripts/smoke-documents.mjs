@@ -22,8 +22,11 @@ const app = await _electron.launch({ executablePath: electron, args: [join(root,
 app.process().stderr.on('data', (data) => errors.push(String(data)));
 await app.evaluate(({ app }) => {
   globalThis.reviewCoverRenders = 0;
+  // A cover is drawn as a book preview (view=cover-artwork for an exterior cover, view=artwork for page one). The
+  // editor's own background renders (book status, canvas, thumbnails, layouts) are other views.
   app.on('browser-window-created', (_event, window) => window.webContents.on('did-finish-load', () => {
-    if (window.webContents.getURL().includes('/render/')) globalThis.reviewCoverRenders++;
+    const url = window.webContents.getURL();
+    if (url.includes('/render/') && ['artwork', 'cover-artwork'].includes(new URL(url).searchParams.get('view'))) globalThis.reviewCoverRenders++;
   }));
 });
 function watch(page) { page.setDefaultTimeout(25000); page.on('pageerror', (error) => errors.push(error.message)); }
