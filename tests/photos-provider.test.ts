@@ -97,6 +97,10 @@ test('capture times, facts and revisions follow what Photos reports', () => {
   assert.notEqual(edited.contentRevision, base.contentRevision);
   assert.notEqual(photosRevisions({ ...facts, adjusted: 1_790_000_100_000 }).contentRevision, photosRevisions({ ...facts, adjusted: 1_790_000_000_000 }).contentRevision);
   assert.equal(photosRevisions({ ...facts, caption: undefined }).revision, base.contentRevision);
+  // Keywords (macOS 27) ride `extra`, trimmed, without blank entries; none or only blanks leave no key.
+  assert.deepEqual(photosFacts({ ...facts, keywords: [' Senja ', '', 'aurora'] }).extra,
+    { type: 'public.heic', fileName: 'IMG_1.HEIC', keywords: ['Senja', 'aurora'] });
+  assert.deepEqual(photosFacts({ ...facts, keywords: ['  '] }).extra, { type: 'public.heic', fileName: 'IMG_1.HEIC' });
 });
 
 test('the capture time is at the offset the original records, and at this Mac\'s only as a marked guess', () => {
