@@ -195,7 +195,8 @@ export function App() {
   const api = window.imageflow;
   // The panel surfaces this host lacks: none, but in the test run without template frames the frames of editors and
   // component pickers, which the panel replaces by their fallbacks (ADR 0016).
-  const hostWithout = api?.hostWithout() ?? noSurfaces;
+  // Read once: each call across the context bridge returns a new array, which would rebuild every memo that depends on it.
+  const [hostWithout] = useState(() => api?.hostWithout() ?? noSurfaces);
   const [inspectorHost, setInspectorHost] = useState<HTMLElement | null>(null);
   const [resizing, setResizing] = useState(false);
   const { panels, bottomMaximum, toggle: togglePanelState, show: showPanelState, resize: resizePanelState,

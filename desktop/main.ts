@@ -101,7 +101,7 @@ import type { ImportPlan, ResolvedTemplate } from './template-library';
 import { describeImport, templatePicturePath, templatePictureURL } from '../src/library';
 import type { LibraryEntry, LibraryImportResult, NewBookChoice, NewBookStart } from '../src/library';
 import { capabilities, surfacesWithoutFrames } from '../src/runtime-exports';
-import { setHostWithout, withoutArguments } from './host-surfaces';
+import { hostWithout, setHostWithout, withoutArguments } from './host-surfaces';
 import { newSpread, openingSpreadStates } from '../src/editing';
 import { templateFolder, textSourcePath } from './document-actions';
 import { configureRenditionCache, pruneRenditions } from './rendition-cache';
@@ -2799,7 +2799,7 @@ void app.whenReady().then(async () => {
   library = new TemplateLibrary(process.env.IMAGEFLOW_TEMPLATES || join(app.getPath('userData'), 'Templates'),
     starters.map((starter) => ({ template: join(sampleFolder(starter.folder), 'template'), sample: sampleFolder(starter.folder),
       defaultName: starter.defaultName })),
-    probeTemplate, (path) => shell.trashItem(path), capabilities.join(',') + '@' + app.getVersion(), join(__dirname, 'authoring-types'),
+    probeTemplate, (path) => shell.trashItem(path), capabilities.join(',') + (hostWithout().length ? '-' + hostWithout().join(',') : '') + '@' + app.getVersion(), join(__dirname, 'authoring-types'),
     // Built-in templates ship renders of their opening spreads; later ones are kept with the app's other caches.
     renderPreviewsTo ? { cache: renderPreviewsTo } : {
       shipped: join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'template-previews'),
