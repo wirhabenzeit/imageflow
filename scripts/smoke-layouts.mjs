@@ -278,15 +278,16 @@ try {
   await rerendered(() => layout('Text spread').click());
   assert.equal(await kept(), 'Set aside · 3 photos');
   // A family tile selects its layout normally; its variant field appears beside the other spread settings.
-  const pickerRegion = w.getByRole('region', { name: 'Grid size' });
-  const pickerFrame = w.frameLocator('.layout-family-field iframe');
+  // The picker on show: during a switch the previous one stays, inert, while the new one loads behind it (HeldPicker),
+  // so there are two. Scoped like this, a lookup waits for the new one instead of matching both.
+  const shownField = '.held-picker > :not([inert]):not(.held-picker-pending) .layout-family-field';
+  const pickerRegion = w.locator(shownField + '[aria-label="Grid size"]');
+  const pickerFrame = w.frameLocator(shownField + ' iframe');
   const gridSize = (name) => pickerFrame.getByRole('radio', { name, exact: true });
   const pickerReady = async () => {
-    // During a switch the previous picker stays on show while the new one loads on top of it, so there are two.
-    await w.waitForFunction(() => !document.querySelector('.held-picker-pending'));
     await pickerRegion.waitFor();
     await gridSize('2 × 2').waitFor();
-    await w.waitForFunction(() => document.querySelector('.layout-family-field')?.getAttribute('aria-busy') !== 'true');
+    await w.waitForFunction((selector) => document.querySelector(selector)?.getAttribute('aria-busy') !== 'true', shownField);
   };
   await rerendered(() => layout('Photo grid').click());
   await pickerReady();
@@ -310,7 +311,7 @@ try {
   // A variant is an immediate, single Undo step. No Cancel/Done round trip.
   await pickerReady();
   assert.equal(await gridSize('2 × 2').getAttribute('aria-checked'), 'true');
-  await w.locator('.layout-family-field iframe').evaluate((node) => { node.dataset.reuseProbe = 'retained'; });
+  await w.locator(shownField + ' iframe').evaluate((node) => { node.dataset.reuseProbe = 'retained'; });
   const pickerHeight = await pickerRegion.evaluate((node) => node.getBoundingClientRect().height);
   await w.evaluate(() => {
     window.__pickerHeights = [];
@@ -327,7 +328,7 @@ try {
   });
   await rerendered(() => gridSize('3 × 3').click());
   await layoutReady('settlements');
-  assert.equal(await w.locator('.layout-family-field iframe').getAttribute('data-reuse-probe'), 'retained', 'Saving a choice retains the picker frame');
+  assert.equal(await w.locator(shownField + ' iframe').getAttribute('data-reuse-probe'), 'retained', 'Saving a choice retains the picker frame');
   const heights = await w.evaluate(() => { clearInterval(window.__pickerMeasure); return window.__pickerHeights; });
   assert.ok(heights.every((height) => Math.abs(height - pickerHeight) < 1), 'Saving a choice keeps the picker height stable');
   const visuals = await w.evaluate(() => window.__pickerVisuals);
