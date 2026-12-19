@@ -53,6 +53,10 @@ async function lockRecord(folder: string) {
 
 type Backend = Awaited<ReturnType<typeof createNodeBackend>>;
 const exists = (path: string) => stat(path).then(() => true, () => false);
+// Each test opens a book through the whole service, which takes seconds on a CI runner. The two that guard a real book
+// (the lock, and a path left in the environment) run every time; the rest run with IMAGEFLOW_TEST_FULL=1, which
+// `npm run test:unit:full` (nightly) sets.
+const nightly = { skip: process.env.IMAGEFLOW_TEST_FULL === '1' ? false : 'runs in the nightly suite' };
 
 async function open(t: TestContext, options: Parameters<typeof createNodeBackend>[0]) {
   const backend = await createNodeBackend({ userData, book: '', edit: '', ...options });
@@ -88,7 +92,7 @@ test('a book opened in place is locked until close, which leaves it byte-identic
   await (await acquireProjectLock(folder))();
 });
 
-test('a service refused by the desktop app\'s lock leaves the book and that lock alone', async (t) => {
+test('a service refused by the desktop app\'s lock leaves the book and that lock alone', nightly, async (t) => {
   const folder = await copy(t);
   const before = await contents(folder);
   configurePersistence(join(userData, 'persistence'));
@@ -99,7 +103,7 @@ test('a service refused by the desktop app\'s lock leaves the book and that lock
   assert.deepEqual(await contents(folder), before);
 });
 
-test('a start that fails after the lock was taken releases it', async (t) => {
+test('a start that fails after the lock was taken releases it', nightly, async (t) => {
   const folder = await copy(t);
   await writeFile(join(folder, 'template', 'index.tsx'), 'export default = ;\n');
   const before = await contents(folder);
@@ -108,7 +112,7 @@ test('a start that fails after the lock was taken releases it', async (t) => {
   assert.deepEqual(await authored(folder), before);
 });
 
-test('a moved spread in a 1.0 book saves only project.json, with no cover and the same format', async (t) => {
+test('a moved spread in a 1.0 book saves only project.json, with no cover and the same format', nightly, async (t) => {
   const folder = await copy(t);
   const before = await authored(folder);
   const saved = JSON.parse(await readFile(join(folder, 'project.json'), 'utf8'));
@@ -136,7 +140,7 @@ test('a moved spread in a 1.0 book saves only project.json, with no cover and th
     .then((result) => { const error = (result as { error?: string }).error; if (error) throw new Error(error); })), /closing/);
 });
 
-test('a disposable copy takes no lock, leaves the original untouched and is removed on close', async (t) => {
+test('a disposable copy takes no lock, leaves the original untouched and is removed on close', nightly, async (t) => {
   const folder = await copy(t);
   const before = await contents(folder);
   const backend = await open(t, { book: folder });
