@@ -334,7 +334,7 @@ function nodesOf(tree: readonly ControlTree[], address: (key: string) => FieldTa
 }
 
 // Generated controls for parameters, one each in the order given, no groups or conditions: the fallback of an editor.
-function plainFields(owned: readonly { param: Parameter; target: FieldTarget; value: ParameterValue }[]): InspectorNode[] {
+export function plainFields(owned: readonly { param: Parameter; target: FieldTarget; value: ParameterValue }[]): InspectorNode[] {
   return owned.map(({ target, param, value }) => fieldOf(target, param, value));
 }
 

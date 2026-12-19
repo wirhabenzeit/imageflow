@@ -12,29 +12,34 @@ import type { EditTarget } from './editing';
 import type { Edit } from './Inspector';
 import { CompactRow, Field, ParamControl } from './Fields';
 import { isParameterValue, sameValue } from './parameters';
-import { scopeSpread } from './project';
+import type { ParameterValue } from './parameters';
+import { coverInstance, scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { PageSide, Project, SpreadState, Values } from './project';
-import { editBlocks, editorOwns, fieldPath, fieldsOf, withDrafts, writeField } from './inspector-model';
+import { editBlocks, editorOwns, fieldPath, fieldsOf, parameterAddress, plainFields, withDrafts, writeField } from './inspector-model';
 import type { InspectorNode } from './inspector-model';
 import { usePanelModel } from './panel-model';
 
 type Value = Values[string];
 const scopeLabel = { spread: '', cover: '', document: 'Book', element: '', box: '' } as const;
 
-// Fields for parameters marked on a node, saved as each is applied, for places that show them beside another
-// editor (the selected photo's toolbar). Not drawn from the model's `marked` section: that leaves out a parameter an
-// element editor owns and puts another box's or element's parameters in a section of its own, in its `controls` order
-// and with its labels, whereas every path named here is one plain field, which is what this has always shown.
-export function MarkedFields({ project, spread, template, edits, edit, compact = false, page }: {
-  page?: PageSide; compact?: boolean; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; edit: (change: Edit, notice?: string) => void;
-}) {
-  const targets = edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page, scopeSpread(spread, page))).filter((target): target is EditTarget => !!target);
-  const fields = (items: EditTarget[], inline: boolean) => items.map((target) => <Field compact={inline} key={target.path} param={target.param} value={readEdit(project, spread, target)}
-    change={(value) => edit(({ project: files }) => writeEdit(files, spread.id, target, value), target.param.label + ' updated')} />);
-  if (!compact) return fields(targets, false);
-  // In a bar they follow the same rule as the box's own settings: what fits the row, and the rest under More settings.
-  return <div className="compact-fields"><CompactRow items={targets} fits={({ param }) => compactParameter(param)} draw={fields} /></div>;
+type MarkedOn = { page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[] };
+
+const markedTargets = ({ spread, template, edits, page }: MarkedOn) =>
+  edits.map((path) => resolveEditPath(template, scopeSpread(spread, page)?.definition ?? '', path, page, scopeSpread(spread, page))).filter((target): target is EditTarget => !!target);
+
+// Parameters marked on a node, as plain fields for places that show them beside another editor (the selected photo's
+// Inspector and toolbar). Not drawn from the model's `marked` section: that leaves out a parameter an element editor owns
+// and puts another box's or element's parameters in a section of its own, in its `controls` order and with its labels,
+// whereas every path named here is one plain field, which is what these have always shown.
+export const markedNodes = (on: MarkedOn) => plainFields(markedTargets(on).map((target) => ({ param: target.param,
+  target: parameterAddress({ id: on.spread.id, page: on.page, cover: on.spread.id === coverInstance }, target),
+  value: readEdit(on.project, on.spread, target) as ParameterValue })));
+
+// Those fields in a panel, saved as each is applied.
+export function MarkedFields({ edit, ...on }: MarkedOn & { edit: (change: Edit, notice?: string) => void }) {
+  return markedTargets(on).map((target) => <Field key={target.path} param={target.param} value={readEdit(on.project, on.spread, target)}
+    change={(value) => edit(({ project: files }) => writeEdit(files, on.spread.id, target, value), target.param.label + ' updated')} />);
 }
 
 // Edits the selected item in the inspector or, when hidden, at the bottom of the canvas: a node the template marked with `ctx.edit(...)` or
