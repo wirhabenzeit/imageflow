@@ -79,7 +79,8 @@ export class ProjectWatcher {
   /** A revision was published: any book published ends the reload the editor was told of, which adopts this one. */
   published() { this.reloadAnnounced = false; }
 
-  /** The app's import wrote `file` into the book at `folder`: its events are not an outside change. */
+  /** The app wrote `file` into the book at `folder`, as an import does, or removed it, as a rename removes the old
+   *  name: its events are not an outside change. */
   async recordWrite(folder: string, file: string) {
     const path = relative(folder, file);
     this.importedWrites.set(path, await fingerprint(file), this.observedChanges.has(path));
@@ -164,8 +165,9 @@ export class ProjectWatcher {
             const source = await readProjectManifest(folder, file).catch(() => undefined);
             return !source || !current.book.manifests[file].equals(source);
           }
+          // A receipt may be of a file the app removed (an empty fingerprint): gone is then what it left.
           const imported = this.importedWrites.get(file);
-          return !imported || await fingerprint(join(folder, file)) !== imported;
+          return imported === undefined || await fingerprint(join(folder, file)) !== imported;
         }));
         // The watcher was paused meanwhile, as by a sync: the one after it reads these files.
         if (!watching()) { for (const file of files) this.observedChanges.add(file); return; }
@@ -178,7 +180,7 @@ export class ProjectWatcher {
         for (const [i, file] of files.entries()) {
           if (!external[i]) {
             const receipt = this.importedWrites.get(file);
-            if (receipt) {
+            if (receipt !== undefined) {
               this.importedWrites.consume(file, receipt);
               if (this.observedChanges.has(file)) this.importedWrites.observe(file);
             }
