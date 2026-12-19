@@ -1,4 +1,5 @@
-// The document service behind the native app, in plain Node: no Electron process.
+// The document service behind the native app, in plain Node: no Electron process. This is one book of it; what the
+// process holds once, for every book, is context.ts.
 //
 // Bundled by build.mjs with esbuild (desktop/*.ts uses parameter properties, which Node's type stripping cannot
 // run). It copies sample/starter (or the book IMAGEFLOW_BOOK names) to a disposable folder, or opens the book
@@ -14,7 +15,7 @@
 // sheet names come as data from a render frame (template-reader.ts).
 
 import { mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -28,31 +29,27 @@ import { createMarkdownSource, relocateSource, relinkFolder, removeSources, rena
 import { photoFile } from '../../desktop/photos';
 import { photosDrop } from '../../desktop/photos-drop';
 import { photosLibrary, photosLibraryOf } from '../../desktop/photos-library';
-import { registerProvider } from '../../desktop/providers';
-import { lightroomProvider } from '../../desktop/providers/lightroom';
-import { photosProvider } from '../../desktop/providers/photos';
-import { LightroomBridge } from '../../desktop/lightroom/bridge';
 import { launchLightroom } from '../../desktop/lightroom/launch';
 import { showInLightroom } from '../../desktop/lightroom/show';
 import { parseResult, selectionResultSchema } from '../../desktop/lightroom/protocol';
 import { resolveKeyedPhoto } from '../../desktop/photo-route';
 import type { PhotoScopes } from '../../desktop/photo-route';
 import { PreviewPictureCache, ensurePreviewPictureScope, respondPreviewPicture } from '../../desktop/preview-picture-cache';
-import { hostWithout, setHostWithout } from '../../desktop/host-surfaces';
+import { hostWithout } from '../../desktop/host-surfaces';
 import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-hash.mjs';
 import { renderPolicy } from '../../desktop/csp';
 import { keepBookIn } from '../../desktop/book-folders';
-import { acquireProjectLock, configurePersistence } from '../../desktop/persistence';
+import { acquireProjectLock } from '../../desktop/persistence';
 import type { ProjectLock } from '../../desktop/persistence';
 import { SourceStore } from '../../desktop/source-store';
-import { configureSourceAccess } from '../../desktop/source-access';
 import { AssetFacts } from '../../desktop/asset-facts';
 import { readTemplatePreview } from '../../desktop/template-preview-file';
 import { checkProject } from '../../desktop/check';
 import { CheckRenditionCache } from '../../desktop/check-cache';
 import { bundledFontNames } from '../../desktop/fonts';
 import { finishBookPdf, printTarget, savePdf } from '../../desktop/export-pdf';
-import { ServiceChromium } from './chromium';
+import { errorMessage, inPhotoTurn, serviceContext } from './context';
+import type { BookHost, BookShare, ContextOptions } from './context';
 import { createTemplateReader, templateFault } from './template-reader';
 import type { TemplateReader } from './template-reader';
 import { createProjectWorkspace } from './workspace';
@@ -102,11 +99,6 @@ const productionCsp = "default-src 'none'; script-src 'self'; style-src 'self' '
 // one photo at a time keeps the worker's footprint bounded when sharp fallback jobs run.
 sharp.cache(false);
 sharp.concurrency(1);
-// The panel surfaces this app lacks (ADR 0016). Its Inspector is drawn in Swift from the template's declaration and
-// mounts no family's picker component: the axes are drawn instead. `panel-editors` it has, since a custom element or
-// document editor opens in the embedded page, over the sheet. Set once, before any book loads, so that render frames
-// (`book.without`), the status pass below, and the embedded page (editor-server.mjs hands it to the bridge) agree.
-setHostWithout(['picker-components']);
 const contentTypesByExt: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -149,7 +141,6 @@ type JobEvent =
   | { kind: 'checkDone'; report: unknown }
   | { kind: 'bookChanged'; change: ProjectChange };
 
-const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const bookChanged = 'The book changed. Try again using the current book.';
 
 function result(status: number, body: Buffer | string, headers: Record<string, string> = {}): BackendResult {
@@ -161,98 +152,33 @@ function notFound(message = 'Not found.') {
   return result(404, message, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
 }
 
-// A real book (IMAGEFLOW_BOOK, IMAGEFLOW_EDIT) may hold Lightroom or Apple Photos pictures, which a book cannot load without their
-// providers, and the import commands below can add either to any book — so the providers register for the starter
-// too. Lightroom Classic connects through the same loopback bridge the Electron app starts (desktop/lightroom/bridge.ts):
-// the plugin reads the port and token from ~/Library/Application Support/ImageFlow/lightroom-bridge.json, so this
-// service writes exactly that file, as the app does. Only one ImageFlow holds the plugin at a time: an Electron app
-// running beside this service reconnects the plugin to whoever wrote the file last. Photos pictures are read through
-// PhotoKit where the addon runs; the plain Node process has no bundle, so its status is 'unsupported-build' and its
-// photos show as unreadable — the app process picks and names photos for the import (BookWindowController), and this
-// service writes the locators.
-let lightroom: LightroomBridge | undefined;
-let unregisterProviders: (() => void)[] = [];
-function registerSourceProviders(userData: string) {
-  for (const unregister of unregisterProviders) unregister();
-  // The bridge file the plugin reads (resources/ImageFlow.lrplugin/Bridge.lua): the fixed place the Electron app writes.
-  lightroom = new LightroomBridge({ file: join(userData, 'lightroom-bridge.json'), version: 'native' });
-  unregisterProviders = [registerProvider(lightroomProvider(lightroom)), registerProvider(photosProvider(photosLibrary()))];
-}
-
-// What the process holds once, whatever number of books it serves: where machine-local state is (under the desktop
-// app's userData folder, as desktop/main.ts configures it), the source providers and the Lightroom bridge. The first
-// book sets them up; books that open beside it find them as they are.
-let stateFolder: string | undefined;
-// Books between the start of their open and the end of their close, and those of them that are not closing.
-let openBooks = 0;
-let servingBooks = 0;
-let bridgeWork: Promise<unknown> = Promise.resolve();
-// In turn: a stop still running would remove the bridge file a later start wrote.
-function bridge(action: 'start' | 'stop') {
-  const current = lightroom;
-  bridgeWork = bridgeWork.then(() => current?.[action]())
-    .catch((error) => console.error('ImageFlow document service could not ' + action + ' the Lightroom bridge:', errorMessage(error)));
-  return bridgeWork;
-}
-
-function joinProcess(userData: string) {
-  const folder = resolve(userData);
-  if (openBooks && folder !== stateFolder) {
-    throw new Error('The document service keeps its state in ' + stateFolder + ' while a book is open, and cannot use ' + folder + ' too.');
-  }
-  // Not again beside an open book: configuring source access drops the approvals it has read.
-  if (!openBooks) {
-    configurePersistence(join(folder, 'persistence'));
-    configureSourceAccess(join(folder, 'source-access'));
-    if (folder !== stateFolder) registerSourceProviders(folder);
-    stateFolder = folder;
-  }
-  openBooks++;
-  servingBooks++;
-  let closing: Promise<unknown> | undefined;
-  let left = false;
-  // With the last book the bridge stops as its close begins, so that a job waiting for Lightroom fails at once.
-  const close = () => closing ??= --servingBooks ? Promise.resolve() : bridge('stop');
-  return {
-    // The plugin connects while the service runs, exactly as it does to the Electron app; a book that holds no
-    // Lightroom photos asks it for nothing (the bridge only polls the photos a book tracks).
-    startBridge: () => bridge('start'),
-    closing: close,
-    async left() {
-      await close();
-      if (!left) openBooks--;
-      left = true;
-    },
-  };
-}
-
-// One photo decode at a time in the whole process, however many books it serves: when a format falls back to sharp,
-// four concurrent full-size decodes from desktop/photos.ts's 4 slots retain several hundred MB in libvips/allocator
-// arenas (measured ~430 MB for the nine thumbnails of the starter, against ~150-220 MB serialized).
-let photoWork: Promise<unknown> = Promise.resolve();
-function inPhotoTurn<T>(work: () => Promise<T>) {
-  const next = photoWork.then(work);
-  photoWork = next.then(() => undefined, () => undefined);
-  return next;
-}
-
-/** The desktop app's userData folder: app.getPath('userData') for the product name ImageFlow, which the released app
- *  and a development run of Electron share (scripts/stage-desktop.mjs writes the name into both). */
-function electronUserData() {
-  return join(homedir(), 'Library', 'Application Support', 'ImageFlow');
-}
-
-export type BackendOptions = {
+/** What one book is opened with. */
+export type BookOptions = {
   dist?: string;
   /** A book to open a disposable copy of instead of the starter (IMAGEFLOW_BOOK, `mac/run.mjs --book PATH`). */
   book?: string;
   /** A book to open in place, under its writer lock (IMAGEFLOW_EDIT, `mac/run.mjs --edit PATH`). */
   edit?: string;
-  /** The desktop app's userData folder. Tests pass a temporary one. */
-  userData?: string;
   /** How templates are read. Tests that need none pass one that reads none, and start no Chromium. */
   templates?: TemplateReader;
 };
+
+export type BackendOptions = BookOptions & Pick<ContextOptions, 'userData'>;
+
+/** The per-process context of the document service (context.ts): `openBook` opens each book it serves. */
+export function createServiceContext(options: ContextOptions = {}) {
+  return serviceContext(openBook, options);
+}
+
+// The context createNodeBackend made, while it is open. A process has one, so a call beside an open book joins it.
+let oneBook: ReturnType<typeof createServiceContext> | undefined;
+
+/** One book with a context of its own, closed with the book: what the worker, the checks and most tests use. The book
+ *  is the one the environment names, unless the options name one. */
+export async function createNodeBackend({ userData, book = process.env.IMAGEFLOW_BOOK, edit = editFromEnvironment(), ...options }: BackendOptions = {}) {
+  if (!oneBook?.shares(userData)) oneBook = createServiceContext({ userData, closeWhenEmpty: true });
+  return await oneBook.openBook({ book, edit, ...options });
+}
 
 /**
  * The book the environment asks to edit in place. IMAGEFLOW_EDIT counts only beside the marker `mac/run.mjs --edit`
@@ -266,8 +192,7 @@ function editFromEnvironment() {
   return undefined;
 }
 
-export async function createNodeBackend({ dist = join(root, 'dist'), book: copied = process.env.IMAGEFLOW_BOOK,
-  edit = editFromEnvironment(), userData = electronUserData(), templates: reader }: BackendOptions = {}) {
+async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copied, edit, templates: reader }: BookOptions) {
   if (copied && edit) throw new Error('Choose a book to copy (IMAGEFLOW_BOOK) or to edit in place (IMAGEFLOW_EDIT), not both.');
   const source = copied ? resolve(copied) : undefined;
   if (source && !(await stat(source).catch(() => undefined))?.isDirectory()) throw new Error('IMAGEFLOW_BOOK is not a book folder: ' + source);
@@ -276,7 +201,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   let workspace: ProjectWorkspace | undefined;
   // Held from before the load until close, for a book edited in place only.
   let releaseLock: ProjectLock | undefined;
-  let shared: ReturnType<typeof joinProcess> | undefined;
+  let shared: BookShare | undefined;
   // Only empty folders are removed here: the workspace cleans itself, and nothing else is written into the work folder.
   const removeWork = async () => {
     await workspace?.cleanup().catch((error) => console.error('ImageFlow document service could not clean its workspace:', errorMessage(error)));
@@ -289,17 +214,19 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     await release?.().catch((error) => console.error('ImageFlow document service:', errorMessage(error)));
   };
   // The headless Chromium the book's template is read in. It starts while the book loads, as the first sidebar state
-  // needs it. The service's own long jobs (print export, authoring check) have theirs, started on first use.
-  const templateChromium = new ServiceChromium('shell');
-  const serviceChromium = new ServiceChromium();
+  // needs it. The service's own long jobs (print export, authoring check) have theirs, started on first use. The
+  // browsers are the process's; the pages this book opens in them are its own.
+  const templateChromium = host.templateChromium();
+  const serviceChromium = host.serviceChromium();
   const templates = reader ?? createTemplateReader({ chromium: templateChromium, dist });
   if (!reader) templateChromium.warm();
   let loaded: OpenProject;
   let bookFolder: string;
   let cache: string;
-  let kept = false;
+  // Set once the book has folders of its own (book-folders.ts); called when nothing may write there any more.
+  let leaveFolders: (() => void) | undefined;
   try {
-    shared = joinProcess(userData);
+    shared = host.join();
     workspace = await createProjectWorkspace({ workRoot: work,
       ...(edit ? { projectFolder: edit } : source ? { copyFolder: source } : { bookName: 'Along the coast' }) });
     ({ bookFolder, cache } = workspace);
@@ -309,18 +236,18 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     const persistent = workspace.mode === 'persistent';
     if (persistent) releaseLock = await acquireProjectLock(bookFolder);
     // Only now: an open the lock refused must leave the folders of the book that holds it.
-    await keepBookIn(bookFolder, { sourceCache: workspace.sourceCache,
+    leaveFolders = await keepBookIn(bookFolder, { sourceCache: workspace.sourceCache,
       ...(persistent ? {} : { persistence: workspace.persistence, sourceAccess: join(workspace.root, 'source-access') }) });
-    kept = true;
     await shared.startBridge();
     loaded = await loadProject(bookFolder, cache, false, false, { previews: 'none' });
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
     await templateChromium.close().catch(() => {});
     await shared?.closing();
-    if (kept) await SourceStore.release(bookFolder!).catch(() => {});
+    if (leaveFolders) await SourceStore.release(bookFolder!).catch(() => {});
     if (releaseLock) await AssetFacts.release(bookFolder!).catch(() => {});
     await unlock();
+    leaveFolders?.();
     await removeWork();
     await shared?.left();
     throw error;
@@ -1993,8 +1920,9 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   }
 
   function queuedPhotoFile(...args: Parameters<typeof photoFile>) {
+    const [, , , priority = 1] = args;
     // Not for a book closed while it waited: its work folder is gone, and other books wait behind it.
-    return inPhotoTurn(async () => {
+    return inPhotoTurn(priority, async () => {
       if (closed) throw new Error('The book is closed.');
       return photoFile(...args);
     });
@@ -2110,28 +2038,27 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       throw new Error('Invalid asset selection.');
     }
     if (op === 'lightroom-state') {
-      const connection = lightroom?.connection;
+      const connection = host.lightroom.connection;
       return { changed: false, ...(connection ? { connection: { ...(connection.catalog.name ? { catalog: connection.catalog.name } : {}),
         plugin: connection.plugin.version } } : {}) };
     }
     if (op === 'lightroom-selection') {
-      if (!lightroom?.connection) throw new Error('Lightroom Classic is not running, or its ImageFlow plugin is not connected.');
-      const selection = parseResult(selectionResultSchema, await lightroom.request('selection', {}, { timeout: 30_000 }), 'selection');
+      if (!host.lightroom.connection) throw new Error('Lightroom Classic is not running, or its ImageFlow plugin is not connected.');
+      const selection = parseResult(selectionResultSchema, await host.lightroom.request('selection', {}, { timeout: 30_000 }), 'selection');
       return { changed: false, selection };
     }
     if (op === 'show-lightroom') {
-      if (!lightroom) throw new Error('Lightroom Classic is not available.');
       const locators = sourceEntries({ project: book.project, photoIndex: book.photoIndex })
         .filter((entry): entry is PhotoSourceEntry => entry.kind === 'photo' && !!keys?.includes(entry.key))
         .flatMap((entry): LightroomLocator[] => entry.locator.provider === 'lightroom' ? [entry.locator as LightroomLocator] : []);
-      const message = await showInLightroom(lightroom, locators);
+      const message = await showInLightroom(host.lightroom, locators);
       return { changed: false, ...(message ? { message } : {}) };
     }
     if (op === 'launch') {
       // Offered where the photo's provider offers it (`SourceProvider.repairs`); once the plugin connects, the
       // provider's watch reports the photos and the book observes them again (ADR 0011, §4.4).
       await launchLightroom();
-      return { changed: false, ...(lightroom?.connection ? {} : { message: 'Opening Lightroom Classic. Its photos come back once the ImageFlow plugin connects.' }) };
+      return { changed: false, ...(host.lightroom.connection ? {} : { message: 'Opening Lightroom Classic. Its photos come back once the ImageFlow plugin connects.' }) };
     }
     if (op === 'retry') {
       // Retry reads the book's sources again, as the Electron asset menu's Retry does: the book reloads from
@@ -2374,7 +2301,8 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
         code: 'authoring-check-failed', stage: 'render' as const, severity: 'error' as const, message: errorMessage(error) }] } });
     } finally {
       if (checkJob === job) checkJob = undefined;
-      if (checkAgain) {
+      // Not for a book that closed meanwhile: a new check would write under its removed workspace again.
+      if (checkAgain && !closed) {
         checkAgain = false;
         void startCheck();
       }
@@ -2774,44 +2702,53 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       return notFound();
     },
 
-    async close() {
-      if (closed) return;
-      closed = true;
-      watcher.discard();
-      clearTimeout(linkedTimer);
-      linkedWatch?.stop();
-      // The Lightroom bridge, stopped with the process's last book, removes its own file only while the token is still
-      // this run's, so a concurrently running Electron app keeps its connection.
-      await shared!.closing();
-      // Long jobs stop with the service: a running export or check aborts, its Chromium closes, and nobody's
-      // staged PDF survives the workspace.
-      exportJob?.abort();
-      checkJob?.abort();
-      // The browsers first: a template still loading in a frame (up to its 30 s limit) fails at once when its browser
-      // goes, so the reader's close does not wait for it while the lock and the work folder are still held.
-      await Promise.all([templateChromium.close(), serviceChromium.close()]).catch(() => {});
-      await templates.close().catch(() => {});
-      const settledWithin = (work: Promise<unknown>, ms: number) => Promise.race([
-        work.then(() => true, () => true),
-        new Promise<false>((resolve) => { const timer = setTimeout(() => resolve(false), ms); timer.unref?.(); }),
-      ]);
-      await settledWithin(checkRenditions.close(), 5000);
-      // A save, import or repair still running finishes before anything it writes under is given up.
-      const idle = await settledWithin(mutationWork, 10_000);
-      // The sources first, as the desktop app does: a photo digest that ends while they are released is still among
-      // the derived asset facts, which are written while the lock is still held (ADR 0010).
-      await settledWithin(SourceStore.release(bookFolder), 5000);
-      if (releaseLock) await AssetFacts.release(bookFolder).catch(() => {});
-      // The session's rendition cache waits for any in-flight check job before it closes; bound that wait so
-      // a stalled job can never keep the disposable work folder alive (and leak it) past close().
-      await settledWithin(Promise.resolve(session.close()), 5000);
-      // A write that would not end keeps the lock: this process then exits, and the next open finds its owner dead.
-      if (idle) await unlock();
-      else console.error('ImageFlow document service closed with a write still running; its writer lock ends with the process.');
-      await removeWork();
-      await shared!.left();
+    /** Releases what is this book's; the process's parts stay for the other books (context.ts). A second caller waits
+     *  for the same close. */
+    close() {
+      return closing ??= closeBook();
     },
   };
+
+  let closing: Promise<void> | undefined;
+  async function closeBook() {
+    closed = true;
+    watcher.discard();
+    clearTimeout(linkedTimer);
+    linkedWatch?.stop();
+    // The Lightroom bridge, stopped with the process's last open book, removes its own file only while the token is still
+    // this run's, so a concurrently running Electron app keeps its connection.
+    await shared!.closing();
+    // Long jobs stop with the book: a running export or check aborts, its pages close, and nobody's
+    // staged PDF survives the workspace.
+    exportJob?.abort();
+    checkJob?.abort();
+    // The pages first: a template still loading in a frame (up to its 30 s limit) fails at once when its context
+    // goes, so the reader's close does not wait for it while the lock and the work folder are still held.
+    await Promise.all([templateChromium.close(), serviceChromium.close()]).catch(() => {});
+    await templates.close().catch(() => {});
+    const settledWithin = (work: Promise<unknown>, ms: number) => Promise.race([
+      work.then(() => true, () => true),
+      new Promise<false>((resolve) => { const timer = setTimeout(() => resolve(false), ms); timer.unref?.(); }),
+    ]);
+    await settledWithin(checkRenditions.close(), 5000);
+    // A save, import or repair still running finishes before anything it writes under is given up.
+    const idle = await settledWithin(mutationWork, 10_000);
+    // The sources first, as the desktop app does: a photo digest that ends while they are released is still among
+    // the derived asset facts, which are written while the lock is still held (ADR 0010).
+    await settledWithin(SourceStore.release(bookFolder), 5000);
+    if (releaseLock) await AssetFacts.release(bookFolder).catch(() => {});
+    // The session's rendition cache waits for any in-flight check job before it closes; bound that wait so
+    // a stalled job can never keep the disposable work folder alive (and leak it) past close().
+    await settledWithin(Promise.resolve(session.close()), 5000);
+    // A write that would not end keeps the lock: this process then exits, and the next open finds its owner dead.
+    if (idle) await unlock();
+    else console.error('ImageFlow document service closed with a write still running; its writer lock ends with the process.');
+    // A late write must not create the removed workspace again; one still running keeps its folders until it ends.
+    if (idle) leaveFolders!();
+    else void mutationWork.then(leaveFolders);
+    await removeWork();
+    await shared!.left(idle ? undefined : mutationWork);
+  }
 
   // Already-computed network trust for the built-in templates and the versions earlier releases shipped.
   let releasedHashesPromise: Promise<Set<string>> | undefined;

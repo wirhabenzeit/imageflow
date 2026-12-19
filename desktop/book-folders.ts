@@ -7,8 +7,21 @@ import { realpath } from 'node:fs/promises';
 export type BookFolders = { persistence?: string; sourceAccess?: string; sourceCache?: string };
 const books = new Map<string, BookFolders>();
 /** Kept until the same folder is named again: a write that outlives the book's close must not reach the process's
- * folders. */
-export async function keepBookIn(folder: string, folders: BookFolders) { books.set(await realpath(folder), folders); }
+ * folders. The returned function says that the book is closed: asking for one of the folders it named then throws, so
+ * that a late write does not create it again. The kinds it did not name stay the process's. */
+export async function keepBookIn(folder: string, folders: BookFolders) {
+  const key = await realpath(folder);
+  books.set(key, folders);
+  return () => {
+    // A book opened again in the same folder has named its own since.
+    if (books.get(key) !== folders) return;
+    const closed: BookFolders = {};
+    for (const kind of Object.keys(folders)) {
+      Object.defineProperty(closed, kind, { get(): never { throw new Error('The book is closed.'); } });
+    }
+    books.set(key, closed);
+  };
+}
 export async function ownBookFolders(folder: string) {
   if (!books.size) return undefined;
   return books.get(await realpath(folder).catch(() => folder));

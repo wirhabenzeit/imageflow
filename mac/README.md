@@ -37,7 +37,7 @@ unless the template is a trusted one with declared origins, no network but the r
 
 ## Template panel surfaces (ADR 0016)
 
-The document service declares what this app cannot draw once, at start (`setHostWithout` in `service/backend.ts`):
+The document service declares what this app cannot draw once, at start (`setHostWithout` in `service/context.ts`):
 `picker-components`. Render frames, the template's `capabilities`, the Book check and the embedded page's
 `window.imageflow.hostWithout()` all read that one list.
 
@@ -113,7 +113,7 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll. |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
-| `service` | The document service: `worker.mjs` (JSON lines with the app), `backend.ts` (the book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts` and `chromium.ts` (the template, export and check, in a headless Chromium), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
+| `service` | The document service: `worker.mjs` (JSON lines with the app), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and the headless browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts` and `chromium.ts` (the template, export and check, in a headless Chromium), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
 | `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `sidebar.mjs` drives the app window. |
 | `Tests` | Swift unit tests of the canvas and caches (`swift test --package-path mac`). |
 
