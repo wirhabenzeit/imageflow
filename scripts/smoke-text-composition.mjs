@@ -1,4 +1,4 @@
-import { closeApp, exportAction, layoutArtworkReady, recordCaptures, showSpread, testBook } from './ui-actions.mjs';
+import { closeApp, layoutArtworkReady, recordCaptures, showSpread, testBook, exportToPdf, bookFindings, readSpreads } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -70,35 +70,24 @@ try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(30000);
   await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
-  // The live frame renders only the selected sheet (#511): read each spread after selecting it.
-  const shown = { dates: 0, ends: 0, placeholders: 0, findings: [] };
-  for (const { id } of book.spreads) {
-    const frame = w.frameLocator(await showSpread(w, id));
-    const read = await frame.locator('body').evaluate((body, id) => {
-      const spread = document.querySelector('[data-spread="' + id + '"]');
-      const box = spread.querySelector('[data-box="story"]');
-      const { errors, warnings } = window.imageflowRenderStatus;
-      const finding = ({ code, spread, box, details }) => ({ code, spread, box, details });
-      return {
-        shape: [...box.children].map((child) => child.tagName.toLowerCase() + (child.className ? '.' + [...child.classList].join('.') : '')),
-        html: box.innerHTML,
-        title: box.querySelector('.story-title')?.textContent,
-        head: spread.querySelector('.day-head')?.innerHTML.replace(/ data-s="c\d+"/g, ''),
-        dates: spread.querySelectorAll('.story-title').length, ends: spread.querySelectorAll('.end-mark:not(.cont)').length,
-        placeholders: spread.querySelectorAll('if-block').length,
-        findings: [...errors, ...warnings].filter(({ code }) => /^text-/.test(code)).map(finding),
-      };
-    }, id);
-    if (id === 'opens') Object.assign(shown, { opens: read.shape, title: read.title });
-    if (id === 'continues') shown.continues = read.shape;
-    if (id === 'fails') shown.fails = read.html;
-    shown.head ??= read.head;
-    for (const count of ['dates', 'ends', 'placeholders']) shown[count] += read[count];
-    // Spreads that continue one text report its findings from either of their frames: count each once.
-    for (const finding of read.findings) {
-      if (!shown.findings.some((known) => JSON.stringify(known) === JSON.stringify(finding))) shown.findings.push(finding);
-    }
-  }
+  const read = await readSpreads(w, book.spreads.map(({ id }) => id), (body, id) => {
+    const spread = document.querySelector('[data-spread="' + id + '"]');
+    const box = spread.querySelector('[data-box="story"]');
+    return {
+      shape: [...box.children].map((child) => child.tagName.toLowerCase() + (child.className ? '.' + [...child.classList].join('.') : '')),
+      html: box.innerHTML,
+      title: box.querySelector('.story-title')?.textContent,
+      head: spread.querySelector('.day-head')?.innerHTML.replace(/ data-s="c\d+"/g, ''),
+      dates: spread.querySelectorAll('.story-title').length, ends: spread.querySelectorAll('.end-mark:not(.cont)').length,
+      placeholders: spread.querySelectorAll('if-block').length,
+    };
+  });
+  const sheets = book.spreads.map(({ id }) => read.spreads[id]);
+  const total = (count) => sheets.reduce((sum, sheet) => sum + sheet[count], 0);
+  const shown = { opens: read.spreads.opens.shape, title: read.spreads.opens.title, continues: read.spreads.continues.shape,
+    fails: read.spreads.fails.html, head: sheets.find(({ head }) => head !== undefined)?.head,
+    dates: total('dates'), ends: total('ends'), placeholders: total('placeholders'),
+    findings: [...read.errors, ...read.warnings].filter(({ code }) => /^text-/.test(code)) };
   // The composition's own elements open the text, in the box it starts in and nowhere else; its end mark closes it.
   assert.deepEqual(shown.opens.slice(0, 3), ['p.story-date', 'h3.story-title', 'p'], 'The first box starts with the date and the title');
   assert.equal(shown.title, 'Song-Kul', 'The title comes from the header, and the document settings are read');
@@ -123,10 +112,9 @@ try {
   assert.deepEqual(shown.findings.filter(({ code }) => code === 'text-overflow'), [], 'The composed text fits its two boxes');
 
   // Book check runs with purity guards installed: an impure call inside a composition is reported on its spread.
-  const checked = await w.evaluate(async () => window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {}));
-  assert.ok(checked.value, JSON.stringify(checked.error));
-  const impureErrors = checked.value.diagnostics.filter(({ code }) => code === 'render-impure');
-  assert.deepEqual(impureErrors.map(({ location, details }) => [location?.spread, details?.api]), [['impure', 'setTimeout']],
+  const checked = await bookFindings(w);
+  const impureErrors = [...checked.errors, ...checked.warnings].filter(({ code }) => code === 'render-impure');
+  assert.deepEqual(impureErrors.map(({ spread, details }) => [spread, details?.api]), [['impure', 'setTimeout']],
     'Impure calls inside a composition are reported by Book check');
 
   // Layout previews start each layout's text themselves: each shows the composition its own box names, and a
@@ -145,14 +133,9 @@ try {
   // The exported PDF carries the composed text: what the composition added is on the pages where the text starts,
   // where its heading falls and where it ends.
   const output = join(work, 'composed.pdf');
-  await app.evaluate(({ dialog }, filePath) => {
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
-    // The book is too short to print and has a deliberate error; export it as a proof.
-    dialog.showMessageBox = async () => ({ response: 1 });
-  }, output);
-  await exportAction(w);
-  await w.waitForFunction(() => document.querySelector('.status-error') || document.querySelector('.status')?.textContent?.startsWith('PDF saved'), null, { timeout: 45000 });
-  assert.match(await w.locator('.status').textContent(), /^PDF saved\./);
+  // The book is too short to print and has a deliberate error; export it as a proof.
+  const exported = await exportToPdf(app, w, output, { answer: 1 });
+  assert.ok(exported.saved, JSON.stringify(exported));
   const pageText = (page) => {
     try { return execFileSync('pdftotext', ['-f', String(page), '-l', String(page), '-layout', output, '-']).toString(); } catch (error) {
       if (error.code === 'ENOENT') throw new Error('Install Poppler to run the text composition PDF checks.');

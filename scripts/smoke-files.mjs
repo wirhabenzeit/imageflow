@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { createRouteFixture } from './route-fixture.mjs';
-import { clickPage, closeApp, menuAction, testBook } from './ui-actions.mjs';
+import { bookShows, clickPage, closeApp, menuAction, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -148,7 +148,7 @@ try {
   await routeEditor.getByText('Choose a GPX track to draw the route.').waitFor();
   await waitRoute((p) => p.track === '');
   await closeRoute();
-  await saved('Route map updated');
+  await bookShows(w);
   assert.equal((await read()).spreads.find(({ id }) => id === 'road').elements.route.params.track, '');
   assert.equal(await trackLine(), 0);
   assert.equal((await status()).errors.length, 0);
@@ -167,7 +167,7 @@ try {
   assert.deepEqual((await track.locator('option').allTextContents()).sort(), ['Choose file…', 'Replace file…', 'kvaenan.gpx']);
   await waitRoute((p) => /^fl-/.test(p.track));
   await closeRoute();
-  await saved('Route map updated');
+  await bookShows(w);
   const afterImport = await read();
   const imported = afterImport.spreads.find(({ id }) => id === 'road').elements.route.params.track;
   assert.match(imported, /^fl-/);

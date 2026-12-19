@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { checkCompositionKeys, clickPage, closeApp, menuAction, popupAction, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, clickPage, closeApp, menuAction, popupAction, testBook, keyDown } from './ui-actions.mjs';
 
 // The 25 November evening beta findings in the app: a photo only set aside is not marked used (UI-016), a choice too
 // wide for the Inspector becomes a menu instead of scrolling it sideways (UI-015), and a placed photo's caption is
@@ -199,7 +199,7 @@ try {
   await openCaption();
   assert.equal(await typing.innerText(), 'At the pass', 'typing starts from the printed caption');
   await typing.fill('Discarded');
-  await typing.evaluate((node) => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await keyDown(typing, 'Escape');
   // Escape asks before it discards typing.
   await page.getByRole('alertdialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard Changes', exact: true }).click();
   await page.locator('.inline-text-editor').waitFor({ state: 'detached' });

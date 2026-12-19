@@ -32,8 +32,14 @@ const answer = (response, checkboxChecked = false) => app.evaluate(({ dialog }, 
 }, [response, checkboxChecked]);
 const messages = () => app.evaluate(() => globalThis.messages);
 // The message box with this text, once it was shown.
-const shown = (text) => app.evaluate((_electron, text) => new Promise((resolve) => {
-  const wait = () => { const found = globalThis.messages.find((options) => options.message === text); found ? resolve(found) : setTimeout(wait, 50); };
+const shown = (text) => app.evaluate((_electron, text) => new Promise((resolve, reject) => {
+  const until = Date.now() + 30000;
+  const wait = () => {
+    const found = globalThis.messages.find((options) => options.message === text);
+    if (found) resolve(found);
+    else if (Date.now() > until) reject(new Error('No message box "' + text + '" within 30 s; shown: ' + JSON.stringify(globalThis.messages.map(({ message }) => message))));
+    else setTimeout(wait, 50);
+  };
   wait();
 }), text);
 // The sites an open book's editors may reach now, asking as the app would.

@@ -1,4 +1,4 @@
-import { exportAction, menuAction, testBook, clickPage } from './ui-actions.mjs';
+import { menuAction, testBook, clickPage, exportToPdf } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -39,13 +39,9 @@ try {
   };
   const monthNames = () => w.locator('.spread-thumb .name').evaluateAll((nodes) =>
     nodes.map((n) => n.textContent.trim()).filter((t) => t !== 'Cover').map((t) => t.slice(0, 3).toUpperCase()));
-  const saveTo = (filePath) => app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, filePath);
-  const exported = async (file, expected) => {
-    await saveTo(file);
-    await exportAction(w);
-    await w.waitForFunction((expected) => document.querySelector('.status-error') ||
-      (document.querySelector('.status')?.textContent ?? '').startsWith(expected), expected, { timeout: 120000 });
-    assert.match(await w.locator('.status').textContent(), new RegExp('^' + expected));
+  const exported = async (file) => {
+    const outcome = await exportToPdf(app, w, file);
+    assert.ok(outcome.saved, JSON.stringify(outcome));
     return PDFDocument.load(await readFile(file));
   };
   // Every day of January fits in the days element, above the bottom of the safe area.
@@ -58,7 +54,7 @@ try {
   const pixels = (value) => value * 72 / 400;
   const printed = async (format, size, pages = 13) => {
     const file = join(screenshots ?? work, 'calendar-' + format + '-' + pages + '.pdf');
-    const pdf = await exported(file, 'PDF saved');
+    const pdf = await exported(file);
     assert.equal(pdf.getPageCount(), pages);
     for (const page of pdf.getPages()) {
       near(page.getMediaBox().width, pixels(size.width), format + ' page width');

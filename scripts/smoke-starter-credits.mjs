@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, showSpread, testBook } from './ui-actions.mjs';
+import { closeApp, showSpread, testBook, bookFindings, readSpreads } from './ui-actions.mjs';
 
 // Test actual starter credit declarations and printed markup, without depending on tile services.
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -48,9 +48,8 @@ try {
     const status = await frame.locator('body').evaluate(() => window.imageflowRenderStatus);
     assert.equal(status.state, 'ready', JSON.stringify(status));
     // Only a render of the whole book can tell whether a used credit is printed nowhere, so ask the Book check.
-    const checked = await window.evaluate(async () => window.imageflow.checkBook((await window.imageflow.currentProject()).value.id, {}));
-    assert.ok(checked.value, JSON.stringify(checked.error));
-    const findings = [...status.errors, ...status.warnings, ...checked.value.diagnostics];
+    const checked = await bookFindings(window);
+    const findings = [...status.errors, ...status.warnings, ...checked.errors, ...checked.warnings];
     assert.ok(!findings.some(issue => issue.code.startsWith('credit-')), JSON.stringify(findings));
     const printed = frame.locator('.book-credits');
     assert.equal(await printed.count(), expected.length ? 1 : 0);
@@ -59,6 +58,11 @@ try {
       assert.deepEqual((await printed.getAttribute('data-credits')).split(' '),
         expected.length === 3 ? ['openstreetmap', 'openfreemap', 'mapterhorn'] : ['openstreetmap', 'openfreemap']);
     }
+    // One attribution for the whole book: no other sheet prints a credits block.
+    const others = await readSpreads(window, project.spreads.map(({ id }) => id).filter((id) => id !== 'closing'),
+      () => document.querySelectorAll('.book-credits').length);
+    assert.equal(Object.keys(others.spreads).length, project.spreads.length - 1);
+    assert.deepEqual(Object.entries(others.spreads).filter(([, blocks]) => blocks), [], 'Only the closing sheet prints the credits');
   }
   console.log('Starter credits: actual resource use, deduplication, conditional terrain, no page ranges, one attribution, and no-maps case passed.');
 } finally {

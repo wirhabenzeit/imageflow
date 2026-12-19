@@ -37,6 +37,8 @@ npm run build          # build and type-check the app, templates and API example
 npm run test:unit      # unit tests
 npm run test:unit -- layouts edit-bar   # only tests/layouts.test.ts and tests/edit-bar.test.ts
 npm run test:desktop   # build, unit tests and hidden desktop suite
+# only the smokes the branch's changes touch (after `npm run build && node scripts/stage-desktop.mjs`):
+node scripts/run-smokes.mjs $(node scripts/smokes-for.mjs)
 npm run package:mac    # package an ad-hoc-signed Mac app
 ```
 

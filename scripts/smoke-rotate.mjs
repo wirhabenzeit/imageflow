@@ -1,4 +1,4 @@
-import { closeApp, copySpreadStarter, exportAction, nextPresentation, popupAction, testBook } from './ui-actions.mjs';
+import { closeApp, copySpreadStarter, nextPresentation, popupAction, testBook, exportToPdf, pressClosing } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -139,20 +139,14 @@ try {
   assert.match(proof.src, /\/turned\/270\/proof-photo\/[\w-]+\/\d+$/);
   assert.equal(proof.landscape, !upright.landscape, 'the presentation shows the turned picture');
   const ended = viewer.waitForEvent('close');
-  await viewer.keyboard.press('Escape').catch(() => {});
+  await pressClosing(viewer, 'Escape');
   await ended;
 
   // PDF export loads the turned picture at print size and embeds it in its turned shape.
   const output = join(work, 'book.pdf');
-  await app.evaluate(({ dialog }, filePath) => {
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
-    dialog.showMessageBox = async () => ({ response: 1 });
-  }, output);
   requested.length = 0;
-  await exportAction(w);
-  await w.waitForFunction(() => document.querySelector('.status-error') ||
-    document.querySelector('.status')?.textContent?.startsWith('PDF saved'), null, { timeout: 120000 });
-  assert.match(await w.locator('.status').textContent(), /^PDF saved\./);
+  const exported = await exportToPdf(app, w, output);
+  assert.ok(exported.saved, JSON.stringify(exported));
   assert.ok(requested.some((url) => /\/turned\/270\/photo\/[\w-]+(\/\d+)?$/.test(url)), 'export asked for the turned picture: ' + requested.join(' '));
   const pdf = await PDFDocument.load(await readFile(output));
   const shapes = pdf.context.enumerateIndirectObjects().flatMap(([, object]) => {

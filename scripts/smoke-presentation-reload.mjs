@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { closeApp, layoutArtworkReady, nextPresentation, testBook, waitForProject } from './ui-actions.mjs';
+import { closeApp, layoutArtworkReady, nextPresentation, testBook, waitForProject, pressClosing } from './ui-actions.mjs';
 
 // A presentation covers its editor, and macOS reports a covered window as hidden: Chromium then neither lays out a
 // new frame in it ("has no area") nor runs its timers at speed, so the editor's reload after a file change stalled
@@ -132,7 +132,7 @@ try {
     console.log('A failed revision left the shown artwork with a short notice.');
   }
   const closed = presentation.waitForEvent('close');
-  await presentation.keyboard.press('Escape').catch(() => {}); // The page closes during the key press.
+  await pressClosing(presentation, 'Escape');
   await closed;
   let restored = false;
   for (let started = Date.now(); !restored && Date.now() - started < 5_000;) {
@@ -213,7 +213,7 @@ try {
   await showing.keyboard.press('Home');
   await showing.locator('.presentation-cover:not(.presentation-cover-hidden)').waitFor();
   const ended = showing.waitForEvent('close');
-  await showing.keyboard.press('Escape').catch(() => {});
+  await pressClosing(showing, 'Escape');
   await ended;
   await cover.locator('.canvas iframe.canvas-live-frame[data-current][data-ready]').waitFor();
   console.log('The selected cover opens the presentation, and ending there returns to the book.');

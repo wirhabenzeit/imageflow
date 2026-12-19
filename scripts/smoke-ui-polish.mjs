@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
-import { checkCompositionKeys, closeApp, menuAction, reloadBook, testBook } from './ui-actions.mjs';
+import { checkCompositionKeys, closeApp, menuAction, reloadBook, testBook, keyDown } from './ui-actions.mjs';
 import { createRouteFixture } from './route-fixture.mjs';
 import { bookStateFile } from './book-state.mjs';
 
@@ -71,9 +71,7 @@ try {
   await checkCompositionKeys(viewport);
   await viewport.press('Backspace');
   assert.equal((await current(page)).project.spreads.length, spreadCount, 'Backspace inside the custom editor stays in the editor');
-  // Escape closes the editor on key-down, and Playwright's press would then wait for a key-up the removed frame never
-  // acknowledges. Send the key-down to the focused control, which runs the same handler (as in smoke-inline-text).
-  await viewport.evaluate((node) => { node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+  await keyDown(viewport, 'Escape'); // Escape closes the editor's frame.
   await page.locator('.element-editor-frame').waitFor({ state: 'detached' });
   await page.locator('.spread-thumb[data-spread="road"]').focus();
   await page.keyboard.press('Backspace');

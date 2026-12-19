@@ -8,7 +8,7 @@ import electron from 'electron';
 import { PDFDocument } from 'pdf-lib';
 import { _electron } from 'playwright-core';
 import { copySample } from '../desktop/sample-book.mjs';
-import { bookShows, closeApp, describeBookFrames, layoutArtworkReady, menuAction, popupAction, reloadBook, testBook, undoBook, waitForProject } from './ui-actions.mjs';
+import { bookShows, closeApp, describeBookFrames, layoutArtworkReady, menuAction, popupAction, reloadBook, testBook, undoBook, waitForProject, exportToPdf } from './ui-actions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(root, '.build', 'cover-'));
@@ -330,23 +330,11 @@ try {
   let destination = 0;
   async function exportPdf(name, pageCount, width, height, trimWidth, trimHeight, expectCoverLimit = false) {
     const filePath = join(work, 'proof-' + destination++ + '.pdf');
-    await app.evaluate(({ dialog }, filePath) => {
-      globalThis.coverExportDetails = [];
-      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
-      dialog.showMessageBox = async (_, options) => {
-        globalThis.coverExportDetails.push(options.detail ?? '');
-        return { response: 1 };
-      };
-    }, filePath);
     // A name clicks the export icon, which exports the shown view; a function exports another way, such as the menu.
-    if (typeof name === 'function') await name(); else await window.getByRole('button', { name, exact: true }).click();
-    await window.waitForFunction(() => document.querySelector('.status-bar .status')?.textContent.includes('PDF saved.'));
-    // The status may still say so from the export before: this one has saved once its file is there.
-    for (let wait = Date.now(); !await readFile(filePath).then(() => true, () => false); await new Promise((resolve) => setTimeout(resolve, 100))) {
-      if (Date.now() - wait > 60000) throw new Error('No PDF was saved at ' + filePath);
-    }
-    await window.waitForFunction(() => document.querySelector('.status-bar .status')?.textContent.includes('PDF saved.'));
-    assert.equal((await app.evaluate(() => globalThis.coverExportDetails)).some((detail) => /the format allows 0 MB/.test(detail)), expectCoverLimit);
+    const exported = await exportToPdf(app, window, filePath,
+      { answer: expectCoverLimit ? 1 : undefined, click: typeof name === 'function' ? name : () => window.getByRole('button', { name, exact: true }).click() });
+    assert.ok(exported.saved, JSON.stringify(exported));
+    assert.equal(exported.questions.some(({ detail }) => /the format allows 0 MB/.test(detail ?? '')), expectCoverLimit);
     const pdf = await PDFDocument.load(await readFile(filePath));
     assert.equal(pdf.getPageCount(), pageCount);
     const first = pdf.getPage(0);

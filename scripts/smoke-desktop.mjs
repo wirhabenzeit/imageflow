@@ -1,6 +1,6 @@
 import { packagedMacApp, packagedMacExecutable } from './mac-paths.mjs';
 import { noticesName } from './generate-notices.mjs';
-import { menuAction, exportAction, testBook } from './ui-actions.mjs';
+import { menuAction, testBook, exportToPdf } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -133,27 +133,21 @@ try {
   assert.ok(previewLines.length > 1);
 
   // Use the real IPC and exporter while giving the native dialog a deterministic destination.
-  await instance.evaluate(({ dialog }, path) => {
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
-    dialog.showMessageBox = async (_owner, options) => { globalThis.exportConfirmation = options; return { response: 0 }; };
-  }, output);
-  await exportAction(window);
+  const cancelled = await exportToPdf(instance, window, output, { answer: 0 });
+  assert.equal(cancelled.saved, false, JSON.stringify(cancelled));
   await window.locator('.export-button:not([data-exporting]):enabled').waitFor();
   await assert.rejects(readFile(output), { code: 'ENOENT' });
-  const confirmation = await instance.evaluate(() => globalThis.exportConfirmation);
+  const [confirmation] = cancelled.questions;
   assert.equal(confirmation.message, 'Export PDF with errors?');
   assert.deepEqual(confirmation.buttons, ['Cancel', 'Export Anyway']);
   assert.equal(confirmation.defaultId, 0);
   assert.match(confirmation.detail, /Page count is 2/);
-  await instance.evaluate(({ dialog, Menu }) => {
+  await instance.evaluate(({ Menu }) => {
     if (Menu.getApplicationMenu().getMenuItemById('print')) throw new Error('Separate print export still exists');
-    dialog.showMessageBox = async () => ({ response: 1 });
   });
-  await exportAction(window);
   // The short sample is invalid for printing; book-end validation can add further diagnostics.
-  await window.waitForFunction(() => document.querySelector('.status-error') ||
-    document.querySelector('.status')?.textContent?.startsWith('PDF saved'), null, { timeout: 45000 });
-  assert.match(await status.textContent(), /^PDF saved\./);
+  const exported = await exportToPdf(instance, window, output, { answer: 1 });
+  assert.ok(exported.saved, JSON.stringify(exported));
   await window.waitForFunction(() => /Book check · [1-9]\d* errors?/.test(document.querySelector('.book-check-toggle')?.getAttribute('title') ?? ''));
   await window.locator('.book-check-toggle').click();
   // A row says what it is about when it is opened.

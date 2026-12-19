@@ -1,4 +1,4 @@
-import { cp, readFile, writeFile } from 'node:fs/promises';
+import { access, cp, readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copySample } from '../desktop/sample-book.mjs';
@@ -110,6 +110,75 @@ export async function bookFindings(page) {
   const findings = checked.value.diagnostics.flatMap(({ occurrences, location, ...issue }) =>
     (occurrences ?? [location ?? {}]).map((at) => ({ ...issue, ...at })));
   return { errors: findings.filter(({ severity }) => severity === 'error'), warnings: findings.filter(({ severity }) => severity === 'warning') };
+}
+
+/**
+ * Shows each spread in turn, reads its frame with `inFrame(body, id)` and merges the findings the frames report. A frame
+ * renders one sheet (#511), so only its findings for its own spread (and any that name none) are taken, with exact counts:
+ * a finding reported twice in one render stays twice. A text that continues across spreads can make a frame report a
+ * finding for another spread, which that spread's frame must report too, so that none is dropped unseen.
+ */
+export async function readSpreads(page, ids, inFrame) {
+  const spreads = {}, own = { errors: [], warnings: [] }, foreign = [];
+  for (const id of ids) {
+    const body = page.frameLocator(await showSpread(page, id)).locator('body');
+    spreads[id] = await body.evaluate(inFrame, id);
+    const status = await body.evaluate(() => window.imageflowRenderStatus);
+    for (const list of ['errors', 'warnings']) for (const finding of status[list]) {
+      if (finding.spread === id || finding.spread === undefined) own[list].push(finding);
+      else foreign.push({ list, finding, from: id });
+    }
+  }
+  const key = ({ code, spread, box, element }) => JSON.stringify([code, spread, box, element]);
+  const lost = foreign.filter(({ list, finding }) => !own[list].some((known) => key(known) === key(finding)));
+  if (lost.length) throw new Error('A spread\'s own frame does not report what another frame says about it: ' + JSON.stringify(lost));
+  return { spreads, ...own };
+}
+
+/**
+ * Exports the book from its window to `path` and returns what came of it: `saved` (the app wrote a PDF there), `path`, the
+ * export's `errors` and `warnings` as the app got them back, `error` when the export failed, the `questions` it asked
+ * ("Export PDF with errors?") and the `notice` shown afterwards. A caller that expects a question passes the button to
+ * answer it with as `answer`; without one, a question cancels the export and fails the smoke, as the real dialog would
+ * by never being answered. `click` starts the export another way than the toolbar's Export button. The dialogs are the
+ * book's own again once the export has its result.
+ */
+export async function exportToPdf(app, page, path, { answer, click, timeout = 120000 } = {}) {
+  await app.evaluate(({ dialog, ipcMain }, { path, answer }) => {
+    const run = globalThis.exportRun = { questions: [] };
+    const dialogs = { showSaveDialog: dialog.showSaveDialog, showMessageBox: dialog.showMessageBox };
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+    dialog.showMessageBox = async (...args) => { run.questions.push(args.at(-1)); return { response: answer ?? 0 }; };
+    const channel = 'project:export';
+    // Electron keeps its invoke handlers in this private map; without it this throws, and the helper needs another way.
+    const original = ipcMain._invokeHandlers.get(channel);
+    if (!original) throw new Error('No export handler');
+    const handle = (handler) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, handler); };
+    handle(async (...args) => {
+      handle(original);
+      try { return run.result = await original(...args); }
+      catch (error) { run.result = { error: String(error) }; throw error; }
+      finally { Object.assign(dialog, dialogs); }
+    });
+  }, { path, answer });
+  if (click) await click();
+  else await exportAction(page);
+  const deadline = Date.now() + timeout;
+  let run;
+  while (!(run = await app.evaluate(() => globalThis.exportRun.result && globalThis.exportRun))) {
+    if (Date.now() > deadline) throw new Error('The export did not finish: ' + await page.locator('.status').textContent());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const { result, questions } = run;
+  if (answer === undefined && questions.length) throw new Error('The export asked a question the smoke does not expect: ' + JSON.stringify(questions.map(({ message, detail }) => ({ message, detail }))));
+  const saved = !!result.value;
+  if (saved) await access(path);
+  // The notice follows the result; a cancelled export leaves none.
+  if (saved || result.error) await page.waitForFunction((failed) => failed ? !!document.querySelector('.status-error')
+    : document.querySelector('.status')?.textContent.startsWith('PDF saved'), !!result.error);
+  await page.locator('.export-button:not([data-exporting])').waitFor();
+  return { saved, path, errors: result.value?.errors ?? [], warnings: result.value?.warnings ?? [], error: result.error, questions,
+    notice: await page.locator('.status').textContent() };
 }
 
 // Generic spread-editor regressions use this fixed book rather than depending on the evolving page starter: the
@@ -409,6 +478,23 @@ export async function bookShows(page, { since, timeout = 30000 } = {}) {
     if (Date.now() > deadline) throw new Error('The book view did not show the current book: ' + JSON.stringify(await describeBookFrames(page)));
     await new Promise((resolve) => setTimeout(resolve, 40));
   }
+}
+
+// Escape, Tab and single-line Enter can close or replace the frame a control is in on key-down. Playwright's
+// keyboard.press then waits for a key-up the gone frame never acknowledges, which hung CI on a slow runner. Send the
+// key-down to the control instead: it runs the same handler as the real key and doesn't wait on the replaced frame.
+export async function keyDown(control, combo) {
+  const key = combo.replace('Shift+', '');
+  await control.evaluate((node, { key, shiftKey }) => {
+    node.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+  }, { key, shiftKey: combo.startsWith('Shift+') });
+}
+
+// A key that closes its window can close it before Electron acknowledges the press.
+export async function pressClosing(page, key) {
+  await page.keyboard.press(key).catch((error) => {
+    if (!page.isClosed() && !error.message.includes('has been closed')) throw error;
+  });
 }
 
 // Simulate keys owned by the input method, including the final Chromium key after composition ends.

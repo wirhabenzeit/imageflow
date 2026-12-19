@@ -1,4 +1,4 @@
-import { copySpreadStarter, exportAction, nextPresentation, testBook } from './ui-actions.mjs';
+import { copySpreadStarter, nextPresentation, testBook, exportToPdf, pressClosing } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -130,19 +130,13 @@ try {
   assert.equal(await viewer.frameLocator(present).locator('.if-present-crop:visible [data-box="hero"][data-pending]').count(), 0);
   // Escape ends the presentation on key-down, so the window is gone before Playwright sends key-up.
   const ended = viewer.waitForEvent('close');
-  await viewer.keyboard.press('Escape').catch(() => {});
+  await pressClosing(viewer, 'Escape');
   await ended;
 
   // Proof export waits for the SVG image and embeds it.
   const output = join(work, 'proof.pdf');
-  await app.evaluate(({ dialog }, filePath) => {
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
-    dialog.showMessageBox = async () => ({ response: 1 });
-  }, output);
-  await exportAction(w);
-  await w.waitForFunction(() => document.querySelector('.status-error') ||
-    document.querySelector('.status')?.textContent?.startsWith('PDF saved'), null, { timeout: 120000 });
-  assert.match(await w.locator('.status').textContent(), /^PDF saved\./);
+  const exported = await exportToPdf(app, w, output);
+  assert.ok(exported.saved, JSON.stringify(exported));
   const pdf = await PDFDocument.load(await readFile(output));
   const units = status.units;
   const page = units.findIndex(({ spread, side }) => spread === 'arriving' && side === 'left');
