@@ -1,0 +1,182 @@
+import AppKit
+import ImageIO
+
+/// Downsampled sheet previews, decoded off the main thread. Only the sheets the canvas retains (visible ones and
+/// one neighbour each side) and the ones an animation pinned are kept, plus a few recently used ones.
+/// Main-actor isolated: every dictionary read and write happens on the main actor, while the ImageIO decoding
+/// itself runs on a private queue and completes on the main actor.
+@MainActor
+final class SheetImageCache {
+    static let shared = SheetImageCache()
+
+    struct Key: Hashable {
+        let itemID: UUID
+        let bucket: Int
+    }
+
+    /// Decoded widths. A sheet is decoded at the smallest one that covers its on-screen pixel width.
+    static let buckets = [256, 384, 512, 768, 1024, 1280, 1536, 2048, 2400]
+
+    private let maxEntries: Int
+    private let decodeQueue = DispatchQueue(label: "ch.wirhabenzeit.imageflow.canvas.decode", qos: .userInitiated, attributes: .concurrent)
+    private var images: [Key: CGImage] = [:]
+    private var pending: Set<Key> = []
+    /// Completions of further requests for a decode already in flight.
+    private var waiters: [Key: [() -> Void]] = [:]
+    private var lastUse: [Key: Int] = [:]
+    private var clock = 0
+    private var retainedItemIDs: Set<UUID> = []
+    /// Sheets an animation is about to show: stored when decoded and never evicted until unpinned. Ref-counted,
+    /// so one animation finishing never unpins a sheet another still-running animation depends on.
+    private var pinCounts: [UUID: Int] = [:]
+    var pinnedItemIDs: Set<UUID> { Set(pinCounts.keys) }
+
+    init(maxEntries: Int = 6) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    static func bucket(forPixelWidth width: CGFloat) -> Int {
+        buckets.first { CGFloat($0) >= max(1, width) } ?? buckets[buckets.count - 1]
+    }
+
+    /// Keeps the images of these sheets (and pinned ones) and evicts every other.
+    func retain(itemIDs: Set<UUID>) {
+        retainedItemIDs = itemIDs
+        for key in images.keys where !itemIDs.contains(key.itemID) && !pinCounts.keys.contains(key.itemID) {
+            images.removeValue(forKey: key)
+            lastUse.removeValue(forKey: key)
+        }
+    }
+
+    /// Pins these sheets for one caller at a time; every `addPins` needs a matching `removePins`.
+    func addPins(_ ids: Set<UUID>) {
+        for id in ids { pinCounts[id, default: 0] += 1 }
+    }
+
+    /// Gives back the pins of one `addPins` call. A sheet stays pinned until its last holder removes it.
+    func removePins(_ ids: Set<UUID>) {
+        for id in ids {
+            guard let count = pinCounts[id] else { continue }
+            if count > 1 {
+                pinCounts[id] = count - 1
+            } else {
+                pinCounts.removeValue(forKey: id)
+            }
+        }
+    }
+
+    func image(for key: Key) -> CGImage? {
+        guard let image = images[key] else { return nil }
+        touch(key)
+        return image
+    }
+
+    /// The cached size of this sheet closest to `bucket`, preferring larger ones. Drawn while the exact size decodes
+    /// (after a zoom or resize changes the bucket), so the sheet never falls back to a placeholder.
+    func nearestImage(for id: UUID, bucket: Int) -> CGImage? {
+        let keys = images.keys.filter { $0.itemID == id }
+        func cost(_ key: Key) -> Int { key.bucket >= bucket ? key.bucket - bucket : (bucket - key.bucket) * 4 }
+        guard let key = keys.min(by: { cost($0) < cost($1) }) else { return nil }
+        // Actively drawn fallbacks are in use: keep them fresh so the LRU does not evict them
+        // while the target bucket decodes.
+        touch(key)
+        return images[key]
+    }
+
+    /// The cached image, or nil after starting a decode; `completion` then runs on the main actor when it is ready.
+    @discardableResult
+    func request(item: SheetItem, bucket: Int, completion: @escaping () -> Void) -> CGImage? {
+        let key = Key(itemID: item.id, bucket: bucket)
+        if let image = image(for: key) { return image }
+        guard item.isReadable else { return nil }
+        if pending.contains(key) {
+            waiters[key, default: []].append(completion)
+            return nil
+        }
+        pending.insert(key)
+        let url = item.url
+        let size = Self.decodeSize(item, bucket: bucket)
+        decodeQueue.async { [weak self] in
+            let decoded = Self.decode(url: url, maxPixelSize: size)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        completion()
+                        return
+                    }
+                    self.pending.remove(key)
+                    if let decoded, self.retainedItemIDs.contains(key.itemID) || self.pinnedItemIDs.contains(key.itemID) {
+                        self.store(decoded, for: key)
+                    }
+                    completion()
+                    for waiter in self.waiters.removeValue(forKey: key) ?? [] { waiter() }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Decodes a replacement preview before it is installed, so its first frame is not a placeholder. Install it with
+    /// no suspension in between: the next draw evicts images of sheets the canvas does not show.
+    func prepareReplacement(_ item: SheetItem, pixelWidth: CGFloat) async {
+        let bucket = Self.bucket(forPixelWidth: pixelWidth)
+        let size = Self.decodeSize(item, bucket: bucket)
+        let url = item.url
+        let image: CGImage? = await withCheckedContinuation { continuation in
+            decodeQueue.async { continuation.resume(returning: Self.decode(url: url, maxPixelSize: size)) }
+        }
+        if let image { store(image, for: Key(itemID: item.id, bucket: bucket)) }
+    }
+
+    func store(_ image: CGImage, for key: Key) {
+        images[key] = image
+        touch(key)
+        // Never evict below what the canvas retains plus what animations pinned. Dropping a visible sheet's only
+        // image would make the next draw request it again, thrashing decode and eviction against each other.
+        let limit = max(maxEntries, retainedItemIDs.count) + pinnedEntryCount
+        guard images.count > limit else { return }
+        let evictable = lastUse
+            .filter { $0.key != key && !pinCounts.keys.contains($0.key.itemID) && !retainedItemIDs.contains($0.key.itemID) }
+            .sorted { $0.value < $1.value }
+        for (old, _) in evictable.prefix(images.count - limit) {
+            images.removeValue(forKey: old)
+            lastUse.removeValue(forKey: old)
+        }
+    }
+
+    private var pinnedEntryCount: Int {
+        images.keys.filter { pinCounts.keys.contains($0.itemID) }.count
+    }
+
+    private func touch(_ key: Key) {
+        clock += 1
+        lastUse[key] = clock
+    }
+
+    /// The max pixel size to hand ImageIO so the decode is `bucket` pixels wide. `kCGImageSourceThumbnailMaxPixelSize`
+    /// constrains the *longest* edge: for a portrait sheet that is its height, so the request is scaled by
+    /// `height / width` (never past the source's longest edge) to decode portrait sheets at full target width.
+    static func decodeSize(_ item: SheetItem, bucket: Int) -> Int {
+        let width = max(1, Int(item.pixelSize.width.rounded(.up)))
+        let height = max(1, Int(item.pixelSize.height.rounded(.up)))
+        guard item.pixelSize.height > item.pixelSize.width else {
+            // Landscape or square: the width is the longest edge, so the bucket caps it directly.
+            return min(bucket, width)
+        }
+        let scaled = Double(bucket) * Double(height) / Double(width)
+        return max(1, Int(min(scaled, Double(max(width, height))).rounded(.up)))
+    }
+
+    /// Pure ImageIO work, safe to run from any queue: reads no cache state.
+    private nonisolated static func decode(url: URL, maxPixelSize: Int) -> CGImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}

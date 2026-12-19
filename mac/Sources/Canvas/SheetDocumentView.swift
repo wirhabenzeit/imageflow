@@ -1,0 +1,395 @@
+import AppKit
+import QuartzCore
+
+/// The sheets of the book, drawn from `SheetImageCache`. Scrolls to a sheet without showing undecoded previews,
+/// and slides sheets to their new places after a reorder.
+final class SheetDocumentView: NSView {
+    struct ViewportAnchor {
+        let sheetIndex: Int
+        let u: CGFloat
+        let v: CGFloat
+    }
+
+    var sheets: [SheetItem] = [] {
+        didSet { needsDisplay = true }
+    }
+
+    var selection = 0 {
+        didSet { if oldValue != selection { needsDisplay = true } }
+    }
+
+    /// A click on another sheet than the selected one.
+    var onSelect: ((Int) -> Void)?
+    /// A plain click on the selected sheet, with its position as a fraction of the sheet's size.
+    var onSelectedClick: ((Int, CGPoint) -> Void)?
+    /// A smaller decoded image for jumps beyond the canvas cache. Match the exact
+    /// item ID so an edited or reordered sheet never borrows another revision.
+    var fallbackImage: ((UUID) -> CGImage?)?
+    private var clickStart: (index: Int, point: CGPoint)?
+
+    private(set) var sheetFrames: [CGRect] = []
+    /// Placeholders drawn to the screen so far. Tests check that replacing or moving previews adds none.
+    private(set) var placeholderDraws = 0
+
+    private let horizontalPadding: CGFloat = 24
+    private let verticalPadding: CGFloat = 24
+    private let sheetSpacing: CGFloat = 20
+    private let selectionOutset: CGFloat = 4
+    /// Chromium lays out its viewport in whole CSS pixels; the editor view covering a sheet must match it.
+    var integralSheetFrames = false
+
+    override var isFlipped: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // MARK: - Scrolling
+
+    /// AppKit and web views ask the enclosing views to reveal a focused rect through this. A click on a visible sheet
+    /// must never move the canvas, so only a rect entirely outside the viewport scrolls, and only far enough.
+    @discardableResult
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+        // An animated scroll is already on its way; jumping now would show the destination before it is decoded.
+        if isAnimatingScroll { return false }
+        return ensureRectVisible(rect)
+    }
+
+    /// Scrolls `rect` minimally into view if no part of it is visible. Returns whether the viewport moves.
+    @discardableResult
+    func ensureRectVisible(_ rect: NSRect, padding: CGFloat = 0, animated: Bool = false) -> Bool {
+        guard let scrollView = enclosingScrollView else { return false }
+        let clipView = scrollView.contentView
+        let visible = clipView.documentVisibleRect
+        let target = rect.insetBy(dx: -padding, dy: -padding)
+        guard visible.width > 0, visible.height > 0, !target.isEmpty, !visible.intersects(target) else { return false }
+        var origin = visible.origin
+        if target.minY >= visible.maxY {
+            origin.y = target.height >= visible.height ? target.minY : target.maxY - visible.height
+        } else if target.maxY <= visible.minY {
+            origin.y = target.height >= visible.height ? target.maxY - visible.height : target.minY
+        }
+        if target.minX >= visible.maxX {
+            origin.x = target.width >= visible.width ? target.minX : target.maxX - visible.width
+        } else if target.maxX <= visible.minX {
+            origin.x = target.width >= visible.width ? target.maxX - visible.width : target.minX
+        }
+        let constrained = clipView.constrainBoundsRect(CGRect(origin: origin, size: visible.size)).origin
+        guard abs(constrained.x - visible.origin.x) > 0.5 || abs(constrained.y - visible.origin.y) > 0.5 else { return false }
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            animateScroll(to: constrained, from: visible, clipView: clipView, scrollView: scrollView)
+        } else {
+            clipView.scroll(to: constrained)
+            scrollView.reflectScrolledClipView(clipView)
+        }
+        return true
+    }
+
+    /// Sheets an animated scroll passes over, kept decoded until it lands.
+    private var prefetchedItemIDs = Set<UUID>()
+    private var scrollGeneration = 0
+    /// The pins each running scroll animation holds in `SheetImageCache.shared`, keyed by its generation, so the
+    /// view can give them back if it deallocates before the animation completes.
+    private var heldScrollPins: [Int: Set<UUID>] = [:]
+    /// From the request until the animated scroll lands, including while its sheets decode.
+    private(set) var isAnimatingScroll = false
+
+    deinit {
+        // The pins live in the shared cache and must not outlive this view. The animation's own completion gives
+        // them back when it runs; this covers the view dying before it does.
+        let pins = heldScrollPins.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
+        guard !pins.isEmpty else { return }
+        Task { @MainActor in
+            SheetImageCache.shared.removePins(pins)
+        }
+    }
+
+    /// Decodes every sheet the animation will show first. A distance over ¾ of a viewport jumps to within that
+    /// distance of the target, then animates the rest.
+    private func animateScroll(to target: CGPoint, from visible: CGRect, clipView: NSClipView, scrollView: NSScrollView) {
+        scrollGeneration += 1
+        let generation = scrollGeneration
+        let reach = visible.height * 0.75
+        var start = visible.origin
+        if abs(target.y - start.y) > reach { start.y = target.y + (start.y < target.y ? -reach : reach) }
+        if abs(target.x - start.x) > visible.width * 0.75 { start.x = target.x }
+        let path = CGRect(origin: start, size: visible.size).union(CGRect(origin: target, size: visible.size))
+        let scale = (window?.backingScaleFactor ?? 2) * scrollView.magnification
+        let needed = sheetFrames.indices.filter { $0 < sheets.count && sheetFrames[$0].intersects(path) }
+        let cache = SheetImageCache.shared
+        let work = needed.compactMap { index -> (SheetItem, Int)? in
+            let bucket = SheetImageCache.bucket(forPixelWidth: sheetFrames[index].width * scale)
+            let item = sheets[index]
+            return cache.image(for: .init(itemID: item.id, bucket: bucket)) == nil ? (item, bucket) : nil
+        }
+        prefetchedItemIDs = Set(needed.map { sheets[$0].id })
+        // Pin the sheets the animation shows plus any still sliding from a reorder. The pins are ref-counted, so
+        // this run only ever removes its own: an overlapping scroll's or reorder's pins stay put.
+        let pins = prefetchedItemIDs.union(Set(reorderOffsets.keys.compactMap { $0 < sheets.count ? sheets[$0].id : nil }))
+        heldScrollPins[generation] = pins
+        cache.addPins(pins)
+        isAnimatingScroll = true
+        Task { @MainActor [weak self] in
+            await Self.decodeForScroll(work, cache: cache)
+            if let self, generation == self.scrollGeneration {
+                if start != clipView.bounds.origin {
+                    clipView.scroll(to: start)
+                    scrollView.reflectScrolledClipView(clipView)
+                }
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = Self.motionDuration
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    clipView.animator().setBoundsOrigin(target)
+                }, completionHandler: { [weak self] in
+                    MainActor.assumeIsolated {
+                        if let self, generation == self.scrollGeneration {
+                            scrollView.reflectScrolledClipView(clipView)
+                            self.prefetchedItemIDs = []
+                            self.isAnimatingScroll = false
+                        }
+                        if let self { self.heldScrollPins[generation] = nil }
+                        // Give the pins back even if the view is gone or a newer scroll superseded this one:
+                        // they live in the shared cache, and nobody else would unpin them.
+                        cache.removePins(pins)
+                    }
+                })
+            } else {
+                // No view left to run the animation, or a newer scroll superseded it: unpin right away.
+                if let self { self.heldScrollPins[generation] = nil }
+                cache.removePins(pins)
+            }
+        }
+    }
+
+    /// Starts every missing sheet's decode at once and returns when each is ready (decoded, cached already or
+    /// unreadable), so the animation can begin as soon as its whole path can be drawn.
+    private static func decodeForScroll(_ work: [(SheetItem, Int)], cache: SheetImageCache) async {
+        await withTaskGroup(of: Void.self) { group in
+            for (item, bucket) in work {
+                group.addTask {
+                    await Self.awaitDecoded(item, bucket: bucket, cache: cache)
+                }
+            }
+        }
+    }
+
+    private static func awaitDecoded(_ item: SheetItem, bucket: Int, cache: SheetImageCache) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var finished = false
+            let image = cache.request(item: item, bucket: bucket) {
+                if !finished { finished = true; done.resume() }
+            }
+            // Cached already, or unreadable: no completion follows.
+            if !finished && (image != nil || !item.isReadable) { finished = true; done.resume() }
+        }
+    }
+
+    // MARK: - Reorder animation
+
+    static let motionDuration: CFTimeInterval = 0.3
+    /// Offset from each sheet's frame to where it was before a reorder, keyed by its new index.
+    private var reorderOffsets: [Int: CGPoint] = [:]
+    private var reorderStarted: CFTimeInterval = 0
+    private var reorderTimer: Timer?
+    var isAnimatingReorder: Bool { !reorderOffsets.isEmpty }
+
+    /// Slides sheets from where they were in `previous` (sheet IDs in their old order) to their frames. A reorder
+    /// keeps every sheet's size, so a sheet's old position is the frame now at its old index.
+    func animateReorder(from previous: [UUID]) {
+        var oldIndex: [UUID: Int] = [:]
+        for (index, id) in previous.enumerated() where oldIndex[id] == nil { oldIndex[id] = index }
+        var offsets: [Int: CGPoint] = [:]
+        for (index, sheet) in sheets.enumerated() where index < sheetFrames.count {
+            guard let old = oldIndex[sheet.id], old != index, old < sheetFrames.count,
+                  sheetFrames[old].size == sheetFrames[index].size else { continue }
+            offsets[index] = CGPoint(x: sheetFrames[old].minX - sheetFrames[index].minX,
+                                     y: sheetFrames[old].minY - sheetFrames[index].minY)
+        }
+        reorderTimer?.invalidate()
+        reorderTimer = nil
+        reorderOffsets = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? [:] : offsets
+        needsDisplay = true
+        guard !reorderOffsets.isEmpty else { return }
+        reorderStarted = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 120.0, target: self, selector: #selector(reorderTick), userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        reorderTimer = timer
+    }
+
+    @objc private func reorderTick() {
+        if CACurrentMediaTime() - reorderStarted >= Self.motionDuration {
+            reorderTimer?.invalidate()
+            reorderTimer = nil
+            reorderOffsets = [:]
+        }
+        needsDisplay = true
+    }
+
+    /// Where a sheet is drawn: its frame, or on its way there during a reorder (ease-out cubic).
+    func displayFrame(_ index: Int) -> NSRect {
+        let frame = sheetFrames[index]
+        guard let offset = reorderOffsets[index] else { return frame }
+        let t = min(1, max(0, (CACurrentMediaTime() - reorderStarted) / Self.motionDuration))
+        let remaining = CGFloat(pow(1 - t, 3))
+        return frame.offsetBy(dx: offset.x * remaining, dy: offset.y * remaining)
+    }
+
+    // MARK: - Layout
+
+    @discardableResult
+    func layoutSheets(width: CGFloat) -> Bool {
+        guard width >= 1 else { return false }
+        let available = max(width - horizontalPadding * 2, 1)
+        var frames: [CGRect] = []
+        var y = verticalPadding
+        for sheet in sheets {
+            let natural = available / sheet.aspectRatio
+            let height = integralSheetFrames ? natural.rounded() : natural
+            frames.append(CGRect(x: horizontalPadding, y: y, width: available, height: height))
+            y += height + sheetSpacing
+        }
+        if !sheets.isEmpty { y -= sheetSpacing }
+        let size = CGSize(width: width, height: max(y + verticalPadding, 1))
+        guard frames != sheetFrames || bounds.size != size else { return false }
+        sheetFrames = frames
+        if bounds.size != size { setFrameSize(size) }
+        needsDisplay = true
+        return true
+    }
+
+    func viewportAnchor(in scrollView: NSScrollView) -> ViewportAnchor? {
+        let visible = scrollView.contentView.documentVisibleRect
+        guard !sheetFrames.isEmpty, visible.width > 0, visible.height > 0 else { return nil }
+        let point = CGPoint(x: visible.midX, y: visible.midY)
+        let index = sheetFrames.lastIndex { $0.minY <= point.y } ?? 0
+        let frame = sheetFrames[index]
+        return ViewportAnchor(sheetIndex: index,
+                              u: frame.width > 0 ? (point.x - frame.minX) / frame.width : 0,
+                              v: frame.height > 0 ? (point.y - frame.minY) / frame.height : 0)
+    }
+
+    func restoreViewport(_ anchor: ViewportAnchor, in scrollView: NSScrollView) {
+        guard !sheetFrames.isEmpty else { return }
+        let frame = sheetFrames[min(max(anchor.sheetIndex, 0), sheetFrames.count - 1)]
+        let point = CGPoint(x: frame.minX + anchor.u * frame.width, y: frame.minY + anchor.v * frame.height)
+        let clipView = scrollView.contentView
+        let visible = clipView.documentVisibleRect
+        guard visible.width > 0, visible.height > 0 else { return }
+        let proposed = CGRect(x: point.x - visible.width / 2, y: point.y - visible.height / 2,
+                              width: visible.width, height: visible.height)
+        clipView.scroll(to: clipView.constrainBoundsRect(proposed).origin)
+        scrollView.reflectScrolledClipView(clipView)
+    }
+
+    // MARK: - Mouse
+
+    override func mouseDown(with event: NSEvent) {
+        clickStart = nil
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = sheetFrames.firstIndex(where: { $0.contains(point) }), index < sheets.count else { return }
+        if index != selection {
+            onSelect?(index)
+        } else if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            clickStart = (index, point)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = clickStart else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if hypot(point.x - start.point.x, point.y - start.point.y) > 4 { clickStart = nil }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { clickStart = nil }
+        guard let start = clickStart, selection == start.index, sheetFrames.indices.contains(selection) else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let rect = sheetFrames[selection]
+        guard rect.contains(point), hypot(point.x - start.point.x, point.y - start.point.y) <= 4 else { return }
+        onSelectedClick?(selection, CGPoint(x: (point.x - rect.minX) / rect.width, y: (point.y - rect.minY) / rect.height))
+    }
+
+    // MARK: - Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        let visible = visibleRect
+        let dirty = dirtyRect.intersection(visible)
+        guard !dirty.isEmpty else { return }
+        let cache = SheetImageCache.shared
+        let pixelScale = (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+            * (enclosingScrollView?.magnification ?? 1)
+        let count = min(sheets.count, sheetFrames.count)
+
+        // Keep the visible sheets, one neighbour each side and every sheet sliding across the screen; evict the rest.
+        var keep = Set<Int>()
+        let shown = (0..<count).filter { sheetFrames[$0].intersects(visible) }
+        if let first = shown.first, let last = shown.last {
+            keep.formUnion(max(0, first - 1)...min(count - 1, last + 1))
+        }
+        for index in reorderOffsets.keys where index < count && displayFrame(index).intersects(visible) {
+            keep.insert(index)
+        }
+        cache.retain(itemIDs: Set(keep.map { sheets[$0].id }).union(prefetchedItemIDs))
+        // Ask for every missing visible sheet once and remember which keys are now in flight, so the drawing
+        // pass below does not request the same sheet a second time.
+        var requested = Set<SheetImageCache.Key>()
+        for index in keep.sorted() where sheetFrames[index].width > 0 {
+            let bucket = SheetImageCache.bucket(forPixelWidth: sheetFrames[index].width * pixelScale)
+            let key = SheetImageCache.Key(itemID: sheets[index].id, bucket: bucket)
+            if cache.image(for: key) == nil {
+                requested.insert(key)
+                requestThumbnail(index: index, bucket: bucket)
+            }
+        }
+
+        // Sliding sheets draw last, the farthest-travelling on top.
+        let order = (0..<count).sorted { a, b in
+            let da = reorderOffsets[a].map { hypot($0.x, $0.y) } ?? -1
+            let db = reorderOffsets[b].map { hypot($0.x, $0.y) } ?? -1
+            return da == db ? a < b : da < db
+        }
+        for index in order {
+            let sheet = sheets[index]
+            let frame = displayFrame(index)
+            let highlight = frame.insetBy(dx: -selectionOutset, dy: -selectionOutset)
+            guard (index == selection ? highlight : frame).intersects(dirty) else { continue }
+            let bucket = SheetImageCache.bucket(forPixelWidth: frame.width * pixelScale)
+            let key = SheetImageCache.Key(itemID: sheet.id, bucket: bucket)
+            if let image = cache.image(for: key)
+                ?? (requested.contains(key) ? nil : requestThumbnail(index: index, bucket: bucket))
+                ?? cache.nearestImage(for: sheet.id, bucket: bucket)
+                ?? fallbackImage?(sheet.id) {
+                drawThumbnail(image, in: frame)
+            } else {
+                if NSGraphicsContext.current?.isDrawingToScreen == true { placeholderDraws += 1 }
+                NSColor.quaternaryLabelColor.setFill()
+                NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
+            }
+            if index == selection {
+                let path = NSBezierPath(roundedRect: highlight, xRadius: 8, yRadius: 8)
+                path.lineWidth = 3
+                NSColor.controlAccentColor.setStroke()
+                path.stroke()
+            }
+        }
+    }
+
+    @discardableResult
+    private func requestThumbnail(index: Int, bucket: Int) -> CGImage? {
+        guard sheets.indices.contains(index), sheetFrames.indices.contains(index) else { return nil }
+        let item = sheets[index]
+        return SheetImageCache.shared.request(item: item, bucket: bucket) { [weak self] in
+            guard let self, self.sheets.indices.contains(index), self.sheetFrames.indices.contains(index),
+                  self.sheets[index].id == item.id else { return }
+            self.setNeedsDisplay(self.displayFrame(index).insetBy(dx: -self.selectionOutset, dy: -self.selectionOutset))
+        }
+    }
+
+    private func drawThumbnail(_ image: CGImage, in frame: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.interpolationQuality = .high
+        context.translateBy(x: frame.minX, y: frame.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(origin: .zero, size: frame.size))
+        context.restoreGState()
+    }
+}

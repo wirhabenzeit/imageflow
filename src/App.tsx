@@ -9,7 +9,7 @@ import { boxDeclaration, takePhotoOut } from './photo-sets';
 import { leavesEditorAlone } from './agent-footprint';
 import type { AgentFootprint } from './agent-footprint';
 import { coverLayoutsFor, coverPlaceholderHeight, resolveCover } from './cover';
-import { storedCover, withDefaultCover } from './default-cover';
+import { coverLayoutsOffered, storedCover, withDefaultCover } from './default-cover';
 import { sheetTemplate } from './cover-sheet';
 import { CoverGuides } from './CoverGuides';
 import type { PageSide } from './project';
@@ -106,6 +106,8 @@ import { useToolbarDrag } from './useToolbarDrag';
 import { openMarkdown } from './markdown-open';
 import { isTextField } from './text-focus';
 import { BookTitle } from './BookTitle';
+import { COVER_SPREAD_ID, EMBEDDED_EDITOR_GLOBAL, EMBEDDED_EDITOR_READY_EVENT, EmbeddedEditorError, embeddedSheetIds, embeddedSheetIndex, finishEmbeddedEdits } from './embedded-editor';
+import type { CommittedRevision, EmbeddedEditor, EmbeddedFinishRef, EmbeddedSpreadInfo, EmbeddedSpreadOptions } from './embedded-editor';
 
 const noSurfaces: readonly HostSurface[] = [];
 type Owner = { page?: PageSide; type: 'photo' | 'markdown' | 'element'; id: string };
@@ -200,6 +202,7 @@ export function App() {
   // component pickers, which the panel replaces by their fallbacks (ADR 0016).
   // Read once: each call across the context bridge returns a new array, which would rebuild every memo that depends on it.
   const [hostWithout] = useState(() => api?.hostWithout() ?? noSurfaces);
+  const embeddedMode = !!(window as unknown as { __imageflowHost?: { embedded?: boolean } }).__imageflowHost?.embedded;
   const [inspectorHost, setInspectorHost] = useState<HTMLElement | null>(null);
   const [resizing, setResizing] = useState(false);
   const { panels, bottomMaximum, toggle: togglePanelState, show: showPanelState, resize: resizePanelState,
@@ -236,6 +239,24 @@ export function App() {
   }, [savedSummary, template]);
   // Whether the exterior cover, the book's first sheet when its format has one, is the selected sheet.
   const [coverPicked, setCoverPicked] = useState(false);
+  const spreadIdRef = useRef(spreadId);
+  const coverPickedRef = useRef(coverPicked);
+  spreadIdRef.current = spreadId;
+  coverPickedRef.current = coverPicked;
+  // Embedded editor lifecycle (see src/embedded-editor.ts): explicit handles for every active editor's flush, and
+  // waits that resolve when React's real editing state and live sheet satisfy a lifecycle operation.
+  const finishRefs = useRef<{ element: EmbeddedFinishRef; inline: EmbeddedFinishRef; popover: EmbeddedFinishRef; crop: EmbeddedFinishRef }>({
+    element: { current: null }, inline: { current: null }, popover: { current: null }, crop: { current: null },
+  });
+  const queueFailures = useRef<string[]>([]);
+  const lifecycleDisposed = useRef(false);
+  const lifecycleWaiters = useRef<Array<{ check: () => boolean; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>>([]);
+  const embeddedActionsRef = useRef<EmbeddedEditor | null>(null);
+  // The one stable editor object registered on the window for a mount: it forwards to whichever actions object the
+  // latest render holds, and `dispose()` recognizes it by identity.
+  const embeddedGlobalRef = useRef<EmbeddedEditor | null>(null);
+  const selectRef = useRef<(id: string, scroll?: boolean, side?: PageSide) => void>(() => {});
+  const coverGeometryRef = useRef<boolean>(false);
   const [render, setRender] = useState<RenderStatus>();
   (window as unknown as { imageflowBookStatus?: RenderStatus }).imageflowBookStatus = render;
   const [reload, setReload] = useState<'loading' | 'rendering' | { error: string }>();
@@ -312,6 +333,8 @@ export function App() {
   // each layout has its own crop. `saved` holds the project id the last crop edit started from; after the photo is
   // deselected, `settling` keeps its overlay until the book has re-rendered, so the frame does not flash back.
   const [cropping, setCropping] = useState<{ page?: PageSide; spread: string; box: string; layout: string; saved?: string; settling?: string }>();
+  const croppingRef = useRef<typeof cropping>(undefined);
+  croppingRef.current = cropping;
   // The unsaved placement of a crop gesture on a box the template draws with a render callback, which the book view draws.
   const [cropPreview, setCropPreview] = useState<CropPreview>();
   // A template-supplied editor that is open: an element's, or a document editor opened from a spread.
@@ -320,6 +343,9 @@ export function App() {
   const [inlineShown, setInlineShown] = useState(false);
   // An inline editor that has closed stays over the page until the book shows its artwork again, so nothing flickers.
   const [leavingEditor, setLeavingEditor] = useState<OpenEditor>();
+  // Read by the embedded lifecycle after its async flushes, when the closure's `leavingEditor` would be stale.
+  const leavingRef = useRef<typeof leavingEditor>(undefined);
+  leavingRef.current = leavingEditor;
   const [showGuides, setShowGuides] = useState(false);
   const [highlight, setHighlight] = useState<string>();
   const [dropTarget, setDropTarget] = useState<string>();
@@ -754,7 +780,9 @@ export function App() {
       try {
         await task();
       } catch (error) {
-        setError(error instanceof Error ? error.message : 'ImageFlow could not complete the request.');
+        const message = error instanceof Error ? error.message : 'ImageFlow could not complete the request.';
+        if (embeddedMode) queueFailures.current.push(message);
+        setError(message);
       } finally {
         setBusy('');
         setExporting(false);
@@ -776,7 +804,15 @@ export function App() {
       await agentSettled();
       const before = current.current;
       if (!api || !before || agentLocked.current || reloading.current || generation !== inputGeneration.current ||
-          (canvasId && (before.id !== canvasId || readyId.current !== canvasId))) return;
+          (canvasId && (before.id !== canvasId || readyId.current !== canvasId))) {
+        if (embeddedMode) queueFailures.current.push(!before ? 'The editor has no open book.'
+          : !api ? 'The editor API is not available.'
+            : agentLocked.current ? 'The book is being changed by an agent.'
+              : reloading.current ? 'The book is reloading; the change was not saved.'
+                : generation !== inputGeneration.current ? 'The book changed while the edit was queued; the change was not saved.'
+                  : 'The book preview was updating; the change was not saved.');
+        return;
+      }
       // The change sees the cover the book shows (withDefaultCover) and a format it switches to gets that format's. What it
       // leaves as the saved book completes to is not written: no `cover` key, no schema bump, and no change on its own account.
       const files = structuredClone({ project: template ? withDefaultCover(before.project, template) : before.project, photoIndex: before.photoIndex });
@@ -794,6 +830,10 @@ export function App() {
       try { result = await persist(() => api.saveProject(before.id, files, label)); }
       finally { if (structural) setPendingSpreads((pending) => pending?.base === before.id ? undefined : pending); }
       if ('error' in result) throw new Error(result.error);
+      // A save that committed supersedes an earlier interactive failure that has since been recovered from (the
+      // retry of a failed field, say): a later finishEditing() or openSpread() must not report an error the book
+      // has already moved past. A failure nothing has superseded stays, so it is still reported.
+      if (embeddedMode) queueFailures.current.splice(0);
       if (current.current !== before) return;
       adopt(result.value, false, selected);
       setNotice((typeof notice === 'function' ? notice() : notice) ?? '');
@@ -802,7 +842,8 @@ export function App() {
   }
 
   function editCanvas(change: Edit, notice?: string | (() => string)) {
-    if (summary && readyId.current === summary.id) edit(change, notice, undefined, summary.id);
+    if (summary && readyId.current === summary.id) return edit(change, notice, undefined, summary.id);
+    return Promise.resolve(false);
   }
 
   function undo(direction: 'undo' | 'redo') {
@@ -1810,6 +1851,11 @@ export function App() {
   const keepInline = heldCurrent && !reload && render?.state !== 'error';
   const inline = resumeInline ? liveInline : editing?.held ?? liveInline;
   const textInline = !!(editing?.text && !editing.panel && inline);
+  // A text editor holds the target it opened with, but sits where the node is now: the zoom it is scaled by is
+  // live, so its stale position would drift off the text after the canvas is zoomed or resized.
+  function inlineTextTarget(held: Target, live: Target | undefined): Target {
+    return live ? { ...held, x: live.x, y: live.y, width: live.width, height: live.height } : held;
+  }
   const [textShown, setTextShown] = useState(false);
   function holdInlineEditor() {
     if (editing && !editing.held && liveInline) setEditing({ ...editing, held: liveInline });
@@ -1848,7 +1894,7 @@ export function App() {
   }
   // The same for the spread an inline editor is open on, and only while it shows the layout it opened in.
   function changeSpreadInline(update: (spread: SpreadState) => void, notice?: string) {
-    editInline(({ project }) => {
+    return editInline(({ project }) => {
       const sheet = sheetIn(project, liveInline?.spread.id);
       const state = editableSpread(sheet, liveInline?.target.page);
       if (state) { update(state); keepSets(sheet, liveInline?.target.page, state); }
@@ -1861,8 +1907,8 @@ export function App() {
   }
 
   function editInline(change: Edit, notice?: string) {
-    if (!liveInline || (editing?.held && !resumeInline && !keepInline)) return;
-    edit((files) => {
+    if (!liveInline || (editing?.held && !resumeInline && !keepInline)) return Promise.resolve(false);
+    return edit((files) => {
       const active = sheetIn(files.project, liveInline.spread.id);
       if (editableSpread(active, liveInline.target.page)?.definition === scopeSpread(liveInline.spread, liveInline.target.page)?.definition) change(files);
     }, notice);
@@ -1929,6 +1975,8 @@ export function App() {
   const [captionRequest, setCaptionRequest] = useState<{ spread: string; box: string; page?: PageSide; at: number }>();
   const captionAsked = (spread: string, box: string, page?: PageSide) =>
     captionRequest && captionRequest.spread === spread && captionRequest.box === box && captionRequest.page === page ? captionRequest.at : undefined;
+  const askCaption = (spread: string, box: string, page?: PageSide) =>
+    setCaptionRequest(last => ({ spread, box, page, at: (last?.at ?? 0) + 1 }));
   // A request belongs to the editor it opened: once another box or nothing is edited, a later return to the box opens
   // its caption only when asked again.
   const editedBox = cropping ? [cropping.spread, cropping.box, cropping.page] : editing?.owner?.type === 'photo' ? [editing.spread, editing.owner.id, editing.page] : undefined;
@@ -1948,9 +1996,9 @@ export function App() {
   }
   // Saves the caption of the photo in a box. `layout` is the one the box was shown in: another has other settings.
   function saveCaption(at: { spread: string; box: string; page?: PageSide; layout: string }, photo: string, caption: string) {
-    if (!summary) return;
+    if (!summary) return Promise.resolve(false);
     const parameters = boxDeclaration(templateOf(at.spread)?.spreads[at.layout], scopeSpread(sheetById(at.spread), at.page), at.box, { beyondMax: true })?.parameters;
-    void edit(captionEdit(summary, photo, caption, parameters && { parameters, find: ({ project }) => {
+    return edit(captionEdit(summary, photo, caption, parameters && { parameters, find: ({ project }) => {
       const state = editableSpread(sheetIn(project, at.spread), at.page);
       return state?.definition === at.layout ? state.boxes[at.box] : undefined;
     } }), 'Caption updated');
@@ -2037,14 +2085,14 @@ export function App() {
   // so an unchanged crop saves nothing.
   function saveCrop(placement: Placement, notice = 'Crop updated') {
     if (!cropping || cropping.settling || !cropFrame || !cropPhoto || !summary || reloading.current ||
-        generation !== inputGeneration.current) return;
+        generation !== inputGeneration.current) return Promise.resolve(false);
     const size = cropSize;
-    if (!size) return;
+    if (!size) return Promise.resolve(false);
     const aspect = cropFrame.width / cropFrame.height;
     const normal = (value: Placement) => JSON.stringify(placementOf(getCrop(size, value, aspect), value.zoom));
     const fits = normal(placement) === normal(centered);
     const { spread, box, layout, page } = cropping;
-    edit(({ project }) => {
+    const saving = edit(({ project }) => {
       const state = editableSpread(sheetIn(project, spread), page);
       const target = state?.boxes[box];
       // Repeated crop edits can queue while an earlier crop renders. Check that this is still the same photo and layout.
@@ -2052,6 +2100,7 @@ export function App() {
       setPlacement(target, layout, fits ? centered : placement);
     }, notice);
     setCropping({ ...cropping, saved: summary.id });
+    return saving;
   }
   // Backspace or Delete on a selected photo (UI-020): the box is emptied as by Remove photo, and the selection ends. The
   // photo stays in the book, unplaced; the caption stays with it.
@@ -2585,7 +2634,9 @@ export function App() {
   // Keep the layout picker mounted underneath the selection so returning to the page preserves
   // its previews, scroll position and expanded sections. A hidden inspector uses the canvas controls.
   // Temporary previews must never reparent a live editor; an Inspector pinned in Focus Mode is expanded and hosts it.
-  const editorDock = rightPanel.expanded && !selectedSource ? inspectorHost : null;
+  // The native Mac shell hides the page's own inspector (it draws a native one), so editors docked there would be
+  // mounted but invisible (#540): inside it they always take their on-canvas presentation.
+  const editorDock = !embeddedMode && rightPanel.expanded && !selectedSource ? inspectorHost : null;
   const dock = currentContent ? editorDock : null;
   // The box's own parameters as the model describes them, for the layout the crop was opened in (a layout changed under
   // it ends the crop: the settings are not drawn for another one meanwhile).
@@ -2642,6 +2693,254 @@ export function App() {
         </HeldPicker>)}
         edit={editFromPanel} highlight={setHighlight} select={selectFromPanel} compact={inspectorCompact} />),
     [inspectorCompact, summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, panelModel, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource, hostWithout]);
+
+  // ── Embedded editor lifecycle ────────────────────────────────────────────────────────────────────────────────
+  // The native shell's bridge calls the global registered below. React owns the selection, the active editors and
+  // the save queue; the bridge only transports requests and reports their results.
+  function notifyEmbeddedWaiters() {
+    if (!lifecycleWaiters.current.length) return;
+    const remaining: typeof lifecycleWaiters.current = [];
+    for (const waiter of [...lifecycleWaiters.current]) {
+      let ready = false;
+      try { ready = waiter.check(); } catch (error) {
+        clearTimeout(waiter.timer);
+        waiter.reject(error instanceof Error ? error : new Error(String(error)));
+        continue;
+      }
+      if (ready) {
+        clearTimeout(waiter.timer);
+        waiter.resolve();
+      } else if (lifecycleWaiters.current.includes(waiter)) remaining.push(waiter);
+    }
+    lifecycleWaiters.current = remaining;
+  }
+  function waitForEmbedded(check: () => boolean, timeout: number, label: string) {
+    if (lifecycleDisposed.current) return Promise.reject(new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id));
+    try { if (check()) return Promise.resolve(); } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    return new Promise<void>((resolve, reject) => {
+      const waiter = {
+        check, resolve, reject,
+        timer: setTimeout(() => {
+          lifecycleWaiters.current = lifecycleWaiters.current.filter((entry) => entry !== waiter);
+          reject(new EmbeddedEditorError('Timed out after ' + timeout + ' ms waiting for ' + label + '.', 'timeout', current.current?.id));
+        }, timeout),
+      };
+      lifecycleWaiters.current.push(waiter);
+    });
+  }
+  function embeddedSelectedSpread() {
+    return coverPickedRef.current ? COVER_SPREAD_ID : spreadIdRef.current || null;
+  }
+  async function drainEmbeddedQueue() {
+    for (;;) {
+      const pending = queue.current;
+      await pending;
+      if (pending === queue.current && pendingTasks.current === 0) break;
+    }
+    if (reloading.current && !reloadFailed.current) await reloadSettled();
+  }
+  async function finishEmbeddedEditingNow(): Promise<CommittedRevision> {
+    if (lifecycleDisposed.current) throw new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
+    if (!current.current) await waitForEmbedded(() => !!current.current, 30000, 'the book to load');
+    const flush: (() => Promise<void>)[] = [];
+    for (const ref of [finishRefs.current.element, finishRefs.current.inline, finishRefs.current.popover, finishRefs.current.crop]) {
+      if (ref.current) flush.push(ref.current);
+    }
+    const result = await finishEmbeddedEdits({
+      flush,
+      drain: async () => {
+        await drainEmbeddedQueue();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      },
+      takeFailures: () => queueFailures.current.splice(0),
+      committed: () => {
+        const book = current.current;
+        if (!book) throw new EmbeddedEditorError('The editor has no open book.', 'invalid');
+        const spread = embeddedSelectedSpread();
+        return { revision: book.id, spreadId: spread, sheet: spread === null ? null : embeddedSheetIndex(shownProject(book.project), spread, coverIsSheet(book.project)) ?? null };
+      },
+    });
+    // A crop overlay that was waiting for its re-render to settle still owns `liveSpread`; finish closes it too.
+    if (croppingRef.current) setCropping(undefined);
+    return result;
+  }
+  async function syncEmbeddedRevision(revision: string, force: boolean) {
+    if (lifecycleDisposed.current) throw new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
+    if (typeof revision !== 'string' || !revision) throw new EmbeddedEditorError('revision must be a non-empty string.', 'invalid');
+    if (!current.current) await waitForEmbedded(() => !!current.current, 30000, 'the book to load');
+    const book = current.current;
+    if (!book) throw new EmbeddedEditorError('The editor has no open book.', 'invalid');
+    if (book.id !== revision) {
+      if (!api) throw new EmbeddedEditorError('The editor API is not available.', 'reload-failed', book.id);
+      const result = await api.currentProject();
+      if ('error' in result) throw new EmbeddedEditorError(result.error, 'reload-failed', current.current?.id);
+      if (result.value.id !== revision) {
+        throw new EmbeddedEditorError('The open book is at revision ' + result.value.id + ', not ' + revision + '.', 'reload-failed', current.current?.id ?? result.value.id);
+      }
+      beginReload();
+      adoptReload(result.value);
+    } else if (force) {
+      // The same revision renders again in a fresh live frame. Its readiness is accepted through the candidate
+      // session, which a failed render before this reset (`bookStatus`), so set it before the frame mounts: left
+      // unset, the fresh frame's ready report would be dropped and the reload would never settle.
+      candidateId.current = revision;
+      liveReadyRef.current = undefined;
+      setLiveReady(undefined);
+      setReload(undefined);
+      setReloadEpoch((value) => value + 1);
+    }
+  }
+  // The book as the editor shows it: a format that offers a cover has one, though the saved book may not hold it yet.
+  // Read through a ref: the lifecycle's waits outlive the render that started them, and the template arrives with the
+  // first render report.
+  const embeddedTemplate = useRef(template);
+  embeddedTemplate.current = template;
+  const shownProject = <P extends ProjectSummary['project']>(project: P) =>
+    embeddedTemplate.current ? withDefaultCover(project, embeddedTemplate.current) : project;
+  // The cover is a sheet of the book only where its format offers one: a cover kept from another format is not.
+  const coverIsSheet = (project: { format?: string }) => !embeddedTemplate.current || Object.keys(coverLayoutsOffered(project, embeddedTemplate.current)).length > 0;
+  async function openEmbeddedSpread(spreadId: string, options?: EmbeddedSpreadOptions): Promise<EmbeddedSpreadInfo> {
+    if (lifecycleDisposed.current) throw new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
+    if (typeof spreadId !== 'string' || !spreadId) throw new EmbeddedEditorError('spreadId must be a non-empty string.', 'invalid');
+    if (options?.revision !== undefined && (typeof options.revision !== 'string' || !options.revision)) {
+      throw new EmbeddedEditorError('revision must be a non-empty string.', 'invalid');
+    }
+    if (!current.current) await waitForEmbedded(() => !!current.current, 30000, 'the book to load');
+    // Flush the open editors before syncing the revision: the reload another revision starts would unmount them
+    // with their drafts (`beginReload` clears the canvas editors) and refuse their saves while it runs.
+    await finishEmbeddedEditingNow();
+    if (options?.revision !== undefined) await syncEmbeddedRevision(options.revision, false);
+    // Whether the book has a cover is known once its template is: until the first render reports it, the saved book
+    // may not hold the cover it shows.
+    if (spreadId === COVER_SPREAD_ID && !embeddedTemplate.current) {
+      await waitForEmbedded(() => !!embeddedTemplate.current, 30000, 'the template to load');
+    }
+    let book = current.current;
+    if (!book) throw new EmbeddedEditorError('The editor has no open book.', 'invalid');
+    if (embeddedSheetIndex(shownProject(book.project), spreadId, coverIsSheet(book.project)) === undefined) {
+      throw new EmbeddedEditorError('Spread ' + JSON.stringify(spreadId) + ' does not exist in the open book.', 'invalid');
+    }
+    // An inline editor that just finished keeps `liveSpread` on its spread while it animates away (up to 800 ms):
+    // the sheet being opened must not wait that out before its own live frame mounts.
+    const leaving = leavingRef.current;
+    if (leaving && leaving.spread !== spreadId) {
+      setElementEditor((open) => open === leaving ? undefined : open);
+      setLeavingEditor(undefined);
+    }
+    if (spreadId === COVER_SPREAD_ID && !coverGeometryRef.current) {
+      await waitForEmbedded(() => coverGeometryRef.current, 30000, 'the cover to be ready');
+    }
+    selectRef.current(spreadId, false);
+    await waitForEmbedded(() => {
+      const now = current.current;
+      if (!now) return false;
+      const selected = embeddedSelectedSpread();
+      const ready = liveReadyRef.current;
+      return selected === spreadId && !!ready && ready.spread === spreadId && ready.project === now.id &&
+        embeddedSheetIndex(shownProject(now.project), spreadId, coverIsSheet(now.project)) !== undefined;
+    }, 60000, 'the spread ' + JSON.stringify(spreadId) + ' to become ready');
+    book = current.current!;
+    return { spreadId, sheet: embeddedSheetIndex(shownProject(book.project), spreadId, coverIsSheet(book.project)) ?? null, revision: book.id, geometry: null };
+  }
+  async function reloadEmbeddedSpread(revision: string): Promise<EmbeddedSpreadInfo> {
+    if (lifecycleDisposed.current) throw new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
+    if (typeof revision !== 'string' || !revision) throw new EmbeddedEditorError('revision must be a non-empty string.', 'invalid');
+    if (!current.current) await waitForEmbedded(() => !!current.current, 30000, 'the book to load');
+    await syncEmbeddedRevision(revision, true);
+    let book = current.current;
+    if (!book) throw new EmbeddedEditorError('The editor has no open book.', 'invalid');
+    let target = embeddedSelectedSpread();
+    if (!target || embeddedSheetIndex(shownProject(book.project), target, coverIsSheet(book.project)) === undefined) {
+      target = embeddedSheetIds(shownProject(book.project), coverIsSheet(book.project))[0] ?? null;
+      if (!target) throw new EmbeddedEditorError('The open book has no sheets.', 'reload-failed', book.id);
+      if (target === COVER_SPREAD_ID && !coverGeometryRef.current) await waitForEmbedded(() => coverGeometryRef.current, 30000, 'the cover to be ready');
+      // The selected sheet is gone, and with it the editors still open on it: they would keep `liveSpread`
+      // pinned to a sheet that no longer renders, so the fallback sheet's frame would never become ready.
+      setEditing(undefined);
+      setElementEditor(undefined);
+      setLeavingEditor(undefined);
+      setCropping(undefined);
+      selectRef.current(target, false);
+    }
+    // An inline editor still animating away on another sheet also pins the live frame to it; the reload waits for
+    // `target` and must not wait that animation out.
+    const leaving = leavingRef.current;
+    if (leaving && leaving.spread !== target) {
+      setElementEditor((open) => open === leaving ? undefined : open);
+      setLeavingEditor(undefined);
+    }
+    const expected = target;
+    await waitForEmbedded(() => {
+      const now = current.current;
+      if (!now) return false;
+      const ready = liveReadyRef.current;
+      return embeddedSelectedSpread() === expected && !!ready && ready.spread === expected && ready.project === now.id &&
+        embeddedSheetIndex(shownProject(now.project), expected, coverIsSheet(now.project)) !== undefined;
+    }, 60000, 'revision ' + revision + ' to become ready');
+    book = current.current!;
+    return { spreadId: expected, sheet: embeddedSheetIndex(shownProject(book.project), expected, coverIsSheet(book.project)) ?? null, revision: book.id, geometry: null };
+  }
+  async function disposeEmbeddedEditor() {
+    if (lifecycleDisposed.current) return;
+    lifecycleDisposed.current = true;
+    const error = new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
+    for (const waiter of lifecycleWaiters.current.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+    // The globals hold the one stable wrapper the mount registered, not the actions object of whichever render is
+    // current: comparing against that would leave the host with a disposed editor after any re-render.
+    const host = window as unknown as Record<string, unknown>;
+    if (host[EMBEDDED_EDITOR_GLOBAL] === embeddedGlobalRef.current) delete host[EMBEDDED_EDITOR_GLOBAL];
+    if (host.__imageflowEmbeddedEditor === embeddedGlobalRef.current) delete host.__imageflowEmbeddedEditor;
+    const apiWindow = window.imageflow as unknown as { embedded?: EmbeddedEditor } | undefined;
+    if (apiWindow?.embedded === embeddedGlobalRef.current) delete apiWindow.embedded;
+  }
+  selectRef.current = select;
+  coverGeometryRef.current = !!coverGeometry;
+  embeddedActionsRef.current = {
+    openSpread: openEmbeddedSpread,
+    finishEditing: finishEmbeddedEditingNow,
+    reload: reloadEmbeddedSpread,
+    dispose: disposeEmbeddedEditor,
+  };
+  useEffect(() => { notifyEmbeddedWaiters(); });
+  useEffect(() => {
+    if (!embeddedMode) return;
+    // A fresh mount (React StrictMode's second mount, or a re-run when the API object changes) owns the lifecycle
+    // again: waits rejected by the previous unmount accept callers once more.
+    lifecycleDisposed.current = false;
+    // One stable object for the whole mount. `embeddedActionsRef.current` is replaced on every render, and the
+    // object a first render registered would keep that render's stale closures alive; forwarding through the ref
+    // keeps every call on the latest render's state, and gives `dispose()` an identity that survives re-renders.
+    const editor: EmbeddedEditor = {
+      openSpread: (id, options) => embeddedActionsRef.current!.openSpread(id, options),
+      finishEditing: () => embeddedActionsRef.current!.finishEditing(),
+      reload: (revision) => embeddedActionsRef.current!.reload(revision),
+      dispose: () => embeddedActionsRef.current!.dispose(),
+    };
+    embeddedGlobalRef.current = editor;
+    const host = window as unknown as Record<string, unknown>;
+    host[EMBEDDED_EDITOR_GLOBAL] = editor;
+    host.__imageflowEmbeddedEditor = editor;
+    const apiWindow = window.imageflow as unknown as { embedded?: EmbeddedEditor } | undefined;
+    if (apiWindow && typeof apiWindow === 'object') apiWindow.embedded = editor;
+    window.dispatchEvent(new Event(EMBEDDED_EDITOR_READY_EVENT));
+    return () => {
+      if (embeddedGlobalRef.current === editor) embeddedGlobalRef.current = null;
+      if (host[EMBEDDED_EDITOR_GLOBAL] === editor) delete host[EMBEDDED_EDITOR_GLOBAL];
+      if (host.__imageflowEmbeddedEditor === editor) delete host.__imageflowEmbeddedEditor;
+      if (apiWindow?.embedded === editor) delete apiWindow.embedded;
+      lifecycleDisposed.current = true;
+      const error = new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
+      for (const waiter of lifecycleWaiters.current.splice(0)) {
+        clearTimeout(waiter.timer);
+        waiter.reject(error);
+      }
+    };
+  }, [embeddedMode, api]);
 
   const bookSection = panelModel?.sections.find(({ id }) => id === 'document');
   const nativeDocumentTitle = navigator.platform.includes('Mac');
@@ -2825,9 +3124,11 @@ export function App() {
                 const { sheet, side, top, target } = locate(event);
                 // A cover without a layout yet has no saved state, and is selected all the same, to choose one.
                 if (!sheet || (sheet !== coverInstance && !sheetById(sheet))) return;
-                // Select the clicked page first, even when one image spans both halves. Only a click on the
-                // already selected page opens its content editor. The cover has no pages to choose between.
-                const current = spreadSelected && activeSheet?.id === sheet && (coverActive || selectedLayoutMode === 'page' || selectionSide === side);
+                // The native canvas already selected the whole spread and hides page selection.
+                // In the standalone editor a click still selects the page before opening its photo.
+                const embeddedPhoto = top?.type === 'photo' && document.documentElement.classList.contains('imageflow-live-editor-isolated');
+                const current = spreadSelected && activeSheet?.id === sheet &&
+                  (embeddedPhoto || coverActive || selectedLayoutMode === 'page' || selectionSide === side);
                 select(sheet, false, side);
                 // A held editor blocks clicks while the preview is out of date. A click on another field that replays once
                 // the held one applied its text (InlineTextEditor) opens that field when the book shows the save: the held
@@ -2890,6 +3191,7 @@ export function App() {
                           const entry = { project: rev, spread: spreadIdReady };
                           liveReadyRef.current = entry;
                           setLiveReady((previous) => previous?.project === rev && previous.spread === spreadIdReady ? previous : entry);
+                          notifyEmbeddedWaiters();
                         }
                       }}
                       onMetadata={(meta, rev) => {
@@ -2940,14 +3242,14 @@ export function App() {
                 inchesPerPixel={cropPrint && cropSheet ? cropPrint.width / cropSheet.width / 25.4 : undefined}
                 resolution={cropPrint?.resolution} save={saveCrop} close={deselectPhoto} remove={cropPhoto && writable ? removeCroppedPhoto : undefined}
                 custom={!!cropFrame.custom} preview={(placement) => setCropPreview(placement && { spread: cropping.spread, box: cropping.box, page: cropping.page, placement })}
-                inspectorHost={dock} inspector={<>
+                inspectorHost={dock} finishRef={finishRefs.current.crop}
+                identity={{ spread: cropping.spread, ...(cropping.page ? { page: cropping.page } : {}), box: cropping.box, attached: cropAttached }}
+                openCaption={() => askCaption(cropping.spread, cropping.box, cropping.page)} inspector={<>
                   <PhotoContent summary={summary} spread={scopeSpread(sheetById(cropping.spread), cropping.page)!} box={cropping.box}
                     label={cropBox?.label ?? cropping.box} assigned={deselectPhoto} inspect={source => { deselectPhoto(); choose(source); }} cropping
                     change={(update, notice) => changeSpreadAt(cropping.spread, update, notice, cropping.page)} />
                   {summary.photoIndex[cropPhoto] && captionPrinted(cropping.layout, cropping.box, cropping.spread, cropping.page) !== false &&
-                    <button type="button" className="inspect-caption" aria-label="Edit caption" title={summary.photoIndex[cropPhoto].caption || 'Add caption…'} onClick={() => setCaptionRequest(last => ({
-                      spread: cropping.spread, page: cropping.page, box: cropping.box, at: (last?.at ?? 0) + 1
-                    }))}>{summary.photoIndex[cropPhoto].caption || 'Add caption…'}</button>}
+                    <button type="button" className="inspect-caption" aria-label="Edit caption" title={summary.photoIndex[cropPhoto].caption || 'Add caption…'} onClick={() => askCaption(cropping.spread, cropping.box, cropping.page)}>{summary.photoIndex[cropPhoto].caption || 'Add caption…'}</button>}
                   {cropSettings}
                 </>}
                 toolbarHost={canvasWrap.current}
@@ -2963,11 +3265,12 @@ export function App() {
                     save: (text) => saveCaption({ spread: cropping.spread, box: cropping.box, page: cropping.page, layout: cropping.layout }, cropPhoto, text) } : undefined,
                 }} />}
               {editing && inline && summary && textInline && <InlineTextEditor key={editing.session}
-                projectId={summary.id} book={summary.viewKey ?? summary.folder} project={summary.project} spread={editSpread ?? { ...inline.spread, definition: '' }} template={editTemplate ?? inline.template} target={inline.target}
+                projectId={summary.id} book={summary.viewKey ?? summary.folder} project={summary.project} spread={editSpread ?? { ...inline.spread, definition: '' }} template={editTemplate ?? inline.template} target={inlineTextTarget(inline.target, editTarget)}
                 zoom={editSheet?.zoom ?? 1} host={canvasWrap.current} canvasReady={!holdPreview && render?.state !== 'error' && sheetInteractive(editing.spread)} blocked={blockedInline || undefined}
-                edit={edit} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} />}
+                edit={edit} close={closeEditor} step={stepEditor} shown={setTextShown} notice={setNotice} caption={{ summary, usage }} finishRef={finishRefs.current.inline} />}
               {editing && inline && summary && !textInline && <EditPopover key={editing.session}
                 docked={!!dock} compact={!dock && editing.owner?.type === 'markdown'} project={inline.project} spread={inline.spread} page={inline.target.page} template={inline.template} edits={inline.target.edits} host={dock ?? canvasWrap.current}
+                finishRef={finishRefs.current.popover}
                 textFallback={inline.target.textFallback}
                 blocked={blockedInline || undefined}
                 edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}
@@ -3015,6 +3318,7 @@ export function App() {
     {summary && template && elementEditor && !editorTargetGone(summary.project, elementEditor) &&
       <ElementEditorDialog inspectorHost={onActivePage(elementEditor) ? editorDock : null} host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} book={summary.project} template={templateOf(elementEditor.spread)!}
         presentation={elementEditor.presentation} without={hostWithout} placement={placement} click={elementEditor.click} stage={stage.current} shown={setInlineShown}
+        finishRef={finishRefs.current.element}
         spread={sheetById(elementEditor.spread)!} params={summary.project.params} target={elementEditor}
         // A quiet reload (texts, photos or files changed outside the app) leaves the editor usable: its saves wait for the
         // reload (reloadSettled), and a reload that changed its own values shows it as stale.

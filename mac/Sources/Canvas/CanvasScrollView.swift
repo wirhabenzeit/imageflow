@@ -1,0 +1,267 @@
+import AppKit
+
+/// A clip view that centres the document whenever it is smaller than the viewport (zoomed out below fit-width),
+/// instead of pinning it to the origin.
+final class CenteringClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposedBounds)
+        if let doc = documentView {
+            if rect.width > doc.frame.width { rect.origin.x = (doc.frame.width - rect.width) / 2 }
+            if rect.height > doc.frame.height { rect.origin.y = (doc.frame.height - rect.height) / 2 }
+        }
+        return rect
+    }
+}
+
+/// The book canvas: sheets stacked vertically in a native scroll view that owns scrolling, pinch zoom and resizing.
+/// A resize keeps the point at the viewport centre on the same spot of the same sheet.
+final class CanvasScrollView: NSScrollView {
+    let document = SheetDocumentView(frame: .zero)
+
+    /// After every scroll, zoom, resize or window move.
+    var onViewportChange: (() -> Void)?
+
+    /// The zoom-out floor the user can always reach again. `focusSheetForEditing` may lower it to fit a huge
+    /// sheet; `restoreMinMagnification` gives the default back as soon as the viewport or zoom allows.
+    private static let defaultMinMagnification: CGFloat = 0.25
+
+    /// The print width of a sheet in millimetres, once the book says it; zoom percentages are relative to it.
+    var sheetWidthMM: CGFloat? { didSet { if sheetWidthMM != oldValue { updateZoomCeiling() } } }
+    /// The display's points per millimetre, recomputed when the window changes screen.
+    private(set) var displayScale = DisplayScale.fallback
+
+    private var isUpdatingLayout = false
+    private var observations: [NSObjectProtocol] = []
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        configure()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configure()
+    }
+
+    deinit {
+        observations.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    private func configure() {
+        drawsBackground = true
+        backgroundColor = .underPageBackgroundColor
+        borderType = .noBorder
+        hasVerticalScroller = true
+        hasHorizontalScroller = true
+        autohidesScrollers = true
+        allowsMagnification = true
+        minMagnification = Self.defaultMinMagnification
+        maxMagnification = 4.0
+        let clip = CenteringClipView()
+        clip.drawsBackground = false
+        contentView = clip
+        documentView = document
+        contentView.postsBoundsChangedNotifications = true
+        observeWindow(nil)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observeWindow(window)
+        notifyViewportChange()
+    }
+
+    private func observeWindow(_ window: NSWindow?) {
+        let center = NotificationCenter.default
+        observations.forEach(center.removeObserver)
+        observations = [center.addObserver(forName: NSView.boundsDidChangeNotification, object: contentView, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.notifyViewportChange() }
+        }]
+        displayScale = DisplayScale.of(window?.screen)
+        guard let window else { return }
+        let names: [Notification.Name] = [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                                          NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification]
+        for name in names {
+            observations.append(center.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if name == NSWindow.didChangeScreenNotification, let self {
+                        self.displayScale = DisplayScale.of(self.window?.screen)
+                    }
+                    self?.notifyViewportChange()
+                }
+            })
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        magnify(by: event.magnification, atWindowPoint: event.locationInWindow)
+    }
+
+    /// One pinch step, anchored at a point in window coordinates.
+    func magnify(by delta: CGFloat, atWindowPoint windowPoint: CGPoint) {
+        let target = min(max(magnification * max(0.05, 1 + delta), minMagnification), maxMagnification)
+        guard abs(target - magnification) > 0.0001 else { return }
+        updatingLayout {
+            setMagnification(target, centeredAt: contentView.convert(windowPoint, from: nil))
+            // Zooming in past the default means the lowered floor is no longer needed. Below it, the floor
+            // stays where it is, so the user can always zoom back out to where a focus put them.
+            if target >= Self.defaultMinMagnification { restoreMinMagnification() }
+            document.needsDisplay = true
+        }
+    }
+
+    // MARK: - Print-size zoom
+
+    /// The magnification at which a sheet shows at its physical print size on this display; nil until the
+    /// book's print size is known.
+    var actualSizeMagnification: CGFloat? {
+        guard let mm = sheetWidthMM, mm > 0, let width = document.sheetFrames.first?.width, width > 0 else { return nil }
+        return mm * displayScale.pointsPerMillimeter / width
+    }
+
+    /// The zoom as the toolbar shows it: 1.0 is the sheet at its print size. Without a print size it is the
+    /// magnification relative to fit.
+    var printZoom: Double {
+        if let actual = actualSizeMagnification { return Double(magnification / actual) }
+        return Double(magnification)
+    }
+
+    var isFitted: Bool { abs(magnification - 1) < 0.01 }
+
+    /// Actual size has to be reachable, however small the window makes the fit.
+    private func updateZoomCeiling() {
+        let wanted = max(4.0, (actualSizeMagnification ?? 0) * 2)
+        if abs(maxMagnification - wanted) > 0.01 { maxMagnification = wanted }
+    }
+
+    /// Shows the sheets at their physical print size, around the middle of what the canvas shows.
+    func zoomToActualSize() {
+        updateZoomCeiling()
+        guard let target = actualSizeMagnification else { return }
+        let zoom = min(max(target, minMagnification), maxMagnification)
+        updatingLayout {
+            setMagnification(zoom, centeredAt: CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY))
+            document.needsDisplay = true
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            let scale: CGFloat = event.hasPreciseScrollingDeltas ? 0.006 : 0.08
+            let delta = min(max(event.scrollingDeltaY * scale, -0.35), 0.35)
+            if abs(delta) > 0.0001 {
+                magnify(by: delta, atWindowPoint: event.locationInWindow)
+            }
+            return
+        }
+        super.scrollWheel(with: event)
+        notifyViewportChange()
+    }
+
+    /// Resets the canvas zoom back to fit-width (1.0x), keeping the viewport centered on the same spot.
+    func resetZoomToFit() {
+        let anchor = document.viewportAnchor(in: self)
+        updatingLayout {
+            restoreMinMagnification()
+            setMagnification(1.0, centeredAt: CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY))
+            if let anchor { document.restoreViewport(anchor, in: self) }
+            document.needsDisplay = true
+        }
+    }
+
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        notifyViewportChange()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let anchor = document.viewportAnchor(in: self)
+        // Only a viewport that grew back restores the default floor: shrinking may still need the lowered one.
+        let grew = newSize.width > frame.width + 0.5 || newSize.height > frame.height + 0.5
+        updatingLayout {
+            super.setFrameSize(newSize)
+            relayout(preserving: anchor, forceRestore: true)
+            if grew { restoreMinMagnification() }
+        }
+    }
+
+    func updateDocumentLayout(preservingViewport: Bool) {
+        updatingLayout {
+            relayout(preserving: preservingViewport ? document.viewportAnchor(in: self) : nil, forceRestore: false)
+        }
+    }
+
+    private func relayout(preserving anchor: SheetDocumentView.ViewportAnchor?, forceRestore: Bool) {
+        let width = contentView.frame.width
+        guard width >= 1 else { return }
+        let changed = document.layoutSheets(width: width)
+        updateZoomCeiling()
+        guard let anchor, changed || forceRestore else { return }
+        document.restoreViewport(anchor, in: self)
+    }
+
+    /// Runs `body` with viewport notifications held back, and sends one afterwards unless an outer call is pending.
+    private func updatingLayout(_ body: () -> Void) {
+        let outer = isUpdatingLayout
+        isUpdatingLayout = true
+        body()
+        isUpdatingLayout = outer
+        if !outer { notifyViewportChange() }
+    }
+
+    private func notifyViewportChange() {
+        guard !isUpdatingLayout else { return }
+        onViewportChange?()
+    }
+
+    /// Gives the default zoom-out floor back. A floor lowered to fit one huge sheet in a small viewport is
+    /// temporary: the viewport growing back, or a new focus pass, no longer needs it. The current zoom may sit
+    /// below the restored floor; AppKit does not snap it, and the next zoom step clamps to the floor.
+    private func restoreMinMagnification() {
+        guard minMagnification < Self.defaultMinMagnification else { return }
+        minMagnification = Self.defaultMinMagnification
+    }
+
+    /// Makes the sheet ready to edit. A sheet that fits at the current zoom never changes the zoom: when partly
+    /// visible the viewport stays put, otherwise it scrolls only as far as needed. A larger sheet is zoomed to fit.
+    func focusSheetForEditing(_ index: Int, animated: Bool = false) {
+        updateDocumentLayout(preservingViewport: true)
+        // A previous focus may have lowered the floor; start from the default again before deciding whether
+        // this sheet needs it.
+        restoreMinMagnification()
+        if sheetFitsInViewport(index) { return }
+        let frames = document.sheetFrames
+        guard frames.indices.contains(index) else { return }
+        let frame = frames[index]
+        let visible = documentVisibleRect
+        let viewport = contentView.frame.size
+        guard frame.width > 0, frame.height > 0, viewport.width > 0, viewport.height > 0,
+              visible.width > 0, visible.height > 0 else { return }
+        if frame.width <= visible.width && frame.height <= visible.height {
+            if !visible.intersects(frame) { document.ensureRectVisible(frame, animated: animated) }
+            return
+        }
+        let fit = min(1, viewport.width / frame.width, viewport.height / frame.height)
+        let target = fit < 1 ? fit * 0.9995 : 1
+        if target < minMagnification { minMagnification = target }
+        updatingLayout {
+            let zoom = min(max(target, minMagnification), maxMagnification)
+            if abs(magnification - zoom) > 0.0001 {
+                setMagnification(zoom, centeredAt: CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY))
+            }
+            let size = contentView.bounds.size
+            let proposed = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+                                  width: size.width, height: size.height)
+            contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin)
+            reflectScrolledClipView(contentView)
+            document.needsDisplay = true
+        }
+    }
+
+    func sheetFitsInViewport(_ index: Int) -> Bool {
+        let frames = document.sheetFrames
+        guard frames.indices.contains(index) else { return false }
+        let visible = documentVisibleRect
+        return visible.width > 0 && visible.height > 0 && visible.contains(frames[index])
+    }
+}

@@ -1,0 +1,1145 @@
+import AppKit
+import IOSurface
+#if IMAGEFLOW_WEBKIT
+import ScreenCaptureKit
+#endif
+
+/// UI tests drive the app through this when `IMAGEFLOW_TEST_CONTROL=1`: JSON lines on stdin, each answered by a
+/// `TEST {json}` line on stderr with the window's state (see mac/checks/sidebar.mjs).
+///
+///   {"cmd":"sidebar","op":"select"|"move"|"swap"|"undo"|"redo"|"toggle"|"divider"|"key"|"rect"|"state", ...}
+///   {"cmd":"assets","op":"state"|"tab"|"filter"|"search"|"view"|"select"|"menu"|"toggle"|"drop", ...}   inspects and
+///                                                                       drives the asset strip
+///   {"cmd":"import","op":"files","paths":["/…"],"mode":"copy"|"link"}   imports through the real book-change
+///                                                                       path, bypassing the Import… panel
+///   {"cmd":"import","op":"drop","paths":["/…"],"option":false}   drives the strip's own file-drop handler, the
+///                                                                       Option convention included
+///   {"cmd":"source","op":"retry"|"locate"|"locate-folder"|…}   drives a repair without its panel: retry
+///                                                                       re-reads the sources, locate and
+///                                                                       locate-folder take the chosen path directly
+///   {"cmd":"layouts","op":"state"|"switch"|"toggle", ...}   inspects and drives the layout picker
+///   {"cmd":"inspector","op":"state"|"set","key":…,"value":…,"scope":"spread"|"document"}   inspects and drives
+///                                                                       the parameter inspector
+///   {"cmd":"panels","op":"state"|"mode"|"drag"|"template","panel":"sidebar"|"inspector"|"assets",…}   switches
+///                                                                       the panels' modes, or drags their edges
+///   {"cmd":"surface",…}  drives the CEF surface in fractional coordinates and inspects its native state
+///   {"cmd":"screenshot","path":…}  saves the window, title bar and toolbar included, as a PNG (optional
+///                                  `rect`: [x, y, width, height] in window coordinates crops the capture)
+///   {"cmd":"chrome"}  the toolbar's and status bar's state, with the rects a cropped capture wants
+///   {"cmd":"close"}  requests normal application shutdown
+///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
+///
+/// Commands run one at a time in the order they arrived, each reply emitted before the next command starts,
+/// so pipelined input still gets strictly ordered replies.
+@MainActor
+final class TestControl {
+    private weak var book: BookWindowController?
+
+    init?(_ book: BookWindowController) {
+        guard ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] == "1" else { return nil }
+        self.book = book
+        // stdin is blocking, so a plain thread feeds an ordered stream that the main actor drains.
+        let (lines, source) = AsyncStream<String>.makeStream()
+        Thread.detachNewThread {
+            while let line = readLine() { source.yield(line) }
+            source.finish()
+        }
+        Task { @MainActor [weak self] in
+            for await line in lines {
+                await self?.handle(line)
+            }
+        }
+    }
+
+    private func reply(_ value: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: value) else { return }
+        fputs("TEST " + String(decoding: data, as: UTF8.self) + "\n", stderr)
+    }
+
+    private func handle(_ line: String) async {
+        guard let book, let command = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              let name = command["cmd"] as? String else { return reply(["error": "bad command"]) }
+        switch name {
+        case "sidebar": sidebar(command, book)
+        case "assets": await assets(command, book)
+        case "import": await imports(command, book)
+        case "source": await source(command, book)
+        case "layouts": layouts(command, book)
+        case "inspector": inspector(command, book)
+        case "panels": panels(command, book)
+        case "close":
+            reply(["closing": true])
+            book.window.performClose(nil)
+        case "surface":
+            surface(command, book)
+        case "screenshot":
+            await screenshot(command, book)
+        case "export": exportJob(command, book)
+        case "check": checkJob(command, book)
+        case "zoom": zoom(command, book)
+        case "toolbarMenu":
+            if command["op"] as? String == "close" { book.windowToolbar.dismissMenu(); return reply(["closed": true]) }
+            let id = command["id"] as? String ?? ""
+            if command["op"] as? String == "titles" {
+                guard let titles = book.windowToolbar.menuTitles(id) else { return reply(["error": "no such toolbar menu"]) }
+                return reply(["titles": titles])
+            }
+            guard let rect = book.windowToolbar.popUpMenu(id) else { return reply(["error": "no such toolbar menu"]) }
+            reply(["anchor": [Double(rect.minX), Double(rect.minY), Double(rect.width), Double(rect.height)]])
+        case "appearance":
+            // For checks and screenshots: the app's own appearance, without touching the system's.
+            switch command["mode"] as? String {
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            default: NSApp.appearance = nil
+            }
+            reply(["appearance": NSApp.effectiveAppearance.name.rawValue])
+        case "focus": book.toggleFocusMode(); reply(["focus": book.isFocusMode])
+        case "chrome":
+            chrome(command, book)
+        case "eval":
+            guard let browser = book.browser else { return reply(["error": "no editor"]) }
+            do { reply(["result": try await book.engine.evaluate(browser, command["script"] as? String ?? "") ?? NSNull()]) }
+            catch { reply(["error": error.localizedDescription]) }
+        default: reply(["error": "unknown command " + name])
+        }
+    }
+
+    private func surface(_ command: [String: Any], _ book: BookWindowController) {
+        guard book.presentation.usesDocumentSurface, let view = book.browser else {
+            return reply(["error": "no document surface"])
+        }
+        let x = (command["x"] as? Double ?? 0.5) * view.bounds.width
+        let y = (command["y"] as? Double ?? 0.5) * view.bounds.height
+        let center = view.convert(NSPoint(x: x, y: y), to: nil)
+        if let zoom = command["zoom"] as? Double {
+            book.canvas.magnify(by: zoom / book.canvas.magnification - 1, atWindowPoint: center)
+        }
+        #if IMAGEFLOW_CEF
+        if command["popups"] as? Bool == true { return reply(["popups": IFSurfaceDebugState(view) ?? "{}"]) }
+        if let menu = command["menu"] as? Int32 {
+            return reply(["chosen": IFSurfaceChooseMenuItem(view, menu)])
+        }
+        if let wheel = command["wheel"] as? [String: Double] {
+            let handled = IFSurfaceWheelAt(view, NSPoint(x: x, y: y), wheel["dx"] ?? 0, wheel["dy"] ?? 0, true, 0)
+            return reply(["consumed": handled])
+        }
+        if command["dismiss"] as? Bool == true { IFDismissPopup(view) }
+        if command["outsideClick"] as? Bool == true {
+            let point = book.status.convert(.zero as NSPoint, to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.sendEvent(event) }
+            }
+        }
+        #endif
+        var flags: NSEvent.ModifierFlags = []
+        for modifier in command["modifiers"] as? [String] ?? [] {
+            switch modifier {
+            case "command": flags.insert(.command)
+            case "shift": flags.insert(.shift)
+            case "option": flags.insert(.option)
+            case "control": flags.insert(.control)
+            default: return reply(["error": "unknown modifier " + modifier])
+            }
+        }
+        if let mouse = command["mouse"] as? String ?? (command["click"] as? Bool == true ? "click" : nil) {
+            let hit = book.window.contentView?.hitTest(center)
+            guard hit === view || mouse == "drag" || mouse == "up" else {
+                return reply(["error": "Surface point \(center) hit \(String(describing: hit)), visible \(view.visibleRect)"])
+            }
+            let types: [NSEvent.EventType]
+            switch mouse {
+            case "click": types = [.leftMouseDown, .leftMouseUp]
+            case "move": types = [.mouseMoved]
+            case "down": types = [.leftMouseDown]
+            case "drag": types = [.leftMouseDragged]
+            case "up": types = [.leftMouseUp]
+            case "right": types = [.rightMouseDown, .rightMouseUp]
+            default: return reply(["error": "unknown mouse action"])
+            }
+            for type in types {
+                guard let event = NSEvent.mouseEvent(with: type, location: center, modifierFlags: flags,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: command["count"] as? Int ?? 1, pressure: 1) else { continue }
+                switch type {
+                case .leftMouseDown: view.mouseDown(with: event)
+                case .leftMouseUp: view.mouseUp(with: event)
+                case .leftMouseDragged: view.mouseDragged(with: event)
+                case .mouseMoved: view.mouseMoved(with: event)
+                case .rightMouseDown: view.rightMouseDown(with: event)
+                case .rightMouseUp: view.rightMouseUp(with: event)
+                default: break
+                }
+            }
+        }
+        if let key = command["key"] as? String, let code = command["code"] as? UInt16 {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber,
+                    context: nil, characters: key, charactersIgnoringModifiers: command["unmodified"] as? String ?? key, isARepeat: false,
+                    keyCode: code) else { continue }
+                if type == .keyDown {
+                    if flags.contains(.command) {
+                        if view.performKeyEquivalent(with: event) { continue }
+                        if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { continue }
+                    }
+                    book.window.firstResponder?.keyDown(with: event)
+                } else { book.window.firstResponder?.keyUp(with: event) }
+            }
+        }
+        if command["inputState"] as? Bool == true {
+            guard let client = book.window.firstResponder as? NSTextInputClient else {
+                return reply(["error": "no active text input client"])
+            }
+            let selected = client.selectedRange()
+            let marked = client.markedRange()
+            let caret = client.firstRect(forCharacterRange: selected, actualRange: nil)
+            let screen = book.window.convertToScreen(view.convert(view.bounds, to: nil))
+            let selectedText = client.attributedSubstring(forProposedRange: selected, actualRange: nil)?.string ?? ""
+            let length = min(512, max(0, command["before"] as? Int ?? 0), selected.location)
+            let range = NSRange(location: selected.location - length, length: length)
+            let before = length > 0 ? client.attributedSubstring(forProposedRange: range, actualRange: nil)?.string : nil
+            return reply(["selection": [selected.location, selected.length], "before": before ?? "",
+                          "selectedText": selectedText, "caretInView": screen.intersects(caret.insetBy(dx: -1, dy: -1)),
+                          "marked": client.hasMarkedText(), "markedLength": marked.length,
+                          "caret": [caret.minX, caret.minY, caret.width, caret.height]])
+        }
+        if let marked = command["marked"] as? String {
+            (book.window.firstResponder as? NSTextInputClient)?.setMarkedText(marked,
+                selectedRange: NSRange(location: marked.utf16.count, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        if let text = command["text"] as? String {
+            book.window.firstResponder?.insertText(text)
+        }
+        let contents = view.layer?.contents
+        let surface = contents as? IOSurface
+        let raster = surface?.width ?? (contents as! CGImage?)?.width ?? 0
+        if command["pixel"] as? Bool == true {
+            guard let surface, surface.lock(options: .readOnly, seed: nil) == 0 else {
+                return reply(["pixel": []])
+            }
+            defer { surface.unlock(options: .readOnly, seed: nil) }
+            let offset = (surface.height / 4) * surface.bytesPerRow + (surface.width / 4) * 4
+            let bgra = surface.baseAddress.advanced(by: offset).assumingMemoryBound(to: UInt8.self)
+            return reply(["pixel": [bgra[2], bgra[1], bgra[0], bgra[3]]])
+        }
+        let rect = view.convert(view.bounds, to: book.canvas.document)
+        reply(["raster": raster, "zoom": book.canvas.magnification,
+               "aligned": Self.matches(rect, book.expectedEditorFrame(for: book.requested))])
+    }
+
+    /// `{"cmd":"screenshot","path":…}`: saves the whole window — title bar and toolbar included — as a PNG,
+    /// for the visual comparisons in mac/checks. An optional `rect`, `[x, y, width, height]` in window
+    /// coordinates (origin at the window's bottom left), captures only that part: a toolbar band, a status
+    /// bar, one pane. The window server's view of the app's own window needs no screen-recording
+    /// permission; if that is unavailable, the view tree is drawn instead, which may not carry the frame.
+    private func screenshot(_ command: [String: Any], _ book: BookWindowController) async {
+        guard let path = command["path"] as? String, !path.isEmpty else {
+            return reply(["error": "screenshot needs a path"])
+        }
+        var rect: NSRect?
+        if let values = command["rect"] as? [Double], values.count == 4 {
+            rect = NSRect(x: values[0], y: values[1], width: values[2], height: values[3])
+        }
+        let png = (command["cache"] as? Bool == true ? nil : await Self.windowServerCapture(book.window, rect: rect))
+            ?? Self.cacheCapture(book.window)
+        guard let png else { return reply(["error": "could not capture the window"]) }
+        do {
+            try png.write(to: URL(fileURLWithPath: path), options: .atomic)
+            reply(["saved": path])
+        } catch {
+            reply(["error": error.localizedDescription])
+        }
+    }
+
+    #if IMAGEFLOW_WEBKIT
+    /// The WebKit build runs on macOS 14, where the window server's image list gave way to ScreenCaptureKit.
+    /// Capturing the app's own window needs no screen-recording permission; the content filter's own
+    /// coordinates grow from the window's top-left, so a window rectangle flips before it crops.
+    private static func windowServerCapture(_ window: NSWindow, rect: NSRect?) async -> Data? {
+        guard let content = try? await SCShareableContent.current,
+              let scWindow = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            return nil
+        }
+        let configuration = SCStreamConfiguration()
+        configuration.captureResolution = .best
+        configuration.showsCursor = false
+        if let rect {
+            configuration.sourceRect = CGRect(x: rect.minX, y: window.frame.height - rect.maxY,
+                                              width: rect.width, height: rect.height)
+        }
+        guard let image = try? await SCScreenshotManager.captureImage(
+            contentFilter: SCContentFilter(desktopIndependentWindow: scWindow), configuration: configuration) else {
+            return nil
+        }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+    #else
+    /// The window as the window server shows it, frame included, whole or cropped to `rect`. Capturing the
+    /// app's own window is allowed without the screen-recording permission other apps' windows need.
+    private static func windowServerCapture(_ window: NSWindow, rect: NSRect?) async -> Data? {
+        // A rect arrives in window coordinates; the window server wants global ones, whose origin is the
+        // primary display's top-left rather than AppKit's bottom-left, so the flipped rect lands on screen.
+        let bounds: CGRect
+        if let rect {
+            let screen = window.convertToScreen(rect)
+            let top = (NSScreen.screens.first ?? NSScreen.main)?.frame.maxY ?? screen.maxY
+            bounds = CGRect(x: screen.minX, y: top - screen.maxY, width: screen.width, height: screen.height)
+        } else {
+            bounds = .null
+        }
+        guard let image = CGWindowListCreateImage(bounds, [.optionIncludingWindow],
+                                                  CGWindowID(window.windowNumber),
+                                                  [.bestResolution, .boundsIgnoreFraming]) else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+    #endif
+
+    /// The window's own view tree, drawn into a bitmap — the capture that needs no permission at all. The
+    /// frame view above the content view carries the title bar and toolbar with it.
+    private static func cacheCapture(_ window: NSWindow) -> Data? {
+        guard let frameView = window.contentView?.superview else { return nil }
+        let size = frameView.bounds.size
+        guard size.width > 0, size.height > 0,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width),
+                                         pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = size
+        frameView.cacheDisplay(in: NSRect(origin: .zero, size: size), to: rep)
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    /// `{"cmd":"chrome"}`: the window's toolbar and status bar for checks and comparisons — the items with
+    /// their state and tooltips, the status bar's fields, and the window rects (in window coordinates) a
+    /// cropped `screenshot` wants: the toolbar band between the content area and the window frame's top, the
+    /// status bar at the bottom, and the zoom group within the toolbar.
+    private func chrome(_ command: [String: Any], _ book: BookWindowController) {
+        let content = book.window.contentView!.bounds
+        let toolbar = NSRect(x: 0, y: content.height, width: content.width,
+                             height: book.window.frame.height - content.height)
+        let bar = book.statusBar.frame
+        let zoom = book.windowToolbar.zoomRect
+        func rect(_ value: NSRect) -> [Double] { [Double(value.minX), Double(value.minY), Double(value.width), Double(value.height)] }
+        reply(["status": book.status.stringValue,
+               "position": book.statusBar.positionText,
+               "busy": StatusBarView.workInProgress(book),
+               "items": book.windowToolbar.testState,
+               "window": [Double(book.window.frame.width), Double(book.window.frame.height)],
+               "toolbarRect": rect(toolbar), "statusBarRect": rect(bar), "zoomRect": rect(zoom),
+               "statusFieldRect": rect(book.statusBar.fieldRect), "spinnerRect": rect(book.statusBar.spinnerRect),
+               "badge": book.statusBar.badgeText, "badgeRect": rect(book.statusBar.badgeRect),
+               "task": book.statusBar.taskVisible, "cancelVisible": book.statusBar.cancelVisible,
+               "focus": book.isFocusMode,
+               "screenFrame": [Double(book.window.frame.minX), Double((NSScreen.screens.first?.frame.maxY ?? 0) - book.window.frame.maxY),
+                               Double(book.window.frame.width), Double(book.window.frame.height)],
+               "sidebarMode": book.sidebar.mode.rawValue,
+               "inspectorMode": book.inspector.mode.rawValue,
+               "assetsMode": book.assetsMode.rawValue])
+    }
+
+    /// `{"cmd":"export","op":"state"|"run"|"cancel","surface":"content"|"cover","path":"/…/Book.pdf"}`: the print
+    /// export without its save panel; `run` exports to `path`.
+    private func exportJob(_ command: [String: Any], _ book: BookWindowController) {
+        let jobs = book.jobs
+        switch command["op"] as? String {
+        case "run":
+            guard let path = command["path"] as? String else { return reply(["error": "export needs a path"]) }
+            jobs.export(cover: command["surface"] as? String == "cover", to: URL(fileURLWithPath: path))
+        case "cancel": jobs.cancelExport()
+        default: break
+        }
+        reply(["exporting": jobs.exporting, "outcome": jobs.lastOutcome, "progress": jobs.progress?.text ?? "",
+               "done": jobs.progress?.done ?? -1, "total": jobs.progress?.total ?? -1,
+               "hasCover": jobs.info?.hasCover ?? false, "title": jobs.info?.title ?? "", "status": book.status.stringValue])
+    }
+
+    /// `{"cmd":"check","op":"state"|"run"|"open"|"close"|"go"|"next"|"previous"}`: the book check's report and badge;
+    /// `open` shows the findings popover, `go` clicks the first place in it, and `next`/`previous` click its ‹ ›
+    /// stepper, which keeps the popover open and goes to the next place on the canvas.
+    private func checkJob(_ command: [String: Any], _ book: BookWindowController) {
+        let jobs = book.jobs
+        switch command["op"] as? String {
+        case "run": jobs.runCheck()
+        case "open": book.statusBar.showFindings()
+        case "close": book.statusBar.closeFindings()
+        case "go": book.statusBar.clickFirstFinding()
+        case "next": book.statusBar.stepFinding(forward: true)
+        case "previous": book.statusBar.stepFinding(forward: false)
+        case "snapshot":
+            guard let path = command["path"] as? String, book.statusBar.captureFindingsPopover(to: path) else {
+                return reply(["error": "could not capture the findings popover"])
+            }
+            return reply(["saved": path])
+        default: break
+        }
+        let ids = book.sidebar.state?.ids ?? []
+        var stops: [[String: Any]] = []
+        for finding in jobs.findings {
+            if finding.places.isEmpty { stops.append(["spread": NSNull(), "sheet": NSNull()]); continue }
+            for place in finding.places {
+                let id = place.cover == true ? ".cover" : place.spread
+                let sheet = id.flatMap { ids.firstIndex(of: $0) }
+                stops.append(["spread": id ?? NSNull(), "sheet": sheet.map { $0 as Any } ?? NSNull()])
+            }
+        }
+        reply(["ready": jobs.report != nil, "checking": jobs.checking, "state": jobs.report?.state ?? "",
+               "errors": jobs.errorCount, "warnings": jobs.warningCount, "badge": jobs.badgeText,
+               "findings": jobs.findings.map { ["message": $0.message, "severity": $0.severity, "places": $0.places.map(\.text)] },
+               "stops": stops,
+               "popover": book.statusBar.popoverShown, "position": book.statusBar.findingsPosition,
+               "stepCount": book.statusBar.findingsStepCount, "selected": book.requested,
+               "canvasSelection": book.canvas.document.selection,
+               "ids": ids])
+    }
+
+    /// `{"cmd":"zoom","op":"state"|"actual"|"fit"|"in"|"out"}`: the canvas's print-size zoom.
+    private func zoom(_ command: [String: Any], _ book: BookWindowController) {
+        switch command["op"] as? String {
+        case "actual": book.windowToolbar.zoomActualSize()
+        case "fit": book.resetZoomToFit()
+        case "in": book.windowToolbar.zoomIn()
+        case "out": book.windowToolbar.zoomOut()
+        default: break
+        }
+        let canvas = book.canvas
+        let sheet = canvas.document.sheetFrames.first
+        reply(["magnification": canvas.magnification, "percent": canvas.printZoom * 100, "fitted": canvas.isFitted,
+               "approximate": canvas.displayScale.approximate, "pointsPerMM": canvas.displayScale.pointsPerMillimeter,
+               "sheetWidthMM": canvas.sheetWidthMM.map { Double($0) } ?? 0,
+               "sheetWidthPoints": Double((sheet?.width ?? 0) * canvas.magnification),
+               "actualMagnification": canvas.actualSizeMagnification.map { Double($0) } ?? 0,
+               "label": book.windowToolbar.testState.first { $0["id"] as? String == "zoom" }?["value"] as? String ?? ""])
+    }
+
+    private func sidebar(_ command: [String: Any], _ book: BookWindowController) {
+        let sidebar = book.sidebar!
+        guard let state = sidebar.state else { return reply(["ready": false]) }
+        let list = sidebar.list
+        let sheet = command["sheet"] as? Int ?? book.requested
+        switch command["op"] as? String {
+        case "select": list.onSelect?(sheet)
+        case "previewClick":
+            let document = book.canvas.document
+            guard document.sheetFrames.indices.contains(sheet) else { return reply(["error": "no sheet"]) }
+            let frame = document.sheetFrames[sheet]
+            let point = NSPoint(x: frame.minX + frame.width * (command["x"] as? Double ?? 0.5),
+                                y: frame.minY + frame.height * (command["y"] as? Double ?? 0.5))
+            document.ensureRectVisible(NSRect(origin: point, size: CGSize(width: 1, height: 1)), padding: 5)
+            let location = document.convert(point, to: nil)
+            guard book.window.contentView?.hitTest(location) === document else {
+                return reply(["error": "click did not hit a preview"])
+            }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: book.window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                if type == .leftMouseDown { document.mouseDown(with: event) }
+                else { document.mouseUp(with: event) }
+            }
+        case "move": if let target = command["target"] as? Int { list.onMove?(sheet, target) }
+        case "swap": list.onSwap?(sheet)
+        case let op? where op == "undo" || op == "redo": list.onHistory?(op)
+        case let op? where op == "add" || op == "duplicate" || op == "delete" || op == "start" || op == "end":
+            list.onAction?(op, sheet)
+        case "changeLayout":
+            // The Change Layout submenu's own path, for the sheet the menu belongs to.
+            if let definition = command["definition"] as? String { list.onChangeLayout?(sheet, definition) }
+        case "up": list.moveSelection(by: -1)
+        case "down": list.moveSelection(by: 1)
+        case "menu":
+            // The sheet's context menu: its titles in order, or `choose` fires the item with that title.
+            guard let menu = list.contextMenu(forRow: sheet) else { return reply(["error": "no menu for sheet \(sheet)"]) }
+            if let title = command["choose"] as? String {
+                guard let item = Self.menuItem(titled: title, in: menu.items), item.isEnabled else {
+                    return reply(["error": "no enabled menu item " + title])
+                }
+                item.target?.perform(item.action, with: item)
+            }
+            if command["show"] as? Bool == true, let rect = list.artworkScreenRect(row: sheet) {
+                // Opens the real menu on screen for a screenshot; the reply comes at once.
+                let point = NSPoint(x: rect[0] + rect[2] * 0.5, y: (NSScreen.screens.first?.frame.height ?? 0) - rect[1] - rect[3] * 0.5)
+                // Tracking the menu blocks this queue's commands, so the menu closes itself after `seconds`.
+                let seconds = command["seconds"] as? Double ?? 3
+                DispatchQueue.main.async {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { menu.cancelTracking() }
+                    menu.popUp(positioning: nil, at: point, in: nil)
+                }
+            }
+            return reply(["menu": Self.menuTitles(menu.items)])
+        case "settings":
+            // The sidebar's Book settings section: fold or unfold it, read its fields, or set one.
+            let section = list.bookSettings
+            if let collapsed = command["collapsed"] as? Bool { section.setOpen(!collapsed) }
+            if let key = command["set"] as? String, let raw = command["value"],
+               let value = ParameterValue(jsonObject: raw) {
+                section.onChangeParameter?(key, value)
+            }
+            if let format = command["format"] as? String { section.onChangeFormat?(format) }
+        case "rect": return reply(["rect": list.artworkScreenRect(row: sheet) ?? []])
+        case "toggle": sidebar.toggle()
+        case "divider": if let width = command["width"] as? Double { sidebar.split.setPosition(width, ofDividerAt: 0) }
+        case "key":
+            sidebar.focus()
+            if let code = command["code"] as? UInt16, let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: book.window.windowNumber, context: nil, characters: "\u{F701}",
+                charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: code) {
+                book.window.firstResponder?.keyDown(with: event)
+            }
+        default: break
+        }
+        book.window.contentView?.layoutSubtreeIfNeeded()
+        let document = book.canvas.document
+        let ready = !sidebar.busy && book.pending == nil && book.active == book.requested && book.browser?.alphaValue == 1
+        let hasFrame = book.browser?.layer?.contents != nil
+        var labels: [[String: Any]] = []
+        if let known = state.labels {
+            labels = known.map { ["pages": $0.pages, "name": $0.name] }
+        }
+        var actions: [[String: Any]] = []
+        if let known = state.actions {
+            actions = known.map { ["add": $0.add, "duplicate": $0.duplicate, "delete": $0.delete, "up": $0.up, "down": $0.down,
+                                   "start": $0.start, "end": $0.end] }
+        }
+        let layouts: [[String: Any]] = (state.layouts ?? []).map {
+            ["current": $0.current.map { $0 as Any } ?? NSNull(), "choices": $0.choices.map { ["id": $0.id, "label": $0.label] }]
+        }
+        let format = list.bookSettings.formatSummary
+        var bookInfo: [String: Any] = [:]
+        if let known = state.book {
+            bookInfo = ["title": known.title, "pages": known.pages, "spreads": known.spreads,
+                        "cover": known.cover, "coverLabel": known.coverLabel.map { $0 as Any } ?? NSNull()]
+        }
+        reply(["editorFocus": book.window.firstResponder === book.browser,
+               "ready": ready && (!book.presentation.usesDocumentSurface || hasFrame),
+               "opening": book.coordinator.pending?.action == .open, "hasFrame": hasFrame, "ids": state.ids, "movable": state.movable, "swappable": state.swappable,
+               "labels": labels, "actions": actions, "layouts": layouts, "book": bookInfo,
+               "settingsFormat": format.map { ["labels": $0.labels, "selected": $0.selected.map { $0 as Any } ?? NSNull()] as [String: Any] } ?? NSNull(),
+               "undo": state.canUndo, "redo": state.canRedo, "selection": book.requested,
+               "canvasSelection": document.selection,
+               "revision": book.currentRevision ?? "", "canvasWidth": book.canvas.frame.width,
+               "width": list.frame.width, "hidden": list.isHidden, "focus": sidebar.hasFocus,
+               "settingsOpen": list.bookSettings.isOpen,
+               "settingsVisible": !list.compact && !list.isHidden,
+               "settingsFields": list.bookSettings.visibleFields.map(\.key),
+               "rendered": book.previewTask == nil && document.sheets.allSatisfy(\.isReadable),
+               "aligned": document.sheetFrames.indices.contains(book.requested)
+                   && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
+               "items": document.sheets.map(\.id.uuidString), "status": book.status.stringValue,
+               "placeholderDraws": document.placeholderDraws,
+               "blankedTiles": SidebarThumbnailStore.shared.blankedTiles])
+    }
+
+    /// `{"cmd":"assets", …}`: the strip's state for checks, plus the actions that drive it. A drop runs the
+    /// real native drag path — the screen point over the embedded editor, through the drag bridge — with x
+    /// and y as fractions of the editor view, so no window geometry is baked into the check.
+    /// Whether a frame sits within a point of the expected one.
+    private static func matches(_ frame: NSRect?, _ expected: NSRect) -> Bool {
+        guard let frame else { return false }
+        return abs(frame.minX - expected.minX) <= 1 && abs(frame.minY - expected.minY) <= 1
+            && abs(frame.width - expected.width) <= 1 && abs(frame.height - expected.height) <= 1
+    }
+
+    private func assets(_ command: [String: Any], _ book: BookWindowController) async {
+        let strip = book.assetStrip
+        var dropped: Bool?
+        var menuTitles: [String]?
+        switch command["op"] as? String {
+        case "tab":
+            if let raw = command["tab"] as? String, let kind = AssetKind(rawValue: raw) { strip.setTab(kind) }
+        case "filter":
+            // A placement name, or the filter's fields.
+            var filter = AssetFilter.all
+            if let raw = command["filter"] as? String, let placement = AssetFilter.Placement(rawValue: raw) { filter.placement = placement }
+            if let raw = command["placement"] as? String, let placement = AssetFilter.Placement(rawValue: raw) { filter.placement = placement }
+            if let stars = command["minRating"] as? Int { filter.minRating = stars }
+            if let raw = command["flag"] as? String, let flag = AssetFilter.Flag(rawValue: raw) { filter.flag = flag }
+            if let colors = command["colors"] as? [String] { filter.colors = Set(colors.compactMap(AssetColorLabel.init(rawValue:))) }
+            if let sources = command["sources"] as? [String] { filter.sources = Set(sources) }
+            strip.setFilter(filter)
+        case "search":
+            strip.setSearch(command["text"] as? String ?? "")
+        case "view":
+            var options = strip.viewOptions
+            if let raw = command["sort"] as? String, let sort = AssetViewOptions.PhotoSort(rawValue: raw) { options.photoSort = sort }
+            if let raw = command["textSort"] as? String, let sort = AssetViewOptions.TextSort(rawValue: raw) { options.textSort = sort }
+            if let raw = command["grouping"] as? String, let grouping = AssetViewOptions.Grouping(rawValue: raw) { options.grouping = grouping }
+            if let show = command["showCaptureTime"] as? Bool { options.showCaptureTime = show }
+            if let show = command["showSourceIndicators"] as? Bool { options.showSourceIndicators = show }
+            if let minutes = command["gapMinutes"] as? Int { options.gapMinutes = minutes }
+            if let scale = command["tileScale"] as? Double { options.tileScale = scale }
+            strip.setViewOptions(options)
+        case "select":
+            strip.select(ids: command["ids"] as? [String] ?? [])
+        case "shot":
+            // The strip as drawn, for the visual comparisons.
+            guard let path = command["path"] as? String else { return reply(["error": "shot needs a path"]) }
+            let shot = (command["menu"] as? String).map { Self.menuShot(strip, menu: $0, path: path) } ?? Self.stripShot(strip, path: path)
+            guard shot else {
+                return reply(["error": "could not capture the strip"])
+            }
+        case "menu":
+            // The context menu of the selection, or a pull-down's items; `choose` runs the item with that title.
+            let items: [NSMenuItem]
+            switch command["menu"] as? String {
+            case "view": items = strip.viewMenuItems()
+            default: items = strip.contextMenu()?.items ?? []
+            }
+            if let title = command["choose"] as? String {
+                guard let item = Self.menuItem(titled: title, in: items) as? AssetMenuItem, item.isEnabled else {
+                    return reply(["error": "no enabled menu item " + title])
+                }
+                item.fire()
+                // Navigation and placement run on the main actor after the item returns.
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            menuTitles = Self.menuTitles(items)
+        case "popover":
+            // The Filter popover (C-8): `open`, `close`, or `choose` the control with that title; it stays open.
+            switch command["do"] as? String {
+            case "open": strip.openFilterPopover()
+            case "close": strip.closeFilterPopover()
+            case "choose":
+                guard let title = command["title"] as? String, strip.chooseInFilterPopover(titled: title) else {
+                    return reply(["error": "no popover control " + (command["title"] as? String ?? "")])
+                }
+            default: break
+            }
+            menuTitles = strip.filterPopoverTitles()
+        case "chip":
+            guard let label = command["label"] as? String, strip.removeChip(labeled: label) else {
+                return reply(["error": "no chip " + (command["label"] as? String ?? "")])
+            }
+        case "toggle":
+            book.toggleAssetStrip()
+        case "drop":
+            guard let browser = book.browser, browser.alphaValue >= 0.5, let id = command["id"] as? String else {
+                return reply(["error": "drop needs a live editor and an asset id"])
+            }
+            let kind = AssetKind(rawValue: command["kind"] as? String ?? "") ?? .photo
+            let size = browser.bounds.size
+            let fx = min(max(command["x"] as? Double ?? 0.5, 0), 1)
+            let fy = min(max(command["y"] as? Double ?? 0.5, 0), 1)
+            let inView = NSPoint(x: fx * size.width, y: browser.isFlipped ? fy * size.height : (1 - fy) * size.height)
+            let onScreen = book.window.convertPoint(toScreen: browser.convert(inView, to: nil))
+            book.beginAssetDrag()
+            book.assetDragMoved(kind: kind, id: id, screenPoint: onScreen)
+            dropped = await book.assetDragEnded(kind: kind, id: id, screenPoint: onScreen)
+        case "state", nil:
+            // Inspection stays cheap but fresh: a fire-and-forget query lands before the next read.
+            book.refreshAssets()
+        default:
+            return reply(["error": "unknown assets op"])
+        }
+        book.window.contentView?.layoutSubtreeIfNeeded()
+        let state = book.assets
+        // What an import or repair changed, for the import check: each source's provider and state, and the
+        // book's own copy-or-link policy a drop follows. Built apart from the big literal, so the dictionary
+        // stays type-checkable.
+        var providers: [String: Any] = [:]
+        var sourceStates: [String: Any] = [:]
+        if let state {
+            for photo in state.photos {
+                providers[photo.id] = photo.provider ?? NSNull()
+                sourceStates[photo.id] = photo.sourceState ?? NSNull()
+            }
+            for text in state.texts {
+                providers[text.id] = text.provider ?? NSNull()
+                sourceStates[text.id] = text.sourceState ?? NSNull()
+            }
+        }
+        let tiles = strip.tileFrames
+        var value: [String: Any] = [
+            "visible": book.assetsVisible,
+            "chips": strip.chipTitles,
+            "tabs": strip.tabTitles,
+            "popoverShown": strip.filterPopoverVisible,
+            "files": state?.fileList.map(\.id) ?? [],
+            "fileNames": state.map { Dictionary(uniqueKeysWithValues: $0.fileList.map { ($0.id, $0.fileName) }) } ?? [:],
+            "offersFiles": state?.offersFiles ?? false,
+            "tiles": tiles.map { ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] },
+            "stripHeight": strip.frame.height,
+            "preferredHeight": strip.preferredHeight,
+            "bar": ["height": strip.barFrame.height, "buttons": strip.barButtonTitles, "searchWidth": strip.searchWidth],
+            "badges": strip.tileBadgeTexts,
+            "gapMinutes": strip.viewOptions.gapMinutes,
+            "showSourceIndicators": strip.viewOptions.showSourceIndicators,
+            "tab": strip.activeTab.rawValue,
+            "filter": strip.activeFilter.placement.rawValue,
+            "filterActive": strip.activeFilter.isActive,
+            "search": strip.searchText,
+            "sort": strip.viewOptions.photoSort.rawValue,
+            "grouping": strip.viewOptions.grouping.rawValue,
+            "tileScale": strip.viewOptions.tileScale,
+            "displayedIDs": strip.displayedIDs,
+            "selectedIDs": strip.selectedIDs,
+            "sections": strip.sectionLabels,
+            "captured": state.map { Dictionary(uniqueKeysWithValues: $0.photos.map { ($0.id, $0.captured ?? "") }) } ?? [:],
+            "titles": state.map { Dictionary($0.photos.map { ($0.id, $0.title) } + $0.texts.map { ($0.id, $0.title) }) { first, _ in first } } ?? [:],
+            "sheet": book.requested,
+            "photoPlaces": state.map { Dictionary(uniqueKeysWithValues: $0.photos.map { ($0.id, ($0.places ?? []).map(\.sheet)) }) } ?? [:],
+            "photos": state?.photos.count ?? 0,
+            "texts": state?.texts.count ?? 0,
+            "visibleCount": strip.visibleCount,
+            "photoUsage": state.map { Dictionary(uniqueKeysWithValues: $0.photos.map { ($0.id, $0.usage) }) } ?? [:],
+            "textUsage": state.map { Dictionary(uniqueKeysWithValues: $0.texts.map { ($0.id, $0.usage) }) } ?? [:],
+            "unusedPhotos": state?.photos.filter(\.unused).count ?? 0,
+            "unusedTexts": state?.texts.filter(\.unused).count ?? 0,
+            "providers": providers,
+            "sourceStates": sourceStates,
+            "importMode": state?.importMode ?? "copy",
+            "height": book.canvas.frame.height,
+            "status": book.status.stringValue,
+        ]
+        if let selected = strip.selectedID { value["selectedID"] = selected } else { value["selectedID"] = NSNull() }
+        if let dropped { value["dropped"] = dropped }
+        if let menuTitles { value["menu"] = menuTitles }
+        reply(value)
+    }
+
+    /// A book-changing command's outcome, once its reply arrived: the service's notice or its error, with the
+    /// strip's fresh state already applied by the window's reply path.
+    private static func changeOutcome(_ book: BookWindowController, _ action: String, _ extra: [String: Any]) async -> [String: Any] {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any], Never>) in
+            book.runBookChange(action, extra: extra) { reply in
+                var outcome: [String: Any] = [
+                    "photos": book.assets?.photos.count ?? 0,
+                    "texts": book.assets?.texts.count ?? 0,
+                    "files": book.assets?.fileList.count ?? 0,
+                    "status": book.status.stringValue,
+                ]
+                outcome["error"] = reply.error.map { $0 as Any } ?? NSNull()
+                outcome["message"] = reply.message.map { $0 as Any } ?? NSNull()
+                continuation.resume(returning: outcome)
+            }
+        }
+    }
+
+    /// `{"cmd":"import",…}`: the real import path without the panel — `files` queues the command itself, `drop`
+    /// runs the strip's own file-drop handler with the Option convention.
+    private func imports(_ command: [String: Any], _ book: BookWindowController) async {
+        switch command["op"] as? String {
+        case "files":
+            let paths = command["paths"] as? [String] ?? []
+            guard !paths.isEmpty else { return reply(["error": "import needs paths"]) }
+            let mode = command["mode"] as? String ?? "copy"
+            book.report("Importing files…")
+            reply(await Self.changeOutcome(book, "import", ["op": "files", "paths": paths, "mode": mode]))
+        case "drop":
+            let files = (command["paths"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
+            guard !files.isEmpty else { return reply(["error": "drop needs paths"]) }
+            book.assetStrip.performFileDrop(files, optionHeld: command["option"] as? Bool ?? false)
+            reply(["dropped": true])
+        default:
+            reply(["error": "unknown import op"])
+        }
+    }
+
+    /// `{"cmd":"source",…}`: a repair without its panel — the path or folder the panel would have chosen — or
+    /// the Lightroom connection query alone.
+    private func source(_ command: [String: Any], _ book: BookWindowController) async {
+        switch command["op"] as? String {
+        case "retry":
+            book.report("Reading the sources again…")
+            reply(await Self.changeOutcome(book, "source", ["op": "retry"]))
+        case "locate":
+            guard let key = command["key"] as? String, let path = command["path"] as? String, !key.isEmpty, !path.isEmpty else {
+                return reply(["error": "locate needs a key and a path"])
+            }
+            book.report("Looking for the original…")
+            reply(await Self.changeOutcome(book, "source", ["op": "locate", "key": key, "path": path]))
+        case "remove", "rename", "new-text":
+            // Remove from Book, Rename… and New Text without their prompts (their keys and names as the panels chose).
+            var extra: [String: Any] = ["op": command["op"] as? String ?? ""]
+            if let keys = command["keys"] as? [String] { extra["keys"] = keys }
+            if let key = command["key"] as? String { extra["key"] = key }
+            if let name = command["name"] as? String { extra["name"] = name }
+            reply(await Self.changeOutcome(book, "source", extra))
+        case "locate-folder":
+            guard let folder = command["folder"] as? String, !folder.isEmpty else {
+                return reply(["error": "locate-folder needs a folder"])
+            }
+            book.report("Looking for the originals…")
+            reply(await Self.changeOutcome(book, "source", ["op": "locate-folder", "folder": folder]))
+        case "lightroom-state":
+            let outcome: [String: Any] = await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any], Never>) in
+                book.callService(["action": "source", "op": "lightroom-state", "sheet": book.requested]) { reply in
+                    var value: [String: Any] = [:]
+                    value["error"] = reply.error.map { $0 as Any } ?? NSNull()
+                    if let lightroom = reply.lightroom {
+                        value["lightroom"] = ["catalog": lightroom.catalog.map { $0 as Any } ?? NSNull(), "plugin": lightroom.plugin]
+                    } else { value["lightroom"] = NSNull() }
+                    continuation.resume(returning: value)
+                }
+            }
+            reply(outcome)
+        default:
+            reply(["error": "unknown source op"])
+        }
+    }
+
+    /// The strip's own view tree drawn into a bitmap, at the screen's scale: the window server's picture of
+    /// the window comes back blank without the screen-recording permission. The behind-window material
+    /// draws as its fallback fill.
+    /// The strip with one of its menus open, photographed by `screencapture` from a timer in the menu's
+    /// tracking run-loop mode, which then closes the menu. The region holds the strip and the menu's window.
+    private static func menuShot(_ strip: AssetStripView, menu which: String, path: String) -> Bool {
+        guard let window = strip.window, let screenHeight = NSScreen.screens.first?.frame.height else { return false }
+        let items: [NSMenuItem]
+        switch which {
+        case "view": items = strip.viewMenuItems()
+        default: items = strip.contextMenu()?.items ?? []
+        }
+        guard !items.isEmpty, let anchor = strip.menuAnchor(which) else { return false }
+        nonisolated(unsafe) let menu = NSMenu()
+        menu.autoenablesItems = false
+        for item in items { item.menu?.removeItem(item); menu.addItem(item) }
+        let stripRect = window.convertToScreen(strip.convert(strip.bounds, to: nil))
+        var saved = false
+        let timer = Timer(timeInterval: 0.6, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                // Screen points from the top-left, as CGWindowList and screencapture both count them.
+                var region = CGRect(x: stripRect.minX, y: screenHeight - stripRect.maxY, width: stripRect.width, height: stripRect.height)
+                let pid = ProcessInfo.processInfo.processIdentifier
+                let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                for entry in info where (entry[kCGWindowOwnerPID as String] as? Int32) == pid
+                    && (entry[kCGWindowLayer as String] as? Int ?? 0) > 0 {
+                    if let frame = (entry[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }) {
+                        region = region.union(frame)
+                    }
+                }
+                let capture = Process()
+                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                capture.arguments = ["-x", "-R", "\(Int(region.minX)),\(Int(region.minY)),\(Int(region.width)),\(Int(region.height))", path]
+                if (try? capture.run()) != nil {
+                    capture.waitUntilExit()
+                    saved = capture.terminationStatus == 0
+                }
+                menu.cancelTracking()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        let point = which == "context" ? NSPoint(x: anchor.midX, y: anchor.midY) : NSPoint(x: anchor.minX, y: anchor.minY - 2)
+        menu.popUp(positioning: nil, at: point, in: strip)
+        return saved
+    }
+
+    private static func stripShot(_ strip: AssetStripView, path: String) -> Bool {
+        let bounds = strip.bounds
+        guard bounds.width > 1, bounds.height > 1, let rep = strip.bitmapImageRepForCachingDisplay(in: bounds) else { return false }
+        strip.cacheDisplay(in: bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+    }
+
+    /// A menu's titles in order, a submenu's as "Parent > Child", a checked item's with a leading "✓ " and a
+    /// disabled one's in brackets; separators and headers left out.
+    private static func menuTitles(_ items: [NSMenuItem], prefix: String = "") -> [String] {
+        items.flatMap { item -> [String] in
+            if let submenu = item.submenu { return menuTitles(submenu.items, prefix: prefix + item.title + " > ") }
+            guard !item.isSeparatorItem, item.action != nil else { return [] }
+            let title = prefix + (item.state == .on ? "✓ " : "") + item.title
+            return [item.isEnabled ? title : "[" + title + "]"]
+        }
+    }
+
+    private static func menuItem(titled title: String, in items: [NSMenuItem]) -> NSMenuItem? {
+        for item in items {
+            if item.title == title, item.submenu == nil { return item }
+            if let found = item.submenu.flatMap({ menuItem(titled: title, in: $0.items) }) { return found }
+        }
+        return nil
+    }
+
+    /// `{"cmd":"layouts", …}`: the picker's state for checks, plus the actions that drive it. A switch runs the
+    /// real tile-click path — the picker's own `onChooseLayout`, which routes through the coordinator like a
+    /// sidebar edit — with the definition named, or the first allowed choice that is not the current one.
+    private func layouts(_ command: [String: Any], _ book: BookWindowController) {
+        let inspector = book.inspector!
+        let picker = inspector.layoutPicker
+        switch command["op"] as? String {
+        case "switch":
+            let state = picker.state
+            let definition = (command["definition"] as? String)
+                ?? state.choices.first { $0.allowed && $0.id != state.current }?.id
+            guard let definition, !state.spreadId.isEmpty else {
+                return reply(["error": "switch needs a layout choice"])
+            }
+            picker.onChooseLayout?(definition)
+        case "toggle":
+            inspector.toggle()
+        case "state", nil:
+            // Inspection stays cheap but fresh: a fire-and-forget query lands before the next read.
+            book.refreshLayouts()
+        default:
+            return reply(["error": "unknown layouts op"])
+        }
+        book.window.contentView?.layoutSubtreeIfNeeded()
+        let state = picker.state
+        var value: [String: Any] = [
+            "visible": !inspector.pane.isHidden,
+            "spreadId": state.spreadId,
+            "current": state.current ?? NSNull(),
+            "previewKey": state.previewKey,
+            "choiceCount": state.choices.count,
+            "renderedTileCount": picker.renderedTileCount,
+            "choices": state.choices.map(\.id),
+            "allowedChoices": state.choices.filter(\.allowed).map(\.id),
+            "spans": state.choices.map(\.span),
+            "busy": inspector.busy,
+            "width": inspector.pane.frame.width,
+            "canvasWidth": book.canvas.frame.width,
+            "revision": book.currentRevision ?? "",
+            "status": book.status.stringValue,
+        ]
+        // Every tile's place as the span grid lays it out (id, span, row and frame), for the span checks.
+        value["tiles"] = picker.tileFrames()
+        value["aspectRatios"] = state.choices.map(\.aspectRatio)
+        if command["tileStats"] as? Bool == true {
+            var stats: [String: Any] = [:]
+            for choice in state.choices { stats[choice.id] = picker.tileColorStatistics(for: choice.id) ?? NSNull() }
+            value["tileStats"] = stats
+        }
+        if let sheet = inspector.stateSheet { value["sheet"] = sheet } else { value["sheet"] = NSNull() }
+        reply(value)
+    }
+
+    /// `{"cmd":"inspector", …}`: the parameter inspector's state for checks, plus the actions that drive it. A
+    /// `set` runs the real commit path — the form's own `onChangeParameter`, which routes through the
+    /// coordinator like a sidebar edit — for the key, value and scope named. `foldContents` and
+    /// `foldParameters` drive the sections' own disclosure paths; `selectContent` drives an On-this-spread
+    /// row's real click path, which asks the live editor to select that element on the canvas.
+    private func inspector(_ command: [String: Any], _ book: BookWindowController) {
+        let inspector = book.inspector!
+        let form = inspector.parameterInspector
+        let contents = inspector.contentsView
+        let selected = inspector.selectedPhotoView
+        switch command["op"] as? String {
+        case "set":
+            guard let key = command["key"] as? String, let raw = command["value"],
+                  let value = ParameterValue(jsonObject: raw), !form.state.spreadId.isEmpty else {
+                return reply(["error": "set needs a key and a scalar value"])
+            }
+            form.onChangeParameter?(key, value, command["scope"] as? String ?? "spread")
+        case "setSelected":
+            // The selected-photo section's own commit path for a box or attached field, named by its key (or path).
+            guard let raw = command["value"], let value = ParameterValue(jsonObject: raw) else {
+                return reply(["error": "setSelected needs a scalar value"])
+            }
+            let path = command["path"] as? String
+            let key = command["key"] as? String
+            guard let field = (path.flatMap { wanted in selected.visibleFields.first { $0.path == wanted } })
+                ?? key.flatMap({ wanted in selected.visibleFields.first { $0.key == wanted } }),
+                let editPath = field.path else {
+                return reply(["error": "setSelected: no such selected-photo field"])
+            }
+            selected.onChangeParameter?(editPath, value)
+        case "replacePhoto":
+            guard let photo = command["photo"] as? String else { return reply(["error": "replacePhoto needs a photo id"]) }
+            selected.onReplacePhoto?(photo)
+        case "caption":
+            selected.onOpenCaption?()
+        case "foldContents":
+            contents.collapsed = command["collapsed"] as? Bool ?? !contents.collapsed
+        case "foldParameters":
+            form.collapsed = command["collapsed"] as? Bool ?? !form.collapsed
+        case "selectContent":
+            // The row's own click path: the id names a top-level item or a photo set's member.
+            guard let id = command["id"] as? String else { return reply(["error": "selectContent needs an id"]) }
+            var found: SpreadContentItem?
+            for item in contents.contentItems where found == nil {
+                if item.id == id { found = item }
+                for member in item.items ?? [] where found == nil {
+                    if member.id == id { found = member }
+                }
+            }
+            guard let item = found else {
+                return reply(["error": "no content item " + id])
+            }
+            contents.onSelect?(item)
+        case "state", nil:
+            // Inspection stays cheap but fresh: a fire-and-forget query lands before the next read.
+            book.refreshInspector()
+        default:
+            return reply(["error": "unknown inspector op"])
+        }
+        book.window.contentView?.layoutSubtreeIfNeeded()
+        let state = form.state
+        var value: [String: Any] = [
+            "visible": !inspector.pane.isHidden,
+            "spreadId": state.spreadId,
+            "title": state.title,
+            "readOnly": state.readOnly,
+            "familyChoiceCount": form.familyChoiceCount,
+            "visibleFieldKeys": form.visibleFieldKeys,
+            "values": state.values.mapValues(\.jsonObject),
+            "documentValues": state.documentValues?.mapValues(\.jsonObject) ?? NSNull(),
+            "busy": inspector.busy,
+            "pickerHeight": inspector.layoutPicker.frame.height,
+            "inspectorHeight": form.frame.height,
+            "contentsTitle": contents.titleLabelText,
+            "contentsCount": contents.contentItems.count,
+            "contents": contents.contentItems.map { item -> [String: Any] in
+                ["id": item.id, "kind": item.kind, "label": item.label, "value": item.value,
+                 "page": item.page ?? NSNull(), "edits": item.edits ?? []]
+            },
+            "contentsHeight": contents.isHidden ? 0 : contents.frame.height,
+            "contentsFolded": contents.collapsed,
+            "contentsHidden": contents.isHidden,
+            "parametersFolded": form.collapsed,
+            "revision": book.currentRevision ?? "",
+            "status": book.status.stringValue,
+            "paneHeight": inspector.pane.bounds.height,
+            "scrollHeight": inspector.pane.documentHeight,
+            "scrollViewport": inspector.pane.viewportHeight,
+            "contentHeight": inspector.pane.contentHeight,
+            "pickerContentHeight": inspector.layoutPicker.contentHeight(width: max(0, inspector.pane.bounds.width)),
+        ]
+        let picked = selected.state
+        var selectedPhoto: [String: Any] = [
+            "visible": !selected.isHidden && !inspector.pane.isHidden,
+            "active": inspector.selectionActive,
+            "loaded": picked != nil,
+            "label": picked?.label ?? NSNull(),
+            "spreadId": picked?.spreadId ?? NSNull(),
+            "page": picked?.page ?? NSNull(),
+            "box": picked?.box ?? NSNull(),
+            "photo": picked?.photo?.name ?? NSNull(),
+            "photoId": picked?.photo?.id ?? NSNull(),
+            "caption": picked?.caption?.text ?? NSNull(),
+            "captionPrinted": picked?.caption?.printed ?? NSNull(),
+            "replaceTitle": selected.replaceTitleText,
+            "photoChoices": selected.photoChoicesCount,
+            "visibleFieldKeys": selected.visibleFieldKeys,
+            "boxFieldKeys": selected.boxFieldKeys,
+            "attachedFieldKeys": selected.attachedFieldKeys,
+            "values": picked?.values.mapValues(\.jsonObject) ?? [:],
+            "height": selected.isHidden ? 0 : selected.frame.height,
+            "normalSectionsHidden": inspector.layoutPicker.isHidden,
+        ]
+        if selected.captionButtonVisible, let title = selected.captionButtonTitle { selectedPhoto["captionButton"] = title }
+        else { selectedPhoto["captionButton"] = NSNull() }
+        value["selectedPhoto"] = selectedPhoto
+        if let sheet = inspector.inspectorSheet { value["sheet"] = sheet } else { value["sheet"] = NSNull() }
+        reply(value)
+    }
+
+    /// `{"cmd":"panels", …}`: every panel's mode and size. `mode` switches one through the menu's path; `drag`
+    /// drags its edge to `extent` (points from the window edge) with real mouse events through the split view's
+    /// own tracking loop, or through the strip edge's handlers; `template` folds the Page Template section.
+    private func panels(_ command: [String: Any], _ book: BookWindowController) {
+        let sidebar = book.sidebar!
+        let inspector = book.inspector!
+        let panel = command["panel"] as? String ?? ""
+        switch command["op"] as? String {
+        case "mode":
+            guard let mode = PanelMode(rawValue: command["mode"] as? String ?? "") else {
+                return reply(["error": "mode needs expanded, compact or hidden"])
+            }
+            switch panel {
+            case "sidebar": sidebar.setMode(mode)
+            case "inspector": inspector.setMode(mode)
+            case "assets": book.setAssetsMode(mode)
+            default: return reply(["error": "unknown panel " + panel])
+            }
+        case "drag":
+            guard let extent = command["extent"] as? Double else { return reply(["error": "drag needs an extent"]) }
+            if panel == "assets" {
+                let edge = book.canvasColumn.convert(NSPoint(x: book.canvasColumn.bounds.midX, y: 0), to: nil)
+                let location = NSPoint(x: edge.x, y: edge.y + extent)
+                for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
+                    guard let event = Self.mouse(type, at: location, in: book.window) else { continue }
+                    let view = book.canvasColumn.subviews.compactMap { $0 as? PanelEdgeView }.first
+                    if type == .leftMouseUp { view?.mouseUp(with: event) } else { view?.mouseDragged(with: event) }
+                }
+                break
+            }
+            let split = sidebar.split
+            let index = panel == "inspector" ? 1 : 0
+            let thickness = split.dividerThickness
+            let from = index == 0 ? sidebar.occupiedWidth + thickness / 2
+                : split.bounds.width - inspector.occupiedWidth - thickness / 2
+            let to = index == 0 ? extent + thickness / 2 : split.bounds.width - extent - thickness / 2
+            let y = split.bounds.midY
+            let start = split.convert(NSPoint(x: from, y: y), to: nil)
+            // The split view tracks the drag in a loop inside mouseDown, taking the queued events from there.
+            for (type, x) in [(NSEvent.EventType.leftMouseDragged, (from + to) / 2), (.leftMouseDragged, to), (.leftMouseUp, to)] {
+                if let event = Self.mouse(type, at: split.convert(NSPoint(x: x, y: y), to: nil), in: book.window) {
+                    NSApp.postEvent(event, atStart: false)
+                }
+            }
+            guard let down = Self.mouse(.leftMouseDown, at: start, in: book.window) else { break }
+            split.mouseDown(with: down)
+        case "snapshot":
+            // A PNG of one panel (or the window's content) as AppKit draws it, for visual comparisons; it
+            // needs no screen recording permission. Layer-hosted content such as the CEF surface may draw blank.
+            guard let path = command["path"] as? String else { return reply(["error": "snapshot needs a path"]) }
+            let view: NSView
+            switch panel {
+            case "sidebar": view = sidebar.list
+            case "inspector": view = inspector.pane
+            case "assets": view = book.assetStrip
+            default: view = book.window.contentView!
+            }
+            book.window.contentView?.layoutSubtreeIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                return reply(["error": "no bitmap for " + panel])
+            }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            // The window draws its background behind the content view, so areas no subview paints come out
+            // transparent (black in most viewers): composite over the window's background, as on screen.
+            if let context = NSGraphicsContext(bitmapImageRep: bitmap), let image = bitmap.cgImage {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                let rect = NSRect(origin: .zero, size: bitmap.size)
+                view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    rect.fill()
+                }
+                context.cgContext.draw(image, in: rect)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            do { try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) }
+            catch { return reply(["error": error.localizedDescription]) }
+        case "template":
+            inspector.layoutPicker.collapsed = command["collapsed"] as? Bool ?? !inspector.layoutPicker.collapsed
+        case "scroll":
+            if let y = command["y"] as? Double { inspector.pane.scroll(to: CGFloat(y)) }
+        case "state", nil:
+            break
+        default:
+            return reply(["error": "unknown panels op"])
+        }
+        book.window.contentView?.layoutSubtreeIfNeeded()
+        let picker = inspector.layoutPicker
+        reply([
+            "sidebar": ["mode": sidebar.mode.rawValue, "width": sidebar.occupiedWidth, "hidden": sidebar.list.isHidden,
+                        "compact": sidebar.list.compact, "savedWidth": sidebar.savedWidth],
+            "inspector": ["mode": inspector.mode.rawValue, "width": inspector.occupiedWidth,
+                          "hidden": inspector.pane.isHidden, "savedWidth": inspector.savedWidth,
+                          "pickerCompact": picker.compact, "pickerLabels": picker.showsLabels,
+                          "columns": picker.columnCount, "templateCollapsed": picker.collapsed,
+                          "pickerHeight": picker.frame.height, "parametersHidden": inspector.parameterInspector.isHidden,
+                          "parametersHeight": inspector.parameterInspector.isHidden ? 0 : inspector.parameterInspector.frame.height,
+                          "pickerContentHeight": picker.contentHeight(width: max(0, inspector.pane.bounds.width)),
+                          "scrollHeight": inspector.pane.documentHeight, "scrollViewport": inspector.pane.viewportHeight,
+                          "scrollY": inspector.pane.scrollOffset, "contentHeight": inspector.pane.contentHeight],
+            "assets": ["mode": book.assetsMode.rawValue, "height": book.assetStrip.isHidden ? 0 : book.assetStrip.frame.height,
+                       "compact": book.assetStrip.compact],
+            "canvasWidth": book.canvas.frame.width, "canvasHeight": book.canvas.frame.height,
+            "windowNumber": book.window.windowNumber,
+            "aligned": book.canvas.document.sheetFrames.indices.contains(book.requested)
+                && Self.matches(book.editorContainer?.frame, book.expectedEditorFrame(for: book.requested)),
+        ])
+    }
+
+    private static func mouse(_ type: NSEvent.EventType, at location: NSPoint, in window: NSWindow) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+    }
+}
