@@ -138,6 +138,12 @@ struct FormatChoices: Codable, Equatable {
     let options: [Option]
 }
 
+/// A custom editor of document parameters the template declares, listed under Book settings.
+struct DocumentEditorEntry: Codable, Equatable {
+    let id: String
+    let label: String
+}
+
 /// The parameter inspector's view of a spread (#536): which layout family axes it picks between, the
 /// sections the current layout definition exposes, and the values `when` clauses evaluate against.
 /// `values` are the spread's own settings; `documentValues` are the book's, kept apart so a spread setting
@@ -159,6 +165,8 @@ struct InspectorState: Codable, Equatable {
     var contentsTitle: String? = nil
     /// The Format selector of Book settings: the template's formats, nil when it has one fixed format.
     var formats: FormatChoices? = nil
+    /// The template's document editors; the live editor opens one as a dialog.
+    var documentEditors: [DocumentEditorEntry]? = nil
     /// The selected photo's own inspector state while a crop editor is open, when the request named its box.
     var selectedPhoto: SelectedPhotoState? = nil
 

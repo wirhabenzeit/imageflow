@@ -661,6 +661,18 @@ test('a picker that is a component only is warned about; one with axes, or a bui
   assert.deepEqual(warned({ choice: { tag: 'size', options } }), []);
 });
 
+test('a host without picker components reports a component-only picker once, as what it does not draw', async () => {
+  const { capabilitiesFor } = await import('../src/runtime-exports');
+  const photo = (size: string) => ({ label: 'Photo', family: 'photo', render: () => null, variant: { size } });
+  const declared = { id: 't', version: '1', contract: 1, format,
+    layoutFamilies: { photo: { label: 'Photo', picker: { component: () => null } } }, spreads: { s: photo('s'), l: photo('l') } };
+  const codes = (host: readonly string[]) => check(declared, templateSchema as unknown as Schema, host)
+    .map(({ code }) => code).filter((code) => code.startsWith('declaration-picker-') || code.startsWith('declaration-host-'));
+  assert.deepEqual(codes(capabilitiesFor()), ['declaration-picker-component-only']);
+  assert.deepEqual(codes(capabilitiesFor({ without: ['picker-components'] })), ['declaration-host-picker']);
+  assert.deepEqual(codes(capabilitiesFor({ without: ['panel-editors'] })), ['declaration-picker-component-only']);
+});
+
 test('a host without a surface gets a warning for what degrades; the desktop app gets none', async () => {
   const { hostSurfaceWarnings } = await import('../src/declaration-check');
   const { capabilities, capabilitiesFor, hostSurfaces, contract1Capabilities } = await import('../src/runtime-exports');
@@ -726,13 +738,18 @@ test('a host without surfaces still lists layout-family-choices, which a templat
   for (const name of hostSurfaces) assert.ok(all.indexOf(name) > all.indexOf('layout-family-choices'));
 });
 
-test('a template can require a host surface, and a host without it refuses the template as one for a newer app', async () => {
+test('a template can require a host surface, and a host without it refuses the template without advising an update', async () => {
   const { capabilitiesFor } = await import('../src/runtime-exports');
   const bare = capabilitiesFor({ without: ['picker-components'] });
   for (const name of ['picker-components', 'panel-editors']) assert.equal(unsupportedTemplate({ contract: 1, requires: [name] }), undefined);
   assert.equal(unsupportedTemplate({ contract: 1, requires: ['panel-editors'] }, bare), undefined);
   const refused = unsupportedTemplate({ contract: 1, requires: ['memoize', 'picker-components'] }, bare);
-  assert.equal(refused?.path, 'requires');
-  assert.match(refused!.message, /^This template requires ImageFlow features this app does not provide: picker-components\. Update ImageFlow\. This app provides: anchors, /);
-  assert.ok(!refused!.message.includes('provides: ' + capabilitiesFor().join(', ')));
+  assert.deepEqual(refused, { path: 'requires',
+    message: 'This template requires controls this app does not draw: picker-components. This app provides: ' + bare.join(', ') + '.' });
+  // A name no build knows keeps the advice to update, beside what no update adds.
+  assert.equal(unsupportedTemplate({ contract: 1, requires: ['holograms', 'picker-components'] }, bare)?.message,
+    'This template requires ImageFlow features this app does not provide: holograms. Update ImageFlow. ' +
+    'This template requires controls this app does not draw: picker-components. This app provides: ' + bare.join(', ') + '.');
+  assert.equal(unsupportedTemplate({ contract: 1, requires: ['holograms'] }, bare)?.message,
+    'This template requires ImageFlow features this app does not provide: holograms. Update ImageFlow. This app provides: ' + bare.join(', ') + '.');
 });

@@ -44,8 +44,8 @@ Book check, PDF export and `check_book` report findings with stable kebab-case c
 | `declaration-bar-ignored` | A box's or element's `bar` names a parameter its edit bar does not show in the row (it cannot draw it, it is the fifth or later, or `controls` leaves it out), or the element's editor opens as a dialog and so it has no bar ([`bar`](editing-ui.md#what-the-edit-bar-shows-bar)). |
 | `declaration-ends-missing` | A `single-pages` format has no layout allowed on a book end. |
 | `declaration-span-unused` | A declared layout's `span` cannot be used in any format of the template. |
-| `declaration-picker-component-only` | A layout family's picker is a component with no `choices`, so an app that draws its own controls could show only one variant of it. |
-| `declaration-host-picker` | Only for a host without `picker-components` (the desktop app has it; no other host exists yet): a family's picker component is to be replaced by its declared choices, or by one variant. |
+| `declaration-picker-component-only` | A layout family's picker is a component with no `choices`, so an app that draws its own controls could show only one variant of it. A host without `picker-components` reports `declaration-host-picker` instead. |
+| `declaration-host-picker` | Only for a host without `picker-components` (the desktop app has it; the native Mac app in development does not): a family's picker component is to be replaced by its declared choices, or by one variant. |
 | `declaration-host-editor` | Only for a host without `panel-editors`: a custom editor's parameters are to be shown as generated controls. |
 | `typescript-error` | TypeScript diagnostic reported when `check_book` runs with `typescript: true`. |
 | `typescript-unavailable` | TypeScript checking could not run. |

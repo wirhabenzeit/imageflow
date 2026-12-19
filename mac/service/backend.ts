@@ -34,6 +34,8 @@ import { parseResult, selectionResultSchema } from '../../desktop/lightroom/prot
 import { resolveKeyedPhoto } from '../../desktop/photo-route';
 import type { PhotoScopes } from '../../desktop/photo-route';
 import { PreviewPictureCache, ensurePreviewPictureScope, respondPreviewPicture } from '../../desktop/preview-picture-cache';
+import { hostWithout, setHostWithout } from '../../desktop/host-surfaces';
+import { capabilitiesFor } from '../../src/runtime-exports';
 import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-hash.mjs';
 import { renderPolicy } from '../../desktop/csp';
 import { acquireProjectLock, configurePersistence } from '../../desktop/persistence';
@@ -56,6 +58,7 @@ import { captionSwitch, isParameterValue, resolveParams } from '../../src/parame
 import type { Parameter, Parameters as ParameterSet } from '../../src/parameters';
 import type { Condition, ControlItem } from '../../src/controls';
 import { editorOwnedDocument } from '../../src/editor-session';
+import { inspectorModel } from '../../src/inspector-model';
 import { layoutPreviewKey } from '../../src/layout-preview';
 import { formatSentinel, makeSentinel } from '../../src/capture-sentinel';
 import { canSwapPagesOf, insertionAfter } from '../../src/spread-commands';
@@ -93,6 +96,12 @@ const productionCsp = "default-src 'none'; script-src 'self'; style-src 'self' '
 // one photo at a time keeps the worker's footprint bounded when sharp fallback jobs run.
 sharp.cache(false);
 sharp.concurrency(1);
+// The panel surfaces this app lacks (ADR 0016). Its Inspector is drawn in Swift from the template's declaration and
+// mounts no family's picker component: the axes are drawn instead. `panel-editors` it has, since a custom element or
+// document editor opens in the embedded page, over the sheet. Set once, before any book loads, so that render frames
+// (`book.without`), the status pass below, and the embedded page (editor-server.mjs hands it to the bridge) agree.
+setHostWithout(['picker-components']);
+const hostCapabilities = capabilitiesFor({ without: hostWithout() });
 const contentTypesByExt: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -331,7 +340,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       await mkdir(directory, { recursive: true });
       const file = join(directory, name + '.mjs');
       await writeFile(file, bytes);
-      Object.assign(globalThis, { ImageFlowRuntime: runtime, ImageFlowReact: React, ImageFlowJSX: jsxRuntime });
+      Object.assign(globalThis, { ImageFlowRuntime: { ...runtime, capabilities: hostCapabilities }, ImageFlowReact: React, ImageFlowJSX: jsxRuntime });
       return await import(pathToFileURL(file).href) as { default?: unknown };
     })();
   }
@@ -359,7 +368,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     return (async () => {
       const loaded = await loadTemplateModule(book);
       const exported = normalizeTemplate(loaded.default);
-      const unsupported = unsupportedTemplate(exported);
+      const unsupported = unsupportedTemplate(exported, hostCapabilities);
       if (unsupported) {
         throw new Error('Template' + (unsupported.path ? ' → ' + unsupported.path.split('.').join(' → ') : '') + ': ' + unsupported.message);
       }
@@ -1095,6 +1104,8 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     readOnly: boolean;
     familyChoices: InspectorFamilyChoice[];
     sections: InspectorSection[];
+    /** The template's document editors, listed under Book settings; the page opens one (`openEditor`). */
+    documentEditors: { id: string; label: string }[];
     /** The sheet's resolved layout settings (scope 'spread'), for evaluating `when` of spread fields. */
     values: Record<string, InspectorScalar>;
     /** The book's resolved document settings (scope 'document'), for evaluating `when` of document fields. */
@@ -1374,6 +1385,8 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       title: isCover ? 'Cover settings' : page ? 'Page settings' : 'Spread settings',
       readOnly: session.book.readOnly,
       familyChoices, sections,
+      documentEditors: inspectorModel(info, session.book.project, { sheet: spreadId, ...(page ? { page } : {}) }).sections
+        .flatMap(({ editor, title }) => editor?.kind === 'document' ? [{ id: editor.id, label: title }] : []),
       values: scalarValues(layoutValues), documentValues: scalarValues(documentValues),
       contents: inspectorContents(definition, state, page ?? null),
       formats: formatChoices(info, session.book.project.format),
@@ -2319,6 +2332,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     workDirectory: work,
     get activeId() { return activeId; },
     get renderOrigin() { return renderOrigin; },
+    hostWithout,
 
     setOrigins(origins: { editorOrigin: string; renderOrigin: string; secret?: string }) {
       editorOrigin = origins.editorOrigin;

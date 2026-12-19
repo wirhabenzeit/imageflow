@@ -17,6 +17,8 @@
   delete window.__imageflowHost;
   const secret = config.secret;
   const basePath = config.basePath;
+  // The panel surfaces the app lacks (ADR 0016), as the document service declares them (backend.ts).
+  const without = Array.isArray(config.without) ? [...config.without] : [];
   const apiBase = basePath + '__imageflow/';
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -118,8 +120,7 @@
     setToolbarDragRegions: asyncNoop,
     setBookMenuState: asyncNoop,
     reportRendered: noop,
-    // The embedded editor draws every panel surface (template editor and picker frames included): it lacks none.
-    hostWithout: () => [],
+    hostWithout: () => without,
     cancelExport: asyncNoop,
     cancelCheck: asyncNoop,
     documentProxy: asyncNoop,
@@ -208,6 +209,11 @@
     return listening;
   };
 
+  // Opens an editor by name (App.tsx, `openEditor`): a document editor listed in the native Book settings, or the
+  // editor of an element the sheet does not draw. It waits its turn among the host's open, finish and reload commands.
+  window.__imageflowOpenEditor = (request) => new Promise((resolve, reject) => enqueueEvent(() => waitForEmbeddedEditor()
+    .then((editor) => editor.openEditor(request)).then((opened) => resolve({ opened }), reject), 'open editor'));
+
   // The native Inspector's On-this-spread list selects a box, element or inline text (a field target) on the live
   // sheet (mac/Sources/Inspector): the bridge asks the live frame where it is drawn (render.tsx 'locate-owner'), maps
   // the point it names into this page's viewport, and replays a real click there, so the app's own stage handling
@@ -243,7 +249,12 @@
         ...(owner && typeof owner === 'object' && (owner.page === 'left' || owner.page === 'right') ? { page: owner.page } : {}),
       }, origin);
     });
-    if (!reply || !reply.found) return { opened: false, reason: reply ? 'not drawn' : 'no reply' };
+    if (!reply || !reply.found) {
+      // An element with its own editor needs no drawn box to open it, as from the Electron Inspector's list.
+      if (reply && owner?.type === 'element' && (await window.__imageflowOpenEditor({ element: owner.id,
+        ...(owner.page === 'left' || owner.page === 'right' ? { page: owner.page } : {}) })).opened) return { opened: true };
+      return { opened: false, reason: reply ? 'not drawn' : 'no reply' };
+    }
     // The frame's viewport is the live iframe's content box in this page: its point lands at the same offset
     // inside the iframe element, whatever the stage's zoom or scroll is.
     const frameRect = frame.getBoundingClientRect();

@@ -3,7 +3,7 @@ import AppKit
 /// The sidebar's folding "Book settings" section (the Electron sidebar's `project.settings` PanelSection):
 /// the Format selector when the template offers several formats, then the book's document parameters, drawn with the inspector's own parameter controls (`SectionBox`) so both
 /// panels show and edit them exactly alike, and committed through the inspector's edit path so each change is
-/// one undoable step.
+/// one undoable step; then one row per document editor of the template, which opens it in the live editor.
 ///
 /// The section shows only the document-scope sections of the inspector state the app already queries for the
 /// selected sheet; a book setting never depends on which sheet is selected. The fold state persists across
@@ -14,6 +14,8 @@ final class BookSettingsSection: NSView {
     var onChangeParameter: ((String, ParameterValue) -> Void)?
     /// Called with the format's ID when the user chooses another print format.
     var onChangeFormat: ((String) -> Void)?
+    /// Called when a document editor's row is clicked.
+    var onOpenEditor: ((DocumentEditorEntry) -> Void)?
     /// Called when the section folds or unfolds.
     var onToggle: ((Bool) -> Void)?
 
@@ -28,6 +30,8 @@ final class BookSettingsSection: NSView {
     private let bodyStack = NSStackView()
     private let sectionsStack = NSStackView()
     private let formatStack = NSStackView()
+    private let editorsStack = NSStackView()
+    private var editors: [DocumentEditorEntry] = []
     private let formatLabel = NSTextField(labelWithString: "Format")
     private let formatPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private var formats: FormatChoices?
@@ -54,6 +58,7 @@ final class BookSettingsSection: NSView {
         let nextSchema = Schema(next)
         state = next
         applyFormats(next.formats, enabled: !next.readOnly)
+        applyEditors(next.documentEditors ?? [], enabled: !next.readOnly)
         if nextSchema != schema {
             rebuild(for: next)
             schema = nextSchema
@@ -107,13 +112,15 @@ final class BookSettingsSection: NSView {
         foldButton.setAccessibilityHelp("Show or hide the book's settings.")
         addSubview(foldButton)
 
-        for stack in [bodyStack, sectionsStack, formatStack] {
+        for stack in [bodyStack, sectionsStack, formatStack, editorsStack] {
             stack.translatesAutoresizingMaskIntoConstraints = false
             stack.orientation = .vertical
             stack.alignment = .leading
             stack.spacing = 16
         }
         formatStack.spacing = 4
+        editorsStack.spacing = 6
+        editorsStack.isHidden = true
         formatLabel.font = .systemFont(ofSize: 12)
         formatLabel.textColor = .labelColor
         formatPopUp.target = self
@@ -125,6 +132,8 @@ final class BookSettingsSection: NSView {
         formatStack.isHidden = true
         bodyStack.addArrangedSubview(formatStack)
         bodyStack.addArrangedSubview(sectionsStack)
+        bodyStack.addArrangedSubview(editorsStack)
+        editorsStack.widthAnchor.constraint(equalTo: bodyStack.widthAnchor).isActive = true
         formatStack.widthAnchor.constraint(equalTo: bodyStack.widthAnchor).isActive = true
         sectionsStack.widthAnchor.constraint(equalTo: bodyStack.widthAnchor).isActive = true
         documentView.translatesAutoresizingMaskIntoConstraints = false
@@ -213,7 +222,7 @@ final class BookSettingsSection: NSView {
         }
         // A template without document settings keeps the section's header, with nothing below it.
         sectionsStack.isHidden = !anyVisibleField
-        bodyStack.isHidden = formatStack.isHidden && sectionsStack.isHidden
+        bodyStack.isHidden = formatStack.isHidden && sectionsStack.isHidden && editorsStack.isHidden
     }
 
     /// The Format selector: the template's formats, hidden when it has one fixed format. A saved format the
@@ -254,6 +263,35 @@ final class BookSettingsSection: NSView {
     var formatSummary: (labels: [String], selected: String?)? {
         guard !formatStack.isHidden else { return nil }
         return (formatPopUp.itemArray.map(\.title), formatPopUp.selectedItem?.representedObject as? String)
+    }
+
+    private func applyEditors(_ next: [DocumentEditorEntry], enabled: Bool) {
+        if next != editors {
+            editors = next
+            for view in editorsStack.arrangedSubviews {
+                editorsStack.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            for editor in next {
+                let button = NSButton(title: editor.label, target: self, action: #selector(editorChosen(_:)))
+                button.identifier = NSUserInterfaceItemIdentifier(editor.id)
+                button.controlSize = .small
+                button.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
+                button.imagePosition = .imageTrailing
+                button.lineBreakMode = .byTruncatingTail
+                button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                button.setAccessibilityLabel("Edit " + editor.label)
+                editorsStack.addArrangedSubview(button)
+                button.widthAnchor.constraint(equalTo: editorsStack.widthAnchor).isActive = true
+            }
+        }
+        editorsStack.isHidden = next.isEmpty
+        for case let button as NSButton in editorsStack.arrangedSubviews { button.isEnabled = enabled }
+    }
+
+    @objc private func editorChosen(_ sender: NSButton) {
+        guard let editor = editors.first(where: { $0.id == sender.identifier?.rawValue }) else { return }
+        onOpenEditor?(editor)
     }
 
     private func updateBodyHeight() {
