@@ -34,6 +34,8 @@ import { parseResult, selectionResultSchema } from '../../desktop/lightroom/prot
 import { resolveKeyedPhoto } from '../../desktop/photo-route';
 import type { PhotoScopes } from '../../desktop/photo-route';
 import { PreviewPictureCache, ensurePreviewPictureScope, respondPreviewPicture } from '../../desktop/preview-picture-cache';
+import { hostWithout, setHostWithout } from '../../desktop/host-surfaces';
+import { capabilitiesFor } from '../../src/runtime-exports';
 import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-hash.mjs';
 import { renderPolicy } from '../../desktop/csp';
 import { acquireProjectLock, configurePersistence } from '../../desktop/persistence';
@@ -93,6 +95,12 @@ const productionCsp = "default-src 'none'; script-src 'self'; style-src 'self' '
 // one photo at a time keeps the worker's footprint bounded when sharp fallback jobs run.
 sharp.cache(false);
 sharp.concurrency(1);
+// The panel surfaces this app lacks (ADR 0016). Its Inspector is drawn in Swift from the template's declaration and
+// mounts no family's picker component: the axes are drawn instead. `panel-editors` it has, since a custom element or
+// document editor opens in the embedded page, over the sheet. Set once, before any book loads, so that render frames
+// (`book.without`), the status pass below, and the embedded page (editor-server.mjs hands it to the bridge) agree.
+setHostWithout(['picker-components']);
+const hostCapabilities = capabilitiesFor({ without: hostWithout() });
 const contentTypesByExt: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -331,7 +339,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       await mkdir(directory, { recursive: true });
       const file = join(directory, name + '.mjs');
       await writeFile(file, bytes);
-      Object.assign(globalThis, { ImageFlowRuntime: runtime, ImageFlowReact: React, ImageFlowJSX: jsxRuntime });
+      Object.assign(globalThis, { ImageFlowRuntime: { ...runtime, capabilities: hostCapabilities }, ImageFlowReact: React, ImageFlowJSX: jsxRuntime });
       return await import(pathToFileURL(file).href) as { default?: unknown };
     })();
   }
@@ -359,7 +367,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     return (async () => {
       const loaded = await loadTemplateModule(book);
       const exported = normalizeTemplate(loaded.default);
-      const unsupported = unsupportedTemplate(exported);
+      const unsupported = unsupportedTemplate(exported, hostCapabilities);
       if (unsupported) {
         throw new Error('Template' + (unsupported.path ? ' → ' + unsupported.path.split('.').join(' → ') : '') + ': ' + unsupported.message);
       }
@@ -491,6 +499,9 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       handle: session.handle,
       history: session.history,
       network: [...originsFor(session.book)],
+      // Not read by the editor: it is here so the app's preview cache (PreviewCache.swift), which keys on this summary,
+      // does not show previews a template drew for a host with other capabilities.
+      without: hostWithout(),
     };
   }
 
@@ -2319,6 +2330,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     workDirectory: work,
     get activeId() { return activeId; },
     get renderOrigin() { return renderOrigin; },
+    hostWithout,
 
     setOrigins(origins: { editorOrigin: string; renderOrigin: string; secret?: string }) {
       editorOrigin = origins.editorOrigin;

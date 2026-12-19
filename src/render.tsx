@@ -2878,7 +2878,7 @@ export async function startRender(root: HTMLElement) {
     setTemplateAssets(book.template.assets);
     setTemplateFonts(book.template.fonts);
     setTemplateFiles(book.files);
-    // The host's capabilities: all of them, but in the test run without template frames the surfaces it lacks (ADR 0016).
+    // The host's capabilities: all of them, less the surfaces the book's data says the host lacks (ADR 0016).
     const host = book.without?.length ? capabilitiesFor({ without: book.without }) : capabilities;
     Object.assign(globalThis, { ImageFlowRuntime: host === capabilities ? runtime : { ...runtime, capabilities: host }, ImageFlowReact: React, ImageFlowJSX: jsx });
     // Book check, export and artwork frames record impure calls from template code, including at module load.

@@ -8,6 +8,7 @@
 //   backend.subscribe?(emit)                // bookStatus / projectChanged events
 //   backend.setOrigins?.(origins)           // called once both loopback origins exist
 //   backend.close?.()                       // cleanup when the editor server closes
+//   backend.hostWithout?.()                 // the panel surfaces the app lacks, for the bridge (ADR 0016)
 //
 // It returns:
 //   {
@@ -242,7 +243,7 @@ export async function startEditor(backend) {
     const cursor = editorPageServed === 0 ? 0 : eventSeq;
     if (editorPageServed > 0) currentReady = null;
     editorPageServed++;
-    const config = JSON.stringify({ secret, basePath, cursor, embedded: true });
+    const config = JSON.stringify({ secret, basePath, cursor, embedded: true, without: backend.hostWithout?.() ?? [] });
     // The bridge consumes the host config and removes it from the page (the session secret must not sit on
     // a global); the script after it restores a secret-free marker, so `window.__imageflowHost.embedded`
     // stays observable for the React app and mac/checks/editor-lifecycle.mjs.

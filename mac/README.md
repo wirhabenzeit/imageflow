@@ -21,6 +21,20 @@ npm run test:mac:headless  # the part that needs no window; it also runs nightly
 
 The first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum.
 
+## Template panel surfaces (ADR 0016)
+
+The document service declares what this app cannot draw once, at start (`setHostWithout` in `service/backend.ts`):
+`picker-components`. Render frames, the template's `capabilities`, the Book check and the embedded page's
+`window.imageflow.hostWithout()` all read that one list.
+
+- The native Inspector draws a layout family's `choice` or `choices` and never mounts its `picker.component`. A
+  component-only picker shows nothing, and the Book check warns of every component picker
+  (`declaration-host-picker`). A template that lists `picker-components` in `requires` is refused with the
+  usual "requires ImageFlow features … Update ImageFlow" message, although no update of this app will add it.
+- `panel-editors` is present: an element's or a document's custom editor opens in the embedded page, over the sheet
+  (or on the page, for `presentation: 'inline'`), from a click on its element or marked node. As in the Electron app,
+  the Inspector gives the document parameters an editor owns no control of their own.
+
 ## Off-screen CEF editor (#537)
 
 After `npm run build`, run from the repository root on an unlocked Mac.

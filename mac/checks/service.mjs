@@ -164,6 +164,8 @@ try {
   await openSheet(first);
   await page.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { timeout: 60000 });
   await page.waitForFunction(() => window.imageflowBookStatus?.state === 'ready', null, { timeout: 30000 });
+  // The embedded page is told the same host as the render frames (ADR 0016).
+  assert.deepEqual(await page.evaluate(() => window.imageflow.hostWithout()), ['picker-components']);
   await waitForEditor(helloReply.sidebar.ids, first, helloReply.previews);
   await finishSheet(first);
 

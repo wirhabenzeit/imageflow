@@ -300,8 +300,8 @@ export type RenderProject = {
   network?: string[];
   // False in the standalone web viewer, which has no desktop /picture/ cache and sizes drawn pictures to the screen.
   pictureCache?: boolean;
-  // The host surfaces this host lacks (`hostSurfaces`), so the template's `capabilities` omit them. Only in the test
-  // run without template frames (`IMAGEFLOW_NO_TEMPLATE_FRAMES=1`); absent: the host has all of them.
+  // The host surfaces this host lacks (`hostSurfaces`), so the template's `capabilities` omit them: the native Mac app's,
+  // or the desktop app's in the test run without template frames (`IMAGEFLOW_NO_TEMPLATE_FRAMES=1`). Absent: it has all.
   without?: HostSurface[];
 };
 // `'canvas'` is the interactive book in the editor; thumbnails and layout previews are edit-mode renders nobody clicks.

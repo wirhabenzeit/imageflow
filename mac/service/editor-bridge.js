@@ -17,6 +17,8 @@
   delete window.__imageflowHost;
   const secret = config.secret;
   const basePath = config.basePath;
+  // The panel surfaces the app lacks (ADR 0016), as the document service declares them (backend.ts).
+  const without = Array.isArray(config.without) ? [...config.without] : [];
   const apiBase = basePath + '__imageflow/';
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -118,8 +120,7 @@
     setToolbarDragRegions: asyncNoop,
     setBookMenuState: asyncNoop,
     reportRendered: noop,
-    // The embedded editor draws every panel surface (template editor and picker frames included): it lacks none.
-    hostWithout: () => [],
+    hostWithout: () => without,
     cancelExport: asyncNoop,
     cancelCheck: asyncNoop,
     documentProxy: asyncNoop,
