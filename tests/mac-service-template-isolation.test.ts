@@ -166,3 +166,20 @@ test('a template that fails to load is reported, and the book is shown as saved'
   await backend.call('requestBookStatus', [value.id]);
   assert.deepEqual(statuses.at(-1), { state: 'error', message: 'broken on purpose' });
 });
+
+test('closing while a template still loads does not wait for it', nightly, async (t) => {
+  const work = await mkdtemp(join(tmpdir(), 'imageflow-isolation-'));
+  let backend: Awaited<ReturnType<typeof createNodeBackend>> | undefined;
+  t.after(async () => { await backend?.close(); await rm(work, { recursive: true, force: true }); });
+  const folder = await book(work, template('', 'Fine'));
+  backend = await createNodeBackend({ userData: join(work, 'user-data'), edit: folder });
+  await backend.call('currentProject', []);
+  // The reload starts a frame for the changed template, which keeps it busy: the reader would wait 30 s for it.
+  await writeFile(join(folder, 'template/index.tsx'), template('for (;;) {}', 'Endless'));
+  const asked = backend.call('reload', []).catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  const started = Date.now();
+  await backend.close();
+  assert.ok(Date.now() - started < 10_000, 'close took ' + (Date.now() - started) + ' ms');
+  await asked;
+});

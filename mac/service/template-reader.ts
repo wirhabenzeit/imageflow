@@ -32,6 +32,12 @@ export type TemplateReader = {
 /** The template itself does not load: the message is the frame's, and loading the same book again would repeat it. */
 class TemplateError extends Error {}
 
+// Whether a failure is the template's own (it would not load, or kept its frame busy) and so will repeat for this
+// book; any other failure, a renderer that did not start or went away, says nothing about the book.
+export function templateFault(error: unknown) {
+  return error instanceof TemplateError || error instanceof TemplateTimeout;
+}
+
 // src/main.tsx starts the render app on this host name. Nothing resolves it: the frame's requests are answered here.
 const origin = 'https://render';
 // Electron's production render-frame policy, with nothing to allow: declarations need no network.
@@ -212,7 +218,7 @@ export function createTemplateReader({ chromium, dist }: { chromium: ServiceChro
         byBook.set(book, known);
         // A renderer that did not start says nothing about the book: the next question tries again. One that the
         // template kept busy would make every question about this book wait again.
-        known.catch((error) => { if (!(error instanceof TemplateError || error instanceof TemplateTimeout)) byBook.delete(book); });
+        known.catch((error) => { if (!templateFault(error)) byBook.delete(book); });
       }
       return known;
     },

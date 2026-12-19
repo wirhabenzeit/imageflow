@@ -52,7 +52,7 @@ import { CheckRenditionCache } from '../../desktop/check-cache';
 import { bundledFontNames } from '../../desktop/fonts';
 import { finishBookPdf, printTarget, savePdf } from '../../desktop/export-pdf';
 import { ServiceChromium } from './chromium';
-import { createTemplateReader } from './template-reader';
+import { createTemplateReader, templateFault } from './template-reader';
 import type { TemplateReader } from './template-reader';
 import { createProjectWorkspace } from './workspace';
 import type { ProjectWorkspace } from './workspace';
@@ -503,11 +503,14 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   function sheetTitles(book: OpenProject): Promise<Record<string, string>> {
     let titles = sheetTitleCache.get(book);
     if (!titles) {
-      titles = templates.titles(book).catch((error) => {
+      const reading = templates.titles(book).catch((error) => {
         // A template that cannot name its sheets leaves them with their layouts' labels, as a failed render does.
+        // A renderer that did not start or went away says nothing about the book: the next sidebar state asks again.
         console.error('ImageFlow document service could not read the sheet titles:', errorMessage(error));
+        if (!templateFault(error) && sheetTitleCache.get(book) === reading) sheetTitleCache.delete(book);
         return {};
       });
+      titles = reading;
       sheetTitleCache.set(book, titles);
     }
     return titles;
@@ -2727,8 +2730,10 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       // staged PDF survives the workspace.
       exportJob?.abort();
       checkJob?.abort();
-      await templates.close().catch(() => {});
+      // The browsers first: a template still loading in a frame (up to its 30 s limit) fails at once when its browser
+      // goes, so the reader's close does not wait for it while the lock and the work folder are still held.
       await Promise.all([templateChromium.close(), serviceChromium.close()]).catch(() => {});
+      await templates.close().catch(() => {});
       const settledWithin = (work: Promise<unknown>, ms: number) => Promise.race([
         work.then(() => true, () => true),
         new Promise<false>((resolve) => { const timer = setTimeout(() => resolve(false), ms); timer.unref?.(); }),
