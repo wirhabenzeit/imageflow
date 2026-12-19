@@ -2,6 +2,7 @@ import { appliesOnReturn, composingKey } from './editor-keys';
 import { createContext, Fragment, useContext, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { FittingChoice } from './choice';
+import { splitCompact } from './compact-controls';
 import { visibleControls } from './controls';
 import type { FieldNode, InspectorNode } from './inspector-model';
 import type { Values } from './project';
@@ -326,8 +327,7 @@ export function ModelFields({ nodes, values, update, compact = false }: {
 export function CompactRow<T>({ items, fits, draw, typing }: {
   items: T[]; fits: (item: T) => boolean; draw: (items: T[], inline: boolean) => ReactNode; typing?: (items: T[]) => boolean;
 }) {
-  const inline = items.filter(fits).slice(0, 4);
-  const overflow = items.filter((item) => !inline.includes(item));
+  const { inline, overflow } = splitCompact(items, fits);
   return <>
     {draw(inline, true)}
     {overflow.length > 0 && <OverflowFlyout label="More settings" typing={typing && (() => typing(overflow))}>{draw(overflow, false)}</OverflowFlyout>}
