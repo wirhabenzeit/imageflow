@@ -719,3 +719,23 @@ void gpxLength;
 parseGpx({ text: 'track' }, 0.5);
 // @ts-expect-error maxEntries is a number.
 memoize((text: string) => text, { maxEntries: 'many' });
+
+// `bar` names the declaring box's or element's own parameters, as `controls` does.
+const fit = { fit: p.boolean({ label: 'Fit', default: true }), size: p.number({ label: 'Size', default: 1 }) };
+defineTemplate({ id: 'bar-types', version: '1', contract: 1, format, spreads: ({ spread }) => ({
+  ok: spread({ label: 'OK', boxes: {
+    hero: box.photo('Hero', fit, { bar: ['size', 'fit'] }), text: box.markdown('Text', { parameters: fit, controls: ['fit', 'size'], bar: [] }),
+    phones: box.photoSet('Phones', { parameters: fit, bar: ['fit'] }),
+    plain: { type: 'photo', label: 'Plain', parameters: fit, bar: ['fit'] },
+  }, elements: { stamp: { label: 'Stamp', parameters: fit, bar: ['fit'] } }, render: () => <Spread /> }),
+  // @ts-expect-error A photo box's bar names its own parameters.
+  a: spread({ label: 'A', boxes: { hero: box.photo('Hero', fit, { bar: ['fitt'] }) }, render: () => <Spread /> }),
+  // @ts-expect-error So does a Markdown box's.
+  b: spread({ label: 'B', boxes: { text: box.markdown('Text', { parameters: fit, bar: ['fitt'] }) }, render: () => <Spread /> }),
+  // @ts-expect-error A set's bar names its own parameters.
+  c: spread({ label: 'C', boxes: { phones: box.photoSet('Phones', { parameters: fit, bar: ['fitt'] }) }, render: () => <Spread /> }),
+  // @ts-expect-error A box written as an object is checked the same.
+  d: spread({ label: 'D', boxes: { hero: { type: 'photo', label: 'Hero', parameters: fit, bar: ['fitt'] } }, render: () => <Spread /> }),
+  // @ts-expect-error An element's bar names its own parameters.
+  e: spread({ label: 'E', elements: { stamp: { label: 'Stamp', parameters: fit, bar: ['fitt'] } }, render: () => <Spread /> }),
+}) });

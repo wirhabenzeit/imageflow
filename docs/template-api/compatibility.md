@@ -70,6 +70,21 @@ The form that works on every build is a `component` with `choices` beside it (on
 
 The names `picker-components` and `panel-editors` do not exist in 1.0's capability list, although a 1.0 build draws components and editors. `requires: ['picker-components']` (or `'panel-editors'`) therefore makes every 1.0 build refuse the template, and `capabilities.includes('picker-components')` is `false` on one. Declare the fallback instead and list a surface in `requires` only when the template cannot work without it and 1.0 builds may refuse it. To adapt at run time, treat a missing name on a build that predates the names as unknown, not as a host that lacks the surface. A build that lists `layout-family-choices` knows the surface names, so the test is `!capabilities.includes('layout-family-choices') || capabilities.includes('picker-components')` (the same for `panel-editors`).
 
+## The edit bar's parameters (`bar`)
+
+`bar` on a box or element ([Editing UI](editing-ui.md#what-the-edit-bar-shows-bar)) is an addition after 1.0. Contract 1 is unchanged, a template without `bar` behaves as before, and no book data is involved. What a 1.0 build does with a template that declares it depends on where it is:
+
+| `bar` on | A 1.0 build | `requires` |
+| --- | --- | --- |
+| A photo or Markdown box of a spread or page layout | Loads and shows its first four. A box written as an object gets `declaration-unknown-property` for `bar`; `box.photo`, `box.markdown` and `box.photoSet` of 1.0 drop the option without a warning. | None |
+| A photo set | The same | None |
+| An element, of a spread, page or cover layout | Loads with `declaration-unknown-property`; its element bar shows every control. | None |
+| A box of a cover layout | Refuses a box written as an object, as an unknown key. | `'cover-box-bar'`, which makes 1.0 say that the template is for a newer ImageFlow |
+
+The entry is required on a cover box however the box is written, so a template with one does not load on 1.0. Leave `bar` off cover boxes to keep 1.0 builds.
+
+`bar` is now a checked property. A template that already had a property named `bar` on a box, photo set or element for another purpose, which 1.0 only reported as unknown, fails to load if that value is not a list of the scope's own parameter names. No released template or sample has one.
+
 ## Preview limitations
 
 The editor renders the whole book for the canvas and again for thumbnails. Layout choices render independently and restart Markdown from the beginning; they are composition previews, not previews of the actual continuation fragment. Review the main book and exported proof for final flow. Large-book latency and memory use need separate measurement.

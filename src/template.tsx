@@ -36,7 +36,7 @@ import { boundGeometry, geometry, lenientFormat } from './geometry';
 import type { BoundGeometry, Rect } from './geometry';
 import { coverFlowMessage, coverSetMessage, rememberDocument } from './declaration-check';
 import { capabilities, runtimeExports } from './runtime-exports';
-import { controlProblems, controlsSchema } from './controls';
+import { barProblems, barSchema, controlProblems, controlsSchema } from './controls';
 import type { ControlItem } from './controls';
 import { previewPath } from './template-preview';
 import { fonts } from './fonts';
@@ -486,28 +486,37 @@ const elementEditor = z.object({
 const checkControls = (context: z.RefinementCtx, parameters: Parameters, controls: ControlItem[] | undefined, owned?: readonly string[]) => {
   for (const message of controlProblems(parameters, controls, owned)) context.addIssue({ code: 'custom', message, path: ['controls'] });
 };
+const checkBar = (context: z.RefinementCtx, parameters: Parameters, bar: string[] | undefined, owned?: readonly string[]) => {
+  for (const message of barProblems(parameters, bar, owned)) context.addIssue({ code: 'custom', message, path: ['bar'] });
+};
 const elements = z.record(identifier, z.object({
-  label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema, editor: elementEditor.optional(),
+  label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema, bar: barSchema, editor: elementEditor.optional(),
 }).refine(({ parameters, editor }) => !editor || editor.parameters.every((key) => Object.hasOwn(parameters, key)),
   'An element editor can only edit parameters its element declares.')
-  .superRefine(({ parameters, controls, editor }, context) => checkControls(context, parameters, controls, editor?.parameters))).default({});
+  .superRefine(({ parameters, controls, bar, editor }, context) => {
+    checkControls(context, parameters, controls, editor?.parameters);
+    checkBar(context, parameters, bar, editor?.parameters);
+  })).default({});
 const boxSchema = z.object({
   type: z.enum(['photo', 'markdown']), label: z.string().min(1), parameters: parametersSchema, flowOrder: z.int().positive().optional(),
   // The template composition that shapes the text starting in this Markdown box.
   composition: identifier.optional(),
   controls: controlsSchema,
-}).superRefine(({ type, composition, parameters, controls }, context) => {
+  bar: barSchema,
+}).superRefine(({ type, composition, parameters, controls, bar }, context) => {
   if (composition && type !== 'markdown') context.addIssue({ code: 'custom', path: ['composition'], message: 'Only Markdown boxes name a composition.' });
   checkControls(context, parameters, controls);
+  checkBar(context, parameters, bar);
 });
 // A photo set (issue 423): an ordered list of photos, each an item with the set's parameters. `max` caps what the layout
 // shows; `min` and `max` are what the Book check holds the set's items to.
 const photoSetSchema = z.object({
   type: z.literal('photoSet'), label: z.string().min(1), parameters: parametersSchema,
-  min: z.int().nonnegative().optional(), max: z.int().nonnegative().optional(), controls: controlsSchema,
-}).superRefine(({ min, max, parameters, controls }, context) => {
+  min: z.int().nonnegative().optional(), max: z.int().nonnegative().optional(), controls: controlsSchema, bar: barSchema,
+}).superRefine(({ min, max, parameters, controls, bar }, context) => {
   if (min !== undefined && max !== undefined && min > max) context.addIssue({ code: 'custom', path: ['min'], message: 'A photo set\'s min must not exceed its max.' });
   checkControls(context, parameters, controls);
+  checkBar(context, parameters, bar);
 });
 
 const coverLayout = z.strictObject({
@@ -518,11 +527,12 @@ const coverLayout = z.strictObject({
   // Photo boxes, and Markdown boxes whose text starts and ends in them: nothing flows onto the cover or off it, so a
   // cover box has no `flowOrder`.
   boxes: z.record(identifier, z.strictObject({ type: z.enum(['photo', 'markdown'], { error: ({ input }) => input === 'photoSet' ? coverSetMessage : undefined }),
-    label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema, composition: identifier.optional(),
+    label: z.string().min(1), parameters: parametersSchema, controls: controlsSchema, bar: barSchema, composition: identifier.optional(),
     flowOrder: z.never({ error: () => coverFlowMessage }).optional() })
-    .superRefine(({ type, composition, parameters, controls }, context) => {
+    .superRefine(({ type, composition, parameters, controls, bar }, context) => {
       if (composition && type !== 'markdown') context.addIssue({ code: 'custom', path: ['composition'], message: 'Only Markdown boxes name a composition.' });
       checkControls(context, parameters, controls);
+      checkBar(context, parameters, bar);
     })).default({}),
   // Elements as a spread layout declares them, an element editor included.
   elements,
@@ -683,6 +693,15 @@ export const templateSchema = z.preprocess(withSpans, z.object({
       context.addIssue({ code: 'custom', path: ['layoutFamilies', id, 'picker', 'choices'],
         message: 'Family ' + id + '\'s picker uses choices, which older ImageFlow versions do not know. Add \'layout-family-choices\' to the template\'s requires.' });
     }
+  }
+}).superRefine(({ coverLayouts, requires }, context) => {
+  // A cover layout's box is a strict object in ImageFlow 1.0, which refuses `bar` there as an unknown key. The capability
+  // makes such a build say that the template is for a newer app (`unsupportedTemplate`). Every other place a `bar` may
+  // be is one 1.0 ignores it in, and needs no entry.
+  if (requires?.includes('cover-box-bar')) return;
+  for (const [layout, { boxes }] of Object.entries(coverLayouts ?? {})) for (const [id, { bar }] of Object.entries(boxes)) {
+    if (bar) context.addIssue({ code: 'custom', path: ['coverLayouts', layout, 'boxes', id, 'bar'],
+      message: 'Box ' + id + ' of a cover layout has a bar, which older ImageFlow versions reject. Add \'cover-box-bar\' to the template\'s requires.' });
   }
 }).superRefine((template, context) => {
   for (const issue of openingSpreadProblems(template)) context.addIssue({ code: 'custom', ...issue });
@@ -1503,21 +1522,22 @@ export function memoize<Args extends readonly MemoizeArgument[], Result>(fn: (..
 
 // Reusable box declarations. The ID stays explicit where the declaration is used: `boxes: { hero: box.photo('Hero') }`.
 export const box = {
-  photo: (label: string, parameters: Parameters = {}, options: { controls?: ControlItem[] } = {}) => ({
-    type: 'photo' as const, label, parameters, ...(options.controls ? { controls: options.controls } : {}),
+  photo: (label: string, parameters: Parameters = {}, options: { controls?: ControlItem[]; bar?: string[] } = {}) => ({
+    type: 'photo' as const, label, parameters, ...(options.controls ? { controls: options.controls } : {}), ...(options.bar ? { bar: options.bar } : {}),
   }),
-  markdown: (label: string, options: { flowOrder?: number; composition?: string; parameters?: Parameters; controls?: ControlItem[] } = {}) => ({
+  markdown: (label: string, options: { flowOrder?: number; composition?: string; parameters?: Parameters; controls?: ControlItem[]; bar?: string[] } = {}) => ({
     type: 'markdown' as const, label, parameters: options.parameters ?? {}, ...(options.flowOrder !== undefined ? { flowOrder: options.flowOrder } : {}),
     ...(options.composition !== undefined ? { composition: options.composition } : {}),
-    ...(options.controls ? { controls: options.controls } : {}),
+    ...(options.controls ? { controls: options.controls } : {}), ...(options.bar ? { bar: options.bar } : {}),
   }),
   // Several photo boxes with explicit IDs: `box.photos(['one', 'two'], (id, i) => 'Photo ' + (i + 1))`.
   photos: <K extends string>(ids: readonly K[], label: (id: K, index: number) => string, parameters: Parameters = {}) =>
     Object.fromEntries(ids.map((id, i) => [id, box.photo(label(id, i), parameters)])) as Record<K, { type: 'photo'; label: string; parameters: Parameters }>,
   // An ordered list of photos, for spread and page layouts: `phones: box.photoSet('Phone photos', { max: 60, parameters: { caption } })`.
-  photoSet: (label: string, options: { min?: number; max?: number; parameters?: Parameters; controls?: ControlItem[] } = {}) => ({
+  photoSet: (label: string, options: { min?: number; max?: number; parameters?: Parameters; controls?: ControlItem[]; bar?: string[] } = {}) => ({
     type: 'photoSet' as const, label, parameters: options.parameters ?? {}, ...(options.min !== undefined ? { min: options.min } : {}),
     ...(options.max !== undefined ? { max: options.max } : {}), ...(options.controls ? { controls: options.controls } : {}),
+    ...(options.bar ? { bar: options.bar } : {}),
   }),
 };
 

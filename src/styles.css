@@ -476,6 +476,7 @@ kbd { font: 600 10px system-ui, sans-serif; padding: 1px 4px; border: 1px solid 
 /* On a narrow canvas the fields wrap onto a second row, so nothing overlaps; the width only follows the canvas. */
 .inline-editor-fields { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; padding: 0 0 0 10px;
   border-width: 0 0 0 1px; min-width: 0; }
+.inline-editor-more { display: contents; }
 .inline-editor-fields .field { display: flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; }
 .inline-editor-fields .field-name { color: var(--muted); }
 .inline-editor-fields :is(.pc-row, .pc-segmented) { flex-wrap: nowrap; }

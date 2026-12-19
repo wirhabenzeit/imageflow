@@ -20,6 +20,26 @@ Saved data and its editing UI are separate. Parameters declare what is saved: ID
    - Controls that can hide themselves for good load with a `declaration-control-cycle` warning in the Book check: a control inside a group shown only depending on that control (a group shown while `show` is on that contains `show`), or controls whose conditions depend on each other (A shown only when B is on, B only when A is on). For layout (spread) parameters, the warning is given per spread: a spread that marks one of them on the page with `ctx.edit` or `ctx.Text` gets none, since that node's popover always shows it, while another spread of the same layout that marks none of them (for example because its values hide the marked node) gets the warning on itself. Marking a box's or element's own parameter does not count: its popover follows the same `controls` and conditions. For document parameters, the warning is dropped when any spread marks one of the cycle's parameters as `document.<id>`, since that node's popover shows it from any page.
 3. **A custom editor** for an element, below.
 
+### What the edit bar shows: `bar`
+
+The edit bar is the toolbar under the page: a selected photo's, a Markdown box's, and an element's inline editor. A box's bar shows the first four parameters that fit a row (switches, numbers, and choices of up to four) and keeps the others under **More settings**. `bar` chooses and orders them instead, on a box or an element, beside `controls`:
+
+```tsx
+hero: box.photo('Photo', frame.parameters, { controls: frame.controls, bar: ['shape', 'frameStroke'] }),
+body: box.markdown('Story', { parameters: { columns }, bar: ['columns'] }),
+phones: box.photoSet('Phone photos', { parameters: { caption }, bar: [] }),
+elements: { map: { label: 'Map', parameters: mapParameters, bar: ['style'], editor } },
+```
+
+- The named parameters show in the row in that order, also one that `controls` puts in a group. Every other parameter goes under **More settings** in its usual order, with the groups and conditions of `controls`. `bar: []` shows none in the row. Without `bar`, nothing changes.
+- A named parameter is skipped while `when` hides it.
+- `bar` is about the declaring box's or element's own parameters. Others that a node marks on it, such as a layout setting shown in a caption, follow the usual rule: in a photo's toolbar in a row of their own, and in a Markdown box's bar in the room `bar` leaves.
+- **A box's row** holds four controls, and only those that fit it. A named string, list, date, colour, file or long choice stays under **More settings**, as does every name after the fourth that shows; the Book check reports both as `declaration-bar-ignored`.
+- **An element's bar** already shows every generated control, of any type and number. With `bar` it shows the named ones and puts the rest under **More settings**. That is the bar of an element with an inline editor. An element without an editor is edited in the popover, whose row follows `bar` with a box's limits: four controls, of the kinds a row can draw. An element whose editor opens as a dialog has no bar: there `bar` has no effect, and the Book check says so. A document editor's bar shows no generated controls, so document editors take no `bar`.
+- `bar` changes no control's existence: a name `controls` leaves out shows nowhere (`declaration-bar-ignored`). The panel ignores `bar`.
+- The authoring types check the names. Loading the template reports unknown or repeated names and a parameter the element's custom editor owns, as for `controls`.
+- A `bar` on a **cover layout's box** needs `requires: ['cover-box-bar']`; nowhere else does it need an entry ([compatibility](compatibility.md#the-edit-bars-parameters-bar)).
+
 Presentation uses the export artwork path (`ctx.mode === 'export'`), including final text flow and crop geometry. Templates should omit editing scaffolding there, just as for PDF output.
 
 Photo capture time, location and camera are described under [Photo metadata](render-function.md#photo-metadata). The editor's photo views also sort and group photos that have no EXIF capture time by their file's modification time, shown as an estimate; that estimate is editor-only and never reaches templates. Photo views compare camera wall times as shot, and show estimated modification times in the computer's local timezone, so mixed cameras and file dates group consistently. Sorting and grouping are per-book view preferences and do not change the rendered book.

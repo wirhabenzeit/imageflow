@@ -109,6 +109,9 @@ const extensions = [
   // does not know `choices`, so a template using it as its only picker form lists this in `requires`.
   'layout-family-choices',
   ...hostSurfaces,
+  // `bar` on a box of a cover layout: the parameters its edit bar shows in its row (ADR 0017). ImageFlow 1.0 rejects
+  // the key there, so such a template lists this in `requires`; `bar` anywhere else needs no entry.
+  'cover-box-bar',
 ] as const;
 // The capabilities of a host that lacks some surfaces; with none missing, the full list the desktop app provides. A
 // template reads its host's list as `capabilities`, or lists a surface in `requires` to refuse a host without it.
