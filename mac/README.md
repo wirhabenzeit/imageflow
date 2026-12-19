@@ -4,12 +4,13 @@ A native AppKit shell for ImageFlow, built on the findings of the #519 spikes (P
 the book canvas, the thumbnail sidebar and every gesture; the React editor runs in an embedded browser placed over
 the selected sheet, and a plain Node process (no Electron) owns the book.
 
-The prototype edits disposable copies. Run `node mac/run.mjs --book PATH` to try an existing book after building
-the editor. The original stays untouched. The native shell includes an asset strip, sidebar, layout picker and
-parameter inspector. The strip imports photos, Markdown texts and other files — copied into the book or linked to
-their originals, from its Import… panel, a Finder drop (Option links where the book copies) or Apple Photos and
-Lightroom Classic — and repairs missing linked originals (Retry, Locate…, Locate Folder…). Persistent project
-editing, print export, sync and packaging remain open.
+The prototype edits a disposable copy of the starter book. After building the editor, `node mac/run.mjs --book PATH`
+tries a copy of an existing book (the original stays untouched), and `node mac/run.mjs --edit PATH` edits the book
+where it is (see [Editing a book in place](#editing-a-book-in-place)). The native shell includes an asset strip,
+sidebar, layout picker and parameter inspector. The strip imports photos, Markdown texts and other files — copied into
+the book or linked to their originals, from its Import… panel, a Finder drop (Option links where the book copies) or
+Apple Photos and Lightroom Classic — and repairs missing linked originals (Retry, Locate…, Locate Folder…). Opening
+and creating books in the app, noticing outside changes, sync and packaging remain open.
 
 ```sh
 npm run build        # the editor the app embeds, and the type check of mac/service
@@ -80,11 +81,29 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | --- | --- |
 | `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets stacked in a native scroll view with pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
 | `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll. |
-| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the disposable-copy notice); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
+| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `service` | The document service: `worker.mjs` (JSON lines with the app), `backend.ts` (the book, through `desktop/project.ts` and `desktop/project-session.ts`), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
-| `checks` | `service.mjs` checks the document service in Playwright's Chromium; `sidebar.mjs` drives the app window. |
+| `checks` | `service.mjs` checks the document service in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `sidebar.mjs` drives the app window. |
 | `Tests` | Swift unit tests of the canvas and caches (`swift test --package-path mac`). |
+
+## Editing a book in place
+
+`--edit PATH` opens a `.imageflow` book the way the desktop app does. Only the flag does: the service ignores a book
+path left in the environment, so a check or a plain run never writes a real book.
+
+- The service takes the book's writer lock before loading it. A book open elsewhere is refused with the lock's message,
+  which the app shows before quitting. A lock left by a process that died does not block the next open.
+- The lock, save journal and history are in the desktop app's folder,
+  `~/Library/Application Support/ImageFlow/persistence` (the released app and a development run of Electron share it;
+  one started with `--user-data-dir` does not). Approvals of linked originals are shared too (`source-access`).
+- Quitting the app, closing the service's stdin, or SIGINT, SIGTERM or SIGHUP finishes the live editor, waits for
+  running writes, closes the book and releases the lock.
+- Nothing is copied or removed: the service writes what the desktop app would write into a book (its manifests, imported
+  files, `assets-meta.json`). Its cache and source cache stay in its own temporary workspace.
+
+There is no folder watcher yet: after a change made outside the app, a save is refused until the book is reloaded. Sync
+proxies of originals that are not on this Mac are not read.
 
 ## How the pieces work together
 

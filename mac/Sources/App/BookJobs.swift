@@ -86,6 +86,8 @@ struct CheckMessage: Decodable {
 struct BookInfo: Decodable, Equatable {
     var title: String
     var hasCover: Bool
+    /// The service edits the user's book where it is, not a disposable copy.
+    var editsInPlace: Bool? = nil
     var formatLabel: String? = nil
     /// The print size of a spread in millimetres, for zoom relative to print size.
     var sheetWidthMM: Double? = nil
