@@ -2891,7 +2891,14 @@ export function App() {
   // dialog, or an element's on the selected sheet. Undefined while the sheet is still updating.
   function showEmbeddedEditor(request: EmbeddedEditorRequest): boolean | undefined {
     const spread = embeddedSelectedSpread();
-    if (!spread || ('editor' in request && !template?.editors?.[request.editor])) return false;
+    // The request comes from the host: only an editor the template itself declares, or an element by its id, and a
+    // page that is one of the two.
+    const asked: unknown = request;
+    if (!spread || typeof asked !== 'object' || asked === null) return false;
+    const { editor, element, page: side } = asked as { editor?: unknown; element?: unknown; page?: unknown };
+    if ((editor === undefined) === (element === undefined) || (side !== undefined && side !== 'left' && side !== 'right')) return false;
+    if (editor !== undefined && (typeof editor !== 'string' || !template?.editors || !Object.hasOwn(template.editors, editor))) return false;
+    if (element !== undefined && typeof element !== 'string') return false;
     const page = request.page ?? (sheetById(spread)?.split ? 'left' : undefined);
     if (!sheetInteractive(spread)) return undefined;
     return 'element' in request ? openElementEditor(spread, request.element, page) : showDocumentEditor(request.editor, spread, page, 'dialog');

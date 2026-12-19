@@ -482,7 +482,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     /// A document editor's row in Book settings: the page opens that editor's dialog itself, on the sheet it shows,
     /// so no marked node has to be drawn (editor-bridge.js `__imageflowOpenEditor`).
     func openDocumentEditor(_ editor: DocumentEditorEntry) {
-        let target: [String: Any] = ["editor": editor.id, "page": inspectorState?.page ?? NSNull()]
+        // No page: the embedded page chooses on the sheet it shows, which may be newer than this inspector state.
+        let target: [String: Any] = ["editor": editor.id]
         guard !busy, !book.coordinator.isClosing, let browser = book.browser, browser.alphaValue >= 0.5,
               book.pending == nil,
               let data = try? JSONSerialization.data(withJSONObject: target),
