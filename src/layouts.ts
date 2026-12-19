@@ -816,9 +816,11 @@ export function pickerAxes(family: PickedFamily): VariantAxis[] {
 }
 
 // Whether the desktop app draws the family's picker from its axes: it has them and no component. A component, with axes
-// beside it as the fallback for a host that cannot run it, is what the desktop app draws (ADR 0016).
-export function drawsAxes(family: PickedFamily) {
-  return !family?.picker?.component && pickerAxes(family).length > 0;
+// beside it as the fallback for a host that cannot run it, is what the desktop app draws (ADR 0016). A host without
+// `picker-components` (the test run without template frames) draws the axes whenever it has them; with none, a component
+// -only picker shows nothing there.
+export function drawsAxes(family: PickedFamily, without: readonly string[] = []) {
+  return (!family?.picker?.component || without.includes('picker-components')) && pickerAxes(family).length > 0;
 }
 
 // What one axis's segmented control shows for the variant `current`: an option per axis value, each the variant choosing it

@@ -100,7 +100,8 @@ import { writeAgentSkill, writeAuthoringSnapshot } from './authoring-sdk';
 import type { ImportPlan, ResolvedTemplate } from './template-library';
 import { describeImport, templatePicturePath, templatePictureURL } from '../src/library';
 import type { LibraryEntry, LibraryImportResult, NewBookChoice, NewBookStart } from '../src/library';
-import { capabilities } from '../src/runtime-exports';
+import { capabilities, surfacesWithoutFrames } from '../src/runtime-exports';
+import { setHostWithout, withoutArguments } from './host-surfaces';
 import { newSpread, openingSpreadStates } from '../src/editing';
 import { templateFolder, textSourcePath } from './document-actions';
 import { configureRenditionCache, pruneRenditions } from './rendition-cache';
@@ -217,6 +218,8 @@ const pickers = new Map<number, { window: BrowserWindow }>();
 const pendingOpenFiles: string[] = [];
 let ready = false;
 let lastDocument: DocumentSession | undefined;
+// Test switch: no template frames in the panel; its fallbacks are drawn instead (ADR 0016). Not in a release.
+if (!app.isPackaged) setHostWithout(surfacesWithoutFrames(process.env.IMAGEFLOW_NO_TEMPLATE_FRAMES));
 const devServer = app.isPackaged ? undefined : process.env.IMAGEFLOW_DEV_SERVER;
 const devState = devServer ? process.env.IMAGEFLOW_DEV_STATE : undefined;
 const devSample = devServer ? process.env.IMAGEFLOW_DEV_SAMPLE : undefined;
@@ -488,7 +491,8 @@ async function openDocumentLocation(document: DocumentSession, action: 'reveal' 
   if (error) throw new Error(error);
 }
 function windowOptions() {
-  return { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: join(__dirname, 'preload.cjs'), backgroundThrottling: !hidden };
+  return { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: join(__dirname, 'preload.cjs'), backgroundThrottling: !hidden,
+    additionalArguments: withoutArguments() };
 }
 function secureWindow(owner: BrowserWindow) {
   owner.webContents.on('context-menu', (_event, params) => {

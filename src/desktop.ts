@@ -10,6 +10,7 @@ import type { AppSettings, ICloudSyncBackend, SettingsPane } from './settings';
 import type { LibraryEntry, LibraryImportResult, NewBookChoice } from './library';
 import type { CoverFormat, CoverResolution } from './cover';
 import type { MergeConflict, MergeSide } from './sync-merge';
+import type { HostSurface } from './runtime-exports';
 
 export const desktopScheme = 'imageflow';
 export const editorURL = desktopScheme + '://editor/';
@@ -367,6 +368,8 @@ export const maxCanvasIds = 4;
 export const canvasCaptureSize = { width: 1200, height: 2800 };
 
 export type DesktopApi = {
+  /** The surfaces this host lacks (`hostSurfaces`): none, but with the test switch `IMAGEFLOW_NO_TEMPLATE_FRAMES=1` the template frames of the panel (ADR 0016). */
+  hostWithout(): readonly HostSurface[];
   layoutArtwork(project: string, spread: string, page?: string): Promise<LayoutArtworkResult>;
   /** The artwork of up to `maxThumbnailIds` sheets (spread IDs or `.cover`), in the order asked. */
   thumbnailArtwork(project: string, ids: string[]): Promise<ThumbnailArtworkResult>;

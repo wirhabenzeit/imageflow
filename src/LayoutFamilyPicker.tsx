@@ -10,8 +10,10 @@ import { useEditorFrame } from './editor-frame';
 import { Choice } from './choice';
 
 // A family keeps one frame while choices save. Its context follows the book without resetting height or focus.
-export function LayoutFamilyPicker({ project, template, spread, params, family, readOnly, blocked, page, chooseLayout, onShowing }: {
-  project: string; template: TemplateInfo; spread: SpreadState; params: Values; family: string; readOnly: boolean; blocked?: string;
+// When its frame fails, the error stays and the family's declared axes are drawn below it, the control a `choices` picker
+// has (`axes`, from the inspector model); a component-only picker has none and keeps the error line alone (ADR 0016).
+export function LayoutFamilyPicker({ project, template, spread, params, family, axes = [], readOnly, blocked, page, chooseLayout, onShowing }: {
+  project: string; template: TemplateInfo; spread: SpreadState; params: Values; family: string; axes?: readonly FamilyAxis[]; readOnly: boolean; blocked?: string;
   page?: PageSide; chooseLayout: (definition: string) => void;
   // Called once the frame shows the saved choice, so a picker it replaces can stay on show until then (F-035).
   onShowing?: () => void;
@@ -59,12 +61,13 @@ export function LayoutFamilyPicker({ project, template, spread, params, family, 
     const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => { setDrawn(true); showing.current?.(); }); });
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [ready, failed]);
-  return <div className="field layout-family-field" role="region" aria-label={title} aria-disabled={disabled} aria-busy={!ready || undefined} title={blocked}
+  return <div className="field layout-family-field" role="region" aria-label={title} aria-disabled={readOnly || stale || !!blocked || (failed && axes.length === 0)} aria-busy={!ready || undefined} title={blocked}
     style={drawn ? undefined : { opacity: .01 }}>
     <span className="field-name">{title}</span>
-    <iframe ref={frame} className="element-editor-frame" inert={disabled} title={title} src={source} style={{ height }} />
+    <iframe ref={frame} className="element-editor-frame" inert={disabled} title={title} src={source} style={failed && axes.length ? { display: 'none' } : { height }} />
     {stale && <p className="error-text" role="alert">Layouts changed. Reopen the picker.</p>}
     {error && !stale && <p className="error-text" role="alert">{error}</p>}
+    {failed && !stale && <FamilyAxes axes={axes} current={current} readOnly={readOnly} blocked={blocked} chooseLayout={chooseLayout} />}
   </div>;
 }
 
@@ -77,14 +80,22 @@ export function FamilyChoice({ template, family, axes, current, readOnly, blocke
 }) {
   const declared = template.layoutFamilies?.[family];
   if (!declared || !axes.length) return null;
-  const body = axes.map((axis, index) => {
+  // The choices draw their own labelled fields, spaced like the settings below them.
+  return <div className="layout-family-field" role="region" aria-label={declared.picker?.label ?? declared.label} title={blocked}>
+    <FamilyAxes axes={axes} current={current} readOnly={readOnly} blocked={blocked} chooseLayout={chooseLayout} />
+  </div>;
+}
+
+// The segmented controls of a family's axes, one each, with no frame or template code.
+function FamilyAxes({ axes, current, readOnly, blocked, chooseLayout }: {
+  axes: readonly FamilyAxis[]; current: string; readOnly: boolean; blocked?: string; chooseLayout: (definition: string) => void;
+}) {
+  return axes.map((axis, index) => {
     // In the order the axis names them; the template check makes sure every value is some variant's.
     const options = axis.options.map(({ definition, label }) => ({ value: definition, label }));
     return <Choice key={axis.tag + index} label={axis.label} value={axis.options.find(({ value }) => value === axis.current)?.definition} options={options} disabled={readOnly || !!blocked}
       onChange={(next) => { if (next !== current) chooseLayout(next); }} />;
   });
-  // The choices draw their own labelled fields, spaced like the settings below them.
-  return <div className="layout-family-field" role="region" aria-label={declared.picker?.label ?? declared.label} title={blocked}>{body}</div>;
 }
 
 // Keeps the picker on show until the one replacing it, for another spread, page or family, shows its choice: a new

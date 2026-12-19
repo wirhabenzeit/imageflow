@@ -10,7 +10,11 @@ import { isParameterValue, resolveParams } from './parameters';
 import { scopeSpread } from './project';
 import type { Project, SpreadState, Values } from './project';
 import { visibleControls } from './controls';
-import { CompactListsContext, Field, ModelList, ProjectFilesContext } from './Fields';
+import { CompactListsContext, Field, ModelFields, ModelList, ProjectFilesContext } from './Fields';
+import { editableSpread } from './page-editor';
+import { editorFallback, fieldIsOn, sheetOfField, writeField, writeFieldIn } from './inspector-model';
+import type { FieldNode } from './inspector-model';
+import type { HostSurface } from './runtime-exports';
 import { usePanelModel } from './panel-model';
 import { CloseButton, DoneButton } from './EditingBar';
 import { useEditorFrame } from './editor-frame';
@@ -29,12 +33,15 @@ import type { EditorState, EditorTarget } from './editor-session';
 // moving the editor to the panel, sit in a toolbar under the canvas, so no panel covers the artwork.
 export type InlinePlacement = Rect & { zoom: number };
 export function ElementEditorDialog({ project, book, template, spread: sheet, params, target, blocked, canvasReady, edit, close, importFile, prepare, network = '', host, inspectorHost, geometry,
-  presentation = 'dialog', placement, stage, shown, click }: {
+  presentation = 'dialog', without = [], placement, stage, shown, click }: {
   // `project` is the render session the frame reads; `book` the saved book, which the generated controls are described from.
   project: string; book: Project; template: TemplateInfo; spread: SpreadState; params: Values; target: EditorTarget;
   blocked?: string; canvasReady: boolean; host?: HTMLElement | null; inspectorHost?: HTMLElement | null;
   geometry?: BookGeometry;
   presentation?: 'dialog' | 'inline';
+  // The panel surfaces the host lacks (`hostSurfaces`): without `panel-editors` a dialog has no frame and draws the editor's
+  // generated controls instead (ADR 0016). An inline editor stays on the page either way.
+  without?: readonly HostSurface[];
   // Inline only: where the frame goes (undefined while the node is not on the page), the stage it is drawn in, whether
   // the frame is showing in place of the artwork, and moving this editor to the panel.
   placement?: InlinePlacement; stage?: HTMLElement | null; shown?: (showing: boolean) => void;
@@ -56,6 +63,9 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   const declared = target.kind === 'document' ? template.parameters : definition?.parameters;
   const state: EditorState = { spread: sheet, params };
   const inline = presentation === 'inline';
+  const noFrame = !inline && without.includes('panel-editors');
+  // The layout the editor was opened for: the generated controls write nothing once the sheet has another.
+  const openedLayout = useRef(spread.definition);
   const panel = useRef<HTMLDivElement>(null);
   const inspector = useRef<HTMLElement>(null);
   const inlineBox = useRef<HTMLDivElement>(null);
@@ -79,7 +89,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   const expected = useRef(state);
   const contexts = useRef([editingContext(template, state, target)]);
   const context = editingContext(template, state, target);
-  const stale = !contexts.current.includes(context);
+  const changed = !contexts.current.includes(context);
   useLayoutEffect(() => {
     const index = contexts.current.indexOf(context);
     if (index > 0) contexts.current.splice(0, index);
@@ -95,9 +105,9 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   const subject = target.kind === 'document' ? editor?.parameters.map((key) => template.parameters[key]?.label ?? key).join(', ') ?? target.editor
     : definition?.label ?? element;
   const title = editor?.label ?? 'Edit ' + subject;
-  const [prepared, setPrepared] = useState(!prepare);
+  const [prepared, setPrepared] = useState(!prepare || noFrame);
   useEffect(() => {
-    if (!prepare) return;
+    if (!prepare || noFrame) return;
     let current = true;
     void prepare().catch(() => undefined).then((id) => {
       if (!current) return;
@@ -138,6 +148,11 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     },
   }, 'The editor has not finished the current field. Click ' + (presentation === 'inline' ? 'Done' : '×') + ' again to close without the unfinished typing.');
 
+  // The panel draws the editor's generated controls where its frame is absent or has failed (a dialog only: on the page the
+  // template's own editing stays). They write the project directly, so the frame's saves are not what the book changes by.
+  const fallback = !inline && (noFrame || failed);
+  const stale = changed && !fallback;
+
   const latestClose = useRef(requestClose);
   latestClose.current = requestClose;
   useEffect(() => {
@@ -170,12 +185,12 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     return () => document.removeEventListener('click', outside, true);
   }, []);
   useEffect(() => {
-    if (!closing || (outsideAction.current && !canvasReady && !blocked && !failed && !stale && !saveRejected)) return;
+    if (!closing || (outsideAction.current && !canvasReady && !blocked && !failed && !fallback && !stale && !saveRejected)) return;
     const action = outsideAction.current;
     outsideAction.current = undefined;
     close();
     action?.();
-  }, [closing, canvasReady, blocked, failed, stale, saveRejected, close]);
+  }, [closing, canvasReady, blocked, failed, fallback, stale, saveRejected, close]);
 
   // The book the frame's context comes from follows each new render session, so a reorder or another photo shows
   // in the open editor; the editor's draft is kept.
@@ -191,8 +206,11 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   // The controls for the element's parameters the editor does not own (a document editor's other document parameters
   // stay in template controls), as the model describes them; which show is decided here by `current`, the saved
   // values with the frame's and these controls' own drafts laid over them.
-  const model = usePanelModel(definition ? template : undefined, book, { sheet: sheet.id, ...(target.page ? { page: target.page } : {}), owner: { type: 'element', id: element } });
-  const generated = visibleControls(model?.sections.find(({ id }) => id === 'element:' + element)?.nodes ?? [], current);
+  const model = usePanelModel(definition || fallback ? template : undefined, book, { sheet: sheet.id, ...(target.page ? { page: target.page } : {}), ...(definition ? { owner: { type: 'element' as const, id: element } } : {}) });
+  const elementSection = definition ? model?.sections.find(({ id }) => id === 'element:' + element) : undefined;
+  const generated = visibleControls(elementSection?.nodes ?? [], current);
+  // The controls of the parameters the editor owns, from the same model, for a dialog without its frame.
+  const ownedSection = fallback ? editorFallback(model, target.kind === 'document' ? { kind: 'document', id: target.editor } : { kind: 'element', id: element }) : undefined;
 
   async function apply(reported: Values, reportedSpread: Values, generatedValues: Values) {
     if (rejected.current || failed || stale || blocked || !editor || !declared || !layout) return false;
@@ -241,7 +259,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
 
   function requestClose(action?: () => void) {
     outsideAction.current = action;
-    if (failed || stale || blocked || flushTimedOut || rejected.current) { setClosing(true); return; }
+    if (failed || fallback || stale || blocked || flushTimedOut || rejected.current) { setClosing(true); return; }
     if (flushing !== undefined) return;
     if (!flush()) void done({}, {});
   }
@@ -319,6 +337,22 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
       return imported?.id;
     }),
   };
+  // The generated controls of a dialog without its frame write the project directly, by the address the model gives each field:
+  // a layout setting or parameter only of the sheet and page the editor is on (`fieldIsOn`), and only while the sheet has the
+  // layout it was opened for, checked again when the queued edit runs.
+  const writeFallback = ({ target: field, label }: FieldNode, value: Values[string]) => {
+    if (field.scope !== 'document' && !fieldIsOn(field, sheet.id, target.page)) return;
+    void edit(({ project }) => {
+      if (field.scope === 'document') { writeField(project, field, value); return; }
+      const state = editableSpread(sheetOfField(project, field), field.page);
+      if (state?.definition !== openedLayout.current) return;
+      writeFieldIn(state, field, value);
+    }, label + ' updated');
+  };
+  const fallbackFields = fallback && <ProjectFilesContext.Provider value={filesForFields}>
+    {ownedSection && <ModelFields nodes={ownedSection.nodes} values={ownedSection.values} update={writeFallback} />}
+    {elementSection && <ModelFields nodes={elementSection.nodes} values={elementSection.values} update={writeFallback} />}
+  </ProjectFilesContext.Provider>;
   // Keep list flyouts beside the artwork. Move the remaining controls as whole groups so
   // conditional fields and the template's ordering stay together, with one draft per field.
   const hasList = (node: typeof generated[number]): boolean =>
@@ -377,13 +411,16 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
       {(saveRejected || stale || error) ? <p className="ee-status error-text" role="alert">
         {saveRejected ? 'The last change could not be saved. Reopen the editor to retry.' : stale ? subject + ' changed. Reopen the editor to continue.' : error}
       </p> : blocked ? <p className="ee-status muted" role="status">{blocked}</p>
-        : !ready && <p className="ee-status muted">Loading…</p>}
+        : !ready && !noFrame && <p className="ee-status muted">Loading…</p>}
       {warnings.length > 0 && <details className="ee-warnings"><summary>{warnings.length} editor warnings</summary>
         <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></details>}
     </div>
     <div className="ee-body">
-    {prepared && <iframe ref={frame} className="element-editor-frame" inert={!!blocked || saveRejected} title={title} src={source} style={{ height }} />}
-    {fields && <fieldset className="ee-fields" disabled={disabled}>{fields}</fieldset>}
+    {/* A failed frame keeps its error line above; its controls are the generated ones, not an empty frame. */}
+    {prepared && !noFrame && <iframe ref={frame} className="element-editor-frame" inert={!!blocked || saveRejected} title={title} src={source}
+      style={failed && ownedSection ? { display: 'none' } : { height }} />}
+    {fallback ? (ownedSection || elementSection) && <fieldset className="ee-fields" disabled={!!blocked}>{fallbackFields}</fieldset>
+      : fields && <fieldset className="ee-fields" disabled={disabled}>{fields}</fieldset>}
     </div>
   </div>, host);
 }

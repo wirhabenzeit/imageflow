@@ -4,6 +4,7 @@ import type { SourceStatus } from './source-locations';
 import type { Dimensions } from './spread';
 import { captureFields } from './photo-metadata';
 import type { CaptureMetadata } from './photo-metadata';
+import type { HostSurface } from './runtime-exports';
 import { namesFile, readLocator } from './source-locator';
 
 export const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, 'Use letters, digits, underscores, or hyphens.')
@@ -299,6 +300,9 @@ export type RenderProject = {
   network?: string[];
   // False in the standalone web viewer, which has no desktop /picture/ cache and sizes drawn pictures to the screen.
   pictureCache?: boolean;
+  // The host surfaces this host lacks (`hostSurfaces`), so the template's `capabilities` omit them. Only in the test
+  // run without template frames (`IMAGEFLOW_NO_TEMPLATE_FRAMES=1`); absent: the host has all of them.
+  without?: HostSurface[];
 };
 // `'canvas'` is the interactive book in the editor; thumbnails and layout previews are edit-mode renders nobody clicks.
 export type RenderView = 'canvas' | 'thumbnail' | 'layout-preview' | 'export';

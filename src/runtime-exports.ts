@@ -115,5 +115,12 @@ const extensions = [
 export function capabilitiesFor({ without = [] }: { without?: readonly HostSurface[] } = {}): readonly string[] {
   return [...contract1Capabilities, ...extensions].filter((name) => !(without as readonly string[]).includes(name));
 }
+// The surfaces a host lacks when the desktop app runs without template frames in its panel: the test switch
+// `IMAGEFLOW_NO_TEMPLATE_FRAMES=1`, read by the main process (ADR 0016). The panel then draws the fallbacks the declaration
+// holds, the way a shell that cannot run template components would, so that they are tested in the reference host; editing
+// on the page by the template is unchanged. Any other value, or none, is a host with every surface.
+export const surfacesWithoutFrames = (value: string | undefined): HostSurface[] => value === '1' ? [...hostSurfaces] : [];
+/** The surfaces named in a comma-separated list, as the main process passes them to its windows; names it does not know are left out. */
+export const surfacesIn = (list: string | undefined): HostSurface[] => hostSurfaces.filter((name) => list?.split(',').includes(name));
 export const capabilities = capabilitiesFor() as readonly [...typeof contract1Capabilities, ...typeof extensions];
 export type Capability = typeof capabilities[number];

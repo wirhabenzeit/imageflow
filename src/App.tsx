@@ -63,6 +63,7 @@ import { revealIn } from './reveal';
 import { EditPopover, MarkedFields } from './EditPopover';
 import { CropEditor } from './CropEditor';
 import { ElementEditorDialog } from './ElementEditor';
+import type { HostSurface } from './runtime-exports';
 import { documentEditorFor, editorTargetGone } from './editor-session';
 import { anchoredTarget, clickWithin, elementRect, hiddenOccurrence, inlinePlacement, presentationFor } from './inline-editors';
 import type { OpenEditor } from './inline-editors';
@@ -103,6 +104,7 @@ import { openMarkdown } from './markdown-open';
 import { isTextField } from './text-focus';
 import { BookTitle } from './BookTitle';
 
+const noSurfaces: readonly HostSurface[] = [];
 type Owner = { page?: PageSide; type: 'photo' | 'markdown' | 'element'; id: string };
 // `hidden`: the box or element is declared but not on the page, so the editor opens at the spread's corner.
 type Target = BookGeometry['targets'][number] & { hidden?: boolean };
@@ -191,6 +193,9 @@ function EmptyBook({ template, writable, start }: { template?: TemplateInfo; wri
 
 export function App() {
   const api = window.imageflow;
+  // The panel surfaces this host lacks: none, but in the test run without template frames the frames of editors and
+  // component pickers, which the panel replaces by their fallbacks (ADR 0016).
+  const hostWithout = api?.hostWithout() ?? noSurfaces;
   const [inspectorHost, setInspectorHost] = useState<HTMLElement | null>(null);
   const [resizing, setResizing] = useState(false);
   const { panels, bottomMaximum, toggle: togglePanelState, show: showPanelState, resize: resizePanelState,
@@ -2607,17 +2612,18 @@ export function App() {
         open={openInspectorOwner}
         openTarget={openInspectorTarget} place={placeInspector} chooseLayout={chooseInspectorLayout} showSource={showInspectorSource} editCaption={editInspectorCaption} adopt={adoptSource}
         holdPreviews={(!render && !!lastReady) || awaitingFirstRender} targetsStale={targetsStale}
-        familyPicker={template && !coverActive && spread && layoutFamily && !awaitingFirstRender && (drawsAxes(template.layoutFamilies?.[layoutFamily])
+        familyPicker={template && !coverActive && spread && layoutFamily && !awaitingFirstRender && (drawsAxes(template.layoutFamilies?.[layoutFamily], hostWithout)
           ? <FamilyChoice template={template} family={layoutFamily} axes={panelModel?.family?.axes ?? []} current={panelModel?.sheet.layout ?? ''} readOnly={!writable}
             blocked={previewNotice || undefined} chooseLayout={chooseInspectorLayout} />
-          : <HeldPicker
+          // A host without `picker-components` has no frame for a component-only picker: it shows nothing.
+          : hostWithout.includes('picker-components') ? null : <HeldPicker
           id={JSON.stringify([summary.handle, spread.id, selectedPage, layoutFamily, summary.templateHash, template.format, summary.network])}>
           {(showing) => <LayoutFamilyPicker
             project={summary.id} template={template} spread={spread} page={selectedPage} chooseLayout={chooseInspectorLayout} params={summary.project.params} family={layoutFamily}
-            readOnly={!writable} blocked={previewNotice || undefined} onShowing={showing} />}
+            axes={panelModel?.family?.axes} readOnly={!writable} blocked={previewNotice || undefined} onShowing={showing} />}
         </HeldPicker>)}
         edit={editFromPanel} highlight={setHighlight} select={selectFromPanel} compact={inspectorCompact} />),
-    [inspectorCompact, summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, panelModel, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource]);
+    [inspectorCompact, summary, spread, activeSheet, coverActive, selectedSide, selectedPage, sequence, index, writable, selectedSource, template, render, lastReady, usage, focusBox, panelTargets, currentContent, targetsStale, layoutFamily, panelModel, previewNotice, quickSource, openInspectorOwner, openInspectorTarget, placeInspector, chooseInspectorLayout, showInspectorSource, editFromPanel, selectFromPanel, adoptSource, hostWithout]);
 
   const bookSection = panelModel?.sections.find(({ id }) => id === 'document');
   const nativeDocumentTitle = navigator.platform.includes('Mac');
@@ -2991,7 +2997,7 @@ export function App() {
     </div>
     {summary && template && elementEditor && !editorTargetGone(summary.project, elementEditor) &&
       <ElementEditorDialog inspectorHost={onActivePage(elementEditor) ? editorDock : null} host={canvasWrap.current} key={JSON.stringify(elementEditor)} project={summary.id} book={summary.project} template={templateOf(elementEditor.spread)!}
-        presentation={elementEditor.presentation} placement={placement} click={elementEditor.click} stage={stage.current} shown={setInlineShown}
+        presentation={elementEditor.presentation} without={hostWithout} placement={placement} click={elementEditor.click} stage={stage.current} shown={setInlineShown}
         spread={sheetById(elementEditor.spread)!} params={summary.project.params} target={elementEditor}
         // A quiet reload (texts, photos or files changed outside the app) leaves the editor usable: its saves wait for the
         // reload (reloadSettled), and a reload that changed its own values shows it as stale.

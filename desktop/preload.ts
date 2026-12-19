@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AgentFootprint } from '../src/agent-footprint';
 import { channels } from '../src/desktop';
 import type { DesktopApi, SyncConflictPrompt } from '../src/desktop';
+import { surfacesIn } from '../src/runtime-exports';
+import { withoutArgument } from './host-surfaces';
+
+// The surfaces this window's host lacks, told by the main process as a start-up argument: known before the page draws.
+const without = surfacesIn(process.argv.find((argument) => argument.startsWith(withoutArgument))?.slice(withoutArgument.length));
 
 function listen<T>(channel: string, listener: (value: T) => void) {
   const callback = (_event: Electron.IpcRendererEvent, value: T) => listener(value);
@@ -10,6 +15,7 @@ function listen<T>(channel: string, listener: (value: T) => void) {
 }
 
 const api: DesktopApi = {
+  hostWithout: () => without,
   updateState: () => ipcRenderer.invoke(channels.updateState),
   onUpdateChanged: (listener) => listen(channels.updateChanged, listener),
   checkUpdates: () => ipcRenderer.invoke(channels.checkUpdates),
