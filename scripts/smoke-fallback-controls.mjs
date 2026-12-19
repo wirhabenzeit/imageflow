@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
 import { createRouteFixture } from './route-fixture.mjs';
-import { clickPage, closeApp, testBook } from './ui-actions.mjs';
+import { clickPage, closeApp, menuAction, testBook } from './ui-actions.mjs';
 
 // The fallbacks of template frames in the app's panel (ADR 0016, #544), drawn from the inspector model:
 //  1. The test run without template frames (IMAGEFLOW_NO_TEMPLATE_FRAMES=1) is the reference of a host that lacks
@@ -34,7 +34,13 @@ function BadgeEditor({ values, set }: ElementEditorProps<typeof badgeParameters,
   if (failing) throw new Error('the badge editor is broken');
   return <input aria-label="Template badge label" value={values.label} onChange={(event) => set({ label: event.target.value })} />;
 }
-const noteParameters = { note: p.string({ label: 'Page note', default: 'Plain', maxLength: 30 }) };
+// The note's other parameters are for its bar, which names two of them in another order than declared.
+const noteParameters = { note: p.string({ label: 'Page note', default: 'Plain', maxLength: 30 }),
+  byline: p.string({ label: 'Byline', default: '', maxLength: 30 }),
+  weight: p.integer({ label: 'Weight', default: 1, min: 1, max: 9 }),
+  align: p.string({ label: 'Align', default: 'left', options: ['left', 'right'] }),
+  shadow: p.boolean({ label: 'Shadow', default: false }),
+};
 function NoteEditor({ values, set }: ElementEditorProps<typeof noteParameters, 'note'>) {
   return <input aria-label="Note on the page" value={values.note} onChange={(event) => set({ note: event.target.value })} />;
 }
@@ -69,7 +75,7 @@ export default defineTemplate({ id: 'fallback-controls', version: '1', contract:
     badge: withElement('Badge', 'badge', { label: 'Badge', parameters: badgeParameters,
       editor: { label: 'Edit badge', parameters: ['label', 'size'], component: BadgeEditor } },
       'panel-editors ' + capabilities.includes('panel-editors') + ', picker-components ' + capabilities.includes('picker-components')),
-    note: withElement('Note', 'note', { label: 'Note', parameters: noteParameters,
+    note: withElement('Note', 'note', { label: 'Note', parameters: noteParameters, bar: ['shadow', 'weight'],
       editor: { label: 'Edit note', parameters: ['note'], component: NoteEditor, presentation: 'inline' } }, 'A note'),
   },
 });`;
@@ -231,6 +237,39 @@ try {
   await f.getByRole('toolbar', { name: 'Edit note' }).getByRole('button', { name: /^Done/ }).click();
   await f.locator('iframe.inline-editor-frame').waitFor({ state: 'detached' });
   console.log('without frames: the fixture shows axes, generated editor controls, no error lines; the page editor works');
+
+  // The element's `bar` (#562): the named parameters are in the bar, in its order, and the others under More settings.
+  // With the Inspector docked, it holds these controls and the bar keeps none, so hide it.
+  await menuAction(app, 'Hide Inspector');
+  assert.ok(!(await warned(f)).includes('declaration-bar-ignored'), 'the Book check accepts the bar');
+  await clickIn('note', 'note');
+  await note.waitFor();
+  const bar = f.getByRole('toolbar', { name: 'Edit note' });
+  const shadow = bar.getByRole('checkbox', { name: 'Shadow' }), weight = bar.getByRole('spinbutton', { name: 'Weight' });
+  await shadow.waitFor();
+  await weight.waitFor();
+  // A number with limits is a slider and a number field, both named for the parameter.
+  const inBar = await bar.locator('input, select, textarea').evaluateAll((controls) => [...new Set(controls.map((control) =>
+    (control.getAttribute('aria-label') ?? control.closest('label').textContent).trim().replace(/ slider$/, '')))]);
+  assert.deepEqual(inBar, ['Shadow', 'Weight'], 'only the named parameters are in the bar, in its order');
+  assert.ok((await shadow.boundingBox()).x < (await weight.boundingBox()).x, 'in the order bar declares');
+  await bar.getByRole('button', { name: 'More settings', exact: true }).click();
+  const more = bar.getByRole('dialog', { name: 'More settings', exact: true });
+  const byline = more.getByRole('textbox', { name: 'Byline' });
+  await byline.waitFor();
+  assert.equal(await more.getByText('Align').count(), 1);
+  assert.equal(await more.getByRole('checkbox', { name: 'Shadow' }).count() + await more.getByRole('spinbutton', { name: 'Weight' }).count(), 0,
+    'what is in the bar is not repeated under More settings');
+  const noteParams = async () => (await state('note')).elements?.note?.params ?? {};
+  await byline.fill('Ana');
+  await byline.blur();
+  await waitFor(async () => (await noteParams()).byline === 'Ana', 'The setting under More settings did not save.');
+  await bar.getByRole('button', { name: /^Done/ }).click();
+  await f.locator('iframe.inline-editor-frame').waitFor({ state: 'detached' });
+  await undo(f);
+  await waitFor(async () => !('byline' in await noteParams()), 'Undo did not restore the setting.');
+  assert.equal((await noteParams()).note, 'On the page', 'and only that');
+  console.log('the element bar shows what `bar` names, in its order, with the rest under More settings; a change there saves and undoes');
   await closeApp(app);
 
   // ---- Normal run, failing frames: the error line stays, the fallback is drawn below it ----
