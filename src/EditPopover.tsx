@@ -22,6 +22,7 @@ import type { PageSide, Project, SpreadState, Values } from './project';
 import { editBlocks, editorOwns, fieldPath, fieldsOf, parameterAddress, plainFields, withDrafts, writeField } from './inspector-model';
 import type { FieldNode, InspectorNode } from './inspector-model';
 import { usePanelModel } from './panel-model';
+import type { EmbeddedFinishRef } from './embedded-editor';
 
 type Value = Values[string];
 const scopeLabel = { spread: '', cover: '', document: 'Book', element: '', box: '' } as const;
@@ -48,14 +49,16 @@ export function MarkedFields({ edit, ...on }: MarkedOn & { edit: (change: Edit, 
 // Edits the selected item in the inspector or, when hidden, at the bottom of the canvas: a node the template marked with `ctx.edit(...)` or
 // `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its photo or text) and `title`
 // names the box. `compact` draws it as a bar in the same place.
-export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, source, children, textFallback, docked = false, compact = false, page }: {
+export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, source, children, textFallback, docked = false, compact = false, page, finishRef }: {
   page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; host?: HTMLElement | null;
-  blocked?: string; edit: (change: Edit, notice?: string) => void; close: () => void; step: (direction: 1 | -1) => void;
+  blocked?: string; edit: (change: Edit, notice?: string) => void | boolean | Promise<boolean>; close: () => void; step: (direction: 1 | -1) => void;
   // One row, as a toolbar like the photo's: a Markdown box's text and settings (EditingBar).
   docked?: boolean; compact?: boolean; title?: string; children?: ReactNode;
   // Other things to do with what is edited, after the controls, and a Markdown box's text source, before them.
   actions?: { id: string; label: string; run: () => void }[]; source?: TextSource;
   textFallback?: { parameter: string; text: string; label: string };
+  // Embedded editor lifecycle: apply the drafts, close only after the save commits, and report failures.
+  finishRef?: EmbeddedFinishRef;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [drafts, setDrafts] = useState<Record<string, Value>>({});
@@ -74,21 +77,39 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
 
   // Values handed to `edit` that the saved project does not show yet. They are not applied again: Return applies a
   // field as it leaves it and then applies the bar, and so does Done after the press that took the focus. The second
-  // edit would change nothing and clear the notice of the first.
+  // edit would change nothing and clear the notice of the first. A value whose save failed is taken back out, so
+  // applying the drafts again retries it instead of closing without saving it.
   const sent = useRef<Record<string, Value>>({});
-  function apply(changes: Record<string, Value>) {
+  // The applies still saving, so finishing waits for a save that a blur just started before it closes.
+  const applying = useRef<Promise<boolean>[]>([]);
+  function apply(changes: Record<string, Value>): Promise<boolean> {
     // In the order of the node's paths, which the notice names them in.
     const valid = targets.flatMap(({ path }) => {
       const field = fields.get(path);
       return field && path in changes && isParameterValue(field.param, changes[path]) && !sameValue(changes[path], field.value) &&
         !(path in sent.current && sameValue(sent.current[path], changes[path])) ? [{ path, field }] : [];
     });
-    if (!valid.length || blocked) return;
+    if (!valid.length) return Promise.resolve(true);
+    if (blocked) return Promise.resolve(false);
     for (const { path } of valid) { typed.current.delete(path); sent.current[path] = changes[path]; }
     // Each value is written where its field's address says: the one `set_parameter` takes.
-    edit(({ project: files }) => { for (const { path, field } of valid) writeField(files, field.target, changes[path]); },
+    const saving = edit(({ project: files }) => { for (const { path, field } of valid) writeField(files, field.target, changes[path]); },
       valid.map(({ field }) => field.param.label).join(', ') + ' updated');
     setDrafts((previous) => ({ ...previous, ...Object.fromEntries(valid.map(({ path }) => [path, changes[path]])) }));
+    // Only the value this save carried is taken back: a later apply may have replaced it.
+    const unsent = () => {
+      for (const { path } of valid) {
+        if (path in sent.current && sameValue(sent.current[path], changes[path])) delete sent.current[path];
+      }
+    };
+    const tracked = Promise.resolve(saving).then((applied) => {
+      if (applied === false) unsent();
+      return applied !== false;
+    }, () => { unsent(); return false; });
+    applying.current.push(tracked);
+    const done = () => { applying.current = applying.current.filter((entry) => entry !== tracked); };
+    tracked.then(done, done);
+    return tracked;
   }
   // Applied values stay shown until the saved project catches up, then the project is the source again.
   useEffect(() => {
@@ -127,9 +148,35 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
   }
   const commit = () => apply(drafts);
   // Done and Close apply what was typed. While editing is paused nothing can be applied, so they ask as Escape does.
-  const finish = () => { if (blocked) leave(); else { commit(); close(); } };
+  const finish = () => { if (blocked) leave(); else { void commit(); close(); } };
+  // Embedded lifecycle: apply drafts and close only when the queued save committed; keep the popover open on failure.
+  const finishEmbedded = async () => {
+    if (blocked) throw new Error(blocked);
+    held.current = [];
+    setAsking(undefined);
+    // A hosted field (a caption, or one that applies on leaving) commits when it loses focus: blur it before the
+    // panel can unmount, so its draft is applied rather than dropped.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && panel.current?.contains(focused)) focused.blur();
+    // A save the blur just started, or one still running from before, must settle first: finish neither reports
+    // success nor closes while it can still fail. Its failed value is unsent again, so the commit below retries it.
+    const running = [...applying.current];
+    if (running.length) await Promise.all(running);
+    const saving = commit();
+    const applied = await saving;
+    if (!applied) throw new Error('The edit could not be saved.');
+    close();
+  };
   const latest = useRef(commit);
   latest.current = commit;
+  const finishLatest = useRef(finishEmbedded);
+  finishLatest.current = finishEmbedded;
+  useEffect(() => {
+    if (!finishRef) return;
+    const finish = () => finishLatest.current();
+    finishRef.current = finish;
+    return () => { if (finishRef.current === finish) finishRef.current = null; };
+  }, [finishRef]);
   const paused = useRef(blocked);
   paused.current = blocked;
 

@@ -6,8 +6,13 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type { Rect } from './desktop';
+import type { PageSide } from './project';
 import { centered, getCrop, maxZoom, placementOf } from './spread';
 import type { Dimensions, Placement, Turn } from './spread';
+import type { EmbeddedFinishRef } from './embedded-editor';
+
+// The native shell's edit bar (installed on `window` by mac/service/live-editor.mjs; absent in the standalone app).
+type EditBarHost = { publish(kind: string, state: object, run: (name: string, payload: Record<string, unknown>) => boolean): void; retract(kind: string, run: unknown): void };
 
 // A selected photo. Dragging it moves the photo inside its frame; pinching (or ctrl-scrolling) and the toolbar zoom
 // it. While it is selected, the whole photo shows faded around the frame, so you see what can be brought in; it
@@ -19,18 +24,23 @@ import type { Dimensions, Placement, Turn } from './spread';
 // A box the template draws with a render callback (`custom`) is not covered by a plain copy of the photo: the book frame
 // draws the gesture's placement through the template (`preview`), and the frame here only takes the gestures, so the
 // template's mask or artwork follows the crop. The faded photo still shows around the frame.
-export function CropEditor({ box, label, frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, inspectorHost, inspector, custom = false, preview, bar }: {
+export function CropEditor({ box, label, frame, photo, src, placement: saved, inchesPerPixel, resolution, settling, save, close, remove, turn, toolbarHost, inspectorHost, inspector, identity, openCaption, custom = false, preview, bar, finishRef }: {
   // The box, and its label, which names the toolbar as the other bars are named: "Edit Main photo".
   box: string; label: string; inspectorHost?: HTMLElement | null; inspector?: ReactNode;
+  // The native shell's selected-photo inspector: the box identity (and its attached marked edits) published on the
+  // edit bar, and the action that opens the on-canvas caption editor.
+  identity?: { spread: string; page?: PageSide; box: string; attached: string[] }; openCaption?: () => void;
   frame: Rect; photo: Dimensions; src: string; placement?: Placement; toolbarHost?: HTMLElement | null;
   // Backspace or Delete: takes the photo out of its box (UI-020), as Remove photo does.
   remove?: () => void;
   inchesPerPixel?: number; resolution?: { min: number; target: number };
   settling: boolean;
   // `notice` replaces the status line's "Crop updated", for Reset Crop.
-  save: (placement: Placement, notice?: string) => void; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
+  save: (placement: Placement, notice?: string) => void | boolean | Promise<boolean>; close: () => void; turn?: (by: Turn) => void; custom?: boolean; preview?: (placement: Placement | undefined) => void;
   // What the toolbar shows besides the crop (CropBar).
   bar: CropBarContent;
+  // Embedded editor lifecycle: commit a drag or pending gesture and wait for its save before closing.
+  finishRef?: EmbeddedFinishRef;
 }) {
   const aspect = frame.width / frame.height;
   const normal = (value?: Placement) => placementOf(getCrop(photo, value ?? centered, aspect), value?.zoom ?? 1);
@@ -56,7 +66,7 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
     pending.current = undefined;
     setActive(false);
     // The App compares with the project when the edit applies; an unchanged crop saves nothing.
-    save(latest.current, notice);
+    return save(latest.current, notice);
   }
   function commitSoon() {
     setActive(true);
@@ -74,6 +84,25 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
     else if (pending.current) commit();
     close();
   }
+  async function finishEmbedded() {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && controls(focused)) focused.blur();
+    if (settling) { close(); return; }
+    // An idle finish saves nothing: the placement on show is the saved one, and a save a quiet reload would refuse
+    // would read as a failure although nothing was lost.
+    const changed = JSON.stringify(latest.current) !== savedKey;
+    const saving = drag.current ? pointerUp() : pending.current ? commit() : changed ? save(latest.current) : undefined;
+    if ((await saving) === false) throw new Error('The crop could not be saved.');
+    close();
+  }
+  const finishLatest = useRef(finishEmbedded);
+  finishLatest.current = finishEmbedded;
+  useEffect(() => {
+    if (!finishRef) return;
+    const finish = () => finishLatest.current();
+    finishRef.current = finish;
+    return () => { if (finishRef.current === finish) finishRef.current = null; };
+  }, [finishRef]);
   useEffect(() => () => clearTimeout(pending.current), []);
 
   const crop = getCrop(photo, placement, aspect);
@@ -127,7 +156,7 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
   function pointerUp() {
     if (!drag.current) return;
     drag.current = undefined;
-    commit();
+    return commit();
   }
 
   // Trackpad pinch arrives as a wheel event with ctrlKey set (so does ctrl-scrolling with a mouse); it zooms around
@@ -238,6 +267,54 @@ export function CropEditor({ box, label, frame, photo, src, placement: saved, in
     zoomAround(factor);
     commit();
   };
+  // The native Mac shell draws this toolbar itself (window.__imageflowEditBar, installed by live-editor.mjs); in the
+  // standalone app nothing listens and this does nothing. It acts through the same handlers as the buttons above.
+  const barRun = useRef<(name: string, payload: Record<string, unknown>) => boolean>(() => false);
+  barRun.current = (name, payload) => {
+    if (settling) return false;
+    if (name === 'zoom' && typeof payload.value === 'number' && Number.isFinite(payload.value)) {
+      zoomAround(Math.min(maxZoom, Math.max(1, payload.value)) / latest.current.zoom);
+      if (payload.final) commit(); else commitSoon();
+    } else if (name === 'zoomStep' && typeof payload.factor === 'number' && Number.isFinite(payload.factor) && payload.factor > 0) {
+      const bounds = window_.current?.offsetParent?.getBoundingClientRect();
+      const x = typeof payload.x === 'number' && bounds ? payload.x - bounds.left : undefined;
+      const y = typeof payload.y === 'number' && bounds ? payload.y - bounds.top : undefined;
+      zoomAround(payload.factor, x, y);
+      commitSoon();
+    } else if (name === 'reset') {
+      latest.current = normal(centered);
+      setPlacement(latest.current);
+      commit('Crop reset');
+    } else if (name === 'turn' && turn && (payload.by === 90 || payload.by === -90)) {
+      if (drag.current) pointerUp();
+      else if (pending.current) commit();
+      turn(payload.by === 90 ? 'right' : 'left');
+    } else if (name === 'remove' && remove) {
+      clearTimeout(pending.current);
+      pending.current = undefined;
+      remove();
+    } else if (name === 'caption') {
+      if (!openCaption) return false;
+      openCaption();
+    } else if (name === 'done') finish();
+    else return false;
+    return true;
+  };
+  const barState = settling ? undefined : {
+    kind: 'crop' as const, label, zoom: Math.round(placement.zoom * 1000) / 1000, minZoom: 1, maxZoom,
+    ppi: ppi === undefined ? null : Math.round(ppi), resolutionStatus: quality === 'low' ? 'low' as const : quality === 'fair' ? 'warn' as const : 'ok' as const,
+    canReset: JSON.stringify(placement) !== JSON.stringify(normal(centered)), canTurn: !!turn, canRemove: !!remove,
+    frame: { x: Math.round(frame.x), y: Math.round(frame.y), width: Math.round(frame.width), height: Math.round(frame.height) },
+    ...(identity ? { spread: identity.spread, ...(identity.page ? { page: identity.page } : {}), box: identity.box, attached: identity.attached } : {}),
+  };
+  const barKey = JSON.stringify(barState ?? null);
+  useEffect(() => {
+    const bar = (window as unknown as { __imageflowEditBar?: EditBarHost }).__imageflowEditBar;
+    if (!bar || !barState) return;
+    const run = (name: string, payload: Record<string, unknown>) => barRun.current(name, payload);
+    bar.publish('crop', barState, run);
+    return () => bar.retract('crop', run);
+  }, [barKey]);
   return <div className={'crop-editor' + (settling ? ' settling' : '') + (active ? ' active' : '')}
     onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
     {!settling && <img className="crop-ghost" src={src} alt="" draggable={false} style={{ left, top, ...image, ...hole }} />}

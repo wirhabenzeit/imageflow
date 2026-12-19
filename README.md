@@ -40,6 +40,8 @@ npm run test:desktop   # build, unit tests and hidden desktop suite
 npm run package:mac    # package an ad-hoc-signed Mac app
 ```
 
+A native AppKit app is in progress in [`mac/`](mac/README.md).
+
 Desktop tests require Poppler (`brew install poppler`). See [Setup](docs/development/setup.md), [Testing and CI](docs/development/testing.md), and [Releasing](docs/releasing.md) for packaging, signing and release checks.
 
 ## Documentation

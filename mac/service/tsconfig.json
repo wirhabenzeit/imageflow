@@ -1,0 +1,6 @@
+// Type checks the document service against the desktop and editor code it imports: `tsc -p mac/service`.
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true },
+  "include": ["backend.ts", "../../src/vite-env.d.ts", "../../src/text-flow.d.ts"]
+}

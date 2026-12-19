@@ -1,0 +1,1845 @@
+import AppKit
+import Photos
+import PhotosUI
+import UniformTypeIdentifiers
+
+/// One book window: the native canvas and sidebar, with the embedded editor placed over the selected sheet.
+///
+/// Only one sheet is live in the editor at a time. Selecting another sheet finishes the live one (the document
+/// service saves it and the canvas keeps a capture of it), then opens the next. `DocumentCoordinator` owns the
+/// transition rules; every command to the document service waits for the previous reply, so selection changes
+/// coalesce: only the latest request opens.
+@MainActor
+final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidation, PHPickerViewControllerDelegate {
+    let engine: EditorEngine
+    let service: DocumentService
+    let previewCache: PreviewCache
+    /// Where the canvas reads its previews from. Removed with the app's temporary folder.
+    let directory: URL
+
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 840),
+                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                          backing: .buffered, defer: false)
+    let canvas = CanvasScrollView(frame: .zero)
+    /// The canvas and the asset strip below it, as the sidebar split's right pane: the left thumbnail
+    /// sidebar spans the window's full height while the strip belongs to the canvas alone.
+    let canvasColumn = NSView()
+    let assetStrip = AssetStripView(frame: .zero)
+    let editBar = EditBarView(frame: .zero)
+    private var editBarPollTask: Task<Void, Never>?
+    // A reused browser may answer an old poll after another spread has opened.
+    private var editSession = 0
+    private var editBarVersion = -1
+    private var editBarState: EditBarState = .none
+    private var assetStripHeight: NSLayoutConstraint!
+    /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
+    private let assetStripEdge = PanelEdgeView()
+    /// How the strip shows: expanded (the control bar and the tiles), compact (one row of small tiles) or
+    /// hidden. Expanded by default, so the book's assets are visible at once.
+    private(set) var assetsMode: PanelMode = .expanded
+    /// The mode the toolbar toggle and ⌃⌘A bring a hidden strip back to.
+    private var assetsLastVisibleMode: PanelMode = .expanded
+    var assetsVisible: Bool { assetsMode != .hidden }
+    /// The latest asset state the document service reported, as the strip shows it.
+    private(set) var assets: AssetState?
+    /// Drags from the strip, bridged into the editor's own drop targets (`window.__imageflowDrag`).
+    private lazy var dragBridge = AssetDragBridge(self)
+    /// The window's bottom bar: the reported status with a spinner while work runs, the selected spread's
+    /// position, and the disposable-copy notice.
+    let statusBar = StatusBarView()
+    /// The status text the window reports; the status bar's own field, which the test control reads back.
+    var status: NSTextField { statusBar.statusField }
+    /// The window's real toolbar: the panels' toggles, the book's history and its zoom, as a unified title
+    /// bar whose tracking separators follow the split view's dividers.
+    lazy var windowToolbar = WindowToolbar(book: self)
+    /// The print export and the book check, which the document service runs beside the editor.
+    lazy var jobs = BookJobs(book: self)
+    /// The panels' modes before Focus Mode hid them; nil outside Focus Mode.
+    var focusRestore: (sidebar: PanelMode, assets: PanelMode, inspector: PanelMode)?
+    /// Focus Mode is hiding or restoring the panels one after another.
+    var focusTransition = false
+    private(set) var sidebar: SidebarController!
+    /// The right-hand inspector pane: the layout picker with the parameter inspector below it.
+    private(set) var inspector: InspectorController!
+    var coordinator = DocumentCoordinator()
+
+    /// The embedded editor, created on the first open and moved from sheet to sheet.
+    private(set) var browser: NSView?
+    /// Hosts the editor over the selected sheet. While the editor is nearly transparent the container reports
+    /// no hit-test target, so clicks, scrolls and gestures fall through to the sheet preview beneath.
+    private(set) var editorContainer: EditorContainerView?
+    let presentation = EditorPresentation()
+    /// The editor URL from the document service.
+    private(set) var base: URL?
+    /// The sheet the editor shows, from its open request until it finishes.
+    var active: Int? { coordinator.active }
+    /// The serial number of the command awaiting its reply (or the capture blocking further commands).
+    var pending: Int? { coordinator.blockingID }
+    /// The sheet the user selected last.
+    var requested: Int {
+        get { coordinator.requested }
+        set { coordinator.setRequested(newValue) }
+    }
+    private var started = 0.0
+    private var settling: DispatchWorkItem?
+    private var lastSelection = 0.0
+    private var wheelMonitor: Any?
+    private var pinchMonitor: Any?
+    /// Whether the trackpad pinch in progress began over the editor, latched for the whole gesture
+    /// (AppKit latches a gesture to the view under the cursor where the gesture began; see `show(menu:)`).
+    private var pinchInEditor = false
+    /// A click on the selected sheet's preview, replayed into the editor once it shows that sheet.
+    private var queuedClick: CGPoint?
+
+    var previewTask: Task<Void, Never>?
+    var captureTask: Task<Void, Never>?
+    /// Preview passes are serialized by generation: only the newest pass may clear `previewTask` when it ends,
+    /// so a cancelled pass cannot wipe the reference of one that has already replaced it.
+    var previewGeneration = 0
+    var previewURLs: [String] = []
+    /// The book revision in the latest render URLs, and the one when the live edit session opened.
+    var currentRevision: String?
+    private var sessionRevision: String?
+
+    /// The layout picker's batch render, one at a time: the newest state supersedes any running one. The
+    /// generation numbers them, so a cancelled batch cannot clear the reference of its replacement.
+    var layoutRenderTask: Task<Void, Never>?
+    var layoutRenderGeneration = 0
+    /// The preview key whose batch `layoutRenderTask` is rendering; nil when none is in flight.
+    var renderingLayoutKey: String?
+    /// The picker's own preview browser, created on demand and shared by every batch; closed on shutdown.
+    var layoutPreviewRenderer: PreviewRenderer?
+    /// Whether a layout batch is being captured (or decoded): a selection change abandons it and closes the hidden
+    /// browser, so drawing map previews can never hold up a handoff or a key press.
+    private var layoutPreviewBusy = false
+    /// The picker's tiles render this many pixels wide; the cards draw them aspect-fitted.
+    static let layoutTilePixelWidth = 360
+
+    init(engine: EditorEngine, options: LaunchOptions) {
+        self.engine = engine
+        directory = options.work
+        service = DocumentService(node: options.node, script: options.service, directory: options.work)
+        previewCache = PreviewCache(engine: engine.name)
+        super.init()
+        buildCanvasColumn()
+        connectAssetStrip()
+        connectEditBar()
+        // The inspector comes first: the sidebar's split adds its pane as the third pane, and its delegate
+        // constrains that pane's divider.
+        inspector = InspectorController(self)
+        sidebar = SidebarController(self)
+    }
+
+    /// The canvas above, the strip below: the canvas takes whatever the strip leaves, and the strip keeps
+    /// its natural height while open (its `close` button and the toolbar toggle collapse it to nothing).
+    private func buildCanvasColumn() {
+        canvas.translatesAutoresizingMaskIntoConstraints = false
+        assetStrip.translatesAutoresizingMaskIntoConstraints = false
+        editBar.translatesAutoresizingMaskIntoConstraints = false
+        canvasColumn.addSubview(canvas)
+        canvasColumn.addSubview(assetStrip)
+        canvasColumn.addSubview(editBar)
+        assetStripEdge.translatesAutoresizingMaskIntoConstraints = false
+        canvasColumn.addSubview(assetStripEdge, positioned: .above, relativeTo: nil)
+        assetStripEdge.onDrag = { [weak self] extent, ended in self?.assetStripDragged(to: extent, ended: ended) }
+        assetStripEdge.extentOrigin = { [weak self] in
+            guard let self else { return 0 }
+            return self.canvasColumn.convert(NSPoint(x: 0, y: self.canvasColumn.isFlipped ? self.canvasColumn.bounds.maxY : 0), to: nil).y
+        }
+        assetStripHeight = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
+        NSLayoutConstraint.activate([
+            canvas.topAnchor.constraint(equalTo: canvasColumn.topAnchor),
+            canvas.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
+            canvas.bottomAnchor.constraint(equalTo: assetStrip.topAnchor),
+
+            assetStrip.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
+            assetStrip.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
+            assetStrip.bottomAnchor.constraint(equalTo: canvasColumn.bottomAnchor),
+            assetStripHeight,
+
+            // A few points either side of the strip's top edge; along the column's bottom while hidden.
+            assetStripEdge.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
+            assetStripEdge.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
+            assetStripEdge.centerYAnchor.constraint(equalTo: assetStrip.topAnchor),
+            assetStripEdge.heightAnchor.constraint(equalToConstant: 6),
+
+            editBar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            editBar.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14),
+            editBar.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 12),
+            editBar.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -12),
+        ])
+    }
+
+    private func connectEditBar() {
+        editBar.onAction = { [weak self] name, payload in self?.performEditBarAction(name, payload) }
+    }
+
+    /// Runs one of the open crop or text editor's edit-bar actions (`zoom`, `reset`, `turn`, `remove`, `caption`,
+    /// `format`, `done`, `discard`) in the embedded page. The selected-photo inspector's Caption button uses the same
+    /// path to raise the page's on-canvas caption editor.
+    func performEditBarAction(_ name: String, _ payload: [String: Any]?) {
+        guard let browser, browser.alphaValue >= 0.5 else { return }
+        let session = editSession
+        let nameLiteral = PreviewImage.jsonLiteral(name)
+        let payloadJSON: String
+        if let payload, let data = try? JSONSerialization.data(withJSONObject: payload) {
+            payloadJSON = String(decoding: data, as: UTF8.self)
+        } else {
+            payloadJSON = "undefined"
+        }
+        let script = "window.__imageflowEditBar ? JSON.stringify(window.__imageflowEditBar.action(\(nameLiteral), \(payloadJSON))) : ''"
+        Task { @MainActor [weak self] in
+            guard let self, self.editSession == session, self.pending == nil, let browser = self.browser else { return }
+            _ = try? await self.engine.evaluate(browser, script)
+            await self.pollEditBarOnce()
+        }
+    }
+
+    private func startEditBarPolling() {
+        editBarPollTask?.cancel()
+        editBarVersion = -1
+        editBarPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.pollEditBarOnce()
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            }
+        }
+    }
+
+    private func stopEditBarPolling() {
+        editSession += 1
+        editBarPollTask?.cancel()
+        editBarPollTask = nil
+        editBarVersion = -1
+        editBarState = .none
+        editBar.apply(.none)
+        inspector?.updateEditBarState(.none)
+        statusBar.setSelectionHint(false)
+    }
+
+    /// The status line's editing hint shows only while the editor is live and nothing in it is selected.
+    func syncSelectionHint() {
+        let live = (browser?.alphaValue ?? 0) >= 0.5 && active != nil
+        statusBar.setSelectionHint(live && editBarState.kind == .none)
+    }
+
+    private func pollEditBarOnce() async {
+        if presentation.isRevealing { return }
+        let session = editSession
+        guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else {
+            if editBarVersion != -1 {
+                editBarVersion = -1
+                editBarState = .none
+                editBar.apply(.none)
+                inspector?.updateEditBarState(.none)
+            }
+            return
+        }
+        guard let raw = try? await engine.evaluate(
+            browser,
+            "window.__imageflowEditBar ? JSON.stringify(window.__imageflowEditBar.getState()) : ''"
+        ), !raw.isEmpty, let next = EditBarState.decode(raw) else { return }
+        guard !Task.isCancelled, session == editSession, next.version > editBarVersion else { return }
+        editBarVersion = next.version
+        editBarState = next
+        editBar.apply(next)
+        inspector?.updateEditBarState(next)
+        syncSelectionHint()
+    }
+
+    /// True when the Crop editor is open and `windowPoint` lies over the photo box being cropped.
+    private func cropPhotoPoint(for windowPoint: NSPoint) -> CGPoint? {
+        guard editBarState.kind == .crop, let browser, browser.alphaValue >= 0.5 else { return nil }
+        let local = browser.convert(windowPoint, from: nil)
+        guard browser.bounds.contains(local) else { return nil }
+        let y = browser.isFlipped ? local.y : browser.bounds.height - local.y
+        let point = CGPoint(x: local.x, y: y)
+        guard let frame = editBarState.frame else { return point }
+        let rect = CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height).insetBy(dx: -4, dy: -4)
+        return rect.contains(point) ? point : nil
+    }
+
+    private func zoomActiveCropPhoto(factor: CGFloat, at point: CGPoint) {
+        guard let browser, browser.alphaValue >= 0.5 else { return }
+        let session = editSession
+        let script = "window.__imageflowEditBar ? JSON.stringify(window.__imageflowEditBar.action('zoomStep', "
+            + "{\"factor\":\(Double(factor)),\"x\":\(Double(point.x)),\"y\":\(Double(point.y))})) : ''"
+        Task { @MainActor [weak self] in
+            guard let self, self.editSession == session, self.pending == nil, let browser = self.browser else { return }
+            _ = try? await self.engine.evaluate(browser, script)
+        }
+    }
+
+    /// The strip owns only its list; every drag it starts is bridged into the editor, and its close button
+    /// runs the same toggle as the toolbar and the View menu. Imports and repairs ask the document service
+    /// through the queued book-change path (runBookChange), the dialogs — the Import… panel, the locate
+    /// pickers, the Photos picker, the Lightroom questions — shown here.
+    private func connectAssetStrip() {
+        assetStrip.onDragBegin = { [weak self] _, _ in self?.dragBridge.begin() }
+        assetStrip.onDragMove = { [weak self] kind, id, point in
+            self?.dragBridge.moved(kind: kind, id: id, screen: point)
+        }
+        assetStrip.onDragEnd = { [weak self] kind, id, point in
+            guard let self else { return }
+            Task { @MainActor in _ = await self.dragBridge.ended(kind: kind, id: id, screen: point) }
+        }
+        assetStrip.onPlace = { [weak self] kind, ids in self?.placeAssets(kind: kind, ids: ids) }
+        assetStrip.canPlace = { [weak self] in self?.editorShowsSheet ?? false }
+        assetStrip.onGoTo = { [weak self] sheet in self?.goToSheet(sheet) }
+        assetStrip.onImport = { [weak self] in self?.runImportPanel() }
+        assetStrip.onImportFiles = { [weak self] files, mode in
+            self?.importFiles(paths: files.map(\.path), mode: mode)
+        }
+        assetStrip.onLocate = { [weak self] kind, id in self?.locateAsset(kind: kind, id: id) }
+        assetStrip.onLocateFolder = { [weak self] in self?.locateMissingAssets() }
+        assetStrip.onRetry = { [weak self] in self?.retrySources() }
+        assetStrip.onShowInLightroom = { [weak self] _, ids in self?.showInLightroom(photoIDs: ids) }
+        assetStrip.onLaunchLightroom = { [weak self] in self?.launchLightroomClassic() }
+        assetStrip.onRemove = { [weak self] kind, ids in self?.removeAssets(kind: kind, ids: ids) }
+        assetStrip.onRename = { [weak self] kind, id, name in self?.renameAsset(kind: kind, id: id, currentName: name) }
+        assetStrip.onNewText = { [weak self] in self?.createText() }
+        assetStrip.onEditText = { [weak self] path in self?.editText(path: path) }
+        assetStrip.onPreferredHeightChanged = { [weak self] in self?.assetStripResized() }
+    }
+
+    /// The service's key for an asset of the strip (`SourceEntry.key`).
+    private static func assetKey(_ kind: AssetKind, _ id: String) -> String {
+        switch kind {
+        case .photo: "photo:" + id
+        case .text: "markdown:" + id
+        case .file: "file:" + id
+        }
+    }
+
+    /// The slider set a new tile height: the strip's height follows it and the canvas takes the difference (C-14).
+    private func assetStripResized() {
+        guard assetsMode == .expanded else { return }
+        assetStripHeight.constant = assetStrip.preferredHeight
+        panelsResized()
+    }
+
+    /// Remove from Book (C-12, C-13): what is placed is confirmed first, then the service removes the entries
+    /// and clears their placements as one undoable step, as the Electron asset menu's removal does.
+    func removeAssets(kind: AssetKind, ids: [String]) {
+        guard !ids.isEmpty, let state = assets else { return }
+        let placed: [String] = ids.compactMap { id in
+            switch kind {
+            case .photo: state.photos.first { $0.id == id }.flatMap { $0.unused ? nil : $0.title }
+            case .text: state.texts.first { $0.id == id }.flatMap { $0.unused ? nil : $0.title.isEmpty ? $0.fileName : $0.title }
+            case .file: state.files?.first { $0.id == id }.flatMap { $0.unused ? nil : $0.fileName }
+            }
+        }
+        let run = { [weak self] in
+            self?.runBookChange("source", extra: ["op": "remove", "keys": ids.map { Self.assetKey(kind, $0) }])
+        }
+        guard !placed.isEmpty else { run(); return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = ids.count == 1 ? "Remove “\(placed[0])” from the book?" : "Remove \(ids.count) assets from the book?"
+        alert.informativeText = "\(placed.count == 1 ? "It is" : "\(placed.count) of them are") placed in the book. Removing takes it out of those places. Undo brings it back."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { run() }
+        }
+    }
+
+    /// Rename… for a text or file the book owns (C-13): its stored copy keeps its ID prefix and extension, the
+    /// service applies the Electron rules (a linked original keeps its name; the menu offers it only for the book's own).
+    func renameAsset(kind: AssetKind, id: String, currentName: String) {
+        guard kind != .photo else { return }
+        askForName(title: "Rename", message: "Enter a new name for “\(currentName)”.", initial: currentName, button: "Rename") { [weak self] name in
+            guard name != currentName else { return }
+            self?.runBookChange("source", extra: ["op": "rename", "key": Self.assetKey(kind, id), "name": name])
+        }
+    }
+
+    /// New Text, the Texts tab's button: asks for the name, adds an empty Markdown text to the book (one undoable
+    /// step) and opens it in the default app, as no in-app text editor exists in the native shell yet.
+    func createText() {
+        askForName(title: "New Text", message: "Name the new text.", initial: "", button: "Create") { [weak self] name in
+            let file = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ".md", with: "", options: [.caseInsensitive, .anchored, .backwards]) + ".md"
+            self?.runBookChange("source", extra: ["op": "new-text", "name": name]) { [weak self] reply in
+                guard reply.error == nil, let text = reply.assets?.texts.first(where: { $0.fileName == file }),
+                      let path = text.originalPath else { return }
+                self?.editText(path: path)
+            }
+        }
+    }
+
+    /// The pencil: the default app opens the text's file.
+    func editText(path: String) {
+        // Checks drive the strip with the test control; they never open an editor window.
+        guard ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] != "1" else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    /// A one-line name prompt as a sheet on the book window.
+    private func askForName(title: String, message: String, initial: String, button: String, done: @escaping (String) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = initial
+        field.setAccessibilityIdentifier("assets.nameField")
+        alert.accessoryView = field
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+            if response == .alertFirstButtonReturn, !name.isEmpty { done(name) }
+        }
+    }
+
+    /// Whether the live editor shows the selected sheet: it sits at 0.01 while it prepares one.
+    private var editorShowsSheet: Bool {
+        guard let browser else { return false }
+        return browser.alphaValue >= 0.5 && active == requested
+    }
+
+    /// The asset menu's Go to Page: the same navigation as a sidebar click, with the sheet brought into view.
+    func goToSheet(_ index: Int) {
+        guard !sidebar.busy, !inspector.busy, canvas.document.sheetFrames.indices.contains(index) else {
+            NSSound.beep()
+            return
+        }
+        select(index)
+        canvas.focusSheetForEditing(index, animated: true)
+    }
+
+    /// The asset menu's Place on Current Spread: the editor's own SourceCommand (App.tsx placeSources, the
+    /// Electron menu's path), sent through the editor bridge, so the placement plan, its notice and its save
+    /// are the editor's. The strip catches up as it does after a drop.
+    func placeAssets(kind: AssetKind, ids: [String]) {
+        guard editorShowsSheet, let browser, !ids.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let keys = ids.map { (kind == .photo ? "photo:" : "markdown:") + $0 }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["action": "place", "keys": keys]) else { return }
+        let script = "JSON.stringify(window.__imageflowSourceCommand ? window.__imageflowSourceCommand("
+            + String(decoding: data, as: UTF8.self) + ") : false)"
+        let before = assets
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = try? await self.engine.evaluate(browser, script)
+            if result == "true" {
+                self.refreshAssetsAfterDrop(kind: kind, id: ids[0], since: before)
+            } else {
+                NSSound.beep()
+            }
+        }
+    }
+
+    // MARK: - Import and repairs
+
+    /// One import or repair waiting to run: the extras the document service command carries, and what its
+    /// reply must tell (the check's completion; the panel and picker need none). A book change queues exactly
+    /// like a sidebar edit — the live editor finishes first — and the reply carries the strip's fresh state.
+    private struct BookChange {
+        let action: String
+        let extra: [String: Any]
+        var completion: ((ServiceReply) -> Void)?
+    }
+    private var bookChanges: [BookChange] = []
+    /// The completion of the book-change command in flight, consumed by its reply.
+    private var pendingBookChange: ((ServiceReply) -> Void)?
+
+    /// Runs a book-changing service command (`import` or `source`) once the live editor has finished. The
+    /// command waits for one already in flight, exactly as the sidebar's edits do.
+    func runBookChange(_ action: String, extra: [String: Any], completion: ((ServiceReply) -> Void)? = nil) {
+        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing else {
+            completion?(ServiceReply(id: nil, error: "The document service is not available."))
+            return
+        }
+        bookChanges.append(BookChange(action: action, extra: extra, completion: completion))
+        coordinator.bookChangeQueued = true
+        advance()
+    }
+
+    /// The coordinator's `.requestBookChange` effect: the first queued change goes out.
+    fileprivate func sendBookChange() {
+        guard !bookChanges.isEmpty else { return }
+        let change = bookChanges.removeFirst()
+        coordinator.bookChangeQueued = !bookChanges.isEmpty
+        pendingBookChange = change.completion
+        send(change.action, requested, extra: change.extra)
+    }
+
+    /// A book-change command's reply (its own dispatch in `receive`): the strip has already refreshed from the
+    /// reply's assets; the book's revision, previews and history follow, and the notice is reported.
+    private func bookChangeReply(_ reply: ServiceReply) {
+        let completion = pendingBookChange
+        pendingBookChange = nil
+        completion?(reply)
+        if let error = reply.error {
+            queuedClick = nil
+            report(error)
+            NSSound.beep()
+            return
+        }
+        if let next = reply.sidebar { sidebar.accept(next) }
+        if let urls = reply.previews, !urls.isEmpty {
+            previewURLs = urls
+            currentRevision = reply.revision ?? urls.compactMap(ServiceURL.revision).first ?? currentRevision
+        } else if let revision = reply.revision {
+            currentRevision = revision
+        }
+        if let message = reply.message { report(message) }
+        // Imports and repairs move no spread's output, so no preview pass runs; the mounted editor's page
+        // reloads on the next open (the worker's refreshPending), and the picker's state is re-read at the
+        // new revision so its captures stay honest.
+        refreshLayouts()
+    }
+
+    /// Drops the queue after a failure (the coordinator's `.failBookChange` effect): its report has already
+    /// been shown, so only the waiting completions are answered.
+    fileprivate func abandonBookChanges(_ message: String) {
+        let queued = bookChanges
+        bookChanges = []
+        let inFlight = pendingBookChange
+        pendingBookChange = nil
+        for change in queued { change.completion?(ServiceReply(id: nil, error: message)) }
+        inFlight?(ServiceReply(id: nil, error: message))
+    }
+
+    /// Fire-and-forget service calls that neither queue behind the editor nor block the handoff: the
+    /// Lightroom connection and selection queries. Numbered far above command ids, so a reply refreshes only
+    /// its caller and can never match a pending command.
+    private var serviceCallSerial = 0
+    private static let serviceCallBase = 4_000_000
+    private var serviceCallbacks: [Int: (ServiceReply) -> Void] = [:]
+
+    func callService(_ payload: [String: Any], completion: @escaping (ServiceReply) -> Void) {
+        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing else {
+            completion(ServiceReply(id: nil, error: "The document service is not available."))
+            return
+        }
+        serviceCallSerial += 1
+        let id = Self.serviceCallBase + serviceCallSerial
+        serviceCallbacks[id] = completion
+        var command = payload
+        command["id"] = id
+        do { try service.send(command) } catch {
+            serviceCallbacks.removeValue(forKey: id)
+            completion(ServiceReply(id: nil, error: error.localizedDescription))
+        }
+    }
+
+    /// Imports `paths` (files or folders) with the chosen mode (`copy` or `link`), as the panel chose or a
+    /// drop delivered. The service walks folders, skips what the book cannot take and reports in `message`.
+    func importFiles(paths: [String], mode: String) {
+        guard !paths.isEmpty else { return }
+        report("Importing files…")
+        runBookChange("import", extra: ["op": "files", "paths": paths, "mode": mode])
+    }
+
+    /// The strip's and the menu's Import…: the panel the Electron app shows, files and folders together, with
+    /// its "Copy into book" accessory checked as the book's policy says (ADR 0011; unchecked links).
+    @objc func runImportPanel() {
+        guard coordinator.ready, !coordinator.isClosing else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import"
+        panel.message = "Choose photos, Markdown texts or other files this book accepts"
+        panel.prompt = "Import"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.resolvesAliases = true
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 34))
+        let copyIntoBook = NSButton(checkboxWithTitle: "Copy into book", target: nil, action: nil)
+        copyIntoBook.state = (assets?.importPolicy ?? "copy") == "copy" ? .on : .off
+        copyIntoBook.translatesAutoresizingMaskIntoConstraints = false
+        accessory.addSubview(copyIntoBook)
+        NSLayoutConstraint.activate([
+            copyIntoBook.leadingAnchor.constraint(equalTo: accessory.leadingAnchor, constant: 4),
+            copyIntoBook.centerYAnchor.constraint(equalTo: accessory.centerYAnchor)
+        ])
+        panel.accessoryView = accessory
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, !panel.urls.isEmpty else { return }
+            self.importFiles(paths: panel.urls.map(\.path), mode: copyIntoBook.state == .on ? "copy" : "link")
+        }
+    }
+
+    /// Import from Photos… (ADR 0013): the system photo picker as a sheet on this window. Picking needs no
+    /// access; naming the photos (their archival cloud identifiers, the same ones the addon's cloudIdentifiers
+    /// reads) needs this app's, so the plain Node service — which has no bundle and cannot ask — is spared it.
+    @objc func importFromPhotos() {
+        guard coordinator.ready, !coordinator.isClosing else { return }
+        guard #available(macOS 15.2, *) else {
+            alertSheet("Photos from Apple Photos need macOS 15.2 or later.",
+                       detail: "To use these photos anyway, export them from Photos (File → Export) and import the files.")
+            return
+        }
+        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        case .authorized:
+            showPhotosPicker()
+        case .notDetermined:
+            // The system prompt names this app; the answer re-enters with the picker.
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.importFromPhotos() }
+            }
+        default:
+            alertSheet("ImageFlow may not read the Photos library, so it cannot link photos from it.",
+                       detail: "Allow it in System Settings → Privacy & Security → Photos.")
+        }
+    }
+
+    @available(macOS 15.2, *)
+    private func showPhotosPicker() {
+        var configuration = PHPickerConfiguration(photoLibrary: PHPhotoLibrary.shared())
+        configuration.selectionLimit = 0
+        configuration.selection = .ordered
+        configuration.filter = .images
+        configuration.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        let sheet = NSWindow(contentViewController: picker)
+        sheet.setContentSize(NSSize(width: min(980, max(640, window.frame.width - 120)),
+                                     height: min(720, max(480, window.frame.height - 120))))
+        window.beginSheet(sheet)
+    }
+
+    /// The photos picked, named by their local identifiers: resolved into the portable cloud identifiers the
+    /// book stores, with their original file names as the hint the strip shows until its title is edited.
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        if let sheet = picker.view.window { window.endSheet(sheet) }
+        let locals = results.compactMap(\.assetIdentifier)
+        guard !locals.isEmpty else { return }
+        guard #available(macOS 15.2, *) else { return }
+        report("Importing \(locals.count) photo\(locals.count == 1 ? "" : "s")…")
+        let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: locals)
+        let names = photoFileNames(locals)
+        var locators: [[String: Any]] = []
+        for local in locals {
+            // The SDK hands each mapping back as a Result; a photo the library cannot name is left out.
+            let identifier: PHCloudIdentifier?
+            switch mappings[local] {
+            case .some(.success(let found)): identifier = found
+            default: identifier = nil
+            }
+            guard let cloud = identifier?.archivalStringValue, !cloud.isEmpty else { continue }
+            var locator: [String: Any] = ["provider": "photos", "cloud": cloud, "local": local]
+            if let name = names[local] { locator["name"] = name }
+            locators.append(locator)
+        }
+        guard !locators.isEmpty else {
+            alertSheet("Only still photos can be linked from Photos.", detail: nil)
+            return
+        }
+        runBookChange("import", extra: ["op": "provided", "locators": locators])
+    }
+
+    /// The file name of each picked photo, from its asset's resources, as the addon's facts read it.
+    @available(macOS 15.2, *)
+    private func photoFileNames(_ locals: [String]) -> [String: String] {
+        var names: [String: String] = [:]
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: locals, options: nil)
+        assets.enumerateObjects { asset, _, _ in
+            if let name = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .photo })?.originalFilename {
+                names[asset.localIdentifier] = name
+            }
+        }
+        return names
+    }
+
+    /// Import Selected from Lightroom Classic…: the plugin answers with the catalog's selection; the dialogs
+    /// match the Electron app's (desktop/main.ts importFromLightroom), minus its Settings window.
+    @objc func importSelectedFromLightroom() {
+        guard coordinator.ready, !coordinator.isClosing else { return }
+        callService(["action": "source", "op": "lightroom-state", "sheet": requested]) { [weak self] reply in
+            guard let self else { return }
+            guard reply.error == nil else {
+                self.alertSheet(reply.error ?? "Lightroom Classic is not available.", detail: nil)
+                return
+            }
+            guard reply.lightroom != nil else {
+                self.alertSheet("Lightroom Classic is not connected",
+                    detail: "Open Lightroom Classic with the ImageFlow plugin installed (Settings → Sources), select the photos to add, and choose Import Selected from Lightroom Classic… again.",
+                    buttons: [("Open Lightroom Classic", { self.launchLightroomClassic() })])
+                return
+            }
+            self.callService(["action": "source", "op": "lightroom-selection", "sheet": requested]) { [weak self] reply in
+                guard let self, let selection = reply.selection, reply.error == nil else {
+                    self?.alertSheet(reply.error ?? "Lightroom Classic did not answer.", detail: nil)
+                    return
+                }
+                guard !selection.photos.isEmpty else {
+                    self.alertSheet("No photos are selected in Lightroom Classic",
+                        detail: "Select the photos to add in Lightroom Classic, then choose Import Selected from Lightroom Classic… again. Videos are left out.")
+                    return
+                }
+                let total = selection.photos.count
+                self.alertSheet("Import \(total == 1 ? "the photo" : "\(total) photos") selected in Lightroom Classic?",
+                    detail: "Their previews come from Lightroom. Photos the book holds already are not added again.",
+                    buttons: [("Import", {
+                        let locators = selection.photos.map { (photo: LightroomSelection.Photo) -> [String: Any] in
+                            var locator: [String: Any] = ["provider": "lightroom", "catalog": selection.catalog, "uuid": photo.uuid]
+                            if let name = photo.name { locator["name"] = name }
+                            return locator
+                        }
+                        self.report("Importing \(total) photo\(total == 1 ? "" : "s")…")
+                        self.runBookChange("import", extra: ["op": "provided", "locators": locators])
+                    })])
+            }
+        }
+    }
+
+    /// The repair menu's Retry: the book reads its sources again, as the Electron asset menu's Retry does.
+    @objc func retrySources() {
+        report("Reading the sources again…")
+        runBookChange("source", extra: ["op": "retry"])
+    }
+
+    /// The repair menu's Locate…: the file this asset's original moved to. The panel's types follow the
+    /// asset's kind, as the Electron dialog's filter does.
+    func locateAsset(kind: AssetKind, id: String) {
+        let panel = NSOpenPanel()
+        panel.title = "Locate Original"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = true
+        switch kind {
+        case .photo: panel.allowedContentTypes = [.image]
+        case .text: panel.allowedContentTypes = UTType(filenameExtension: "md").flatMap { [$0] } ?? []
+        case .file:
+            panel.allowedContentTypes = (assets?.fileTypes ?? []).compactMap { UTType(filenameExtension: String($0.dropFirst())) }
+        }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            self.runBookChange("source", extra: ["op": "locate", "key": Self.assetKey(kind, id), "path": url.path])
+        }
+    }
+
+    /// The repair menu's Locate Folder…: every missing source the chosen folder holds is located and approved,
+    /// not only the selected ones (F-045).
+    @objc func locateMissingAssets() {
+        let panel = NSOpenPanel()
+        panel.title = "Locate Missing Assets in Folder"
+        panel.prompt = "Locate"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.treatsFilePackagesAsDirectories = true
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            self.report("Looking for the originals…")
+            self.runBookChange("source", extra: ["op": "locate-folder", "folder": url.path])
+        }
+    }
+
+    /// Show in Lightroom Classic: the plugin selects the photos and brings Lightroom to the front.
+    func showInLightroom(photoIDs: [String]) {
+        callService(["action": "source", "op": "show-lightroom", "sheet": requested,
+                     "keys": photoIDs.map { "photo:" + $0 }]) { [weak self] reply in
+            guard let self else { return }
+            if let error = reply.error { self.alertSheet(error, detail: nil) }
+            else if let message = reply.message { self.report(message) }
+        }
+    }
+
+    /// Open Lightroom Classic, the repair while its photos are offline: the plugin connects by itself, the
+    /// provider's watch reports the photos and the book observes them again (ADR 0011).
+    func launchLightroomClassic() {
+        callService(["action": "source", "op": "launch", "sheet": requested]) { [weak self] reply in
+            guard let self else { return }
+            if let error = reply.error { self.alertSheet(error, detail: nil) }
+            else if let message = reply.message { self.report(message) }
+        }
+    }
+
+    /// The Assets menu (Electron's, minus what the native shell has no window for): the imports, then the
+    /// repair items, enabled by `validateMenuItem` as the book's sources are.
+    func installAssetControls(menu: NSMenu) {
+        let assets = NSMenu(title: "Assets")
+        let importItem = assets.addItem(withTitle: "Import…", action: #selector(runImportPanel), keyEquivalent: "i")
+        importItem.keyEquivalentModifierMask = [.command, .shift]
+        importItem.target = self
+        let photosItem = assets.addItem(withTitle: "Import from Photos…", action: #selector(importFromPhotos), keyEquivalent: "")
+        photosItem.target = self
+        let lightroomItem = assets.addItem(withTitle: "Import Selected from Lightroom Classic…", action: #selector(importSelectedFromLightroom), keyEquivalent: "")
+        lightroomItem.target = self
+        assets.addItem(.separator())
+        let retryItem = assets.addItem(withTitle: "Retry", action: #selector(retrySources), keyEquivalent: "")
+        retryItem.target = self
+        let locateItem = assets.addItem(withTitle: "Locate…", action: #selector(locateChosenAsset), keyEquivalent: "")
+        locateItem.target = self
+        let folderItem = assets.addItem(withTitle: "Locate Folder…", action: #selector(locateMissingAssets), keyEquivalent: "")
+        folderItem.target = self
+        menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = assets
+    }
+
+    /// The menu's Locate…, for the strip's selection: one asset, or none to disable the item.
+    @objc private func locateChosenAsset() {
+        let selected = assetStrip.selectedIDs
+        guard selected.count == 1 else { NSSound.beep(); return }
+        if let state = assets, let photo = state.photos.first(where: { $0.id == selected[0] }) {
+            locateAsset(kind: .photo, id: photo.id)
+        } else if let state = assets, let text = state.texts.first(where: { $0.id == selected[0] }) {
+            locateAsset(kind: .text, id: text.id)
+        }
+    }
+
+    /// An alert as a sheet on the book window, with optional detail and a first button that does more than
+    /// dismiss; the service's errors and the Lightroom questions both read here.
+    private func alertSheet(_ message: String, detail: String?, buttons: [(String, () -> Void)] = []) {
+        let alert = NSAlert()
+        alert.messageText = message
+        if let detail { alert.informativeText = detail }
+        for (title, _) in buttons { alert.addButton(withTitle: title) }
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == NSApplication.ModalResponse.alertFirstButtonReturn else { return }
+            guard let self, let first = buttons.first else { return }
+            first.1()
+        }
+    }
+
+    // MARK: - Window
+
+    func show(menu: NSMenu) {
+        window.isReleasedWhenClosed = false
+        window.title = "ImageFlow"
+        // All three panes stay usable at the minimum: the sidebar, the canvas and the inspector's own range.
+        window.minSize = NSSize(width: SidebarController.minimumWidth + SidebarController.minimumCanvasWidth
+                                    + InspectorController.minimumWidth + 4,
+                                height: 440)
+        window.delegate = self
+        let content = window.contentView!
+        // The Assets menu lands between Edit and View, where the Electron app's does. The panels build the
+        // View menu; their toggles live in the toolbar from here on.
+        installAssetControls(menu: menu)
+        installFileMenu(menu: menu)
+        sidebar.installControls(menu: menu)
+        // Hidden preview browsers sit below `sidebar.split` at 0.01 alpha so Chromium keeps painting them;
+        // an opaque backing on the split view stops that 1% ghost from bleeding through dark backgrounds.
+        sidebar.split.wantsLayer = true
+        sidebar.split.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        sidebar.split.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(sidebar.split)
+        // The status bar closes the window at the bottom; the split view ends above it.
+        statusBar.pin(to: content, of: self)
+        NSLayoutConstraint.activate([
+            sidebar.split.topAnchor.constraint(equalTo: content.topAnchor),
+            sidebar.split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            sidebar.split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            sidebar.split.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+        ])
+        // The bottom bar reads as window chrome, not content: the window knows to draw its own
+        // background behind it and to keep the content area above it.
+        window.setContentBorderThickness(StatusBarView.barHeight, for: .minY)
+        // The panels open in the modes of the last launch, sized against the window's real width.
+        content.layoutSubtreeIfNeeded()
+        sidebar.restoreModes()
+        // The toolbar goes on once the split view is laid out: its tracking separators latch the dividers'
+        // positions as they are then, and follow them from there.
+        windowToolbar.attach(to: window)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        canvas.document.integralSheetFrames = !presentation.usesDocumentSurface
+        canvas.document.fallbackImage = { SidebarThumbnailStore.shared.cachedImage(for: $0) }
+        canvas.document.onSelect = { [weak self] index in
+            self?.select(index)
+        }
+        if engine.forwardsClicks {
+            // Only clicks that began on the preview reach this. The editor may be ready by mouse up.
+            canvas.document.onSelectedClick = { [weak self] index, point in
+                guard let self, index == self.requested else { return }
+                self.queuedClick = point
+                self.deliverClickIfReady()
+            }
+        }
+        canvas.onViewportChange = { [weak self] in self?.viewportChanged() }
+        // Scrolling and Ctrl+scroll zoom over the editor go straight to the canvas, except Ctrl+scroll
+        // over an open CropEditor's photo box, which zooms the photo inside its frame via the edit bar bridge.
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === self.window, let browser = self.browser else { return event }
+            if self.presentation.handlePopupWheel(browser, event) { return nil }
+            guard browser.bounds.contains(browser.convert(event.locationInWindow, from: nil)) else { return event }
+            if event.modifierFlags.contains(.control), let point = self.cropPhotoPoint(for: event.locationInWindow) {
+                let scale: CGFloat = event.hasPreciseScrollingDeltas ? 0.008 : 0.08
+                let delta = min(max(event.scrollingDeltaY * scale, -0.35), 0.35)
+                if abs(delta) > 0.0001 {
+                    self.zoomActiveCropPhoto(factor: exp(delta), at: point)
+                }
+                return nil
+            }
+            self.canvas.scrollWheel(with: event)
+            return nil
+        }
+        // Trackpad pinching over the editor zooms the canvas, except over an open CropEditor's photo box.
+        pinchMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+            guard let self, event.window === self.window, let browser = self.browser else { return event }
+            if event.phase.contains(.began) || event.phase.isEmpty { self.presentation.dismissPopup(browser) }
+            if let point = self.cropPhotoPoint(for: event.locationInWindow) {
+                let factor = max(0.05, 1 + event.magnification)
+                if abs(event.magnification) > 0.0001 {
+                    self.zoomActiveCropPhoto(factor: factor, at: point)
+                }
+                return nil
+            }
+            let overEditor = browser.bounds.contains(browser.convert(event.locationInWindow, from: nil))
+            if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+                self.pinchInEditor = overEditor
+            }
+            let intercept = self.pinchInEditor || (event.phase.isEmpty && overEditor)
+            if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+                self.pinchInEditor = false
+            }
+            guard intercept else { return event }
+            self.canvas.magnify(with: event)
+            return nil
+        }
+        report("Rendering previews…")
+        service.onReply = { [weak self] reply in self?.receive(reply) }
+        service.onStop = { [weak self] message in self?.serviceStopped(message) }
+        do { try service.start() } catch { report(error.localizedDescription) }
+    }
+
+    func showItems(_ items: [SheetItem]) {
+        canvas.document.sheets = items
+        sidebar.sync()
+        window.contentView!.layoutSubtreeIfNeeded()
+        canvas.updateDocumentLayout(preservingViewport: false)
+    }
+
+    func report(_ message: String) {
+        statusBar.report(message)
+        // The report may name a state the chrome shows: work in flight, a new spread, a new revision.
+        refreshChrome()
+        fputs(message + "\n", stderr)
+    }
+
+    private func deliverClickIfReady() {
+        guard let point = queuedClick, pending == nil, active == requested,
+              let browser, browser.alphaValue == 1 else { return }
+        queuedClick = nil
+        engine.click(browser, at: CGPoint(x: point.x * browser.bounds.width, y: point.y * browser.bounds.height))
+    }
+
+    @objc func resetZoomToFit() {
+        canvas.resetZoomToFit()
+        settleEditorZoom()
+        placeBrowser()
+        refreshChrome()
+    }
+
+    /// A scroll that moves the edited sheet entirely out of view selects the sheet at the viewport centre, but never
+    /// right after a click (focusing a sheet moves the viewport too).
+    private func viewportChanged() {
+        placeBrowser()
+        refreshChrome()
+        guard !sidebar.busy else { return }
+        settling?.cancel()
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, ProcessInfo.processInfo.systemUptime - self.lastSelection > 0.4 else { return }
+            let visible = self.canvas.documentVisibleRect
+            let frames = self.canvas.document.sheetFrames
+            if frames.indices.contains(self.requested), frames[self.requested].intersects(visible) { return }
+            guard let index = frames.firstIndex(where: { $0.minY <= visible.midY && $0.maxY >= visible.midY }) else { return }
+            if index != self.requested { self.select(index) }
+        }
+        settling = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: task)
+    }
+
+    func cancelSettling() { settling?.cancel() }
+
+    /// A panel changed its mode or size: lay the window out, keep the edited sheet in view, and let the live
+    /// editor follow. The canvas's resize can carry the selected sheet out of the viewport, and the settle that
+    /// follows a scroll would then select whichever sheet is at the centre: a panel change never selects.
+    func panelsResized() {
+        window.contentView?.layoutSubtreeIfNeeded()
+        lastSelection = ProcessInfo.processInfo.systemUptime
+        settling?.cancel()
+        let frames = canvas.document.sheetFrames
+        if frames.indices.contains(requested), !frames[requested].intersects(canvas.documentVisibleRect) {
+            _ = canvas.document.ensureRectVisible(frames[requested], padding: 10)
+        }
+        placeBrowser()
+    }
+
+    // MARK: - Editor handoff
+
+    func select(_ index: Int) {
+        settling?.cancel()
+        lastSelection = ProcessInfo.processInfo.systemUptime
+        if sidebar.busy || inspector.busy { return }
+        if index != coordinator.requested {
+            queuedClick = nil
+            abandonLayoutPreviewBatch()
+        }
+        let previous = coordinator.requested
+        let effects = coordinator.select(index, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
+        if coordinator.requested == index {
+            if canvas.document.selection != index { canvas.document.selection = index }
+            sidebar.sync()
+        }
+        perform(effects)
+        // The inspector follows the selection: its state queries are reads, so they never block the handoff.
+        if coordinator.requested != previous {
+            refreshLayouts()
+            refreshInspector()
+        }
+    }
+
+    /// Takes the next step towards the requested state: finish the live sheet, run a queued edit (sidebar or
+    /// layout switch), or open the requested sheet. Does nothing while a command is in flight; its reply
+    /// calls this again.
+    func advance() {
+        if sidebar.busy || inspector.busy { queuedClick = nil }
+        perform(coordinator.advance(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+    }
+
+    private func open(_ index: Int) {
+        guard let base, canvas.document.sheetFrames.indices.contains(index) else {
+            perform(coordinator.openFailed(index, message: "Cannot prepare the embedded editor.",
+                                          sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+            return
+        }
+        sessionRevision = currentRevision
+        clearZoomTransform()
+        let rect = expectedEditorFrame(for: index)
+        if let container = editorContainer, let browser {
+            prepareEditor(browser, container: container, rect: rect)
+        } else {
+            var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
+            guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString) else {
+                queuedClick = nil
+                perform(coordinator.openFailed(index, message: "Cannot create the embedded editor.",
+                                              sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+                return
+            }
+            let container = EditorContainerView(frame: rect)
+            view.frame = container.bounds
+            setEditorVisible(view, false)
+            container.addSubview(view)
+            browser = view
+            editorContainer = container
+            prepareEditor(view, container: container, rect: rect)
+        }
+        report("Preparing spread \(index + 1)…")
+        send("open", index)
+    }
+
+    func send(_ action: String, _ index: Int, extra: [String: Any] = [:]) {
+        guard let operation = DocumentCoordinator.Operation(rawValue: action),
+              let command = coordinator.beginCommand(operation, sheet: index) else { return }
+        var payload = extra
+        payload["id"] = command.id
+        payload["action"] = action
+        payload["sheet"] = index
+        do {
+            try service.send(payload)
+            started = ProcessInfo.processInfo.systemUptime
+        } catch {
+            queuedClick = nil
+            perform(coordinator.fail(command, message: error.localizedDescription,
+                                     sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+        }
+    }
+
+    private func perform(_ effects: [DocumentCoordinator.Effect]) {
+        for effect in effects {
+            switch effect {
+            case .report(let message):
+                report(message)
+            case .failSidebar(let message):
+                sidebar.abandon(message)
+            case .failBookChange(let message):
+                abandonBookChanges(message)
+            case .failLayoutSwitch(let message):
+                inspector.abandon(message)
+            case .openSheet(let index):
+                open(index)
+            case .finishSheet(let index):
+                send("finish", index)
+            case .requestSidebarEdit:
+                sidebar.sendEdit()
+            case .requestLayoutSwitch:
+                inspector.sendEdit()
+            case .requestBookChange:
+                sendBookChange()
+            case .cancelClose:
+                cancelShutdown()
+            case .stopService:
+                stopServiceForShutdown()
+            }
+        }
+    }
+
+    private func receive(_ reply: ServiceReply) {
+        // The service's own lines (progress, a finished export or check) answer no command.
+        if reply.id == nil, reply.progress != nil || reply.export != nil || reply.check != nil {
+            jobs.receive(reply)
+            return
+        }
+        jobs.note(reply)
+        if let mm = jobs.info?.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) { canvas.sheetWidthMM = CGFloat(mm) }
+        // Every reply that can follow a book change carries the strip's state (startup, finish, sidebar,
+        // layouts switch, reload), and so do the strip's own fire-and-forget queries: it refreshes here first,
+        // before attribution decides what else the reply means.
+        if let next = reply.assets {
+            assets = next
+            assetStrip.apply(next)
+            inspector?.refreshPhotoChoices()
+        }
+        // The picker's state rides its own fire-and-forget queries and the layouts switch reply alike. Only
+        // the sheet the user is on is worth applying: a query for a sheet navigated away from is stale.
+        if let next = reply.layouts, let sheet = reply.sheet, sheet == requested {
+            inspector.applyLayouts(next, for: sheet)
+        }
+        // The parameter inspector's state rides its own queries and the inspector set reply alike, under the
+        // same staleness rule. The sidebar's Book settings section reads the document sections of the same
+        // state, so it follows here too.
+        if let next = reply.inspector, let sheet = reply.sheet, sheet == requested {
+            inspector.applyInspector(next, for: sheet)
+            sidebar.applyBookSettings(next)
+        }
+        // The Lightroom queries answer their own callers (numbered far above command ids) and refresh nothing
+        // else; their replies carry no book state.
+        if let id = reply.id, id >= Self.serviceCallBase, let completion = serviceCallbacks.removeValue(forKey: id) {
+            completion(reply)
+            return
+        }
+        guard let id = reply.id else {
+            // The worker could not attribute the reply, or the line failed to decode: the pending command must
+            // not keep waiting for a reply that will never parse.
+            perform(coordinator.failUnattributedReply(reply.error ?? "The document service sent an unreadable reply.",
+                                                     sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+            return
+        }
+        if id == 0, let url = reply.url {
+            base = URL(string: url)
+            coordinator.serviceReady()
+            sidebar.accept(reply.sidebar)
+            // A book opens on its first spread, as Electron's does, the cover being one click above it.
+            if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
+                coordinator.setRequested(1)
+            }
+            if let previews = reply.previews, canvas.document.sheets.isEmpty {
+                beginPreviewPass(previews, first: coordinator.requested)
+                return
+            }
+            if let previews = reply.previews {
+                previewURLs = previews
+                currentRevision = previews.lazy.compactMap(ServiceURL.revision).first
+            }
+            select(coordinator.requested)
+            return
+        }
+        guard let command = coordinator.acknowledgeReply(id) else { return }
+        if command.action == .sidebar {
+            sidebar.receive(reply)
+            advance()
+            return
+        }
+        if command.action == .layouts || command.action == .inspector {
+            inspector.receive(reply)
+            advance()
+            return
+        }
+        if command.action == .importCommand || command.action == .source || command.action == .exportCommand {
+            // The strip has refreshed above (assets ride the reply); the rest of the book state follows, and
+            // the queued next change or the reopened sheet follows from advance().
+            bookChangeReply(reply)
+            advance()
+            return
+        }
+        sidebar.accept(reply.sidebar)
+        fputs("\(command.action.rawValue) spread \(command.sheet + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
+        if let error = reply.error {
+            queuedClick = nil
+            if command.action == .finish, let live = coordinator.active {
+                // A rejected save leaves the editor live on that sheet, so the highlights the user sees must
+                // go back to it, not stay on the sheet they asked for next.
+                requested = live
+                if canvas.document.selection != live { canvas.document.selection = live }
+                sidebar.sync()
+            }
+            perform(coordinator.fail(command, message: error, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+            return
+        }
+        if command.action == .open {
+            let effects = coordinator.openSucceeded(command, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
+            perform(effects)
+            if effects.isEmpty, !coordinator.isClosing, !sidebar.busy, !inspector.busy,
+               coordinator.active == command.sheet, coordinator.requested == command.sheet {
+                placeBrowser()
+                if let browser { setEditorVisible(browser, true) }
+                startEditBarPolling()
+                syncSelectionHint()
+                deliverClickIfReady()
+                // The sheet is live: its layout and parameter state read at the revision the book has now —
+                // after a save, a sidebar edit, an inspector edit or an undo reopened it here.
+                refreshLayouts()
+                refreshInspector()
+            }
+            return
+        }
+        let index = command.sheet
+        if coordinator.isClosing {
+            finishEndedUI()
+            perform(coordinator.finishSucceeded(command, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+            return
+        }
+        if let preview = reply.preview, previewURLs.indices.contains(index) {
+            finished(index, preview: preview, command: command)
+        } else {
+            finishEnded(command)
+        }
+    }
+
+    /// The live sheet was saved. A save changes the book's revision for every sheet, so only a sheet edited in this
+    /// session (or one still without a preview) is captured; the others keep their preview.
+    private func finished(_ index: Int, preview: String, command: DocumentCoordinator.Command) {
+        let revision = ServiceURL.revision(preview)
+        let edited = preview != previewURLs[index] && (revision == nil || revision != sessionRevision)
+        if let revision { currentRevision = revision }
+        previewURLs[index] = preview
+        guard !coordinator.isClosing, edited || !canvas.document.sheets[index].isReadable, let browser,
+              coordinator.beginCapture() else {
+            finishEnded(command)
+            return
+        }
+        // Hold further commands until the capture is installed.
+        let started = ProcessInfo.processInfo.systemUptime
+        captureTask = Task { @MainActor [weak self] in
+            defer { self?.captureTask = nil }
+            guard let self else { return }
+            var cancelled = false
+            do {
+                let png = try await LiveSheetSnapshot.capture(browser, engine: self.engine, revision: revision,
+                                                              spread: ServiceURL.spread(preview))
+                try Task.checkCancellation()
+                guard !self.coordinator.isClosing else { cancelled = true; return }
+                let file = self.previewFile(index)
+                try png.write(to: file, options: .atomic)
+                let item = SheetItem(url: file)
+                await self.prepareReplacement(item, at: index)
+                try Task.checkCancellation()
+                guard !self.coordinator.isClosing else { cancelled = true; return }
+                self.canvas.document.sheets[index] = item
+                self.sidebar.previewReady(index)
+                self.canvas.document.displayIfNeeded()
+                // Keep the capture for the next launch, under the new content revision. Strictly off the
+                // handoff path: the summary POST, the resize and the disk write must never delay the next
+                // sheet, so the handoff completes without waiting for them.
+                self.storeInCache(png, index: index, previewURL: preview)
+            } catch {
+                if !Task.isCancelled && !self.coordinator.isClosing {
+                    fputs("Live preview of spread \(index + 1) failed: \(error.localizedDescription)\n", stderr)
+                }
+                cancelled = Task.isCancelled || self.coordinator.isClosing
+            }
+            fputs("preview spread \(index + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
+            guard !cancelled, !self.coordinator.isClosing else { return }
+            self.finishEndedUI()
+            self.perform(self.coordinator.completeCapture(sidebarBusy: self.sidebar.busy, layoutBusy: self.inspector.busy))
+        }
+    }
+
+    private func hideEditor() {
+        guard let browser else { return }
+        setEditorVisible(browser, false)
+    }
+
+    private func finishEndedUI() {
+        stopEditBarPolling()
+        clearZoomTransform()
+        hideEditor()
+        if !sidebar.hasFocus { window.makeFirstResponder(canvas) }
+    }
+
+    private func finishEnded(_ command: DocumentCoordinator.Command) {
+        finishEndedUI()
+        perform(coordinator.finishSucceeded(command, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+    }
+
+    // MARK: - Asset strip
+
+    /// Hides the strip, or brings a hidden one back in its last visible mode.
+    @objc func toggleAssetStrip() {
+        setAssetsMode(assetsMode == .hidden ? assetsLastVisibleMode : .hidden)
+    }
+
+    @objc func chooseAssetsMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = PanelMode(rawValue: raw) else { return }
+        setAssetsMode(mode)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
+        if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
+        if menuItem.action == #selector(toggleFocusMode) { menuItem.state = isFocusMode ? .on : .off }
+        if menuItem.action == #selector(chooseAssetsMode(_:)) {
+            menuItem.state = menuItem.representedObject as? String == assetsMode.rawValue ? .on : .off
+        }
+        // The Assets menu's repair items, enabled as the book's sources are: Retry and Locate Folder… need a
+        // source that is not available; Locate… needs the strip's one selection to be one its provider offers.
+        if menuItem.action == #selector(retrySources) || menuItem.action == #selector(locateMissingAssets) {
+            guard let state = assets else { return false }
+            return state.photos.contains { $0.sourceState != nil && $0.sourceState != "available" }
+                || state.texts.contains { $0.sourceState != nil && $0.sourceState != "available" }
+        }
+        if menuItem.action == #selector(locateChosenAsset) {
+            guard let state = assets else { return false }
+            let selected = assetStrip.selectedIDs
+            guard selected.count == 1 else { return false }
+            if let photo = state.photos.first(where: { $0.id == selected[0] }) {
+                guard photo.sourceState != nil, photo.sourceState != "available" else { return false }
+                return (photo.repairs ?? ["locate", "locate-folder"]).contains("locate")
+            }
+            if let text = state.texts.first(where: { $0.id == selected[0] }) {
+                guard text.sourceState != nil, text.sourceState != "available" else { return false }
+                return (text.repairs ?? ["locate", "locate-folder"]).contains("locate")
+            }
+            return false
+        }
+        return true
+    }
+
+    func restoreAssetsMode() {
+        if let saved = PanelPreferences.mode("assets"), saved != assetsMode { setAssetsMode(saved) }
+    }
+
+    /// Shows the strip in `mode`: its full height with the control bar, one row of small tiles, or nothing.
+    /// The thumbnail sidebar spans the window's full height either way; only the canvas column gives up room.
+    func setAssetsMode(_ mode: PanelMode) {
+        if mode != .hidden { assetsLastVisibleMode = mode }
+        assetsMode = mode
+        assetStrip.isHidden = mode == .hidden
+        assetStrip.compact = mode == .compact
+        assetStripHeight.constant = mode == .hidden ? 0 : assetStrip.preferredHeight
+        // The strip's tiles may hold keyboard focus; collapsing hands it back to the canvas.
+        if mode == .hidden, let responder = window.firstResponder as? NSView, responder.isDescendant(of: assetStrip) {
+            window.makeFirstResponder(canvas)
+        }
+        PanelPreferences.save("assets", mode: mode)
+        panelsResized()
+        refreshChrome()
+    }
+
+    /// A drag of the strip's top edge to `extent` above the column's bottom: the strip has one expanded
+    /// height, so the drag snaps between it, the compact row and nothing (`PanelMode.dragged`).
+    private func assetStripDragged(to extent: CGFloat, ended: Bool) {
+        let mode = PanelMode.dragged(extent: extent, minimum: AssetStripView.stripHeight,
+                                     compact: AssetStripView.compactHeight).mode
+        if mode != assetsMode { setAssetsMode(mode) }
+    }
+
+    /// Fire-and-forget assets queries never share the coordinator's command ids: this counter starts far above
+    /// them, so a reply only refreshes the strip here and can never match a pending command.
+    private var assetQuerySerial = 0
+    private static let assetQueryBase = 1_000_000
+
+    /// Asks the document service for the strip's state without disturbing the editor or the command in
+    /// flight; the reply carries `assets` and refreshes the strip in `receive`.
+    func refreshAssets() {
+        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing else { return }
+        assetQuerySerial += 1
+        do {
+            try service.send(["id": Self.assetQueryBase + assetQuerySerial, "action": "assets", "op": "state"])
+        } catch {
+            // A dead service reports itself through the pending command; the strip keeps its last state.
+        }
+    }
+
+    /// A drop the React editor took queues its own save (api.saveProject through the editor bridge), so the
+    /// book the document service holds catches up only once that save settles. Poll a few cheap queries —
+    /// never blocking the live editor — until the dropped asset's placement shows, and give up quietly if
+    /// the drop changed nothing.
+    fileprivate func refreshAssetsAfterDrop(kind: AssetKind, id: String, since before: AssetState?) {
+        guard !coordinator.isClosing else { return }
+        Task { @MainActor [weak self] in
+            var delay = Duration.milliseconds(300)
+            for _ in 0..<6 {
+                try? await Task.sleep(for: delay)
+                guard let self, !self.coordinator.isClosing, !self.coordinator.isFailed else { return }
+                self.refreshAssets()
+                try? await Task.sleep(for: .milliseconds(300))
+                if Self.placement(kind: kind, id: id, in: self.assets) != Self.placement(kind: kind, id: id, in: before) { return }
+                delay = min(delay * 1.5, .milliseconds(1200))
+            }
+        }
+    }
+
+    /// An asset's placement as one comparable value: its usage label and whether it is placed at all.
+    private struct Placement: Equatable {
+        let usage: String
+        let unused: Bool
+    }
+
+    private static func placement(kind: AssetKind, id: String, in state: AssetState?) -> Placement? {
+        switch kind {
+        case .photo: state?.photos.first { $0.id == id }.map { Placement(usage: $0.usage, unused: $0.unused) }
+        case .text: state?.texts.first { $0.id == id }.map { Placement(usage: $0.usage, unused: $0.unused) }
+        case .file: state?.files?.first { $0.id == id }.map { Placement(usage: $0.usage, unused: $0.unused) }
+        }
+    }
+
+    // MARK: - Layout picker
+
+    /// The inspector's own fire-and-forget queries, numbered far above command ids: a layouts reply refreshes
+    /// the picker and can never match a pending command, so it never blocks `DocumentCoordinator`.
+    private var layoutQuerySerial = 0
+    private static let layoutQueryBase = 2_000_000
+
+    /// Asks the document service for the selected sheet's layout state without disturbing the editor or the
+    /// command in flight; the reply carries `layouts` and refreshes the picker in `receive`.
+    func refreshLayouts() {
+        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing,
+              let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
+        layoutQuerySerial += 1
+        do {
+            try service.send(["id": Self.layoutQueryBase + layoutQuerySerial,
+                              "action": "layouts", "op": "state", "sheet": requested])
+        } catch {
+            // A dead service reports itself through the pending command; the picker keeps its last state.
+        }
+    }
+
+    /// The parameter inspector's own queries, numbered above the picker's: a reply refreshes the form and can
+    /// never match a pending command, so it never blocks `DocumentCoordinator`.
+    private var inspectorQuerySerial = 0
+    private static let inspectorQueryBase = 3_000_000
+
+    /// Asks the document service for the selected sheet's parameter state without disturbing the editor or
+    /// the command in flight; the reply carries `inspector` and refreshes the form in `receive`.
+    func refreshInspector() {
+        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing,
+              let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
+        inspectorQuerySerial += 1
+        do {
+            try service.send(["id": Self.inspectorQueryBase + inspectorQuerySerial,
+                              "action": "inspector", "op": "state", "sheet": requested])
+        } catch {
+            // A dead service reports itself through the pending command; the form keeps its last state.
+        }
+    }
+
+    /// Asks the document service for the selected photo's inspector state: its box identity comes from the crop
+    /// editor's edit bar (spread, page, box, attached marked edits). The reply carries `inspector` with
+    /// `selectedPhoto` and refreshes the selected-photo section in `InspectorController.applyInspector`.
+    func refreshSelectedPhoto(spread: String, page: String?, box: String, attached: [String]) {
+        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing,
+              let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
+        inspectorQuerySerial += 1
+        var command: [String: Any] = [
+            "id": Self.inspectorQueryBase + inspectorQuerySerial,
+            "action": "inspector", "op": "state", "sheet": requested,
+            "spread": spread, "box": box, "attached": attached,
+        ]
+        if let page { command["page"] = page }
+        do { try service.send(command) } catch {
+            // A dead service reports itself through the pending command; the section keeps its last state.
+        }
+    }
+
+    /// Renders the layout previews of the sheet the picker shows: one batch page, every choice's tile. The
+    /// newest state supersedes any batch still rendering; the decode runs off the main thread and its tiles
+    /// paint without reloading the picker.
+    func renderLayoutPreviews(_ state: LayoutsState, sheet: Int) {
+        layoutRenderGeneration += 1
+        let token = layoutRenderGeneration
+        let key = state.previewKey
+        renderingLayoutKey = key
+        layoutRenderTask?.cancel()
+        layoutRenderTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { if token == self.layoutRenderGeneration { self.layoutRenderTask = nil } }
+            do {
+                // Layout previews share the machine with the live editor: wait until the book has settled on this
+                // sheet and nothing is being opened, saved or typed for a moment, so drawing map previews can never
+                // compete with a handoff or a key press (the same hold Electron's book view gives its previews).
+                var quietSince: TimeInterval?
+                while true {
+                    try Task.checkCancellation()
+                    if self.coordinator.isClosing { throw CancellationError() }
+                    if self.requested != sheet { throw CancellationError() }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let idle = self.pending == nil && self.previewTask == nil && self.active == self.requested
+                        && self.editBarState.kind == .none && !self.sidebar.busy && !self.inspector.busy
+                    if idle {
+                        if quietSince == nil { quietSince = now }
+                        if now - (quietSince ?? now) >= 0.5 { break }
+                    } else {
+                        quietSince = nil
+                    }
+                    try await Task.sleep(for: .milliseconds(60))
+                }
+                self.layoutPreviewBusy = true
+                let batch: PreviewBatchResult
+                do {
+                    batch = try await self.renderLayoutBatch(state.batchRenderURL)
+                } catch {
+                    if token == self.layoutRenderGeneration { self.layoutPreviewBusy = false }
+                    throw error
+                }
+                if token == self.layoutRenderGeneration { self.layoutPreviewBusy = false }
+                try Task.checkCancellation()
+                let images = await LayoutPreviewCache.shared.decodeAndStore(batch.pngs, for: key)
+                try Task.checkCancellation()
+                if self.renderingLayoutKey == key { self.renderingLayoutKey = nil }
+                // A batch the picker has already moved past (the user switched sheets) is ignored there; the
+                // marked text targets it reported refresh the On-this-spread list beside the tiles.
+                self.inspector.receiveLayoutTargets(batch.targets, for: key)
+                self.inspector.layoutPicker.applyImages(images, for: key)
+            } catch is CancellationError {
+                if self.renderingLayoutKey == key { self.renderingLayoutKey = nil }
+            } catch {
+                if self.renderingLayoutKey == key { self.renderingLayoutKey = nil }
+                if !Task.isCancelled && !self.coordinator.isClosing {
+                    fputs("Layout previews failed: \(error.localizedDescription)\n", stderr)
+                }
+            }
+        }
+    }
+
+    /// One batch page through the picker's own preview browser, created on demand and shared by every batch.
+    /// A shutdown between creation and use closes the fresh browser instead of leaking it.
+    private func renderLayoutBatch(_ url: String) async throws -> PreviewBatchResult {
+        try Task.checkCancellation()
+        guard !coordinator.isClosing, let base, let secret = ServiceURL.secret(base) else {
+            throw CancellationError()
+        }
+        if let renderer = layoutPreviewRenderer {
+            return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth)
+        }
+        let renderer = try await engine.makePreviewRenderer(window: window, base: base, secret: secret)
+        if Task.isCancelled || coordinator.isClosing {
+            await renderer.close()
+            throw CancellationError()
+        }
+        layoutPreviewRenderer = renderer
+        return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth)
+    }
+
+    /// Abandons the batch being captured and closes the hidden browser, if a batch was in flight: the page may be
+    /// drawing map tiles and must not keep the machine busy while the user moves on to another sheet.
+    private func abandonLayoutPreviewBatch() {
+        layoutRenderGeneration += 1
+        layoutRenderTask?.cancel()
+        layoutRenderTask = nil
+        renderingLayoutKey = nil
+        guard layoutPreviewBusy else { return }
+        layoutPreviewBusy = false
+        if let renderer = layoutPreviewRenderer {
+            layoutPreviewRenderer = nil
+            Task { @MainActor in await renderer.close() }
+        }
+    }
+
+    /// Closes the picker's preview browser, if it ever needed one. Fire-and-forget on purpose: both engines'
+    /// renderers stop their in-flight work without waiting, so nothing the shutdown waits on can hang here.
+    private func closeLayoutPreviewRenderer() {
+        layoutRenderGeneration += 1
+        layoutRenderTask?.cancel()
+        layoutRenderTask = nil
+        layoutPreviewBusy = false
+        renderingLayoutKey = nil
+        guard let renderer = layoutPreviewRenderer else { return }
+        layoutPreviewRenderer = nil
+        Task { @MainActor in await renderer.close() }
+    }
+
+    /// The editor viewport's CSS point under a screen point, when the pointer is over the live editor: the
+    /// browser must be at least half-opaque (it sits at 0.01 while it prepares a sheet) and the point inside
+    /// it. CSS y grows from the top, so an unflipped view's AppKit y, measured from the bottom, flips.
+    func dragPointInEditor(at screenPoint: NSPoint) -> NSPoint? {
+        guard let browser, browser.alphaValue >= 0.5 else { return nil }
+        let inWindow = window.convertPoint(fromScreen: screenPoint)
+        let inView = browser.convert(inWindow, from: nil)
+        guard browser.bounds.contains(inView) else { return nil }
+        return NSPoint(x: inView.x, y: browser.isFlipped ? inView.y : browser.bounds.height - inView.y)
+    }
+
+    // MARK: - Native → editor drag bridge
+
+    /// TestControl drives the same drag path a strip drag takes, without AppKit's dragging session.
+    func beginAssetDrag() { dragBridge.begin() }
+
+    func assetDragMoved(kind: AssetKind, id: String, screenPoint: NSPoint) {
+        dragBridge.moved(kind: kind, id: id, screen: screenPoint)
+    }
+
+    func assetDragEnded(kind: AssetKind, id: String, screenPoint: NSPoint) async -> Bool {
+        await dragBridge.ended(kind: kind, id: id, screen: screenPoint)
+    }
+
+    // MARK: - Shutdown
+
+    private var shutdownState = 0
+    /// Each orderly shutdown attempt gets a number; waiters from a cancelled attempt (a rejected save emits
+    /// `.cancelClose`) must not complete — or time out — a later one.
+    private var shutdownGeneration = 0
+    private var previewShutdownDone = false
+    private var drainDone = false
+
+    /// Lets previews stop, finishes the active editor and drains queued edits before closing the document service.
+    func shouldTerminate() -> NSApplication.TerminateReply {
+        if shutdownState == 2 { return .terminateNow }
+        if shutdownState == 1 { return .terminateCancel }
+        shutdownState = 1
+        beginShutdown()
+        return .terminateCancel
+    }
+
+    /// The close button runs the same orderly drain as Quit: the window stays on screen until saving
+    /// completes, and the finished shutdown terminates the app (which closes the window with it).
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === window else { return true }
+        _ = shouldTerminate()
+        return false
+    }
+
+    /// A rejected save during close abandons it; waiters started by the abandoned attempt become stale.
+    private func cancelShutdown() {
+        shutdownGeneration += 1
+        shutdownState = 0
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func beginShutdown() {
+        shutdownGeneration += 1
+        let token = shutdownGeneration
+        previewShutdownDone = false
+        drainDone = false
+        settling?.cancel()
+        settling = nil
+        queuedClick = nil
+        let preview = previewTask
+        preview?.cancel()
+        captureTask?.cancel()
+        captureTask = nil
+        closeLayoutPreviewRenderer()
+        let effects = coordinator.beginClosing(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
+        perform(effects)
+        if let preview {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let finished = await TaskTimeout.wait(preview, timeout: .seconds(5))
+                // A shutdown cancelled while we waited must not speak for a later one.
+                guard token == self.shutdownGeneration else { return }
+                if !finished { fputs("The preview pass did not stop before quitting.\n", stderr) }
+                self.previewShutdownDone = true
+                self.finishShutdownIfReady()
+            }
+        } else {
+            previewShutdownDone = true
+        }
+        finishShutdownIfReady()
+    }
+
+    private func stopServiceForShutdown() {
+        drainDone = true
+        finishShutdownIfReady()
+    }
+
+    private func finishShutdownIfReady() {
+        guard shutdownState == 1, previewShutdownDone, drainDone else { return }
+        shutdownState = 2
+        removeEventMonitors()
+        captureTask?.cancel()
+        captureTask = nil
+        service.stop()
+        // Leave shouldTerminate before asking AppKit to terminate again.
+        Task { @MainActor in NSApp.terminate(nil) }
+    }
+
+    private func serviceStopped(_ message: String) {
+        jobs.serviceStopped()
+        let effects = coordinator.serviceStopped(message: message, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
+        if !effects.isEmpty {
+            previewTask?.cancel()
+            captureTask?.cancel()
+            closeLayoutPreviewRenderer()
+            hideEditor()
+        }
+        perform(effects)
+    }
+
+    func close() {
+        previewTask?.cancel()
+        captureTask?.cancel()
+        closeLayoutPreviewRenderer()
+        removeEventMonitors()
+        service.stop()
+    }
+
+    /// Takes down the wheel and pinch monitors; the two paths that end the window's life both run this.
+    private func removeEventMonitors() {
+        for monitor in [wheelMonitor, pinchMonitor] {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+        wheelMonitor = nil
+        pinchMonitor = nil
+    }
+}
+
+// MARK: - Native → editor drag bridge
+
+/// Drags that start in the asset strip end in the React editor's own drop targets, driven through the
+/// `window.__imageflowDrag` bridge (mac/service/live-editor.mjs). The strip reports pointer moves at event
+/// rate but the browser answers one `evaluate` at a time, so calls run from a serial queue: only the newest
+/// move ever waits behind the call in flight, while the drag's end always runs, last and alone.
+@MainActor
+private final class AssetDragBridge {
+    private weak var book: BookWindowController?
+
+    private enum Call {
+        case move(AssetKind, String, NSPoint)
+        case cancel(CheckedContinuation<Bool, Never>?)
+        case drop(AssetKind, String, NSPoint, AssetState?, CheckedContinuation<Bool, Never>)
+    }
+
+    private var queue: [Call] = []
+    private var running = false
+    /// Set once a drag's end is queued: later moves are stale and never dispatched after the drop.
+    private var ended = false
+    /// The pointer last reported outside the live editor; one cancel says so, not one per move.
+    private var toldOutside = false
+
+    init(_ book: BookWindowController) { self.book = book }
+
+    /// A drag session began; its moves count again.
+    func begin() {
+        ended = false
+        toldOutside = false
+    }
+
+    func moved(kind: AssetKind, id: String, screen point: NSPoint) {
+        guard !ended, let book else { return }
+        if let css = book.dragPointInEditor(at: point) {
+            // Only the newest move is ever worth dispatching: drop the one still queued behind the call in
+            // flight, so a burst of them coalesces into the latest point.
+            dropQueuedMoves()
+            enqueue(.move(kind, id, css))
+            toldOutside = false
+        } else {
+            guard !toldOutside else { return }
+            dropQueuedMoves()
+            enqueue(.cancel(nil))
+            toldOutside = true
+        }
+    }
+
+    /// Ends the drag: a real drop where the pointer released over the live editor, a cancel outside it.
+    /// Returns whether the editor took the drop.
+    func ended(kind: AssetKind, id: String, screen point: NSPoint) async -> Bool {
+        guard let book else { return false }
+        ended = true
+        let before = book.assets
+        if let css = book.dragPointInEditor(at: point) {
+            return await withCheckedContinuation { continuation in
+                dropQueuedMoves()
+                enqueue(.drop(kind, id, css, before, continuation))
+            }
+        }
+        return await withCheckedContinuation { continuation in
+            dropQueuedMoves()
+            enqueue(.cancel(continuation))
+        }
+    }
+
+    private func dropQueuedMoves() {
+        queue.removeAll { if case .move = $0 { return true } else { return false } }
+    }
+
+    private func enqueue(_ call: Call) {
+        queue.append(call)
+        pump()
+    }
+
+    private func pump() {
+        guard !running, let call = queue.first else { return }
+        queue.removeFirst()
+        running = true
+        Task { @MainActor [weak self] in
+            await self?.perform(call)
+            guard let self else { return }
+            self.running = false
+            self.pump()
+        }
+    }
+
+    private func perform(_ call: Call) async {
+        guard let book, let browser = book.browser else {
+            switch call {
+            case .drop(_, _, _, _, let continuation): continuation.resume(returning: false)
+            case .cancel(let continuation): continuation?.resume(returning: false)
+            case .move: break
+            }
+            return
+        }
+        switch call {
+        case .move(let kind, let id, let point):
+            _ = try? await book.engine.evaluate(browser, Self.script("move", kind: kind, id: id, at: point))
+        case .cancel(let continuation):
+            _ = try? await book.engine.evaluate(browser, Self.cancelScript)
+            continuation?.resume(returning: false)
+        case .drop(let kind, let id, let point, let before, let continuation):
+            let raw = try? await book.engine.evaluate(browser, Self.script("drop", kind: kind, id: id, at: point))
+            let dropped = Self.dropped(raw)
+            if dropped { book.refreshAssetsAfterDrop(kind: kind, id: id, since: before) }
+            continuation.resume(returning: dropped)
+        }
+    }
+
+    /// The bridge call as one evaluate: its JSON result back, or an explicit "nothing happened" when the
+    /// editor has not installed the bridge.
+    private static func script(_ method: String, kind: AssetKind, id: String, at point: NSPoint) -> String {
+        let kindLiteral = PreviewImage.jsonLiteral(kind.rawValue)
+        let idLiteral = PreviewImage.jsonLiteral(id)
+        return "window.__imageflowDrag ? JSON.stringify(window.__imageflowDrag.\(method)(\(kindLiteral), "
+            + "\(idLiteral), \(point.x), \(point.y))) : '{\"dropped\":false,\"hit\":false,\"cancelled\":false}'"
+    }
+
+    private static let cancelScript =
+        "window.__imageflowDrag ? JSON.stringify(window.__imageflowDrag.cancel()) : '{\"cancelled\":false}'"
+
+    private static func dropped(_ raw: String?) -> Bool {
+        guard let raw, let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
+            return false
+        }
+        return (object["dropped"] as? Bool) ?? false
+    }
+}
+
+/// Pass clicks through to the native preview while the editor prepares its next spread.
+final class EditorContainerView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let editor = subviews.first, editor.alphaValue >= 0.5 else { return nil }
+        return super.hitTest(point)
+    }
+}
+
+/// A thin horizontal edge that resizes like a split view divider: the up-down cursor over it, and a drag that
+/// reports the pointer's height above `extentOrigin` (a window y) until mouse up.
+final class PanelEdgeView: NSView {
+    var onDrag: ((CGFloat, Bool) -> Void)?
+    var extentOrigin: (() -> CGFloat)?
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeUpDown)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        report(event, ended: false)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        report(event, ended: true)
+    }
+
+    private func report(_ event: NSEvent, ended: Bool) {
+        guard let origin = extentOrigin?() else { return }
+        onDrag?(event.locationInWindow.y - origin, ended)
+    }
+}

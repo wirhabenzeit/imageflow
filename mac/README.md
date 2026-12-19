@@ -1,0 +1,116 @@
+# Native Mac app
+
+A native AppKit shell for ImageFlow, built on the findings of the #519 spikes (PR #528). AppKit owns the window,
+the book canvas, the thumbnail sidebar and every gesture; the React editor runs in an embedded browser placed over
+the selected sheet, and a plain Node process (no Electron) owns the book.
+
+The prototype edits disposable copies. Run `node mac/run.mjs --book PATH` to try an existing book after building
+the editor. The original stays untouched. The native shell includes an asset strip, sidebar, layout picker and
+parameter inspector. The strip imports photos, Markdown texts and other files — copied into the book or linked to
+their originals, from its Import… panel, a Finder drop (Option links where the book copies) or Apple Photos and
+Lightroom Classic — and repairs missing linked originals (Retry, Locate…, Locate Folder…). Persistent project
+editing, print export, sync and packaging remain open.
+
+```sh
+npm run build        # the editor the app embeds, and the type check of mac/service
+npm run start:mac    # builds and opens the app with the CEF editor (node mac/run.mjs --webkit for WebKit)
+npm run test:mac     # Swift unit tests, the document service check and the window smoke test
+```
+
+The first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum.
+
+## Off-screen CEF editor (#537)
+
+After `npm run build`, run from the repository root on an unlocked Mac.
+
+```sh
+node mac/run.mjs
+node mac/checks/assets.mjs
+node mac/checks/import.mjs
+node mac/checks/sidebar.mjs
+```
+
+CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
+exercise the software paint callback. WebKit and the hidden preview browsers remain windowed.
+To check the WebKit build, run `bash mac/build.sh --webkit && node mac/checks/sidebar.mjs --webkit`.
+Each build compiles its own `EditorPresentation.swift`. Only WebKit includes the viewport overlay,
+zoom transform and screenshot cover.
+
+The live sheet is an AppKit view inside the scrolling document. Its bounds map mouse and drag
+coordinates into a 1200 CSS pixel wide viewport. Zoom and monitor changes select a raster scale
+in 0.5 steps from 1 to 3. The layer keeps its previous image until a matching paint arrives.
+The log identifies the paint path, dimensions and synchronous copy time for the first frame at
+each size. That time excludes the IOSurface lock, downstream compositing and display latency.
+
+The assets check exercises viewport and iframe size, layer raster width, native hit testing,
+text composition, drag selection, and crop and inline text geometry across zoom. The sidebar check
+switches spreads rapidly during real text and crop edits, verifies saved values and revisions,
+and closes during a handoff. On Metal it also samples a per-spread color marker from the first
+observed frame after each navigation burst. Both run on disposable copies in `npm run test:mac`.
+
+When jumping beyond the canvas cache, the canvas can use the matching sidebar thumbnail until
+the full-size decode completes. A replacement preview has its own ID even at the same file path.
+
+For visual evaluation, pinch back and forth with those editors open, scroll, resize the window,
+and try dead keys and candidate windows with your usual keyboard layout.
+
+CEF lends the IOSurface only during the paint callback, so this version
+uses a Metal blit into an app-owned IOSurface and waits for completion before returning to CEF.
+It reuses up to three surfaces per size, skipping the current image and surfaces still in use.
+A 3600 × 1818 BGRA frame alone costs about 25 MiB. Software paints and unsupported textures
+use a CPU copy into an immutable CGImage. Sheet changes still use the existing service readiness
+and preview capture protocol. Live editor accessibility remains incomplete.
+
+### Pointer input
+
+The live view translates Chromium cursor updates into AppKit cursor rectangles. CEF supplies the
+menu model for right-click and Control-click. AppKit displays it and returns the command or cancellation.
+Dropdown widgets paint into a separate layer in sheet coordinates. A wheel over a dropdown scrolls
+the list. Scrolling elsewhere and pinching dismiss it so the canvas or crop editor can handle the gesture.
+
+`checks/popups.mjs` runs through the assets check. In test mode the menu is built normally but
+the harness chooses or cancels its command without entering AppKit's modal menu loop. For a manual
+check, select text in a heading, Control-click it and try Copy. Check that Escape dismisses the
+menu, that pointer shapes reset at the sheet edge and that switching windows dismisses a dropdown.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets stacked in a native scroll view with pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
+| `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll. |
+| `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the disposable-copy notice); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
+| `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
+| `service` | The document service: `worker.mjs` (JSON lines with the app), `backend.ts` (the book, through `desktop/project.ts` and `desktop/project-session.ts`), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
+| `checks` | `service.mjs` checks the document service in Playwright's Chromium; `sidebar.mjs` drives the app window. |
+| `Tests` | Swift unit tests of the canvas and caches (`swift test --package-path mac`). |
+
+## How the pieces work together
+
+1. The app starts the document service. It loads the book and replies with the editor URL, a render URL per sheet,
+   and the sidebar state.
+2. Previews come from those render URLs, one sheet at a time in a hidden browser: visible sheets first, then the
+   selected one, then outwards. Cached previews from an earlier launch show at once.
+3. Selecting a sheet places the editor over it. Leaving it asks the service to finish and save, captures the live
+   sheet as its new preview, and opens the next sheet. Only the latest selection opens.
+4. A sidebar edit waits for the live sheet to finish, runs in the service with the editor's own `spreadOrder`,
+   `canSwapPagesOf` and `swapPages`, slides the sheets to their new places, and renders again only the spreads whose
+   output can have changed.
+
+Every replacement preview is decoded before it is installed, so neither the canvas nor the sidebar flashes a
+placeholder; `checks/sidebar.mjs` counts placeholder draws to hold that.
+
+## Interaction notes
+
+- The sidebar is limited to 150–340 pt and keeps at least 340 pt for the canvas; collapsing restores its width.
+  ⌃⌘S toggles it, ⌘1 focuses it.
+- The toolbar over the window tracks the sidebar's and the inspector's dividers (Finder-style): ⌘− and ⌘+
+  zoom the book, the middle segment returns to fit, ⌘0 does the same. The status bar reports the service's
+  state, spins while previews render or an edit runs, and names the selected spread.
+- Keyboard: arrows, Home/End and Page Up/Down select; ⌥⌘↑/↓ move; ⌥⌘←/→ or ⌥⌘S swap; ⌘Z/⇧⌘Z undo and redo.
+- While dragging over its own spread, the drag image shrinks to the grabbed page. `NSTableView` never validates a
+  drop over the dragged row, so a swap is applied when the drag ends over the other half.
+- The list autoscrolls only within 28 pt of its edges, never while the pointer is over the dragged spread, and only
+  after 0.35 s. (`NSTableView`'s own drop autoscroll moved the list during a swap, so the table is not a drop
+  destination; its scroll view is.)
+- Reorders slide for 0.3 s in the list and on the canvas; Reduce Motion turns that off.

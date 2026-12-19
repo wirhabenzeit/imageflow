@@ -1,0 +1,154 @@
+import AppKit
+import CryptoKit
+
+/// Sheet previews kept between launches in ~/Library/Caches, so a reopened book shows its artwork at once.
+/// Each file is keyed by everything that can change its pixels: the book's content (from the document service's
+/// summary, without per-launch IDs, ports and history), the template hash, the engine, the build, the spread and
+/// its index. `IMAGEFLOW_PREVIEW_CACHE` moves the cache (tests use a temporary folder).
+struct PreviewCache {
+    static let width = 2400
+
+    struct Identity {
+        let bookKey: String
+        let contentKey: String
+        let templateHash: String?
+    }
+
+    let engine: String
+
+    var root: URL {
+        if let override = ProcessInfo.processInfo.environment["IMAGEFLOW_PREVIEW_CACHE"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "ImageFlow", isDirectory: true)
+            .appendingPathComponent("previews", isDirectory: true)
+    }
+
+    func directory(_ identity: Identity) -> URL {
+        root.appendingPathComponent(identity.bookKey, isDirectory: true)
+    }
+
+    /// Asks the document service for the book summary and derives the cache identity, or nil if it cannot.
+    func identity(base: URL) async -> Identity? {
+        do {
+            let summary = try await Self.summary(base: base)
+            let project = summary["project"] as? [String: Any] ?? [:]
+            let template = project["template"] as? [String: Any] ?? [:]
+            let book: [String: Any] = [
+                "title": project["title"] as? String ?? "",
+                "templateId": template["id"] as? String ?? "",
+                "templateVersion": template["version"] as? String ?? "",
+                "folder": summary["folder"] as? String ?? "",
+            ]
+            return Identity(bookKey: Self.hash(try JSONSerialization.data(withJSONObject: book, options: [.sortedKeys])),
+                            contentKey: Self.hash(try Self.stableContent(summary)),
+                            templateHash: summary["templateHash"] as? String)
+        } catch {
+            fputs("Preview cache unavailable: \(error.localizedDescription)\n", stderr)
+            return nil
+        }
+    }
+
+    func url(index: Int, spread: String?, identity: Identity) -> URL {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        let parts: [String: Any] = [
+            "format": "imageflow-preview-v1", "engine": engine, "build": build,
+            "template": identity.templateHash ?? "none", "content": identity.contentKey,
+            "index": index, "spread": spread ?? "", "width": Self.width,
+        ]
+        let key = Self.hash((try? JSONSerialization.data(withJSONObject: parts, options: [.sortedKeys])) ?? Data())
+        return directory(identity).appendingPathComponent(String(format: "sheet-%03d-", index + 1) + key + ".png")
+    }
+
+    func isValid(_ url: URL) -> Bool {
+        let item = SheetItem(url: url)
+        return item.isReadable && abs(item.pixelSize.width - CGFloat(Self.width)) <= 1
+    }
+
+    /// Stores a preview and removes older ones of the same sheet.
+    @discardableResult
+    func store(_ png: Data, index: Int, spread: String?, identity: Identity) -> Bool {
+        let folder = directory(identity)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = url(index: index, spread: spread, identity: identity)
+            try png.write(to: file, options: .atomic)
+            let prefix = String(format: "sheet-%03d-", index + 1)
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where name.hasPrefix(prefix) && name.hasSuffix(".png") && name != file.lastPathComponent {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+            return true
+        } catch {
+            fputs("Preview cache write failed for sheet \(index + 1): \(error.localizedDescription)\n", stderr)
+            return false
+        }
+    }
+
+    /// Removes the book's cached previews that none of `expected` names.
+    func prune(_ identity: Identity, keeping expected: [URL]) {
+        let folder = directory(identity)
+        let keep = Set(expected.map(\.lastPathComponent))
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasPrefix("sheet-") && name.hasSuffix(".png") && !keep.contains(name) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    /// Hard-links (or copies) a cached preview to where the canvas reads it.
+    static func materialize(_ source: URL, at destination: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
+        do { try manager.linkItem(at: source, to: destination) } catch {
+            try Data(contentsOf: source).write(to: destination, options: .atomic)
+        }
+    }
+
+    private static func hash(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Everything in the summary that can change rendered pixels.
+    private static func stableContent(_ summary: [String: Any]) throws -> Data {
+        var stable = summary
+        for key in ["id", "handle", "history", "viewKey", "network", "photos", "folder", "photoRevisions"] {
+            stable.removeValue(forKey: key)
+        }
+        if let sources = stable["sources"] as? [String: Any] {
+            var normalized: [String: Any] = [:]
+            for (key, raw) in sources {
+                guard let status = raw as? [String: Any] else { continue }
+                normalized[key] = status.filter {
+                    ["key", "kind", "id", "name", "path", "linked", "state", "digest", "problem"].contains($0.key)
+                }
+            }
+            stable["sources"] = normalized
+        }
+        return try JSONSerialization.data(withJSONObject: stable, options: [.sortedKeys])
+    }
+
+    private static func summary(base: URL) async throws -> [String: Any] {
+        guard let secret = ServiceURL.secret(base),
+              let url = URL(string: base.absoluteString + "__imageflow/bridge/currentProject") else {
+            throw EditorError("The document service URL has no session.")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue(secret, forHTTPHeaderField: "x-imageflow-secret")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = Data("{\"args\":[]}".utf8)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = (root["result"] as? [String: Any])?["value"] as? [String: Any] else {
+            throw EditorError("Could not read the book summary.")
+        }
+        return value
+    }
+}

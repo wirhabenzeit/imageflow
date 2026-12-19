@@ -24,6 +24,7 @@ import { EditBar, useBarRevision } from './EditBar';
 import { useEditorFrame } from './editor-frame';
 import { applyEditorChanges, changedValues, editingContext, queuedEditorSave } from './editor-session';
 import type { EditorState, EditorTarget } from './editor-session';
+import type { EmbeddedFinishRef } from './embedded-editor';
 
 // Template components report values from an isolated frame. Apply each valid change through the app's save
 // queue, keeping the frame mounted while the book renders. Closing flushes any field still being typed.
@@ -37,7 +38,7 @@ import type { EditorState, EditorTarget } from './editor-session';
 // moving the editor to the panel, sit in a toolbar under the canvas, so no panel covers the artwork.
 export type InlinePlacement = Rect & { zoom: number };
 export function ElementEditorDialog({ project, book, template, spread: sheet, params, target, blocked, canvasReady, edit, close, importFile, prepare, network = '', host, inspectorHost, geometry,
-  presentation = 'dialog', without = [], placement, stage, shown, click }: {
+  presentation = 'dialog', without = [], placement, stage, shown, click, finishRef }: {
   // `project` is the render session the frame reads; `book` the saved book, which the generated controls are described from.
   project: string; book: Project; template: TemplateInfo; spread: SpreadState; params: Values; target: EditorTarget;
   blocked?: string; canvasReady: boolean; host?: HTMLElement | null; inspectorHost?: HTMLElement | null;
@@ -56,6 +57,8 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   prepare?: () => Promise<string | void>;
   // The network origins the book may reach now; when they change, the frame loads again under the new policy.
   network?: string;
+  // Embedded editor lifecycle: flush the frame, wait for its save and report failure or completion.
+  finishRef?: EmbeddedFinishRef;
 }) {
   const spread = scopeSpread(sheet, target.page) ?? sheet;
   const element = target.kind === 'element' ? target.element : '';
@@ -87,6 +90,17 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   savedState.current = { state, template };
   const [closing, setClosing] = useState(false);
   const outsideAction = useRef<(() => void) | undefined>(undefined);
+  const finishWait = useRef<{ resolve: () => void; reject: (error: Error) => void } | null>(null);
+  const finishRun = useRef<Promise<void> | null>(null);
+  const lastFailure = useRef<string | undefined>(undefined);
+  const settleFinish = (error?: unknown) => {
+    const waiting = finishWait.current;
+    finishWait.current = null;
+    finishRun.current = null;
+    if (!waiting) return;
+    if (error === undefined) waiting.resolve();
+    else waiting.reject(error instanceof Error ? error : new Error(String(error)));
+  };
   const replaying = useRef(false);
   const [warnings, setWarnings] = useState<string[]>([]);
   // Recognize our queued saves without accepting unrelated changes (Reload, Undo, or template edits).
@@ -194,6 +208,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     outsideAction.current = undefined;
     close();
     action?.();
+    settleFinish();
   }, [closing, canvasReady, blocked, failed, fallback, stale, saveRejected, close]);
 
   // The book the frame's context comes from follows each new render session, so a reorder or another photo shows
@@ -217,7 +232,26 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
   const ownedSection = fallback ? editorFallback(model, target.kind === 'document' ? { kind: 'document', id: target.editor } : { kind: 'element', id: element }) : undefined;
 
   async function apply(reported: Values, reportedSpread: Values, generatedValues: Values) {
-    if (rejected.current || failed || stale || blocked || !editor || !declared || !layout) return false;
+    if (rejected.current) {
+      lastFailure.current = 'The last change could not be saved. Reopen the editor to retry.';
+      return false;
+    }
+    if (failed) {
+      lastFailure.current = error || 'The editor failed.';
+      return false;
+    }
+    if (stale) {
+      lastFailure.current = subject + ' changed. Reopen the editor to continue.';
+      return false;
+    }
+    if (blocked) {
+      lastFailure.current = blocked;
+      return false;
+    }
+    if (!editor || !declared || !layout) {
+      lastFailure.current = 'The editor is not ready.';
+      return false;
+    }
     const changes = [...Object.entries(reported), ...Object.entries(generatedValues)];
     const spreadChanges = Object.entries(reportedSpread);
     const invalid = changes.filter(([key, value]) => !Object.hasOwn(declared, key) ||
@@ -227,7 +261,9 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     invalid.push(...spreadChanges.filter(([key, value]) => !ownedSpread.includes(key) || !Object.hasOwn(layout.parameters, key) ||
       !isParameterValue(layout.parameters[key], value)).map(([key]) => layout.parameters[key]?.label ?? key));
     if (invalid.length) {
-      setError('The editor produced values the template does not allow: ' + invalid.join(', ') + '.');
+      const message = 'The editor produced values the template does not allow: ' + invalid.join(', ') + '.';
+      lastFailure.current = message;
+      setError(message);
       return false;
     }
     const previous = expected.current;
@@ -247,6 +283,7 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
       // An edit can be skipped during reload/lease changes or fail on disk. Never treat its optimistic state
       // as saved: stop this frame, reset the baseline, and make the recovery visible instead of dropping later edits.
       rejected.current = true;
+      lastFailure.current = 'The last change could not be saved. Reopen the editor to retry.';
       const latest = savedState.current;
       expected.current = latest.state;
       contexts.current = [editingContext(latest.template, latest.state, target)];
@@ -259,7 +296,42 @@ export function ElementEditorDialog({ project, book, template, spread: sheet, pa
     draft.current = { ...draft.current, ...latest };
     spreadDraft.current = { ...spreadDraft.current, ...latestSpread };
     if (await apply(draft.current, spreadDraft.current, local)) setClosing(true);
+    else settleFinish(new Error(lastFailure.current || error || 'The editor could not be saved.'));
   }
+  function finishEmbedded() {
+    if (finishRun.current) return finishRun.current;
+    if (failed) return Promise.reject(new Error(error || 'The editor failed.'));
+    if (stale) return Promise.reject(new Error(subject + ' changed. Reopen the editor to continue.'));
+    if (blocked) return Promise.reject(new Error(blocked));
+    if (flushTimedOut) return Promise.reject(new Error(error || 'The editor did not finish the current field.'));
+    if (rejected.current || saveRejected) return Promise.reject(new Error('The last change could not be saved. Reopen the editor to retry.'));
+    // The editor is already closing (Done was pressed, or the frame committed): only a save that committed, or one
+    // of the failures rejected above, sets `closing`. Joining that close settles at once; starting another would
+    // hang on a close that already ran and reject when the unmounting editor reports itself closed.
+    if (closing) return Promise.resolve();
+    const promise = new Promise<void>((resolve, reject) => { finishWait.current = { resolve, reject }; });
+    finishRun.current = promise;
+    requestClose();
+    return promise;
+  }
+  useEffect(() => {
+    if (!finishWait.current) return;
+    if (failed || flushTimedOut) settleFinish(new Error(error || 'The editor did not finish the current field.'));
+    else if (saveRejected) settleFinish(new Error('The last change could not be saved. Reopen the editor to retry.'));
+    else if (stale) settleFinish(new Error(subject + ' changed. Reopen the editor to continue.'));
+    else if (blocked) settleFinish(new Error(blocked));
+  }, [failed, flushTimedOut, error, saveRejected, stale, blocked, subject]);
+  const finishLatest = useRef(finishEmbedded);
+  finishLatest.current = finishEmbedded;
+  useEffect(() => {
+    if (!finishRef) return;
+    const finish = () => finishLatest.current();
+    finishRef.current = finish;
+    return () => {
+      if (finishRef.current === finish) finishRef.current = null;
+      settleFinish(new Error('The editor closed before finishing.'));
+    };
+  }, [finishRef]);
 
   function requestClose(action?: () => void) {
     outsideAction.current = action;

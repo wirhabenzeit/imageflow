@@ -1,0 +1,85 @@
+import AppKit
+import WebKit
+
+@MainActor
+func makeEditorEngine() -> EditorEngine { WebKitEngine() }
+
+/// The editor in a WKWebView: no bundled browser, but slower artwork and export than Chromium (measured in the
+/// #519 spikes, PR #528).
+@MainActor
+final class WebKitEngine: EditorEngine {
+    let name = "WebKit"
+    let forwardsClicks = false
+
+    func start() -> Bool { WebKitRuntime.shared.start() }
+
+    func makeEditorView(frame: NSRect, url: String) -> NSView? {
+        guard let initial = WebKitNavigationPolicy.initialURL(url) else { return nil }
+        return WebKitRuntime.shared.createBrowser(frame: frame, initialURL: initial)
+    }
+
+    func click(_ view: NSView, at point: CGPoint) {}
+
+    func evaluate(_ view: NSView, _ expression: String) async throws -> String? {
+        guard let webView = WebKitViewLookup.webView(in: view) else { throw WebKitError.browserNotFound }
+        // The newline keeps a `)` after an expression ending in a // comment from being swallowed.
+        let value = try await webView.callAsyncJavaScript("return await (\(expression)\n);", arguments: [:], in: nil, contentWorld: .page)
+        switch value {
+        case nil, is NSNull: return nil
+        case let string as String: return string
+        case let other?:
+            guard JSONSerialization.isValidJSONObject(other) else { return String(describing: other) }
+            return String(decoding: try JSONSerialization.data(withJSONObject: other), as: UTF8.self)
+        }
+    }
+
+    func captureLiveSheet(_ view: NSView, rect: CGRect) async throws -> Data {
+        guard let webView = WebKitViewLookup.webView(in: view) else { throw WebKitError.browserNotFound }
+        let sheet = rect.intersection(webView.bounds)
+        guard !sheet.isNull, sheet.width >= 1, sheet.height >= 1 else { throw WebKitError.snapshotUnavailable }
+        let scale = max(1, webView.window?.backingScaleFactor ?? 2)
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = sheet
+        configuration.snapshotWidth = NSNumber(value: Double(Self.previewWidth) / Double(scale))
+        configuration.afterScreenUpdates = true
+        let image = try await webView.takeSnapshot(configuration: configuration)
+        var proposed = NSRect(origin: .zero, size: image.size)
+        guard let cgImage = image.cgImage(forProposedRect: &proposed, context: nil, hints: nil),
+              let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
+            throw WebKitError.snapshotUnavailable
+        }
+        return try PreviewImage.png(png, pixelWidth: Self.previewWidth)
+    }
+
+    private static let previewWidth = 2400
+
+    func makePreviewRenderer(window: NSWindow, base: URL, secret: String) async throws -> PreviewRenderer {
+        let snapshotter = SheetSnapshotter()
+        guard let host = base.host,
+              let cookie = HTTPCookie(properties: [.name: "if_session", .value: secret, .domain: host, .path: "/"]) else {
+            throw EditorError("The document service URL has no host.")
+        }
+        await snapshotter.setCookie(cookie)
+        return WebKitPreviewRenderer(snapshotter)
+    }
+
+    func stop() { WebKitRuntime.shared.stop() }
+}
+
+@MainActor
+private final class WebKitPreviewRenderer: PreviewRenderer {
+    private let snapshotter: SheetSnapshotter
+    init(_ snapshotter: SheetSnapshotter) { self.snapshotter = snapshotter }
+
+    func png(url: String, pixelWidth: Int) async throws -> Data {
+        guard let location = URL(string: url) else { throw EditorError("Invalid preview URL.") }
+        return try await snapshotter.png(url: location, pixelWidth: pixelWidth)
+    }
+
+    func pngBatch(url: String, tilePixelWidth: Int) async throws -> PreviewBatchResult {
+        guard let location = URL(string: url) else { throw EditorError("Invalid preview URL.") }
+        return try await snapshotter.pngBatch(url: location, tilePixelWidth: tilePixelWidth)
+    }
+
+    func close() async { await snapshotter.discard() }
+}

@@ -18,11 +18,15 @@ import type { Edit } from './Inspector';
 import { scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { Project, SpreadState } from './project';
+import type { EmbeddedFinishRef } from './embedded-editor';
+
+// The native shell's edit bar (installed on `window` by mac/service/live-editor.mjs; absent in the standalone app).
+type EditBarHost = { publish(kind: string, state: object, run: (name: string, payload: Record<string, unknown>) => boolean): void; retract(kind: string, run: unknown): void };
 
 // `caption` is what a photo's caption (a target with `caption`, from ctx.Caption) is read and saved with: the photos'
 // own entries, and where each is placed, for the hint that the caption changes there too (UI-019).
 export function InlineTextEditor({ projectId, book, project, spread, template, target, zoom, host, canvasReady, blocked,
-  edit, close, step, shown, notice, caption }: {
+  edit, close, step, shown, notice, caption, finishRef }: {
   // `book` identifies the book across saves, reloads and launches (unlike `projectId`, a revision): drafts are backed up under it.
   projectId: string; book: string; project: Project; spread: SpreadState; template: TemplateInfo; target: BookGeometry['targets'][number];
   zoom: number; host: HTMLElement | null; canvasReady: boolean; blocked?: string;
@@ -30,6 +34,8 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   shown: (showing: boolean) => void;
   notice: (message: string) => void;
   caption?: { summary: ProjectSummary; usage: SourceUsage };
+  // Embedded editor lifecycle: finish this editor explicitly and wait for its save, instead of clicking Done.
+  finishRef?: EmbeddedFinishRef;
 }) {
   const layout = scopeSpread(spread, target.page)?.definition ?? '';
   // One stable frame and baseline per opening. Saves and unrelated book redraws never replace pending typing.
@@ -66,6 +72,16 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
   const [finishing, setFinishing] = useState(false);
   const [saved, setSaved] = useState(false);
   const after = useRef<(() => void) | undefined>(undefined);
+  const finishWait = useRef<{ resolve: () => void; reject: (error: Error) => void } | null>(null);
+  const finishRun = useRef<Promise<void> | null>(null);
+  const settleFinish = (error?: unknown) => {
+    const waiting = finishWait.current;
+    if (!waiting) return;
+    finishWait.current = null;
+    finishRun.current = null;
+    if (error === undefined) waiting.resolve();
+    else waiting.reject(error instanceof Error ? error : new Error(String(error)));
+  };
   const latestStep = useRef(step);
   latestStep.current = step;
   // A caption is stale once its box shows another photo or layout, or its photo's caption changed elsewhere meanwhile.
@@ -85,7 +101,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
       backUpInlineDraft(opened.backup, { session, text: draft.current, before: opened.before, at: Date.now() });
     }
   };
-  const { ready, error, failed, flush, flushing } = useEditorFrame(frame, {
+  const { ready, error, failed, flush, flushing, flushTimedOut } = useEditorFrame(frame, {
     draft: text,
     done: (reported) => { text(reported); void apply(); },
     cancel: () => requestDiscard(),
@@ -97,11 +113,13 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     if (saving.current || saved) return;
     const invalid = textProblem(opened.param, draft.current);
     if (invalid || blocked || stale || failed) {
-      setProblem(invalid ? invalid + ' Fix the text or choose Discard to continue.' : 'This text cannot be saved right now. Copy your typing below, then choose Discard to continue.');
+      const message = invalid ? invalid + ' Fix the text or choose Discard to continue.' : 'This text cannot be saved right now. Copy your typing below, then choose Discard to continue.';
+      setProblem(message);
       after.current = undefined;
+      settleFinish(new Error(message));
       return;
     }
-    if (draft.current === opened.before) { close(); after.current?.(); return; }
+    if (draft.current === opened.before) { close(); after.current?.(); settleFinish(); return; }
     saving.current = true;
     setFinishing(true);
     setProblem('');
@@ -115,14 +133,45 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     if (applied) {
       forgetInlineDraft(opened.backup);
       setSaved(true);
+      if (finishWait.current) close();
+      settleFinish();
     }
     else {
       saving.current = false;
       setFinishing(false);
-      setProblem('The text could not be saved. Your typing is kept. Try Done again, or copy it below and choose Discard to continue.');
+      const message = 'The text could not be saved. Your typing is kept. Try Done again, or copy it below and choose Discard to continue.';
+      setProblem(message);
       after.current = undefined;
+      settleFinish(new Error(message));
     }
   }
+  // The embedded lifecycle flushes the same Done path, waiting until the frame reports its draft and the save commits.
+  function finishEmbedded() {
+    if (finishRun.current) return finishRun.current;
+    if (saved) { close(); return Promise.resolve(); }
+    // A frame that already failed reported why. Flushing it would clear that message (`flush` resets the error)
+    // and wait out a reply a failed frame never sends, so its own error is reported at once.
+    if (failed) return Promise.reject(new Error(error || 'The text editor did not respond.'));
+    const promise = new Promise<void>((resolve, reject) => { finishWait.current = { resolve, reject }; });
+    finishRun.current = promise;
+    requestClose();
+    return promise;
+  }
+  useEffect(() => {
+    if (!finishWait.current) return;
+    if (failed || flushTimedOut) settleFinish(new Error(error || 'The text editor did not respond.'));
+  }, [failed, flushTimedOut, error]);
+  const finishLatest = useRef(finishEmbedded);
+  finishLatest.current = finishEmbedded;
+  useEffect(() => {
+    if (!finishRef) return;
+    const finish = () => finishLatest.current();
+    finishRef.current = finish;
+    return () => {
+      if (finishRef.current === finish) finishRef.current = null;
+      settleFinish(new Error('The text editor closed before finishing.'));
+    };
+  }, [finishRef]);
   // Keep the replacement visible until the confirmed artwork has rendered, including a click that opens another field.
   useEffect(() => {
     if (!saved || !canvasReady) return;
@@ -221,6 +270,36 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
     else if (result.itemId === 'done') requestClose();
     else frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: result.itemId }, renderOrigin);
   }
+  // The native Mac shell draws this bar itself (window.__imageflowEditBar); in the standalone app nothing listens.
+  // The frame does not report which marks are active at the caret, so formatting buttons never show as pressed.
+  const formatting = opened.param.type === 'string' && opened.param.markdown === 'inline';
+  const barRun = useRef<(name: string, payload: Record<string, unknown>) => boolean>(() => false);
+  barRun.current = (name, payload) => {
+    if (name === 'format' && formatting && typeof payload.id === 'string' && ['bold', 'italic', 'strike'].includes(payload.id)) {
+      if (disabled || !ready) return false;
+      frame.current?.contentWindow?.postMessage({ type: 'text-format', mark: payload.id }, renderOrigin);
+    } else if (name === 'done') {
+      if (finishing || flushing !== undefined) return false;
+      requestClose();
+    } else if (name === 'discard') {
+      if (finishing) return false;
+      close();
+    } else return false;
+    return true;
+  };
+  const barState = {
+    kind: 'text' as const, label: opened.param.label,
+    buttons: formatting ? ([['bold', 'Bold', 'B'], ['italic', 'Italic', 'I'], ['strike', 'Strikethrough', 'S']] as const)
+      .map(([id, name, symbol]) => ({ id, label: name, symbol, active: false, disabled: disabled || !ready })) : [],
+  };
+  const barKey = JSON.stringify(barState);
+  useEffect(() => {
+    const bar = (window as unknown as { __imageflowEditBar?: EditBarHost }).__imageflowEditBar;
+    if (!bar) return;
+    const run = (name: string, payload: Record<string, unknown>) => barRun.current(name, payload);
+    bar.publish('text', barState, run);
+    return () => bar.retract('text', run);
+  }, [barKey]);
   const above = confirming && !finishing ? <DiscardPrompt subject={opened.param.label} keep={keepEditing} discard={close} />
     : message ? <div className="bar-flyout inline-text-recovery" role="alert"><p>{message}</p>
       <textarea aria-label="Unsaved text — copy before discarding" readOnly value={typing} /></div>
@@ -231,7 +310,7 @@ export function InlineTextEditor({ projectId, book, project, spread, template, t
         <button type="button" disabled={disabled || !ready} onClick={() => restore(recovered)}>Restore</button>
         <button type="button" onClick={() => dismissRestore(recovered)}>Dismiss</button>
       </div></div>;
-  const toolbar = host && createPortal(<EditBar className="item-controls editing-bar inline-editor-bar" ref={panel}
+  const toolbar = host && createPortal(<EditBar className="item-controls editing-bar inline-editor-bar inline-text-bar" ref={panel}
     bar={bar} onAction={act} surfaces={{ actions: above }} onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
       event.stopPropagation();

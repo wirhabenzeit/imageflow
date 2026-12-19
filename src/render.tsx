@@ -3414,6 +3414,71 @@ export async function startRender(root: HTMLElement) {
         } else if (data?.type === 'sheet-revision') {
           if (data.spread !== targetId || typeof data.revision !== 'string' || !data.data || typeof data.data !== 'object') return;
           scheduleUpdate(data.revision, data.data as RenderProject);
+        } else if (data?.type === 'locate-owner') {
+          // The host's On-this-spread list selects a box or element (the native Inspector): the frame only
+          // names where it is drawn, in its own viewport's CSS pixels, and the app's own click handling opens
+          // the editor. A point inside the node wins that nothing the app would open instead covers it — a
+          // node declared later (drawn on top, App.tsx locate's findLast), or a marked node that is not the
+          // box's own (an inline text over a photo opens the text editor first, exactly as a real click there
+          // would); own nodes (their edits or owner name this box) let the click through to it.
+          const request = Number(data.request);
+          const page = data.page === 'left' || data.page === 'right' ? data.page : undefined;
+          if (typeof data.edits === 'string' && data.edits) {
+            // An inline text (or another standalone marked node): find the marked node by its page, fields and
+            // occurrence, and name the centre of its rectangle as the point the app's click handling opens.
+            const occurrence = Number(data.occurrence) || 0;
+            const marked = targetSheet ? [...targetSheet.querySelectorAll<HTMLElement>(markedNodes)]
+              .filter((node) => pageOf(node) === page)
+              .filter((node) => markedEdits(node).join(' ') === data.edits)[occurrence] : undefined;
+            if (!marked || !marked.isConnected) { post({ type: 'owner-rect', request, found: false }); return; }
+            const rect = marked.getBoundingClientRect();
+            const inside = (x: number, y: number) => {
+              const hit = document.elementFromPoint(x, y);
+              return !!hit && (hit === marked || marked.contains(hit));
+            };
+            let point: [number, number] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+            if (!inside(point[0], point[1])) {
+              search: for (let gy = 1; gy <= 6; gy++) for (let gx = 1; gx <= 6; gx++) {
+                const x = rect.left + rect.width * gx / 7, y = rect.top + rect.height * gy / 7;
+                if (inside(x, y)) { point = [x, y]; break search; }
+              }
+            }
+            post({ type: 'owner-rect', request, found: true, x: point[0] - rect.left, y: point[1] - rect.top,
+              width: rect.width, height: rect.height, point });
+            return;
+          }
+          const target = typeof data.box === 'string' ? { box: data.box as string, page }
+            : typeof data.element === 'string' ? { element: data.element as string, page } : undefined;
+          const found = targetSheet && target ? findDeclared(targetSheet, target)[0] : undefined;
+          if (!found || !found.node.isConnected) { post({ type: 'owner-rect', request, found: false }); return; }
+          const rect = found.node.getBoundingClientRect();
+          const prefix = (found.kind === 'element' ? 'elements.' : 'boxes.') + found.id + '.';
+          const declared = declaredNodes(targetSheet!);
+          const later = declared.slice(declared.findIndex(({ node }) => node === found.node) + 1).map(({ node }) => node);
+          const foreign = [...targetSheet!.querySelectorAll<HTMLElement>(markedNodes)].filter((node) => {
+            if (node === found.node) return false;
+            const edits = markedEdits(node);
+            if (edits.length && edits.every((path) => path.startsWith(prefix))) return false;
+            if (!node.dataset.inlineText && node.closest('[data-box], [data-box-rect], [data-element]') === found.node) return false;
+            return true;
+          });
+          const covers = (x: number, y: number, node: Element) => {
+            const r = node.getBoundingClientRect();
+            return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+          };
+          const free = (x: number, y: number) => !later.some((node) => covers(x, y, node)) && !foreign.some((node) => covers(x, y, node));
+          const pick = () => {
+            const centre = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+            if (free(centre[0], centre[1])) return centre;
+            for (let gy = 1; gy <= 4; gy++) for (let gx = 1; gx <= 4; gx++) {
+              const x = rect.left + rect.width * gx / 5, y = rect.top + rect.height * gy / 5;
+              if (free(x, y)) return [x, y];
+            }
+            return centre;
+          };
+          const [x, y] = pick();
+          post({ type: 'owner-rect', request, found: true, x: x - rect.left, y: y - rect.top, width: rect.width, height: rect.height,
+            point: [x, y] });
         }
       });
 
