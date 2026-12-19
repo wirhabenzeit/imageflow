@@ -1,4 +1,4 @@
-import { closeApp, exportAction, layoutArtworkReady, recordCaptures, testBook } from './ui-actions.mjs';
+import { closeApp, exportAction, layoutArtworkReady, recordCaptures, showSpread, testBook } from './ui-actions.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -70,21 +70,35 @@ try {
   const w = await testBook(app, project);
   w.setDefaultTimeout(30000);
   await w.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { state: 'attached' });
-  const frame = w.frameLocator('iframe.canvas-live-frame[data-current]');
-  const shown = await frame.locator('body').evaluate(() => {
-    const box = (spread) => document.querySelector('[data-spread="' + spread + '"] [data-box="story"]');
-    const shape = (spread) => [...box(spread).children].map((child) => child.tagName.toLowerCase() + (child.className ? '.' + [...child.classList].join('.') : ''));
-    const { errors, warnings } = window.imageflowRenderStatus;
-    const finding = ({ code, spread, box, details }) => ({ code, spread, box, details });
-    return {
-      opens: shape('opens'), continues: shape('continues'), fails: box('fails').innerHTML,
-      title: box('opens').querySelector('.story-title').textContent,
-      head: document.querySelector('.day-head')?.innerHTML.replace(/ data-s="c\d+"/g, ''),
-      dates: document.querySelectorAll('.story-title').length, ends: document.querySelectorAll('.end-mark:not(.cont)').length,
-      placeholders: document.querySelectorAll('if-block').length,
-      findings: [...errors, ...warnings].filter(({ code }) => /^text-/.test(code)).map(finding),
-    };
-  });
+  // The live frame renders only the selected sheet (#511): read each spread after selecting it.
+  const shown = { dates: 0, ends: 0, placeholders: 0, findings: [] };
+  for (const { id } of book.spreads) {
+    const frame = w.frameLocator(await showSpread(w, id));
+    const read = await frame.locator('body').evaluate((body, id) => {
+      const spread = document.querySelector('[data-spread="' + id + '"]');
+      const box = spread.querySelector('[data-box="story"]');
+      const { errors, warnings } = window.imageflowRenderStatus;
+      const finding = ({ code, spread, box, details }) => ({ code, spread, box, details });
+      return {
+        shape: [...box.children].map((child) => child.tagName.toLowerCase() + (child.className ? '.' + [...child.classList].join('.') : '')),
+        html: box.innerHTML,
+        title: box.querySelector('.story-title')?.textContent,
+        head: spread.querySelector('.day-head')?.innerHTML.replace(/ data-s="c\d+"/g, ''),
+        dates: spread.querySelectorAll('.story-title').length, ends: spread.querySelectorAll('.end-mark:not(.cont)').length,
+        placeholders: spread.querySelectorAll('if-block').length,
+        findings: [...errors, ...warnings].filter(({ code }) => /^text-/.test(code)).map(finding),
+      };
+    }, id);
+    if (id === 'opens') Object.assign(shown, { opens: read.shape, title: read.title });
+    if (id === 'continues') shown.continues = read.shape;
+    if (id === 'fails') shown.fails = read.html;
+    shown.head ??= read.head;
+    for (const count of ['dates', 'ends', 'placeholders']) shown[count] += read[count];
+    // Spreads that continue one text report its findings from either of their frames: count each once.
+    for (const finding of read.findings) {
+      if (!shown.findings.some((known) => JSON.stringify(known) === JSON.stringify(finding))) shown.findings.push(finding);
+    }
+  }
   // The composition's own elements open the text, in the box it starts in and nowhere else; its end mark closes it.
   assert.deepEqual(shown.opens.slice(0, 3), ['p.story-date', 'h3.story-title', 'p'], 'The first box starts with the date and the title');
   assert.equal(shown.title, 'Song-Kul', 'The title comes from the header, and the document settings are read');
@@ -119,7 +133,7 @@ try {
   // composition that throws leaves the preview its plain text. The default previews are an isolated capture of the
   // layouts, so read that window rather than a live frame.
   // The book's first sheet is a single page, which has no spread layouts to offer; the second spread has all three.
-  await w.locator('.spread-thumb[data-spread="continues"]').click();
+  await showSpread(w, 'continues');
   await layoutArtworkReady(w, { timeout: 60000 });
   const previewCapture = await captures.waitFor((record) => record.view === 'layouts' && record.spread === 'continues' &&
     !!record.value?.story);
