@@ -15,7 +15,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The unit suite takes 7 to 9 minutes here depending on the runner, so a limit of 10 cancelled passing runs.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
