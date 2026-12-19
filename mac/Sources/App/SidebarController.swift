@@ -29,7 +29,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
     private var edit: Edit?
     var busy: Bool { edit != nil }
     /// Spreads whose preview is out of date after an edit (page numbers and template output can depend on position).
-    private var dirtyIDs = Set<String>()
+    private(set) var dirtyIDs = Set<String>()
 
     static let minimumWidth: CGFloat = 150
     static let maximumWidth: CGFloat = 340
@@ -311,6 +311,12 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
     func accept(_ next: SidebarState?) {
         if let next { state = next }
         sync()
+    }
+
+    /// The book changed outside the app: every sheet's preview is out of date.
+    func bookChanged(_ next: SidebarState) {
+        dirtyIDs = Set(next.ids)
+        accept(next)
     }
 
     func sync() {

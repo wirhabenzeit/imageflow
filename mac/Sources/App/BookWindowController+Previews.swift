@@ -122,6 +122,8 @@ extension BookWindowController {
                     guard previewURLs[index] == urls[index] else { continue }
                     document.sheets[index] = item
                     sidebar.previewReady(index)
+                    // A format changed outside the app resizes the sheet under the live editor.
+                    if index == active { placeBrowser() }
                 } catch {
                     try Task.checkCancellation()
                     failures += 1

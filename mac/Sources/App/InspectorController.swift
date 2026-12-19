@@ -628,7 +628,8 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         // every spread's, and the service lists them all); anything still without artwork needs one too.
         // Refresh only those, so no other sheet's preview is touched.
         var dirty = Set(next.ids.indices.filter { !book.canvas.document.sheets[$0].isReadable })
-        for id in (reply.affectedSpreadIDs ?? []) + [edit.spread] {
+        // A pass this one replaces may still owe sheets their preview (an outside change dirties them all).
+        for id in (reply.affectedSpreadIDs ?? []) + [edit.spread] + book.sidebar.dirtyIDs {
             if let index = next.ids.firstIndex(of: id) { dirty.insert(index) }
         }
         if !dirty.isEmpty { book.beginPreviewPass(urls, first: selected, refreshing: dirty) }

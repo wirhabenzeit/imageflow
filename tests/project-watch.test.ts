@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { watch } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { describe, test } from 'node:test';
@@ -126,6 +126,22 @@ describe('project watch', { concurrency: true }, () => {
     book.fake.emit('texts/note.md');
     await book.told(['quiet', 'value:One']);
     assert.equal(book.state.templateChanges, 0);
+  });
+
+  test('an own rename, recorded under the name that went and the one that came, does not reload', async (t) => {
+    const book = await setup(t);
+    await book.write('texts/old.md', 'text');
+    await book.watcher.recordWrite(book.folder, join(book.folder, 'texts/old.md'));
+    await book.ignored(() => book.fake.emit('texts/old.md'));
+    await rename(join(book.folder, 'texts/old.md'), join(book.folder, 'texts/new.md'));
+    await book.watcher.recordWrite(book.folder, join(book.folder, 'texts/old.md'));
+    await book.watcher.recordWrite(book.folder, join(book.folder, 'texts/new.md'));
+    await book.ignored(() => { book.fake.emit('texts/old.md'); book.fake.emit('texts/new.md'); });
+    assert.equal(book.state.loads, 0);
+    // The old name coming back from outside is a change.
+    await book.write('texts/old.md', 'back');
+    book.fake.emit('texts/old.md');
+    await book.told(['quiet', 'value:One']);
   });
 
   test('a change of the template is not quiet and is reported', async (t) => {

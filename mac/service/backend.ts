@@ -5,7 +5,8 @@
 // IMAGEFLOW_EDIT names where it is, under the desktop app's writer lock (workspace.ts). It loads that with the
 // production desktop/project.ts loader, saves through desktop/project-session.ts (the same update and persistence path as desktop/main.ts), and serves
 // the render-origin routes desktop/main.ts serves in Electron. Undo and redo use the in-memory ProjectSession
-// history. The sidebar's move, swap, undo and redo use the editor's own spreadOrder, canSwapPagesOf and swapPages;
+// history. A change made to the book from outside the service (desktop/project-watch.ts, and the watch of its linked
+// originals) loads it again and tells the page and the app. The sidebar's move, swap, undo and redo use the editor's own spreadOrder, canSwapPagesOf and swapPages;
 // the layout picker's state and switches (#535) use the editor's own editorLayoutPreviews, editorLayoutChoices and
 // switchLayout planner, and its preview tiles come from the same view=layouts render URL the Inspector captures.
 
@@ -20,6 +21,8 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, renderData } from '../../desktop/project';
 import type { OpenProject } from '../../desktop/project';
 import { ProjectSession } from '../../desktop/project-session';
+import { ProjectWatcher } from '../../desktop/project-watch';
+import { linkedProvider, watchLinkedFiles } from '../../desktop/providers/files';
 import { createMarkdownSource, relocateSource, relinkFolder, removeSources, renameSource } from '../../desktop/source-actions';
 import { photoFile } from '../../desktop/photos';
 import { photosDrop } from '../../desktop/photos-drop';
@@ -79,13 +82,15 @@ import { textDialect } from '../../src/dialects';
 import type { SourcePlace } from '../../src/editing';
 import { excerpt, sourceList, sourceTitle, words } from '../../src/source-items';
 import { boxDeclaration, setItemKeys } from '../../src/photo-sets';
+import type { FileSourceEntry, SourceEntry } from '../../src/source-locations';
+import type { LinkedLocator } from '../../src/source-locator';
 import { photoSourceName, sourceEntries, sourceFileName, sourceLinked, sourcePath } from '../../src/source-locations';
 import type { PhotoSourceEntry } from '../../src/source-locations';
 import type { TextReference } from '../../src/source-locations';
 import { bookIndex, chooseFormat, normalizeTemplate, pageTitles, runtime, templateInfo, templateSchema, unsupportedTemplate } from '../../src/template';
 import { textAssignments } from '../../src/text-assignments';
 import { coverLayoutsOffered, storedCover, withDefaultCover } from '../../src/default-cover';
-import type { HistoryState, ImportCounts, ImportRequest, Issue, RenderStatus, TemplateInfo } from '../../src/desktop';
+import type { HistoryState, ImportCounts, ImportRequest, Issue, ProjectChange, RenderStatus, TemplateInfo } from '../../src/desktop';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // Same production render-frame CSP desktop/main.ts installs (non-dev value).
@@ -136,14 +141,16 @@ type RenderSnapshot = {
 type BackendResult = { status: number; headers: Record<string, string>; body: Buffer };
 type RenderInit = { method?: string; headers?: Record<string, string>; body?: Buffer };
 
-/** What a long job tells the app between a command's quick reply and its pushed result: stage progress while it
- *  runs, then the finished export's staged PDF and findings or the finished authoring check's report. */
+/** What the service tells the app unasked: a long job's stage progress while it runs, then the finished export's
+ *  staged PDF and findings or the finished authoring check's report, and a change of the book from outside. */
 type JobEvent =
   | { kind: 'progress'; text: string; done?: number; total?: number; cancel?: boolean }
   | { kind: 'exportDone'; token: string; path?: string; warnings?: Issue[]; errors?: Issue[]; error?: string; cancelled?: boolean }
-  | { kind: 'checkDone'; report: unknown };
+  | { kind: 'checkDone'; report: unknown }
+  | { kind: 'bookChanged'; change: ProjectChange };
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+const bookChanged = 'The book changed. Try again using the current book.';
 
 function result(status: number, body: Buffer | string, headers: Record<string, string> = {}): BackendResult {
   const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8');
@@ -263,10 +270,10 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   const photoScopes: PhotoScopes = new Map();
   const previewPictures = new PreviewPictureCache().view(randomUUID());
   const renders = new Map<string, RenderSnapshot>();
-  // The network origins the open book's template declares and may reach (ADR 0006): the built-in templates and the
-  // template versions earlier releases shipped are trusted, like Electron's library trust; other templates get none
-  // until the native app has a trust store. Set by prepareNetwork before any frame is served.
-  const network: { hash?: string; origins: readonly string[] } = { origins: [] };
+  // The network origins each template loaded here declares and may reach (ADR 0006), by its hash: the built-in
+  // templates and the template versions earlier releases shipped are trusted, like Electron's library trust; other
+  // templates get none until the native app has a trust store. Set by prepareNetwork before a book is shown.
+  const network = new Map<string, readonly string[]>();
   let activeId = '';
   let editorOrigin = '';
   let renderOrigin = '';
@@ -274,8 +281,8 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   // the `if_session` cookie the render origin requires.
   let renderSecret = '';
   let closed = false;
-  // Long jobs (a print export, an authoring check) report to this one listener; the worker turns each event
-  // into a protocol line for the app. Progress and findings, not book state: those ride command replies.
+  // Long jobs (a print export, an authoring check) and outside changes of the book report to this one listener; the
+  // worker turns each event into a protocol line for the app. The book state of a command rides its reply instead.
   let jobListener: ((event: JobEvent) => void) | undefined;
 
   photoScopes.set(photoScope, (photoId, key) => {
@@ -288,10 +295,60 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     return undefined;
   });
 
+  // Notices changes of the book folder from outside, tells them from this service's writes, and loads the book again
+  // while it holds the mutation queue.
+  const watcher = new ProjectWatcher({
+    // A new object for every published revision.
+    revision: () => renders.get(activeId),
+    closing: () => closed,
+    gone: () => closed,
+    busy: () => pendingMutations > 0,
+    claim,
+    inputs: () => session.inputs,
+    load: loadBook,
+    adopt(book) {
+      adoptBook(book);
+      return summary();
+    },
+    notify: publishOutsideChange,
+  });
+
+  // The revisions published since project.json or photos.json last changed from outside. A command that names sheets
+  // by their index and carries an older revision was chosen against sheets that may no longer be there.
+  const sinceOutsideChange = new Set<string>();
+  function requireCurrentSheets(revision: unknown) {
+    if (revision !== undefined && !sinceOutsideChange.has(revision as string)) throw new Error(bookChanged);
+  }
+
+  // The load of a book to show: whatever must be ready before it can be shown belongs here. Safe for a load that
+  // is then thrown away.
+  async function loadBook(folder: string) {
+    // The same load options as the initial load: no read-only pinning, no source pinning, no previews.
+    const book = await loadProject(folder, cache, false, false, { previews: 'none' });
+    await prepareNetwork(book);
+    return book;
+  }
+
+  /** Publishes a book loaded from disk, which may have been changed outside this service's history. */
+  function adoptBook(book: OpenProject) {
+    const { manifests } = session.book;
+    if (!book.manifests['project.json'].equals(manifests['project.json']) ||
+        !book.manifests['photos.json'].equals(manifests['photos.json'])) sinceOutsideChange.clear();
+    session.adoptExternal(book);
+    activate(book);
+  }
+
+  // The page hears it as Electron's editor does, the app as an unrequested line.
+  function publishOutsideChange(change: ProjectChange) {
+    statusListener?.('projectChanged', change);
+    jobListener?.({ kind: 'bookChanged', change });
+  }
+
   function activate(book: OpenProject) {
     session.book = book;
     const id = randomUUID();
     activeId = id;
+    sinceOutsideChange.add(id);
     renders.set(id, { id, book, mode: 'edit', pictureSession: makePictureSession(book) });
     // Keep the active revision and a handful of recent ones (warm frames may still ask for an older id).
     while (renders.size > 24) {
@@ -299,12 +356,74 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       if (oldest === undefined || oldest === id) break;
       renders.delete(oldest);
     }
+    watcher.published();
+    watchLinkedSources(book);
+  }
+
+  // Linked originals outside the book are watched where they are, as Electron's DocumentSession.watchLinkedSources
+  // does for files (ADR 0011). Photos of Apple Photos and Lightroom Classic are not watched here.
+  let linkedWatch: { signature: string; stop: () => void } | undefined;
+  let linkedGeneration = 0;
+  let linkedTimer: ReturnType<typeof setTimeout> | undefined;
+  // What the watch has reported and no reload has read yet.
+  const linkedChanges = new Set<string>();
+
+  function watchLinkedSources(book: OpenProject) {
+    const generation = ++linkedGeneration;
+    void (async () => {
+      const watched = sourceEntries(book).filter((source) => book.sources?.[source.key]?.state !== 'unapproved');
+      const photos = watched.filter((source): source is PhotoSourceEntry => source.kind === 'photo' && source.locator.provider === 'linked');
+      const linked = watched.filter((source): source is FileSourceEntry => source.kind !== 'photo' && source.linked);
+      const store = photos.length || linked.length ? await SourceStore.forBook(book.folder, cache) : undefined;
+      // What was last read of each source, so a change between that and the watch starting is seen too.
+      const known = (source: SourceEntry) =>
+        book.sources?.[source.key]?.state === 'available' ? store?.observed(source.key) : undefined;
+      const files = linked.map((source) => ({ id: source.key, source, known: known(source) }));
+      const refs = photos.map((source) => {
+        const revision = known(source);
+        return { id: source.id, locator: source.locator as LinkedLocator, known: revision ? { revision } : undefined };
+      });
+      const signature = JSON.stringify([files, refs]);
+      if (closed || generation !== linkedGeneration || signature === linkedWatch?.signature) return;
+      linkedWatch?.stop();
+      // Each changed source by its input path (`@markdown/<id>`, `@photo/<id>`).
+      const changed = (paths: string[]) => {
+        for (const path of paths) {
+          session.inputs.invalidate(path);
+          linkedChanges.add(path);
+        }
+        scheduleLinkedReload();
+      };
+      const stops = [watchLinkedFiles(book.folder, files, (keys) => changed(keys.map((key) => '@' + key.replace(':', '/')))),
+        ...(refs.length ? [linkedProvider.watch(book.folder, refs, (ids) => changed(ids.map((id) => '@photo/' + id)))] : [])];
+      linkedWatch = { signature, stop: () => stops.forEach((stop) => stop()) };
+    })().catch((error) => publishOutsideChange({ error: errorMessage(error) }));
+  }
+
+  function scheduleLinkedReload() {
+    clearTimeout(linkedTimer);
+    linkedTimer = setTimeout(() => void serializedMutation(async () => {
+      // Queued before the book closed: nothing is loaded once its sources and lock are being given up.
+      if (closed || !linkedChanges.size) return;
+      // Changed photos alone leave the editor's controls as they are while it renders them (quiet).
+      const quiet = [...linkedChanges].every((path) => path.startsWith('@photo/'));
+      linkedChanges.clear();
+      publishOutsideChange({ building: true, ...(quiet ? { photos: true, quiet: true } : {}) });
+      try {
+        adoptBook(await loadBook(bookFolder));
+        publishOutsideChange({ value: summary() });
+      } catch (error) {
+        publishOutsideChange({ error: errorMessage(error) });
+      }
+    }).catch(() => { /* the service is closing */ }), 220);
   }
 
   activate(session.book);
+  // Watched from the moment the book was read, so edits made while the app is still starting are not missed.
+  watcher.watch(session.book.folder);
 
   function originsFor(book: OpenProject) {
-    return book.templateHash === network.hash ? network.origins : [];
+    return network.get(book.templateHash ?? '') ?? [];
   }
 
   // The picture session every render snapshot shares: the previews the editor captured, scoped to the origins the
@@ -507,7 +626,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     statusListener?.('projectChanged', { value: summary() });
   }
 
-  type SidebarRequest = { op?: unknown; sheet?: unknown; target?: unknown; spread?: unknown; format?: unknown };
+  type SidebarRequest = { op?: unknown; sheet?: unknown; target?: unknown; spread?: unknown; format?: unknown; revision?: unknown };
   type SidebarHistory = { canUndo: boolean; canRedo: boolean; undo?: string; redo?: string; reset?: HistoryState['reset'] };
   /** One sheet's label as the Electron sidebar shows it: its printed pages and what it shows (layout or title). */
   type SidebarSheetLabel = { pages: string; name: string };
@@ -882,7 +1001,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     batchRenderURL: string;
     choices: LayoutsChoice[];
   };
-  type LayoutsRequest = { op?: unknown; sheet?: unknown; page?: unknown; definition?: unknown };
+  type LayoutsRequest = { op?: unknown; sheet?: unknown; page?: unknown; definition?: unknown; revision?: unknown };
   type LayoutsSwitchResult = {
     sheet: number;
     sidebar: SidebarMetadata;
@@ -1139,7 +1258,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   };
   type InspectorRequest = {
     op?: unknown; sheet?: unknown; page?: unknown; key?: unknown; value?: unknown; scope?: unknown;
-    path?: unknown; box?: unknown; spread?: unknown; photo?: unknown; attached?: unknown;
+    path?: unknown; box?: unknown; spread?: unknown; photo?: unknown; attached?: unknown; revision?: unknown;
   };
   type InspectorSetResult = {
     sheet: number;
@@ -1858,7 +1977,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   }
 
   function currentBook(id: string) {
-    if (id !== activeId) throw new Error('The book changed. Try again using the current book.');
+    if (id !== activeId) throw new Error(bookChanged);
     return session.book;
   }
 
@@ -1868,12 +1987,24 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   // the active revision inside the critical section, so a call queued behind another either sees the newer
   // book or fails with "the book changed" instead of double-committing.
   let mutationWork: Promise<unknown> = Promise.resolve();
+  // Tasks queued or running: the book is busy while there is one.
+  let pendingMutations = 0;
   function serializedMutation<T>(task: () => Promise<T>): Promise<T> {
     // close() waits for the queue as it was, then gives up the writer lock: nothing may join it afterwards.
     if (closed) return Promise.reject(new Error('The book is closing.'));
+    pendingMutations++;
     const next = mutationWork.then(task);
-    mutationWork = next.then(() => undefined, () => undefined);
+    const settled = () => { pendingMutations--; };
+    mutationWork = next.then(settled, settled);
     return next;
+  }
+
+  /** Holds the book until the returned function is called: the queue's next task, so the book is busy at once. */
+  function claim() {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    void serializedMutation(() => held).catch(() => { /* the service is closing: there is nothing to hold */ });
+    return release;
   }
 
   // One photo decode at a time: when a format falls back to sharp, four concurrent full-size decodes
@@ -1952,6 +2083,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     const importRequest: ImportRequest = { ...(request.kind !== undefined ? { kind: request.kind } : {}), ...(mode ? { mode } : {}),
       ...(accept ? { accept } : {}) };
     const result = await importIntoProject(book, importRequest, [...new Set(files)], undefined, { origin: 'app', label: 'Import assets' }, fromPhotos.locators);
+    for (const path of [...result.createdDirectories, ...result.copied]) await watcher.recordWrite(book.folder, path);
     return await commitImport(book, result.book, result.imported, result.counts);
   }
 
@@ -2021,11 +2153,9 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     if (op === 'retry') {
       // Retry reads the book's sources again, as the Electron asset menu's Retry does: the book reloads from
       // disk (its provider photos are observed again — a Lightroom that came back, a drive that returned).
-      const next = await loadProject(bookFolder, cache, false, false, { previews: 'none' });
+      const next = await loadBook(bookFolder);
       const changed = next !== session.book;
-      await prepareNetwork(next);
-      session.adoptExternal(next);
-      activate(next);
+      adoptBook(next);
       emitProjectChanged();
       return { changed, message: 'Read the book’s sources again.' };
     }
@@ -2070,15 +2200,25 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       // Renames the book's own copy of a text or file (renameSource): a stored file's name changes on disk, so, as in the
       // Electron app, the step is present in the book but not undoable.
       if (typeof request.key !== 'string' || !request.key) throw new Error('Choose one asset to rename.');
+      const stored = (of: OpenProject) => (sourceEntries({ project: of.project, photoIndex: of.photoIndex })
+        .find(({ key }) => key === request.key) as FileSourceEntry | undefined)?.path;
       const next = await renameSource(book, request.key, request.name);
       if (next === book) return { changed: false };
+      // The rename is the service's own write: the name that is gone and the one that came are recorded, so the watcher
+      // does not load the book again for them. It keeps watching meanwhile, and an outside change is still seen.
+      for (const path of new Set([stored(book), stored(next)])) if (path) await watcher.recordWrite(book.folder, join(book.folder, path));
       const name = sourceEntries({ project: next.project, photoIndex: next.photoIndex }).find(({ key }) => key === request.key)?.name;
       return await commitLocation(book, next, 'Renamed to ' + name + '.');
     }
     if (op === 'new-text') {
       // New Text (desktop/markdown-windows.ts create): an empty Markdown file in the book's texts folder, one undoable step.
       if (typeof request.name !== 'string') throw new Error('Name the text.');
+      const texts = join(book.folder, 'texts');
+      const hadTexts = await stat(texts).then(() => true, () => false);
       const created = await createMarkdownSource(book, request.name);
+      if (!hadTexts) await watcher.recordWrite(book.folder, texts);
+      const text = sourceEntries(created.book).find((entry) => entry.key === 'markdown:' + created.id) as FileSourceEntry;
+      await watcher.recordWrite(book.folder, join(book.folder, text.path));
       session.adoptExternal(book);
       session.record(created.book, 'Create text');
       activate(created.book);
@@ -2383,14 +2523,10 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
           }
         }
         case 'reload': {
-          // Reload the opened book from disk, bundling its template again (the standalone service has no folder watcher).
+          // Reload the opened book from disk on request, bundling its template again, as the watcher does by itself.
           try {
             const value = await serializedMutation(async () => {
-              // The same load options as the initial load: no read-only pinning, no source pinning, no previews.
-              const next = await loadProject(bookFolder, cache, false, false, { previews: 'none' });
-              await prepareNetwork(next);
-              session.adoptExternal(next);
-              activate(next);
+              adoptBook(await loadBook(bookFolder));
               return summary();
             });
             return { value };
@@ -2432,7 +2568,10 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
         case 'sidebar': {
           const [request] = args as [SidebarRequest];
           try {
-            const value = await serializedMutation(() => sidebarCommand(request));
+            const value = await serializedMutation(async () => {
+              if (request?.op !== 'state') requireCurrentSheets(request?.revision);
+              return sidebarCommand(request);
+            });
             return { value };
           } catch (error) {
             return { error: errorMessage(error) };
@@ -2443,7 +2582,10 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
           // sees a book a queued save is about to replace and a switch never interleaves with one.
           const [request] = args as [LayoutsRequest];
           try {
-            const value = await serializedMutation(() => layoutsCommand(request));
+            const value = await serializedMutation(async () => {
+              if (request?.op !== 'state') requireCurrentSheets(request?.revision);
+              return layoutsCommand(request);
+            });
             return { value };
           } catch (error) {
             return { error: errorMessage(error) };
@@ -2453,7 +2595,10 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
           // The native Inspector's state query and parameter edit (#536), on the mutation queue like layouts.
           const [request] = args as [InspectorRequest];
           try {
-            const value = await serializedMutation(() => inspectorCommand(request));
+            const value = await serializedMutation(async () => {
+              if (request?.op !== 'state') requireCurrentSheets(request?.revision);
+              return inspectorCommand(request);
+            });
             return { value };
           } catch (error) {
             return { error: errorMessage(error) };
@@ -2648,6 +2793,9 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     async close() {
       if (closed) return;
       closed = true;
+      watcher.discard();
+      clearTimeout(linkedTimer);
+      linkedWatch?.stop();
       // The Lightroom bridge removes its own file only while the token is still this run's, so a concurrently
       // running Electron app keeps its connection.
       await lightroom?.stop().catch(() => {});
@@ -2707,8 +2855,9 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     return builtInHashesPromise;
   }
 
-  // Decides the origins the open book's template may reach, as Electron's DocumentSession.prepareNetwork does for a
-  // built-in or released built-in template. Runs before the backend is handed to the worker and again on reload.
+  // Decides the origins a book's template may reach, as Electron's DocumentSession.prepareNetwork does for a
+  // built-in or released built-in template. Runs before the backend is handed to the worker and for every load of
+  // the book, also one that is then thrown away: it only says what that template may reach.
   async function prepareNetwork(book: OpenProject) {
     const hash = book.templateHash;
     let declared: string[] = [];
@@ -2718,10 +2867,13 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       const trusted = (await releasedHashes()).has(hash) || (await builtInHashes()).has(hash);
       if (trusted) origins = declared;
     }
-    network.hash = hash;
-    network.origins = origins;
+    if (!hash) return;
+    const before = network.get(hash);
+    network.set(hash, origins);
     // Warm frames' picture-cache scopes follow the origins the book may reach now.
-    for (const snapshot of renders.values()) snapshot.pictureSession.pictureScope = undefined;
+    if (before?.join(' ') !== origins.join(' ')) {
+      for (const snapshot of renders.values()) snapshot.pictureSession.pictureScope = undefined;
+    }
   }
 
   try { await prepareNetwork(session.book); }

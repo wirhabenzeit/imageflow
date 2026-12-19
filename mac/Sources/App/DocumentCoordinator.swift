@@ -79,6 +79,9 @@ struct DocumentCoordinator {
     /// sidebar edit — the live sheet finishes first, then the command goes out — and while it waits, selections only
     /// update `requested`. The window controller owns the queue and sends the command itself (`.requestBookChange`).
     var bookChangeQueued = false
+    /// The live editor must finish and the requested sheet open again, although `active` may already name it: the
+    /// book changed outside the app and what it shows is not known to be that sheet (`sheetsChanged`).
+    private var reopen = false
 
     init(requested: Int = 0) {
         self.requested = requested
@@ -134,8 +137,10 @@ struct DocumentCoordinator {
             if let active { return [.finishSheet(active)] }
             return [.requestBookChange]
         }
+        if reopen, let active { return [.finishSheet(active)] }
         guard active != requested else { return [] }
         if let active { return [.finishSheet(active)] }
+        reopen = false
         active = requested
         return [.openSheet(requested)]
     }
@@ -160,7 +165,7 @@ struct DocumentCoordinator {
     /// The service opened the sheet. If the selection changed meanwhile, finish it and advance to the latest.
     mutating func openSucceeded(_ command: Command, sidebarBusy: Bool, layoutBusy: Bool = false) -> [Effect] {
         if closing { return advance(sidebarBusy: sidebarBusy, layoutBusy: layoutBusy) }
-        if sidebarBusy || layoutBusy || bookChangeQueued || requested != command.sheet || active != command.sheet {
+        if sidebarBusy || layoutBusy || bookChangeQueued || reopen || requested != command.sheet || active != command.sheet {
             return advance(sidebarBusy: sidebarBusy, layoutBusy: layoutBusy)
         }
         return []
@@ -190,13 +195,14 @@ struct DocumentCoordinator {
             // The command's own entry left the queue when it was sent; anything still queued runs next.
             effects += advance(sidebarBusy: busy)
         case .open:
-            if active == command.sheet { active = nil }
+            if active == command.sheet || reopen { active = nil }
             awaitingSelection = true
             if closing { effects += advance(sidebarBusy: busy) }
         case .finish:
             // A rejected save must leave the editor alive, including when quitting. A queued book change would
             // only ask for the same finish again, so it is dropped with its own report.
             awaitingSelection = true
+            reopen = false
             if bookChangeQueued {
                 bookChangeQueued = false
                 effects.append(.failBookChange(message))
@@ -232,6 +238,31 @@ struct DocumentCoordinator {
         }
         if closing { effects += advance(sidebarBusy: busy) }
         return effects
+    }
+
+    /// The book changed outside the app and its sheets are not where they were: `place` says where the sheet at an
+    /// old index is now (nil: it is gone) and `selected` where the selection goes. A live editor whose sheet only
+    /// moved stays. It finishes and the selection opens again when its sheet is gone (a draft it cannot save then
+    /// keeps it open) or when an open in flight may have opened whatever sheet now has that index.
+    mutating func sheetsChanged(selected: Int, place: (Int) -> Int?) {
+        if capturing {
+            capturing = false
+            active = nil
+        }
+        requested = selected
+        if let live = active {
+            let next = place(live)
+            active = next ?? selected
+            if next == nil || pending?.action == .open { reopen = true }
+        }
+        if let command = pending {
+            pending = Command(id: command.id, action: command.action, sheet: place(command.sheet) ?? selected)
+        }
+    }
+
+    /// The book loaded again after a change outside the app: an open that failed may work now.
+    mutating func bookLoaded() {
+        if active == nil { awaitingSelection = false }
     }
 
     /// The live sheet was saved. Keeps `active` set while its preview is captured, blocking other commands.

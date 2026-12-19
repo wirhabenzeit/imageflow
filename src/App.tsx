@@ -276,6 +276,7 @@ export function App() {
   const reloading = useRef(false);
   // A reload that finished with an error is settled: the agent may commit a repair, while human edits stay disabled.
   const reloadFailed = useRef(false);
+  const reloadError = useRef('');
   const inputGeneration = useRef(0);
   const candidateId = useRef<string>(undefined);
   const readyId = useRef<string>(undefined);
@@ -708,6 +709,7 @@ export function App() {
 
   function failReload(message: string) {
     reloadFailed.current = true;
+    reloadError.current = message;
     setReload({ error: message });
     settleReload();
   }
@@ -2749,6 +2751,11 @@ export function App() {
   async function finishEmbeddedEditingNow(): Promise<CommittedRevision> {
     if (lifecycleDisposed.current) throw new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
     if (!current.current) await waitForEmbedded(() => !!current.current, 30000, 'the book to load');
+    // An editor held by a running reload cannot save until the reloaded book is on show (a book changed outside).
+    if (reloading.current && !reloadFailed.current) {
+      await reloadSettled();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
     const flush: (() => Promise<void>)[] = [];
     for (const ref of [finishRefs.current.element, finishRefs.current.inline, finishRefs.current.popover, finishRefs.current.crop]) {
       if (ref.current) flush.push(ref.current);
@@ -2826,6 +2833,10 @@ export function App() {
     if (!book) throw new EmbeddedEditorError('The editor has no open book.', 'invalid');
     if (embeddedSheetIndex(shownProject(book.project), spreadId, coverIsSheet(book.project)) === undefined) {
       throw new EmbeddedEditorError('Spread ' + JSON.stringify(spreadId) + ' does not exist in the open book.', 'invalid');
+    }
+    // A book that does not load renders no other sheet: say why instead of waiting for one.
+    if (reloadFailed.current && liveReadyRef.current?.spread !== spreadId) {
+      throw new EmbeddedEditorError(reloadError.current, 'reload-failed', book.id);
     }
     // An inline editor that just finished keeps `liveSpread` on its spread while it animates away (up to 800 ms):
     // the sheet being opened must not wait that out before its own live frame mounts.

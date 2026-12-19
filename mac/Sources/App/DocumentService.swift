@@ -44,6 +44,15 @@ struct ServiceReply: Decodable {
     var check: CheckMessage? = nil
     /// The book's title, cover and print size; rides the startup reply and every `bookInfo` query.
     var book: BookInfo? = nil
+    /// The book changed outside the app (worker.mjs, an unrequested line). The one that ends the reload also
+    /// carries the new `sidebar`, `previews`, `revision`, `assets` and `book`.
+    var changed: BookChangeNotice? = nil
+}
+
+/// Where the service is with a book that changed outside the app: loading it, failed to, or (neither) done.
+struct BookChangeNotice: Decodable {
+    var building: Bool? = nil
+    var error: String? = nil
 }
 
 /// The plugin connection as the document service reports it: what a "not connected" dialog names.

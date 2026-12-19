@@ -1035,6 +1035,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         payload["id"] = command.id
         payload["action"] = action
         payload["sheet"] = index
+        // The sheet index means these sheets: an edit is refused if the book's manifests changed outside since.
+        if let currentRevision { payload["revision"] = currentRevision }
         do {
             try service.send(payload)
             started = ProcessInfo.processInfo.systemUptime
@@ -1101,6 +1103,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if let next = reply.inspector, let sheet = reply.sheet, sheet == requested {
             inspector.applyInspector(next, for: sheet)
             sidebar.applyBookSettings(next)
+        }
+        if let notice = reply.changed {
+            bookChanged(notice, reply)
+            return
         }
         // The Lightroom queries answer their own callers (numbered far above command ids) and refresh nothing
         // else; their replies carry no book state.
@@ -1198,6 +1204,54 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         } else {
             finishEnded(command)
         }
+    }
+
+    /// The book changed outside the app and the service loads it again (worker.mjs `changed`). The page in the live
+    /// editor follows by itself, so the live sheet stays unless its sheet moved or went.
+    private func bookChanged(_ notice: BookChangeNotice, _ reply: ServiceReply) {
+        if let error = notice.error {
+            report(error)
+            NSSound.beep()
+            return
+        }
+        if notice.building == true {
+            report("Reading the changed book…")
+            return
+        }
+        guard !coordinator.isClosing, let next = reply.sidebar, let previous = sidebar.state, let urls = reply.previews,
+              !next.ids.isEmpty, urls.count == next.ids.count else { return }
+        let ids = previous.ids
+        let place = { (index: Int) in ids.indices.contains(index) ? next.ids.firstIndex(of: ids[index]) : nil }
+        // As the page does for a selected sheet that is gone: the sheet now in its place.
+        let selected = place(requested) ?? min(requested, next.ids.count - 1)
+        let moved = ids != next.ids
+        let shown = !canvas.document.sheets.isEmpty
+        if moved {
+            queuedClick = nil
+            captureTask?.cancel()
+            coordinator.sheetsChanged(selected: selected, place: place)
+        }
+        coordinator.bookLoaded()
+        let old = Dictionary(zip(ids, canvas.document.sheets), uniquingKeysWith: { first, _ in first })
+        sidebar.bookChanged(next)
+        previewURLs = urls
+        currentRevision = reply.revision ?? currentRevision
+        if moved && shown {
+            let size = canvas.document.sheets.first?.pixelSize ?? CGSize(width: 2400, height: 1600)
+            if canvas.document.sheets.count != next.ids.count { canvas.document.selection = -1 }
+            showItems(next.ids.enumerated().map { index, id in
+                old[id] ?? SheetItem(url: previewFile(index), placeholderSize: size)
+            })
+            canvas.document.selection = requested
+            sidebar.sync()
+            placeBrowser()
+        }
+        // Without a first preview yet, this pass is the first.
+        beginPreviewPass(urls, first: requested, refreshing: shown ? Set(next.ids.indices) : nil)
+        report("Loaded the book as it changed on disk.")
+        refreshLayouts()
+        refreshInspector()
+        advance()
     }
 
     /// The live sheet was saved. A save changes the book's revision for every sheet, so only a sheet edited in this
