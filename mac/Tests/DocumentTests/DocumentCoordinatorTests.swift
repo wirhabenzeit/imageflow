@@ -373,6 +373,43 @@ final class DocumentCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.active, 0)
     }
 
+    // MARK: - Sheets changed outside the app
+
+    private func openedCoordinator(_ sheet: Int) throws -> DocumentCoordinator {
+        var coordinator = readyCoordinator()
+        let command = try open(sheet, in: &coordinator)
+        XCTAssertEqual(coordinator.acknowledgeReply(command.id), command)
+        XCTAssertEqual(coordinator.openSucceeded(command, sidebarBusy: false), [])
+        return coordinator
+    }
+
+    func testAMovedSheetKeepsItsEditor() throws {
+        var coordinator = try openedCoordinator(1)
+        coordinator.sheetsChanged(selected: 2, place: { [0, 2, 1][$0] })
+        XCTAssertEqual(coordinator.active, 2)
+        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [])
+    }
+
+    func testAGoneSheetFinishesItsEditorAndOpensTheSheetNowInItsPlace() throws {
+        var coordinator = try openedCoordinator(1)
+        coordinator.sheetsChanged(selected: 1, place: { $0 == 1 ? nil : $0 == 0 ? 0 : 1 })
+        XCTAssertEqual(coordinator.advance(sidebarBusy: false), [.finishSheet(1)])
+        let finish = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 1))
+        XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
+        XCTAssertEqual(coordinator.finishSucceeded(finish, sidebarBusy: false), [.openSheet(1)])
+    }
+
+    func testAnOpenInFlightWhenSheetsMoveOpensAgain() throws {
+        var coordinator = readyCoordinator()
+        let first = try open(1, in: &coordinator)
+        coordinator.sheetsChanged(selected: 2, place: { [0, 2, 1][$0] })
+        let answered = try XCTUnwrap(coordinator.acknowledgeReply(first.id))
+        XCTAssertEqual(coordinator.openSucceeded(answered, sidebarBusy: false), [.finishSheet(2)])
+        let finish = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 2))
+        XCTAssertEqual(coordinator.acknowledgeReply(finish.id), finish)
+        XCTAssertEqual(coordinator.finishSucceeded(finish, sidebarBusy: false), [.openSheet(2)])
+    }
+
     // MARK: - Preview shutdown timeout
 
     func testTimeoutReturnsWhenTaskIgnoresCancellation() async {

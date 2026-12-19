@@ -73,6 +73,13 @@
 //            "revision":"...","affectedSpreadIDs":["coast"],"history":{...}}
 //           {"id":7,"sheet":2,"previews":[...],"sidebar":{...},"assets":{...},"layouts":{...},"revision":"...",
 //            "affectedSpreadIDs":["coast"],"history":{"canUndo":true,"undo":"Panorama"}}
+//   A book changed from outside (another editor, a sync, an agent) is loaded again and reported unasked, between
+//   replies: {"id":null,"changed":{"building":true,"quiet":true?}} while it loads ("quiet": only texts, photos or
+//   files changed), then either {"id":null,"changed":{"error":"…"}} (it does not load; the book shown stays) or
+//   {"id":null,"changed":{},"revision":"...","previews":[...],"sidebar":{...},"history":{...},"assets":{...},
+//   "book":{...}}. The embedded editor hears the same changes itself and keeps the mounted spread. A sidebar edit,
+//   layouts switch or inspector edit may carry "revision", the latest one the sender has seen: it is refused when
+//   project.json or photos.json changed from outside after it, as its sheet index may name another sheet.
 //   A start that fails (such as a book another session holds the writer lock for) sends {"id":0,"error":"..."}
 //   and exits 1. The process ends when stdin closes or on SIGINT, SIGTERM or SIGHUP: it finishes a live editor,
 //   closes the book and releases its writer lock (IMAGEFLOW_EDIT; see backend.ts).
@@ -264,10 +271,49 @@ async function bookInfoForReply() {
   }
 }
 
+// One thing at a time: commands and outside changes both read and set the sheet list, the revision and the live
+// sheet. Changes wait for the startup reply.
+let turn = started;
+function inTurn(task) {
+  const next = turn.then(task);
+  turn = next.catch((error) => console.error('ImageFlow document service:', error));
+  return next;
+}
+
+// An outside change of the book, as the app refreshes from it: what a reload command and a sidebar command answer.
+async function reportBookChange(change) {
+  // Nobody is left to tell once the worker is closing.
+  if (cleaning) return;
+  if (!('value' in change)) {
+    const changed = 'error' in change ? { error: change.error } : { building: true, ...(change.quiet ? { quiet: true } : {}) };
+    protocolWrite(JSON.stringify({ id: null, changed }) + '\n');
+    return;
+  }
+  try {
+    const state = await backend.call('sidebar', [{ op: 'state', sheet: 0 }]);
+    if (state.error) throw new Error(state.error);
+    const { sidebar, revision, history } = state.value;
+    // The live editor keeps its spread, wherever that is now.
+    const spread = active === undefined ? undefined : sheetList[active];
+    setSheets(sidebar);
+    if (spread !== undefined) {
+      const moved = sheetList.indexOf(spread);
+      active = moved < 0 ? undefined : moved;
+    }
+    lastRevision = revision;
+    protocolWrite(JSON.stringify({
+      id: null, changed: {}, revision, previews: await previewURLs(revision), sidebar, history,
+      assets: await assetsForReply(), book: await bookInfoForReply(),
+    }) + '\n');
+  } catch (error) {
+    protocolWrite(JSON.stringify({ id: null, changed: { error: error instanceof Error ? error.message : String(error) } }) + '\n');
+  }
+}
+
 // Long jobs (a print export, an authoring check) report beside the command stream, as unattributed lines the app
 // routes to its progress and job state: progress while one runs, then its result — a staged PDF with its
 // findings, or a check's report. The `id` is null so the lines can never match a pending command.
-function forwardJobEvents() {
+function forwardServiceEvents() {
   if (typeof backend.setJobListener !== 'function') return;
   backend.setJobListener((event) => {
     if (event.kind === 'progress') {
@@ -281,6 +327,10 @@ function forwardJobEvents() {
       protocolWrite(JSON.stringify({ id: null, export: { token, ...outcome } }) + '\n');
     } else if (event.kind === 'checkDone') {
       protocolWrite(JSON.stringify({ id: null, check: event.report }) + '\n');
+    } else if (event.kind === 'bookChanged') {
+      // At once, not in turn: a command queued after the change must reload the mounted page at this revision.
+      if (event.change.value) lastRevision = event.change.value.id;
+      void inTurn(() => reportBookChange(event.change));
     }
   });
 }
@@ -380,7 +430,7 @@ async function handleCommand(command) {
         throw new Error('Unknown sidebar action.');
       }
       if (op !== 'state' && active !== undefined) throw new Error('Finish the active editor before changing the book.');
-      const result = await backend.call('sidebar', [{ op, sheet, target: command.target, spread: command.spread, format: command.format }]);
+      const result = await backend.call('sidebar', [{ op, sheet, target: command.target, spread: command.spread, format: command.format, revision: command.revision }]);
       if (result.error) throw new Error(result.error);
       const { sheet: selected, sidebar, changed, revision: mutationRevision, affectedSpreadIDs, history } = result.value;
       setSheets(sidebar);
@@ -404,7 +454,7 @@ async function handleCommand(command) {
       // The state query is a read, so the picker can fill in while a sheet is open.
       if (op === 'switch' && active !== undefined) throw new Error('Finish the active editor before changing the book.');
       const page = command.page === 'left' ? 'left' : command.page === 'right' ? 'right' : undefined;
-      const result = await backend.call('layouts', [{ op, sheet, page, definition: command.definition }]);
+      const result = await backend.call('layouts', [{ op, sheet, page, definition: command.definition, revision: command.revision }]);
       if (result.error) throw new Error(result.error);
       if (op === 'state') {
         return { id, sheet, layouts: result.value, revision: await currentRevision() };
@@ -430,7 +480,8 @@ async function handleCommand(command) {
       if (op !== 'state' && active !== undefined) throw new Error('Finish the active editor before changing the book.');
       const page = command.page === 'left' ? 'left' : command.page === 'right' ? 'right' : undefined;
       const result = await backend.call('inspector', [{ op, sheet, page, key: command.key, value: command.value, scope: command.scope,
-        path: command.path, box: command.box, spread: command.spread, photo: command.photo, attached: command.attached }]);
+        path: command.path, box: command.box, spread: command.spread, photo: command.photo, attached: command.attached,
+        revision: command.revision }]);
       if (result.error) throw new Error(result.error);
       if (op === 'state') {
         return { id, sheet, inspector: result.value, revision: await currentRevision() };
@@ -596,7 +647,7 @@ let summary;
 try {
   await mkdir(outputDirectory, { recursive: true });
   backend = await createNodeBackend();
-  forwardJobEvents();
+  forwardServiceEvents();
   const current = await backend.call('currentProject', []);
   if (current.error || !current.value) throw new Error('Could not read the opened book: ' + (current.error ?? JSON.stringify(current)));
   summary = current.value;
@@ -644,8 +695,7 @@ try {
       protocolWrite(JSON.stringify({ id: null, error: 'Invalid JSON: ' + (error instanceof Error ? error.message : String(error)) }) + '\n');
       continue;
     }
-    const reply = await handleCommand(command);
-    protocolWrite(JSON.stringify(reply) + '\n');
+    await inTurn(async () => { protocolWrite(JSON.stringify(await handleCommand(command)) + '\n'); });
   }
 } finally {
   lines.close();

@@ -9,8 +9,9 @@ tries a copy of an existing book (the original stays untouched), and `node mac/r
 where it is (see [Editing a book in place](#editing-a-book-in-place)). The native shell includes an asset strip,
 sidebar, layout picker and parameter inspector. The strip imports photos, Markdown texts and other files — copied into
 the book or linked to their originals, from its Import… panel, a Finder drop (Option links where the book copies) or
-Apple Photos and Lightroom Classic — and repairs missing linked originals (Retry, Locate…, Locate Folder…). Opening
-and creating books in the app, noticing outside changes, sync and packaging remain open.
+Apple Photos and Lightroom Classic — and repairs missing linked originals (Retry, Locate…, Locate Folder…). It follows
+changes made to the book outside the app (see [Changes from outside](#changes-from-outside)). Opening and creating
+books in the app, sync and packaging remain open.
 
 ```sh
 npm run build        # the editor the app embeds, and the type check of mac/service
@@ -100,7 +101,7 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `service` | The document service: `worker.mjs` (JSON lines with the app), `backend.ts` (the book, through `desktop/project.ts` and `desktop/project-session.ts`), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `sidebar.mjs` drives the app window. |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `sidebar.mjs` drives the app window. |
 | `Tests` | Swift unit tests of the canvas and caches (`swift test --package-path mac`). |
 
 ## Editing a book in place
@@ -118,8 +119,24 @@ path left in the environment, so a check or a plain run never writes a real book
 - Nothing is copied or removed: the service writes what the desktop app would write into a book (its manifests, imported
   files, `assets-meta.json`). Its cache and source cache stay in its own temporary workspace.
 
-There is no folder watcher yet: after a change made outside the app, a save is refused until the book is reloaded. Sync
-proxies of originals that are not on this Mac are not read.
+Sync proxies of originals that are not on this Mac are not read.
+
+## Changes from outside
+
+Another editor saving a text, a sync or an agent editing the template or `project.json` loads the book again, in place
+and in a disposable copy alike. The service uses the desktop app's folder watcher (`desktop/project-watch.ts`), which
+holds the book while it loads, so a command sent meanwhile runs against the reloaded book. Linked originals outside the
+book are watched where they are; photos of Apple Photos and Lightroom Classic are not.
+
+- The embedded editor gets the same changes as Electron's. An open inline editor keeps its typing; if the field it
+  edits changed, or its sheet is gone, it cannot be saved, and leaving it is refused until it is discarded.
+- The app gets an unrequested `changed` line (`service/worker.mjs`) and refreshes the sidebar, previews, Inspector,
+  asset strip and undo state. The live editor stays on its sheet, also when the sheet moved; when the sheet is gone,
+  the one now in its place opens.
+- A book that does not load (a half-written `project.json`, say) shows why in the status bar and keeps the last good
+  sheets; other sheets cannot open until it loads again.
+- A sheet edit chosen before the manifests changed outside is refused ("The book changed…"), since its sheet index
+  may name another sheet now. Undo and Redo start over, as in Electron.
 
 ## How the pieces work together
 
