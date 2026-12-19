@@ -24,10 +24,8 @@ import type { DockTask } from './dock-progress';
 import { RenderUnthrottler, UnthrottledHolds } from './background-throttling';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
-import { watch } from 'node:fs';
-import type { FSWatcher } from 'node:fs';
 import { lstat, mkdtemp, realpath, readdir, rm, stat, mkdir, rename, rmdir } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { channels, desktopScheme, issueText, renderOrigin } from '../src/desktop';
 import type { AgentLeaseReply, BookMenuState, CanvasLayout, ImportRequest, Issue, ProjectChange, ProjectSummary, Result, SyncConflictPrompt, SyncConflictResolution, TaskProgress } from '../src/desktop';
 import { coverInstance, identifier, sheetIdentifier } from '../src/project';
@@ -38,7 +36,7 @@ import { showOpenPanel, showSavePanel } from './save-panel';
 import { proofDensities } from '../src/proof-sheet';
 import type { ProofDensity } from '../src/proof-sheet';
 import { approveNetwork, approvedNetwork, approvedSource, bookTrusted, distrustBook, trustBook } from './source-access';
-import { importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectManifest, renderData } from './project';
+import { importIntoProject, importProvidedPhotos, loadProject, projectSummary, renderData } from './project';
 import type { ImportProgress } from './project';
 import type { OpenProject } from './project';
 import { templateHash } from './template-library';
@@ -48,7 +46,7 @@ import { photosDrop } from './photos-drop';
 import { photosLibrary, photosLibraryOf } from './photos-library';
 import type { PhotosAccess } from './photos-library';
 import { bundledFontNames } from './fonts';
-import { captureBookStateRevision, isProjectInputPath, quietReloadPath } from './revisions';
+import { captureBookStateRevision } from './revisions';
 import type { ProjectInputIndex } from './revisions';
 import { checkProject } from './check';
 import { checkTemplateTypes } from './typecheck';
@@ -61,7 +59,7 @@ import type { AgentWriteSync } from './agent-sync';
 import type { McpClientSession } from './mcp-connection';
 import { AuthoringQueue } from './authoring-queue';
 import { authoringErrorResult } from './authoring-errors';
-import { ImportReceipts } from './import-receipts';
+import { ProjectWatcher } from './project-watch';
 import { locateInChosenFolders, relocateSource, renameSource, saveDocumentCopy } from './source-actions';
 import { renamedOriginal } from './renamed-originals';
 import type { CopyOptions } from './source-actions';
@@ -122,14 +120,6 @@ export class BookBusyError extends Error {
 /** This Mac's name as other Macs see it in "never uploaded from …": its network name without `.local`. */
 export function macName() { return hostname().replace(/\.local$/i, '').slice(0, 100) || undefined; }
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : 'ImageFlow could not complete the request.'; }
-async function fingerprint(path: string) {
-  try {
-    const info = await stat(path, { bigint: true });
-    return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
-  } catch {
-    return '';
-  }
-}
 
 
 /** A window owns its writer, history, watchers, jobs and agent queue until all work has settled. */
@@ -217,19 +207,28 @@ export class DocumentSession {
   private exportJob?: AbortController;
   private checkJob?: AbortController;
   private checkJobs = new Set<AbortController>();
-  private watcher?: FSWatcher;
+  // Outside changes of the book folder (project-watch.ts). Its reloads hold the book, and tell only this window.
+  private readonly projectWatch = new ProjectWatcher({
+    revision: () => this.active,
+    closing: () => this.closing,
+    gone: () => this.window.isDestroyed(),
+    busy: () => this.busy,
+    claim: () => { this.busy = true; return () => { this.busy = false; }; },
+    inputs: () => this.projectSession?.inputs,
+    load: (folder) => loadProject(folder, this.cache),
+    adopt: (book) => this.activate(book, true),
+    notify: (change) => {
+      this.trackChangeThrottle(change);
+      this.window?.webContents.send(channels.changed, change);
+    },
+    templateChanged: () => { if (!this.syncing && !this.closing) this.autoSync.savedSoon(); },
+  });
   private linkedWatch?: { signature: string; stop: () => void };
   private linkedGeneration = 0;
   // `photos`: nothing but photos without a file changed, or their previews came.
   private linkedReloadPending: false | 'files' | 'photos' = false;
   private linkedReloading = false;
   private linkedRetry?: ReturnType<typeof setTimeout>;
-  private reloadTimer?: ReturnType<typeof setTimeout>;
-  // Changes the folder watcher saw that no reload has read yet. They outlast a pause of the watcher, such as a sync's.
-  private observedChanges = new Set<string>();
-  // The editor was told that the book is building after its files changed, and waits for that reload's book or error.
-  private reloadAnnounced = false;
-  private importedWrites = new ImportReceipts();
   private agentLeases = new Map<string, (reply: AgentLeaseReply) => void>();
   private conflictPrompts = new Map<string, (reply: SyncConflictResolution | undefined) => void>();
   private renderIds = new Set<string>();
@@ -349,7 +348,7 @@ export class DocumentSession {
     this.previewSource(book.folder);
     this.guardNavigation(window);
     // Watch from the moment the book was read, so edits made while the editor is still loading are not missed.
-    this.watchProject(book);
+    this.projectWatch.watch(book.folder);
   }
   /** Publishes the first revision once the editor can receive it; reloads seen before then wait for it. */
   start() {
@@ -445,15 +444,15 @@ export class DocumentSession {
   }
   async relocate(folder: string) {
     if (this.unlockProject && !await this.unlockProject.tryRelocate(folder)) throw new Error('Could not verify the moved book’s writer lock.');
-    this.stopWatch();
+    this.projectWatch.stop();
     // The old folder's facts are written and released before the directory is gone from under them.
     await AssetFacts.release(this.book.folder).catch(() => {});
     this.projectSession.relocate(folder);
     this.projectSession.book = { ...this.book, folder };
     this.previewSource(await realpath(folder));
-    const next = await this.loadedInPause(folder);
+    const next = await this.projectWatch.loadedInPause(folder);
     this.notify({ value: this.activate(next, true) });
-    this.watchProject(next);
+    this.projectWatch.watch(next.folder);
   }
   async moveTo(destination: string) {
     const original = this.book.folder;
@@ -473,19 +472,19 @@ export class DocumentSession {
         release = await acquireProjectLock(copied);
         this.previewSource(await realpath(copied));
         const next = await loadProject(copied, this.cache, false);
-        this.stopWatch();
+        this.projectWatch.stop();
         // The copy is the book now: what the watcher saw in the original is in it, or gone with it.
-        this.observedChanges.clear();
+        this.projectWatch.forgetChanges();
         await shell.trashItem(original);
         await this.unlockProject?.();
         this.unlockProject = release; release = undefined;
         this.projectSession.relocate(copied);
-        this.notify({ value: this.activate(next) }); this.watchProject(next);
+        this.notify({ value: this.activate(next) }); this.projectWatch.watch(next.folder);
       } catch (error) {
         await AssetFacts.release(copied).catch(() => {});
         if (release) { await release(); await rm(copied, { recursive: true, force: true }); }
         this.previewSource(this.book.folder);
-        this.watchProject(this.book);
+        this.projectWatch.watch(this.book.folder);
         throw error;
       }
       return;
@@ -516,14 +515,14 @@ export class DocumentSession {
       // Syncing turns on only once the sync holds the book: one that finds it busy changes nothing.
       if (options.remoteId) await startSyncing(this.book.folder, options.remoteId, { unless: options.unless });
       // What a pull changes: the book state, or (photos only) the commit this Mac last synced.
-      // Captured before pausing the watcher so writes during the pause (or just before stopWatch(), before macOS
+      // Captured before pausing the watcher so writes during the pause (or just before the watcher stops, before macOS
       // FSEvents delivers them) are still detected when a non-pull sync resumes watching.
       const mark = async () => ({
         revision: await captureBookStateRevision(this.book.folder).catch(() => ''),
         commit: (await readSyncState(this.book.folder).catch(() => undefined))?.lastSynced?.commitId ?? '',
       });
       const before = await mark();
-      this.stopWatch();
+      this.projectWatch.stop();
       try {
         // Tests of automatic sync stand in for a slow remote (`IMAGEFLOW_SYNC_TEST_SLOW_MS`, development builds only).
         const slow = DocumentSession.automaticSyncDelay;
@@ -538,7 +537,7 @@ export class DocumentSession {
           cover: this.cover, device: macName(),
           fastForwardOnly: options.fastForwardOnly, pushOnly: options.pushOnly, signal: options.signal, ahead: options.ahead, beforeApply: options.beforeApply });
         if (outcome.changed) {
-          this.notify({ value: this.activate(await this.loadedInPause(), 'sync-pull') });
+          this.notify({ value: this.activate(await this.projectWatch.loadedInPause(this.book.folder), 'sync-pull') });
         } else {
           const [after, diskTemplateHash] = await Promise.all([
             mark(),
@@ -546,8 +545,7 @@ export class DocumentSession {
           ]);
           if ((before.revision && after.revision !== before.revision)
             || (this.book.templateHash && diskTemplateHash !== this.book.templateHash)) {
-            this.projectSession?.inputs?.invalidate();
-            this.observedChanges.add('template');
+            this.projectWatch.changedUnseen();
           }
         }
         return outcome;
@@ -561,14 +559,13 @@ export class DocumentSession {
           templateHash(join(this.book.folder, 'template')).catch(() => undefined),
         ]);
         if (after.revision !== before.revision || after.commit !== before.commit) {
-          const next = await this.loadedInPause().catch(() => undefined);
+          const next = await this.projectWatch.loadedInPause(this.book.folder).catch(() => undefined);
           if (next) this.notify({ value: this.activate(next, after.commit !== before.commit ? 'sync-pull' : true) });
         } else if (this.book.templateHash && diskTemplateHash !== this.book.templateHash) {
-          this.projectSession?.inputs?.invalidate();
-          this.observedChanges.add('template');
+          this.projectWatch.changedUnseen();
         }
         throw error;
-      } finally { this.watchProject(this.book); }
+      } finally { this.projectWatch.watch(this.book.folder); }
     });
   }
   private async chooseTip(tips: CommitHeader[]) {
@@ -1097,9 +1094,9 @@ export class DocumentSession {
         // stored under it.
         if (!this.book.project.bookId && !automatic?.pushOnly) {
           await this.hold(async () => {
-            this.stopWatch();
-            try { if (await ensureBookId(this.book.folder)) this.notify({ value: this.activate(await this.loadedInPause(), true) }); }
-            finally { this.watchProject(this.book); }
+            this.projectWatch.stop();
+            try { if (await ensureBookId(this.book.folder)) this.notify({ value: this.activate(await this.projectWatch.loadedInPause(this.book.folder), true) }); }
+            finally { this.projectWatch.watch(this.book.folder); }
           });
         }
         this.sendingTask = this.sendAhead(connection, run, automatic?.signal ?? resolve?.signal);
@@ -1337,12 +1334,12 @@ export class DocumentSession {
     await this.whenIdle();
     // Rejects with the service's own error, so an untrusted book is an `UntrustedBookError` the app asks about.
     const { reverted } = await this.hold(async () => {
-      this.stopWatch();
+      this.projectWatch.stop();
       try {
         const result = await service.syncAgain(this.book.folder, options);
-        this.notify({ value: this.activate(await this.loadedInPause(), true) });
+        this.notify({ value: this.activate(await this.projectWatch.loadedInPause(this.book.folder), true) });
         return result;
-      } finally { this.watchProject(this.book); }
+      } finally { this.projectWatch.watch(this.book.folder); }
     });
     // Photos whose newer originals were only in the deleted book go back to the files this Mac has.
     if (reverted && !this.window.isDestroyed()) this.window.webContents.send(channels.appNotice, (reverted === 1 ? '1 photo shows' : reverted + ' photos show') +
@@ -1357,11 +1354,11 @@ export class DocumentSession {
     await this.settleSync();
     await this.whenIdle();
     await this.hold(async () => {
-      this.stopWatch();
+      this.projectWatch.stop();
       try {
         await newLineage(this.book.folder);
-        this.notify({ value: this.activate(await this.loadedInPause(), true) });
-      } finally { this.watchProject(this.book); }
+        this.notify({ value: this.activate(await this.projectWatch.loadedInPause(this.book.folder), true) });
+      } finally { this.projectWatch.watch(this.book.folder); }
     });
     await this.refreshSync();
   }
@@ -1423,12 +1420,12 @@ export class DocumentSession {
       }
       if (staged.length) {
         const place = async () => {
-          this.stopWatch();
+          this.projectWatch.stop();
           try {
             const ids = await placeOriginals(this.book.folder, staged);
-            if (ids.length) this.notify({ value: this.activate(await this.loadedInPause(), true) });
+            if (ids.length) this.notify({ value: this.activate(await this.projectWatch.loadedInPause(this.book.folder), true) });
             return ids;
-          } finally { this.watchProject(this.book); }
+          } finally { this.projectWatch.watch(this.book.folder); }
         };
         // Placing never stops an automatic sync (as an edit does): it waited for the book to be free.
         const result: Result<string[]> = automatic ? await this.hold(place).then((value) => ({ value }), (error: unknown) => ({ error: errorMessage(error) })) : await this.run(place);
@@ -1455,7 +1452,7 @@ export class DocumentSession {
     this.photoEpoch++;
     const next = await loadProject(this.book.folder, this.cache);
     const summary = this.activate(next, true);
-    if (!this.watcher) this.watchProject(next);
+    if (!this.projectWatch.watching) this.projectWatch.watch(next.folder);
     return summary;
   }
   // The window's reply crosses IPC: anything but true or a well-formed editor counts as a plain refusal.
@@ -1579,9 +1576,7 @@ export class DocumentSession {
     releaseDocumentRenderWindows(this.photoScope);
     this.renderThrottle.clear();
     for (const viewer of this.viewers) if (!viewer.isDestroyed()) viewer.close();
-    this.stopWatch();
-    this.observedChanges.clear();
-    this.importedWrites.clear();
+    this.projectWatch.discard();
     clearTimeout(this.linkedRetry);
     clearTimeout(this.syncTimer);
     this.firstSync.stop();
@@ -1670,8 +1665,7 @@ export class DocumentSession {
     this.active = { id, book };
     // Keep a covered editor unthrottled until its book frame settles this revision (#235).
     this.renderThrottle.expectRevision(id);
-    // Any book published ends the reload the editor was told of: it adopts this one.
-    this.reloadAnnounced = false;
+    this.projectWatch.published();
     // The editor keeps its last ready frames while newer candidates render. Those frames still request lazy photos.
     const retained = new Set([id, previous?.id]);
     for (const window of [this.window, ...this.viewers]) {
@@ -2111,162 +2105,12 @@ export class DocumentSession {
   async trashLeftovers(paths: readonly string[], open: readonly string[]) {
     const gone = (await this.leftovers(open)).filter(({ path }) => paths.includes(path));
     // Nothing of the book changes, so the watcher need not load it again.
-    this.stopWatch();
+    this.projectWatch.stop();
     let trashed = 0;
     try { for (const { path } of gone) { await shell.trashItem(join(this.book.folder, path)); trashed++; } }
-    finally { this.watchProject(this.book); }
+    finally { this.projectWatch.watch(this.book.folder); }
     return trashed;
   }
-
-  /**
-   * Stops the folder watcher. What it saw and no reload has read yet is kept, with the receipts of the app's own
-   * imports among it, as is a reload the editor waits for: the next `watchProject`, after a pause such as a sync's,
-   * reads them (#414). A book loaded during the pause takes them in (`loadedInPause`). Changes made during the pause
-   * itself are not seen.
-   */
-  stopWatch() {
-    clearTimeout(this.reloadTimer);
-    this.watcher?.close();
-    this.watcher = undefined;
-  }
-  /**
-   * The book as it is on disk now, loaded while the watcher is paused: every change it saw before the pause is in
-   * it, so none is read again once it watches again.
-   */
-  private async loadedInPause(folder = this.book.folder) {
-    const book = await loadProject(folder, this.cache);
-    this.observedChanges.clear();
-    return book;
-  }
-
-  watchProject(book: OpenProject) {
-    this.stopWatch();
-    const folder = book.folder;
-    const inputs = this.projectSession?.inputs;
-    let checkingChanges = false;
-    // After a failed reload the editor shows an error, so a revert to the bytes it last loaded must still reload.
-    let reloadFailed = false;
-    const scheduleReload = (delay = 220) => {
-      clearTimeout(this.reloadTimer);
-      this.reloadTimer = setTimeout(reload, delay);
-    }
-    const reload = () => {
-      // Changes seen while the editor is still opening are reloaded once it shows the book.
-      if (!this.active && !this.closing) {
-        scheduleReload(250);
-        return;
-      }
-      const current = this.active;
-      const owner = this.window;
-      if (current?.book.folder !== folder || !owner || (!this.observedChanges.size && !this.reloadAnnounced)) return;
-      if (this.busy || checkingChanges) {
-        scheduleReload(250);
-        return;
-      }
-      const runningWatcher = this.watcher;
-      const watching = () => !owner.isDestroyed() && this.watcher === runningWatcher;
-      const notify = (change: ProjectChange) => {
-        if (watching()) {
-          this.trackChangeThrottle(change);
-          owner.webContents.send(channels.changed, change);
-        }
-      };
-      const files = [...this.observedChanges];
-      this.observedChanges.clear();
-      checkingChanges = true;
-      void (async () => {
-        const external = await Promise.all(files.map(async (file) => {
-          if (file === 'project.json' || file === 'photos.json') {
-            // The event may arrive after an in-app save or manual reload already adopted these exact bytes.
-            const source = await readProjectManifest(folder, file).catch(() => undefined);
-            return !source || !current.book.manifests[file].equals(source);
-          }
-          const imported = this.importedWrites.get(file);
-          return !imported || await fingerprint(join(folder, file)) !== imported;
-        }));
-        // The watcher was paused meanwhile, as by a sync: the one after it reads these files.
-        if (!watching()) { for (const file of files) this.observedChanges.add(file); return; }
-        // Comparing receipts must not block edits. Recheck the events if an edit started or changed the active book.
-        if (this.busy || this.active !== current) {
-          for (const file of files) this.observedChanges.add(file);
-          scheduleReload(250);
-          return;
-        }
-        for (const [i, file] of files.entries()) {
-          if (!external[i]) {
-            const receipt = this.importedWrites.get(file);
-            if (receipt) {
-              this.importedWrites.consume(file, receipt);
-              if (this.observedChanges.has(file)) this.importedWrites.observe(file);
-            }
-          }
-        }
-        // A reload the editor was told of ends with a book, even when what is on disk now is what it shows.
-        if (!external.some(Boolean) && !reloadFailed && !this.reloadAnnounced) return;
-        this.busy = true;
-        try {
-          // Texts, photos and files changed on their own (a text saved in another editor, say) leave the book's
-          // structure as it was: the editor keeps its controls as they are while it renders them (quiet).
-          const quiet = !reloadFailed && files.every((file, i) => !external[i] || quietReloadPath(file));
-          notify({ building: true, ...(quiet ? { quiet } : {}) });
-          this.reloadAnnounced = true;
-          const next = await loadProject(folder, this.cache).then((book) => ({ book }), (error: unknown) => ({ error: errorMessage(error) }));
-          if (!watching()) { for (const [i, file] of files.entries()) if (external[i]) this.observedChanges.add(file); return; }
-          // The editor was told the book is building, so the build must end with a revision or an error. A revision
-          // published meanwhile (for example once network access was updated) did not see these files: read them again.
-          if (this.active !== current || this.observedChanges.size) {
-            // A newer edit arrived during the build. The debounced reload reads it and resolves the building state.
-            for (const [i, file] of files.entries()) if (external[i]) this.observedChanges.add(file);
-            scheduleReload(250);
-            return;
-          }
-          for (const [i, file] of files.entries()) if (external[i]) this.importedWrites.delete(file);
-          reloadFailed = 'error' in next;
-          if ('error' in next) this.reloadAnnounced = false;
-          notify('error' in next ? { error: next.error } : { value: this.activate(next.book, true) });
-          if (!('error' in next) && !this.syncing && !this.closing && files.some((file, i) => external[i] && (file === 'template' || file.startsWith('template/')))) {
-            this.autoSync.savedSoon();
-          }
-        } finally {
-          this.busy = false;
-        }
-      })().catch((error: unknown) => {
-        this.reloadAnnounced = false;
-        notify({ error: errorMessage(error) });
-      }).finally(() => { checkingChanges = false; });
-    }
-    try {
-      const installed = watch(folder, { recursive: true }, (_event, file) => {
-        if (this.watcher !== installed || this.projectSession?.inputs !== inputs) return;
-        if (!file) {
-          inputs?.invalidate();
-          this.observedChanges.add('template');
-          scheduleReload();
-          return;
-        }
-        if (!isProjectInputPath(file)) return;
-        inputs?.invalidate(file);
-        this.importedWrites.observe(file);
-        this.observedChanges.add(file);
-        scheduleReload();
-      });
-      this.watcher = installed;
-      // What the watcher before this one saw and no reload read, or a reload the editor still waits for (#414).
-      if (this.observedChanges.size || this.reloadAnnounced) scheduleReload();
-      installed.on('error', (error) => {
-        if (this.watcher !== installed) return;
-        inputs?.invalidate();
-        this.renderThrottle.clear();
-        this.window?.webContents.send(channels.changed, { error: 'Book watcher stopped. ' + error.message });
-        this.stopWatch();
-      });
-    } catch (error) {
-      inputs?.invalidate();
-      this.renderThrottle.clear();
-      this.window?.webContents.send(channels.changed, { error: 'Book watcher could not start. ' + errorMessage(error) });
-    }
-  }
-
 
   currentBook(id: string) {
     if (!this.active || this.active.id !== id) throw new StaleBookError();
@@ -2359,8 +2203,7 @@ export class DocumentSession {
     } finally { dock?.finish(); }
     const { book: next, imported, copied, createdDirectories, counts } = importedResult;
     for (const file of [...createdDirectories, ...copied]) {
-      const path = relative(book.folder, file);
-      this.importedWrites.set(path, await fingerprint(file), this.observedChanges.has(path));
+      await this.projectWatch.recordWrite(book.folder, file);
     }
     if (!imported.length || next === book) return { summary: this.summary, imported, counts };
     if (owner.isDestroyed()) return null;
