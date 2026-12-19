@@ -266,6 +266,7 @@ defineTemplate({ id: 'travel', version: '2.0.0', contract: 1, … })
 | `cover-text` | Markdown boxes in cover layouts, drawn with `ctx.MarkdownBox`: a text such as a flap text that starts and ends on the cover, assigned and checked as on a page; `cover: true` on its placement in `ctx.book.texts` ([Texts on the cover](#texts-on-the-cover)). |
 | `memoize` | `memoize(fn)`: cache a pure calculation with primitive arguments; frozen results, bounded and cleared when the template changes ([Caching expensive calculations](#caching-expensive-calculations)). |
 | `layout-family-choices` | `picker.choices` on a layout family: one app-drawn segmented choice per variant tag, for variants told apart by several tags ([Layout families](#layout-families)). Needed in `requires` only when the picker has no `component`: `component` with `choices` loads on every build, since a 1.0 build ignores `choices` beside a component (with a harmless warning, see [Layout families](#layout-families)). |
+| `cover-box-bar` | `bar` on a box of a cover layout: the parameters its edit bar shows ([Editing UI](#what-the-edit-bar-shows-bar)). A 1.0 build rejects the key there, so such a template lists it; `bar` anywhere else needs no entry. |
 | `picker-components` | A host surface: the app draws a family's `picker.component`. A host without it is to draw the family's `choices` instead, or to show one variant when it declares none ([Editing UI](#what-the-template-owns-and-what-the-app-draws)). |
 | `panel-editors` | A host surface: the app shows custom element and document editors in its panel, including the panel fallback of `presentation: 'inline'` editors. A host without it is to show the parameters an editor owns as generated controls ([Editing UI](#what-the-template-owns-and-what-the-app-draws)). |
 
@@ -610,7 +611,7 @@ dayByDay: spread({
 dayByDayPage: page({ label: 'Days', boxes: { days: dayPhotos(36) }, render: … }),
 ```
 
-- **Declaration.** `box.photoSet(label, { min, max, parameters, controls })`. `min` and `max` are optional whole numbers, at least 0, and `min` must not exceed `max`. Without `max` the set takes any number of photos.
+- **Declaration.** `box.photoSet(label, { min, max, parameters, controls, bar })`. `min` and `max` are optional whole numbers, at least 0, and `min` must not exceed `max`. Without `max` the set takes any number of photos.
 - **Items.** `ctx.boxes.days.items` lists the items the layout shows, in their saved order: each has its key `id`, its `photo` (`null` when the photo is missing) and `params`. The order is the user's; sort the items in the render, as the starter sorts by `photo.captured`, when the layout has an order of its own. A set without items has `items: []`.
 - **Drawing.** Draw each item once, with `<ctx.PhotoBox id="days" item={item.id} />`, and its caption with `<ctx.Caption box="days" item={item.id} />`. An item is a photo box in every other way: it is selected, cropped, dragged and checked like one, and its crop belongs to the layout, as a box's does. A set item drawn twice or not at all fails the render, as a box does.
 - **Where photos go in.** `<ctx.PhotoSetTarget id="days" rect={…} />` marks a place where dropped photos join the set. It is drawn on the canvas only, as a drop target with "Drop photos"; layout previews show a photo glyph there, and thumbnails, the Book check and export draw nothing. Give it a place that stays free, such as the space after the last row, so a set always has one, and the whole free area while the set is empty. A drop on any item of the set adds to the set as well, and never replaces the item.
@@ -1457,6 +1458,26 @@ Saved data and its editing UI are separate. Parameters declare what is saved: ID
    - Controls that can hide themselves for good load with a `declaration-control-cycle` warning in the Book check: a control inside a group shown only depending on that control (a group shown while `show` is on that contains `show`), or controls whose conditions depend on each other (A shown only when B is on, B only when A is on). For layout (spread) parameters, the warning is given per spread: a spread that marks one of them on the page with `ctx.edit` or `ctx.Text` gets none, since that node's popover always shows it, while another spread of the same layout that marks none of them (for example because its values hide the marked node) gets the warning on itself. Marking a box's or element's own parameter does not count: its popover follows the same `controls` and conditions. For document parameters, the warning is dropped when any spread marks one of the cycle's parameters as `document.<id>`, since that node's popover shows it from any page.
 3. **A custom editor** for an element, below.
 
+#### What the edit bar shows: `bar`
+
+The edit bar is the toolbar under the page: a selected photo's, a Markdown box's, and an element's inline editor. A box's bar shows the first four parameters that fit a row (switches, numbers, and choices of up to four) and keeps the others under **More settings**. `bar` chooses and orders them instead, on a box or an element, beside `controls`:
+
+```tsx
+hero: box.photo('Photo', frame.parameters, { controls: frame.controls, bar: ['shape', 'frameStroke'] }),
+body: box.markdown('Story', { parameters: { columns }, bar: ['columns'] }),
+phones: box.photoSet('Phone photos', { parameters: { caption }, bar: [] }),
+elements: { map: { label: 'Map', parameters: mapParameters, bar: ['style'], editor } },
+```
+
+- The named parameters show in the row in that order, also one that `controls` puts in a group. Every other parameter goes under **More settings** in its usual order, with the groups and conditions of `controls`. `bar: []` shows none in the row. Without `bar`, nothing changes.
+- A named parameter is skipped while `when` hides it.
+- `bar` is about the declaring box's or element's own parameters. Others that a node marks on it, such as a layout setting shown in a caption, follow the usual rule: in a photo's toolbar in a row of their own, and in a Markdown box's bar in the room `bar` leaves.
+- **A box's row** holds four controls, and only those that fit it. A named string, list, date, colour, file or long choice stays under **More settings**, as does every name after the fourth that shows; the Book check reports both as `declaration-bar-ignored`.
+- **An element's bar** already shows every generated control, of any type and number. With `bar` it shows the named ones and puts the rest under **More settings**. Only an element with an inline editor has a bar: on any other element `bar` has no effect, and the Book check says so. A document editor's bar shows no generated controls, so document editors take no `bar`.
+- `bar` changes no control's existence: a name `controls` leaves out shows nowhere (`declaration-bar-ignored`). The panel and the popover ignore `bar`.
+- The authoring types check the names. Loading the template reports unknown or repeated names and a parameter the element's custom editor owns, as for `controls`.
+- A `bar` on a **cover layout's box** needs `requires: ['cover-box-bar']`; nowhere else does it need an entry ([compatibility](#the-edit-bars-parameters-bar)).
+
 Presentation uses the export artwork path (`ctx.mode === 'export'`), including final text flow and crop geometry. Templates should omit editing scaffolding there, just as for PDF output.
 
 Photo capture time, location and camera are described under [Photo metadata](#photo-metadata). The editor's photo views also sort and group photos that have no EXIF capture time by their file's modification time, shown as an estimate; that estimate is editor-only and never reaches templates. Photo views compare camera wall times as shot, and show estimated modification times in the computer's local timezone, so mixed cameras and file dates group consistently. Sorting and grouping are per-book view preferences and do not change the rendered book.
@@ -1501,7 +1522,7 @@ elements: { grid: {
 
 - **Opening it:** clicking the element opens a non-modal panel, and so does the element's entry in the sidebar's list. With `presentation: 'inline'` it opens [on the page](#editing-on-the-page) instead.
 - **Layout parameters with it:** a task can need a layout (spread) parameter too, such as a title shown with a calendar. List those in `spread`: `editor: { parameters: ['month', 'marked'], spread: ['title'], component }`. The editor reads all layout parameters as `spread`, changes the listed ones with `setSpread(changes)` or `<Control parameter="title" scope="spread" />`, and applies those changes immediately. They stay layout parameters: saved data, MCP's `set_parameter` and other layouts that declare them are unchanged; only where they are edited moves. A listed parameter gets no sidebar control and may not appear in the layout's `controls`; each one belongs to one editor. Document settings stay read-only to element editors; a [document editor](#document-editors) edits them. Included in the contract-1 baseline.
-- **One editor for the element:** parameters the editor lists are edited only by it. The element's other parameters appear below it as generated controls (arranged by the element's `controls`). Both apply valid changes as they happen; the editor's `values` follow the generated controls too. Clicking × or outside the panel first applies anything still being typed in the editor's frame, including in `<Control>` fields. If the editor fails while applying, or does not answer within a few seconds, the panel stays open with an error; after a timeout, × closes it directly. Changes already applied remain saved.
+- **One editor for the element:** parameters the editor lists are edited only by it. The element's other parameters appear below it as generated controls (arranged by the element's `controls`; in the bar of an inline editor, its [`bar`](#what-the-edit-bar-shows-bar) chooses which show in the row). Both apply valid changes as they happen; the editor's `values` follow the generated controls too. Clicking × or outside the panel first applies anything still being typed in the editor's frame, including in `<Control>` fields. If the editor fails while applying, or does not answer within a few seconds, the panel stays open with an error; after a timeout, × closes it directly. Changes already applied remain saved.
 - **Typed props:** `ElementEditorProps<P, K, D, S, SK>` types the props from the element's parameters `P`, the IDs the editor lists `K`, optionally the template's document parameters `D`, the layout parameters `S`, and the layout IDs the editor lists `SK`. `spread`, `setSpread` and `Control` with `scope="spread"` use those layout types and owned IDs. `values` and `document` then have each parameter's type (an enum's options, a number, a string), `set` accepts only the editor's own parameters with values of their type, and `Control` only the editor's own parameters, so `set({ zoon: 2 })`, `set({ size: 'huge' })` for an enum without that option, or `<Control parameter="opacity" />` for a parameter the generated controls edit fail type checking. An editor typed for other parameters than its declaration lists fails too. Declare the parameters as a constant to write `typeof calendar`; an editor written inline in `editor.component` is not typed from the declaration, so annotate its props the same way. `ElementEditorProps` without type arguments keeps the untyped props.
 - **Sandbox:** the component runs in a frame on the render origin with the template's CSS, like the book previews. It receives `values` (all of the element's parameters, with the draft applied), `set(changes)`, `spread` and `setSpread(changes)` (above), `document`, `format`, `readOnly`, `commit()`, `cancel()`, `Control` and `importFile`. It cannot change project data itself.
 - **ImageFlow's controls inside:** `<Control parameter="track" />` draws the app's own control for one of the editor's parameters, bound to the draft: the same field, slider, choice or file chooser (with import) as the generated controls, with their validation and accessibility, in the editor's appearance. Compose it with your own UI instead of rebuilding file handling or form controls. `label` overrides the parameter's label. For a choice that is not one parameter, [`<Choice>`](#app-controls) draws the app's segmented control.
@@ -1851,6 +1872,7 @@ Book check, PDF export and `check_book` report findings with stable kebab-case c
 | `declaration-document-mismatch` | A `spreadFor` layout expects document parameters the template does not match. |
 | `declaration-control-missing` | `controls` references a parameter ID not declared in that scope. |
 | `declaration-control-cycle` | `controls` `when` conditions form a cycle. |
+| `declaration-bar-ignored` | A box's or element's `bar` names a parameter its edit bar does not show in the row (it cannot draw it, it is the fifth or later, or `controls` leaves it out), or the element has no inline editor and so no bar ([`bar`](#what-the-edit-bar-shows-bar)). |
 | `declaration-ends-missing` | A `single-pages` format has no layout allowed on a book end. |
 | `declaration-span-unused` | A declared layout's `span` cannot be used in any format of the template. |
 | `declaration-picker-component-only` | A layout family's picker is a component with no `choices`, so an app that draws its own controls could show only one variant of it. |
@@ -2077,6 +2099,19 @@ Controls in the app's panel are declared by the template and drawn by the app; a
 The form that works on every build is a `component` with `choices` beside it (one axis for a single tag). A 1.0 build ignores the extra key and draws the component, so the template needs no `requires` entry. That build shows the warning `declaration-unknown-property`, "layoutFamilies → *family* → picker: ImageFlow does not know property choices and ignores it", with the suggestion "Rename choices to choice". The warning is harmless. Do not follow the suggestion: 1.0 accepts exactly one of `choice` and `component`, so a template with both fails to load there, and this build rejects the pair as well. A picker of `component` with `choice` is not valid on any build.
 
 The names `picker-components` and `panel-editors` do not exist in 1.0's capability list, although a 1.0 build draws components and editors. `requires: ['picker-components']` (or `'panel-editors'`) therefore makes every 1.0 build refuse the template, and `capabilities.includes('picker-components')` is `false` on one. Declare the fallback instead and list a surface in `requires` only when the template cannot work without it and 1.0 builds may refuse it. To adapt at run time, treat a missing name on a build that predates the names as unknown, not as a host that lacks the surface. A build that lists `layout-family-choices` knows the surface names, so the test is `!capabilities.includes('layout-family-choices') || capabilities.includes('picker-components')` (the same for `panel-editors`).
+
+### The edit bar's parameters (`bar`)
+
+`bar` on a box or element ([Editing UI](#what-the-edit-bar-shows-bar)) is an addition after 1.0. Contract 1 is unchanged, a template without `bar` behaves as before, and no book data is involved. What a 1.0 build does with a template that declares it depends on where it is:
+
+| `bar` on | A 1.0 build | `requires` |
+| --- | --- | --- |
+| A photo or Markdown box of a spread or page layout | Loads and shows its first four. A box written as an object gets `declaration-unknown-property` for `bar`; `box.photo`, `box.markdown` and `box.photoSet` of 1.0 drop the option without a warning. | None |
+| A photo set | The same | None |
+| An element, of a spread, page or cover layout | Loads with `declaration-unknown-property`; its element bar shows every control. | None |
+| A box of a cover layout | Refuses a box written as an object, as an unknown key. | `'cover-box-bar'`, which makes 1.0 say that the template is for a newer ImageFlow |
+
+The entry is required on a cover box however the box is written, so a template with one does not load on 1.0.
 
 ### Preview limitations
 

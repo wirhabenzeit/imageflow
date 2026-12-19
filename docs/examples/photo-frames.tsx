@@ -10,7 +10,8 @@ const format = printFormat({
 
 // A treatment is ordinary template code: the parameters it reads and a callback that draws the photo. The parameters
 // join the box's own, so they appear in the photo toolbar next to Replace and Crop; `controls` shows only the chosen
-// shape's settings. Box parameters share one namespace per box, so treatment parameters carry a prefix.
+// shape's settings, and `bar` keeps the line width in the toolbar's row although it sits in a group. Box parameters
+// share one namespace per box, so treatment parameters carry a prefix.
 const frame = {
   parameters: {
     shape: p.enum({ label: 'Shape', default: 'arch', options: { none: 'None', arch: 'Arch', circle: 'Circle' } }),
@@ -18,6 +19,7 @@ const frame = {
     frameColor: p.color({ label: 'Line colour', default: '#f4efe6' }),
   },
   controls: ['shape', { group: 'Line', when: { shape: ['arch', 'circle'] }, controls: ['frameStroke', 'frameColor'] }] as const,
+  bar: ['shape', 'frameStroke'] as const,
   // The callback works in the box's CSS pixels. It draws the whole photo at `photo.image`, which is where the host's
   // crop puts it, and clips it with the shape; the box clips everything to its own rectangle. Typed against the
   // parameters it reads, so using it on a box without them fails type checking.
@@ -45,8 +47,8 @@ export default defineTemplate({
     pair: spread({
       label: 'Two framed photos',
       boxes: {
-        left: box.photo('Left photo', frame.parameters, { controls: frame.controls }),
-        right: box.photo('Right photo', frame.parameters, { controls: frame.controls }),
+        left: box.photo('Left photo', frame.parameters, { controls: frame.controls, bar: frame.bar }),
+        right: box.photo('Right photo', frame.parameters, { controls: frame.controls, bar: frame.bar }),
       },
       render: (ctx) => {
         const left = ctx.geometry.inset(ctx.geometry.page('left', 'safe'), { top: 20, bottom: 20 });

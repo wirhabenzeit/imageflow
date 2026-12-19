@@ -53,6 +53,7 @@ Without the MCP server, type-check with the template's generated `.imageflow-sdk
 | Open a parameter popover by clicking rendered text | `ctx.edit(...paths)` | [click-to-edit](references/click-to-edit.md) |
 | Build a table of contents or refer to another spread | `anchors`, `ctx.book` | [anchors-and-index](references/anchors-and-index.md) |
 | Arrange, group or hide generated controls | `controls`, `when` | [editing-ui](references/editing-ui.md) |
+| Choose what a box's or element's edit bar shows | `bar: ['fit', 'caption']` | [editing-ui](references/editing-ui.md) |
 | Write a custom editor for an element (calendar days, map pan) | `editor: { component }`, `ElementEditorProps` | [element-editors](references/element-editors.md) |
 | Write a custom editor for book-wide values | template-level `editors`, `DocumentEditorProps` | [document-editors](references/document-editors.md) |
 | Show an editor on the page instead of the panel | `presentation: 'inline'` | [editing-on-the-page](references/editing-on-the-page.md) |

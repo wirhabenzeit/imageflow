@@ -41,6 +41,7 @@ Book check, PDF export and `check_book` report findings with stable kebab-case c
 | `declaration-document-mismatch` | A `spreadFor` layout expects document parameters the template does not match. |
 | `declaration-control-missing` | `controls` references a parameter ID not declared in that scope. |
 | `declaration-control-cycle` | `controls` `when` conditions form a cycle. |
+| `declaration-bar-ignored` | A box's or element's `bar` names a parameter its edit bar does not show in the row (it cannot draw it, it is the fifth or later, or `controls` leaves it out), or the element has no inline editor and so no bar ([`bar`](editing-ui.md#what-the-edit-bar-shows-bar)). |
 | `declaration-ends-missing` | A `single-pages` format has no layout allowed on a book end. |
 | `declaration-span-unused` | A declared layout's `span` cannot be used in any format of the template. |
 | `declaration-picker-component-only` | A layout family's picker is a component with no `choices`, so an app that draws its own controls could show only one variant of it. |
