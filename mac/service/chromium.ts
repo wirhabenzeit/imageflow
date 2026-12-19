@@ -14,7 +14,7 @@ import { access, readdir } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import type { Browser, BrowserContext } from 'playwright-core';
+import type { Browser, BrowserContext, BrowserContextOptions } from 'playwright-core';
 import { renderIdleMs } from '../../src/render-budget';
 import type { RenderStatus } from '../../src/desktop';
 import type { RenderProject } from '../../src/project';
@@ -84,16 +84,21 @@ async function within<T>(work: Promise<T>, ms: number, failure: Error): Promise<
   }
 }
 
-export class ServiceChromium {
+/** One headless Chromium for every book of the process (context.ts), started on first use. A book drives it through
+ *  a ServiceChromium of its own. */
+export class SharedChromium {
   private browser?: Browser;
   private launch?: Promise<Browser>;
   private closed = false;
 
   constructor(private readonly build: ChromiumBuild = 'full') {}
 
-  private async ensure(): Promise<Browser> {
-    if (this.browser) return this.browser;
+  async ensure(): Promise<Browser> {
+    if (this.browser?.isConnected()) return this.browser;
     if (this.closed) throw new Error('The service renderer is closed.');
+    // A browser that crashed took every book's pages with it. The jobs that were running have failed; the next one
+    // starts a new browser, so that the books still open do not stay without one.
+    if (this.browser) { this.browser = undefined; this.launch = undefined; }
     if (!this.launch) {
       this.launch = (async () => {
         const executablePath = await chromiumExecutable(this.build);
@@ -110,18 +115,61 @@ export class ServiceChromium {
       this.launch.catch(() => { if (this.launch) this.launch = undefined; });
     }
     const browser = await this.launch;
+    // Closed while it started: close() has this launch and closes its browser.
+    if (this.closed) throw new Error('The service renderer is closed.');
     if (!this.browser) this.browser = browser;
     return browser;
   }
 
+  /** Starts the browser ahead of the first page that needs it; a failure is reported by that page. */
+  warm() {
+    void this.ensure().catch(() => {});
+  }
+
+  async close() {
+    this.closed = true;
+    const closing = this.launch?.then((browser) => browser.close()).catch(() => {});
+    this.launch = undefined;
+    this.browser = undefined;
+    await closing;
+  }
+}
+
+// Not awaited past a moment: closing a page whose script never ends must not hang the service.
+const closeContext = (context: BrowserContext) =>
+  within(context.close(), 5000, new Error('The renderer did not close.')).catch(() => {});
+
+/** One book's use of a shared browser. Every page lives in a browser context of its own, so books share the process
+ *  and nothing else; closing this closes the book's contexts, which fails its running jobs, and leaves other books'. */
+export class ServiceChromium {
+  private readonly contexts = new Set<BrowserContext>();
+  private closed = false;
+
+  constructor(private readonly shared: SharedChromium) {}
+
+  private async newContext(options: BrowserContextOptions): Promise<BrowserContext> {
+    const closed = () => new Error('The service renderer is closed.');
+    if (this.closed) throw closed();
+    const browser = await this.shared.ensure();
+    if (this.closed) throw closed();
+    const context = await browser.newContext(options);
+    // The book may have closed while the context was made.
+    if (this.closed) {
+      await closeContext(context);
+      throw closed();
+    }
+    this.contexts.add(context);
+    context.once('close', () => this.contexts.delete(context));
+    return context;
+  }
+
   /** One render URL through a fresh context carrying the session cookie. `use` runs while it is open. */
   private async withPage<T>(url: string, session: RenderSession, signal: AbortSignal, use: (page: Awaited<ReturnType<BrowserContext['newPage']>>) => Promise<T>): Promise<T> {
-    const browser = await this.ensure();
-    signal.throwIfAborted();
     // Without origins to reach, the page reaches the render origin alone, also by navigating or a socket, which its
     // policy does not govern. Playwright proxies loopback too, so the editor's origin is refused with the rest.
-    const context = await browser.newContext(session.network.length ? {} : { proxy: { server: nowhere, bypass: new URL(session.renderOrigin).host } });
+    const context = await this.newContext(session.network.length ? {} : { proxy: { server: nowhere, bypass: new URL(session.renderOrigin).host } });
     try {
+      signal.throwIfAborted();
       // HttpOnly: the template must not read the session's secret.
       await context.addCookies([{ name: session.cookieName, value: session.secret, url: session.renderOrigin, httpOnly: true, sameSite: 'Strict' }]);
       const page = await context.newPage();
@@ -170,22 +218,20 @@ export class ServiceChromium {
     });
   }
 
-  /** Starts the browser ahead of the first page that needs it; a failure is reported by that page. */
+  /** Starts the shared browser ahead of the first page that needs it. */
   warm() {
-    void this.ensure().catch(() => {});
+    if (!this.closed) this.shared.warm();
   }
 
   /** The `view=declarations` page of one template (template-reader.ts), every request of which `serve` answers or
    *  refuses: no server, cookie or network is behind it. */
   async openDeclarations(url: string, serve: (url: URL) => Promise<FrameResponse | undefined>): Promise<DeclarationsFrame> {
-    const browser = await this.ensure();
-    const context = await browser.newContext({ proxy: { server: nowhere }, serviceWorkers: 'block', acceptDownloads: false });
+    const context = await this.newContext({ proxy: { server: nowhere }, serviceWorkers: 'block', acceptDownloads: false });
     let crashed = false;
     let closed = false;
-    // Not awaited past a moment: closing a page whose script never ends must not hang the service.
     const close = async () => {
       closed = true;
-      await within(context.close(), 5000, new Error('The renderer did not close.')).catch(() => {});
+      await closeContext(context);
     };
     try {
       await context.route('**/*', async (route) => {
@@ -230,12 +276,10 @@ export class ServiceChromium {
     }
   }
 
+  /** Closes this book's pages. The shared browser stays. */
   async close() {
     this.closed = true;
-    const closing = this.launch?.then((browser) => browser.close()).catch(() => {});
-    this.launch = undefined;
-    this.browser = undefined;
-    await closing;
+    await Promise.all([...this.contexts].map(closeContext));
   }
 }
 
