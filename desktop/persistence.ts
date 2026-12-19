@@ -6,6 +6,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { bookFormatOf, photoIndexSchema, projectSchema } from '../src/project';
+import { ownBookFolders } from './book-folders';
 import { createLockOwner, isLockOwnerAlive } from './lock-owner';
 import { sourceBookKey } from './source-identity';
 
@@ -121,12 +122,13 @@ let stateRoot: string | undefined;
 export function configurePersistence(directory: string) { stateRoot = directory; }
 
 async function stateFolder(folder: string, create: boolean) {
+  const root = (await ownBookFolders(folder))?.persistence ?? stateRoot;
   // Reading before configuration finds no state. Writing without it must fail rather than put state somewhere unscoped.
-  if (!stateRoot) { if (create) throw new Error('Book persistence is not configured.'); return undefined; }
+  if (!root) { if (create) throw new Error('Book persistence is not configured.'); return undefined; }
   const key = await sourceBookKey(await realpath(folder));
-  if (create) await mkdir(stateRoot, { recursive: true, mode: 0o700 });
-  else if (!await lstat(stateRoot).catch(() => undefined)) return undefined;
-  return directory(join(await realpath(stateRoot), key), await realpath(stateRoot), create);
+  if (create) await mkdir(root, { recursive: true, mode: 0o700 });
+  else if (!await lstat(root).catch(() => undefined)) return undefined;
+  return directory(join(await realpath(root), key), await realpath(root), create);
 }
 
 /** The book's App Support state folder (see above), for other machine-local state such as sync records; undefined

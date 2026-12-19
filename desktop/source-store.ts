@@ -8,6 +8,7 @@ import { fileSourceOf } from '../src/source-locations';
 import type { PhotoSourceEntry, SourceEntry, SourceRepair, SourceState, SourceStatus } from '../src/source-locations';
 import { locatorKindOf } from '../src/source-locator';
 import type { Locator } from '../src/source-locator';
+import { ownBookFolders } from './book-folders';
 import { sourceBookKey } from './source-access';
 import { providerOf } from './providers';
 import { cloneFile, fileFailure, observeFile, within } from './providers/files';
@@ -91,7 +92,7 @@ export class SourceStore {
   readonly pins = new Set<string>();
   private constructor(readonly folder: string, private root: string, private index: string) {}
   static async forBook(folder: string, fallback: string) {
-    const requestedRoot = persistentRoot ?? join(fallback, 'sources');
+    const requestedRoot = (await ownBookFolders(folder))?.sourceCache ?? persistentRoot ?? join(fallback, 'sources');
     await mkdir(join(requestedRoot, 'content'), { recursive: true });
     await mkdir(join(requestedRoot, 'books'), { recursive: true });
     const root = await realpath(requestedRoot);

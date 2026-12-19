@@ -41,9 +41,9 @@ export interface ProjectWorkspace {
   readonly bookFolder: string;
   /** Service-owned photo/cache directory for this workspace. */
   readonly cache: string;
-  /** Service-owned configurePersistence directory, used by a disposable book only. */
+  /** Service-owned persistence folder, used by a disposable book only. */
   readonly persistence: string;
-  /** Service-owned configureSourceStore directory for this workspace. */
+  /** Service-owned source cache of this workspace's book. */
   readonly sourceCache: string;
   /** True only for a disposable starter copy, never for a persistent project. */
   readonly ownsBook: boolean;

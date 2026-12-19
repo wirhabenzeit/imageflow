@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
-import { extname } from 'node:path';
+import { dirname, extname } from 'node:path';
+import { ownBookFolders } from './book-folders';
 import { sourceBookKey, readSourceRegistry } from './source-identity';
 export { sourceBookKey } from './source-identity';
 import { z } from 'zod';
@@ -16,11 +17,12 @@ export function configureSourceAccess(directory: string) { root = directory; boo
 export class SourceAccessError extends Error { readonly code = 'SOURCE_NOT_APPROVED'; }
 async function accessFor(folder: string) {
   const identity = await sourceBookKey(folder);
-  const key = (root ?? 'memory') + '/' + identity;
+  const directory = (await ownBookFolders(folder))?.sourceAccess ?? root;
+  const key = (directory ?? memory) + '/' + identity;
   if (!books.has(key)) books.set(key, (async () => {
     let grants: Grants = {};
-    if (root) {
-      const registry = await readSourceRegistry(root, folder, identity, (value) => grantsSchema.parse(value));
+    if (directory) {
+      const registry = await readSourceRegistry(directory, folder, identity, (value) => grantsSchema.parse(value));
       grants = registry.entries;
       if (registry.migrated) await saveGrants(key, grants).catch(error => console.warn('Could not save migrated source approvals', error));
     }
@@ -28,9 +30,11 @@ async function accessFor(folder: string) {
   })());
   return { key, book: await books.get(key)! };
 }
+// Without a configured folder, and none of the book's own, grants last as long as the process.
+const memory = 'memory';
 async function saveGrants(key: string, grants: Grants) {
-  if (!root) return;
-  await mkdir(root, { recursive: true });
+  if (dirname(key) === memory) return;
+  await mkdir(dirname(key), { recursive: true });
   const temporary = key + '.' + randomUUID() + '.tmp';
   await writeFile(temporary, JSON.stringify(grants), { flag: 'wx', mode: 0o600 });
   await rename(temporary, key + '.json');
