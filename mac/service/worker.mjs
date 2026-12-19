@@ -73,6 +73,9 @@
 //            "revision":"...","affectedSpreadIDs":["coast"],"history":{...}}
 //           {"id":7,"sheet":2,"previews":[...],"sidebar":{...},"assets":{...},"layouts":{...},"revision":"...",
 //            "affectedSpreadIDs":["coast"],"history":{"canUndo":true,"undo":"Panorama"}}
+//   A start that fails (such as a book another session holds the writer lock for) sends {"id":0,"error":"..."}
+//   and exits 1. The process ends when stdin closes or on SIGINT, SIGTERM or SIGHUP: it finishes a live editor,
+//   closes the book and releases its writer lock (IMAGEFLOW_EDIT; see backend.ts).
 //   Errors reply {"id":N,"error":"..."} (or {"id":null,...} for a command that carried no usable id). Previews
 //   are render URLs the app captures in its own browser. revision is the saved book's authoritative render
 //   revision; affectedSpreadIDs are the spreads whose previews an edit invalidated (undo/redo list every
@@ -207,8 +210,12 @@ function setSheets(sidebar) {
 const editorSheet = (sheet) => sheet;
 const sidebarSheet = (sheet) => sheet;
 let refreshPending = false;
-let cleaned = false;
+let cleaning;
 let lastRevision;
+// Settles once startup has either a backend to close or has failed: closing waits for it, so a signal that arrives
+// while the book is being opened cannot leave its writer lock half taken.
+let startupDone;
+const started = new Promise((resolve) => { startupDone = resolve; });
 
 function historyMetadata(history) {
   const undo = typeof history?.undo === 'string' ? history.undo : undefined;
@@ -278,9 +285,21 @@ function forwardJobEvents() {
   });
 }
 
-async function cleanup() {
-  if (cleaned) return;
-  cleaned = true;
+// One close for every way out; a second caller (a signal during a close) waits for the same one.
+function cleanup() {
+  cleaning ??= closeAll();
+  return cleaning;
+}
+
+async function closeAll() {
+  await started;
+  // The app finishes its editor before it quits. Otherwise ask the page once: it saves if it is still there.
+  if (service && active !== undefined) {
+    await Promise.race([
+      service.finish().catch((error) => console.error('ImageFlow document service could not finish the live editor:', error.message)),
+      new Promise((resolve) => { const timer = setTimeout(resolve, 3000); timer.unref?.(); }),
+    ]);
+  }
   if (service) await Promise.resolve(service.close()).catch(console.error);
   else if (backend) await Promise.resolve(backend.close?.()).catch(console.error);
   service = undefined;
@@ -290,11 +309,14 @@ async function cleanup() {
 }
 
 // Closing the editor server and the book session should take milliseconds; bound it anyway so a stalled
-// close can never wedge the shutdown into a zombie that ignores further signals with temp folders behind.
+// close can never wedge the shutdown into a zombie that ignores further signals with temp folders behind. The
+// limit is longer than every wait of the backend's own close together (backend.ts: 5 + 10 + 5 + 5 s), so the
+// backend decides whether a write still runs and the lock stays. A writer lock left by giving up here belongs to
+// a dead process, which the next open recognizes.
 async function boundedCleanup() {
   await Promise.race([
     cleanup(),
-    new Promise((resolve) => { const timer = setTimeout(resolve, 5000); timer.unref?.(); }),
+    new Promise((resolve) => { const timer = setTimeout(resolve, 30_000); timer.unref?.(); }),
   ]);
 }
 
@@ -547,6 +569,7 @@ async function stop(exitCode) {
 }
 process.on('SIGINT', () => { void stop(130); });
 process.on('SIGTERM', () => { void stop(143); });
+process.on('SIGHUP', () => { void stop(129); });
 // Any escape from the protocol's own error paths still cleans up temp state instead of leaking it.
 process.on('unhandledRejection', (error) => {
   console.error('ImageFlow document service unhandled rejection:', error);
@@ -557,6 +580,17 @@ process.on('uncaughtException', (error) => {
   void stop(1);
 });
 process.stdout.on('error', () => {});
+
+// A start that fails says why, on stderr and to the app, which shows it.
+async function failStart(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(message);
+  startupDone();
+  // The reason first: the app shows it while the cleanup, which can wait for a stalled close, still runs.
+  await new Promise((written) => protocolWrite(JSON.stringify({ id: 0, error: message }) + '\n', () => written()));
+  await cleanup();
+  process.exit(1);
+}
 
 let summary;
 try {
@@ -572,9 +606,7 @@ try {
   // stderr for diagnostics (stdout is the JSON protocol); tests read the book's path here.
   console.error('ImageFlow document service book: ' + backend.bookFolder);
 } catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  await cleanup();
-  process.exit(1);
+  await failStart(error);
 }
 
 // The startup protocol still owns temp state (the work folder and the editor server), so a failure here
@@ -593,12 +625,14 @@ try {
     book: await bookInfoForReply(),
   }) + '\n');
 } catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  await cleanup();
-  process.exit(1);
+  await failStart(error);
 }
+startupDone();
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+// The app is gone once stdin ends. A command still running (a finish waiting for a page that no longer answers)
+// gets a moment, then must not keep the book locked.
+lines.once('close', () => { const timer = setTimeout(() => { void stop(0); }, 10_000); timer.unref?.(); });
 try {
   for await (const rawLine of lines) {
     const line = rawLine.trim();

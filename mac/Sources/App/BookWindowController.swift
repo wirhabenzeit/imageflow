@@ -1115,6 +1115,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                                                      sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
             return
         }
+        if id == 0, let error = reply.error {
+            startFailed(error)
+            return
+        }
         if id == 0, let url = reply.url {
             base = URL(string: url)
             coordinator.serviceReady()
@@ -1653,7 +1657,24 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         Task { @MainActor in NSApp.terminate(nil) }
     }
 
-    private func serviceStopped(_ message: String) {
+    /// Why the service could not open the book, such as another session holding its writer lock.
+    private var startFailure: String?
+
+    /// The service says why before it exits: show that instead of the exit itself. UI checks get no alert.
+    private func startFailed(_ message: String) {
+        startFailure = message
+        report(message)
+        guard !BookJobs.automated else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "The book could not be opened."
+        alert.informativeText = message
+        alert.addButton(withTitle: "Quit")
+        alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
+    }
+
+    private func serviceStopped(_ stopped: String) {
+        let message = startFailure ?? stopped
         jobs.serviceStopped()
         let effects = coordinator.serviceStopped(message: message, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
         if !effects.isEmpty {

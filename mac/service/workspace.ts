@@ -1,27 +1,27 @@
 // Isolated project workspaces for the native Mac document service.
 //
-// The app's work folder is disposable and can be shared by several service runs during development. A workspace is
-// one service-owned folder under `<work>/workspaces/workspace-XXXX/`, holding the cache, save persistence and source
-// cache for one open book. There are two modes:
+// The service's work folder is disposable. A workspace is one service-owned folder under
+// `<work>/workspaces/workspace-XXXX/`, holding the cache, save persistence and source cache for one open book. There
+// are two modes:
 //
-// - `disposable`: the built-in starter is copied into the workspace (through desktop/sample-book.mjs, so shared
-//   sample photos come along). The workspace owns that copy and cleanup removes it.
+// - `disposable`: the built-in starter (through desktop/sample-book.mjs, so shared sample photos come along), or with
+//   `copyFolder` a copy of another book, is made inside the workspace. The workspace owns that copy and cleanup removes
+//   it.
 // - `persistent`: the user's book stays where it is and is never copied into the work folder. The workspace owns only
-//   its scratch folder (cache, persistence, source cache); cleanup never touches `bookFolder`.
+//   its scratch folder (cache, source cache); cleanup never touches `bookFolder`. The writer lock, save journal and
+//   history of such a book live in the desktop app's persistence folder, not in the workspace.
 //
 // Cleanup checks both the workspace handle and the marker written at creation (token, mode, canonical work root,
 // workspace root shape, and the recorded book), refuses anything that is not an ImageFlow-owned workspace described
 // by the marker, and refuses to delete a folder that directly contains book manifests. It never removes `workRoot`
 // itself, so other workspaces in a shared work folder survive.
 //
-// Not wired into backend.ts, worker.mjs, run.mjs or the Swift host yet. Activating persistent project opening is
-// gated on the document service's lifecycle and shutdown work: single-writer lock acquisition/release, close ordering
-// (finish the live editor, close ProjectSession, release the lock, then clean the workspace), and removing the
-// caller's `rm(work)` assumption for any book path it did not create.
+// The workspace holds no lock. backend.ts takes the writer lock of a persistent book before loading it, and on close
+// finishes queued writes, closes the ProjectSession, releases the lock and only then cleans the workspace.
 
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, open, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { documentIdentity } from '../../desktop/documents';
@@ -41,7 +41,7 @@ export interface ProjectWorkspace {
   readonly bookFolder: string;
   /** Service-owned photo/cache directory for this workspace. */
   readonly cache: string;
-  /** Service-owned configurePersistence directory for this workspace. */
+  /** Service-owned configurePersistence directory, used by a disposable book only. */
   readonly persistence: string;
   /** Service-owned configureSourceStore directory for this workspace. */
   readonly sourceCache: string;
@@ -58,6 +58,9 @@ export interface CreateProjectWorkspaceOptions {
   workRoot: string;
   /** A user's book folder to open in place. Omit to create a disposable copy of the starter. */
   projectFolder?: string;
+  /** A book to copy into a disposable workspace in place of the starter. Its `.imageflow/` and `node_modules/` stay
+   *  behind; the original is never written. */
+  copyFolder?: string;
   /** Starter source copied for disposable workspaces (defaults to the checkout's `sample/starter`). */
   starterFolder?: string;
   /** Folder title for a disposable copy, before the `.imageflow` suffix (defaults to the starter's title). */
@@ -330,22 +333,24 @@ export async function createProjectWorkspace(options: CreateProjectWorkspaceOpti
     }
   }
 
-  const starter = await validateStarter(options.starterFolder ?? defaultStarterFolder);
-  if (pathsOverlap(workCandidate, starter.folder)) {
-    throw new Error('The service work folder and the starter source must be separate folders; the work folder is disposable and copying would overlap the source.');
-  }
+  const copying = options.copyFolder !== undefined;
+  const starter = await validateStarter(options.copyFolder ?? options.starterFolder ?? defaultStarterFolder);
+  const overlapError = 'The service work folder and the ' + (copying ? 'book to copy' : 'starter source') +
+    ' must be separate folders; the work folder is disposable and copying would overlap the source.';
+  if (pathsOverlap(workCandidate, starter.folder)) throw new Error(overlapError);
   const workRoot = await ensureWorkRoot(options.workRoot);
-  if (pathsOverlap(workRoot, starter.folder)) {
-    throw new Error('The service work folder and the starter source must be separate folders; the work folder is disposable and copying would overlap the source.');
-  }
+  if (pathsOverlap(workRoot, starter.folder)) throw new Error(overlapError);
   const root = await createWorkspaceRoot(workRoot);
   try {
     const paths = workspacePaths(root);
     await createWorkspaceDirectories(paths);
-    const title = options.bookName ?? starter.project.title;
+    const title = options.bookName ?? (copying ? basename(starter.folder) : starter.project.title);
     const bookName = disposableBookName(title);
     const bookFolder = join(root, bookName);
-    await copySample(starter.folder, bookFolder);
+    if (copying) {
+      await cp(starter.folder, bookFolder, { recursive: true,
+        filter: (path) => !['.imageflow', 'node_modules'].includes(basename(path)) });
+    } else await copySample(starter.folder, bookFolder);
     const token = randomUUID();
     const marker: DisposableMarker = {
       version: markerVersion, token, mode: 'disposable', workRoot, ownsBook: true, bookName,
@@ -426,8 +431,9 @@ async function performCleanup(workspace: ProjectWorkspace) {
 
   // Node's recursive rm removes symlinks themselves and never traverses into their targets, so even a link placed
   // inside a disposable workspace cannot make this remove a user's book outside the workspace. Only the workspace
-  // root is removed; workRoot and any sibling workspaces stay.
-  await rm(canonicalRoot, { recursive: true, force: true });
+  // root is removed; workRoot and any sibling workspaces stay. The retries cover a background photo digest that is
+  // still recording into the source cache while it goes.
+  await rm(canonicalRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
 /** Idempotently removes a workspace's owned folder, after verifying its marker and containment. Never removes a

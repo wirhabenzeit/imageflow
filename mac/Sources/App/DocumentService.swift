@@ -116,7 +116,7 @@ final class DocumentService {
         try input.fileHandleForWriting.write(contentsOf: data)
     }
 
-    /// Closing stdin ends the service, which deletes its disposable book. A worker that ignores that is
+    /// Closing stdin ends the service, which releases a book it edits in place or deletes its disposable copy. A worker that ignores that is
     /// terminated after a grace period, so a hung one cannot outlive the window.
     func stop() {
         guard !stopped else { return }

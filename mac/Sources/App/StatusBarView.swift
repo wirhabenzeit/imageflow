@@ -3,7 +3,7 @@ import AppKit
 /// The window's bottom bar, the Electron app's status bar (`<footer className="status-bar">`, src/App.tsx) as a
 /// native window-bottom bar: the status line with a spinner while work runs — or, while the print export
 /// renders, its stage with a progress bar, count and a Cancel button (src/TaskStatus.tsx) — and at the trailing
-/// edge the book check's badge, the selected spread's position and the disposable-copy notice.
+/// edge the book check's badge, the selected spread's position and the notice of where edits go.
 ///
 /// Transitions the window controller already names land through `refreshState(from:)`, which every report
 /// calls. Work can also begin and end quietly (a preview pass), so the bar keeps taking a quarter-second
@@ -223,6 +223,7 @@ final class StatusBarView: NSView {
             cancelButton.isHidden = true
         }
 
+        noticeField.stringValue = jobs.info?.editsInPlace == true ? "Editing the book in place" : "Temporary copy of the starter book"
         updateBadge(jobs)
         let sheets = book.canvas.document.sheets.count
         positionField.stringValue = sheets > 0 ? "Spread \(min(book.requested, sheets - 1) + 1) of \(sheets)" : ""
