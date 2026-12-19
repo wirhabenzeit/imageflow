@@ -7,7 +7,7 @@ import { createNodeBackend } from '../mac/service/backend';
 import { capabilities } from '../src/runtime-exports';
 
 // The native Mac app as a host (ADR 0016): the document service declares that it lacks `picker-components`, and only
-// that, to the template it evaluates itself, to render frames and to the embedded page.
+// that, to the frame it reads the template in, to render frames and to the embedded page.
 
 const work = await mkdtemp(join(tmpdir(), 'imageflow-mac-host-'));
 const saved = { HOME: process.env.HOME, IMAGEFLOW_BOOK: process.env.IMAGEFLOW_BOOK };
@@ -20,6 +20,9 @@ after(async () => {
   }
   await rm(work, { recursive: true, force: true });
 });
+
+// The service reads templates in its Chromium: these run with IMAGEFLOW_TEST_FULL=1 (nightly).
+const nightly = { skip: process.env.IMAGEFLOW_TEST_FULL === '1' ? false : 'runs in the nightly suite' };
 
 const template = (requires: string[]) => `import { Choice, defineTemplate, mm, p, printFormat, Spread, capabilities } from 'imageflow';
 const PaperEditor = () => <p>paper</p>;
@@ -51,11 +54,11 @@ async function open(name: string, requires: string[]) {
   return { backend, book: current.value, status: statuses.at(-1) };
 }
 
-test('the native service declares picker components missing to the template, the frames and the Inspector', async (t) => {
+test('the native service declares picker components missing to the template, the frames and the Inspector', nightly, async (t) => {
   const { backend, book, status } = await open('Host', ['layout-family-choices']);
   t.after(() => backend.close());
   assert.deepEqual(backend.hostWithout(), ['picker-components']);
-  // The template module the service evaluates reads the reduced list.
+  // The template module reads the reduced list in the frame the service loads it in.
   assert.equal(status.state, 'ready', status.message);
   assert.equal(status.template.spreads.g2.label, 'picker-components false, panel-editors true');
   // A render frame builds `capabilities` from its book's data (render.tsx).
@@ -69,7 +72,7 @@ test('the native service declares picker components missing to the template, the
   assert.deepEqual(state.documentEditors, [{ id: 'paper', label: 'Edit paper' }]);
 });
 
-test('a template that requires picker components is refused, and one that requires panel editors loads', async (t) => {
+test('a template that requires picker components is refused, and one that requires panel editors loads', nightly, async (t) => {
   const refused = await open('Refused', ['layout-family-choices', 'picker-components']);
   t.after(() => refused.backend.close());
   assert.equal(refused.status.state, 'error');

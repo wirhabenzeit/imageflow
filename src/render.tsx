@@ -2932,6 +2932,19 @@ export async function startRender(root: HTMLElement) {
     resolveTemplateReady?.(info);
     resolveTemplateReady = undefined;
     if (book.mode === 'edit' && query.get('view') === 'book' && window.parent !== window) post({ type: 'template', template: info });
+    // The native app's document service may not run template code itself (#538). It loads this view as a page of its
+    // own, takes the declarations above, and asks here for the sheet names of each revision of the book; nothing is
+    // drawn. The editor never opens it.
+    if (book.mode === 'edit' && query.get('view') === 'declarations' && window.parent === window) {
+      window.imageflowSheetTitles = (next) => {
+        completeCover(next);
+        setTemplateFiles(next.files);
+        const sequence = pageSequence(next.project.spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
+        const { positions } = textAssignments(next, template);
+        return pageTitles(next, template, sequence, { ...bookIndex(next, template, sequence), lookups: new Map() }, positions);
+      };
+      return;
+    }
     if (book.mode === 'edit') {
       const focus = () => post({ type: 'editor-focus', text: document.activeElement instanceof HTMLElement &&
         (document.activeElement.isContentEditable || document.activeElement.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="button"])')) });

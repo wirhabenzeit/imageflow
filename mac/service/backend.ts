@@ -9,15 +9,16 @@
 // originals) loads it again and tells the page and the app. The sidebar's move, swap, undo and redo use the editor's own spreadOrder, canSwapPagesOf and swapPages;
 // the layout picker's state and switches (#535) use the editor's own editorLayoutPreviews, editorLayoutChoices and
 // switchLayout planner, and its preview tiles come from the same view=layouts render URL the Inspector captures.
+//
+// The book's template is code from whoever made the book. This process never evaluates it (#538): its declarations and
+// sheet names come as data from a render frame (template-reader.ts).
 
 import { mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import * as React from 'react';
-import * as jsxRuntime from 'react/jsx-runtime';
 import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, renderData } from '../../desktop/project';
 import type { OpenProject } from '../../desktop/project';
 import { ProjectSession } from '../../desktop/project-session';
@@ -38,7 +39,6 @@ import { resolveKeyedPhoto } from '../../desktop/photo-route';
 import type { PhotoScopes } from '../../desktop/photo-route';
 import { PreviewPictureCache, ensurePreviewPictureScope, respondPreviewPicture } from '../../desktop/preview-picture-cache';
 import { hostWithout, setHostWithout } from '../../desktop/host-surfaces';
-import { capabilitiesFor } from '../../src/runtime-exports';
 import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-hash.mjs';
 import { renderPolicy } from '../../desktop/csp';
 import { acquireProjectLock, configurePersistence } from '../../desktop/persistence';
@@ -52,6 +52,8 @@ import { CheckRenditionCache } from '../../desktop/check-cache';
 import { bundledFontNames } from '../../desktop/fonts';
 import { finishBookPdf, printTarget, savePdf } from '../../desktop/export-pdf';
 import { ServiceChromium } from './chromium';
+import { createTemplateReader, templateFault } from './template-reader';
+import type { TemplateReader } from './template-reader';
 import { createProjectWorkspace } from './workspace';
 import type { ProjectWorkspace } from './workspace';
 import { parseOrientation, upright } from '../../src/spread';
@@ -87,8 +89,6 @@ import type { LinkedLocator } from '../../src/source-locator';
 import { photoSourceName, sourceEntries, sourceFileName, sourceLinked, sourcePath } from '../../src/source-locations';
 import type { PhotoSourceEntry } from '../../src/source-locations';
 import type { TextReference } from '../../src/source-locations';
-import { bookIndex, chooseFormat, normalizeTemplate, pageTitles, runtime, templateInfo, templateSchema, unsupportedTemplate } from '../../src/template';
-import { textAssignments } from '../../src/text-assignments';
 import { coverLayoutsOffered, storedCover, withDefaultCover } from '../../src/default-cover';
 import type { HistoryState, ImportCounts, ImportRequest, Issue, ProjectChange, RenderStatus, TemplateInfo } from '../../src/desktop';
 
@@ -106,7 +106,6 @@ sharp.concurrency(1);
 // document editor opens in the embedded page, over the sheet. Set once, before any book loads, so that render frames
 // (`book.without`), the status pass below, and the embedded page (editor-server.mjs hands it to the bridge) agree.
 setHostWithout(['picker-components']);
-const hostCapabilities = capabilitiesFor({ without: hostWithout() });
 const contentTypesByExt: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -195,6 +194,8 @@ export type BackendOptions = {
   edit?: string;
   /** The desktop app's userData folder. Tests pass a temporary one. */
   userData?: string;
+  /** How templates are read. Tests that need none pass one that reads none, and start no Chromium. */
+  templates?: TemplateReader;
 };
 
 /**
@@ -210,7 +211,7 @@ function editFromEnvironment() {
 }
 
 export async function createNodeBackend({ dist = join(root, 'dist'), book: copied = process.env.IMAGEFLOW_BOOK,
-  edit = editFromEnvironment(), userData = electronUserData() }: BackendOptions = {}) {
+  edit = editFromEnvironment(), userData = electronUserData(), templates: reader }: BackendOptions = {}) {
   if (copied && edit) throw new Error('Choose a book to copy (IMAGEFLOW_BOOK) or to edit in place (IMAGEFLOW_EDIT), not both.');
   const source = copied ? resolve(copied) : undefined;
   if (source && !(await stat(source).catch(() => undefined))?.isDirectory()) throw new Error('IMAGEFLOW_BOOK is not a book folder: ' + source);
@@ -231,9 +232,12 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     releaseLock = undefined;
     await release?.().catch((error) => console.error('ImageFlow document service:', errorMessage(error)));
   };
-  // The template modules and declarations by template hash, shared by every book this service loads.
-  const templateModules = new Map<string, Promise<{ default?: unknown }>>();
-  const templateInfos = new Map<string, Promise<{ info: TemplateInfo; pages: number; template: ReturnType<typeof chooseFormat> }>>();
+  // The headless Chromium the book's template is read in. It starts while the book loads, as the first sidebar state
+  // needs it. The service's own long jobs (print export, authoring check) have theirs, started on first use.
+  const templateChromium = new ServiceChromium('shell');
+  const serviceChromium = new ServiceChromium();
+  const templates = reader ?? createTemplateReader({ chromium: templateChromium, dist });
+  if (!reader) templateChromium.warm();
   let loaded: OpenProject;
   let bookFolder: string;
   let cache: string;
@@ -257,6 +261,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     loaded = await loadProject(bookFolder, cache, false, false, { previews: 'none' });
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
+    await templateChromium.close().catch(() => {});
     if (bridgeStarted) await lightroom?.stop().catch(() => {});
     if (releaseLock) await AssetFacts.release(bookFolder!).catch(() => {});
     await unlock();
@@ -436,95 +441,23 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
     };
   }
 
-  // The headless Chromium the service's own long jobs (print export, authoring check) render in, started on
-  // first use and closed with the backend.
-  const serviceChromium = new ServiceChromium();
-
   const nativePhotos = photosLibrary();
   const imageioLoaded = !!nativePhotos && typeof nativePhotos.rendition === 'function' && typeof nativePhotos.decode === 'function';
   console.error('ImageFlow document service photo decoder: ' + (imageioLoaded ? 'ImageIO native photos addon' : 'sharp (serialized decodes)'));
 
-  // The editor's book-status pass normally renders the whole book in a hidden frame. Without Electron,
-  // compute the declarations directly in Node from the bundled template module instead, and report a
-  // minimal ready status: the editor uses the template info, pages, empty findings, flow and titles.
-  // The template module expects the renderer globals; evaluate it once per template hash.
+  // The editor's book-status pass normally renders the whole book in a hidden frame. This app reads only the
+  // template's declarations and sheet names, in a hidden frame of its own (template-reader.ts: the template is never
+  // evaluated here), and reports a minimal ready status: the editor uses the template info, pages, empty findings,
+  // flow and titles.
   let statusListener: ((channel: string, payload: unknown) => void) | undefined;
 
-  // Writes the book's compiled template.js under `name` and imports it with the renderer globals installed.
-  function importTemplateModule(book: OpenProject, name: string): Promise<{ default?: unknown }> {
-    return (async () => {
-      const bytes = book.assets.files.get('template.js');
-      if (!bytes) throw new Error('The template has no compiled template.js.');
-      const directory = join(cache, 'template-status');
-      await mkdir(directory, { recursive: true });
-      const file = join(directory, name + '.mjs');
-      await writeFile(file, bytes);
-      Object.assign(globalThis, { ImageFlowRuntime: { ...runtime, capabilities: hostCapabilities }, ImageFlowReact: React, ImageFlowJSX: jsxRuntime });
-      return await import(pathToFileURL(file).href) as { default?: unknown };
-    })();
-  }
-
-  function loadTemplateModule(book: OpenProject) {
-    const hash = book.templateHash;
-    if (hash !== undefined) {
-      let pending = templateModules.get(hash);
-      if (!pending) {
-        // Node caches ESM modules by URL, so the file name must be as stable as the cache key: a non-hex
-        // hash still gets a name of its own, never one a later load with the same key could overwrite.
-        pending = importTemplateModule(book, /^[a-f0-9]+$/i.test(hash) ? hash : 'template-' + randomUUID());
-        templateModules.set(hash, pending);
-        pending.catch(() => { if (templateModules.get(hash) === pending) templateModules.delete(hash); });
-      }
-      return pending;
-    }
-    // Without a template hash there is no content-stable key to cache by. Import a uniquely named copy on
-    // every load, so Node's ESM module cache cannot hand back a stale module after the book's template
-    // changed on disk behind a reload.
-    return importTemplateModule(book, 'template-' + randomUUID());
-  }
-
-  function computeTemplateInfo(book: OpenProject) {
-    return (async () => {
-      const loaded = await loadTemplateModule(book);
-      const exported = normalizeTemplate(loaded.default);
-      const unsupported = unsupportedTemplate(exported, hostCapabilities);
-      if (unsupported) {
-        throw new Error('Template' + (unsupported.path ? ' → ' + unsupported.path.split('.').join(' → ') : '') + ': ' + unsupported.message);
-      }
-      const declared = templateSchema.safeParse(exported);
-      if (!declared.success) {
-        const issue = declared.error.issues[0];
-        throw new Error('Template' + (issue?.path?.length ? ' → ' + issue.path.join(' → ') : '') + ': ' + (issue?.message ?? 'Invalid declaration.'));
-      }
-      const template = chooseFormat(declared.data, book.project.format);
-      if (template.id !== book.project.template.id && template.basedOn?.id !== book.project.template.id) {
-        throw new Error('The template ID does not match project.json.');
-      }
-      const info = templateInfo(template);
-      let pages = 0;
-      try {
-        const footprints = book.project.spreads.map((spread) => layoutFootprint(spread, template.spreads));
-        pages = pageSequence(footprints, template.format).count;
-      } catch { /* pages is advisory for the status shape */ }
-      return { info, pages, template };
-    })();
-  }
-
-  function loadTemplateInfo(book: OpenProject) {
-    const hash = book.templateHash;
-    if (hash !== undefined) {
-      const key = hash + '\0' + (book.project.format ?? '');
-      let pending = templateInfos.get(key);
-      if (!pending) {
-        pending = computeTemplateInfo(book);
-        templateInfos.set(key, pending);
-        pending.catch(() => { if (templateInfos.get(key) === pending) templateInfos.delete(key); });
-      }
-      return pending;
-    }
-    // Without a template hash nothing keys this cache to the content: compute fresh, so a reloaded book's
-    // changed template is not reported from a stale entry.
-    return computeTemplateInfo(book);
+  async function loadTemplateInfo(book: OpenProject) {
+    const info = await templates.info(book);
+    let pages = 0;
+    try {
+      pages = pageSequence(book.project.spreads.map((spread) => layoutFootprint(spread, info.spreads)), info.format).count;
+    } catch { /* pages is advisory for the status shape */ }
+    return { info, pages };
   }
 
   // A book whose format offers an exterior cover always has one (src/default-cover.ts): the book's first sheet, in the
@@ -570,20 +503,14 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
   function sheetTitles(book: OpenProject): Promise<Record<string, string>> {
     let titles = sheetTitleCache.get(book);
     if (!titles) {
-      titles = (async () => {
-        try {
-          const { template } = await loadTemplateInfo(book);
-          const sequence = pageSequence(book.project.spreads.map((spread) => layoutFootprint(spread, template.spreads)), template.format);
-          const data = renderDataFor(book, activeId);
-          const { positions } = textAssignments(data, template);
-          const index = { ...bookIndex(data, template, sequence), lookups: new Map() };
-          return pageTitles(data, template, sequence, index, positions);
-        } catch (error) {
-          // A template that cannot name its sheets leaves them with their layouts' labels, as a failed render does.
-          console.error('ImageFlow document service could not read the sheet titles:', errorMessage(error));
-          return {};
-        }
-      })();
+      const reading = templates.titles(book).catch((error) => {
+        // A template that cannot name its sheets leaves them with their layouts' labels, as a failed render does.
+        // A renderer that did not start or went away says nothing about the book: the next sidebar state asks again.
+        console.error('ImageFlow document service could not read the sheet titles:', errorMessage(error));
+        if (!templateFault(error) && sheetTitleCache.get(book) === reading) sheetTitleCache.delete(book);
+        return {};
+      });
+      titles = reading;
       sheetTitleCache.set(book, titles);
     }
     return titles;
@@ -2288,7 +2215,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
           exportReport(surface === 'cover' ? 'Rendering cover…' : 'Rendering spreads…');
           let target: ReturnType<typeof printTarget> | undefined;
           const { status, bytes } = await serviceChromium.printPdf(url,
-            { secret: renderSecret, renderOrigin, budget: 'export' }, job.signal,
+            { secret: renderSecret, renderOrigin, budget: 'export', network: originsFor(book) }, job.signal,
             (ready) => { target = printTarget(ready, surface); return target; });
           job.signal.throwIfAborted();
           const { bytes: finished, warnings, errors } =
@@ -2376,7 +2303,7 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
         renders.set(id, { id, book: snapshot, mode: 'export', pictureSession: makePictureSession(snapshot) });
         try {
           const status = await serviceChromium.renderStatus(renderOrigin + '/render/' + id + '?view=check',
-            { secret: renderSecret, renderOrigin, budget: 'check' }, signal);
+            { secret: renderSecret, renderOrigin, budget: 'check', network: originsFor(snapshot) }, signal);
           if (status.state !== 'ready') throw new Error(status.message ?? 'The book did not render.');
           return { status: status as Extract<RenderStatus, { state: 'ready' }> };
         } finally {
@@ -2803,7 +2730,10 @@ export async function createNodeBackend({ dist = join(root, 'dist'), book: copie
       // staged PDF survives the workspace.
       exportJob?.abort();
       checkJob?.abort();
-      await serviceChromium.close().catch(() => {});
+      // The browsers first: a template still loading in a frame (up to its 30 s limit) fails at once when its browser
+      // goes, so the reader's close does not wait for it while the lock and the work folder are still held.
+      await Promise.all([templateChromium.close(), serviceChromium.close()]).catch(() => {});
+      await templates.close().catch(() => {});
       const settledWithin = (work: Promise<unknown>, ms: number) => Promise.race([
         work.then(() => true, () => true),
         new Promise<false>((resolve) => { const timer = setTimeout(() => resolve(false), ms); timer.unref?.(); }),

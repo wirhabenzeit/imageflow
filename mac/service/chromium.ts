@@ -1,53 +1,107 @@
 // The document service's own headless Chromium (Playwright, the same build the app's checks drive): the render
-// origin's book views print to PDF and answer authoring checks here, in plain Node — the role Electron's hidden
-// BrowserWindow plays for desktop/export.ts. Launched on first use, kept for the service's lifetime.
+// origin's book views print to PDF and answer authoring checks here, and the book's template is read here
+// (template-reader.ts), in plain Node — the role Electron's hidden BrowserWindow plays for desktop/export.ts and
+// desktop/preview.ts. Kept for the service's lifetime once launched.
+//
+// Every page here runs the book's template: code from whoever made the book. It gets what Electron's render windows get
+// and no more: the sandbox, no popups, no network beyond what a trusted template may reach (ADR 0006), and no WebRTC
+// around that (desktop/network-gate.ts).
 //
 // The bundle keeps npm packages external, so playwright-core resolves from the repository's node_modules at
 // runtime; the browser binary comes from Playwright's cache (~/Library/Caches/ms-playwright) or
 // PLAYWRIGHT_CHROMIUM_EXECUTABLE, exactly as mac/checks/service.mjs finds it.
 import { access, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import type { Browser, BrowserContext } from 'playwright-core';
 import { renderIdleMs } from '../../src/render-budget';
 import type { RenderStatus } from '../../src/desktop';
+import type { RenderProject } from '../../src/project';
 
-/** The Chromium the service drives, if this machine has one. */
-async function chromiumExecutable(): Promise<string | undefined> {
+// A proxy that is not there (the discard port, as desktop/network-gate.ts `nowhere`): whatever a page sends to it fails.
+const nowhere = 'http://127.0.0.1:9';
+const declarationsLoadMs = 30_000;
+const titlesMs = 15_000;
+// WebRTC goes through the proxy or not at all. Chromium's two builds (full and headless shell) read one spelling each.
+const webrtc = ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
+
+/** Playwright's two Chromium builds: the full one prints and checks, as it always has; the headless shell reads
+ *  templates, since it starts faster and ends with the service even when that is killed. */
+export type ChromiumBuild = 'full' | 'shell';
+const builds: Record<ChromiumBuild, { folder: RegExp; paths: string[][] }> = {
+  full: { folder: /^chromium-\d+$/, paths: ['chrome-mac-arm64', 'chrome-mac-x64']
+    .map((arch) => [arch, 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing']) },
+  shell: { folder: /^chromium_headless_shell-\d+$/, paths: ['chrome-headless-shell-mac-arm64', 'chrome-headless-shell-mac-x64']
+    .map((arch) => [arch, 'chrome-headless-shell']) },
+};
+
+/** The Chromium the service drives, if this machine has one: the build asked for, else the full one. */
+async function chromiumExecutable(build: ChromiumBuild): Promise<string | undefined> {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE) return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
-  const cache = join(homedir(), 'Library', 'Caches', 'ms-playwright');
-  let names: string[] = [];
-  try { names = await readdir(cache); } catch { /* use Playwright's default lookup */ }
-  const candidates: string[] = [];
-  for (const name of names.filter((entry) => /^chromium-\d+$/.test(entry)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))) {
-    for (const arch of ['chrome-mac-arm64', 'chrome-mac-x64']) {
-      candidates.push(join(cache, name, arch, 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'));
+  // The account's own home too: a check runs the service with a temporary HOME, and Chromium is installed in the real one.
+  for (const { folder, paths } of build === 'shell' ? [builds.shell, builds.full] : [builds.full]) {
+    for (const home of new Set([homedir(), userInfo().homedir])) {
+      const cache = join(home, 'Library', 'Caches', 'ms-playwright');
+      let names: string[] = [];
+      try { names = await readdir(cache); } catch { continue; }
+      for (const name of names.filter((entry) => folder.test(entry)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))) {
+        for (const path of paths) {
+          const candidate = join(cache, name, ...path);
+          try { await access(candidate); return candidate; } catch { /* try next */ }
+        }
+      }
     }
   }
-  for (const candidate of candidates) {
-    try { await access(candidate); return candidate; } catch { /* try next */ }
-  }
+  // Playwright's default lookup.
   return undefined;
 }
 
-/** What one visit to a render URL needs: the session cookie the render origin requires, and the idle budget a
- *  waiting render allows before it reports its own timeout (src/render-budget.ts, by render mode). */
-export type RenderSession = { secret: string; renderOrigin: string; budget: 'export' | 'check' };
+/** What one visit to a render URL needs: the session cookie the render origin requires, the idle budget a waiting
+ *  render allows before it reports its own timeout (src/render-budget.ts, by render mode), and the origins the book's
+ *  template may reach. */
+export type RenderSession = { secret: string; renderOrigin: string; budget: 'export' | 'check'; network: readonly string[] };
+
+export type FrameResponse = { status: number; headers: Record<string, string>; body: Buffer };
+/** A loaded `view=declarations` page. What it returns is JSON written by a page the template controls. */
+export type DeclarationsFrame = {
+  declarations: string;
+  titles(data: RenderProject): Promise<string>;
+  alive(): boolean;
+  close(): Promise<void>;
+};
+
+/** The template did not finish loading in time. */
+export class TemplateTimeout extends Error {}
+
+/** `work`, unless it takes longer than `ms`: template code can loop for ever. */
+async function within<T>(work: Promise<T>, ms: number, failure: Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(failure), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export class ServiceChromium {
   private browser?: Browser;
   private launch?: Promise<Browser>;
   private closed = false;
 
+  constructor(private readonly build: ChromiumBuild = 'full') {}
+
   private async ensure(): Promise<Browser> {
     if (this.browser) return this.browser;
     if (this.closed) throw new Error('The service renderer is closed.');
     if (!this.launch) {
       this.launch = (async () => {
-        const executablePath = await chromiumExecutable();
+        const executablePath = await chromiumExecutable(this.build);
         try {
-          return await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+          // Signals are the service's own (worker.mjs): Playwright's handlers would exit the process before the book's
+          // writer lock is released. The browser ends with the pipe to it.
+          return await chromium.launch({ headless: true, chromiumSandbox: true, args: webrtc,
+            handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, ...(executablePath ? { executablePath } : {}) });
         } catch (error) {
           throw new Error('The document service could not start its headless Chromium for rendering (install it with'
             + ' `npx playwright-core install chromium`): ' + (error instanceof Error ? error.message : String(error)));
@@ -64,10 +118,14 @@ export class ServiceChromium {
   private async withPage<T>(url: string, session: RenderSession, signal: AbortSignal, use: (page: Awaited<ReturnType<BrowserContext['newPage']>>) => Promise<T>): Promise<T> {
     const browser = await this.ensure();
     signal.throwIfAborted();
-    const context = await browser.newContext();
+    // Without origins to reach, the page reaches the render origin alone, also by navigating or a socket, which its
+    // policy does not govern. Playwright proxies loopback too, so the editor's origin is refused with the rest.
+    const context = await browser.newContext(session.network.length ? {} : { proxy: { server: nowhere, bypass: new URL(session.renderOrigin).host } });
     try {
-      await context.addCookies([{ name: 'if_session', value: session.secret, url: session.renderOrigin }]);
+      // HttpOnly: the template must not read the session's secret.
+      await context.addCookies([{ name: 'if_session', value: session.secret, url: session.renderOrigin, httpOnly: true, sameSite: 'Strict' }]);
       const page = await context.newPage();
+      context.on('page', (popup) => { void popup.close().catch(() => {}); });
       try {
         await page.goto(url, { waitUntil: 'commit', timeout: renderIdleMs(session.budget) + 30_000 });
       } catch (error) {
@@ -110,6 +168,66 @@ export class ServiceChromium {
       });
       return { status, bytes: new Uint8Array(printed) };
     });
+  }
+
+  /** Starts the browser ahead of the first page that needs it; a failure is reported by that page. */
+  warm() {
+    void this.ensure().catch(() => {});
+  }
+
+  /** The `view=declarations` page of one template (template-reader.ts), every request of which `serve` answers or
+   *  refuses: no server, cookie or network is behind it. */
+  async openDeclarations(url: string, serve: (url: URL) => Promise<FrameResponse | undefined>): Promise<DeclarationsFrame> {
+    const browser = await this.ensure();
+    const context = await browser.newContext({ proxy: { server: nowhere }, serviceWorkers: 'block', acceptDownloads: false });
+    let crashed = false;
+    let closed = false;
+    // Not awaited past a moment: closing a page whose script never ends must not hang the service.
+    const close = async () => {
+      closed = true;
+      await within(context.close(), 5000, new Error('The renderer did not close.')).catch(() => {});
+    };
+    try {
+      await context.route('**/*', async (route) => {
+        try {
+          const found = await serve(new URL(route.request().url()));
+          // 'aborted' leaves the page as it is when template code navigates away, where another error replaces it.
+          if (found) await route.fulfill(found);
+          else await route.abort('aborted');
+        } catch { /* the page is closing */ }
+      });
+      const page = await context.newPage();
+      context.on('page', (popup) => { void popup.close().catch(() => {}); });
+      page.on('crash', () => { crashed = true; });
+      const timedOut = new TemplateTimeout('Timed out loading the template: it did not finish within ' + declarationsLoadMs / 1000 + ' s.');
+      const declarations = await within((async () => {
+        await page.goto(url, { waitUntil: 'commit' });
+        await page.waitForFunction(() => window.imageflowSheetTitles || window.imageflowRenderStatus, undefined, { timeout: 0, polling: 20 });
+        return await page.evaluate(() => {
+          const status = window.imageflowRenderStatus;
+          return JSON.stringify(window.imageflowSheetTitles ? { info: window.imageflowTemplate }
+            : status?.state === 'error' ? { error: status.message, issue: status.declarationIssues?.[0] }
+              : { error: 'The template did not load.' });
+        });
+      })(), declarationsLoadMs, timedOut);
+      return {
+        declarations,
+        alive: () => !closed && !crashed && !page.isClosed(),
+        close,
+        async titles(data) {
+          const hung = new Error('Timed out naming the sheets.');
+          try {
+            return await within(page.evaluate((data) => JSON.stringify(window.imageflowSheetTitles!(data)), data), titlesMs, hung);
+          } catch (error) {
+            if (error === hung) await close();
+            throw error;
+          }
+        },
+      };
+    } catch (error) {
+      await close();
+      throw error;
+    }
   }
 
   async close() {
