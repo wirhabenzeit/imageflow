@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CaptionField } from './CaptionField';
 import { CloseButton, useBarFlyout } from './EditingBar';
-import { Icon } from './Icon';
-import { ActionMenu, Submenu } from './ActionMenu';
-import { commandLabel } from './commands';
 import { Field } from './Fields';
 import type { ProjectSummary } from './desktop';
 import type { SourceUsage } from './editing';
@@ -11,7 +8,9 @@ import { boxBase } from './project';
 import { takePhotoOut } from './photo-sets';
 import type { SpreadState } from './project';
 import { textChoices, textMenuChoices } from './source-items';
-import { openInLabel, photoName, sourceEntries } from './source-locations';
+import { photoName, sourceEntries } from './source-locations';
+import { textSourceMenu } from './edit-bar';
+import type { EditBarItem } from './edit-bar';
 import { openMarkdown } from './markdown-open';
 import type { SourceRef } from './source-items';
 import { centered, placementIn, setPlacement } from './spread';
@@ -152,10 +151,10 @@ export function CropPhotoPanel({ summary, photo: { assigned, choose, fields }, l
   </div>;
 }
 
-// Assign a Markdown source to a box, import one, or show it; and where the box sits in its text's flow.
-export function TextContent({ summary, spread, box, label, change, importText, inspect, flow, compact = false, quickLook, failure }: {
+// The Markdown box's text source: its menu as the edit bar describes it (`textSourceMenu`), and what each choice does.
+export function textSource({ summary, spread, box, label, change, importText, flow, quickLook, failure }: {
   summary: ProjectSummary; spread: SpreadState; box: string; label: string; change: Change;
-  compact?: boolean; quickLook?: (source: SourceRef) => void; importText: () => void; inspect?: (source: SourceRef) => void; flow?: { part: number; parts: number };
+  quickLook?: (source: SourceRef) => void; importText: () => void; flow?: { part: number; parts: number };
   failure?: (message: string) => void;
 }) {
   const assigned = spread.boxes[box]?.text;
@@ -179,49 +178,27 @@ export function TextContent({ summary, spread, box, label, change, importText, i
     }, value ? (choices.find(([id]) => id === value)?.[1] ?? value) + ' placed in ' + label : 'Text removed from ' + label);
   }
   // The text's own editor first, and the book's other texts in a submenu: dragging a text onto the box is the usual way
-  // to place one (F-043). Quick Look and the default app are offered only for a text linked from outside the book.
-  if (compact) {
-    const readable = !!assigned && summary.texts[assigned] !== undefined;
-    const present = !!assigned && summary.sources?.['markdown:' + assigned]?.state === 'available';
-    const linked = !!assigned && sourceEntries(summary).some((entry) => entry.key === 'markdown:' + assigned && entry.kind === 'markdown' && entry.linked);
-    const others = textMenuChoices(summary).filter(({ id }) => id !== assigned);
-    return <ActionMenu className="text-source-menu" label={<><Icon name="document" /><span title={name}>{name}</span>{flow && flow.parts > 1 && <small>{flow.part}/{flow.parts}</small>}<Icon name="chevron" /></>}>
-      {assigned && <button disabled={!readable} onClick={() => void editText(assigned)}>Edit Text…</button>}
-      <Submenu label={assigned ? 'Replace Text' : 'Choose Text'}>
-        {others.map(({ id, title, file }) => <button key={id} title={file} onClick={() => assign(id)}>{title}</button>)}
-        {others.length > 0 && <hr />}
-        <button onClick={importText}>{commandLabel('box-replace-text')}</button>
-      </Submenu>
-      {linked && <>
-        <hr />
-        <button disabled={!readable || !quickLook} onClick={() => assigned && quickLook?.({ kind: 'text', id: assigned })}>{commandLabel('asset-preview')}</button>
-        {summary.sources?.['markdown:' + assigned]?.openIn ? <button disabled={!present}
-          onClick={() => assigned && void fileAction('open-app', assigned)}>{openInLabel(summary.sources['markdown:' + assigned].openIn!)}</button>
-          : <button disabled={!readable} onClick={() => assigned && void fileAction('open', assigned)}>{commandLabel('asset-open')}</button>}
-      </>}
-      {/* Not for a text whose file is missing, as in an asset's menu. */}
-      <button disabled={!present} onClick={() => assigned && void fileAction('reveal', assigned)}>{commandLabel('asset-reveal')}</button>
-      <hr /><button disabled={!assigned} onClick={() => assign()}>{commandLabel('box-remove-text')}</button>
-    </ActionMenu>;
+  // to place one (F-043). Quick Look and the default app are offered only for a text linked from outside the book, and
+  // Show in Finder not for a text whose file is missing, as in an asset's menu.
+  const menu = textSourceMenu({
+    name, flow, assigned: !!assigned,
+    readable: !!assigned && summary.texts[assigned] !== undefined,
+    present: !!assigned && summary.sources?.['markdown:' + assigned]?.state === 'available',
+    linked: !!assigned && sourceEntries(summary).some((entry) => entry.key === 'markdown:' + assigned && entry.kind === 'markdown' && entry.linked),
+    quickLook: !!quickLook, others: textMenuChoices(summary).filter(({ id }) => id !== assigned),
+    openIn: assigned ? summary.sources?.['markdown:' + assigned]?.openIn : undefined,
+  });
+  function choose(option: string) {
+    if (option.startsWith('assign-text:')) assign(option.slice('assign-text:'.length));
+    else if (option === 'import-text') importText();
+    else if (option === 'remove-text') assign();
+    else if (!assigned) return;
+    else if (option === 'edit-text') void editText(assigned);
+    else if (option === 'quick-look') quickLook?.({ kind: 'text', id: assigned });
+    else if (option === 'open-in-app') void fileAction('open-app', assigned);
+    else if (option === 'open-file') void fileAction('open', assigned);
+    else if (option === 'reveal-file') void fileAction('reveal', assigned);
   }
-  return <div className="box-content">
-    <div className="box-photo box-text">
-      <button type="button" className="box-photo-thumb content-file-icon" title="Show text" aria-label={'Show text in ' + label}
-        disabled={!assigned || !summary.project.texts[assigned] || !inspect}
-        onClick={() => assigned && inspect?.({ kind: 'text', id: assigned })}>Aa</button>
-      <div className="box-photo-info">
-        <span className="box-photo-name" title={name}>{name}{flow && flow.parts > 1 && <small className="text-flow muted">{flow.part} of {flow.parts}</small>}</span>
-        <select className="box-photo-pick" aria-label={label + ' assignment'} value={assigned ?? ''} onChange={(event) => {
-          if (event.target.value === ':import') importText();
-          else if (event.target.value) assign(event.target.value);
-        }}>
-          <option value={assigned ?? ''}>{assigned ? 'Replace Text…' : 'Choose Text…'}</option>
-          <option value=":import">{commandLabel('box-replace-text')}</option>
-          {choices.filter(([id]) => id !== assigned).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
-        </select>
-        {assigned && <button type="button" className="link" onClick={() => assign()}>Remove</button>}
-
-      </div>
-    </div>
-  </div>;
+  return { menu: menu as Extract<EditBarItem, { kind: 'menu' }>, choose };
 }
+export type TextSource = ReturnType<typeof textSource>;

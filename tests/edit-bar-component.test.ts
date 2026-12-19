@@ -102,7 +102,7 @@ test('the popover bar: the box\'s own part and settings in one row, Done, then t
 
 test('a host draws its parameters with the line that follows each', () => {
   const drawn: [string, string | undefined][] = [];
-  const markup = html(popover(), { parameter: (item, note) => { drawn.push([item.field.target.key, note?.label]); return createElement('u', null, item.field.target.key); } });
+  const markup = html(popover(), { parameter: (item, _change, note) => { drawn.push([item.field.target.key, note?.label]); return createElement('u', null, item.field.target.key); } });
   assert.deepEqual(drawn, [['a', undefined], ['size', 'Leave empty to use Title: Arrival']]);
   assert.match(markup, /<u>a<\/u><u>size<\/u>/);
   assert.doesNotMatch(markup, /field-description/);
@@ -149,4 +149,11 @@ test('what is used is sent as an action for this owner and revision, which the b
     assert.deepEqual([action.owner, action.revision], [bar.owner, 2]);
     assert.equal(resolveEditBarAction(bar, action).ok, true, action.itemId);
   }
+});
+
+test('what a host\'s own parameter control sends is an action for that parameter', () => {
+  const bar = popover();
+  const sent: EditBarAction[] = [];
+  EditBar({ bar, onAction: (action) => sent.push(action), parameter: (item, change) => { if (item.field.target.key === 'size') change(3); return null; } });
+  assert.deepEqual(sent, [{ owner: bar.owner, revision: 0, itemId: 'param:boxes.hero.size', value: 3 }]);
 });

@@ -72,7 +72,7 @@ import type { OpenEditor } from './inline-editors';
 import { FamilyChoice, HeldPicker, LayoutFamilyPicker } from './LayoutFamilyPicker';
 import { InlineTextEditor } from './InlineTextEditor';
 import { textEditorOwner, textFits } from './inline-text';
-import { boxPhoto, PhotoContent, TextContent } from './BoxContent';
+import { boxPhoto, PhotoContent, textSource } from './BoxContent';
 import { captionEdit, declaresCaptionBoxes, printsCaption } from './CaptionField';
 import { ProjectFilesContext } from './Fields';
 import { centered, getCrop, orientationKey, orientationOf, orientedSize, orientedSource, placementIn, placementOf, setPlacement, turn, turnNotice } from './spread';
@@ -2972,10 +2972,14 @@ export function App() {
                 blocked={blockedInline || undefined}
                 edit={editInline} close={closeEditor} step={stepEditor} title={editing.owner && ownerLabel(inline.spread, editing.owner)}
                 actions={!editing.owner && editPhotoBox && !cropBlocked(editing.spread, editPhotoBox)
-                  ? <button type="button" onClick={() => startCrop(editing.spread, editPhotoBox, inline.target.page)}>Adjust Crop</button>
+                  ? [{ id: 'adjust-crop', label: 'Adjust Crop', run: () => startCrop(editing.spread, editPhotoBox, inline.target.page) }]
                   : editElement && editorOf(editing.spread, editElement)
-                    ? <button type="button" onClick={() => openElementEditor(editing.spread, editElement, inline.target.page)}>
-                      {(editorOf(editing.spread, editElement)!.label ?? 'Open editor') + '…'}</button> : undefined}>
+                    ? [{ id: 'open-editor', label: (editorOf(editing.spread, editElement)!.label ?? 'Open editor') + '…',
+                      run: () => openElementEditor(editing.spread, editElement, inline.target.page) }] : undefined}
+                source={editing.owner?.type === 'markdown' ? textSource({ summary, spread: scopeSpread(inline.spread, inline.target.page)!, box: editing.owner.id,
+                  label: ownerLabel(inline.spread, editing.owner), change: changeSpreadInline, quickLook: setQuick, failure: setError,
+                  flow: readyFlow?.[editing.spread + ':' + (inline.target.page ? inline.target.page + ':' : '') + editing.owner.id],
+                  importText: () => importFiles({ kind: 'markdown', target: { spread: editing.spread, box: editing.owner!.id, page: inline.target.page } }) }) : undefined}>
 
                 {editing.owner?.type === 'photo' && <PhotoContent summary={summary} spread={scopeSpread(inline.spread, inline.target.page)!} box={editing.owner.id}
                   label={ownerLabel(inline.spread, editing.owner)} change={changeSpreadInline} inspect={choose} values={!!boxSource(editing.spread, editing.owner.id, inline.target.page)}
@@ -2984,10 +2988,6 @@ export function App() {
                     save: (photo, text) => saveCaption({ spread: inline.spread.id, box: editing.owner!.id, page: inline.target.page,
                       layout: scopeSpread(inline.spread, inline.target.page)?.definition ?? '' }, photo, text) }}
                   adjustCrop={cropBlocked(editing.spread, editing.owner.id, inline.target.page) ? undefined : () => startCrop(editing.spread, editing.owner!.id, inline.target.page)} />}
-                {editing.owner?.type === 'markdown' && <TextContent compact quickLook={setQuick} failure={setError} summary={summary} spread={scopeSpread(inline.spread, inline.target.page)!} box={editing.owner.id}
-                  label={ownerLabel(inline.spread, editing.owner)} change={changeSpreadInline} inspect={choose}
-                  flow={readyFlow?.[editing.spread + ':' + (inline.target.page ? inline.target.page + ':' : '') + editing.owner.id]}
-                  importText={() => importFiles({ kind: 'markdown', target: { spread: editing.spread, box: editing.owner!.id, page: inline.target.page } })} />}
               </EditPopover>}
             </div>}
             {/* A book that cannot open says why; one that takes long says so below (openingLong). */}

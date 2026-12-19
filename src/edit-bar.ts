@@ -467,7 +467,7 @@ export function popoverBar(input: PopoverBarInput): EditBar {
 
 // Parts of a bar that belong to the box and are described where the box's own control draws them.
 
-/** The menu of the Markdown box's text source (TextContent, compact): Edit Text…, Replace Text and the file's own actions. */
+/** The menu of the Markdown box's text source (`textSource`): Edit Text…, Replace Text and the file's own actions. */
 export function textSourceMenu(input: {
   name: string; flow?: { part: number; parts: number };
   assigned: boolean; readable: boolean; present: boolean; linked: boolean; quickLook: boolean;

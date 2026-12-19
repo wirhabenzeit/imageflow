@@ -1,8 +1,11 @@
 import { adjustsInspector } from './panels';
 import { appliesOnReturn, composingKey } from './editor-keys';
-import { compactParameter } from './compact-controls';
 import { visibleControls } from './controls';
-import { CloseButton, DiscardPrompt, DoneButton } from './EditingBar';
+import type { TextSource } from './BoxContent';
+import { popoverBar, resolveEditBarAction } from './edit-bar';
+import type { EditBarAction } from './edit-bar';
+import { drawMenu, EditBar, parametersOf, useBarRevision } from './EditBar';
+import { CloseButton, DiscardPrompt } from './EditingBar';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
@@ -10,14 +13,14 @@ import type { TemplateInfo } from './desktop';
 import { readEdit, resolveEditPath, writeEdit } from './editing';
 import type { EditTarget } from './editing';
 import type { Edit } from './Inspector';
-import { CompactRow, Field, ParamControl } from './Fields';
+import { Field, ParamControl } from './Fields';
 import { isParameterValue, sameValue } from './parameters';
 import type { ParameterValue } from './parameters';
 import { coverInstance, scopeSpread } from './project';
 import { boxDeclaration } from './photo-sets';
 import type { PageSide, Project, SpreadState, Values } from './project';
 import { editBlocks, editorOwns, fieldPath, fieldsOf, parameterAddress, plainFields, withDrafts, writeField } from './inspector-model';
-import type { InspectorNode } from './inspector-model';
+import type { FieldNode, InspectorNode } from './inspector-model';
 import { usePanelModel } from './panel-model';
 
 type Value = Values[string];
@@ -45,11 +48,13 @@ export function MarkedFields({ edit, ...on }: MarkedOn & { edit: (change: Edit, 
 // Edits the selected item in the inspector or, when hidden, at the bottom of the canvas: a node the template marked with `ctx.edit(...)` or
 // `ctx.Text`, or a box or element. For a box, `children` is the platform's part (its photo or text) and `title`
 // names the box. `compact` draws it as a bar in the same place.
-export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, children, textFallback, docked = false, compact = false, page }: {
+export function EditPopover({ project, spread, template, edits, host, blocked, edit, close, step, actions, title, source, children, textFallback, docked = false, compact = false, page }: {
   page?: PageSide; project: Project; spread: SpreadState; template: TemplateInfo; edits: string[]; host?: HTMLElement | null;
   blocked?: string; edit: (change: Edit, notice?: string) => void; close: () => void; step: (direction: 1 | -1) => void;
   // One row, as a toolbar like the photo's: a Markdown box's text and settings (EditingBar).
-  docked?: boolean; compact?: boolean; actions?: ReactNode; title?: string; children?: ReactNode;
+  docked?: boolean; compact?: boolean; title?: string; children?: ReactNode;
+  // Other things to do with what is edited, after the controls, and a Markdown box's text source, before them.
+  actions?: { id: string; label: string; run: () => void }[]; source?: TextSource;
   textFallback?: { parameter: string; text: string; label: string };
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -182,28 +187,28 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
     // A set item is titled as its set names it, such as "Phone photos 3" (boxDeclaration).
     return owner.scope === 'element' ? layout.elements[owner.owner!]?.label : boxDeclaration(layout, spread, owner.owner!, { beyondMax: true })?.label;
   }
-  if (!host || (!visible.length && !actions && !children)) return null;
+  // The compact popover is the bar `popoverBar` describes, showing what is typed and not saved yet.
+  const drafted = (nodes: readonly InspectorNode[]): InspectorNode[] => nodes.map((node) => node.kind === 'group' ? { ...node, children: drafted(node.children) }
+    : fieldPath(node.target) in drafts ? { ...node, value: drafts[fieldPath(node.target)] as ParameterValue } : node);
+  const bar = useBarRevision(popoverBar({
+    id: edits[0] ?? '', revision: 0, title, nodes: drafted(shown), blocked, textFallback, content: source && [source.menu],
+    actions: actions?.map(({ id, label }) => ({ kind: 'button', id, label, enabled: true })),
+  }));
+  if (!host) return null;
   const [only] = visible;
   const heading: ReactNode = title ?? (visible.length === 1
     ? <>{only.label}{scopeLabel[only.target.scope] && <span className="muted"> · {scopeLabel[only.target.scope]}</span>}</>
     : ownerLabel() ?? 'Edit');
-  let index = 0;
-  const render = (items: readonly InspectorNode[], inline = false): ReactNode => items.map((item, i) => {
-    if (item.kind === 'group') {
-      return <fieldset key={'group ' + i + ' ' + item.label} className="control-group">
-        <legend>{item.label}</legend>
-        {item.description && <p className="control-description">{item.description}</p>}
-        {render(item.children)}
-      </fieldset>;
-    }
-    const { target, label, description, param, value } = item;
+  // One control. What is typed stays in `drafts` until it is applied; `named` writes its name above it.
+  function control({ target, label, description, param, value }: FieldNode, { inline = false, autoFocus, named, send, note }: {
+    inline?: boolean; autoFocus: boolean; named: boolean; send: (value: Value) => void; note?: string;
+  }) {
     const path = fieldPath(target);
-    const first = index++ === 0;
     return <div className={inline ? 'ep-field compact-field' : 'ep-field'} title={inline ? label : undefined} key={path}>
-      {!inline && (visible.length > 1 || (docked && title)) && param.type !== 'boolean' && <span className="ep-label">{label}
+      {named && <span className="ep-label">{label}
         {scopeLabel[target.scope] && <span className="muted"> · {scopeLabel[target.scope]}</span>}</span>}
       <ParamControl param={label === param.label ? param : { ...param, label }} value={value}
-        draft={drafts[path]} autoFocus={first} compact={inline} commitOnBlur
+        draft={drafts[path]} autoFocus={autoFocus} compact={inline} commitOnBlur
         setDraft={(next) => {
           if (param.type === 'string' || param.type === 'number' || param.type === 'integer') typed.current.add(path);
           // Typing on answers the question: keep editing.
@@ -211,33 +216,70 @@ export function EditPopover({ project, spread, template, edits, host, blocked, e
           delete sent.current[path];
           setDrafts((previous) => ({ ...previous, [path]: next }));
         }}
-        apply={(next) => { if (!held.current.includes(path)) apply({ [path]: next }); }} />
+        apply={(next) => { if (!held.current.includes(path)) send(next); }} />
       {description && <small className="field-description">{description}</small>}
-      {textFallback?.parameter === path && <small className="field-description">
-        {String(drafts[path] ?? value).trim() ? 'Leave empty to use ' : 'Using '}
-        {textFallback.label}: {textFallback.text}
-      </small>}
+      {note && <small className="field-description">{note}</small>}
     </div>;
+  }
+  const typing = (paths: string[]) => pendingTyping().some(({ path }) => paths.includes(path));
+  const asked = asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />;
+  // What the panel and the bar do with events: keys, and nothing reaching the canvas below.
+  const contain = {
+    onKeyDown: keys, onPointerDown: (event: React.PointerEvent) => { event.stopPropagation(); resume(event.target); }, onFocus: (event: React.FocusEvent) => resume(event.target),
+    onClick: (event: React.MouseEvent) => event.stopPropagation(), onDoubleClick: (event: React.MouseEvent) => event.stopPropagation(),
+    onMouseMove: (event: React.MouseEvent) => event.stopPropagation(), onMouseLeave: (event: React.MouseEvent) => event.stopPropagation(),
+    onDragOver: (event: React.DragEvent) => { event.preventDefault(); event.stopPropagation(); },
+    onDragLeave: (event: React.DragEvent) => event.stopPropagation(),
+    onDrop: (event: React.DragEvent) => { event.preventDefault(); event.stopPropagation(); },
+  };
+  const place = docked ? 'inspector selection-editor edit-popover' : 'item-controls edit-popover';
+
+  if (compact) {
+    const first = bar.groups.flatMap(({ items }) => parametersOf(items))[0]?.id;
+    function act(action: EditBarAction) {
+      const result = resolveEditBarAction(bar, action);
+      if (!result.ok) return;
+      if ('target' in result) apply({ [fieldPath(result.target)]: result.value });
+      else if (result.itemId === 'done') finish();
+      else if (result.itemId === 'text-source') source?.choose(result.value as string);
+      else actions?.find(({ id }) => id === result.itemId)?.run();
+    }
+    return createPortal(<EditBar ref={panel} className={place + ' editing-bar edit-popover-compact'} bar={bar} onAction={act} {...contain}
+      surfaces={{ done: asked }} typing={(items) => typing(parametersOf(items).map(({ field }) => fieldPath(field.target)))}
+      // The control shows the saved value and its draft apart.
+      parameter={(item, send, note) => control({ ...item.field, value: fields.get(fieldPath(item.field.target))?.value ?? item.field.value },
+        { inline: item.presentation === 'inline', autoFocus: item.id === first, named: item.label !== undefined, send, note: note?.label })} />, host);
+  }
+
+  let index = 0;
+  const render = (items: readonly InspectorNode[]): ReactNode => items.map((item, i) => {
+    if (item.kind === 'group') {
+      return <fieldset key={'group ' + i + ' ' + item.label} className="control-group">
+        <legend>{item.label}</legend>
+        {item.description && <p className="control-description">{item.description}</p>}
+        {render(item.children)}
+      </fieldset>;
+    }
+    const path = fieldPath(item.target);
+    return control(item, {
+      autoFocus: index++ === 0, named: (visible.length > 1 || (docked && !!title)) && item.param.type !== 'boolean',
+      send: (next) => apply({ [path]: next }),
+      note: textFallback?.parameter !== path ? undefined
+        : (String(drafts[path] ?? item.value).trim() ? 'Leave empty to use ' : 'Using ') + textFallback.label + ': ' + textFallback.text,
+    });
   });
-  return createPortal(<div ref={panel} className={(docked ? 'inspector selection-editor edit-popover' : 'item-controls edit-popover') + (compact ? ' editing-bar edit-popover-compact' : '')} role={compact ? 'toolbar' : 'dialog'} aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined}
-    onKeyDown={keys} onPointerDown={(event) => { event.stopPropagation(); resume(event.target); }} onFocus={(event) => resume(event.target)}
-    onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
-    onMouseMove={(event) => event.stopPropagation()} onMouseLeave={(event) => event.stopPropagation()}
-    onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
-    onDragLeave={(event) => event.stopPropagation()}
-    onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>
-    {!compact && <div className="ep-head">
+  return createPortal(<div ref={panel} className={place} role="dialog" aria-label={'Edit ' + (title ?? visible.map(({ label }) => label).join(', '))} title={blocked || undefined} {...contain}>
+    <div className="ep-head">
       <span>{heading}</span>
       {docked ? <button type="button" className="primary" onClick={finish}>{title ? 'Done' : 'Close'}</button> : <CloseButton close={finish} />}
-    </div>}
+    </div>
     {docked && blocked && <p role="status">{blocked}</p>}
-    <fieldset className={compact ? 'ep-compact-row' : undefined} disabled={!!blocked}>
+    <fieldset disabled={!!blocked}>
+      {source && drawMenu(source.menu, source.choose)}
       {children}
-      {compact ? <CompactRow items={shown} fits={(item) => item.kind === 'field' && item.compact} draw={render}
-        typing={(items) => { const paths = fieldsOf(items).map(({ target }) => fieldPath(target)); return pendingTyping().some(({ path }) => paths.includes(path)); }} /> : render(shown)}
+      {render(shown)}
     </fieldset>
-    {asking && <DiscardPrompt inline={!compact} subject={asking.subject} keep={keepEditing} discard={close} />}
-    {compact && <DoneButton shortcut="↩" done={finish} />}
-    {actions && !blocked && <div className="ep-actions">{actions}</div>}
+    {asked}
+    {!!actions?.length && !blocked && <div className="ep-actions">{actions.map(({ id, label, run }) => <button key={id} type="button" onClick={run}>{label}</button>)}</div>}
   </div>, host);
 }
