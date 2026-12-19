@@ -43,6 +43,7 @@ import type { ListItem } from './parameters';
 import { fileErrors } from './file-findings';
 import type { Parameters } from './parameters';
 import { flow } from './text-flow';
+import { capabilities, capabilitiesFor } from './runtime-exports';
 import { coverPhotoSets, declarationWarnings, loadIssues, placeControlWarnings, removedFeatures, renamedFields } from './declaration-check';
 import type { Schema } from './declaration-check';
 import { withDefaultCover } from './default-cover';
@@ -2877,7 +2878,9 @@ export async function startRender(root: HTMLElement) {
     setTemplateAssets(book.template.assets);
     setTemplateFonts(book.template.fonts);
     setTemplateFiles(book.files);
-    Object.assign(globalThis, { ImageFlowRuntime: runtime, ImageFlowReact: React, ImageFlowJSX: jsx });
+    // The host's capabilities: all of them, but in the test run without template frames the surfaces it lacks (ADR 0016).
+    const host = book.without?.length ? capabilitiesFor({ without: book.without }) : capabilities;
+    Object.assign(globalThis, { ImageFlowRuntime: host === capabilities ? runtime : { ...runtime, capabilities: host }, ImageFlowReact: React, ImageFlowJSX: jsx });
     // Book check, export and artwork frames record impure calls from template code, including at module load.
     const guards = book.mode === 'edit' ? undefined : installPurityGuards(window as unknown as Record<string, unknown>,
       new URL(book.template.script, location.href).pathname, undefined, renderingImages);
@@ -2887,9 +2890,9 @@ export async function startRender(root: HTMLElement) {
     const exported = normalizeTemplate(module.default);
     // A template for a later ImageFlow says only that: checked against contract 1 it would also report what it declares
     // that contract 1 does not know.
-    const unsupported = unsupportedTemplate(exported);
+    const unsupported = unsupportedTemplate(exported, host);
     if (unsupported) throw new DeclarationError(unsupported.message, [unsupported]);
-    const declaration = declarationWarnings(exported, templateSchema as unknown as Schema);
+    const declaration = declarationWarnings(exported, templateSchema as unknown as Schema, host);
     const declared = templateSchema.safeParse(exported);
     // A field under its name from before 1.0.0, or a feature removed before it, stops the load with its replacement,
     // also where the schema would ignore it; so does a photo set on the cover, with what to declare there instead.

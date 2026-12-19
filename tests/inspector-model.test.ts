@@ -7,7 +7,7 @@ import { editorOwnedDocument } from '../src/editor-session';
 import { resolveEditPath } from '../src/editing';
 import type { EditTarget } from '../src/editing';
 import { formatSchema, mm } from '../src/format';
-import { arrange, attachedEditPaths, editorSpreadSettings, inspectorModel, markedSettings, ownerEditPaths, settingsOnPage, shownFields } from '../src/inspector-model';
+import { arrange, attachedEditPaths, editorFallback, editorSpreadSettings, fieldIsOn, inspectorModel, markedSettings, ownerEditPaths, settingsOnPage, shownFields, writeField } from '../src/inspector-model';
 import type { FieldNode, InspectorModel, InspectorNode, InspectorSelection, Section } from '../src/inspector-model';
 import { axisOptions, pickerAxes } from '../src/layouts';
 import { p, resolveParams } from '../src/parameters';
@@ -283,6 +283,38 @@ test('a document editor\'s parameters are out of the book\'s settings and return
   // The model reads no capability: the same sections for a host without `panel-editors` (the option does not exist).
   assert.equal(capabilitiesFor({ without: ['panel-editors'] }).includes('panel-editors'), false);
   assert.deepEqual(editorOwnedDocument(base), ['markedDates']);
+});
+
+test('the fallback of an editor whose frame fails is its section: the selected element\'s, or the document editor\'s', () => {
+  const project = book([story()]);
+  const owned = inspectorModel(base, project, select('s1', { owner: { type: 'element', id: 'map' } }));
+  assert.equal(editorFallback(owned, { kind: 'element', id: 'map' }), section(owned, 'element-editor:map'));
+  assert.equal(editorFallback(owned, { kind: 'document', id: 'markedDays' }), section(owned, 'document-editor:markedDays'));
+  // An element's section is in the model of a selection that has it as owner: none without, for an element without an editor, or another's.
+  const none = inspectorModel(base, project, select('s1'));
+  assert.equal(editorFallback(none, { kind: 'element', id: 'map' }), undefined);
+  assert.equal(editorFallback(inspectorModel(base, project, select('s1', { owner: { type: 'element', id: 'badge' } })), { kind: 'element', id: 'badge' }), undefined);
+  assert.equal(editorFallback(owned, { kind: 'element', id: 'badge' }), undefined);
+  // The same id of the other kind is another editor; an editor the template does not have, or no model yet, has none.
+  assert.equal(editorFallback(owned, { kind: 'document', id: 'map' }), undefined);
+  assert.equal(editorFallback(owned, { kind: 'document', id: 'nothing' }), undefined);
+  assert.equal(editorFallback(undefined, { kind: 'document', id: 'markedDays' }), undefined);
+  // What it holds is what a write needs: each field's address writes the project where the editor's own save would.
+  const [tracks, gutter] = fieldsOf(section(owned, 'element-editor:map').nodes);
+  const files = structuredClone(project);
+  writeField(files, tracks.target, [{ id: 'z', place: 'Rome', big: true }]);
+  writeField(files, gutter.target, 4);
+  assert.deepEqual(files.spreads[0].elements.map.params.tracks, [{ id: 'z', place: 'Rome', big: true }]);
+  assert.equal(files.spreads[0].params.gutter, 4);
+  writeField(files, fieldsOf(section(owned, 'document-editor:markedDays').nodes)[0].target, '2027-01-02');
+  assert.equal(files.params.markedDates, '2027-01-02');
+  // A sheet the book does not have is not written, and a field of another sheet or page is not this editor's (`fieldIsOn`).
+  const before = JSON.stringify(files);
+  writeField(files, { ...gutter.target, spread: 'missing' }, 1);
+  assert.equal(JSON.stringify(files), before);
+  assert.equal(fieldIsOn(gutter.target, 's1', undefined), true);
+  assert.equal(fieldIsOn(gutter.target, 's2', undefined), false);
+  assert.equal(fieldIsOn(gutter.target, 's1', 'left'), false);
 });
 
 test('what the page edits is left out by the host\'s list and the static `editor.spread` is computed here', () => {

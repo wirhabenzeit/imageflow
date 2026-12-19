@@ -50,6 +50,7 @@ import type { AssetFact, ProvidedField, ProvidedMetadata } from '../src/asset-fa
 import { captureFields } from '../src/photo-metadata';
 import { approveSources, sourceBookKey } from './source-access';
 import { runtimeExports } from '../src/runtime-exports';
+import { hostWithout } from './host-surfaces';
 import { templateHash } from './template-library';
 import { pictureScopes, scopedRuntimePrefix } from './picture-scopes';
 
@@ -888,6 +889,7 @@ export function renderData(book: OpenProject, id: string, mode: RenderProject['m
   return {
     project: book.project,
     mode,
+    ...(hostWithout().length ? { without: [...hostWithout()] } : {}),
     ...(network ? { network: [...network] } : {}),
     photos: Object.fromEntries([...book.photos].map(([photoId, photo]) => {
       const { width, height, caption, title, credit, altText, captured, location, camera } = photo;

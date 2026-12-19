@@ -227,6 +227,14 @@ export function arrange(targets: EditTarget[], template: TemplateInfo, spread: S
 
 /* ---------- drawing and writing the model's fields (the Electron panel, the reference renderer) ---------- */
 
+/**
+ * The generated controls of the custom editor a host does not show (its frame failed, or the host lacks `panel-editors`):
+ * the `editor-fallback` section the model holds for it. An element editor's section is in the model of a selection that has
+ * its element as `owner`; a document editor's is in every model. Undefined where the editor owns nothing to show.
+ */
+export const editorFallback = (model: Pick<InspectorModel, 'sections'> | undefined, editor: NonNullable<Section['editor']>) =>
+  model?.sections.find((section) => section.kind === 'editor-fallback' && section.editor?.kind === editor.kind && section.editor.id === editor.id);
+
 /** The fields of a tree, in order, groups flattened. */
 export const fieldsOf = (nodes: readonly InspectorNode[]): FieldNode[] => nodes.flatMap((node) => node.kind === 'field' ? [node] : fieldsOf(node.children));
 
