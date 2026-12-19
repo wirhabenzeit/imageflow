@@ -15,6 +15,7 @@ editing, print export, sync and packaging remain open.
 npm run build        # the editor the app embeds, and the type check of mac/service
 npm run start:mac    # builds and opens the app with the CEF editor (node mac/run.mjs --webkit for WebKit)
 npm run test:mac     # Swift unit tests, the document service check and the window smoke test
+npm run test:mac:headless  # the part that needs no window; it also runs nightly in CI (after npm run build)
 ```
 
 The first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum.
