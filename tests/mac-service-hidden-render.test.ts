@@ -267,15 +267,18 @@ export default defineTemplate({ id: 'isolation', version: '1', contract: 1,
   }, {
     openBackend: async (app) => await createNodeBackend({ userData: join(work, 'user-data'), book: own ? folder : '', edit: '', app }),
     // As the editor server does, closing it closes the book.
-    startEditor: async (backend) => ({ url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' },
-      ready: async () => {}, select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }),
-      close: async () => await backend.close() }),
+    startEditor: async (backend) => {
+      (backend as Awaited<ReturnType<typeof createNodeBackend>>).setOrigins({ editorOrigin: 'http://editor', renderOrigin: 'http://render' });
+      return { url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' },
+        ready: async () => {}, select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }),
+        close: async () => await backend.close() };
+    },
   });
   const hello = await request('hello', { protocolVersion, hiddenPages: true });
   const opened = await request('openBook');
   assert.equal(opened.error, undefined);
   const book: string = opened.result.book;
-  return { session, sent, asked, work, book, send, reply, request: (op: string, params?: object) => request(op, params, book),
+  return { session, sent, asked, work, book, opened: opened.result, send, reply, request: (op: string, params?: object) => request(op, params, book),
     printFolder: hello.result.printFolder as string };
 }
 
@@ -368,4 +371,63 @@ test('without an app that hosts pages, the check renders in the service’s Chro
   assert.equal((await done).kind, 'checkDone');
   assert.equal(rendered.length, 1);
   assert.match(rendered[0], /^http:\/\/127\.0\.0\.1:1\/render\/[a-f0-9-]{36}\?view=check$/);
+});
+
+test('a preview’s page is served its render, the editor’s photos and the picture cache, and nothing else', async (t) => {
+  const service = await wire(t, false, () => {});
+  const sheet = new URL(/http:\/\/render\/render\/[a-f0-9-]{36}\?view=sheet&spread=[^"]+/.exec(JSON.stringify(service.opened))![0]);
+  const id = sheet.pathname.split('/')[2];
+  const page = 'preview-1';
+  for (const url of ['https://render/render/' + id + '?view=sheet', 'http://elsewhere/render/' + id + '?view=sheet',
+    'http://render/render/' + id + '?view=check', 'http://render/render/' + id + '/data?view=sheet', 'nonsense']) {
+    assert.match((await service.request('preparePreview', { page, url })).error.message, /no preview/, url);
+  }
+  assert.match((await service.request('preparePreview', { page,
+    url: 'http://render/render/00000000-0000-4000-8000-000000000000?view=sheet' })).error.message, /book changed/);
+
+  const prepared = (await service.request('preparePreview', { page, url: sheet.href })).result;
+  assert.equal(prepared.url, 'https://render' + sheet.pathname + sheet.search);
+  assert.deepEqual(prepared.network, [origin], 'the origins the template declares');
+  const resource = async (url: string, more: object = {}, at = page) => await service.request('pageResource', { page: at, url, ...more });
+  const bytes = async ({ result }: any) => result.path ? await readFile(result.path) : Buffer.from(result.body, 'base64');
+
+  assert.equal((await resource(prepared.url)).result.status, 200);
+  const data = (await bytes(await resource('https://render/render/' + id + '/data'))).toString();
+  assert.ok(JSON.parse(data).project.spreads.length);
+  // The photos under the URLs the editor's frames use, each by the file that holds it.
+  const photo = /https:\/\/render\/render\/photos\/[^"\\]+/.exec(data)![0];
+  const picture = (await resource(photo)).result;
+  assert.equal(picture.status, 200, photo);
+  assert.ok((await stat(picture.path)).size > 0);
+
+  // The built scripts say where the origins are, as the render server's do: the render posts to the window around it,
+  // which a preview's page is itself, and an origin of Electron's scheme would be refused.
+  const scripts = await readdir('dist/assets');
+  const desktop = scripts.find((name) => /^desktop-.*\.js$/.test(name))!;
+  const script = (await bytes(await resource('https://render/assets/' + desktop))).toString();
+  assert.match(script, /"http:\/\/editor\/"/);
+  assert.doesNotMatch(script, /\+"[:]\/\/editor\/"/);
+
+  // A drawn picture goes into the book's cache by a file of the service's folder, and nothing else does.
+  const stored = 'https://render/render/' + id + '/picture/' + 'ab'.repeat(32);
+  assert.equal((await resource(stored)).result.status, 404);
+  const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+  const upload = join(service.printFolder, 'a-1.upload');
+  await writeFile(upload, png);
+  assert.equal((await resource(stored, { upload, type: 'image/png' })).result.status, 204);
+  assert.deepEqual(await bytes(await resource(stored)), png);
+  const elsewhere = join(service.work, 'b.upload');
+  await writeFile(elsewhere, png);
+  const named = join(service.printFolder, 'c.pdf');
+  await writeFile(named, png);
+  for (const path of [elsewhere, named, service.printFolder + '/../b.upload'])
+    assert.match((await resource(stored, { upload: path, type: 'image/png' })).error.message, /no such upload/, path);
+  for (const url of [prepared.url, 'https://render/render/' + id + '/data', photo])
+    assert.match((await resource(url, { upload, type: 'image/png' })).error.message, /no such resource/, url);
+  for (const other of ['https://render/render/00000000-0000-4000-8000-000000000000/data', 'https://render/api/invoke',
+    'https://render/render/' + id + '/picture/short', 'http://editor/', 'http://render/render/' + id + '/data'])
+    assert.match((await resource(other)).error.message, /no such resource/, other);
+
+  await service.request('releasePreview', { page });
+  assert.match((await resource(prepared.url)).error.message, /no such resource/);
 });

@@ -45,7 +45,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { rewriteJsonUrls, rewriteRenderBody } from './render-rewrite.mjs';
+import { rewriteBundle, rewriteJsonUrls, rewriteRenderBody } from './render-rewrite.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const bridgeSourcePath = fileURLToPath(new URL('./editor-bridge.js', import.meta.url));
@@ -203,20 +203,6 @@ export async function startEditor(backend) {
     if (drop) outbox.splice(0, drop);
   }
 
-  function transformBundle(source) {
-    let output = source;
-    output = output.replaceAll('"imageflow://render"', JSON.stringify(renderOrigin));
-    output = output.replaceAll("'imageflow://render'", JSON.stringify(renderOrigin));
-    output = output.replaceAll('"imageflow://editor/"', JSON.stringify(editorOrigin + '/'));
-    output = output.replaceAll("'imageflow://editor/'", JSON.stringify(editorOrigin + '/'));
-    // The minified desktop chunk writes `renderOrigin = scheme + "://render"` from `const scheme = "imageflow"`.
-    output = output.replace(/[A-Za-z_$][\w$]*\+"[:]\/\/render"/g, JSON.stringify(renderOrigin));
-    output = output.replace(/[A-Za-z_$][\w$]*\+"[:]\/\/editor\/"/g, JSON.stringify(editorOrigin + '/'));
-    // The entry chunk chooses the render app by hostname (`render` / `thumbs`) in Electron.
-    output = output.replace(/(?:window\.)?location\.hostname\s*===\s*["']render["']/g, 'window.location.origin===' + JSON.stringify(renderOrigin));
-    return output;
-  }
-
   function editorHtml(indexHtml) {
     // The first browser page sees every event since start; the host then keeps that document warm
     // and switches spreads through poll events. If a later page is ever served (reload/navigation),
@@ -344,7 +330,7 @@ export async function startEditor(backend) {
       let bytes;
       try { bytes = await readFile(file); } catch { throw new HttpError(404, 'Asset not found.'); }
       let body = bytes;
-      if (name.endsWith('.js')) body = Buffer.from(transformBundle(bytes.toString('utf8')), 'utf8');
+      if (name.endsWith('.js')) body = Buffer.from(rewriteBundle(bytes.toString('utf8'), { editorOrigin, renderOrigin }), 'utf8');
       entry = { body, type: contentTypes[extname(name).toLowerCase()] || 'application/octet-stream' };
       assetCache.set(name, entry);
     }

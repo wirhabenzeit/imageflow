@@ -39,3 +39,20 @@ export function rewriteRenderBody(pathname, contentType, body, origins) {
   // Code and markup assets reference the origins as URLs by design; rewrite them textually.
   return Buffer.from(rewriteText(body.toString('utf8'), origins), 'utf8');
 }
+
+/** A built script as it is served: the origins it spells out, and how it tells that it is the render app.
+ * @param {string} source
+ * @param {{ editorOrigin: string, renderOrigin: string }} origins */
+export function rewriteBundle(source, { editorOrigin, renderOrigin }) {
+  let output = source;
+  output = output.replaceAll('"imageflow://render"', JSON.stringify(renderOrigin));
+  output = output.replaceAll("'imageflow://render'", JSON.stringify(renderOrigin));
+  output = output.replaceAll('"imageflow://editor/"', JSON.stringify(editorOrigin + '/'));
+  output = output.replaceAll("'imageflow://editor/'", JSON.stringify(editorOrigin + '/'));
+  // The minified desktop chunk writes `renderOrigin = scheme + "://render"` from `const scheme = "imageflow"`.
+  output = output.replace(/[A-Za-z_$][\w$]*\+"[:]\/\/render"/g, JSON.stringify(renderOrigin));
+  output = output.replace(/[A-Za-z_$][\w$]*\+"[:]\/\/editor\/"/g, JSON.stringify(editorOrigin + '/'));
+  // The entry chunk chooses the render app by hostname (`render` / `thumbs`) in Electron.
+  output = output.replace(/(?:window\.)?location\.hostname\s*===\s*["']render["']/g, 'window.location.origin===' + JSON.stringify(renderOrigin));
+  return output;
+}

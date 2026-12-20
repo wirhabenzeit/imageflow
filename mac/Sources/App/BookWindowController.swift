@@ -109,10 +109,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var layoutRenderGeneration = 0
     /// The preview key whose batch `layoutRenderTask` is rendering; nil when none is in flight.
     var renderingLayoutKey: String?
-    /// The picker's own preview browser, created on demand and shared by every batch; closed on shutdown.
+    /// The picker's own preview renderer, created on demand and shared by every batch; closed on shutdown.
     var layoutPreviewRenderer: PreviewRenderer?
     /// Whether a layout batch is being captured (or decoded): a selection change abandons it and closes the hidden
-    /// browser, so drawing map previews can never hold up a handoff or a key press.
+    /// page, so drawing map previews can never hold up a handoff or a key press.
     private var layoutPreviewBusy = false
     /// The picker's tiles render this many pixels wide; the cards draw them aspect-fitted.
     static let layoutTilePixelWidth = 360
@@ -859,7 +859,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         installAssetControls(menu: menu)
         installFileMenu(menu: menu)
         sidebar.installControls(menu: menu)
-        // Hidden preview browsers sit below `sidebar.split` at 0.01 alpha so Chromium keeps painting them;
+        // The WebKit build's preview views sit below `sidebar.split` at 0.01 alpha so WebKit keeps painting them;
         // an opaque backing on the split view stops that 1% ghost from bleeding through dark backgrounds.
         sidebar.split.wantsLayer = true
         sidebar.split.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
@@ -1578,8 +1578,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    /// One batch page through the picker's own preview browser, created on demand and shared by every batch.
-    /// A shutdown between creation and use closes the fresh browser instead of leaking it.
+    /// One batch page through the picker's own preview renderer, created on demand and shared by every batch.
+    /// A shutdown between creation and use closes the fresh renderer instead of leaking it.
     private func renderLayoutBatch(_ url: String) async throws -> PreviewBatchResult {
         try Task.checkCancellation()
         guard !coordinator.isClosing, let base, let cookieName, let secret = ServiceURL.secret(base) else {
@@ -1589,7 +1589,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth)
         }
         let renderer = try await engine.makePreviewRenderer(window: window, base: base, cookieName: cookieName,
-                                                            secret: secret)
+                                                            secret: secret, service: service)
         if Task.isCancelled || coordinator.isClosing {
             await renderer.close()
             throw CancellationError()
@@ -1598,7 +1598,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return try await renderer.pngBatch(url: url, tilePixelWidth: Self.layoutTilePixelWidth)
     }
 
-    /// Abandons the batch being captured and closes the hidden browser, if a batch was in flight: the page may be
+    /// Abandons the batch being captured and closes its renderer, if a batch was in flight: the page may be
     /// drawing map tiles and must not keep the machine busy while the user moves on to another sheet.
     private func abandonLayoutPreviewBatch() {
         layoutRenderGeneration += 1
@@ -1613,7 +1613,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    /// Closes the picker's preview browser, if it ever needed one. Fire-and-forget on purpose: both engines'
+    /// Closes the picker's preview renderer, if it ever needed one. Fire-and-forget on purpose: both engines'
     /// renderers stop their in-flight work without waiting, so nothing the shutdown waits on can hang here.
     private func closeLayoutPreviewRenderer() {
         layoutRenderGeneration += 1

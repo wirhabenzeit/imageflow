@@ -6,10 +6,14 @@
 //
 // Large bytes do not travel through the message channel: a body is a file the app reads, and the PDF is one the app
 // writes, both in a folder of the service's own that the app is told of in the `hello` reply.
+//
+// Previews are the app's own job: it opens their pages, sends them from one render to the next and pictures them, so
+// that no image passes through the service. The service only says what such a page is answered with (`preview`), and
+// takes the pictures the render stores for the next one, by a file in the same folder.
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { AppOperation, AppParams, AppResult, ServiceResult } from '../../src/service-protocol';
 import type { RenderStatus } from '../../src/desktop';
 import { renderIdleMs } from '../../src/render-budget';
@@ -29,6 +33,8 @@ export const inlineBody = 64 * 1024;
 /** The most one page's larger bodies may take on disk together. A book's own template files and data are far below it. */
 export const maxPageFiles = 1024 * 1024 * 1024;
 const folderPrefix = 'imageflow-pages-';
+// The most one picture a preview's page stores may have, as the picture cache takes it (preview-picture-cache.ts).
+const maxUpload = 64 * 1024 * 1024;
 
 // A service that was killed could not remove its folder. Each names its process, so one whose process is gone is
 // nobody's, and the next service to need a folder removes it.
@@ -83,6 +89,17 @@ export function createAppFrames(ask: AskApp) {
     // Resolved: the app compares a path to print to with this.
     return made ??= removeAbandonedFolders().then(() => mkdtemp(join(tmpdir(), folderPrefix + process.pid + '-')))
       .then((path) => realpath(path));
+  }
+
+  // Which of the pages served are the app's own.
+  const previews = new Set<string>();
+  /** What a page sends: a new file the app wrote straight into the service's folder, and nothing else on disk. */
+  async function uploaded(path: string) {
+    const refused = new Error('There is no such upload.');
+    if (dirname(path) !== await folder() || !/^[A-Za-z0-9-]+\.upload$/.test(basename(path))) throw refused;
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > maxUpload) throw refused;
+    return await readFile(path);
   }
 
   /** The pages of one book's one use; closing them closes its pages and no other's. */
@@ -142,9 +159,28 @@ export function createAppFrames(ask: AskApp) {
   return {
     folder,
 
-    /** For the app's `pageResource` request. */
-    async resource(page: string, url: string): Promise<ServiceResult<'pageResource'>> {
-      const found = await serving.get(page)?.(new URL(url));
+    /** Answers a page the app opened itself, for its previews, with `serve` until `release`. */
+    preview(page: string, serve: Serve) {
+      if (disposed) throw closedError();
+      // Not one of the service's own.
+      if (serving.has(page) && !previews.has(page)) throw new Error('A page of this name is open.');
+      serving.set(page, serve);
+      previews.add(page);
+    },
+
+    /** The app closed a preview's page. */
+    async release(page: string) {
+      if (!previews.delete(page)) return;
+      serving.delete(page);
+      files.delete(page);
+      if (made) await made.then((path) => rm(join(path, page), { recursive: true, force: true })).catch(() => {});
+    },
+
+    /** For the app's `pageResource` request. `upload` is the file of what the page sends, which only a preview's may. */
+    async resource(page: string, url: string, upload?: { path: string; type: string }): Promise<ServiceResult<'pageResource'>> {
+      const serve = serving.get(page);
+      if (upload && !previews.has(page)) throw new Error('The page sends nothing.');
+      const found = await serve?.(new URL(url), upload && { body: await uploaded(upload.path), type: upload.type });
       if (!found) throw new Error('The page has no such resource.');
       const { status, headers } = found;
       if ('path' in found) return { status, headers, path: found.path };

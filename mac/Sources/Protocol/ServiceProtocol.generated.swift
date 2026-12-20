@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 3
+    static let version = 4
 }
 
 struct BookHistory: Codable, Equatable {
@@ -452,6 +452,14 @@ struct PageResource: Codable, Equatable {
     var body: String? = nil
 }
 
+struct PreviewPage: Codable, Equatable {
+    let url: String
+    let network: [String]
+}
+
+struct PreviewReleased: Codable, Equatable {
+}
+
 struct BookChanged: Codable, Equatable {
     var building: Bool? = nil
     var quiet: Bool? = nil
@@ -829,12 +837,29 @@ struct CheckBookRequest: ServiceRequest {
     static let concernsBook = true
 }
 
+struct PreparePreviewRequest: ServiceRequest {
+    typealias Reply = PreviewPage
+    static let operation = "preparePreview"
+    static let concernsBook = true
+    let page: String
+    let url: String
+}
+
+struct ReleasePreviewRequest: ServiceRequest {
+    typealias Reply = PreviewReleased
+    static let operation = "releasePreview"
+    static let concernsBook = false
+    let page: String
+}
+
 struct PageResourceRequest: ServiceRequest {
     typealias Reply = PageResource
     static let operation = "pageResource"
     static let concernsBook = false
     let page: String
     let url: String
+    var upload: String? = nil
+    var type: String? = nil
 }
 
 struct PingRequest: ServiceRequest {

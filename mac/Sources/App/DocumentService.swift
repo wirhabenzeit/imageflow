@@ -33,9 +33,9 @@ final class DocumentService {
     private func answerHiddenPages() {
         guard let pages else { return }
         channel.answer(OpenHiddenPageRequest.self) { [weak self] request in
-            await pages.open(request) { url in
+            await pages.open(request) { url, _ in
                 guard let self else { throw CancellationError() }
-                return try await self.resource(page: request.page, url: url)
+                return try await self.resource(page: request.page, url: url, upload: nil)
             }
         }
         channel.answer(EvaluateHiddenPageRequest.self) { await pages.evaluate($0) }
@@ -47,13 +47,31 @@ final class DocumentService {
     }
 
     /// Asks the service what a hidden page's request is answered with: only the service knows the book. A cancelled
-    /// task, of a page that was closed, stops waiting.
-    private func resource(page: String, url: String) async throws -> HiddenPageResponse {
-        let answer = HiddenPageJob<Result<PageResource, ServiceFailure>>()
-        send(PageResourceRequest(page: page, url: url)) { answer.settle($0) }
-        let resource = try await answer.value(cancelled: .failure(ServiceFailure(message: "Cancelled."))).get()
+    /// task, of a page that was closed, stops waiting. What the page sends goes by a file in the service's folder.
+    func resource(page: String, url: String, upload: HiddenPageUpload?) async throws -> HiddenPageResponse {
+        var file: String?
+        if let upload {
+            guard let folder = pages?.printFolder else { throw ServiceFailure(message: "There is nowhere to put it.") }
+            let path = (folder as NSString).appendingPathComponent(UUID().uuidString + ".upload")
+            // Off the main thread: a picture can be large.
+            try await Task.detached(priority: .userInitiated) {
+                try upload.data.write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+            }.value
+            file = path
+        }
+        defer { if let file { Task.detached { try? FileManager.default.removeItem(atPath: file) } } }
+        let resource = try await ask(PageResourceRequest(page: page, url: url, upload: file, type: upload?.type))
         // Off the main thread: an inline body is decoded.
         return try await Task.detached(priority: .userInitiated) { try HiddenPageResponse(resource) }.value
+    }
+
+    /// Sends a request and waits for its reply. A cancelled task stops waiting, and no request is sent for one that
+    /// was cancelled before.
+    func ask<R: ServiceRequest>(_ request: R) async throws -> R.Reply where R.Reply: Sendable {
+        try Task.checkCancellation()
+        let answer = HiddenPageJob<Result<R.Reply, ServiceFailure>>()
+        send(request) { answer.settle($0) }
+        return try await answer.value(cancelled: .failure(ServiceFailure(message: "Cancelled."))).get()
     }
 
     func start() throws {

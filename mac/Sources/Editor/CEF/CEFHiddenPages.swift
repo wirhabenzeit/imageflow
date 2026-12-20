@@ -8,30 +8,37 @@ extension CEFEngine: HiddenPageProviding {
 /// Hidden pages in the app's CEF (HiddenPage.inc): their jobs, deadlines and requests.
 @MainActor
 private final class CEFHiddenPages: HiddenPageHost {
-    /// The reader keeps three per book (template-reader.ts), and the check and an export render one each; more than a
-    /// few is a fault.
+    /// The most pages the service may have open. The reader keeps three per book (template-reader.ts), and the check and
+    /// an export render one each; more than a few is a fault.
     private static let maxPages = 8
+    /// The most pages the app has open for its previews, which are not the service's and must neither use up its
+    /// share nor be refused when it has. Each window has one for the sheets and one for the layout picker.
+    private static let maxViews = 4
 
     @MainActor
     private final class Page {
         let rule: HiddenPageRule
         var native: IFHiddenPage?
-        /// Nil once the document has arrived, or why it never will.
-        let loaded = HiddenPageJob<HiddenPageReply?>()
+        /// Nil once the document has arrived, or why it never will. A new one for each document.
+        var loaded = HiddenPageJob<HiddenPageReply?>()
         var isLoaded = false
         /// Why the page is of no use any more.
         var gone: HiddenPageReply?
-        var jobs: [UUID: HiddenPageJob<HiddenPageReply>] = [:]
+        /// What the jobs in flight are told when the page is of no more use.
+        var jobs: [UUID: @MainActor (HiddenPageReply) -> Void] = [:]
         var loads: [UUID: Task<Void, Never>] = [:]
         var requests = 0
         let maxRequests: Int
         /// Opened for printing.
         let printing: Bool
+        /// Opened by the app for its previews.
+        let isView: Bool
 
-        init(_ rule: HiddenPageRule, _ request: OpenHiddenPageRequest) {
+        init(_ rule: HiddenPageRule, maxRequests: Int, printing: Bool = false, isView: Bool = false) {
             self.rule = rule
-            maxRequests = HiddenPageRule.requestLimit(request.maxRequests)
-            printing = request.print == true
+            self.maxRequests = maxRequests
+            self.printing = printing
+            self.isView = isView
         }
     }
 
@@ -47,28 +54,48 @@ private final class CEFHiddenPages: HiddenPageHost {
         let id = request.page
         if stopped || closed.contains(id) { return .closed }
         guard pages[id] == nil else { return .failed("A page of this name is open.") }
-        guard pages.count < Self.maxPages else { return .failed("Too many hidden pages are open.") }
+        guard pages.values.filter({ !$0.isView }).count < Self.maxPages else { return .failed("Too many hidden pages are open.") }
         guard let rule = HiddenPageRule(url: request.url, network: request.network ?? [])
         else { return .failed("No hidden page is made for this address.") }
-        let page = Page(rule, request)
-        pages[id] = page
-        records?.opened(id, url: request.url)
-        page.native = IFHiddenPage(url: request.url, delegate: delegate(for: id, page, load))
-        guard page.native != nil else {
-            close(id)
-            return .failed("The page could not be made.")
-        }
-        return await run(id, page, HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: request.maxLength)) {
+        let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(request.maxRequests), printing: request.print == true)
+        guard make(id, page, url: request.url, viewport: CGSize(width: 1200, height: 900), scale: 1, load: load)
+        else { return .failed("The page could not be made.") }
+        let limits = HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: request.maxLength)
+        return await job(id, page, limits) {
             if let failure = await page.loaded.value(cancelled: .closed) { return failure }
-            return await self.value(of: request.script, in: page, maxLength: $0)
+            return await self.value(of: request.script, in: page, maxLength: limits.maxLength)
         }
+    }
+
+    func openView(_ id: String, url: String, network: [String], viewport: CGSize, scale: Double,
+                  load: @escaping HiddenPageLoad) -> HiddenView? {
+        guard !stopped, !closed.contains(id), pages[id] == nil, pages.values.filter(\.isView).count < Self.maxViews,
+              let rule = HiddenPageRule(url: url, network: network, storesPictures: true) else { return nil }
+        // A book's render asks once for each picture, as the check's and an export's do (app-frames.ts).
+        let page = Page(rule, maxRequests: HiddenPageRule.requestLimit(100_000), isView: true)
+        guard make(id, page, url: url, viewport: viewport, scale: scale, load: load) else { return nil }
+        return View(host: self, id: id, page: page, viewport: viewport)
+    }
+
+    private func make(_ id: String, _ page: Page, url: String, viewport: CGSize, scale: Double,
+                      load: @escaping HiddenPageLoad) -> Bool {
+        pages[id] = page
+        records?.opened(id, url: url)
+        let delegate = delegate(for: id, page, load)
+        delegate.viewport = viewport
+        delegate.deviceScale = scale
+        page.native = IFHiddenPage(url: url, delegate: delegate)
+        if page.native != nil { return true }
+        close(id)
+        return false
     }
 
     func evaluate(_ request: EvaluateHiddenPageRequest) async -> HiddenPageReply {
         guard let page = pages[request.page] else { return .closed }
         guard page.isLoaded else { return .failed("The page has not loaded.") }
-        return await run(request.page, page, HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: request.maxLength)) {
-            await self.value(of: request.script, in: page, maxLength: $0)
+        let limits = HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: request.maxLength)
+        return await job(request.page, page, limits) {
+            await self.value(of: request.script, in: page, maxLength: limits.maxLength)
         }
     }
 
@@ -79,7 +106,7 @@ private final class CEFHiddenPages: HiddenPageHost {
             records?.refused(request.page, "print", request.path)
             return .failed("A page is not printed there.")
         }
-        return await run(request.page, page, HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: 0)) { _ in
+        return await job(request.page, page, HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: 0)) {
             guard let native = page.native, page.gone == nil else { return page.gone ?? .closed }
             let printed: Bool = await withCheckedContinuation { continuation in
                 native.print(toPDF: request.path, paperWidth: request.paperWidthInches,
@@ -104,22 +131,122 @@ private final class CEFHiddenPages: HiddenPageHost {
         for id in Array(pages.keys) { close(id) }
     }
 
-    /// One job on a page, under its deadline. A page that did not meet it can only be closed: script that loops
-    /// hears nothing else.
-    private func run(_ id: String, _ page: Page, _ limits: HiddenPageLimits,
-                     _ work: @escaping @MainActor (Int) async -> HiddenPageReply) async -> HiddenPageReply {
-        let job = HiddenPageJob<HiddenPageReply>()
+    /// One piece of work on a page, under its deadline. A page that did not meet it can only be closed: script that
+    /// loops hears nothing else. What a cancelled task waited for is not wanted, so that closes the page too.
+    private func run<Value: Sendable>(_ id: String, _ page: Page, _ timeout: Duration,
+                                      _ work: @escaping @MainActor () async -> Result<Value, HiddenPageFailure>)
+        async -> Result<Value, HiddenPageFailure> {
+        let job = HiddenPageJob<Result<Value, HiddenPageFailure>>()
         let key = UUID()
-        page.jobs[key] = job
-        if let gone = page.gone { job.settle(gone) }
-        let started = ContinuousClock.now
-        let working = Task { job.settle(await work(limits.maxLength)) }
-        let reply = await job.value(within: limits.timeout, expired: .timedOut, cancelled: .closed)
+        page.jobs[key] = { job.settle(.failure(HiddenPageFailure($0))) }
+        if let gone = page.gone { job.settle(.failure(HiddenPageFailure(gone))) }
+        let working = Task { job.settle(await work()) }
+        let result = await job.value(within: timeout, expired: .failure(HiddenPageFailure(.timedOut)),
+                                     cancelled: .failure(HiddenPageFailure(.closed)))
         working.cancel()
         page.jobs[key] = nil
+        if case .failure(let failure) = result,
+           let kind = failure.reply.failure, ["timeout", "crashed", "closed"].contains(kind) { close(id) }
+        return result
+    }
+
+    /// A job of the service's, whose result is a reply.
+    private func job(_ id: String, _ page: Page, _ limits: HiddenPageLimits,
+                     _ work: @escaping @MainActor () async -> HiddenPageReply) async -> HiddenPageReply {
+        let started = ContinuousClock.now
+        let result: Result<HiddenPageReply, HiddenPageFailure> = await run(id, page, limits.timeout) {
+            let reply = await work()
+            return reply.failure == nil ? .success(reply) : .failure(HiddenPageFailure(reply))
+        }
+        let reply = switch result {
+        case .success(let reply): reply
+        case .failure(let failure): failure.reply
+        }
         records?.replied(id, reply, started.duration(to: .now))
-        if let failure = reply.failure, ["timeout", "crashed", "closed"].contains(failure) { close(id) }
         return reply
+    }
+
+    @MainActor
+    private final class View: HiddenView {
+        private weak var host: CEFHiddenPages?
+        private let id: String
+        private let page: Page
+        private(set) var viewport: CGSize
+
+        init(host: CEFHiddenPages, id: String, page: Page, viewport: CGSize) {
+            self.host = host
+            self.id = id
+            self.page = page
+            self.viewport = viewport
+        }
+
+        var isGone: Bool { host?.pages[id] !== page || page.gone != nil }
+
+        private func run<Value: Sendable>(_ timeout: Duration,
+                                          _ work: @escaping @MainActor (CEFHiddenPages) async
+                                          -> Result<Value, HiddenPageFailure>) async -> Result<Value, HiddenPageFailure> {
+            guard let host, !isGone else { return .failure(HiddenPageFailure(page.gone ?? .closed)) }
+            return await host.run(id, page, timeout) { await work(host) }
+        }
+
+        func loaded(timeout: Duration) async throws {
+            let page = page
+            let result: Result<Bool, HiddenPageFailure> = await run(timeout) { _ in
+                if let failure = await page.loaded.value(cancelled: .closed) { return .failure(HiddenPageFailure(failure)) }
+                return .success(true)
+            }
+            _ = try result.get()
+        }
+
+        func navigate(to url: String) -> Bool {
+            guard !isGone, let native = page.native, page.rule.expect(url) else { return false }
+            page.isLoaded = false
+            page.loaded = HiddenPageJob()
+            page.requests = 0
+            host?.records?.navigated(id, url)
+            native.load(url)
+            return true
+        }
+
+        func resize(_ size: CGSize) {
+            guard !isGone else { return }
+            viewport = size
+            page.native?.resize(size)
+        }
+
+        func evaluate(_ script: String, timeout: Duration) async -> HiddenPageReply {
+            let page = page
+            let result: Result<HiddenPageReply, HiddenPageFailure> = await run(timeout) { host in
+                .success(await host.value(of: script, in: page, maxLength: 4 * 1024 * 1024))
+            }
+            return switch result {
+            case .success(let reply): reply
+            case .failure(let failure): failure.reply
+            }
+        }
+
+        func capture(_ rect: CGRect, scale: Double, timeout: Duration) async throws -> Data {
+            let page = page
+            let result: Result<Data, HiddenPageFailure> = await run(timeout) { _ in
+                guard let native = page.native, page.gone == nil else {
+                    return .failure(HiddenPageFailure(page.gone ?? .closed))
+                }
+                let (json, error): (Data?, String?) = await withCheckedContinuation { continuation in
+                    native.captureX(rect.minX, y: rect.minY, width: rect.width, height: rect.height, scale: scale) {
+                        continuation.resume(returning: ($0, $1))
+                        _ = $2
+                    }
+                }
+                // Off the main thread: the image is large.
+                guard let json, let png = await Task.detached(priority: .userInitiated, operation: {
+                    IFHiddenPageImage(json)
+                }).value else { return .failure(HiddenPageFailure(.failed(error ?? "The page gave no image."))) }
+                return .success(png)
+            }
+            return try result.get()
+        }
+
+        func close() { host?.close(id) }
     }
 
     private func value(of script: String, in page: Page, maxLength: Int) async -> HiddenPageReply {
@@ -151,7 +278,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         let failure = page.gone ?? why
         page.gone = failure
         page.loaded.settle(failure)
-        for job in page.jobs.values { job.settle(failure) }
+        for tell in page.jobs.values { tell(failure) }
     }
 
     /// The page's renderer ended, or it did not load: what waits for it hears so, and it is closed.
@@ -162,8 +289,8 @@ private final class CEFHiddenPages: HiddenPageHost {
         close(id)
     }
 
-    private func load(_ id: String, _ page: Page, _ url: String, _ load: @escaping HiddenPageLoad,
-                      _ respond: @escaping IFHiddenPageRespond) {
+    private func load(_ id: String, _ page: Page, _ url: String, _ upload: HiddenPageUpload?,
+                      _ load: @escaping HiddenPageLoad, _ respond: @escaping IFHiddenPageRespond) {
         page.requests += 1
         guard pages[id] === page, page.requests <= page.maxRequests else {
             records?.refused(id, "request", url)
@@ -172,7 +299,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         let key = UUID()
         page.loads[key] = Task {
             do {
-                let response = try await load(url)
+                let response = try await load(url, upload)
                 records?.served(id, url)
                 let headers = page.printing ? HiddenPageRule.unableToPrintItself(response.headers) : response.headers
                 switch response.body {
@@ -205,9 +332,9 @@ private final class CEFHiddenPages: HiddenPageHost {
         delegate.sentCookie = { @Sendable cookie in records?.cookie(id, cookie) }
         delegate.refused = { @Sendable kind, url in records?.refused(id, kind, url) }
         delegate.mayNavigate = { rule.mayNavigate($0, isMainFrame: $1) }
-        delegate.load = { [weak self, weak page] url, respond in
+        delegate.load = { [weak self, weak page] url, body, type, respond in
             guard let self, let page else { return respond(0, nil, nil, nil) }
-            self.load(id, page, url, load, respond)
+            self.load(id, page, url, body.map { HiddenPageUpload(data: $0, type: type ?? "") }, load, respond)
         }
         delegate.committed = { [weak page] in
             page?.isLoaded = true
@@ -274,8 +401,10 @@ private final class HiddenPageRecords: @unchecked Sendable {
         defer { lock.unlock() }
         order.append(id)
         entries[id] = ["page": id, "url": url, "open": false]
-        if order.count > 16 { entries[order.removeFirst()] = nil }
+        if order.count > 32 { entries[order.removeFirst()] = nil }
     }
+
+    func navigated(_ id: String, _ url: String) { add(id, "navigated", url) }
 
     func served(_ id: String, _ url: String) { add(id, "served", url) }
     func refused(_ id: String, _ kind: String, _ url: String) { add(id, "refused", ["kind": kind, "url": String(url.prefix(300))]) }

@@ -20,6 +20,7 @@
 
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "include/capi/cef_devtools_message_observer_capi.h"
 #include "include/capi/cef_dialog_handler_capi.h"
@@ -51,6 +52,7 @@
   BOOL _closed;
   BOOL _committed;
   void (^_printed)(BOOL);  // the print in flight
+  CGSize _viewport;
 }
 - (void)finishClose;
 @end
@@ -140,6 +142,37 @@ dispatch_queue_t IFHPFiles() {
   return dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
 }
 
+// The most a page may send with one request: the picture cache takes no larger picture (desktop/preview-picture-cache.ts).
+constexpr size_t kIFHPMaxUpload = 64 * 1024 * 1024;
+
+/// The body of a request a page sends, or nil if it is over the limit or CEF cannot read all of it.
+NSData *IFHPUpload(cef_request_t *request) {
+  cef_post_data_t *post = request->get_post_data(request);
+  if (!post) return nil;
+  IFHPRef<cef_post_data_t> owned(post);
+  if (post->has_excluded_elements(post)) return nil;
+  size_t count = post->get_element_count(post);
+  if (!count) return [NSData data];
+  std::vector<cef_post_data_element_t *> elements(count, nullptr);
+  post->get_elements(post, &count, elements.data());
+  NSMutableData *body = [NSMutableData data];
+  bool whole = true;
+  for (size_t index = 0; index < count; index++) {
+    cef_post_data_element_t *element = elements[index];
+    if (!element) continue;
+    IFHPRef<cef_post_data_element_t> ownedElement(element);
+    const size_t size = element->get_type(element) == PDE_TYPE_BYTES ? element->get_bytes_count(element) : SIZE_MAX;
+    if (!whole || size > kIFHPMaxUpload - body.length) {
+      whole = false;
+      continue;
+    }
+    const NSUInteger at = body.length;
+    body.length = at + size;
+    element->get_bytes(element, size, static_cast<uint8_t *>(body.mutableBytes) + at);
+  }
+  return whole ? body : nil;
+}
+
 /// One response, which arrives after CEF asked for it: `open` puts the request to the delegate on the main thread,
 /// and the handler continues the load once that has answered.
 struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
@@ -166,6 +199,21 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
       cookie = IFHPTake(request->get_header_by_name(request, &name));
       cef_string_clear(&name);
       if (cookie.length) response->delegate.sentCookie([NSString stringWithFormat:@"%@ %@", url, cookie]);
+      NSData *upload = nil;
+      NSString *type = nil;
+      if ([IFHPTake(request->get_method(request)) isEqualToString:@"PUT"]) {
+        upload = IFHPUpload(request);
+        cef_string_t header{};
+        IFSetCefString(&header, "Content-Type");
+        type = IFHPTake(request->get_header_by_name(request, &header));
+        cef_string_clear(&header);
+        if (!upload) {
+          response->delegate.refused(@"upload", url);
+          IFHPRelease(callback);
+          *handle_request = 1;  // and no: cancelled at once
+          return 0;
+        }
+      }
       {
         std::lock_guard<std::mutex> guard(response->lock);
         response->waiting = callback;  // the callback's reference is kept until it is used
@@ -173,8 +221,8 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
       *handle_request = 0;
       response->refs++;  // until answered
       dispatch_async(dispatch_get_main_queue(), ^{
-        response->delegate.load(url, ^(int status, NSDictionary<NSString *, NSString *> *headers, NSData *body,
-                                       NSString *path) {
+        response->delegate.load(url, upload, type, ^(int status, NSDictionary<NSString *, NSString *> *headers,
+                                                     NSData *body, NSString *path) {
           response->answer(status, headers, body, path);
           response->cef.base.release(&response->cef.base);
         });
@@ -514,19 +562,25 @@ struct IFHPLoad : IFHPObject<IFHPLoad, cef_load_handler_t> {
   }
 };
 
-/// An off-screen page has to be given a size; nothing it paints is read.
+/// An off-screen page has to be given a size and a scale. Nothing it paints is read: a capture asks for its own frame.
 struct IFHPRender : IFHPObject<IFHPRender, cef_render_handler_t> {
-  IFHPRender() {
-    cef.get_view_rect = [](cef_render_handler_t *, cef_browser_t *browser, cef_rect_t *rect) {
+  __weak IFHiddenPage *page;
+
+  explicit IFHPRender(IFHiddenPage *page) : page(page) {
+    cef.get_view_rect = [](cef_render_handler_t *self, cef_browser_t *browser, cef_rect_t *rect) {
       IFHPRef<cef_browser_t> ownedBrowser(browser);
-      *rect = {0, 0, 1200, 900};
+      IFHiddenPage *page = of(self)->page;
+      const CGSize size = page ? page->_viewport : CGSizeMake(1, 1);
+      *rect = {0, 0, static_cast<int>(size.width), static_cast<int>(size.height)};
     };
-    cef.get_screen_info = [](cef_render_handler_t *, cef_browser_t *browser, cef_screen_info_t *info) -> int {
+    cef.get_screen_info = [](cef_render_handler_t *self, cef_browser_t *browser, cef_screen_info_t *info) -> int {
       IFHPRef<cef_browser_t> ownedBrowser(browser);
-      info->device_scale_factor = 1;
+      IFHiddenPage *page = of(self)->page;
+      const CGSize size = page ? page->_viewport : CGSizeMake(1, 1);
+      info->device_scale_factor = page ? page->_delegate.deviceScale : 1;
       info->depth = 24;
       info->depth_per_component = 8;
-      info->rect = {0, 0, 1200, 900};
+      info->rect = {0, 0, static_cast<int>(size.width), static_cast<int>(size.height)};
       info->available_rect = info->rect;
       return 1;
     };
@@ -619,7 +673,7 @@ struct IFHPClient : IFHPObject<IFHPClient, cef_client_t> {
 
   explicit IFHPClient(IFHiddenPage *page)
       : lifeSpan(new IFHPLifeSpan(page)), requests(new IFHPRequestHandler(page)), load(new IFHPLoad(page)),
-        render(new IFHPRender()), scriptDialogs(new IFHPJSDialogs(page->_delegate)),
+        render(new IFHPRender(page)), scriptDialogs(new IFHPJSDialogs(page->_delegate)),
         fileDialogs(new IFHPFileDialogs()), downloads(new IFHPDownloads(page->_delegate)),
         permissions(new IFHPPermissions()) {
     cef.get_life_span_handler = [](cef_client_t *self) { return of(self)->lifeSpan->retained(); };
@@ -701,11 +755,13 @@ struct IFHPContext : IFHPObject<IFHPContext, cef_request_context_handler_t> {
       window.size = sizeof(window);
       window.windowless_rendering_enabled = 1;
       window.hidden = 1;
-      window.bounds = {0, 0, 1200, 900};
+      window.bounds = {0, 0, static_cast<int>(page->_viewport.width), static_cast<int>(page->_viewport.height)};
       window.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
       cef_browser_settings_t settings{};
       settings.size = sizeof(settings);
       settings.background_color = 0xFFFFFFFFu;
+      // As the editor's: a preview waits for two animation frames before it is pictured.
+      settings.windowless_frame_rate = 60;
       auto *client = new IFHPClient(page);
       cef_string_t url{};
       IFSetCefString(&url, page->_url.UTF8String);
@@ -811,6 +867,7 @@ bool IFHiddenPagesLeft() {
   IFHiddenPage *page = [IFHiddenPage new];
   page->_url = [url copy];
   page->_delegate = delegate;
+  page->_viewport = delegate.viewport;
   page->_pending = [NSMutableDictionary dictionary];
   page->_limits = [NSMutableDictionary dictionary];
   if (!gHiddenPages) gHiddenPages = [NSMutableSet set];
@@ -826,16 +883,18 @@ bool IFHiddenPagesLeft() {
   return page;
 }
 
-- (void)evaluate:(NSString *)expression maxBytes:(NSUInteger)maxBytes completion:(IFHiddenPageResult)completion {
+/// One DevTools method of the page, whose result is handed over unread.
+- (void)send:(NSString *)name
+      params:(NSDictionary *)dictionary
+    maxBytes:(NSUInteger)maxBytes
+  completion:(IFHiddenPageResult)completion {
   if (_closing || _closed || !_browser) return completion(nil, @"The page is closed.", NO);
   cef_browser_host_t *host = _browser->get_host(_browser);
   if (!_registration) {
     auto *observer = new IFHPObserver(self);
     _registration = host->add_dev_tools_message_observer(host, &observer->cef);
   }
-  NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"expression": expression, @"returnByValue": @YES,
-                                                          @"awaitPromise": @YES}
-                                                 options:0 error:nil];
+  NSData *json = [NSJSONSerialization dataWithJSONObject:dictionary options:0 error:nil];
   cef_value_t *parsed = json ? cef_parse_json_buffer(json.bytes, json.length, JSON_PARSER_RFC) : nullptr;
   cef_dictionary_value_t *params = parsed ? parsed->get_dictionary(parsed) : nullptr;
   IFHPRelease(parsed);
@@ -843,7 +902,7 @@ bool IFHiddenPagesLeft() {
   _pending[@(message)] = completion;
   _limits[@(message)] = @(maxBytes);
   cef_string_t method{};
-  IFSetCefString(&method, "Runtime.evaluate");
+  IFSetCefString(&method, name.UTF8String);
   const int sent = params ? host->execute_dev_tools_method(host, message, &method, params) : 0;
   cef_string_clear(&method);
   IFHPRelease(host);
@@ -852,6 +911,45 @@ bool IFHiddenPagesLeft() {
     [_limits removeObjectForKey:@(message)];
     completion(nil, @"The page could not be asked.", NO);
   }
+}
+
+- (void)evaluate:(NSString *)expression maxBytes:(NSUInteger)maxBytes completion:(IFHiddenPageResult)completion {
+  [self send:@"Runtime.evaluate"
+        params:@{@"expression": expression, @"returnByValue": @YES, @"awaitPromise": @YES}
+      maxBytes:maxBytes
+    completion:completion];
+}
+
+- (void)captureX:(double)x
+               y:(double)y
+           width:(double)width
+          height:(double)height
+           scale:(double)scale
+      completion:(IFHiddenPageResult)completion {
+  // The image is no larger than the pixels asked for; a clip far beyond any sheet is refused rather than allocated.
+  const double pixels = width * height * scale * scale * _delegate.deviceScale * _delegate.deviceScale;
+  if (!(width > 0 && height > 0 && scale > 0 && pixels <= 64e6)) return completion(nil, @"Invalid snapshot bounds.", NO);
+  [self send:@"Page.captureScreenshot"
+        params:@{@"format": @"png", @"optimizeForSpeed": @YES, @"fromSurface": @YES, @"captureBeyondViewport": @NO,
+                 @"clip": @{@"x": @(x), @"y": @(y), @"width": @(width), @"height": @(height), @"scale": @(scale)}}
+      maxBytes:static_cast<NSUInteger>(pixels * 6) + 65536
+    completion:completion];
+}
+
+- (void)load:(NSString *)url {
+  if (_closing || _closed || !_browser) return;
+  _url = [url copy];
+  _committed = NO;
+  IFLoadURLInBrowser(_browser, url);
+}
+
+- (void)resize:(CGSize)size {
+  if (_closing || _closed || CGSizeEqualToSize(size, _viewport)) return;
+  _viewport = size;
+  if (!_browser) return;
+  cef_browser_host_t *host = _browser->get_host(_browser);
+  host->was_resized(host);
+  IFHPRelease(host);
 }
 
 - (void)printToPDF:(NSString *)path
@@ -929,6 +1027,12 @@ preferCSSPageSize:(BOOL)preferCSSPageSize
 }
 
 @end
+
+NSData *IFHiddenPageImage(NSData *json) {
+  id result = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+  id data = [result isKindOfClass:NSDictionary.class] ? result[@"data"] : nil;
+  return [data isKindOfClass:NSString.class] ? [[NSData alloc] initWithBase64EncodedString:data options:0] : nil;
+}
 
 void IFGlobalCookieNames(void (^completion)(NSArray<NSString *> *)) {
   if (!gCEFInitialized || gCEFStopping) return completion(@[]);

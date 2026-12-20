@@ -81,7 +81,7 @@ extension BookWindowController {
             return
         }
         let renderer = try await engine.makePreviewRenderer(window: window, base: base, cookieName: cookieName,
-                                                            secret: secret)
+                                                            secret: secret, service: service)
         do {
             var failures = 0
             if completed.isEmpty && refreshing == nil {
@@ -134,7 +134,7 @@ extension BookWindowController {
             fputs("Preview pass finished: \(urls.count) sheets, \(failures) failures in \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
         } catch {
             // The renderer must finish closing before this pass ends, on the failing path too, so nothing the
-            // shutdown waits on can complete while a render browser is still open.
+            // shutdown waits on can complete while a renderer is still open.
             await renderer.close()
             throw error
         }

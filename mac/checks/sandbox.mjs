@@ -1,6 +1,6 @@
 // Opens the app on a disposable starter book and checks what keeps the book's template code contained (#578):
 // every renderer of the open book runs in Chromium's sandbox; template code that tries to leave the page, open a
-// window or start a download is refused, in the live editor's frames and in the preview browser where a sheet is
+// window or start a download is refused, in the live editor's frames and in the preview's hidden page where a sheet is
 // the top-level page, while the editor keeps working; and a copy of the app without the sandbox library does not
 // start.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/sandbox.mjs (opens a window; the Mac must be unlocked)
@@ -109,7 +109,7 @@ async function checkSandbox() {
 }
 
 /// Template code that tries to get out, appended to the book's template. It runs wherever a sheet is rendered: in
-/// the live editor's frames and, as the top-level page, in the preview browser. In a frame it tries another path of
+/// the live editor's frames and, as the top-level page, in the preview's hidden page. In a frame it tries another path of
 /// its own origin, which the editor page's policy allows and only the app's navigation guard stops.
 const escape = download => `
 {
@@ -134,16 +134,19 @@ async function checkTemplateCode() {
   const name = 'imageflow-check-' + randomUUID() + '.txt';
   await appendFile(join(book, 'template/index.tsx'), escape(name));
   const wanted = {
-    'leaving a preview page, its popup refused': r => r.kind === 'navigation' && r.main && !r.editor &&
-      r.url === 'https://away.invalid/preview?popup=refused',
-    'a download from a preview page': r => r.kind === 'download' && !r.editor,
-    'navigating an editor frame, its popup refused': r => r.kind === 'navigation' && !r.main && r.editor &&
-      r.url.endsWith('/data?popup=refused'),
-    'a download from an editor frame': r => r.kind === 'download' && r.editor,
+    'leaving a preview page, its popup refused': (app, preview) => preview.some(r => r.kind === 'navigation' &&
+      r.url === 'https://away.invalid/preview?popup=refused'),
+    'a download from a preview page': (app, preview) => preview.some(r => r.kind === 'download'),
+    'navigating an editor frame, its popup refused': app => app.some(r => r.kind === 'navigation' && !r.main &&
+      r.url.endsWith('/data?popup=refused')),
+    'a download from an editor frame': app => app.some(r => r.kind === 'download'),
   };
   await until('Refusing the template code', async () => {
-    const seen = await refusals();
-    return Object.keys(wanted).filter(what => !seen.some(wanted[what]));
+    // A preview's hidden page keeps its own record of what it was refused.
+    const app = await refusals();
+    const preview = (await request({ cmd: 'hiddenPages' })).pages.filter(page => page.page.startsWith('preview-'))
+      .flatMap(page => page.refused ?? []);
+    return Object.keys(wanted).filter(what => !wanted[what](app, preview));
   }, missing => !missing.length);
   // The previews of the changed template still render: the refused pages stayed where they were.
   await until('A preview pass with the changed template', async () => passes.length, count => count > passed);
@@ -178,7 +181,7 @@ async function checkEditorPage() {
   await sleep(300);
   await request({ cmd: 'surface', click: true, x: 0.5, y: 0.5 });
   await until('Refusing the clicked page', async () => (await refusals()).slice(count), seen =>
-    seen.some(r => r.kind === 'navigation' && r.main && r.editor && r.url === 'https://away.invalid/top') &&
+    seen.some(r => r.kind === 'navigation' && r.main && r.url === 'https://away.invalid/top') &&
     seen.some(r => r.kind === 'popup' && r.url === 'https://popup.invalid/top') &&
     seen.some(r => r.kind === 'download'));
   assert.equal(await evaluate('window.__popup'), 'refused');

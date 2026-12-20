@@ -1,5 +1,5 @@
 // The Chromium Embedded Framework (C API) behind CEFEngine: an external message pump on the main thread,
-// a windowless editor and windowed previews, cookies, and DevTools-protocol evaluation and capture.
+// the windowless editor and its cookie, and DevTools-protocol evaluation and capture.
 #import "Bridge.h"
 
 #import <AppKit/AppKit.h>
@@ -234,7 +234,6 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @property(nonatomic, strong) NSView *container;
 @property(nonatomic, assign) cef_browser_t *browser;
 @property(nonatomic, copy) IFNavigationRule rule;
-@property(nonatomic, copy) NSString *pendingURL;
 @property(nonatomic, assign) BOOL closeRequested;
 @property(nonatomic, assign) BOOL closed;
 // Lazily attached DevTools observer for evaluations and snapshot captures.
@@ -264,43 +263,6 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 - (void)captureX:(double)x y:(double)y width:(double)width height:(double)height scale:(double)scale completion:(void (^)(NSData *, NSString *))completion;
 - (void)handleResult:(int)messageID success:(BOOL)success data:(NSData *)data;
 - (void)invalidateWithError:(NSString *)error;
-@end
-
-@interface IFCefBrowserContainerView : NSView
-@end
-
-@implementation IFCefBrowserContainerView
-
-- (instancetype)initWithFrame:(NSRect)frameRect {
-  self = [super initWithFrame:frameRect];
-  if (self) {
-    self.wantsLayer = YES;
-    self.autoresizesSubviews = YES;
-  }
-  return self;
-}
-
-- (NSView *)hitTest:(NSPoint)point {
-  // During a sheet switch the browser is kept drawable but must not accept
-  // clicks meant for the cached native sheet underneath.
-  return self.alphaValue < 0.5 ? nil : [super hitTest:point];
-}
-
-- (void)didAddSubview:(NSView *)subview {
-  [super didAddSubview:subview];
-  // CEF creates its browser view for the initial bounds. Keep it filling the
-  // container even if the container was resized before creation completed.
-  [subview setFrame:self.bounds];
-}
-
-- (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
-  [super resizeSubviewsWithOldSize:oldSize];
-  const NSRect bounds = self.bounds;
-  for (NSView *subview in self.subviews) {
-    [subview setFrame:bounds];
-  }
-}
-
 @end
 
 namespace {
@@ -527,14 +489,9 @@ void CEF_CALLBACK IFOnAfterCreated(cef_life_span_handler_t *self,
     return;
   }
 
-  if (box.pendingURL.length > 0) {
-    NSString *pending = box.pendingURL;
-    box.pendingURL = nil;
-    IFLoadURLInBrowser(browser, pending);
-  }
 }
 
-void IFRecordRefusal(NSString *kind, NSString *url, bool mainFrame, bool offscreen);
+void IFRecordRefusal(NSString *kind, NSString *url, bool mainFrame);
 
 int CEF_CALLBACK IFOnBeforePopup(
     cef_life_span_handler_t *self,
@@ -562,11 +519,9 @@ int CEF_CALLBACK IFOnBeforePopup(
   (void)extra_info;
   (void)no_javascript_access;
 
-  auto *handler = reinterpret_cast<IFLifeSpanHandler *>(self);
-  IFClient *owner = handler ? handler->client : nullptr;
   IFRecordRefusal(@"popup", target_url ? [NSString stringWithCharacters:(const unichar *)target_url->str
                                                                  length:target_url->length] : @"",
-                  frame && frame->is_main(frame), owner && owner->render);
+                  frame && frame->is_main(frame));
   if (frame) {
     frame->base.release(&frame->base);
   }
@@ -575,40 +530,6 @@ int CEF_CALLBACK IFOnBeforePopup(
   }
   // Never create top-level CEF windows; cancel all popups.
   return 1;
-}
-
-int CEF_CALLBACK IFDoClose(cef_life_span_handler_t *self,
-                           cef_browser_t *browser) {
-  auto *handler = reinterpret_cast<IFLifeSpanHandler *>(self);
-  IFClient *client = handler ? handler->client : nullptr;
-  IFCefBrowserBox *box = nil;
-  if (client && client->box) {
-    box = (__bridge IFCefBrowserBox *)(client->box);
-  }
-
-  if (browser) {
-    browser->base.release(&browser->base);
-  }
-
-  if (client && client->render) return 0;
-  if (box) {
-    IFCefBrowserBox *strongBox = box;
-    // Returning true below prevents CEF from sending performClose: to our
-    // host NSWindow. Tear down only CEF's child browser view asynchronously;
-    // CefBrowserHostView::dealloc then finishes the browser close.
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSView *container = strongBox.container;
-      if (!container) {
-        return;
-      }
-      NSArray<NSView *> *subviews = [container.subviews copy];
-      for (NSView *subview in subviews) {
-        [subview removeFromSuperview];
-      }
-    });
-  }
-
-  return 1;  // Handled by us; do not close the enclosing application window.
 }
 
 void CEF_CALLBACK IFOnBeforeClose(cef_life_span_handler_t *self,
@@ -637,7 +558,6 @@ void CEF_CALLBACK IFOnBeforeClose(cef_life_span_handler_t *self,
 
   if (box) {
     box.closed = YES;
-    box.pendingURL = nil;
     NSView *container = box.container;
     if (container) {
       id associated = objc_getAssociatedObject(container, &kIFBoxAssociationKey);
@@ -725,7 +645,6 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
   lifeSpan->handler.base.has_at_least_one_ref = IFLifeSpanHasAtLeastOneRef;
   lifeSpan->handler.on_after_created = IFOnAfterCreated;
   lifeSpan->handler.on_before_popup = IFOnBeforePopup;
-  lifeSpan->handler.do_close = IFDoClose;
   lifeSpan->handler.on_before_close = IFOnBeforeClose;
   lifeSpan->refs.store(1, std::memory_order_relaxed);
   lifeSpan->client = client;
@@ -743,45 +662,43 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
   windowInfo.bounds.height = height;
   windowInfo.hidden = 0;
   windowInfo.parent_view = (__bridge void *)container;
-  if ([container isKindOfClass:IFSurface.class]) {
-    windowInfo.windowless_rendering_enabled = 1;
-    windowInfo.shared_texture_enabled = !getenv("IMAGEFLOW_OSR_SOFTWARE");
-    client->render = IFMakeRenderHandler((IFSurface *)container);
-    client->client.get_render_handler = [](cef_client_t *self) {
-      auto *render = reinterpret_cast<IFClient *>(self)->render;
-      render->base.add_ref(&render->base);
-      return render;
-    };
-    IFInstallPopupSupport(client->render);
-    auto *surface = (IFSurface *)container;
-    client->display = IFMakeDisplayHandler(surface);
-    client->client.get_display_handler = [](cef_client_t *self) {
-      auto *display = reinterpret_cast<IFClient *>(self)->display;
-      display->base.add_ref(&display->base);
-      return display;
-    };
-    client->contextMenu = IFMakeContextMenuHandler(surface);
-    client->client.get_context_menu_handler = [](cef_client_t *self) {
-      auto *menu = reinterpret_cast<IFClient *>(self)->contextMenu;
-      menu->base.add_ref(&menu->base);
-      return menu;
-    };
-    client->keyboard = IFMakeKeyboardHandler(surface);
-    client->client.get_keyboard_handler = [](cef_client_t *self) {
-      auto *keyboard = reinterpret_cast<IFClient *>(self)->keyboard;
-      keyboard->base.add_ref(&keyboard->base);
-      return keyboard;
-    };
-  }
+  windowInfo.windowless_rendering_enabled = 1;
+  windowInfo.shared_texture_enabled = !getenv("IMAGEFLOW_OSR_SOFTWARE");
+  client->render = IFMakeRenderHandler((IFSurface *)container);
+  client->client.get_render_handler = [](cef_client_t *self) {
+    auto *render = reinterpret_cast<IFClient *>(self)->render;
+    render->base.add_ref(&render->base);
+    return render;
+  };
+  IFInstallPopupSupport(client->render);
+  auto *surface = (IFSurface *)container;
+  client->display = IFMakeDisplayHandler(surface);
+  client->client.get_display_handler = [](cef_client_t *self) {
+    auto *display = reinterpret_cast<IFClient *>(self)->display;
+    display->base.add_ref(&display->base);
+    return display;
+  };
+  client->contextMenu = IFMakeContextMenuHandler(surface);
+  client->client.get_context_menu_handler = [](cef_client_t *self) {
+    auto *menu = reinterpret_cast<IFClient *>(self)->contextMenu;
+    menu->base.add_ref(&menu->base);
+    return menu;
+  };
+  client->keyboard = IFMakeKeyboardHandler(surface);
+  client->client.get_keyboard_handler = [](cef_client_t *self) {
+    auto *keyboard = reinterpret_cast<IFClient *>(self)->keyboard;
+    keyboard->base.add_ref(&keyboard->base);
+    return keyboard;
+  };
   windowInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
 
-  client->request = IFMakeRequestHandler(box.rule, client->render != nullptr);
+  client->request = IFMakeRequestHandler(box.rule);
   client->client.get_request_handler = [](cef_client_t *self) {
     auto *request = reinterpret_cast<IFClient *>(self)->request;
     request->base.add_ref(&request->base);
     return request;
   };
-  client->download = IFMakeDownloadHandler(client->render != nullptr);
+  client->download = IFMakeDownloadHandler();
   client->client.get_download_handler = [](cef_client_t *self) {
     auto *download = reinterpret_cast<IFClient *>(self)->download;
     download->base.add_ref(&download->base);
@@ -790,7 +707,7 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
 
   cef_browser_settings_t browserSettings{};
   browserSettings.size = sizeof(cef_browser_settings_t);
-  if (client->render) browserSettings.windowless_frame_rate = 60;
+  browserSettings.windowless_frame_rate = 60;
   browserSettings.background_color = 0xFFFFFFFFu;
 
   NSString *url = urlString.length > 0 ? urlString : @"about:blank";
@@ -823,7 +740,6 @@ void IFRequestCloseForBox(IFCefBrowserBox *box) {
   if (!box.browser) {
     // Creation may still be pending; on_after_created will finish closing.
     box.closeRequested = YES;
-    box.pendingURL = nil;
     return;
   }
   if (box.closeRequested) {
@@ -832,67 +748,6 @@ void IFRequestCloseForBox(IFCefBrowserBox *box) {
   box.closeRequested = YES;
   if ([box.container isKindOfClass:IFSurface.class]) IFResetSurfaceInput(box.container);
   IFSendBrowserClose(box);
-}
-
-// --- Cookie manager callback ------------------------------------------------
-
-struct IFCookieWait {
-  std::atomic<int> refs;
-  std::atomic<bool> done;
-  std::atomic<bool> success;
-};
-
-void IFCookieWaitUnref(IFCookieWait *wait) {
-  if (wait && wait->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-    delete wait;
-  }
-}
-
-struct IFCookieCallback {
-  cef_set_cookie_callback_t handler;
-  std::atomic<int> refs;
-  IFCookieWait *wait;
-};
-
-void CEF_CALLBACK IFCookieCallbackAddRef(cef_base_ref_counted_t *base) {
-  auto *callback = reinterpret_cast<IFCookieCallback *>(base);
-  callback->refs.fetch_add(1, std::memory_order_relaxed);
-}
-
-int CEF_CALLBACK IFCookieCallbackRelease(cef_base_ref_counted_t *base) {
-  auto *callback = reinterpret_cast<IFCookieCallback *>(base);
-  if (callback->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-    if (callback->wait) {
-      IFCookieWaitUnref(callback->wait);
-      callback->wait = nullptr;
-    }
-    delete callback;
-    return 1;
-  }
-  return 0;
-}
-
-int CEF_CALLBACK IFCookieCallbackHasOneRef(cef_base_ref_counted_t *base) {
-  auto *callback = reinterpret_cast<IFCookieCallback *>(base);
-  return callback->refs.load(std::memory_order_acquire) == 1 ? 1 : 0;
-}
-
-int CEF_CALLBACK IFCookieCallbackHasAtLeastOneRef(cef_base_ref_counted_t *base) {
-  auto *callback = reinterpret_cast<IFCookieCallback *>(base);
-  return callback->refs.load(std::memory_order_acquire) >= 1 ? 1 : 0;
-}
-
-void CEF_CALLBACK IFCookieCallbackOnComplete(cef_set_cookie_callback_t *self,
-                                             int success) {
-  auto *callback = reinterpret_cast<IFCookieCallback *>(self);
-  if (!callback || !callback->wait) {
-    return;
-  }
-  IFCookieWait *wait = callback->wait;
-  callback->wait = nullptr;
-  wait->success.store(success != 0, std::memory_order_release);
-  wait->done.store(true, std::memory_order_release);
-  IFCookieWaitUnref(wait);
 }
 
 // --- DevTools protocol observer --------------------------------------------
@@ -1544,13 +1399,12 @@ NSString *IFStartCEF(void) {
   }
 }
 
-NSView *IFCreateBrowser(NSRect frame, const char *url, bool offscreen, IFNavigationRule rule) {
+NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule) {
   if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
     return nil;
   }
   @autoreleasepool {
-    NSView *container = offscreen ? [[IFSurface alloc] initWithFrame:frame]
-                                  : [[IFCefBrowserContainerView alloc] initWithFrame:frame];
+    NSView *container = [[IFSurface alloc] initWithFrame:frame];
     IFCefBrowserBox *box = [[IFCefBrowserBox alloc] init];
     box.container = container;
     box.rule = rule;
@@ -1599,8 +1453,7 @@ void IFCloseBrowser(NSView *view) {
     [box.devTools invalidateWithError:@"The embedded browser is closing."];
     box.devTools = nil;
   }
-  // Close only this browser's box. do_close returns true so CEF does not
-  // performClose: on the host window, leaving the editor alive.
+  // Close only this browser's box, leaving the window and the other browsers alive.
   IFRequestCloseForBox(box);
   if (view.superview) {
     [view removeFromSuperview];
@@ -1634,145 +1487,6 @@ void IFClickBrowser(NSView *view, int x, int y) {
   event.modifiers = 0;
   host->send_mouse_click_event(host, &event, MBT_LEFT, 1, 1);
   host->base.release(&host->base);
-}
-
-void IFNavigate(NSView *view, const char *url) {
-  if (!view || !url) {
-    return;
-  }
-  if (![NSThread isMainThread]) {
-    NSString *urlString = [NSString stringWithUTF8String:url];
-    if (urlString.length == 0) {
-      return;
-    }
-    __weak NSView *weakView = view;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSView *strongView = weakView;
-      if (strongView) {
-        IFNavigate(strongView, urlString.UTF8String);
-      }
-    });
-    return;
-  }
-  if (!gCEFInitialized || gCEFStopping) {
-    return;
-  }
-
-  IFCefBrowserBox *box = IFBoxForView(view);
-  if (!box || box.closed) {
-    return;
-  }
-  NSString *urlString = [NSString stringWithUTF8String:url];
-  if (urlString.length == 0) {
-    return;
-  }
-
-  if (!box.browser) {
-    box.pendingURL = urlString;
-    return;
-  }
-
-  cef_frame_t *frame = box.browser->get_main_frame(box.browser);
-  if (!frame) {
-    box.pendingURL = urlString;
-    return;
-  }
-  const char *utf8 = urlString.UTF8String;
-  cef_string_t cefURL{};
-  if (IFSetCefString(&cefURL, utf8)) {
-    frame->load_url(frame, &cefURL);
-  }
-  cef_string_clear(&cefURL);
-  frame->base.release(&frame->base);
-}
-
-bool IFSetSessionCookie(const char *url, const char *name, const char *value) {
-  if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
-    return false;
-  }
-  if (!url || !*url || !name || !*name || !value) {
-    return false;
-  }
-  @autoreleasepool {
-    cef_cookie_manager_t *manager = cef_cookie_manager_get_global_manager(nullptr);
-    if (!manager) {
-      return false;
-    }
-    cef_cookie_t cookie{};
-    cookie.size = sizeof(cef_cookie_t);
-    cef_string_t cefURL{};
-    bool stringsOK = IFSetCefString(&cookie.name, name) &&
-                     IFSetCefString(&cookie.value, value) &&
-                     IFSetCefString(&cookie.path, "/") &&
-                     IFSetCefString(&cefURL, url);
-    if (!stringsOK) {
-      cef_string_clear(&cookie.name);
-      cef_string_clear(&cookie.value);
-      cef_string_clear(&cookie.path);
-      cef_string_clear(&cefURL);
-      manager->base.release(&manager->base);
-      return false;
-    }
-    cookie.httponly = 1;
-    cookie.secure = 0;
-    cookie.same_site = CEF_COOKIE_SAME_SITE_STRICT_MODE;
-
-    IFCookieWait *wait = new (std::nothrow) IFCookieWait{};
-    IFCookieCallback *callback = new (std::nothrow) IFCookieCallback{};
-    if (!wait || !callback) {
-      delete wait;
-      delete callback;
-      cef_string_clear(&cookie.name);
-      cef_string_clear(&cookie.value);
-      cef_string_clear(&cookie.path);
-      cef_string_clear(&cefURL);
-      manager->base.release(&manager->base);
-      return false;
-    }
-    wait->refs.store(2, std::memory_order_relaxed);  // caller + callback
-    wait->done.store(false, std::memory_order_relaxed);
-    wait->success.store(false, std::memory_order_relaxed);
-    callback->handler.base.size = sizeof(cef_set_cookie_callback_t);
-    callback->handler.base.add_ref = IFCookieCallbackAddRef;
-    callback->handler.base.release = IFCookieCallbackRelease;
-    callback->handler.base.has_one_ref = IFCookieCallbackHasOneRef;
-    callback->handler.base.has_at_least_one_ref = IFCookieCallbackHasAtLeastOneRef;
-    callback->handler.on_complete = IFCookieCallbackOnComplete;
-    callback->refs.store(2, std::memory_order_relaxed);  // local + CEF
-    callback->wait = wait;
-
-    const int accepted = manager->set_cookie(manager, &cefURL, &cookie,
-                                             &callback->handler);
-    manager->base.release(&manager->base);
-    cef_string_clear(&cookie.name);
-    cef_string_clear(&cookie.value);
-    cef_string_clear(&cookie.path);
-    cef_string_clear(&cefURL);
-    if (!accepted) {
-      callback->wait = nullptr;
-      IFCookieWaitUnref(wait);
-      IFCookieWaitUnref(wait);
-      callback->handler.base.release(&callback->handler.base);
-      return false;
-    }
-
-    const NSTimeInterval deadline =
-        [NSDate timeIntervalSinceReferenceDate] + 2.0;
-    while (!wait->done.load(std::memory_order_acquire) &&
-           [NSDate timeIntervalSinceReferenceDate] < deadline) {
-      if (gCEFInitialized && !gCEFInShutdown && !gPumpActive) {
-        IFPumpPerformWork();
-      }
-      [[NSRunLoop currentRunLoop]
-          runMode:NSDefaultRunLoopMode
-       beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
-    }
-    const bool ok = wait->done.load(std::memory_order_acquire) &&
-                    wait->success.load(std::memory_order_acquire);
-    IFCookieWaitUnref(wait);
-    callback->handler.base.release(&callback->handler.base);
-    return ok;
-  }
 }
 
 void IFDeleteSessionCookie(const char *url, const char *name) {
@@ -1932,31 +1646,6 @@ void IFStopCEF(void) {
        beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
     }
 
-    if (gBoxes.count > 0) {
-      // Fallback: remove CEF's browser host views so CefBrowserHostView's
-      // dealloc can force destruction without touching our host NSWindow.
-      for (IFCefBrowserBox *box in [gBoxes copy]) {
-        NSView *container = box.container;
-        if (!container) {
-          continue;
-        }
-        NSArray<NSView *> *subviews = [container.subviews copy];
-        for (NSView *subview in subviews) {
-          [subview removeFromSuperview];
-        }
-      }
-      const NSTimeInterval fallbackDeadline =
-          [NSDate timeIntervalSinceReferenceDate] + 1.0;
-      while (gBoxes.count > 0 &&
-             [NSDate timeIntervalSinceReferenceDate] < fallbackDeadline) {
-        if (gCEFInitialized && !gCEFInShutdown && !gPumpActive) {
-          IFPumpPerformWork();
-        }
-        [[NSRunLoop currentRunLoop]
-            runMode:NSDefaultRunLoopMode
-         beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
-      }
-    }
 
     }
     IFKillPumpTimer();

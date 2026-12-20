@@ -132,6 +132,46 @@ final class HiddenPageRulesTests: XCTestCase {
         XCTAssertFalse(rule.mayNavigate(url, isMainFrame: true), "not even a reload")
     }
 
+    func testOnlyAPreviewsPageStoresAndOnlyPicturesOfARender() throws {
+        let render = "https://render/render/0f0f0f0f-0000-4000-8000-000000000000"
+        let digest = String(repeating: "ab", count: 32)
+        let preview = try XCTUnwrap(HiddenPageRule(url: url, storesPictures: true))
+        for kind in ["picture", "place"] {
+            XCTAssertEqual(preview.access("\(render)/\(kind)/\(digest)", method: "PUT"), .own, kind)
+        }
+        let plain = try XCTUnwrap(HiddenPageRule(url: url))
+        XCTAssertEqual(plain.access("\(render)/picture/\(digest)", method: "PUT"), .refused, "a check or export page")
+        for refused in ["\(render)/data", "\(render)/picture/abc", "\(render)/picture/\(digest)/x",
+                        "\(render)/picture/\(digest)%0A", "https://example.com/render/abc/picture/\(digest)"] {
+            XCTAssertEqual(preview.access(refused, method: "PUT"), .refused, refused)
+        }
+        for method in ["POST", "DELETE", "OPTIONS"] {
+            XCTAssertEqual(preview.access("\(render)/picture/\(digest)", method: method), .refused, method)
+        }
+    }
+
+    /// A preview's page is reused: the app sends it on, and it still goes nowhere by itself.
+    func testAReusedPageGoesOnlyWhereTheAppSendsItAndOnce() throws {
+        let rule = try XCTUnwrap(HiddenPageRule(url: url))
+        let next = "https://render/render/def?view=sheet&spread=two"
+        XCTAssertTrue(rule.mayNavigate(url, isMainFrame: true))
+        XCTAssertFalse(rule.mayNavigate(next, isMainFrame: true), "not before the app asks")
+        XCTAssertTrue(rule.expect(next))
+        XCTAssertFalse(rule.mayNavigate(url, isMainFrame: true), "the document it left is stale")
+        XCTAssertFalse(rule.mayNavigate(next, isMainFrame: false), "no frames")
+        XCTAssertTrue(rule.mayNavigate(next, isMainFrame: true))
+        XCTAssertFalse(rule.mayNavigate(next, isMainFrame: true), "not even a reload")
+        for refused in ["https://example.com/", "http://render/render/def", "data:text/html,x"] {
+            XCTAssertFalse(rule.expect(refused), refused)
+            XCTAssertFalse(rule.mayNavigate(refused, isMainFrame: true), refused)
+        }
+        // A later address replaces one the page has not gone to yet.
+        XCTAssertTrue(rule.expect(url))
+        XCTAssertTrue(rule.expect(next))
+        XCTAssertFalse(rule.mayNavigate(url, isMainFrame: true))
+        XCTAssertTrue(rule.mayNavigate(next, isMainFrame: true))
+    }
+
     func testAJobSettlesOnceWithWhatComesFirst() async {
         let job = HiddenPageJob<Int>()
         job.settle(1)

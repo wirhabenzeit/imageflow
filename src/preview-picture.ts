@@ -17,5 +17,10 @@ export async function readPreviewPicture(url: string, signal: AbortSignal) {
 }
 
 export async function savePreviewPicture(url: string, blob: Blob) {
-  try { await fetch(url, { method: 'PUT', body: blob, signal: AbortSignal.timeout(10_000) }); } catch { /* A cache miss must never break a picture. */ }
+  // Sent as bytes, not as a Blob: the native app's preview pages cannot read a Blob body (Chromium keeps it apart
+  // from the request).
+  try {
+    await fetch(url, { method: 'PUT', body: await blob.arrayBuffer(), headers: { 'Content-Type': blob.type },
+      signal: AbortSignal.timeout(10_000) });
+  } catch { /* A cache miss must never break a picture. */ }
 }

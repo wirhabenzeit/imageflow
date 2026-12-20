@@ -42,14 +42,22 @@ that export and check the book run in the service's Chromium, sandboxed, with no
 unless the template is a trusted one with declared origins, no network but the render origin.
 `tests/mac-service-template-isolation.test.ts` fails if the service evaluates template code again.
 
-The app's own browsers run the template too, in previews and the live editor:
+Previews run the template as well. In the CEF build each sheet preview and each batch of the layout picker's tiles is
+a render in a hidden page too (`Sources/Editor/CEF/CEFPreviewRenderer.swift`), with no cookie of the editor's and no way
+to its servers or the service's. The app drives the page, because the picture is for the app and stays in its memory;
+the service only says what may be loaded (`preparePreview`, `pageResource`, `releasePreview`), with the network rule of
+the check and export. One page is reused from render to render, navigated to each new address. Its pictures are sRGB,
+whatever the display's colour profile. `checks/previews.mjs` drives it. The WebKit build still renders previews in
+web views of its own, which load from the render server with the editor's session.
+
+The app's own browsers run the template too, in the live editor and in the WebKit build's previews:
 
 - CEF always runs with Chromium's sandbox on. The app does not start when launched with one of Chromium's own
   switches that would run template code outside it (`--no-sandbox`, `--single-process` and the like). The helpers enter it through the framework's
   `libcef_sandbox.dylib` (`Sources/Editor/CEF/Helper.mm`), and a renderer that was given no sandbox to enter exits.
   Without that library the app says so and does not start.
 - In both engines `Sources/Navigation/NavigationRule.swift` decides every navigation: the page loads only the URL the
-  app sent it to, and a frame only a render view of the book or an empty document (in a preview page also a `blob:`
+  app sent it to, and a frame only a render view of the book or an empty document (in a WebKit preview page also a `blob:`
   document of its own origin). No popups, new windows or downloads.
 
 `checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. Unlike the Electron app's
@@ -81,11 +89,12 @@ node mac/run.mjs
 node mac/checks/assets.mjs
 node mac/checks/import.mjs
 node mac/checks/sidebar.mjs
+node mac/checks/previews.mjs
 node mac/checks/broken-template.mjs
 ```
 
 CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
-exercise the software paint callback. WebKit and the hidden preview browsers remain windowed.
+exercise the software paint callback. The WebKit build remains windowed.
 To check the WebKit build, run `bash mac/build.sh --webkit && node mac/checks/sidebar.mjs --webkit`.
 Each build compiles its own `EditorPresentation.swift`. Only WebKit includes the viewport overlay,
 zoom transform and screenshot cover.
@@ -190,7 +199,7 @@ when a message changes in a way an older build would not understand.
    state.
    The render URLs answer only with the book's session cookie, named in the same reply: cookies are scoped by host, not by
    port, so each server has a name of its own.
-2. Previews come from those render URLs, one sheet at a time in a hidden browser: visible sheets first, then the
+2. Previews come from those render URLs, one sheet at a time in a hidden page: visible sheets first, then the
    selected one, then outwards. Cached previews from an earlier launch show at once.
 3. Selecting a sheet places the editor over it. Leaving it asks the service to finish and save, captures the live
    sheet as its new preview, and opens the next sheet. Only the latest selection opens.
