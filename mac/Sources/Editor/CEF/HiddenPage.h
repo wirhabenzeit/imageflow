@@ -32,6 +32,8 @@ typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable e
 @property(nonatomic) BOOL localNetwork;
 /// Whether the page is to be printed; printing is off in every other one.
 @property(nonatomic) BOOL printing;
+/// Whether the page is one of the app's previews, which are pictured as they draw.
+@property(nonatomic) BOOL isView;
 /// The page's viewport in points, and how many device pixels a point is, as of when the page is made. `resize` changes
 /// the viewport later.
 @property(nonatomic) CGSize viewport;

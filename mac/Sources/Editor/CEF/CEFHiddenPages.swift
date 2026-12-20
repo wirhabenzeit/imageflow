@@ -28,6 +28,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         var jobs: [UUID: @MainActor (HiddenPageReply) -> Void] = [:]
         var loads: [UUID: Task<Void, Never>] = [:]
         var requests = 0
+        var refusedUploads = 0
         let maxRequests: Int
         /// Opened for printing.
         let printing: Bool
@@ -282,6 +283,9 @@ private final class CEFHiddenPages: HiddenPageHost {
     }
 
     /// The page's renderer ended, or it did not load: what waits for it hears so, and it is closed.
+    /// How many requests over the upload limits a page may send before it is closed.
+    private static let maxRefusedUploads = 4
+
     private func gone(_ id: String, _ page: Page, _ kind: String, _ message: String) {
         guard pages[id] === page else { return }  // closing it says "closed" once more
         records?.gone(id, kind)
@@ -319,6 +323,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         let rule = page.rule
         let records = self.records
         delegate.printing = page.printing
+        delegate.isView = page.isView
         delegate.proxy = HiddenPageProxy(rule.origins, route: Self.systemRoute).preference
         delegate.localNetwork = rule.origins.contains(where: \.isLocal)
         // These three come on CEF's IO thread and must not touch the host.
@@ -330,7 +335,19 @@ private final class CEFHiddenPages: HiddenPageHost {
             }
         }
         delegate.sentCookie = { @Sendable cookie in records?.cookie(id, cookie) }
-        delegate.refused = { @Sendable kind, url in records?.refused(id, kind, url) }
+        delegate.refused = { @Sendable [weak self, weak page] kind, url in
+            records?.refused(id, kind, url)
+            guard kind == "upload" else { return }
+            // Refusing a request does not free what the page has already queued in Chromium, and a page can queue
+            // without end. One that keeps sending more than it may is closed: its preview fails, the app stays up.
+            Task { @MainActor in
+                guard let self, let page else { return }
+                page.refusedUploads += 1
+                if page.refusedUploads >= Self.maxRefusedUploads {
+                    self.gone(id, page, "failed", "The page sent more than it may.")
+                }
+            }
+        }
         delegate.mayNavigate = { rule.mayNavigate($0, isMainFrame: $1) }
         delegate.load = { [weak self, weak page] url, body, type, respond in
             guard let self, let page else { return respond(0, nil, nil, nil) }

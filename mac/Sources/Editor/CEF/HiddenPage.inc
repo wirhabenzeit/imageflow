@@ -145,7 +145,20 @@ dispatch_queue_t IFHPFiles() {
 // The most a page may send with one request: the picture cache takes no larger picture (desktop/preview-picture-cache.ts).
 constexpr size_t kIFHPMaxUpload = 64 * 1024 * 1024;
 
-/// The body of a request a page sends, or nil if it is over the limit or CEF cannot read all of it.
+// The most all pages' requests may hold in the app at one time. A page can send one buffer any number of times at
+// no cost to itself, while the app and the service each hold a copy per request until it is answered: without this
+// a template could take the app down, the editor with it. Two of the largest pictures fit; a request over what is
+// left is refused, which to the page is a picture that was not kept.
+constexpr size_t kIFHPMaxUploading = 2 * kIFHPMaxUpload;
+std::atomic<size_t> gIFHPUploading{0};
+
+/// Gives back what a request's body held, once the request is answered.
+void IFHPUploaded(NSData *upload) {
+  if (upload.length) gIFHPUploading -= upload.length;
+}
+
+/// The body of a request a page sends, or nil if it is over a limit or CEF cannot read all of it. IFHPUploaded takes
+/// what it returns once the request is answered.
 NSData *IFHPUpload(cef_request_t *request) {
   cef_post_data_t *post = request->get_post_data(request);
   if (!post) return nil;
@@ -155,22 +168,34 @@ NSData *IFHPUpload(cef_request_t *request) {
   if (!count) return [NSData data];
   std::vector<cef_post_data_element_t *> elements(count, nullptr);
   post->get_elements(post, &count, elements.data());
-  NSMutableData *body = [NSMutableData data];
+  // Sized before anything is copied.
+  size_t total = 0;
   bool whole = true;
   for (size_t index = 0; index < count; index++) {
     cef_post_data_element_t *element = elements[index];
     if (!element) continue;
-    IFHPRef<cef_post_data_element_t> ownedElement(element);
     const size_t size = element->get_type(element) == PDE_TYPE_BYTES ? element->get_bytes_count(element) : SIZE_MAX;
-    if (!whole || size > kIFHPMaxUpload - body.length) {
-      whole = false;
-      continue;
-    }
+    if (size > kIFHPMaxUpload - total) whole = false;
+    else total += size;
+  }
+  if (whole && total) {
+    size_t held = gIFHPUploading.load();
+    do {
+      if (total > kIFHPMaxUploading - std::min(held, kIFHPMaxUploading)) { whole = false; break; }
+    } while (!gIFHPUploading.compare_exchange_weak(held, held + total));
+  }
+  NSMutableData *body = whole ? [NSMutableData dataWithCapacity:total] : nil;
+  for (size_t index = 0; index < count; index++) {
+    cef_post_data_element_t *element = elements[index];
+    if (!element) continue;
+    IFHPRef<cef_post_data_element_t> ownedElement(element);
+    if (!whole) continue;
+    const size_t size = element->get_bytes_count(element);
     const NSUInteger at = body.length;
     body.length = at + size;
     element->get_bytes(element, size, static_cast<uint8_t *>(body.mutableBytes) + at);
   }
-  return whole ? body : nil;
+  return body;
 }
 
 /// One response, which arrives after CEF asked for it: `open` puts the request to the delegate on the main thread,
@@ -223,6 +248,7 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
       dispatch_async(dispatch_get_main_queue(), ^{
         response->delegate.load(url, upload, type, ^(int status, NSDictionary<NSString *, NSString *> *headers,
                                                      NSData *body, NSString *path) {
+          IFHPUploaded(upload);
           response->answer(status, headers, body, path);
           response->cef.base.release(&response->cef.base);
         });
@@ -760,8 +786,10 @@ struct IFHPContext : IFHPObject<IFHPContext, cef_request_context_handler_t> {
       cef_browser_settings_t settings{};
       settings.size = sizeof(settings);
       settings.background_color = 0xFFFFFFFFu;
-      // As the editor's: a preview waits for two animation frames before it is pictured.
-      settings.windowless_frame_rate = 60;
+      // A preview is pictured after two animation frames, so it draws as often as the editor does. A page that is
+      // only read from or printed keeps CEF's own rate: at twice that, a template that animates would cost twice as
+      // much there for nothing.
+      if (page->_delegate.isView) settings.windowless_frame_rate = 60;
       auto *client = new IFHPClient(page);
       cef_string_t url{};
       IFSetCefString(&url, page->_url.UTF8String);
