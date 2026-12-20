@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 1
+    static let version = 2
 }
 
 struct BookHistory: Codable, Equatable {
@@ -435,6 +435,22 @@ struct PingResult: Codable, Equatable {
     let message: String
 }
 
+struct HiddenPageReply: Codable, Equatable {
+    var value: String? = nil
+    var failure: String? = nil
+    var message: String? = nil
+}
+
+struct HiddenPageClosed: Codable, Equatable {
+}
+
+struct PageResource: Codable, Equatable {
+    let status: Int
+    let headers: [String: String]
+    var path: String? = nil
+    var body: String? = nil
+}
+
 struct BookChanged: Codable, Equatable {
     var building: Bool? = nil
     var quiet: Bool? = nil
@@ -483,6 +499,7 @@ struct HelloRequest: ServiceRequest {
     static let operation = "hello"
     static let concernsBook = false
     let protocolVersion: Int
+    var hiddenPages: Bool? = nil
 }
 
 struct OpenBookRequest: ServiceRequest {
@@ -811,11 +828,47 @@ struct CheckBookRequest: ServiceRequest {
     static let concernsBook = true
 }
 
+struct PageResourceRequest: ServiceRequest {
+    typealias Reply = PageResource
+    static let operation = "pageResource"
+    static let concernsBook = false
+    let page: String
+    let url: String
+}
+
 struct PingRequest: ServiceRequest {
     typealias Reply = PingResult
     static let operation = "ping"
     static let concernsBook = false
     let message: String
+}
+
+struct OpenHiddenPageRequest: ServiceRequest {
+    typealias Reply = HiddenPageReply
+    static let operation = "openHiddenPage"
+    static let concernsBook = false
+    let page: String
+    let script: String
+    let timeoutMs: Int
+    let maxLength: Int
+    let url: String
+}
+
+struct EvaluateHiddenPageRequest: ServiceRequest {
+    typealias Reply = HiddenPageReply
+    static let operation = "evaluateHiddenPage"
+    static let concernsBook = false
+    let page: String
+    let script: String
+    let timeoutMs: Int
+    let maxLength: Int
+}
+
+struct CloseHiddenPageRequest: ServiceRequest {
+    typealias Reply = HiddenPageClosed
+    static let operation = "closeHiddenPage"
+    static let concernsBook = false
+    let page: String
 }
 
 /// What the service tells the app unasked.

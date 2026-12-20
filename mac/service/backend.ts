@@ -50,6 +50,7 @@ import { bundledFontNames } from '../../desktop/fonts';
 import { finishBookPdf, printTarget, savePdf } from '../../desktop/export-pdf';
 import { errorMessage, inPhotoTurn, serviceContext } from './context';
 import type { BookHost, BookShare, ContextOptions } from './context';
+import type { AppFrames } from './app-frames';
 import { createTemplateReader, templateFault } from './template-reader';
 import type { TemplateReader } from './template-reader';
 import { createProjectWorkspace } from './workspace';
@@ -177,6 +178,8 @@ export type BookOptions = {
   edit?: string;
   /** How templates are read. Tests that need none pass one that reads none, and start no Chromium. */
   templates?: TemplateReader;
+  /** The app's hidden pages, where it hosts them: templates are read there, not in the service's Chromium. */
+  app?: Pick<AppFrames, 'frames'>;
 };
 
 export type BackendOptions = BookOptions & Pick<ContextOptions, 'userData'>;
@@ -208,7 +211,7 @@ function editFromEnvironment() {
   return undefined;
 }
 
-async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copied, edit, templates: reader }: BookOptions) {
+async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copied, edit, templates: reader, app }: BookOptions) {
   if (copied && edit) throw new Error('Choose a book to copy (IMAGEFLOW_BOOK) or to edit in place (IMAGEFLOW_EDIT), not both.');
   const source = copied ? resolve(copied) : undefined;
   if (source && !(await stat(source).catch(() => undefined))?.isDirectory()) throw new Error('IMAGEFLOW_BOOK is not a book folder: ' + source);
@@ -229,13 +232,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     releaseLock = undefined;
     await release?.().catch((error) => console.error('ImageFlow document service:', errorMessage(error)));
   };
-  // The headless Chromium the book's template is read in. It starts while the book loads, as the first sidebar state
-  // needs it. The service's own long jobs (print export, authoring check) have theirs, started on first use. The
-  // browsers are the process's; the pages this book opens in them are its own.
-  const templateChromium = host.templateChromium();
+  // Where the book's template is read: the app's hidden pages, or a headless Chromium of the service's, which starts
+  // while the book loads, as the first sidebar state needs it. The service's own long jobs (print export, authoring
+  // check) have theirs, started on first use. The browsers are the process's; the pages this book opens are its own.
+  const templateFrames = app?.frames() ?? host.templateChromium();
   const serviceChromium = host.serviceChromium();
-  const templates = reader ?? createTemplateReader({ chromium: templateChromium, dist });
-  if (!reader) templateChromium.warm();
+  const templates = reader ?? createTemplateReader({ chromium: templateFrames, dist });
+  if (!reader) templateFrames.warm();
   let loaded: OpenProject;
   let bookFolder: string;
   let cache: string;
@@ -258,7 +261,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     loaded = await loadProject(bookFolder, cache, false, false, { previews: 'none' });
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
-    await templateChromium.close().catch(() => {});
+    await templateFrames.close().catch(() => {});
     await shared?.closing();
     if (leaveFolders) await SourceStore.release(bookFolder!).catch(() => {});
     if (releaseLock) await AssetFacts.release(bookFolder!).catch(() => {});
@@ -2499,7 +2502,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     checkJob?.abort();
     // The pages first: a template still loading in a frame (up to its 30 s limit) fails at once when its context
     // goes, so the reader's close does not wait for it while the lock and the work folder are still held.
-    await Promise.all([templateChromium.close(), serviceChromium.close()]).catch(() => {});
+    await Promise.all([templateFrames.close(), serviceChromium.close()]).catch(() => {});
     await templates.close().catch(() => {});
     const settledWithin = (work: Promise<unknown>, ms: number) => Promise.race([
       work.then(() => true, () => true),

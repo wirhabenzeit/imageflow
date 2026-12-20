@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 1;
+export const protocolVersion = 2;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -358,6 +358,25 @@ const checkStarted = named('CheckStarted', z.object({
 const bookInfoResult = named('BookInfoResult', z.object({ info: bookInfo.optional() }));
 const pong = named('PingResult', z.object({ message: string }));
 
+// Hidden pages: the app's browser engine runs template code for the service, in pages that are never shown.
+const hiddenPageReply = named('HiddenPageReply', z.object({
+  /** What the script evaluated to. Absent with `failure`. */
+  value: string.optional(),
+  /** 'timeout' the job passed its deadline; 'crashed' the page's renderer ended; 'closed' the page is gone;
+   * 'too-large' the value was over the limit and was not read; 'failed' the page did not load or the script threw.
+   * After 'timeout', 'crashed' and 'closed' the app has closed the page. */
+  failure: z.enum(['timeout', 'crashed', 'closed', 'too-large', 'failed']).optional(),
+  message: string.optional(),
+}));
+const hiddenPageClosed = named('HiddenPageClosed', z.object({}));
+const pageResource = named('PageResource', z.object({
+  status: int,
+  headers: z.record(string, string),
+  /** The body, as a file the app reads or, for what exists only in the service's memory, in base64. */
+  path: string.optional(),
+  body: string.optional(),
+}));
+
 // ── Operations ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** An operation on one open book: its requests carry the handle `openBook` answered. */
@@ -378,7 +397,8 @@ const sheetOnly = { sheet };
 
 /** What the app asks of the document service. */
 export const serviceOperations = {
-  hello: withoutBook({ protocolVersion: int }, hello),
+  /** `hiddenPages`: the app has an engine that runs them, so the service asks for its pages there. */
+  hello: withoutBook({ protocolVersion: int, hiddenPages: boolean.optional() }, hello),
   openBook: withoutBook({}, openedBook),
   /** Mounts the sheet in the embedded editor. */
   openSheet: onBook(sheetOnly, openedSheet),
@@ -426,12 +446,26 @@ export const serviceOperations = {
   discardExport: onBook({ token: string }, discardedExport),
   /** Starts the authoring check; its report arrives as `checkFinished`. */
   checkBook: onBook({}, checkStarted),
+  /** A hidden page asks for something. The service answers from the set it keeps for that page and refuses every
+   * other URL with an error. It names the page, not the book: a page is read while `openBook` is still in flight. */
+  pageResource: withoutBook({ page: string, url: string }, pageResource),
 };
+
+/** A job on a hidden page: the script's value (a string, or a promise of one) within the deadline and the limit. */
+const hiddenPageJob = { page: string, script: string, timeoutMs: int,
+  /** The most UTF-16 code units the value may have. */
+  maxLength: int };
 
 /** What the document service asks of the app. */
 export const appOperations = {
   /** For tests of the direction only: nothing in the product sends it. The app answers with the same message. */
   ping: withoutBook({ message: string }, pong),
+  /** Loads `url` in a new hidden page, which keeps it for later jobs under the ID `page`, and runs a first one.
+   * The page reaches nothing but what `pageResource` answers for it. */
+  openHiddenPage: withoutBook({ ...hiddenPageJob, url: string }, hiddenPageReply),
+  evaluateHiddenPage: withoutBook(hiddenPageJob, hiddenPageReply),
+  /** Also for a page whose `openHiddenPage` has not been answered, or has not arrived: it is not kept. */
+  closeHiddenPage: withoutBook({ page: string }, hiddenPageClosed),
 };
 
 /** While the service loads a book that changed outside the app (`building`), if it failed to (`error`), or once it has,

@@ -21,8 +21,9 @@ import type { RenderProject } from '../../src/project';
 
 // A proxy that is not there (the discard port, as desktop/network-gate.ts `nowhere`): whatever a page sends to it fails.
 const nowhere = 'http://127.0.0.1:9';
-const declarationsLoadMs = 30_000;
-const titlesMs = 15_000;
+/** How long a template may take to load in its frame, and to name the sheets. */
+export const declarationsLoadMs = 30_000;
+export const titlesMs = 15_000;
 // WebRTC goes through the proxy or not at all. Chromium's two builds (full and headless shell) read one spelling each.
 const webrtc = ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
 
@@ -62,7 +63,8 @@ async function chromiumExecutable(build: ChromiumBuild): Promise<string | undefi
  *  template may reach. */
 export type RenderSession = { secret: string; cookieName: string; renderOrigin: string; budget: 'export' | 'check'; network: readonly string[] };
 
-export type FrameResponse = { status: number; headers: Record<string, string>; body: Buffer };
+/** An answer to a frame's request: the bytes, or the file that holds them. */
+export type FrameResponse = { status: number; headers: Record<string, string> } & ({ body: Buffer } | { path: string });
 /** A loaded `view=declarations` page. What it returns is JSON written by a page the template controls. */
 export type DeclarationsFrame = {
   declarations: string;
@@ -71,11 +73,30 @@ export type DeclarationsFrame = {
   close(): Promise<void>;
 };
 
+/** Where the frames that read a template are made: a book's ServiceChromium, or the app's browser engine
+ *  (app-frames.ts). Every request of a frame `serve` answers or refuses. */
+export type DeclarationFrames = {
+  openDeclarations(url: string, serve: (url: URL) => Promise<FrameResponse | undefined>): Promise<DeclarationsFrame>;
+  /** Starts the engine ahead of the first frame, where that takes a while. */
+  warm(): void;
+  close(): Promise<void>;
+};
+
 /** The template did not finish loading in time. */
 export class TemplateTimeout extends Error {}
+export const declarationsTimeout = () =>
+  new TemplateTimeout('Timed out loading the template: it did not finish within ' + declarationsLoadMs / 1000 + ' s.');
+
+/** Run in a declarations page once it is ready or has failed: what is read of it. Passed to the page as source. */
+export const reportDeclarations = () => {
+  const status = window.imageflowRenderStatus;
+  return JSON.stringify(window.imageflowSheetTitles ? { info: window.imageflowTemplate }
+    : status?.state === 'error' ? { error: status.message, issue: status.declarationIssues?.[0] }
+      : { error: 'The template did not load.' });
+};
 
 /** `work`, unless it takes longer than `ms`: template code can loop for ever. */
-async function within<T>(work: Promise<T>, ms: number, failure: Error): Promise<T> {
+export async function within<T>(work: Promise<T>, ms: number, failure: Error): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(failure), ms); })]);
@@ -245,17 +266,11 @@ export class ServiceChromium {
       const page = await context.newPage();
       context.on('page', (popup) => { void popup.close().catch(() => {}); });
       page.on('crash', () => { crashed = true; });
-      const timedOut = new TemplateTimeout('Timed out loading the template: it did not finish within ' + declarationsLoadMs / 1000 + ' s.');
       const declarations = await within((async () => {
         await page.goto(url, { waitUntil: 'commit' });
         await page.waitForFunction(() => window.imageflowSheetTitles || window.imageflowRenderStatus, undefined, { timeout: 0, polling: 20 });
-        return await page.evaluate(() => {
-          const status = window.imageflowRenderStatus;
-          return JSON.stringify(window.imageflowSheetTitles ? { info: window.imageflowTemplate }
-            : status?.state === 'error' ? { error: status.message, issue: status.declarationIssues?.[0] }
-              : { error: 'The template did not load.' });
-        });
-      })(), declarationsLoadMs, timedOut);
+        return await page.evaluate(reportDeclarations);
+      })(), declarationsLoadMs, declarationsTimeout());
       return {
         declarations,
         alive: () => !closed && !crashed && !page.isClosed(),

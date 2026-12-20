@@ -26,6 +26,7 @@ export function createChannel(write: (line: string) => void, handlers: ServiceHa
   const answering = new Map<number, AbortController>();
   const waiting = new Map<number, Waiting>();
   let lastID = 0;
+  let closed = false;
 
   const send = (message: object) => write(JSON.stringify(message) + '\n');
   const fail = (id: number, message: string) => send({ kind: 'response', id, error: { message } });
@@ -112,6 +113,7 @@ export function createChannel(write: (line: string) => void, handlers: ServiceHa
       const id = ++lastID;
       return new Promise<AppResult<K>>((resolve, reject) => {
         if (signal?.aborted) return reject(new Error('Cancelled.'));
+        if (closed) return reject(new Error('The app closed the channel.'));
         const cancel = () => send({ kind: 'cancel', id });
         const settled = () => signal?.removeEventListener('abort', cancel);
         waiting.set(id, { operation,
@@ -123,6 +125,7 @@ export function createChannel(write: (line: string) => void, handlers: ServiceHa
     },
     /** The app is gone: nothing more will be answered in either direction. */
     close() {
+      closed = true;
       for (const controller of answering.values()) controller.abort();
       for (const asked of waiting.values()) asked.reject(new Error('The app closed the channel.'));
       waiting.clear();

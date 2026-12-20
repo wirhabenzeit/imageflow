@@ -3,6 +3,7 @@
 
 #import <AppKit/AppKit.h>
 #include <stdbool.h>
+#import "HiddenPage.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

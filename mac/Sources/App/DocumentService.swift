@@ -14,14 +14,45 @@ final class DocumentService {
     private let input = Pipe()
     private let channel: ServiceChannel
     private var stopped = false
+    /// The pages the service has template code run in; nil where the editor engine has none, and the service uses a
+    /// browser of its own.
+    let pages: HiddenPageHost?
+    var hostsHiddenPages: Bool { pages != nil }
 
-    init(node: URL, script: URL, directory: URL) {
+    init(node: URL, script: URL, directory: URL, pages: HiddenPageHost?) {
+        self.pages = pages
         process.executableURL = node
         process.arguments = [script.path, directory.appendingPathComponent("edits").path]
         let writer = input.fileHandleForWriting
         channel = ServiceChannel(write: { try writer.write(contentsOf: $0) })
-        // Test only: the one operation the service may ask of the app, until one does real work.
+        // Test only: of the direction from the service to the app.
         channel.answer(PingRequest.self) { PingResult(message: $0.message) }
+        answerHiddenPages()
+    }
+
+    private func answerHiddenPages() {
+        guard let pages else { return }
+        channel.answer(OpenHiddenPageRequest.self) { [weak self] request in
+            await pages.open(request) { url in
+                guard let self else { throw CancellationError() }
+                return try await self.resource(page: request.page, url: url)
+            }
+        }
+        channel.answer(EvaluateHiddenPageRequest.self) { await pages.evaluate($0) }
+        channel.answer(CloseHiddenPageRequest.self) {
+            pages.close($0.page)
+            return HiddenPageClosed()
+        }
+    }
+
+    /// Asks the service what a hidden page's request is answered with: only the service knows the book. A cancelled
+    /// task, of a page that was closed, stops waiting.
+    private func resource(page: String, url: String) async throws -> HiddenPageResponse {
+        let answer = HiddenPageJob<Result<PageResource, ServiceFailure>>()
+        send(PageResourceRequest(page: page, url: url)) { answer.settle($0) }
+        let resource = try await answer.value(cancelled: .failure(ServiceFailure(message: "Cancelled."))).get()
+        // Off the main thread: the body is read from disk or decoded.
+        return try await Task.detached(priority: .userInitiated) { try HiddenPageResponse(resource) }.value
     }
 
     func start() throws {
@@ -49,6 +80,7 @@ final class DocumentService {
                 }
             }
             // No reply can come any more: whatever still waits for one hears that, before the window does.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.pages?.closeAll() } }
             let message = "The document service stopped."
             let failed = channel.fail(waiting: message)
             DispatchQueue.main.async {
@@ -78,6 +110,7 @@ final class DocumentService {
     func stop() {
         guard !stopped else { return }
         stopped = true
+        pages?.closeAll()
         channel.close()
         try? input.fileHandleForWriting.close()
         guard process.isRunning else { return }

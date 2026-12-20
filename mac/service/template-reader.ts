@@ -3,10 +3,11 @@
 // hidden frame of the service's Chromium (chromium.ts), in the render app the editor's own frames use (src/render.tsx,
 // `view=declarations`), and only plain data comes back, which is checked here like any other input from the book.
 //
-// The frame's page is not served by any server: every request it makes is answered from memory below, from the built
-// app and this one book, and all others are refused. It holds no session secret and reaches nothing of the service.
+// The frame's page is not served by any server: every request it makes is answered below, from the built app and this
+// one book, and all others are refused. It holds no session secret and reaches nothing of the service. Where the app
+// hosts hidden pages, the frame is one of those instead (app-frames.ts), asked and answered the same way.
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { z } from 'zod';
 import { assetTypes, renderData } from '../../desktop/project';
@@ -19,7 +20,7 @@ import { parameterSchema } from '../../src/parameters';
 import { identifier } from '../../src/project';
 import type { TemplateInfo } from '../../src/desktop';
 import { TemplateTimeout } from './chromium';
-import type { DeclarationsFrame, FrameResponse, ServiceChromium } from './chromium';
+import type { DeclarationFrames, DeclarationsFrame, FrameResponse } from './chromium';
 
 export type TemplateReader = {
   /** The declarations of the book's template for the book's format. */
@@ -44,7 +45,7 @@ const origin = 'https://render';
 const policy = renderPolicy("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:", []) +
   "; frame-ancestors 'none'; base-uri 'self'; form-action 'none'";
 
-const maxReply = 8 * 1024 * 1024;
+export const maxReply = 8 * 1024 * 1024;
 const name = z.string();
 const parameters = z.record(identifier, parameterSchema);
 const controls = { controls: controlsSchema, bar: barSchema };
@@ -120,7 +121,7 @@ export function readTitles(json: string, book: OpenProject): Record<string, stri
 
 type Frame = { id: string; page: DeclarationsFrame; info: TemplateInfo };
 
-export function createTemplateReader({ chromium, dist }: { chromium: ServiceChromium; dist: string }): TemplateReader {
+export function createTemplateReader({ chromium, dist }: { chromium: Pick<DeclarationFrames, 'openDeclarations'>; dist: string }): TemplateReader {
   // Frames kept for the sheet names of later revisions, least recently used first, by template hash and format.
   const frames = new Map<string, Promise<Frame>>();
   const maxFrames = 3;
@@ -136,24 +137,28 @@ export function createTemplateReader({ chromium, dist }: { chromium: ServiceChro
     if (!book.assets.files.has('template.js')) throw new TemplateError('The template has no compiled template.js.');
     const id = randomUUID();
     const serve = async (url: URL): Promise<FrameResponse | undefined> => {
-      const reply = (body: Buffer | string, type: string, headers: Record<string, string> = {}) =>
-        ({ status: 200, headers: { 'content-type': type, 'x-content-type-options': 'nosniff', ...headers }, body: Buffer.from(body) });
+      const answer = (type: string, headers: Record<string, string> = {}) =>
+        ({ status: 200, headers: { 'content-type': type, 'x-content-type-options': 'nosniff', ...headers } });
+      const reply = (body: Buffer | string, type: string) => ({ ...answer(type), body: Buffer.from(body) });
+      // The built app's files are named, not read: whoever hosts the frame reads them.
+      const file = async (path: string, type: string, headers?: Record<string, string>) =>
+        await stat(path).then((found) => found.isFile(), () => false) ? { ...answer(type, headers), path } : undefined;
       if (url.origin !== origin) return undefined;
       if (url.pathname === '/render/' + id) {
-        return reply(await readFile(join(dist, 'index.html')), 'text/html; charset=utf-8', { 'content-security-policy': policy });
+        return await file(join(dist, 'index.html'), 'text/html; charset=utf-8', { 'content-security-policy': policy });
       }
       const asset = /^\/assets\/([A-Za-z0-9_-][A-Za-z0-9._-]*)$/.exec(url.pathname);
       if (asset) {
-        const bytes = await readFile(join(dist, 'assets', asset[1])).catch(() => undefined);
-        return bytes && reply(bytes, assetTypes[extname(asset[1]).toLowerCase()] ?? (asset[1].endsWith('.js') ? 'text/javascript' : 'text/css'));
+        return await file(join(dist, 'assets', asset[1]),
+          assetTypes[extname(asset[1]).toLowerCase()] ?? (asset[1].endsWith('.js') ? 'text/javascript' : 'text/css'));
       }
       if (url.pathname === '/render/' + id + '/data') {
         return reply(JSON.stringify(renderData(book, id, 'edit', [], origin)), 'application/json; charset=utf-8');
       }
-      const file = /^\/render\/([^/]+)\/template\/(.+)$/.exec(url.pathname);
-      if (!file || (file[1] !== id && file[1] !== book.templateHash)) return undefined;
+      const template = /^\/render\/([^/]+)\/template\/(.+)$/.exec(url.pathname);
+      if (!template || (template[1] !== id && template[1] !== book.templateHash)) return undefined;
       let path: string;
-      try { path = decodeURIComponent(file[2]); } catch { return undefined; }
+      try { path = decodeURIComponent(template[2]); } catch { return undefined; }
       const bytes = book.assets.files.get(path);
       return bytes && reply(Buffer.from(bytes), assetTypes[extname(path).toLowerCase()] ?? 'application/octet-stream');
     };
