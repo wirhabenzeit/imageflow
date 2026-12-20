@@ -4,13 +4,19 @@
 //
 // The page runs code from whoever made the book, so it gets nothing by default. Every request is put to the
 // delegate and answered by it or cancelled, Chromium's own loading is switched off behind that, and the context's
-// proxy goes nowhere, for what no request handler sees (a socket, a preconnect, WebRTC over TCP). Navigation away,
-// popups, downloads, dialogs, permissions and printing are refused.
+// proxy goes nowhere, for what no request handler sees (a socket, a preconnect, WebRTC over TCP). Only for the
+// network origins the delegate names (a trusted template's, ADR 0006) does Chromium load for itself, without
+// cookies, and does the proxy let it. Navigation away, popups, downloads, dialogs and permissions are refused, and
+// so is printing in a page not opened for it.
 //
-// Threads: CEF calls life span, load, context, dialog and DevTools callbacks on its UI thread, which is the app's
-// main thread; request and resource handling comes on its IO thread. What the IO thread reads (the delegate's
-// blocks) is set before the page exists and never changes. Every object CEF passes to a callback carries a
-// reference for the callee, which `IFHPRef` gives back.
+// Threads: CEF calls life span, load, context, dialog, DevTools and print callbacks on its UI thread, which is the
+// app's main thread; request and resource handling comes on its IO thread, and response bodies in files are read on
+// a queue of the app's. What those two read (the delegate's blocks) is set before the page exists and never changes.
+// Every object CEF passes to a callback carries a reference for the callee, which `IFHPRef` gives back.
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <mutex>
 #include <string>
@@ -44,6 +50,7 @@
   BOOL _closing;
   BOOL _closed;
   BOOL _committed;
+  void (^_printed)(BOOL);  // the print in flight
 }
 - (void)finishClose;
 @end
@@ -128,6 +135,11 @@ bool IFHPIsInPage(NSString *url) {
 
 // --- Answering requests (IO thread) -----------------------------------------
 
+// Where bodies in files are opened and read: neither the main thread nor CEF's IO thread waits for a disk.
+dispatch_queue_t IFHPFiles() {
+  return dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+}
+
 /// One response, which arrives after CEF asked for it: `open` puts the request to the delegate on the main thread,
 /// and the handler continues the load once that has answered.
 struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
@@ -138,7 +150,9 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
   int status = 0;
   NSDictionary<NSString *, NSString *> *headers = nil;
   NSData *body = nil;
-  size_t offset = 0;
+  int file = -1;  // the body's, when it is not `body`
+  int64_t length = 0;
+  int64_t offset = 0;
 
   explicit IFHPResponse(IFHiddenPageDelegate *delegate) : delegate(delegate) {
     cef.open = [](cef_resource_handler_t *self, cef_request_t *request, int *handle_request,
@@ -159,8 +173,9 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
       *handle_request = 0;
       response->refs++;  // until answered
       dispatch_async(dispatch_get_main_queue(), ^{
-        response->delegate.load(url, ^(int status, NSDictionary<NSString *, NSString *> *headers, NSData *body) {
-          response->answer(status, headers, body);
+        response->delegate.load(url, ^(int status, NSDictionary<NSString *, NSString *> *headers, NSData *body,
+                                       NSString *path) {
+          response->answer(status, headers, body, path);
           response->cef.base.release(&response->cef.base);
         });
       });
@@ -189,19 +204,40 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
                    [&](cef_string_t *charset) { response->set_charset(response, charset); });
         }
       }
-      *length = static_cast<int64_t>(handler->body.length);
+      *length = handler->length;
     };
     cef.read = [](cef_resource_handler_t *self, void *out, int want, int *read,
                   cef_resource_read_callback_t *callback) -> int {
       auto *handler = of(self);
-      IFHPRef<cef_resource_read_callback_t> owned(callback);
       std::lock_guard<std::mutex> guard(handler->lock);
-      const size_t left = handler->body.length - handler->offset;
-      const size_t count = std::min(left, static_cast<size_t>(std::max(want, 0)));
-      *read = static_cast<int>(count);
-      if (!count) return 0;
-      [handler->body getBytes:out range:NSMakeRange(handler->offset, count)];
-      handler->offset += count;
+      const int64_t count = std::min(handler->length - handler->offset, static_cast<int64_t>(std::max(want, 0)));
+      *read = 0;
+      if (count <= 0) {
+        IFHPRelease(callback);
+        return 0;
+      }
+      if (handler->file < 0) {
+        [handler->body getBytes:out range:NSMakeRange(static_cast<size_t>(handler->offset), static_cast<size_t>(count))];
+        handler->offset += count;
+        *read = static_cast<int>(count);
+        IFHPRelease(callback);
+        return 1;
+      }
+      // Read off this thread: `out` stays valid until the callback is used, whose reference is kept until then. CEF
+      // asks for the next piece only after that, so one read of a response runs at a time.
+      handler->refs++;
+      const int file = handler->file;
+      const int64_t offset = handler->offset;
+      dispatch_async(IFHPFiles(), ^{
+        const ssize_t got = pread(file, out, static_cast<size_t>(count), static_cast<off_t>(offset));
+        {
+          std::lock_guard<std::mutex> done(handler->lock);
+          if (got > 0) handler->offset += got;
+        }
+        callback->cont(callback, got > 0 ? static_cast<int>(got) : -2);  // ERR_FAILED: shorter than it was
+        IFHPRelease(callback);
+        handler->cef.base.release(&handler->cef.base);
+      });
       return 1;
     };
     cef.cancel = [](cef_resource_handler_t *self) {
@@ -213,23 +249,76 @@ struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
     };
   }
 
-  void answer(int answeredStatus, NSDictionary<NSString *, NSString *> *answeredHeaders, NSData *answeredBody) {
+  ~IFHPResponse() {
+    if (file >= 0) close(file);
+  }
+
+  void answer(int answeredStatus, NSDictionary<NSString *, NSString *> *answeredHeaders, NSData *answeredBody,
+              NSString *path) {
+    if (!path) return proceed(answeredStatus, answeredHeaders, answeredBody, -1, answeredBody.length);
+    refs++;  // until opened
+    dispatch_async(IFHPFiles(), ^{
+      struct stat found {};
+      int opened = ::open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+      if (opened >= 0 && (fstat(opened, &found) != 0 || !S_ISREG(found.st_mode))) {
+        close(opened);
+        opened = -1;
+      }
+      this->proceed(answeredStatus, answeredHeaders, nil, opened, opened < 0 ? 0 : found.st_size);
+      this->cef.base.release(&this->cef.base);
+    });
+  }
+
+  /// Continues the load with what it is answered with, or cancels it where there is nothing.
+  void proceed(int answeredStatus, NSDictionary<NSString *, NSString *> *answeredHeaders, NSData *answeredBody,
+               int opened, int64_t size) {
     cef_callback_t *callback = nullptr;
     {
       std::lock_guard<std::mutex> guard(lock);
-      if (cancelled) return;
+      if (cancelled) {
+        if (opened >= 0) close(opened);
+        return;
+      }
       status = answeredStatus;
       headers = answeredHeaders;
       body = answeredBody;
+      file = opened;
+      length = size;
       callback = waiting;
       waiting = nullptr;
     }
     if (!callback) return;
-    if (answeredBody) callback->cont(callback);
+    if (answeredBody || opened >= 0) callback->cont(callback);
     else callback->cancel(callback);
     IFHPRelease(callback);
   }
 };
+
+/// No cookie is sent or kept for what Chromium loads from the network.
+struct IFHPNoCookies : IFHPObject<IFHPNoCookies, cef_cookie_access_filter_t> {
+  IFHPNoCookies() {
+    cef.can_send_cookie = [](cef_cookie_access_filter_t *, cef_browser_t *browser, cef_frame_t *frame,
+                             cef_request_t *request, const cef_cookie_t *) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      return 0;
+    };
+    cef.can_save_cookie = [](cef_cookie_access_filter_t *, cef_browser_t *browser, cef_frame_t *frame,
+                             cef_request_t *request, cef_response_t *response, const cef_cookie_t *) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      IFHPRef<cef_response_t> ownedResponse(response);
+      return 0;
+    };
+  }
+};
+
+IFHiddenPageAccess IFHPAccess(IFHiddenPageDelegate *delegate, cef_request_t *request) {
+  if (!delegate) return IFHiddenPageAccessRefused;
+  return delegate.access(IFHPTake(request->get_url(request)), IFHPTake(request->get_method(request)));
+}
 
 /// What happens to each request of a page. Without a delegate it cancels everything.
 struct IFHPRequests : IFHPObject<IFHPRequests, cef_resource_request_handler_t> {
@@ -244,12 +333,31 @@ struct IFHPRequests : IFHPObject<IFHPRequests, cef_resource_request_handler_t> {
       IFHPRef<cef_frame_t> ownedFrame(frame);
       IFHPRef<cef_request_t> ownedRequest(request);
       IFHPRef<cef_callback_t> ownedCallback(callback);
-      if (!handler->delegate) return RV_CANCEL;
-      NSString *url = IFHPTake(request->get_url(request));
-      NSString *method = IFHPTake(request->get_method(request));
-      if (handler->delegate.mayRequest(url, method)) return RV_CONTINUE;
-      handler->delegate.refused(@"request", url);
+      if (IFHPAccess(handler->delegate, request) != IFHiddenPageAccessRefused) return RV_CONTINUE;
+      if (handler->delegate) handler->delegate.refused(@"request", IFHPTake(request->get_url(request)));
       return RV_CANCEL;
+    };
+    cef.get_cookie_access_filter = [](cef_resource_request_handler_t *self, cef_browser_t *browser,
+                                      cef_frame_t *frame, cef_request_t *request) -> cef_cookie_access_filter_t * {
+      auto *handler = of(self);
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      if (IFHPAccess(handler->delegate, request) != IFHiddenPageAccessNetwork) return nullptr;
+      return &(new IFHPNoCookies())->cef;
+    };
+    // A redirect is a request of its own; this also stops it where Chromium does not ask again.
+    cef.on_resource_redirect = [](cef_resource_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                                  cef_request_t *request, cef_response_t *response, cef_string_t *new_url) {
+      auto *handler = of(self);
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      IFHPRef<cef_response_t> ownedResponse(response);
+      NSString *url = IFHPString(new_url);
+      if (handler->delegate && handler->delegate.access(url, @"GET") != IFHiddenPageAccessRefused) return;
+      if (handler->delegate) handler->delegate.refused(@"redirect", url);
+      IFSetCefString(new_url, "about:blank");
     };
     cef.get_resource_handler = [](cef_resource_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                                   cef_request_t *request) -> cef_resource_handler_t * {
@@ -257,8 +365,12 @@ struct IFHPRequests : IFHPObject<IFHPRequests, cef_resource_request_handler_t> {
       IFHPRef<cef_browser_t> ownedBrowser(browser);
       IFHPRef<cef_frame_t> ownedFrame(frame);
       IFHPRef<cef_request_t> ownedRequest(request);
-      // data: and blob: hold what the page made itself; Chromium reads them without a network.
-      if (!handler->delegate || IFHPIsInPage(IFHPTake(request->get_url(request)))) return nullptr;
+      // data: and blob: hold what the page made itself; Chromium reads them without a network. An allowed origin it
+      // loads itself.
+      if (IFHPIsInPage(IFHPTake(request->get_url(request))) ||
+          IFHPAccess(handler->delegate, request) != IFHiddenPageAccessOwn) {
+        return nullptr;
+      }
       return &(new IFHPResponse(handler->delegate))->cef;
     };
     cef.on_protocol_execution = [](cef_resource_request_handler_t *, cef_browser_t *browser, cef_frame_t *frame,
@@ -303,9 +415,23 @@ struct IFHPRequestHandler : IFHPObject<IFHPRequestHandler, cef_request_handler_t
       IFHPRef<cef_browser_t> ownedBrowser(browser);
       IFHPRef<cef_frame_t> ownedFrame(frame);
       IFHPRef<cef_request_t> ownedRequest(request);
-      // Whatever has no handler of ours is cancelled by CEF and never loaded by itself.
-      if (!IFHPIsInPage(IFHPTake(request->get_url(request)))) *disable_default_handling = 1;
+      // Whatever has no handler of ours is cancelled by CEF and never loaded by itself, but for an allowed origin.
+      if (!IFHPIsInPage(IFHPTake(request->get_url(request))) &&
+          IFHPAccess(handler->delegate, request) != IFHiddenPageAccessNetwork) {
+        *disable_default_handling = 1;
+      }
       return handler->requests->retained();
+    };
+    // A server that asks for a client certificate gets none, and no prompt is shown.
+    cef.on_select_client_certificate = [](cef_request_handler_t *, cef_browser_t *browser, int,
+                                          const cef_string_t *, int, size_t certificates_count,
+                                          cef_x509_certificate_t *const *certificates,
+                                          cef_select_client_certificate_callback_t *callback) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      for (size_t index = 0; index < certificates_count; index++) IFHPRelease(certificates[index]);
+      IFHPRef<cef_select_client_certificate_callback_t> ownedCallback(callback);
+      callback->select(callback, nullptr);
+      return 1;
     };
     cef.on_render_process_terminated = [](cef_request_handler_t *self, cef_browser_t *browser,
                                           cef_termination_status_t status, int code, const cef_string_t *) {
@@ -530,6 +656,17 @@ bool IFHPPrefer(cef_request_context_t *context, NSString *name, id value) {
   return set != 0;
 }
 
+/// Lets the page at `url` reach this machine and the local network, where its proxy and its rule let it.
+void IFHPAllowLocalNetwork(cef_request_context_t *context, NSString *url) {
+  cef_string_t page{};
+  IFSetCefString(&page, url.UTF8String);
+  for (auto type : {CEF_CONTENT_SETTING_TYPE_LOCAL_NETWORK_ACCESS, CEF_CONTENT_SETTING_TYPE_LOCAL_NETWORK,
+                    CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK}) {
+    context->set_content_setting(context, &page, &page, type, CEF_CONTENT_SETTING_VALUE_ALLOW);
+  }
+  cef_string_clear(&page);
+}
+
 /// Starts the browser once the context is ready, which is when it takes preferences.
 struct IFHPContext : IFHPObject<IFHPContext, cef_request_context_handler_t> {
   __weak IFHiddenPage *page;
@@ -549,15 +686,17 @@ struct IFHPContext : IFHPObject<IFHPContext, cef_request_context_handler_t> {
       IFHPRef<cef_request_context_t> owned(context);
       IFHiddenPage *page = of(self)->page;
       if (!page || page->_closing) return;
-      // A proxy that is not there (the discard port), for loopback too; WebRTC only through it; nothing printed, so
-      // that window.print() opens no dialog over the app.
-      if (!IFHPPrefer(context, @"proxy", @{@"mode": @"fixed_servers", @"server": @"127.0.0.1:9",
-                                           @"bypass_list": @"<-loopback>"}) ||
+      // A proxy that is not there but for the allowed origins; WebRTC only through it; nothing printed, unless the
+      // page is there for that, so that window.print() opens no dialog over the app (a page to be printed is
+      // sandboxed against it by what it is answered with, CEFHiddenPages.swift).
+      if (!IFHPPrefer(context, @"proxy", page->_delegate.proxy) ||
           !IFHPPrefer(context, @"webrtc.ip_handling_policy", @"disable_non_proxied_udp") ||
-          !IFHPPrefer(context, @"printing.enabled", @NO)) {
+          !IFHPPrefer(context, @"printing.enabled", page->_delegate.printing ? @YES : @NO)) {
         page->_delegate.gone(@"failed", @"The page's restrictions could not be set.");
         return;
       }
+      // The page's context is its own and in memory, so this is for this page alone.
+      if (page->_delegate.localNetwork) IFHPAllowLocalNetwork(context, page->_url);
       cef_window_info_t window{};
       window.size = sizeof(window);
       window.windowless_rendering_enabled = 1;
@@ -583,6 +722,27 @@ struct IFHPContext : IFHPObject<IFHPContext, cef_request_context_handler_t> {
 };
 
 // --- Results (main thread) --------------------------------------------------
+
+/// The end of a print, which may come after the page was closed: its file is then removed.
+struct IFHPPrint : IFHPObject<IFHPPrint, cef_pdf_print_callback_t> {
+  __weak IFHiddenPage *page;
+  NSString *path;
+
+  IFHPPrint(IFHiddenPage *page, NSString *path) : page(page), path(path) {
+    cef.on_pdf_print_finished = [](cef_pdf_print_callback_t *self, const cef_string_t *, int ok) {
+      auto *print = of(self);
+      IFHiddenPage *page = print->page;
+      void (^done)(BOOL) = nil;
+      if (page) {
+        done = page->_printed;
+        page->_printed = nil;
+      }
+      if (!done || !ok) unlink(print->path.fileSystemRepresentation);
+      // Whoever hears of it may close the page.
+      if (done) IFHPAfterCallback(^{ done(ok != 0); });
+    };
+  }
+};
 
 struct IFHPObserver : IFHPObject<IFHPObserver, cef_dev_tools_message_observer_t> {
   __weak IFHiddenPage *page;
@@ -694,9 +854,43 @@ bool IFHiddenPagesLeft() {
   }
 }
 
+- (void)printToPDF:(NSString *)path
+        paperWidth:(double)inchesWide
+       paperHeight:(double)inchesHigh
+             scale:(double)scale
+preferCSSPageSize:(BOOL)preferCSSPageSize
+   printBackground:(BOOL)printBackground
+        completion:(void (^)(BOOL))completion {
+  if (_closing || _closed || !_browser || !_delegate.printing || _printed) return completion(NO);
+  _printed = [completion copy];
+  cef_pdf_print_settings_t settings{};
+  settings.size = sizeof(settings);
+  settings.paper_width = inchesWide;
+  settings.paper_height = inchesHigh;
+  settings.scale = scale;
+  settings.prefer_css_page_size = preferCSSPageSize ? 1 : 0;
+  settings.print_background = printBackground ? 1 : 0;
+  settings.margin_type = PDF_PRINT_MARGIN_NONE;
+  auto *callback = new IFHPPrint(self, [path copy]);
+  cef_string_t target{};
+  IFSetCefString(&target, path.UTF8String);
+  cef_browser_host_t *host = _browser->get_host(_browser);
+  host->print_to_pdf(host, &target, &settings, &callback->cef);
+  cef_string_clear(&target);
+  IFHPRelease(host);
+}
+
+/// Ends the print in flight, whose file its callback then removes: closing the browser stops the rest of it.
+- (void)abandonPrint {
+  void (^done)(BOOL) = _printed;
+  _printed = nil;
+  if (done) done(NO);
+}
+
 - (void)close {
   if (_closing || _closed) return;
   _closing = YES;
+  [self abandonPrint];
   if (_browser) {
     cef_browser_host_t *host = _browser->get_host(_browser);
     host->close_browser(host, 1);
@@ -724,6 +918,7 @@ bool IFHiddenPagesLeft() {
   [_pending removeAllObjects];
   [_limits removeAllObjects];
   for (IFHiddenPageResult completion in pending) completion(nil, @"The page is closed.", NO);
+  [self abandonPrint];
   _delegate.gone(@"closed", @"The page is closed.");
   [gHiddenPages removeObject:self];
 }

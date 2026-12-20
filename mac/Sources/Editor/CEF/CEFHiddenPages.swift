@@ -1,3 +1,4 @@
+import CFNetwork
 import Foundation
 
 extension CEFEngine: HiddenPageProviding {
@@ -7,7 +8,8 @@ extension CEFEngine: HiddenPageProviding {
 /// Hidden pages in the app's CEF (HiddenPage.inc): their jobs, deadlines and requests.
 @MainActor
 private final class CEFHiddenPages: HiddenPageHost {
-    /// The reader keeps three per book (template-reader.ts); more than a few is a fault.
+    /// The reader keeps three per book (template-reader.ts), and the check and an export render one each; more than a
+    /// few is a fault.
     private static let maxPages = 8
 
     @MainActor
@@ -22,9 +24,18 @@ private final class CEFHiddenPages: HiddenPageHost {
         var jobs: [UUID: HiddenPageJob<HiddenPageReply>] = [:]
         var loads: [UUID: Task<Void, Never>] = [:]
         var requests = 0
+        let maxRequests: Int
+        /// Opened for printing.
+        let printing: Bool
 
-        init(_ rule: HiddenPageRule) { self.rule = rule }
+        init(_ rule: HiddenPageRule, _ request: OpenHiddenPageRequest) {
+            self.rule = rule
+            maxRequests = HiddenPageRule.requestLimit(request.maxRequests)
+            printing = request.print == true
+        }
     }
+
+    var printFolder: String?
 
     private var pages: [String: Page] = [:]
     /// Pages closed by name. A close can overtake its own open, which then must not make the page.
@@ -37,8 +48,9 @@ private final class CEFHiddenPages: HiddenPageHost {
         if stopped || closed.contains(id) { return .closed }
         guard pages[id] == nil else { return .failed("A page of this name is open.") }
         guard pages.count < Self.maxPages else { return .failed("Too many hidden pages are open.") }
-        guard let rule = HiddenPageRule(url: request.url) else { return .failed("No hidden page is made for this address.") }
-        let page = Page(rule)
+        guard let rule = HiddenPageRule(url: request.url, network: request.network ?? [])
+        else { return .failed("No hidden page is made for this address.") }
+        let page = Page(rule, request)
         pages[id] = page
         records?.opened(id, url: request.url)
         page.native = IFHiddenPage(url: request.url, delegate: delegate(for: id, page, load))
@@ -57,6 +69,25 @@ private final class CEFHiddenPages: HiddenPageHost {
         guard page.isLoaded else { return .failed("The page has not loaded.") }
         return await run(request.page, page, HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: request.maxLength)) {
             await self.value(of: request.script, in: page, maxLength: $0)
+        }
+    }
+
+    func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply {
+        guard let page = pages[request.page] else { return .closed }
+        guard page.printing, page.isLoaded else { return .failed("The page was not opened to be printed.") }
+        guard HiddenPagePrintPath.allows(request.path, in: printFolder) else {
+            records?.refused(request.page, "print", request.path)
+            return .failed("A page is not printed there.")
+        }
+        return await run(request.page, page, HiddenPageLimits(timeoutMs: request.timeoutMs, maxLength: 0)) { _ in
+            guard let native = page.native, page.gone == nil else { return page.gone ?? .closed }
+            let printed: Bool = await withCheckedContinuation { continuation in
+                native.print(toPDF: request.path, paperWidth: request.paperWidthInches,
+                             paperHeight: request.paperHeightInches, scale: request.scale,
+                             preferCSSPageSize: request.preferCSSPageSize,
+                             printBackground: request.printBackground) { continuation.resume(returning: $0) }
+            }
+            return printed ? HiddenPageReply(value: "") : .failed("The page could not be printed.")
         }
     }
 
@@ -134,19 +165,23 @@ private final class CEFHiddenPages: HiddenPageHost {
     private func load(_ id: String, _ page: Page, _ url: String, _ load: @escaping HiddenPageLoad,
                       _ respond: @escaping IFHiddenPageRespond) {
         page.requests += 1
-        guard pages[id] === page, page.requests <= HiddenPageRule.maxRequests else {
+        guard pages[id] === page, page.requests <= page.maxRequests else {
             records?.refused(id, "request", url)
-            return respond(0, nil, nil)
+            return respond(0, nil, nil, nil)
         }
         let key = UUID()
         page.loads[key] = Task {
             do {
                 let response = try await load(url)
                 records?.served(id, url)
-                respond(Int32(response.status), response.headers, response.body)
+                let headers = page.printing ? HiddenPageRule.unableToPrintItself(response.headers) : response.headers
+                switch response.body {
+                case .data(let data): respond(Int32(response.status), headers, data, nil)
+                case .file(let path): respond(Int32(response.status), headers, nil, path)
+                }
             } catch {
                 records?.refused(id, "resource", url)
-                respond(0, nil, nil)
+                respond(0, nil, nil, nil)
             }
             page.loads[key] = nil
         }
@@ -156,13 +191,22 @@ private final class CEFHiddenPages: HiddenPageHost {
         let delegate = IFHiddenPageDelegate()
         let rule = page.rule
         let records = self.records
-        // These two come on CEF's IO thread and must not touch the host.
-        delegate.mayRequest = { @Sendable url, method in rule.mayRequest(url, method: method) }
+        delegate.printing = page.printing
+        delegate.proxy = HiddenPageProxy(rule.origins, route: Self.systemRoute).preference
+        delegate.localNetwork = rule.origins.contains(where: \.isLocal)
+        // These three come on CEF's IO thread and must not touch the host.
+        delegate.access = { @Sendable url, method in
+            switch rule.access(url, method: method) {
+            case .refused: .refused
+            case .own: .own
+            case .network: .network
+            }
+        }
         delegate.sentCookie = { @Sendable cookie in records?.cookie(id, cookie) }
         delegate.refused = { @Sendable kind, url in records?.refused(id, kind, url) }
         delegate.mayNavigate = { rule.mayNavigate($0, isMainFrame: $1) }
         delegate.load = { [weak self, weak page] url, respond in
-            guard let self, let page else { return respond(0, nil, nil) }
+            guard let self, let page else { return respond(0, nil, nil, nil) }
             self.load(id, page, url, load, respond)
         }
         delegate.committed = { [weak page] in
@@ -174,6 +218,23 @@ private final class CEFHiddenPages: HiddenPageHost {
             self.gone(id, page, kind, message)
         }
         return delegate
+    }
+
+    /// The proxy the system reaches an origin through, where its settings name one; a proxy auto-configuration file is
+    /// not run.
+    private nonisolated static func systemRoute(_ origin: HiddenPageOrigin) -> String? {
+        let port = origin.port.map { ":\($0)" } ?? ""
+        guard let url = URL(string: "\(origin.scheme)://\(origin.host)\(port)/"),
+              let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
+              let first = (CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]])?.first,
+              let type = first[kCFProxyTypeKey as String] as? String,
+              let host = first[kCFProxyHostNameKey as String] as? String,
+              let number = first[kCFProxyPortNumberKey as String] as? Int else { return nil }
+        switch type as CFString {
+        case kCFProxyTypeHTTP, kCFProxyTypeHTTPS: return "PROXY \(host):\(number)"
+        case kCFProxyTypeSOCKS: return "SOCKS5 \(host):\(number)"
+        default: return nil
+        }
     }
 
     func record() async -> [String: Any] {
@@ -188,7 +249,7 @@ private final class CEFHiddenPages: HiddenPageHost {
         let editor: [String] = await withCheckedContinuation { continuation in
             IFGlobalCookieNames { continuation.resume(returning: $0) }
         }
-        return ["pages": recorded, "editorCookies": editor]
+        return ["pages": recorded, "editorCookies": editor, "printFolder": printFolder ?? ""]
     }
 }
 

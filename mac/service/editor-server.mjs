@@ -45,6 +45,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rewriteJsonUrls, rewriteRenderBody } from './render-rewrite.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const bridgeSourcePath = fileURLToPath(new URL('./editor-bridge.js', import.meta.url));
@@ -164,32 +165,8 @@ export async function startEditor(backend) {
   const pollWaiters = new Set();
   const assetCache = new Map();
 
-  function rewriteText(text) {
-    return text
-      .replaceAll('imageflow://editor/', editorOrigin + '/')
-      .replaceAll('imageflow://editor', editorOrigin)
-      .replaceAll('imageflow://render', renderOrigin);
-  }
-
-  // Only whole-string URL values are rewritten. A user's caption or title that merely contains
-  // "imageflow://render" must never be mangled, so JSON payloads rewrite strings that ARE such a URL, not
-  // every occurrence anywhere in the text.
-  function rewriteUrlValue(text) {
-    if (typeof text !== 'string' || !text.startsWith('imageflow://')) return text;
-    return rewriteText(text);
-  }
-
-  function rewriteJsonUrls(value, depth = 0) {
-    if (typeof value === 'string') return rewriteUrlValue(value);
-    if (!value || typeof value !== 'object' || depth > 64) return value;
-    if (Array.isArray(value)) return value.map((item) => rewriteJsonUrls(item, depth + 1));
-    const out = {};
-    for (const [key, item] of Object.entries(value)) out[key] = rewriteJsonUrls(item, depth + 1);
-    return out;
-  }
-
   function sendJson(res, status, value, headers = {}) {
-    const body = Buffer.from(JSON.stringify(rewriteJsonUrls(value === undefined ? null : value)), 'utf8');
+    const body = Buffer.from(JSON.stringify(rewriteJsonUrls(value === undefined ? null : value, { editorOrigin, renderOrigin })), 'utf8');
     res.writeHead(status, {
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Length': body.length,
@@ -1011,24 +988,8 @@ export async function startEditor(backend) {
     if (result.headers) for (const [name, value] of Object.entries(result.headers)) {
       if (typeof value === 'string') headers[name.toLowerCase()] = value;
     }
-    const type = (headers['content-type'] || '').toLowerCase();
-    let body = Buffer.isBuffer(result.body) ? result.body
-      : Buffer.from(typeof result.body === 'string' ? result.body : '', 'utf8');
-    const textual = type.startsWith('text/') || type.includes('json') || type.includes('javascript') ||
-      type.includes('xml') || /\/data$/.test(url.pathname) || /\.(js|css|json|html|svg)$/i.test(url.pathname);
-    if (textual && body.length) {
-      if (type.includes('json')) {
-        // The same rule as sendJson: rewrite URL values, never arbitrary user text inside the payload.
-        try {
-          body = Buffer.from(JSON.stringify(rewriteJsonUrls(JSON.parse(body.toString('utf8')))), 'utf8');
-        } catch {
-          body = Buffer.from(rewriteText(body.toString('utf8')), 'utf8');
-        }
-      } else {
-        // Code and markup assets reference the origins as URLs by design; rewrite them textually.
-        body = Buffer.from(rewriteText(body.toString('utf8')), 'utf8');
-      }
-    }
+    const body = rewriteRenderBody(url.pathname, headers['content-type'] || '', Buffer.isBuffer(result.body) ? result.body
+      : Buffer.from(typeof result.body === 'string' ? result.body : '', 'utf8'), { editorOrigin, renderOrigin });
     writeProxyResponse(res, result.status || 200, headers, body);
   }
 

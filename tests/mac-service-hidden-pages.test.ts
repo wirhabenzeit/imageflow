@@ -285,6 +285,8 @@ export default defineTemplate({ id: 'isolation', version: '1', contract: 1,
       ready: async () => {}, select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }),
       close: async () => {} }),
   });
+  // The session's close removes the folder it named in the reply.
+  t.after(() => session.close());
   await request('hello', { protocolVersion, hiddenPages: true });
   const opened = await request('openBook');
   assert.equal(opened.error, undefined);

@@ -2,31 +2,164 @@
 // its result is read. The browser itself is the CEF build's (Editor/CEF/CEFHiddenPages.swift).
 import Foundation
 
-/// What a hidden page may do: load its own document once, and ask for what lies on that document's origin. Everything
-/// else is refused, whatever the page's own security policy says.
+/// An origin a book's template may reach over the network (ADR 0006), as its declaration writes it: the pattern
+/// desktop/network-gate.ts reads, and matched as the page's security policy matches it.
+struct HiddenPageOrigin: Equatable, Sendable {
+    /// "http" also allows https, as a policy source does.
+    let scheme: String
+    let host: String
+    /// `https://*.maps.example` stands for the subdomains of its host, not for the host itself.
+    let subdomains: Bool
+    /// Nil for the scheme's own port.
+    let port: Int?
+
+    private static let pattern = try! NSRegularExpression(
+        pattern: #"^(https?)://(\*\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::(\d{1,5}))?\z"#)
+
+    init?(_ origin: String) {
+        let text = origin as NSString
+        guard let match = Self.pattern.firstMatch(in: origin, range: NSRange(location: 0, length: text.length))
+        else { return nil }
+        let part = { (index: Int) -> String? in
+            let range = match.range(at: index)
+            return range.location == NSNotFound ? nil : text.substring(with: range)
+        }
+        scheme = part(1)!
+        subdomains = part(2) != nil
+        host = part(3)!
+        port = part(4).flatMap { Int($0) }
+    }
+
+    /// Whether the origin names this machine or the local network, which Chromium keeps a public page from unless the
+    /// page is permitted to (Local Network Access). A public name that resolves there stays kept from it.
+    var isLocal: Bool {
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") { return true }
+        let parts = host.split(separator: ".")
+        let numbers = parts.compactMap { UInt8($0) }
+        guard parts.count == 4, numbers.count == 4 else { return false }
+        return switch (numbers[0], numbers[1]) {
+        case (10, _), (127, _), (169, 254), (192, 168), (172, 16...31): true
+        default: false
+        }
+    }
+
+    private static func defaultPort(_ scheme: String) -> Int { scheme == "http" ? 80 : 443 }
+
+    private var schemes: [String] { scheme == "http" ? ["http", "https"] : ["https"] }
+
+    func allows(_ parts: URLComponents) -> Bool {
+        guard let scheme = parts.scheme, schemes.contains(scheme), let asked = parts.host?.lowercased(),
+              parts.user == nil, parts.password == nil,
+              (parts.port ?? Self.defaultPort(scheme)) == (port ?? Self.defaultPort(scheme)) else { return false }
+        return subdomains ? asked.hasSuffix("." + host) && asked.count > host.count + 1 : asked == host
+    }
+
+    /// The entries of Chromium's proxy bypass list that let the origin, and nothing else, around the dead proxy.
+    var bypass: [String] {
+        schemes.map { "\($0)://\(subdomains ? "*." : "")\(host):\(port ?? Self.defaultPort($0))" }
+    }
+}
+
+/// Where Chromium sends what a page asks for. Everything goes to a proxy that is not there (the discard port), loopback
+/// too, except the origins the page may reach. That covers what no request handler sees: a socket, a preconnect,
+/// WebRTC over TCP.
+enum HiddenPageProxy: Equatable {
+    static let nowhere = "127.0.0.1:9"
+    /// The allowed origins are reached directly.
+    case fixed(bypass: String)
+    /// The system sends one of them through a proxy of its own: a script, as Electron's (desktop/network-gate.ts).
+    case script(String)
+
+    /// `route` is how the system reaches an origin: "PROXY host:port" or "SOCKS5 host:port", or nil for directly.
+    init(_ origins: [HiddenPageOrigin], route: (HiddenPageOrigin) -> String? = { _ in nil }) {
+        let routes = origins.map(route)
+        guard routes.contains(where: { $0 != nil }) else {
+            self = .fixed(bypass: (["<-loopback>"] + origins.flatMap(\.bypass)).joined(separator: ";"))
+            return
+        }
+        // Hosts and routes hold nothing that needs escaping (the origin pattern; `route` is checked).
+        let table = zip(origins, routes).map { origin, route in
+            let via = route.flatMap { $0.range(of: #"^[A-Za-z0-9 .:\[\]_-]+\z"#, options: .regularExpression) != nil ? $0 : nil }
+            return "[\"\(origin.host)\",\(origin.subdomains),\"\(via ?? "DIRECT")\"]"
+        }
+        self = .script("""
+        function FindProxyForURL(url, host) {
+          host = String(host).toLowerCase();
+          var routes = [\(table.joined(separator: ","))];
+          for (var i = 0; i < routes.length; i++) {
+            var name = routes[i][0];
+            if (routes[i][1] ? host.length > name.length + 1 && host.slice(-name.length - 1) === "." + name : host === name) return routes[i][2];
+          }
+          return "PROXY \(Self.nowhere)";
+        }
+        """)
+    }
+
+    /// The value of Chromium's `proxy` preference.
+    var preference: [String: String] {
+        switch self {
+        case .fixed(let bypass): ["mode": "fixed_servers", "server": Self.nowhere, "bypass_list": bypass]
+        case .script(let script):
+            ["mode": "pac_script",
+             "pac_url": "data:application/x-ns-proxy-autoconfig;base64," + Data(script.utf8).base64EncodedString()]
+        }
+    }
+}
+
+/// What a hidden page may do: load its own document once, ask for what lies on that document's origin, and reach the
+/// network origins it was given. Everything else is refused, whatever the page's own security policy says.
 final class HiddenPageRule: @unchecked Sendable {
-    /// The most requests one page may make. Each is asked of the document service, so a page that asks without end
-    /// must run out.
+    /// The most requests of its own origin a page may make when its opener names no number. Each is asked of the
+    /// document service, so a page that asks without end must run out.
     static let maxRequests = 5000
 
+    static func requestLimit(_ asked: Int?) -> Int { min(max(asked ?? maxRequests, 0), 200_000) }
+
+    enum Access: Equatable {
+        case refused
+        /// Answered by the app: what the page itself made, or what the service serves for it.
+        case own
+        /// Loaded by Chromium from an allowed origin, without cookies.
+        case network
+    }
+
     let url: String
+    let origins: [HiddenPageOrigin]
     private let host: String
     /// Whether the document was navigated to. Only the main thread reads or writes it.
     private var navigated = false
 
-    /// Nil for a URL no hidden page is made for: anything but `https` on a plain host name.
-    init?(url: String) {
+    /// Nil for a URL no hidden page is made for: anything but `https` on a plain host name. A network entry that is no
+    /// origin allows nothing.
+    init?(url: String, network: [String] = []) {
         guard let parts = URLComponents(string: url), parts.scheme == "https", let host = parts.host, !host.isEmpty,
               parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
         self.url = url
         self.host = host
+        origins = network.compactMap(HiddenPageOrigin.init)
     }
 
-    /// Safe on any thread. `data:` and `blob:` hold what the page made itself and reach nothing.
-    func mayRequest(_ url: String, method: String) -> Bool {
-        if url.hasPrefix("data:") || url.hasPrefix("blob:") { return true }
-        guard method == "GET", let parts = URLComponents(string: url) else { return false }
-        return parts.scheme == "https" && parts.host == host && parts.port == nil && parts.user == nil && parts.password == nil
+    /// Safe on any thread. `data:` and `blob:` hold what the page made itself and reach nothing. The page's own origin
+    /// is only read, and is never the network's, whatever the list says.
+    func access(_ url: String, method: String) -> Access {
+        if url.hasPrefix("data:") || url.hasPrefix("blob:") { return .own }
+        guard let parts = URLComponents(string: url) else { return .refused }
+        if parts.host?.lowercased() == host {
+            return method == "GET" && parts.scheme == "https" && parts.port == nil && parts.user == nil
+                && parts.password == nil ? .own : .refused
+        }
+        return origins.contains { $0.allows(parts) } ? .network : .refused
+    }
+
+    /// A page to be printed may print, so what it is answered with is sandboxed against `window.print()`, which would
+    /// open a dialog over the app (and `alert` and the like). Scripts and the page's own origin stay as they were.
+    /// Added as a second policy beside the response's own, which both then hold.
+    static func unableToPrintItself(_ headers: [String: String]) -> [String: String] {
+        let sandbox = "sandbox allow-scripts allow-same-origin"
+        var headers = headers
+        let name = headers.keys.first { $0.lowercased() == "content-security-policy" } ?? "content-security-policy"
+        headers[name] = headers[name].map { $0 + ", " + sandbox } ?? sandbox
+        return headers
     }
 
     /// The page's own document, the first time: it cannot go anywhere else, nor load itself again, and has no frames.
@@ -34,6 +167,27 @@ final class HiddenPageRule: @unchecked Sendable {
         guard isMainFrame, !navigated, url == self.url else { return false }
         navigated = true
         return true
+    }
+}
+
+/// Where a page may be printed to: a new PDF file directly inside the folder the document service named in its `hello`
+/// reply. The path comes with a job, and nothing else on disk is to be written or overwritten by one.
+enum HiddenPagePrintPath {
+    static func allows(_ path: String, in folder: String?) -> Bool {
+        guard let folder, folder.hasPrefix("/"), path.hasPrefix("/"),
+              path.range(of: #"/[A-Za-z0-9_-][A-Za-z0-9._-]*\.pdf\z"#, options: .regularExpression) != nil,
+              !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              let parent = resolved((path as NSString).deletingLastPathComponent), parent == resolved(folder)
+        else { return false }
+        // Nothing there yet, not even a link.
+        var found = stat()
+        return lstat(path, &found) != 0 && errno == ENOENT
+    }
+
+    private static func resolved(_ path: String) -> String? {
+        guard let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        return String(cString: real)
     }
 }
 

@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 2;
+export const protocolVersion = 3;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -287,7 +287,11 @@ const photoLocator = named('PhotoLocatorEntry', z.strictObject({
 
 // ── Results ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const hello = named('HelloResult', z.object({ protocolVersion: int }));
+const hello = named('HelloResult', z.object({
+  protocolVersion: int,
+  /** A folder the service made for this run, where the app hosts hidden pages: the only one the app prints into. */
+  printFolder: string.optional(),
+}));
 const openedBook = named('OpenedBook', z.object({
   /** The handle every later request and event names the book by. */
   book: string,
@@ -372,7 +376,7 @@ const hiddenPageClosed = named('HiddenPageClosed', z.object({}));
 const pageResource = named('PageResource', z.object({
   status: int,
   headers: z.record(string, string),
-  /** The body, as a file the app reads or, for what exists only in the service's memory, in base64. */
+  /** The body: a file the app reads in pieces, or, for a small one that exists only in the service's memory, base64. */
   path: string.optional(),
   body: string.optional(),
 }));
@@ -462,7 +466,19 @@ export const appOperations = {
   ping: withoutBook({ message: string }, pong),
   /** Loads `url` in a new hidden page, which keeps it for later jobs under the ID `page`, and runs a first one.
    * The page reaches nothing but what `pageResource` answers for it. */
-  openHiddenPage: withoutBook({ ...hiddenPageJob, url: string }, hiddenPageReply),
+  openHiddenPage: withoutBook({ ...hiddenPageJob, url: string,
+    /** The origins the page may also reach over the network, as the book's template declares them (ADR 0006), such as
+     * `https://tiles.example` or `https://*.maps.example`. Without any, it reaches none. */
+    network: z.array(string).optional(),
+    /** The page will be printed. Only then does the engine print anything of it. */
+    print: boolean.optional(),
+    /** The most `pageResource` requests the page may make; a book's render needs one per picture. */
+    maxRequests: int.optional() }, hiddenPageReply),
+  /** Prints a page opened with `print` to a new PDF file at `path`, directly inside the `printFolder` of the `hello`
+   * reply; any other path is refused. Margins, header and footer, outline and tags are all off. */
+  printHiddenPage: withoutBook({ page: string, path: string, timeoutMs: int,
+    paperWidthInches: number, paperHeightInches: number, scale: number,
+    preferCSSPageSize: boolean, printBackground: boolean }, hiddenPageReply),
   evaluateHiddenPage: withoutBook(hiddenPageJob, hiddenPageReply),
   /** Also for a page whose `openHiddenPage` has not been answered, or has not arrived: it is not kept. */
   closeHiddenPage: withoutBook({ page: string }, hiddenPageClosed),

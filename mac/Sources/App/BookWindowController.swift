@@ -1239,6 +1239,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                         + "Install ImageFlow again, or rebuild it.")
                     return
                 }
+                self.service.pages?.printFolder = hello.printFolder
                 self.ask(OpenBookRequest()) { [weak self] result in
                     switch result {
                     case .failure(let failure): self?.startFailed(failure.message)
