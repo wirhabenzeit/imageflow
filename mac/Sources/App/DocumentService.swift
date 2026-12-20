@@ -48,8 +48,15 @@ final class DocumentService {
                     }
                 }
             }
+            // No reply can come any more: whatever still waits for one hears that, before the window does.
+            let message = "The document service stopped."
+            let failed = channel.fail(waiting: message)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { if self?.stopped == false { self?.onStop?("The document service stopped.") } }
+                MainActor.assumeIsolated {
+                    guard self?.stopped == false else { return }
+                    for deliver in failed { deliver() }
+                    self?.onStop?(message)
+                }
             }
         }
         thread.name = "ImageFlow document service output"

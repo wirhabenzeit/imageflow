@@ -61,7 +61,9 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   let turn: Promise<unknown> = Promise.resolve();
   function inTurn<T>(task: () => Promise<T>) {
     const next = turn.then(task);
-    turn = next.catch(() => {});
+    // The reply to a request is written a few promise steps after its task ends. The next task waits past those, so
+    // what it sends (an event about a change, say) cannot reach the app ahead of the reply it was queued behind.
+    turn = next.catch(() => {}).then(() => new Promise<void>((resolve) => setImmediate(resolve)));
     return next;
   }
 

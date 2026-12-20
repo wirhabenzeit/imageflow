@@ -280,6 +280,17 @@ test('a change of the book from outside is told after the reply that names the b
   assert.deepEqual([event.event, event.book], ['bookChanged', 'book-1']);
 });
 
+test('what is queued behind a request reaches the app after that request’s reply', async () => {
+  const app = connect();
+  await app.open();
+  const before = app.sent.length;
+  const sheet = app.send('openSheet', { sheet: 1 });
+  // A change seen while the request is worked on waits its turn behind it.
+  app.report({ kind: 'bookChanged', change: { building: true } as never });
+  await until(() => app.sent.slice(before).find((message) => message.kind === 'event'));
+  assert.deepEqual(app.sent.slice(before).map((message) => message.kind === 'response' ? message.id : message.event), [sheet, 'bookChanged']);
+});
+
 test('a book that cannot be opened answers why and ends the service', async () => {
   const app = connect(async () => { throw new Error('The book is already open elsewhere.'); });
   const log = console.error;

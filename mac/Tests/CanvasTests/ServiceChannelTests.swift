@@ -101,6 +101,40 @@ final class ServiceChannelTests: XCTestCase {
         XCTAssertEqual(results[4], "Invalid spread")
     }
 
+    func testAReplyCutShortFailsTheRequestItNames() {
+        let channel = makeChannel()
+        var results: [Int: String] = [:]
+        for sheet in 1...2 {
+            channel.send(OpenSheetRequest(sheet: sheet)) { result in
+                if case .failure(let failure) = result { results[sheet] = failure.message } else { results[sheet] = "opened" }
+            }
+        }
+        // Cut off, and with something else written into the middle of it.
+        deliver(channel, #"{"kind":"response","id":1,"result":{"she"#)
+        XCTAssertEqual(results, [1: ServiceFailure.unreadable.message])
+        // Not a reply as the service writes one: it names no request.
+        XCTAssertNil(channel.receive(line(#"{"id":2,"kind":"response","resu"#)))
+        XCTAssertNil(channel.receive(line(#"{"kind":"response","id":x"#)))
+        deliver(channel, #"{"kind":"response","id":2,"result":{"sheet":2}}"#)
+        XCTAssertEqual(results[2], "opened")
+    }
+
+    func testRequestsStillWaitingFailWhenTheServiceEnds() {
+        let channel = makeChannel()
+        var results: [String] = []
+        channel.send(OpenSheetRequest(sheet: 1)) { result in
+            if case .failure(let failure) = result { results.append("1: " + failure.message) }
+        }
+        channel.send(GetLightroomConnectionRequest()) { result in
+            if case .failure(let failure) = result { results.append("2: " + failure.message) }
+        }
+        deliver(channel, #"{"kind":"response","id":1,"result":{"sheet":1}}"#)
+        for deliver in channel.fail(waiting: "The document service stopped.") { deliver() }
+        XCTAssertEqual(results, ["2: The document service stopped."])
+        // Each fails once.
+        XCTAssertTrue(channel.fail(waiting: "again").isEmpty)
+    }
+
     func testCancelNamesARequestInFlightAndNothingElse() {
         let channel = makeChannel()
         var results: [ExportResult] = []

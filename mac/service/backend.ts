@@ -1943,6 +1943,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
    *  and then commits the staging to the destination (or discards it), as the Electron app's own dialog decides. */
   async function runExport(surface: 'cover' | undefined, job: AbortController) {
     const token = randomUUID();
+    // Reported only once the job is cleared and its private copy deleted: the app may start the next export as soon
+    // as it hears of this one, and would be refused with "already running" while this one still tidied up.
+    let outcome: Parameters<NonNullable<typeof jobListener>>[0];
     try {
       job.signal.throwIfAborted();
       exportReport(surface === 'cover' ? 'Rendering cover…' : 'Preparing export…');
@@ -1983,7 +1986,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
           const staged = join(cache, 'export-' + token + '.pdf');
           await writeFile(staged, finished, { signal: job.signal });
           stagedExports.set(token, staged);
-          jobListener?.({ kind: 'exportDone', token, path: staged, warnings, errors });
+          outcome = { kind: 'exportDone', token, path: staged, warnings, errors };
         } finally {
           renders.delete(id);
         }
@@ -1991,11 +1994,11 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         await rm(privateCache, { recursive: true, force: true }).catch(() => {});
       }
     } catch (error) {
-      jobListener?.(job.signal.aborted ? { kind: 'exportDone', token, cancelled: true }
-        : { kind: 'exportDone', token, error: errorMessage(error) });
-    } finally {
-      if (exportJob === job) exportJob = undefined;
+      outcome = job.signal.aborted ? { kind: 'exportDone', token, cancelled: true }
+        : { kind: 'exportDone', token, error: errorMessage(error) };
     }
+    if (exportJob === job) exportJob = undefined;
+    jobListener?.(outcome);
   }
 
   async function exportCommand(request: ExportRequest): Promise<ExportStart | ExportOutcome> {

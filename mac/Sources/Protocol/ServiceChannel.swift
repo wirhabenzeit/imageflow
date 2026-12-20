@@ -177,6 +177,9 @@ final class ServiceChannel: @unchecked Sendable {
     /// Takes one line from the service. One that cannot be read fails its own request, or is logged and dropped.
     func receive(_ line: Data) -> Delivery? {
         guard let header = try? JSONDecoder().decode(Header.self, from: line) else {
+            // A reply cut short, or with something else written into it, still names its request at its start: that
+            // request fails, where it would otherwise wait for good.
+            if let id = Self.replyID(inBroken: line), let reply = take(id) { return reply(line) }
             log("dropped a line that is not a message: \(String(decoding: line.prefix(2000), as: UTF8.self))")
             return nil
         }
@@ -218,7 +221,31 @@ final class ServiceChannel: @unchecked Sendable {
         }
     }
 
-    /// The service is gone or no longer wanted: nothing waiting is called any more.
+    /// The ID a reply starts with, as the service writes one (mac/service/channel.ts), for a line that is not JSON.
+    static func replyID(inBroken line: Data) -> Int? {
+        let start = Data(#"{"kind":"response","id":"#.utf8)
+        guard line.starts(with: start) else { return nil }
+        let digits = line.dropFirst(start.count).prefix { (48...57).contains($0) }
+        return digits.count <= 15 ? Int(String(decoding: digits, as: UTF8.self)) : nil
+    }
+
+    /// The service ended by itself: every request still waiting fails with `message`, since no reply can come.
+    func fail(waiting message: String) -> [Delivery] {
+        lock.lock()
+        let ids = waiting.keys.sorted()
+        let failed = ids.compactMap { waiting.removeValue(forKey: $0) }
+        lock.unlock()
+        guard let line = try? JSONEncoder().encode(Failed(error: ServiceError(message: message))) else { return [] }
+        return failed.map { $0(line) }
+    }
+
+    private struct Failed: Encodable {
+        let kind = "response"
+        let id = 0
+        let error: ServiceError
+    }
+
+    /// The service is no longer wanted: nothing waiting is called any more.
     func close() {
         lock.lock()
         waiting = [:]

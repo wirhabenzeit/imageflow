@@ -26,6 +26,7 @@
     "../src/canonical-json.ts",
     "../src/book-revision.ts",
     "../src/sync-snapshot.ts",
-    "../src/sync-merge.ts"
+    "../src/sync-merge.ts",
+    "../src/service-protocol.ts"
   ]
 }
