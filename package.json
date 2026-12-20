@@ -17,7 +17,7 @@
     "dev": "node scripts/dev.mjs",
     "start:artwork": "npm run build && node scripts/start-artwork.mjs",
     "start": "npm run build && node scripts/stage-desktop.mjs && electron .build/desktop",
-    "build": "npm run generate:authoring && tsc --noEmit && tsc -p mac/service && tsc -p sample/starter/template && tsc -p sample/calendar/template && tsc -p sample/typography/template && tsc -p tests/types && tsc -p viewer && vite build",
+    "build": "npm run generate:authoring && tsc --noEmit && tsc -p portable && tsc -p mac/service && tsc -p sample/starter/template && tsc -p sample/calendar/template && tsc -p sample/typography/template && tsc -p tests/types && tsc -p viewer && vite build",
     "package:mac": "npm run build && node scripts/package-mac.mjs",
     "viewer:build": "tsc -p viewer && vite build --config viewer/vite.config.ts",
     "viewer:dev": "vite build --config viewer/vite.config.ts --mode development && npx wrangler dev --config viewer/wrangler.jsonc --env local --port 5173 --ip 127.0.0.1",
