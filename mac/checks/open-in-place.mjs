@@ -8,7 +8,7 @@ import { cp, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createInterface } from 'node:readline';
+import { connect } from './service-client.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const work = await realpath(await mkdtemp(join(tmpdir(), 'imageflow-open-in-place-')));
@@ -36,13 +36,7 @@ function start() {
   worker.stderr.setEncoding('utf8');
   worker.stderr.on('data', (chunk) => { stderr += chunk; });
   const exited = new Promise((resolve) => worker.on('exit', (code, signal) => { workers.delete(worker); resolve({ code, signal }); }));
-  const hello = new Promise((resolve) => {
-    createInterface({ input: worker.stdout }).on('line', (line) => {
-      const message = JSON.parse(line);
-      if (message.id === 0) resolve(message);
-    });
-    void exited.then(() => resolve(undefined));
-  });
+  const hello = connect(worker, { diagnostics: () => stderr }).open().catch(() => undefined);
   return { worker, hello, exited, stderr: () => stderr };
 }
 
@@ -50,7 +44,7 @@ async function opened() {
   const service = start();
   const hello = await service.hello;
   assert.ok(hello?.url, 'the service did not open the book: ' + service.stderr());
-  assert.equal(hello.book.editsInPlace, true);
+  assert.equal(hello.info.editsInPlace, true);
   assert.equal(await locked(), true);
   return service;
 }

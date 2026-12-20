@@ -23,8 +23,7 @@ struct DocumentCoordinator {
         /// Import files or provider photos into the book (the strip's Import…, a drop, the Photos picker, the
         /// Lightroom selection). A book change, so the live editor finishes before it runs.
         case importCommand = "import"
-        /// A source repair or a Lightroom command (locate, locate folder, show in Lightroom, the plugin's
-        /// connection and selection queries). Locating changes the book like an import; the rest only ask.
+        /// A source repair (locate, locate folder, retry, remove, rename, a new text): a book change like an import.
         case source
         /// The print export's start (the service renders in the background and reports on its own). Queued like
         /// a book change so the live editor saves first and the PDF prints what the canvas shows.
@@ -213,14 +212,6 @@ struct DocumentCoordinator {
             }
         }
         return effects
-    }
-
-    /// A reply the service cannot attribute to a command: a protocol error line, or `{"id":null,…}` from an
-    /// input the worker rejected. A pending command must not keep waiting for a reply that will never parse,
-    /// so it fails like any other rejected command; without one there is only the message to report.
-    mutating func failUnattributedReply(_ message: String, sidebarBusy: Bool, layoutBusy: Bool = false) -> [Effect] {
-        guard let command = pending else { return [.report(message)] }
-        return fail(command, message: message, sidebarBusy: sidebarBusy, layoutBusy: layoutBusy)
     }
 
     /// Creating the embedded browser failed before an open command was sent.

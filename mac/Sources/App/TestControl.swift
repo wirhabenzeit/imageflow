@@ -703,19 +703,25 @@ final class TestControl {
 
     /// A book-changing command's outcome, once its reply arrived: the service's notice or its error, with the
     /// strip's fresh state already applied by the window's reply path.
-    private static func changeOutcome(_ book: BookWindowController, _ action: String, _ extra: [String: Any]) async -> [String: Any] {
+    private static func changeOutcome<R: ServiceRequest>(
+        _ book: BookWindowController, _ operation: DocumentCoordinator.Operation,
+        _ request: @escaping (_ sheet: Int) -> R) async -> [String: Any] where R.Reply == BookEdit {
         await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any], Never>) in
-            book.runBookChange(action, extra: extra) { reply in
+            book.runBookChange(operation, completion: { result in
                 var outcome: [String: Any] = [
                     "photos": book.assets?.photos.count ?? 0,
                     "texts": book.assets?.texts.count ?? 0,
                     "files": book.assets?.fileList.count ?? 0,
                     "status": book.status.stringValue,
+                    "error": NSNull(),
+                    "message": NSNull(),
                 ]
-                outcome["error"] = reply.error.map { $0 as Any } ?? NSNull()
-                outcome["message"] = reply.message.map { $0 as Any } ?? NSNull()
+                switch result {
+                case .failure(let failure): outcome["error"] = failure.message
+                case .success(let reply): if let message = reply.message { outcome["message"] = message }
+                }
                 continuation.resume(returning: outcome)
-            }
+            }, request: request)
         }
     }
 
@@ -728,7 +734,7 @@ final class TestControl {
             guard !paths.isEmpty else { return reply(["error": "import needs paths"]) }
             let mode = command["mode"] as? String ?? "copy"
             book.report("Importing files…")
-            reply(await Self.changeOutcome(book, "import", ["op": "files", "paths": paths, "mode": mode]))
+            reply(await Self.changeOutcome(book, .importCommand) { ImportFilesRequest(sheet: $0, paths: paths, mode: mode) })
         case "drop":
             let files = (command["paths"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
             guard !files.isEmpty else { return reply(["error": "drop needs paths"]) }
@@ -745,34 +751,40 @@ final class TestControl {
         switch command["op"] as? String {
         case "retry":
             book.report("Reading the sources again…")
-            reply(await Self.changeOutcome(book, "source", ["op": "retry"]))
+            reply(await Self.changeOutcome(book, .source) { RetrySourcesRequest(sheet: $0) })
         case "locate":
             guard let key = command["key"] as? String, let path = command["path"] as? String, !key.isEmpty, !path.isEmpty else {
                 return reply(["error": "locate needs a key and a path"])
             }
             book.report("Looking for the original…")
-            reply(await Self.changeOutcome(book, "source", ["op": "locate", "key": key, "path": path]))
-        case "remove", "rename", "new-text":
+            reply(await Self.changeOutcome(book, .source) { LocateSourceRequest(sheet: $0, key: key, path: path) })
+        case "remove":
             // Remove from Book, Rename… and New Text without their prompts (their keys and names as the panels chose).
-            var extra: [String: Any] = ["op": command["op"] as? String ?? ""]
-            if let keys = command["keys"] as? [String] { extra["keys"] = keys }
-            if let key = command["key"] as? String { extra["key"] = key }
-            if let name = command["name"] as? String { extra["name"] = name }
-            reply(await Self.changeOutcome(book, "source", extra))
+            let keys = command["keys"] as? [String] ?? []
+            reply(await Self.changeOutcome(book, .source) { RemoveSourcesRequest(sheet: $0, keys: keys) })
+        case "rename":
+            let key = command["key"] as? String ?? "", name = command["name"] as? String ?? ""
+            reply(await Self.changeOutcome(book, .source) { RenameSourceRequest(sheet: $0, key: key, name: name) })
+        case "new-text":
+            let name = command["name"] as? String ?? ""
+            reply(await Self.changeOutcome(book, .source) { CreateTextRequest(sheet: $0, name: name) })
         case "locate-folder":
             guard let folder = command["folder"] as? String, !folder.isEmpty else {
                 return reply(["error": "locate-folder needs a folder"])
             }
             book.report("Looking for the originals…")
-            reply(await Self.changeOutcome(book, "source", ["op": "locate-folder", "folder": folder]))
+            reply(await Self.changeOutcome(book, .source) { LocateSourcesInFolderRequest(sheet: $0, folder: folder) })
         case "lightroom-state":
             let outcome: [String: Any] = await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any], Never>) in
-                book.callService(["action": "source", "op": "lightroom-state", "sheet": book.requested]) { reply in
-                    var value: [String: Any] = [:]
-                    value["error"] = reply.error.map { $0 as Any } ?? NSNull()
-                    if let lightroom = reply.lightroom {
-                        value["lightroom"] = ["catalog": lightroom.catalog.map { $0 as Any } ?? NSNull(), "plugin": lightroom.plugin]
-                    } else { value["lightroom"] = NSNull() }
+                book.callService(GetLightroomConnectionRequest()) { result in
+                    var value: [String: Any] = ["error": NSNull(), "lightroom": NSNull()]
+                    switch result {
+                    case .failure(let failure): value["error"] = failure.message
+                    case .success(let status):
+                        if let lightroom = status.lightroom {
+                            value["lightroom"] = ["catalog": lightroom.catalog.map { $0 as Any } ?? NSNull(), "plugin": lightroom.plugin]
+                        }
+                    }
                     continuation.resume(returning: value)
                 }
             }

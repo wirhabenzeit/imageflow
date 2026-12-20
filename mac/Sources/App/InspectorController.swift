@@ -565,26 +565,23 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     func sendEdit() {
         guard let edit else { return }
-        var extra: [String: Any]
-        let action: String
+        let (sheet, page, revision) = (edit.sheet, edit.page, book.currentRevision)
         switch edit.change {
         case .layout(let definition):
-            action = "layouts"
-            extra = ["op": "switch", "definition": definition]
+            book.sendInspectorEdit(.layouts, sheet, SwitchLayoutRequest(sheet: sheet, page: page, revision: revision,
+                                                                        definition: definition))
         case .parameter(let key, let value, let scope):
-            action = "inspector"
-            extra = ["op": "set", "key": key, "value": value.jsonObject, "scope": scope]
+            book.sendInspectorEdit(.inspector, sheet, SetParameterRequest(sheet: sheet, page: page, revision: revision,
+                                                                          key: key, value: value, scope: scope))
         case .selectedParameter(let path, let value, let selection):
-            action = "inspector"
-            extra = ["op": "set", "path": path, "value": value.jsonObject, "spread": selection.spread,
-                     "box": selection.box, "attached": selection.attached]
+            book.sendInspectorEdit(.inspector, sheet, SetSelectedParameterRequest(
+                sheet: sheet, page: page, revision: revision, spread: selection.spread, box: selection.box,
+                attached: selection.attached, path: path, value: value))
         case .replacePhoto(let photo, let selection):
-            action = "inspector"
-            extra = ["op": "replacePhoto", "photo": photo, "spread": selection.spread,
-                     "box": selection.box, "attached": selection.attached]
+            book.sendInspectorEdit(.inspector, sheet, ReplacePhotoRequest(
+                sheet: sheet, page: page, revision: revision, spread: selection.spread, box: selection.box,
+                attached: selection.attached, photo: photo))
         }
-        if let page = edit.page { extra["page"] = page }
-        book.send(action, edit.sheet, extra: extra)
     }
 
     func fail(_ message: String) {
@@ -603,14 +600,17 @@ final class InspectorController: NSObject, NSMenuItemValidation {
 
     /// The service committed the edit: the book moved to a new revision, the switched spread's sheet preview
     /// is stale, and the coordinator reopens the live editor (the worker reloads it at the new revision).
-    func receive(_ reply: ServiceReply) {
+    func receive(_ result: Result<BookEdit, ServiceFailure>) {
         guard let edit else { return }
-        if let error = reply.error {
-            fail(error)
+        let reply: BookEdit
+        switch result {
+        case .success(let value): reply = value
+        case .failure(let failure):
+            fail(failure.message)
             return
         }
-        guard let next = reply.sidebar, let previous = book.sidebar.state, let urls = reply.previews,
-              let selected = reply.sheet, next.ids == previous.ids,
+        let (next, urls, selected) = (reply.sidebar, reply.previews, reply.sheet)
+        guard let previous = book.sidebar.state, next.ids == previous.ids,
               next.ids.count == urls.count, next.ids.count == book.canvas.document.sheets.count,
               next.ids.indices.contains(selected) else {
             fail("The document service sent an inconsistent inspector edit.")
@@ -619,7 +619,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         self.edit = nil
         book.sidebar.accept(next)
         book.previewURLs = urls
-        book.currentRevision = reply.revision ?? ServiceURL.revision(urls[selected])
+        book.currentRevision = reply.revision
         book.requested = selected
         if book.canvas.document.selection != selected { book.canvas.document.selection = selected }
         // While the window is closing this reply only drains the queued edit: no preview pass on the way out.
@@ -629,7 +629,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         // Refresh only those, so no other sheet's preview is touched.
         var dirty = Set(next.ids.indices.filter { !book.canvas.document.sheets[$0].isReadable })
         // A pass this one replaces may still owe sheets their preview (an outside change dirties them all).
-        for id in (reply.affectedSpreadIDs ?? []) + [edit.spread] + book.sidebar.dirtyIDs {
+        for id in reply.affectedSpreadIDs + [edit.spread] + book.sidebar.dirtyIDs {
             if let index = next.ids.firstIndex(of: id) { dirty.insert(index) }
         }
         if !dirty.isEmpty { book.beginPreviewPass(urls, first: selected, refreshing: dirty) }

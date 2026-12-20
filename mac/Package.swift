@@ -7,7 +7,7 @@ let package = Package(
     name: "ImageFlowMac",
     platforms: [.macOS(.v13)],
     targets: [
-        .target(name: "ImageFlowCanvas", path: "Sources", sources: ["Canvas", "Sidebar", "Assets", "Inspector"]),
+        .target(name: "ImageFlowCanvas", path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector"]),
         .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["DocumentCoordinator.swift"]),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowCanvas"], path: "Tests/CanvasTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),

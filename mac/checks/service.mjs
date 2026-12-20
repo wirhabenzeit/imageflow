@@ -7,8 +7,8 @@ import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createInterface } from 'node:readline';
 import { chromium } from 'playwright-core';
+import { connect } from './service-client.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -49,54 +49,19 @@ worker.stderr.on('data', (chunk) => {
   }
 });
 
-const pending = new Map();
-let resolveHello;
-let rejectHello;
-const hello = new Promise((resolve, reject) => { resolveHello = resolve; rejectHello = reject; });
-worker.on('exit', (code, signal) => {
-  rejectHello(new Error('Worker exited before its URL line (code ' + code + ', signal ' + signal + ').'));
-  for (const entry of pending.values()) entry.reject(new Error('Worker exited before replying (code ' + code + ', signal ' + signal + ').'));
-  pending.clear();
-});
-worker.on('error', (error) => rejectHello(error));
-const lines = createInterface({ input: worker.stdout, crlfDelay: Infinity });
-lines.on('line', (line) => {
-  let message;
-  try { message = JSON.parse(line); } catch { return; }
-  if (message.id === 0 && typeof message.url === 'string') {
-    resolveHello(message);
-    return;
-  }
-  const entry = pending.get(message.id);
-  if (entry) {
-    pending.delete(message.id);
-    clearTimeout(entry.timer);
-    entry.resolve(message);
-  }
-});
-
-let nextCommandId = 1;
-function command(fields, timeoutMs = 60000) {
-  const id = nextCommandId++;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error('Timed out waiting for worker ' + fields.action + ' reply.'));
-    }, timeoutMs);
-    pending.set(id, { resolve, reject, timer });
-    worker.stdin.write(JSON.stringify({ id, ...fields }) + '\n');
-  });
-}
+const service = connect(worker, { diagnostics: () => stderrText });
+const command = service.request;
 const revisionOf = (url) => /\/render\/([a-f0-9-]{36})\?/.exec(url)?.[1];
 
 let browser;
 let exitCode = 0;
 try {
-  const helloReply = await hello;
+  const helloReply = await service.open();
+  assert.equal(helloReply.error, undefined, 'the service did not open the book: ' + helloReply.error);
   await bookReady;
   const projectPath = join(bookFolder, 'project.json');
   const initialProject = JSON.parse(await readFile(projectPath, 'utf8'));
-  assert.ok(helloReply.sidebar, 'initial id=0 reply should include sidebar metadata');
+  assert.ok(helloReply.sidebar, 'openBook’s reply should include sidebar metadata');
   // The sidebar lists the cover first: a book whose format offers one always has it, in the first cover layout
   // (src/default-cover.ts), even though the starter's file holds none until its next real save.
   assert.equal(initialProject.cover, undefined, 'merely opening the starter did not write a cover into its file');
@@ -106,7 +71,7 @@ try {
   assert.equal(helloReply.sidebar.swappable.length, helloReply.sidebar.ids.length);
   assert.equal(helloReply.sidebar.canUndo, false);
   assert.equal(helloReply.sidebar.canRedo, false);
-  assert.equal(typeof helloReply.revision, 'string', 'initial id=0 reply should include the authoritative revision');
+  assert.equal(typeof helloReply.revision, 'string', 'openBook’s reply should include the authoritative revision');
   assert.ok(helloReply.previews.every((url) => revisionOf(url) === helloReply.revision));
   assert.deepEqual(helloReply.history, { canUndo: false, canRedo: false });
 
@@ -119,19 +84,19 @@ try {
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   async function openSheet(sheet) {
-    const opened = await command({ action: 'open', sheet });
+    const opened = await command('openSheet', { sheet });
     assert.equal(opened.error, undefined, 'open failed: ' + opened.error);
     assert.equal(opened.sheet, sheet);
   }
   async function finishSheet(sheet) {
-    const finished = await command({ action: 'finish', sheet });
+    const finished = await command('finishSheet', { sheet });
     assert.equal(finished.error, undefined, 'finish failed: ' + finished.error);
     assert.ok(finished.sidebar, 'finish reply should include sidebar metadata');
     assert.equal(revisionOf(finished.preview), finished.revision, 'finish preview should be at the authoritative revision');
     assert.equal(finished.history?.canUndo, finished.sidebar.canUndo);
     assert.equal(finished.history?.canRedo, finished.sidebar.canRedo);
     assert.ok(Array.isArray(finished.affectedSpreadIDs));
-    assert.deepEqual(finished.sidebar.ids, (await command({ action: 'sidebar', op: 'state', sheet: finished.sheet })).sidebar.ids);
+    assert.deepEqual(finished.sidebar.ids, (await command('getSidebar', { sheet: finished.sheet })).sidebar.ids);
     return finished;
   }
   async function waitForEditor(ids, selected, previews) {
@@ -144,8 +109,8 @@ try {
     }, { spread: ids[selected], revision }, { timeout: 60000 });
   }
   async function sidebar(op, sheet, extra = {}) {
-    const reply = await command({ action: 'sidebar', op, sheet, ...extra });
-    assert.equal(reply.error, undefined, 'sidebar ' + op + ' failed: ' + reply.error);
+    const reply = await command(op, { sheet, ...extra });
+    assert.equal(reply.error, undefined, op + ' failed: ' + reply.error);
     assert.equal(reply.previews.length, reply.sidebar.ids.length);
     assert.equal(reply.sidebar.movable.length, reply.sidebar.ids.length);
     assert.equal(reply.sidebar.swappable.length, reply.sidebar.ids.length);
@@ -180,7 +145,7 @@ try {
   const movedId = ids[source];
   const expected = ids.slice();
   expected.splice(target, 0, expected.splice(source, 1)[0]);
-  const moved = await sidebar('move', source, { target, spread: movedId });
+  const moved = await sidebar('moveSpread', source, { target, spread: movedId });
   assert.deepEqual(moved.sidebar.ids, expected);
   assert.equal(moved.sheet, target);
   assert.equal(moved.sidebar.canUndo, true);
@@ -213,7 +178,7 @@ try {
   assert.deepEqual(redone.affectedSpreadIDs, expected, 'redo invalidates every spread conservatively');
   assert.notEqual(redone.revision, undone.revision);
   assert.deepEqual(redone.history, { canUndo: true, canRedo: false, undo: 'Spread moved' });
-  const noop = await sidebar('move', target, { target, spread: expected[target] });
+  const noop = await sidebar('moveSpread', target, { target, spread: expected[target] });
   assert.equal(noop.sheet, target);
   assert.deepEqual(noop.sidebar.ids, expected);
   assert.deepEqual(noop.affectedSpreadIDs, []);
@@ -231,7 +196,7 @@ try {
   await finishSheet(swap);
   const beforeSwapProject = JSON.parse(await readFile(projectPath, 'utf8'));
   const beforeSwapRevision = revisionOf(redone.previews[swap]);
-  const swapped = await sidebar('swap', swap, { spread: expected[swap] });
+  const swapped = await sidebar('swapSpreadPages', swap, { spread: expected[swap] });
   assert.deepEqual(swapped.sidebar.ids, expected);
   assert.equal(swapped.sheet, swap);
   assert.notEqual(revisionOf(swapped.previews[swap]), beforeSwapRevision);
@@ -264,9 +229,9 @@ try {
   await finishSheet(swap);
 
   // A stale spread ID is refused without changing the book.
-  const stale = await command({ action: 'sidebar', op: 'swap', sheet: swap, spread: expected[swap] + '-stale' });
+  const stale = await command('swapSpreadPages', { sheet: swap, spread: expected[swap] + '-stale' });
   assert.ok(stale.error, 'stale spread should be rejected');
-  const state = await sidebar('state', swap);
+  const state = await sidebar('getSidebar', swap);
   assert.equal(state.sheet, swap);
   assert.deepEqual(state.affectedSpreadIDs, []);
   assert.equal(state.revision, afterUndoSwap.revision);
@@ -289,7 +254,6 @@ try {
     }, 5000);
     worker.once('exit', () => { clearTimeout(timer); resolve(); });
   });
-  lines.close();
   await rm(editsDirectory, { recursive: true, force: true }).catch(() => {});
 }
 process.exit(exitCode);

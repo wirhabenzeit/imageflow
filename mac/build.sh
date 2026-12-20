@@ -3,7 +3,7 @@
 # WebKit editor. Downloads and verifies the CEF binary distribution into .build/cef on first use.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-canvas=(mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift)
+canvas=(mac/Sources/Protocol/*.swift mac/Sources/Canvas/*.swift mac/Sources/Sidebar/*.swift mac/Sources/Assets/*.swift mac/Sources/Inspector/*.swift)
 app=(mac/Sources/App/*.swift mac/Sources/Editor/EditorEngine.swift)
 plist() {
   # $1 Contents folder, $2 executable, $3 bundle id suffix, $4 extra keys

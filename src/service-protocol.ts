@@ -1,0 +1,526 @@
+// Every message between the native app and its document service, as one schema (#542). Nothing here knows how the
+// messages travel or which host answers them: the Mac app speaks them as JSON lines to a Node process (mac/service),
+// and another host may serve the same operations without either.
+//
+// The app's Swift types are generated from this file (`npm run generate:protocol`), and TypeScript infers its types
+// from it, so a shape is written here and nowhere else.
+//
+// Either side sends requests, each under an ID of its own choosing, and answers the other's under the ID they came
+// with; the two directions count separately. Several may be in flight. A request is answered exactly once, also one
+// that was cancelled (as soon as it has stopped), and a cancel for an unknown or answered ID does nothing. Events are
+// sent unasked. A line that cannot be read fails its own request, or is logged and dropped when it names none.
+//
+// The app's first request is `hello` with the protocol version it speaks. A side that does not speak the other's
+// version refuses it: the service answers nothing but `hello`, and the app does not open the book.
+import { z } from 'zod';
+
+/** Raise it when a message changes in a way the other side of an older build would not understand. */
+export const protocolVersion = 1;
+
+/** The types that have a name of their own, which the generated code gives them too. */
+const types = z.registry<{ id: string }>();
+function named<T extends z.ZodType>(id: string, schema: T): T {
+  types.add(schema, { id });
+  return schema;
+}
+
+// ── What the operations are about ────────────────────────────────────────────────────────────────────────────────
+
+const int = z.int();
+const string = z.string();
+const boolean = z.boolean();
+const number = z.number();
+const page = z.enum(['left', 'right']);
+
+/** One JSON value of a template parameter. */
+const parameterValue = named('ParameterValue', z.union([boolean, number, string, z.null()]));
+const parameterValues = z.record(string, parameterValue);
+/** Shows a section or field only while every named key's value is one the clause lists. */
+const condition = z.record(string, z.array(parameterValue)).nullable();
+
+const history = named('BookHistory', z.object({
+  canUndo: boolean, canRedo: boolean, undo: string.optional(), redo: string.optional(),
+  /** Why the history is empty although the book had steps. */
+  reset: z.enum(['sync-pull', 'outside-change']).optional(),
+}));
+
+// The thumbnail sidebar's view of the book.
+const sidebarSheetLabel = named('SidebarSheetLabel', z.object({ pages: string, name: string }));
+const sidebarSheetActions = named('SidebarSheetActions', z.object({
+  add: boolean, duplicate: boolean, delete: boolean, up: boolean, down: boolean, start: boolean, end: boolean,
+}));
+const sidebarSheetLayouts = named('SidebarSheetLayouts', z.object({
+  current: string.nullable(), choices: z.array(z.object({ id: string, label: string })),
+}));
+const sidebarBookInfo = named('SidebarBookInfo', z.object({
+  title: string, pages: int, spreads: int,
+  /** 'laid-out' the format has an exterior cover, which the book always has, in a layout (the default one while the
+   * book chose none); 'none' the format has no exterior cover, so the sidebar lists no cover entry. */
+  cover: z.enum(['laid-out', 'none']),
+  /** The cover layout's label; null without a cover. */
+  coverLabel: string.nullable(),
+}));
+const sidebarState = named('SidebarState', z.object({
+  /** The sheets in order; the exterior cover is ".cover". */
+  ids: z.array(string), movable: z.array(boolean), swappable: z.array(boolean), canUndo: boolean, canRedo: boolean,
+  /** One per sheet, in `ids` order, as are `actions` and `layouts`. */
+  labels: z.array(sidebarSheetLabel).optional(),
+  actions: z.array(sidebarSheetActions).optional(),
+  layouts: z.array(sidebarSheetLayouts).optional(),
+  book: sidebarBookInfo.optional(),
+}));
+
+// The asset strip's view of the book.
+const assetPlace = named('AssetPlace', z.object({
+  /** What a person reads, such as "Page 3". */
+  label: string,
+  /** The sidebar's sheet index, for Go to Page. */
+  sheet: int,
+}));
+const sourceStatus = {
+  /** 'available', or why the source cannot be read (`missing`, `unapproved`, `denied`, `unreadable`, `offline`,
+   * `needs-sign-in`). */
+  sourceState: string.nullable().optional(),
+  sourceProblem: string.nullable().optional(),
+  /** The repairs the source's provider offers while it is unavailable: 'locate', 'locate-folder', 'launch'. */
+  repairs: z.array(string).optional(),
+};
+const photoAsset = named('PhotoAsset', z.object({
+  id: string, title: string, fileName: string,
+  /** A local thumbnail file, decoded straight from disk. */
+  thumbnailPath: string.nullable(),
+  /** The readable original on disk, for Quick Look. */
+  originalPath: string.nullable(),
+  rating: int.nullable(),
+  /** 'pick' or 'reject'. */
+  flag: string.nullable(),
+  /** Where the photo is placed, such as "Page 3"; "Not placed" otherwise. */
+  usage: string,
+  unused: boolean,
+  /** Width divided by height, when known. */
+  aspectRatio: number.nullable(),
+  color: string.nullable().optional(),
+  favorite: boolean.optional(),
+  /** `package`, `linked`, `lightroom` or `photos`. */
+  provider: string.nullable().optional(),
+  ...sourceStatus,
+  /** The mark kinds the photo's provider declares (`stars`, `flag`, `color`, `heart`). */
+  properties: z.array(string).optional(),
+  keywords: z.array(string).optional(),
+  caption: string.nullable().optional(),
+  /** Capture wall time `YYYY-MM-DDTHH:MM:SS`; null when undated. */
+  captured: string.nullable().optional(),
+  capturedEstimated: boolean.optional(),
+  importIndex: int.optional(),
+  places: z.array(assetPlace).optional(),
+}));
+const textAsset = named('TextAsset', z.object({
+  id: string, title: string, fileName: string, excerpt: string, words: int,
+  originalPath: string.nullable(), usage: string, unused: boolean,
+  provider: string.nullable().optional(),
+  ...sourceStatus,
+  importIndex: int.optional(),
+  places: z.array(assetPlace).optional(),
+}));
+/** A file of a file parameter, such as a GPX track. */
+const fileAsset = named('FileAsset', z.object({
+  id: string, fileName: string, originalPath: string.nullable(), usage: string, unused: boolean,
+  provider: string.nullable().optional(),
+  ...sourceStatus,
+  places: z.array(assetPlace).optional(),
+}));
+const assetState = named('AssetState', z.object({
+  photos: z.array(photoAsset), texts: z.array(textAsset),
+  files: z.array(fileAsset).optional(),
+  /** The extensions the template's file parameters accept. */
+  fileTypes: z.array(string).optional(),
+  /** The book's identity for per-book view settings (not the handle of an open book). */
+  book: string.optional(),
+  importMode: z.enum(['copy', 'link']).optional(),
+}));
+
+// The layout picker's view of one sheet.
+const layoutChoice = named('LayoutChoice', z.object({
+  /** The layout's ID, or '__blank__' for the blank page a full facing sheet can split off. */
+  id: string,
+  label: string,
+  /** False when the tile is shown for context only; a switch refuses it. */
+  allowed: boolean,
+  span: z.enum(['spread', 'page']),
+  /** What switching would do; empty when it changes nothing. */
+  consequence: string,
+  aspectRatio: number,
+}));
+const layoutsState = named('LayoutsState', z.object({
+  spreadId: string,
+  page: page.nullable(),
+  current: string.nullable(),
+  previewKey: string,
+  /** One page on the render origin that draws every choice's tile. */
+  batchRenderURL: string,
+  choices: z.array(layoutChoice),
+}));
+
+// The Inspector's view of one sheet.
+const parameterField = named('ParameterField', z.object({
+  key: string,
+  scope: z.enum(['spread', 'document', 'box', 'attached']),
+  label: string,
+  description: string.nullable(),
+  kind: z.enum(['boolean', 'number', 'string', 'enum', 'color', 'file', 'unsupported']),
+  value: parameterValue,
+  defaultValue: parameterValue.nullable(),
+  min: number.optional(), max: number.optional(), step: number.optional(), unit: string.optional(),
+  options: z.array(named('ParameterOption', z.object({ value: string, label: string }))).optional(),
+  multiline: boolean.optional(),
+  when: condition,
+  /** The shared edit path of a selected photo's box or attached field (`boxes.hero.caption`). */
+  path: string.optional(),
+}));
+const parameterSection = named('ParameterSection', z.object({
+  title: string.nullable(), description: string.nullable(), when: condition, fields: z.array(parameterField),
+}));
+const familyChoiceGroup = named('FamilyChoiceGroup', z.object({
+  family: string,
+  label: string,
+  /** The variant tag this control chooses by. */
+  tag: string,
+  current: string,
+  options: z.array(named('FamilyChoiceOption', z.object({
+    value: string, label: string,
+    /** The layout to switch to, keeping the other axes' current values. */
+    definition: string,
+  }))),
+}));
+const formatChoices = named('FormatChoices', z.object({
+  current: string,
+  /** A saved format the template no longer declares. */
+  missing: string.nullable().optional(),
+  options: z.array(z.object({ id: string, label: string })),
+}));
+const documentEditorEntry = named('DocumentEditorEntry', z.object({ id: string, label: string }));
+/** One thing a sheet shows: a photo box, a text box, a photo set with its items, or an element. */
+const spreadContentItem = named('SpreadContentItem', z.object({
+  id: string,
+  /** 'photo', 'markdown', 'photoSet' or 'element'; the app adds 'text' for the inline texts it finds on the page. */
+  kind: string,
+  label: string,
+  value: string,
+  page: page.nullable(),
+  source: string.optional(),
+  get items() { return z.array(spreadContentItem).optional(); },
+  overLimit: boolean.optional(),
+  edits: z.array(string).optional(),
+  occurrence: int.optional(),
+}));
+const selectedPhotoState = named('SelectedPhotoState', z.object({
+  spreadId: string,
+  page: page.nullable(),
+  box: string,
+  label: string,
+  readOnly: boolean,
+  photo: z.object({ id: string, name: string }).nullable(),
+  caption: z.object({ text: string, printed: boolean }).nullable(),
+  values: parameterValues,
+  documentValues: parameterValues.optional(),
+  boxSections: z.array(parameterSection),
+  attachedSections: z.array(parameterSection),
+}));
+const inspectorState = named('InspectorState', z.object({
+  spreadId: string,
+  page: page.nullable(),
+  title: string,
+  readOnly: boolean,
+  familyChoices: z.array(familyChoiceGroup),
+  sections: z.array(parameterSection),
+  /** The sheet's resolved layout settings, and the book's, for the `when` clauses of their fields. */
+  values: parameterValues,
+  documentValues: parameterValues.optional(),
+  contents: z.array(spreadContentItem).optional(),
+  /** 'On this spread', 'On this page' or 'On the cover'. */
+  contentsTitle: string.optional(),
+  /** Null when the template has one fixed format. */
+  formats: formatChoices.nullable().optional(),
+  documentEditors: z.array(documentEditorEntry).optional(),
+  /** When the request named the box whose photo is being edited. */
+  selectedPhoto: selectedPhotoState.optional(),
+}));
+
+/** The book as a whole: its title, whether it has a cover, and the print size of its sheets. */
+const bookInfo = named('BookInfo', z.object({
+  title: string,
+  hasCover: boolean,
+  /** The service edits the user's book where it is, not a disposable copy. */
+  editsInPlace: boolean.optional(),
+  formatLabel: string.optional(),
+  sheetWidthMM: number.optional(),
+  sheetHeightMM: number.optional(),
+}));
+
+// The long jobs.
+const exportProgress = named('ServiceProgress', z.object({
+  text: string, done: int.optional(), total: int.optional(), cancel: boolean.optional(),
+}));
+const jobIssue = named('JobIssue', z.object({ message: string, code: string.optional() }));
+const findingPlace = named('FindingPlace', z.object({
+  spread: string.optional(), cover: boolean.optional(), page: string.optional(), box: string.optional(),
+  where: string.optional().meta({ swift: 'place' }),
+}));
+const checkReport = named('CheckReport', z.object({
+  state: string.optional(),
+  revision: string.nullable().optional(),
+  issues: z.array(named('CheckFinding', z.object({
+    code: string.optional(), stage: string.optional(), severity: string, message: string, suggestion: string.optional(),
+    location: findingPlace.optional(), occurrences: z.array(findingPlace).optional(),
+  }))).optional(),
+}));
+
+const lightroomConnection = named('LightroomConnection', z.object({ catalog: string.optional(), plugin: string }));
+const lightroomSelection = named('LightroomSelection', z.object({
+  catalog: string, photos: z.array(z.object({ uuid: string, name: string.optional() })),
+}));
+/** A photo of another provider, without a file the host could name. */
+const photoLocator = named('PhotoLocatorEntry', z.strictObject({
+  provider: z.enum(['photos', 'lightroom']),
+  cloud: string.optional(), local: string.optional(), catalog: string.optional(), uuid: string.optional(), name: string.optional(),
+}));
+
+// ── Results ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const hello = named('HelloResult', z.object({ protocolVersion: int }));
+const openedBook = named('OpenedBook', z.object({
+  /** The handle every later request and event names the book by. */
+  book: string,
+  /** The editor page the app's browser loads, and the name of the session cookie its render origin requires. */
+  url: string,
+  cookieName: string,
+  /** Render URLs of every sheet at `revision`, for the app to capture. */
+  previews: z.array(string),
+  sidebar: sidebarState,
+  revision: string,
+  history,
+  assets: assetState.optional(),
+  info: bookInfo.optional(),
+}));
+const openedSheet = named('OpenedSheet', z.object({ sheet: int }));
+const finishedSheet = named('FinishedSheet', z.object({
+  /** Where the finished sheet is now. */
+  sheet: int,
+  preview: string.optional(),
+  sidebar: sidebarState,
+  revision: string.optional(),
+  affectedSpreadIDs: z.array(string),
+  history: history.optional(),
+  assets: assetState.optional(),
+}));
+const reloadedBook = named('ReloadedBook', z.object({
+  templateHash: string.optional(), revision: string.optional(), history: history.optional(),
+  assets: assetState.optional(), info: bookInfo.optional(),
+}));
+/** How the book stands after a command that can change it. */
+const bookEdit = named('BookEdit', z.object({
+  /** The sheet the selection goes to. */
+  sheet: int,
+  previews: z.array(string),
+  sidebar: sidebarState,
+  revision: string,
+  /** The sheets whose rendered output the change can have touched. */
+  affectedSpreadIDs: z.array(string),
+  history,
+  assets: assetState.optional(),
+  info: bookInfo.optional(),
+  layouts: layoutsState.optional(),
+  inspector: inspectorState.optional(),
+  /** What an import or a repair finished with, for the status bar. */
+  message: string.optional(),
+}));
+const sheetLayouts = named('SheetLayouts', z.object({ sheet: int, layouts: layoutsState, revision: string.optional() }));
+const sheetInspector = named('SheetInspector', z.object({ sheet: int, inspector: inspectorState, revision: string.optional() }));
+const bookAssets = named('BookAssets', z.object({ assets: assetState.optional(), revision: string.optional() }));
+const lightroomStatus = named('LightroomStatus', z.object({
+  /** Absent while the plugin is not connected. */
+  lightroom: lightroomConnection.optional(),
+}));
+const selectedInLightroom = named('SelectedInLightroom', z.object({ selection: lightroomSelection }));
+const notice = named('ServiceNotice', z.object({ message: string.optional() }));
+/** A finished render, staged until the app commits or discards it, or a cancelled one. */
+const exportResult = named('ExportResult', z.object({
+  token: string.optional(), path: string.optional(), warnings: z.array(jobIssue).optional(),
+  errors: z.array(jobIssue).optional(), cancelled: boolean.optional(),
+}));
+const savedExport = named('SavedExport', z.object({ saved: string }));
+const discardedExport = named('DiscardedExport', z.object({ discarded: boolean }));
+const checkStarted = named('CheckStarted', z.object({
+  started: boolean,
+  /** A check was running: one more follows it. */
+  queued: boolean.optional(),
+}));
+const bookInfoResult = named('BookInfoResult', z.object({ info: bookInfo.optional() }));
+const pong = named('PingResult', z.object({ message: string }));
+
+// ── Operations ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** An operation on one open book: its requests carry the handle `openBook` answered. */
+const onBook = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) =>
+  ({ params: z.strictObject(params), result, book: true as const });
+const withoutBook = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) =>
+  ({ params: z.strictObject(params), result, book: false as const });
+
+// Sheet indices count the cover, where the book has one, at 0.
+const sheet = int;
+/** A command that names the spread it means by ID: it is refused when `sheet` no longer holds that spread, and when the
+ * book's files changed from outside after `revision`, the latest the sender has seen. */
+const spreadEdit = { sheet, spread: string, revision: string.optional() };
+const pageEdit = { sheet, page: page.optional(), revision: string.optional() };
+/** The photo box being edited on the canvas, and the marked edit paths attached to it. */
+const selectedBox = { spread: string, box: string, attached: z.array(string) };
+const sheetOnly = { sheet };
+
+/** What the app asks of the document service. */
+export const serviceOperations = {
+  hello: withoutBook({ protocolVersion: int }, hello),
+  openBook: withoutBook({}, openedBook),
+  /** Mounts the sheet in the embedded editor. */
+  openSheet: onBook(sheetOnly, openedSheet),
+  /** Saves and unmounts the live sheet. */
+  finishSheet: onBook(sheetOnly, finishedSheet),
+  reloadBook: onBook({}, reloadedBook),
+  getSidebar: onBook(sheetOnly, bookEdit),
+  moveSpread: onBook({ ...spreadEdit, target: int }, bookEdit),
+  swapSpreadPages: onBook(spreadEdit, bookEdit),
+  undo: onBook(spreadEdit, bookEdit),
+  redo: onBook(spreadEdit, bookEdit),
+  addSpread: onBook(spreadEdit, bookEdit),
+  duplicateSpread: onBook(spreadEdit, bookEdit),
+  deleteSpread: onBook(spreadEdit, bookEdit),
+  moveSpreadToStart: onBook(spreadEdit, bookEdit),
+  moveSpreadToEnd: onBook(spreadEdit, bookEdit),
+  changeFormat: onBook({ ...spreadEdit, format: string }, bookEdit),
+  getLayouts: onBook({ sheet, page: page.optional() }, sheetLayouts),
+  switchLayout: onBook({ ...pageEdit, definition: string }, bookEdit),
+  getInspector: onBook({ sheet, page: page.optional(), spread: string.optional(), box: string.optional(),
+    attached: z.array(string).optional() }, sheetInspector),
+  setParameter: onBook({ ...pageEdit, key: string, value: parameterValue, scope: z.enum(['spread', 'document']).optional() }, bookEdit),
+  /** Sets a box parameter or attached field of the selected photo. */
+  setSelectedParameter: onBook({ ...pageEdit, ...selectedBox, path: string, value: parameterValue }, bookEdit),
+  replacePhoto: onBook({ ...pageEdit, ...selectedBox, photo: string }, bookEdit),
+  getAssets: onBook({}, bookAssets),
+  getBookInfo: onBook({}, bookInfoResult),
+  importFiles: onBook({ sheet, paths: z.array(string), mode: z.enum(['copy', 'link']).optional(),
+    kind: z.enum(['photo', 'markdown', 'file']).optional(), accept: z.array(string).optional() }, bookEdit),
+  importPhotos: onBook({ sheet, locators: z.array(photoLocator) }, bookEdit),
+  retrySources: onBook(sheetOnly, bookEdit),
+  locateSource: onBook({ sheet, key: string, path: string }, bookEdit),
+  locateSourcesInFolder: onBook({ sheet, folder: string }, bookEdit),
+  removeSources: onBook({ sheet, keys: z.array(string) }, bookEdit),
+  renameSource: onBook({ sheet, key: string, name: string }, bookEdit),
+  createText: onBook({ sheet, name: string }, bookEdit),
+  getLightroomConnection: onBook({}, lightroomStatus),
+  getLightroomSelection: onBook({}, selectedInLightroom),
+  showInLightroom: onBook({ keys: z.array(string) }, notice),
+  launchLightroom: onBook({}, notice),
+  /** Renders a print PDF. It stays in flight while the book renders, sends `exportProgress` meanwhile and can be
+   * cancelled. */
+  exportBook: onBook({ surface: z.enum(['content', 'cover']).optional() }, exportResult),
+  commitExport: onBook({ token: string, path: string }, savedExport),
+  discardExport: onBook({ token: string }, discardedExport),
+  /** Starts the authoring check; its report arrives as `checkFinished`. */
+  checkBook: onBook({}, checkStarted),
+};
+
+/** What the document service asks of the app. */
+export const appOperations = {
+  /** For tests of the direction only: nothing in the product sends it. The app answers with the same message. */
+  ping: withoutBook({ message: string }, pong),
+};
+
+/** While the service loads a book that changed outside the app (`building`), if it failed to (`error`), or once it has,
+ * with the book as it now stands. */
+const bookChanged = named('BookChanged', z.object({
+  building: boolean.optional(),
+  /** Only texts, photos or files of the book changed. */
+  quiet: boolean.optional(),
+  error: string.optional(),
+  revision: string.optional(),
+  previews: z.array(string).optional(),
+  sidebar: sidebarState.optional(),
+  history: history.optional(),
+  assets: assetState.optional(),
+  info: bookInfo.optional(),
+}));
+
+/** What the service tells the app unasked. Each concerns one book and carries its handle. */
+export const serviceEvents = {
+  bookChanged,
+  exportProgress,
+  checkFinished: checkReport,
+};
+
+// ── Envelope ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const requestID = z.int().min(1);
+const errorInfo = named('ServiceError', z.object({ message: string }));
+export const requestLine = named('RequestLine', z.strictObject({
+  kind: z.literal('request'), id: requestID, op: string, book: string.optional(), params: z.unknown(),
+}));
+export const responseLine = named('ResponseLine', z.strictObject({
+  kind: z.literal('response'), id: requestID, result: z.unknown().optional(), error: errorInfo.optional(),
+}));
+export const eventLine = named('EventLine', z.strictObject({
+  kind: z.literal('event'), event: string, book: string.optional(), data: z.unknown(),
+}));
+export const cancelLine = named('CancelLine', z.strictObject({ kind: z.literal('cancel'), id: requestID }));
+export const envelope = z.discriminatedUnion('kind', [requestLine, responseLine, eventLine, cancelLine]);
+export type Envelope = z.infer<typeof envelope>;
+
+// ── Types ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type ServiceOperation = keyof typeof serviceOperations;
+export type ServiceParams<K extends ServiceOperation> = z.infer<(typeof serviceOperations)[K]['params']>;
+export type ServiceResult<K extends ServiceOperation> = z.infer<(typeof serviceOperations)[K]['result']>;
+export type AppOperation = keyof typeof appOperations;
+export type AppParams<K extends AppOperation> = z.infer<(typeof appOperations)[K]['params']>;
+export type AppResult<K extends AppOperation> = z.infer<(typeof appOperations)[K]['result']>;
+export type ServiceEvent = keyof typeof serviceEvents;
+export type ServiceEventData<K extends ServiceEvent> = z.infer<(typeof serviceEvents)[K]>;
+
+export type ParameterValue = z.infer<typeof parameterValue>;
+export type BookHistory = z.infer<typeof history>;
+export type SidebarSheetLabel = z.infer<typeof sidebarSheetLabel>;
+export type SidebarSheetActions = z.infer<typeof sidebarSheetActions>;
+export type SidebarSheetLayouts = z.infer<typeof sidebarSheetLayouts>;
+export type SidebarBookInfo = z.infer<typeof sidebarBookInfo>;
+export type SidebarState = z.infer<typeof sidebarState>;
+export type AssetPlace = z.infer<typeof assetPlace>;
+export type PhotoAsset = z.infer<typeof photoAsset>;
+export type TextAsset = z.infer<typeof textAsset>;
+export type FileAsset = z.infer<typeof fileAsset>;
+export type AssetState = z.infer<typeof assetState>;
+export type LayoutChoice = z.infer<typeof layoutChoice>;
+export type LayoutsState = z.infer<typeof layoutsState>;
+export type ParameterField = z.infer<typeof parameterField>;
+export type ParameterSection = z.infer<typeof parameterSection>;
+export type FamilyChoiceGroup = z.infer<typeof familyChoiceGroup>;
+export type FormatChoices = z.infer<typeof formatChoices>;
+export type SpreadContentItem = z.infer<typeof spreadContentItem>;
+export type SelectedPhotoState = z.infer<typeof selectedPhotoState>;
+export type InspectorState = z.infer<typeof inspectorState>;
+export type BookInfo = z.infer<typeof bookInfo>;
+export type CheckReport = z.infer<typeof checkReport>;
+export type LightroomConnection = z.infer<typeof lightroomConnection>;
+export type LightroomSelection = z.infer<typeof lightroomSelection>;
+
+/** The whole protocol as JSON Schema, for generating another language's types. */
+export function protocolDocument() {
+  const operations = (table: Record<string, { params: z.ZodType; result: z.ZodType; book: boolean }>) =>
+    Object.entries(table).map(([name, { params, result, book }]) => {
+      const paramsType = name[0].toUpperCase() + name.slice(1) + 'Params';
+      if (!types.has(params)) types.add(params, { id: paramsType });
+      return { name, book, params: paramsType, result: types.get(result)!.id };
+    });
+  const toService = operations(serviceOperations);
+  const toApp = operations(appOperations);
+  const events = Object.entries(serviceEvents).map(([name, data]) => ({ name, data: types.get(data)!.id }));
+  const { schemas } = z.toJSONSchema(types, { uri: (id) => id });
+  return { version: protocolVersion, types: schemas as Record<string, object>, toService, toApp, events };
+}

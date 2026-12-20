@@ -1,29 +1,9 @@
 import AppKit
 
-/// One thing the selected sheet shows, as the document service's inspector state lists it (backend.ts
-/// `inspectorContents`): a photo box with its photo's title, a text box with its file, a photo set with its
-/// count and item boxes, or an element with its editor; plus the inline texts the layout marks on the page
-/// (`kind == "text"`), which the layout preview geometry reports and the host adds before the boxes.
-/// `page` names the page a split sheet draws it on. Clicking a row selects that element on the canvas, through
-/// the editor bridge (`__imageflowSelect`).
-struct SpreadContentItem: Codable, Equatable, Identifiable {
-    let id: String
-    /// "photo", "markdown", "photoSet" or "element", as the template declares the box.
-    let kind: String
-    let label: String
-    /// What the box shows now: a title, a file name, "Empty", "No text", an editor's label.
-    let value: String
-    let page: String?
-    /// The placed photo or text's source ID, for the row's thumbnail.
-    var source: String?
-    /// A photo set's items, each a photo box of its own.
-    var items: [SpreadContentItem]?
-    /// A photo set item beyond the set's `max`, which the page does not draw.
-    var overLimit: Bool?
-    /// An inline text's edit paths and occurrence on its page, for selecting the marked node on the canvas.
-    var edits: [String]? = nil
-    var occurrence: Int? = nil
-
+// What a sheet shows is the protocol's `SpreadContentItem`; the inline texts the layout marks on the page
+// (`kind == "text"`) are added here, from the layout preview geometry. Clicking a row selects that element on the
+// canvas, through the editor bridge (`__imageflowSelect`).
+extension SpreadContentItem: Identifiable {
     var isSet: Bool { kind == "photoSet" }
     var isElement: Bool { kind == "element" }
     var isText: Bool { kind == "text" }

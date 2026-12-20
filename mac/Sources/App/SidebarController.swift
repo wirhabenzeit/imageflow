@@ -341,9 +341,23 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
 
     func sendEdit() {
         guard let edit else { return }
-        var extra: [String: Any] = ["op": edit.op, "target": edit.target, "spread": edit.spread]
-        if let format = edit.format { extra["format"] = format }
-        book.send("sidebar", edit.sheet, extra: extra)
+        let (sheet, spread, revision) = (edit.sheet, edit.spread, book.currentRevision)
+        switch edit.op {
+        case "move":
+            book.sendSidebarEdit(sheet, MoveSpreadRequest(sheet: sheet, spread: spread, revision: revision, target: edit.target))
+        case "swap": book.sendSidebarEdit(sheet, SwapSpreadPagesRequest(sheet: sheet, spread: spread, revision: revision))
+        case "undo": book.sendSidebarEdit(sheet, UndoRequest(sheet: sheet, spread: spread, revision: revision))
+        case "redo": book.sendSidebarEdit(sheet, RedoRequest(sheet: sheet, spread: spread, revision: revision))
+        case "add": book.sendSidebarEdit(sheet, AddSpreadRequest(sheet: sheet, spread: spread, revision: revision))
+        case "duplicate": book.sendSidebarEdit(sheet, DuplicateSpreadRequest(sheet: sheet, spread: spread, revision: revision))
+        case "delete": book.sendSidebarEdit(sheet, DeleteSpreadRequest(sheet: sheet, spread: spread, revision: revision))
+        case "start": book.sendSidebarEdit(sheet, MoveSpreadToStartRequest(sheet: sheet, spread: spread, revision: revision))
+        case "end": book.sendSidebarEdit(sheet, MoveSpreadToEndRequest(sheet: sheet, spread: spread, revision: revision))
+        case "format":
+            book.sendSidebarEdit(sheet, ChangeFormatRequest(sheet: sheet, spread: spread, revision: revision,
+                                                            format: edit.format ?? ""))
+        default: fail("Unknown sidebar edit: \(edit.op)")
+        }
     }
 
     func fail(_ message: String) {
@@ -360,16 +374,19 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         NSSound.beep()
     }
 
-    func receive(_ reply: ServiceReply) {
-        guard let edit else { return }
-        if let error = reply.error {
-            fail(error)
+    func receive(_ result: Result<BookEdit, ServiceFailure>) {
+        guard edit != nil else { return }
+        let reply: BookEdit
+        switch result {
+        case .success(let value): reply = value
+        case .failure(let failure):
+            fail(failure.message)
             return
         }
         // A quick action changes the set of sheets (an added or deleted spread), so the reply is consistent when
         // it agrees with the previews and names a sheet, not when it is a permutation of the previous order.
-        guard let previous = state, let next = reply.sidebar, let urls = reply.previews, let selected = reply.sheet,
-              next.ids.count == urls.count,
+        let (next, urls, selected) = (reply.sidebar, reply.previews, reply.sheet)
+        guard let previous = state, next.ids.count == urls.count,
               next.ids.indices.contains(selected) || (next.ids.isEmpty && selected == 0),
               Set(previous.ids).count == previous.ids.count,
               previous.ids.count == book.canvas.document.sheets.count else {
@@ -378,17 +395,9 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         }
         // Previews stay with their spread. The service names the spreads whose output changed; history conservatively
         // names every spread, so undoing a swap after navigating elsewhere refreshes the spread it changed too.
-        // Older replies without affectedSpreadIDs fall back to the order diff and the swapped spread.
         let old = Dictionary(uniqueKeysWithValues: zip(previous.ids, book.canvas.document.sheets))
         let nextIDs = Set(next.ids)
-        if let affected = reply.affectedSpreadIDs {
-            for id in affected where nextIDs.contains(id) { dirtyIDs.insert(id) }
-        } else {
-            for (index, id) in next.ids.enumerated() where previous.ids.indices.contains(index) && previous.ids[index] != id {
-                dirtyIDs.insert(id)
-            }
-            if edit.op == "swap" { dirtyIDs.insert(edit.spread) }
-        }
+        for id in reply.affectedSpreadIDs where nextIDs.contains(id) { dirtyIDs.insert(id) }
         for id in next.ids where old[id]?.isReadable != true {
             dirtyIDs.insert(id)
         }
@@ -396,11 +405,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         state = next
         self.edit = nil
         book.previewURLs = urls
-        if let revision = reply.revision {
-            book.currentRevision = revision
-        } else if next.ids.indices.contains(selected), let revision = ServiceURL.revision(urls[selected]) {
-            book.currentRevision = revision
-        }
+        book.currentRevision = reply.revision
         book.requested = selected
         if book.canvas.document.sheets.count != next.ids.count {
             book.canvas.document.selection = -1

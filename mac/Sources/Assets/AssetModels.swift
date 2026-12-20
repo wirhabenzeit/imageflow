@@ -7,127 +7,24 @@ enum AssetKind: String, Codable, Equatable {
     case file
 }
 
-/// A sheet that shows (or sets aside) an asset, for Go to Page: the label a person reads and the sidebar's
-/// sheet index.
-struct AssetPlace: Codable, Equatable {
-    let label: String
-    let sheet: Int
-}
+// The assets themselves, and the snapshot of them the controller pushes through `apply`, are the protocol's
+// (Protocol/ServiceProtocol.generated.swift); these add what the strip asks of them.
 
-/// One photo of the book, as the document service reports it.
-///
-/// The optional fields decode as nil when the JSON omits them or sends null, so a smaller or older payload
-/// still materializes; only `id`, `title`, `fileName`, `usage` and `unused` are required.
-struct PhotoAsset: Codable, Equatable, Identifiable {
-    let id: String
-    let title: String
-    let fileName: String
-    /// Downsampled preview file, when one exists; the strip decodes this first and falls back to the original.
-    let thumbnailPath: String?
-    let originalPath: String?
-    /// Lightroom-style star rating; nil or 0 means unrated.
-    let rating: Int?
-    /// Lightroom-style flag: "pick" or "reject".
-    let flag: String?
-    /// Short, human-readable placement such as "Page 3"; empty means the photo is not placed.
-    let usage: String
-    let unused: Bool
-    /// Width divided by height, when known; tiles keep the preview's shape with it.
-    let aspectRatio: Double?
-    /// Lightroom colour label (`red`, `yellow`, `green`, `blue`, `purple`).
-    var color: String? = nil
-    /// Apple Photos favourite.
-    var favorite: Bool? = nil
-    /// Where the photo comes from: `package`, `linked`, `lightroom` or `photos`.
-    var provider: String? = nil
-    /// The source's state as the Electron asset menu sees it: `available`, `missing`, `unapproved`, `denied`,
-    /// `unreadable`, `offline` or `needs-sign-in`. Nil while an older payload carries none.
-    var sourceState: String? = nil
-    /// Why the source cannot be read, as the Electron menu quotes it; nil while it can.
-    var sourceProblem: String? = nil
-    /// The repairs the source's provider offers while it is unavailable: `locate`, `locate-folder`, `launch`.
-    var repairs: [String]? = nil
-    /// The mark kinds the photo's provider declares (`stars`, `flag`, `color`, `heart`). A property filter asks
-    /// only photos whose provider declares it (ADR 0014): a minimum rating leaves photos of other sources shown.
-    /// Nil (an older payload) declares every kind.
-    var properties: [String]? = nil
-    /// The keywords/tags the photo's provider reports (Apple Photos' addon reads them; Lightroom Classic's
-    /// plugin reports none), so the strip's search can reach them.
-    var keywords: [String]? = nil
-    /// The caption the photo's provider reports (ADR 0011), for the strip's search.
-    var caption: String? = nil
-    /// Capture wall time, `YYYY-MM-DDTHH:MM:SS`; nil when undated.
-    var captured: String? = nil
-    var capturedEstimated: Bool? = nil
-    /// Position in import order.
-    var importIndex: Int? = nil
-    var places: [AssetPlace]? = nil
-
+extension PhotoAsset: Identifiable {
+    /// Whether the photo's provider declares this mark kind; an asset that names none declares every kind.
     func declares(_ kind: String) -> Bool { properties?.contains(kind) ?? true }
 }
 
-/// One text clip of the book, as the document service reports it. The optionals tolerate missing keys like
-/// `PhotoAsset`'s do.
-struct TextAsset: Codable, Equatable, Identifiable {
-    let id: String
-    let title: String
-    let fileName: String
-    /// A couple of lines of preview text shown on the tile.
-    let excerpt: String
-    let words: Int
-    let originalPath: String?
-    /// Short, human-readable placement such as "Page 3"; empty means the clip is not placed.
-    let usage: String
-    let unused: Bool
-    /// `package` or `linked`.
-    var provider: String? = nil
-    /// The text's source state, problem and repairs, as `PhotoAsset.sourceState` carries them.
-    var sourceState: String? = nil
-    var sourceProblem: String? = nil
-    var repairs: [String]? = nil
-    var importIndex: Int? = nil
-    var places: [AssetPlace]? = nil
-}
+extension TextAsset: Identifiable {}
+extension FileAsset: Identifiable {}
 
-/// One file of the book's file parameters (a GPX track and the like), as the document service reports
-/// it. The optionals tolerate missing keys as `PhotoAsset`'s do.
-struct FileAsset: Codable, Equatable, Identifiable {
-    let id: String
-    let fileName: String
-    /// The readable original on disk, for Quick Look and Show in Finder.
-    let originalPath: String?
-    /// The parameters' assignments as a person reads them ("Pages 2, 5" or "Book settings"); empty when unused.
-    let usage: String
-    let unused: Bool
-    /// `package` or `linked`.
-    var provider: String? = nil
-    /// The file's source state, problem and repairs, as `PhotoAsset.sourceState` carries them.
-    var sourceState: String? = nil
-    var sourceProblem: String? = nil
-    var repairs: [String]? = nil
-    var places: [AssetPlace]? = nil
-}
-
-/// Everything the strip can show, as one Codable snapshot the controller pushes through `apply`.
-struct AssetState: Codable, Equatable {
-    let photos: [PhotoAsset]
-    let texts: [TextAsset]
-    /// The book's files of file parameters; nil while an older payload carries none.
-    var files: [FileAsset]? = nil
-    /// The extensions the template's file parameters accept, as the Files tab's Import… offers them; nil
-    /// when the book cannot take files at all.
-    var fileTypes: [String]? = nil
-    /// The book's identity for per-book view settings.
-    var book: String? = nil
-    /// The book's own import policy (ADR 0011): what "Import…" and a plain drop do — `copy` or `link`.
-    var importMode: String? = nil
-
+extension AssetState {
     static let empty = AssetState(photos: [], texts: [])
 
     /// The book's import policy as a drop or the panel defaults to: copy unless the book says it links.
     var importPolicy: String { importMode == "link" ? "link" : "copy" }
 
-    /// The files the service reported, or none for an older payload.
+    /// The files the service reported, or none.
     var fileList: [FileAsset] { files ?? [] }
 
     /// Whether the Files tab is offered at all: the template's file parameters accept something, or the

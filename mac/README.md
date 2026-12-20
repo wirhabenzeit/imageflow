@@ -111,9 +111,10 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | --- | --- |
 | `Sources/Canvas` | `CanvasScrollView` and `SheetDocumentView`: sheets stacked in a native scroll view with pinch zoom, resizing that keeps the viewport on the same spot, scroll-to-sheet that decodes first, and reorder animation. `SheetImageCache` decodes downsampled previews off the main thread. |
 | `Sources/Sidebar` | `ThumbnailSidebar`: an `NSTableView` of sheets with keyboard navigation, drag to reorder, drag one page onto its facing page to swap, and drag autoscroll. |
+| `Sources/Protocol` | The app's end of the channel to the document service: `ServiceChannel` (requests by ID, replies, events, the service's own requests) and the Swift types generated from `src/service-protocol.ts`. |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
-| `service` | The document service: `worker.mjs` (JSON lines with the app), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and the headless browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts` and `chromium.ts` (the template, export and check, in a headless Chromium), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
+| `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and the headless browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts` and `chromium.ts` (the template, export and check, in a headless Chromium), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
 | `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `sidebar.mjs` drives the app window. |
 | `Tests` | Swift unit tests of the canvas and caches (`swift test --package-path mac`). |
 
@@ -143,7 +144,7 @@ book are watched where they are; photos of Apple Photos and Lightroom Classic ar
 
 - The embedded editor gets the same changes as Electron's. An open inline editor keeps its typing; if the field it
   edits changed, or its sheet is gone, it cannot be saved, and leaving it is refused until it is discarded.
-- The app gets an unrequested `changed` line (`service/worker.mjs`) and refreshes the sidebar, previews, Inspector,
+- The app gets a `bookChanged` event and refreshes the sidebar, previews, Inspector,
   asset strip and undo state. The live editor stays on its sheet, also when the sheet moved; when the sheet is gone,
   the one now in its place opens.
 - A book that does not load (a half-written `project.json`, say) shows why in the status bar and keeps the last good
@@ -153,8 +154,14 @@ book are watched where they are; photos of Apple Photos and Lightroom Classic ar
 
 ## How the pieces work together
 
-1. The app starts the document service. It loads the book, reads its template and replies with the editor URL, a render URL per sheet,
-   and the sidebar state.
+`src/service-protocol.ts` is the one place the messages between the app and the service are written: requests with their
+own IDs, responses, events and cancel, one JSON object per line. The service validates what it receives and what it
+answers. The Swift types come from it (`npm run generate:protocol`, part of `npm run build`); raise `protocolVersion`
+when a message changes in a way an older build would not understand.
+
+1. The app starts the document service, agrees on the protocol version (`hello`) and sends `openBook`. The service loads
+   the book, reads its template and replies with the book's handle, the editor URL, a render URL per sheet and the sidebar
+   state.
    The render URLs answer only with the book's session cookie, named in the same reply: cookies are scoped by host, not by
    port, so each server has a name of its own.
 2. Previews come from those render URLs, one sheet at a time in a hidden browser: visible sheets first, then the

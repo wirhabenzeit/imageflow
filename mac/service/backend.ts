@@ -88,7 +88,12 @@ import { photoSourceName, sourceEntries, sourceFileName, sourceLinked, sourcePat
 import type { PhotoSourceEntry } from '../../src/source-locations';
 import type { TextReference } from '../../src/source-locations';
 import { coverLayoutsOffered, storedCover, withDefaultCover } from '../../src/default-cover';
-import type { HistoryState, ImportCounts, ImportRequest, Issue, ProjectChange, RenderStatus, TemplateInfo } from '../../src/desktop';
+import type { ImportCounts, ImportRequest, Issue, ProjectChange, RenderStatus, TemplateInfo } from '../../src/desktop';
+// The shapes of what this service answers are the protocol's: written there, and checked against what is built here.
+import type { AssetPlace, AssetState, BookHistory, BookInfo, CheckReport, FamilyChoiceGroup, FileAsset, InspectorState, LayoutChoice,
+  LayoutsState, LightroomConnection, LightroomSelection, ParameterField, ParameterSection, ParameterValue, PhotoAsset, SelectedPhotoState, SidebarBookInfo, SidebarSheetActions,
+  SidebarSheetLabel, SidebarSheetLayouts,
+  ServiceResult, SidebarState, SpreadContentItem, TextAsset } from '../../src/service-protocol';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // Same production render-frame CSP desktop/main.ts installs (non-dev value).
@@ -135,11 +140,22 @@ type RenderInit = { method?: string; headers?: Record<string, string>; body?: Bu
 
 /** What the service tells the app unasked: a long job's stage progress while it runs, then the finished export's
  *  staged PDF and findings or the finished authoring check's report, and a change of the book from outside. */
-type JobEvent =
+export type JobEvent =
   | { kind: 'progress'; text: string; done?: number; total?: number; cancel?: boolean }
   | { kind: 'exportDone'; token: string; path?: string; warnings?: Issue[]; errors?: Issue[]; error?: string; cancelled?: boolean }
-  | { kind: 'checkDone'; report: unknown }
+  | { kind: 'checkDone'; report: CheckReport }
   | { kind: 'bookChanged'; change: ProjectChange };
+
+/** What a sidebar command, a layout switch or a parameter edit leaves: the sheet now selected and the book as it
+ *  stands. The session turns it into the protocol's `BookEdit`. */
+export type BookMutation = {
+  sheet: number;
+  sidebar: SidebarState;
+  changed: boolean;
+  revision: string;
+  affectedSpreadIDs: string[];
+  history: BookHistory;
+};
 
 const bookChanged = 'The book changed. Try again using the current book.';
 
@@ -539,39 +555,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   }
 
   type SidebarRequest = { op?: unknown; sheet?: unknown; target?: unknown; spread?: unknown; format?: unknown; revision?: unknown };
-  type SidebarHistory = { canUndo: boolean; canRedo: boolean; undo?: string; redo?: string; reset?: HistoryState['reset'] };
-  /** One sheet's label as the Electron sidebar shows it: its printed pages and what it shows (layout or title). */
-  type SidebarSheetLabel = { pages: string; name: string };
-  /** Whether each quick action may run on a sheet: add anchored after it, duplicate, delete, move up or down. */
-  type SidebarSheetActions = { add: boolean; duplicate: boolean; delete: boolean; up: boolean; down: boolean; start: boolean; end: boolean };
-  /** The book facts the sidebar's header shows: its title, its page and spread counts, and its cover entry. */
-  type SidebarBook = {
-    title: string;
-    pages: number;
-    spreads: number;
-    /** 'laid-out' the format has an exterior cover, which the book always has, in a layout (the default one while the
-     * book chose none); 'none' the format has no exterior cover, so the sidebar lists no cover entry. */
-    cover: 'laid-out' | 'none';
-    /** The cover layout's label; null without a cover. */
-    coverLabel: string | null;
-  };
-  /** The layouts a sheet's context menu offers (Electron's spread menu, Change Layout), and the one it shows now. */
-  type SidebarSheetLayouts = { current: string | null; choices: { id: string; label: string }[] };
-  type SidebarMetadata = {
-    ids: string[]; movable: boolean[]; swappable: boolean[];
-    labels: SidebarSheetLabel[]; actions: SidebarSheetActions[]; layouts: SidebarSheetLayouts[]; book: SidebarBook;
-    canUndo: boolean; canRedo: boolean;
-  };
-  type SidebarResult = {
-    sheet: number;
-    sidebar: SidebarMetadata;
-    changed: boolean;
-    revision: string;
-    affectedSpreadIDs: string[];
-    history: SidebarHistory;
-  };
-
-  function historyMetadata(): SidebarHistory {
+  function historyMetadata(): BookHistory {
     const history = session.history;
     return {
       canUndo: !!history.undo,
@@ -582,7 +566,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     };
   }
 
-  function sidebarResult(sheet: number, sidebar: SidebarMetadata, changed: boolean, affectedSpreadIDs: string[]): SidebarResult {
+  function sidebarResult(sheet: number, sidebar: SidebarState, changed: boolean, affectedSpreadIDs: string[]): BookMutation {
     // activeId is the revision of the book now loaded, set by activate() after every mutation.
     return { sheet, sidebar, changed, revision: activeId, affectedSpreadIDs, history: historyMetadata() };
   }
@@ -618,12 +602,12 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   }
 
   // The sidebar's own book facts: title, "32 pages · 17 spreads", and the cover entry's label.
-  function sidebarBook(book: OpenProject, info: TemplateInfo, pages: number): SidebarBook {
+  function sidebarBook(book: OpenProject, info: TemplateInfo, pages: number): SidebarBookInfo {
     const spreads = book.project.spreads.length;
     const layouts = coverLayoutsOf(info);
     const coverLabel = book.project.cover && Object.hasOwn(layouts, book.project.cover.definition)
       ? layouts[book.project.cover.definition].label : null;
-    const cover: SidebarBook['cover'] = coverAvailable(book.project, info, pages) && book.project.cover ? 'laid-out' : 'none';
+    const cover: SidebarBookInfo['cover'] = coverAvailable(book.project, info, pages) && book.project.cover ? 'laid-out' : 'none';
     return { title: book.project.title, pages, spreads, cover, coverLabel };
   }
 
@@ -633,7 +617,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return hasSingleEnds(info.format) && ['left', 'right'].includes(sequence.spreads[at]?.span ?? '');
   }
 
-  async function sidebarMetadata(): Promise<SidebarMetadata> {
+  async function sidebarMetadata(): Promise<SidebarState> {
     const book = await shown(session.book);
     const { info } = await loadTemplateInfo(book);
     const spreads = book.project.spreads;
@@ -807,7 +791,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
 
   // The Format selector of Book settings (App.tsx changeFormat): the book's format changes as one undoable step. A
   // format with another set of cover layouts keeps the cover's content in the first layout it offers.
-  async function changeFormatCommand(format: unknown, sourceId: string, sheetIndex: number, idsBefore: readonly string[]): Promise<SidebarResult> {
+  async function changeFormatCommand(format: unknown, sourceId: string, sheetIndex: number, idsBefore: readonly string[]): Promise<BookMutation> {
     if (session.book.readOnly) throw new Error('This book is read-only.');
     const { info } = await loadTemplateInfo(session.book);
     if (typeof format !== 'string' || !Object.hasOwn(info.formats, format)) throw new Error('Choose one of the template’s print formats.');
@@ -829,7 +813,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // The sidebar's structural quick actions (Electron App.tsx add, duplicateSelected, deleteSelected), committed
   // like every other book change: cloned files, one undoable ProjectSession step, the affected spreads reported.
   async function spreadMutation(op: 'add' | 'duplicate' | 'delete', sourceId: string, sheetIndex: number,
-    coverCount: number, idsBefore: readonly string[]): Promise<SidebarResult> {
+    coverCount: number, idsBefore: readonly string[]): Promise<BookMutation> {
     const spreads = session.book.project.spreads;
     const at = spreadIndexById(spreads, sourceId);
     if (at < 0) throw new Error('Spread ' + sourceId + ' does not exist.');
@@ -889,42 +873,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // (LayoutPicker/LayoutGrid): the layouts a sheet can switch to, whether each is allowed here, what switching
   // would do, the preview key that says when captured artwork is stale (src/layout-preview.ts), and one render
   // URL that draws every choice's tile in a single page load (render.tsx view=layouts) for the host to capture.
-  type LayoutsChoice = {
-    /** The layout's ID, or `'__blank__'` for ImageFlow's blank page a full facing sheet can split off. */
-    id: string;
-    /** A family with its own picker shows as the family; its label names the tile as the editor names it. */
-    label: string;
-    /** False when the tile is shown for context only (a page layout on the wrong side); a switch refuses it. */
-    allowed: boolean;
-    span: 'spread' | 'page';
-    /** One-line summary of what switching would do (describeLayoutChange); empty when it changes nothing. */
-    consequence: string;
-    /** The tile's sheet shape, the ratio the editor's artwork grid reserves for it. */
-    aspectRatio: number;
-  };
-  type LayoutsState = {
-    spreadId: string;
-    /** The page the choices apply to: the selected page of a split sheet, else null. */
-    page: 'left' | 'right' | null;
-    /** The sheet's current layout ID, or null on a blank page or a layout the template no longer has. */
-    current: string | null;
-    previewKey: string;
-    /** `renderOrigin` URL the host's preview browser loads with the session cookie: one page, every tile. */
-    batchRenderURL: string;
-    choices: LayoutsChoice[];
-  };
   type LayoutsRequest = { op?: unknown; sheet?: unknown; page?: unknown; definition?: unknown; revision?: unknown };
-  type LayoutsSwitchResult = {
-    sheet: number;
-    sidebar: SidebarMetadata;
-    changed: boolean;
-    revision: string;
-    affectedSpreadIDs: string[];
-    history: SidebarHistory;
-    /** The picker's state after the switch, at the same sheet and page the request named. */
-    layouts: LayoutsState;
-  };
-
   // The sheet a sidebar index names: the exterior cover at 0 when the book has one, a spread after it. The cover
   // without a saved state is a sheet the picker and the inspector cannot describe yet (they name a spread), so it
   // answers undefined exactly as a sheet beyond the list does.
@@ -953,7 +902,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // The choices the way the editor's layout browser shows them (LayoutPicker): every preview it draws, in its
   // order, with the strict allowance a click applies and each switch's consequence. The blank page a full facing
   // sheet can split off is offered last, as the editor offers it.
-  function layoutChoicesFor(info: TemplateInfo, spread: SpreadState, sheetId: string, page: PageSide | undefined): LayoutsChoice[] {
+  function layoutChoicesFor(info: TemplateInfo, spread: SpreadState, sheetId: string, page: PageSide | undefined): LayoutChoice[] {
     if (sheetId === coverInstance) {
       // The cover has no place among the pages: each of its layouts fits, and switching keeps its content by ID.
       const layouts = coverTemplate(info).spreads;
@@ -981,7 +930,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       }
       return described.get(id)!;
     };
-    const choices: LayoutsChoice[] = previews.map((id) => ({
+    const choices: LayoutChoice[] = previews.map((id) => ({
       id,
       label: familyOf(id) ? families[familyOf(id)!].label : layouts[id].label,
       allowed: allowed.has(id),
@@ -1026,7 +975,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // Applies a layout switch exactly as the editor's Inspector does (App.tsx applyEditorLayout): the cover's
   // choice only names its layout, a spread's runs the same planner (src/layouts.ts switchLayout) on a cloned
   // book and persists through ProjectSession with the editor's own undo label, so the change is undoable.
-  async function switchLayoutCommand(sheetIndex: number, definition: string, requestedPage?: PageSide): Promise<LayoutsSwitchResult> {
+  async function switchLayoutCommand(sheetIndex: number, definition: string, requestedPage?: PageSide): Promise<BookMutation & { layouts: LayoutsState }> {
     const found = await sheetAt(session.book, sheetIndex);
     if (!found) throw new Error('Invalid spread.');
     const { id: spreadId, spread } = found;
@@ -1096,93 +1045,14 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // applied: the host shows or hides controls as values change without asking again. Settings a marked node on the
   // page edits (ctx.edit, ctx.Text) are left out of the editor's Inspector only once the live book view reports them,
   // which this service does not render, so they are listed here too.
-  type InspectorScalar = string | number | boolean;
-  type InspectorWhen = Record<string, InspectorScalar[]>;
-  type InspectorField = {
-    key: string;
-    scope: 'spread' | 'document' | 'box' | 'attached';
-    label: string;
-    description: string | null;
-    kind: 'boolean' | 'number' | 'string' | 'enum' | 'color' | 'file' | 'unsupported';
-    value: InspectorScalar | null;
-    defaultValue: InspectorScalar | null;
-    min?: number;
-    max?: number;
-    step?: number;
-    unit?: string;
-    options?: { value: string; label: string }[];
-    multiline?: boolean;
-    when: InspectorWhen | null;
-    /** The shared edit path of a selected photo's box or attached field (`boxes.hero.caption`, `document.textSize`). */
-    path?: string;
-  };
-  type InspectorSection = { title: string | null; description: string | null; when: InspectorWhen | null; fields: InspectorField[] };
-  type InspectorFamilyChoice = {
-    family: string;
-    /** The axis's label (a family with one `choice` is labelled as the picker or the family). */
-    label: string;
-    /** The variant tag this control chooses by. */
-    tag: string;
-    /** The `value` of the option that matches the current layout. */
-    current: string;
-    /** One option per tag value; `definition` is the layout to switch to, keeping the other axes' current values. */
-    options: { value: string; label: string; definition: string }[];
-  };
-  type InspectorState = {
-    spreadId: string;
-    page: 'left' | 'right' | null;
-    title: string;
-    readOnly: boolean;
-    familyChoices: InspectorFamilyChoice[];
-    sections: InspectorSection[];
-    /** The template's document editors, listed under Book settings; the page opens one (`openEditor`). */
-    documentEditors: { id: string; label: string }[];
-    /** The sheet's resolved layout settings (scope 'spread'), for evaluating `when` of spread fields. */
-    values: Record<string, InspectorScalar>;
-    /** The book's resolved document settings (scope 'document'), for evaluating `when` of document fields. */
-    documentValues: Record<string, InspectorScalar>;
-    /** What the sheet shows, for the On-this-spread section; absent from an older service's reply. */
-    contents?: InspectorContentItem[];
-    /** The Format selector of Book settings: the template's formats, null when it has one fixed format (and the saved
-     * format is one of them). `missing` is a saved format the template no longer declares. */
-    formats: { current: string; missing: string | null; options: { id: string; label: string }[] } | null;
-    /** The section's title: 'On this spread', 'On this page' or 'On the cover'. */
-    contentsTitle?: string;
-    /** The selected photo's own inspector state, when the read names its box (`PhotoSelectionRequest`). */
-    selectedPhoto?: SelectedPhotoState;
-  };
+  type InspectorScalar = Exclude<ParameterValue, null>;
+  type InspectorWhen = Record<string, ParameterValue[]>;
   /** The box identity the crop editor publishes on the edit bar, plus the marked edits attached to its box node. */
   type PhotoSelectionRequest = { spread?: string; box?: string; attached?: string[] };
-  /** The native Inspector's "Selected photo" section: the photo in the box, its caption, the box's own parameter
-   *  sections and the marked fields attached to the box node. */
-  type SelectedPhotoState = {
-    spreadId: string;
-    page: 'left' | 'right' | null;
-    box: string;
-    label: string;
-    readOnly: boolean;
-    photo: { id: string; name: string } | null;
-    caption: { text: string; printed: boolean } | null;
-    values: Record<string, InspectorScalar>;
-    documentValues: Record<string, InspectorScalar>;
-    boxSections: InspectorSection[];
-    attachedSections: InspectorSection[];
-  };
   type InspectorRequest = {
     op?: unknown; sheet?: unknown; page?: unknown; key?: unknown; value?: unknown; scope?: unknown;
     path?: unknown; box?: unknown; spread?: unknown; photo?: unknown; attached?: unknown; revision?: unknown;
   };
-  type InspectorSetResult = {
-    sheet: number;
-    sidebar: SidebarMetadata;
-    changed: boolean;
-    revision: string;
-    affectedSpreadIDs: string[];
-    history: SidebarHistory;
-    layouts: LayoutsState;
-    inspector: InspectorState;
-  };
-
   const whenOf = (condition: Condition | undefined): InspectorWhen | null => condition && Object.keys(condition).length
     ? Object.fromEntries(Object.entries(condition).map(([key, expected]) => [key, Array.isArray(expected) ? [...expected] : [expected]])) : null;
   // Two conditions that must both hold: for a key both name, only the values both allow.
@@ -1193,9 +1063,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return merged;
   }
 
-  function inspectorField(scope: InspectorField['scope'], key: string, param: Parameter, label: string | undefined, description: string | undefined,
-    value: unknown, when: InspectorWhen | null, path?: string): InspectorField {
-    const kind: InspectorField['kind'] = param.type === 'integer' ? 'number'
+  function inspectorField(scope: ParameterField['scope'], key: string, param: Parameter, label: string | undefined, description: string | undefined,
+    value: unknown, when: InspectorWhen | null, path?: string): ParameterField {
+    const kind: ParameterField['kind'] = param.type === 'integer' ? 'number'
       : param.type === 'list' || param.type === 'date' ? 'unsupported' : param.type;
     const scalar = (item: unknown) => kind !== 'unsupported' && (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') ? item : null;
     return {
@@ -1218,10 +1088,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // group another after it (and the enclosing group's fields after it a continuation), each with the conditions of
   // every group around it.
   function inspectorSections(scope: 'spread' | 'document' | 'box', parameters: ParameterSet, controls: ControlItem[] | undefined, resolved: Record<string, unknown>,
-    exclude: readonly string[], loose: string | null, pathPrefix?: string): InspectorSection[] {
-    const sections: InspectorSection[] = [];
+    exclude: readonly string[], loose: string | null, pathPrefix?: string): ParameterSection[] {
+    const sections: ParameterSection[] = [];
     const walk = (items: ControlItem[], title: string | null, description: string | null, when: InspectorWhen | null) => {
-      let current: InspectorSection | undefined;
+      let current: ParameterSection | undefined;
       let described = false;
       const add = (key: string, detail?: { label?: string; description?: string; when?: Condition }) => {
         if (!Object.hasOwn(parameters, key) || exclude.includes(key)) return;
@@ -1251,28 +1121,12 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // each with the value it shows — a photo's title, a text's file, an element's editor — and enough to select it on
   // the live sheet (its ID, its page on a split sheet, and a photo set's item boxes). A click in the host replays a
   // click on the page (window.__imageflowSelect), which opens the same editor a click on the box itself would.
-  type InspectorContentItem = {
-    id: string;
-    kind: 'photo' | 'markdown' | 'photoSet' | 'element';
-    label: string;
-    /** What the box shows now, as the editor's list states it ('Empty', 'No text', a title, a file name). */
-    value: string;
-    /** The page a box of a split sheet is drawn on; null on a spread's own layout. */
-    page: 'left' | 'right' | null;
-    /** The placed photo or text's source ID, for the row's thumbnail. */
-    source?: string;
-    /** A photo set's items, each a photo box of its own; absent on other kinds. */
-    items?: InspectorContentItem[];
-    /** A photo set item beyond the set's `max`, which the page does not draw. */
-    overLimit?: boolean;
-  };
-
   // What one box shows, as the editor's `contentState` words it, is folded into `inspectorContents` below.
 
   // The contents of one sheet: every box the layout declares (a photo set as one entry of its own, with its items)
   // and every element, in the editor's declaration order.
   function inspectorContents(definition: TemplateInfo['spreads'][string] | undefined, state: SpreadState | undefined,
-    page: PageSide | null): InspectorContentItem[] {
+    page: PageSide | null): SpreadContentItem[] {
     if (!definition) return [];
     const current = summary();
     const photoValue = (photo: string | undefined) => {
@@ -1286,7 +1140,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       if (!reference) return 'Missing text';
       return sourceFileName(reference);
     };
-    const items: InspectorContentItem[] = [];
+    const items: SpreadContentItem[] = [];
     for (const [id, box] of Object.entries(definition.boxes)) {
       if (box.type === 'photoSet') {
         // One row for the set, like the editor's SetRow: its count, then each item as a photo box of its own.
@@ -1344,7 +1198,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const boxState = state?.boxes?.[box];
     const boxValues = resolveParams(declared.parameters, boxState?.params ?? {});
     const boxSections = inspectorSections('box', declared.parameters, declared.controls, boxValues, [], null, `boxes.${box}.`);
-    const attachedFields: InspectorField[] = [];
+    const attachedFields: ParameterField[] = [];
     const seen = new Set<string>();
     const templateForEdit = { parameters: info.parameters, editors: info.editors, spreads: layouts };
     for (const path of selection.attached ?? []) {
@@ -1387,7 +1241,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const definition = state?.definition ? layouts[state.definition] : undefined;
     // A family choice is one control per axis of the family the current layout belongs to, as the editor's
     // Inspector shows them first among the settings (FamilyChoice).
-    const familyChoices: InspectorFamilyChoice[] = [];
+    const familyChoices: FamilyChoiceGroup[] = [];
     const families = info.layoutFamilies ?? {};
     const family = !isCover && state?.definition ? pickerFamily(layouts, state.definition, families) : undefined;
     if (family !== undefined && state?.definition) {
@@ -1428,7 +1282,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
 
   // Sets one setting like the editor's Inspector does (App.tsx edit): a layout setting on the selected sheet or page, or
   // a document setting, validated against the template's declaration, saved as one undoable step.
-  async function setParameterCommand(sheetIndex: number, key: string, value: unknown, requestedPage?: PageSide, scope: 'spread' | 'document' = 'spread'): Promise<InspectorSetResult> {
+  async function setParameterCommand(sheetIndex: number, key: string, value: unknown, requestedPage?: PageSide, scope: 'spread' | 'document' = 'spread'): Promise<BookMutation & { layouts: LayoutsState; inspector: InspectorState }> {
     const found = await sheetAt(session.book, sheetIndex);
     if (!found) throw new Error('Invalid spread.');
     if (session.book.readOnly) throw new Error('This book is read-only.');
@@ -1472,7 +1326,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // Sets one parameter of the selected photo's box (its own settings or a marked field attached to its box node)
   // through the shared edit path resolution and writeEdit, saved as one undoable step with the parameter's notice.
   async function setSelectedParameterCommand(sheetIndex: number, path: string, value: unknown, requestedPage?: PageSide,
-    selection?: PhotoSelectionRequest): Promise<InspectorSetResult> {
+    selection?: PhotoSelectionRequest): Promise<BookMutation & { layouts: LayoutsState; inspector: InspectorState }> {
     if (!selection?.box) throw new Error('No photo is selected.');
     const found = await sheetAt(session.book, sheetIndex);
     if (!found) throw new Error('Invalid spread.');
@@ -1517,7 +1371,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // content is rebuilt from boxBase with the chosen photo, keeping its parameters, and saved as one undoable step
   // named "<photo> placed in <box>".
   async function replacePhotoCommand(sheetIndex: number, photo: unknown, requestedPage?: PageSide,
-    selection?: PhotoSelectionRequest): Promise<InspectorSetResult> {
+    selection?: PhotoSelectionRequest): Promise<BookMutation & { layouts: LayoutsState; inspector: InspectorState }> {
     if (!selection?.box) throw new Error('No photo is selected.');
     if (typeof photo !== 'string' || !photo) throw new Error('Choose a photo.');
     const found = await sheetAt(session.book, sheetIndex);
@@ -1595,87 +1449,6 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // straight from disk (no HTTP round-trip), the original's path for Quick Look, the curation marks a
   // provider declares (ADR 0014) and the places a person reads, named as the React strip names them
   // (Sources.tsx): 'Page 3', 'Pages 2, 5', 'Cover', 'Not placed'.
-  type AssetsPlace = { label: string; sheet: number };
-  type AssetsPhoto = {
-    id: string;
-    title: string;
-    fileName: string;
-    /** Absolute path of a decoded local rendition file (the book's 240 px thumbnail), null without a readable original. */
-    thumbnailPath: string | null;
-    /** Absolute path of the readable original file on disk, for macOS Quick Look. */
-    originalPath: string | null;
-    rating: number | null;
-    flag: 'pick' | 'reject' | null;
-    /** Colour label and Apple Photos favourite, read from the same reserved `extra` keys (ADR 0014). */
-    color: string | null;
-    favorite: boolean;
-    /** Where the photo comes from (`package`, `linked`, `lightroom`, `photos`), as the Electron strip filters by it. */
-    provider: string | null;
-    /**
-     * The source's state as the Electron asset menu sees it (`SourceStatus.state`): 'available', or why it cannot be
-     * read (`missing`, `unapproved`, `denied`, `unreadable`, `offline`, `needs-sign-in'). Null for an older payload.
-     */
-    sourceState: string | null;
-    /** Why the source cannot be read, as the Electron menu quotes it; null while it can. */
-    sourceProblem: string | null;
-    /** The repairs the source's provider offers while it is unavailable (`SourceStatus.repairs`): 'locate', 'locate-folder', 'launch'. */
-    repairs: string[];
-    /**
-     * The keywords/tags the photo's provider reports, for the strip's search. Apple Photos' addon reads them with
-     * its other facts (into the fact's provider-owned `extra`, ADR 0014); Lightroom Classic's plugin reports none.
-     */
-    keywords: string[];
-    /** The caption the photo's provider reports (ADR 0011's provided caption), null without one. */
-    caption: string | null;
-    /** The mark kinds the provider declares (`stars`, `flag`, `color`, `heart`): a property filter asks only these photos. */
-    properties: string[];
-    /** Capture wall time `YYYY-MM-DDTHH:MM:SS` (photo-view.ts captureWallTime), null when undated. */
-    captured: string | null;
-    capturedEstimated: boolean;
-    /** Position in import order (the book's photo index), for View → Sort by Import Order. */
-    importIndex: number;
-    usage: string;
-    unused: boolean;
-    /** The sheets that show (or set aside) the photo, for Go to Page; `sheet` is the sidebar's sheet index. */
-    places: AssetsPlace[];
-    aspectRatio: number | null;
-  };
-  type AssetsText = {
-    id: string;
-    title: string;
-    fileName: string;
-    excerpt: string;
-    words: number;
-    originalPath: string | null;
-    provider: string | null;
-    /** The text's source state and repairs, as `AssetsPhoto.sourceState` carries them. */
-    sourceState: string | null;
-    sourceProblem: string | null;
-    repairs: string[];
-    importIndex: number;
-    usage: string;
-    unused: boolean;
-    places: AssetsPlace[];
-  };
-  /** A file of a file parameter (a GPX track and the like): `usage` names where its parameters assign it, empty when unused. */
-  type AssetsFile = {
-    id: string;
-    fileName: string;
-    originalPath: string | null;
-    provider: string | null;
-    sourceState: string | null;
-    sourceProblem: string | null;
-    repairs: string[];
-    usage: string;
-    unused: boolean;
-    places: AssetsPlace[];
-  };
-  /** `book` names the book for per-book view settings: its lineage ID (ADR 0010), else its title. */
-  type AssetsState = { book: string; photos: AssetsPhoto[]; texts: AssetsText[];
-    /** The book's files of file parameters, and the extensions the template's file parameters accept (the Files tab). */
-    files: AssetsFile[]; fileTypes: string[];
-    /** The book's own import policy (ADR 0011): what "Import…" and a plain drop do, copy or link. */
-    importMode: 'copy' | 'link' };
   type AssetsUsageMap = {
     photo: Record<string, SourcePlace[]>;
     text: Record<string, SourcePlace[]>;
@@ -1776,14 +1549,14 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     });
   }
 
-  async function assetsState(): Promise<AssetsState> {
+  async function assetsState(): Promise<AssetState> {
     // One consistent snapshot: the book is read from the reference taken here, whatever mutations follow.
     const book = session.book;
     const current = summary();
     const usage = await assetsUsage(book);
     const sheets = await sheetIds(book);
     const importOrder = new Map(Object.keys(current.photoIndex).map((id, index) => [id, index]));
-    const photos: AssetsPhoto[] = [];
+    const photos: PhotoAsset[] = [];
     for (const { id, title } of sourceList(current, 'photo')) {
       const photo = book.photos.get(id);
       const fact = book.unavailablePhotos?.[id];
@@ -1831,7 +1604,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         aspectRatio: size && size.width > 0 && size.height > 0 ? size.width / size.height : null,
       });
     }
-    const texts: AssetsText[] = [];
+    const texts: TextAsset[] = [];
     for (const [id, reference] of Object.entries(book.project.texts)) {
       const dialect = textDialect(book.project.texts, id);
       const source = book.texts[id];
@@ -1856,7 +1629,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         places: assetsPlaces(sheets, places, aside),
       });
     }
-    const files: AssetsFile[] = [];
+    const files: FileAsset[] = [];
     for (const [id, reference] of Object.entries(book.project.files)) {
       const places = usage.file?.[id];
       const status = sourceStatus(book, 'file:' + id);
@@ -2028,7 +1801,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // The repair actions of the asset menu (src/asset-menu.ts): everything but the dialogs, which the host shows. A
   // location repair is recorded as Electron records it: present in the book, never undoable.
   type SourceCommand = { op?: unknown; key?: unknown; keys?: unknown; path?: unknown; folder?: unknown; name?: unknown };
-  type SourceOutcome = { changed: boolean; message?: string; affected?: string[]; created?: string; connection?: { catalog?: string; plugin: string }; selection?: { catalog: string; photos: { uuid: string; name?: string }[] } };
+  type SourceOutcome = { changed: boolean; message?: string; affected?: string[]; created?: string; connection?: LightroomConnection; selection?: LightroomSelection };
 
   async function sourceCommand(request: SourceCommand): Promise<SourceOutcome> {
     const op = request.op;
@@ -2271,7 +2044,6 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // status bar's book-check badge. One at a time; a request that lands while one runs queues a re-run, so the
   // badge always ends at the book's current state.
   type CheckRequest = { op?: unknown };
-  type CheckStart = { started: boolean; queued?: boolean };
   let checkJob: AbortController | undefined;
   let checkAgain = false;
   const checkRenditions = new CheckRenditionCache();
@@ -2309,7 +2081,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }
   }
 
-  function startCheck(): CheckStart {
+  function startCheck(): ServiceResult<'checkBook'> {
     if (checkJob) {
       checkAgain = true;
       return { started: false, queued: true };
@@ -2320,7 +2092,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return { started: true };
   }
 
-  function checkCommand(request: CheckRequest): CheckStart {
+  function checkCommand(request: CheckRequest): ServiceResult<'checkBook'> {
     if (request.op !== 'run' && request.op !== 'start') throw new Error('Unknown check action.');
     return startCheck();
   }
@@ -2330,7 +2102,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // size). A template that will not load leaves the sizes out; the app falls back to fit-only zoom.
   async function bookInfo() {
     const book = await shown(session.book);
-    const info: { title: string; hasCover: boolean; editsInPlace: boolean; formatLabel?: string; sheetWidthMM?: number; sheetHeightMM?: number } = {
+    const info: BookInfo = {
       title: book.project.title || basename(book.folder),
       hasCover: !!book.project.cover,
       editsInPlace: workspace?.mode === 'persistent',
