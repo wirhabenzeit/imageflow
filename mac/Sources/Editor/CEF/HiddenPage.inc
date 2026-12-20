@@ -1,0 +1,735 @@
+// Hidden pages (HiddenPage.h): windowless browsers that are never shown, each in a request context of its own, held
+// in memory, so it shares no cookies, storage or cache with the editor or another page, and gets a renderer process
+// of its own that can be killed alone. Included at the end of Bridge.mm.
+//
+// The page runs code from whoever made the book, so it gets nothing by default. Every request is put to the
+// delegate and answered by it or cancelled, Chromium's own loading is switched off behind that, and the context's
+// proxy goes nowhere, for what no request handler sees (a socket, a preconnect, WebRTC over TCP). Navigation away,
+// popups, downloads, dialogs, permissions and printing are refused.
+//
+// Threads: CEF calls life span, load, context, dialog and DevTools callbacks on its UI thread, which is the app's
+// main thread; request and resource handling comes on its IO thread. What the IO thread reads (the delegate's
+// blocks) is set before the page exists and never changes. Every object CEF passes to a callback carries a
+// reference for the callee, which `IFHPRef` gives back.
+
+#include <mutex>
+#include <string>
+
+#include "include/capi/cef_devtools_message_observer_capi.h"
+#include "include/capi/cef_dialog_handler_capi.h"
+#include "include/capi/cef_download_handler_capi.h"
+#include "include/capi/cef_jsdialog_handler_capi.h"
+#include "include/capi/cef_load_handler_capi.h"
+#include "include/capi/cef_permission_handler_capi.h"
+#include "include/capi/cef_request_context_capi.h"
+#include "include/capi/cef_request_context_handler_capi.h"
+#include "include/capi/cef_request_handler_capi.h"
+#include "include/capi/cef_resource_handler_capi.h"
+#include "include/capi/cef_resource_request_handler_capi.h"
+
+@implementation IFHiddenPageDelegate
+@end
+
+@interface IFHiddenPage () {
+ @public
+  IFHiddenPageDelegate *_delegate;
+  NSString *_url;
+  cef_browser_t *_browser;
+  cef_request_context_t *_context;
+  cef_registration_t *_registration;
+  NSMutableDictionary<NSNumber *, IFHiddenPageResult> *_pending;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_limits;
+  int _lastMessage;
+  BOOL _creating;  // the browser was asked for and has not arrived
+  BOOL _closing;
+  BOOL _closed;
+  BOOL _committed;
+}
+- (void)finishClose;
+@end
+
+namespace {
+
+// Pages from their start until CEF has closed their browser. The set is what keeps a page alive.
+NSMutableSet<IFHiddenPage *> *gHiddenPages = nil;
+
+// How long a closed page's request context is kept. Chromium lets go of a renderer only after its browser has closed,
+// later still for one that looped or was killed, and a context released before then takes its browser context along
+// while the renderer's host still points at it: the app then crashes (checks/hidden-pages.mjs).
+constexpr int64_t kIFHPContextLinger = 10 * NSEC_PER_SEC;
+
+template <class T> void IFHPRelease(T *object) {
+  if (object) object->base.release(&object->base);
+}
+void IFHPRelease(cef_request_context_t *context) {
+  if (context) context->base.base.release(&context->base.base);
+}
+
+/// Gives back a reference CEF handed to a callback, when the callback returns.
+template <class T> struct IFHPRef {
+  T *object;
+  explicit IFHPRef(T *object) : object(object) {}
+  ~IFHPRef() { IFHPRelease(object); }
+  IFHPRef(const IFHPRef &) = delete;
+};
+
+/// A reference-counted C API struct: the CEF struct is the first member, so a pointer to it is one to the object.
+template <class Self, class T> struct IFHPObject {
+  T cef{};
+  std::atomic<int> refs{1};
+  IFHPObject() {
+    cef.base.size = sizeof(T);
+    cef.base.add_ref = [](cef_base_ref_counted_t *base) { reinterpret_cast<Self *>(base)->refs++; };
+    cef.base.release = [](cef_base_ref_counted_t *base) -> int {
+      auto *self = reinterpret_cast<Self *>(base);
+      if (--self->refs > 0) return 0;
+      delete self;
+      return 1;
+    };
+    cef.base.has_one_ref = [](cef_base_ref_counted_t *base) -> int {
+      return reinterpret_cast<Self *>(base)->refs == 1;
+    };
+    cef.base.has_at_least_one_ref = [](cef_base_ref_counted_t *base) -> int {
+      return reinterpret_cast<Self *>(base)->refs >= 1;
+    };
+  }
+  T *retained() {
+    refs++;
+    return &cef;
+  }
+  static Self *of(void *self) { return reinterpret_cast<Self *>(self); }
+};
+
+NSString *IFHPString(const cef_string_t *string) {
+  if (!string || !string->str) return @"";
+  return [NSString stringWithCharacters:reinterpret_cast<const unichar *>(string->str) length:string->length];
+}
+
+NSString *IFHPTake(cef_string_userfree_t string) {
+  NSString *result = IFHPString(string);
+  if (string) cef_string_userfree_free(string);
+  return result;
+}
+
+/// Calls `use` with `string` as a CEF string.
+template <class Use> void IFHPWith(NSString *string, Use use) {
+  cef_string_t value{};
+  IFSetCefString(&value, string.UTF8String);
+  use(&value);
+  cef_string_clear(&value);
+}
+
+bool IFHPIsInPage(NSString *url) {
+  return [url hasPrefix:@"data:"] || [url hasPrefix:@"blob:"];
+}
+
+// --- Answering requests (IO thread) -----------------------------------------
+
+/// One response, which arrives after CEF asked for it: `open` puts the request to the delegate on the main thread,
+/// and the handler continues the load once that has answered.
+struct IFHPResponse : IFHPObject<IFHPResponse, cef_resource_handler_t> {
+  IFHiddenPageDelegate *delegate;
+  std::mutex lock;  // the answer comes from another thread than CEF's
+  cef_callback_t *waiting = nullptr;
+  bool cancelled = false;
+  int status = 0;
+  NSDictionary<NSString *, NSString *> *headers = nil;
+  NSData *body = nil;
+  size_t offset = 0;
+
+  explicit IFHPResponse(IFHiddenPageDelegate *delegate) : delegate(delegate) {
+    cef.open = [](cef_resource_handler_t *self, cef_request_t *request, int *handle_request,
+                  cef_callback_t *callback) -> int {
+      auto *response = of(self);
+      IFHPRef<cef_request_t> owned(request);
+      NSString *url = IFHPTake(request->get_url(request));
+      NSString *cookie = @"";
+      cef_string_t name{};
+      IFSetCefString(&name, "Cookie");
+      cookie = IFHPTake(request->get_header_by_name(request, &name));
+      cef_string_clear(&name);
+      if (cookie.length) response->delegate.sentCookie([NSString stringWithFormat:@"%@ %@", url, cookie]);
+      {
+        std::lock_guard<std::mutex> guard(response->lock);
+        response->waiting = callback;  // the callback's reference is kept until it is used
+      }
+      *handle_request = 0;
+      response->refs++;  // until answered
+      dispatch_async(dispatch_get_main_queue(), ^{
+        response->delegate.load(url, ^(int status, NSDictionary<NSString *, NSString *> *headers, NSData *body) {
+          response->answer(status, headers, body);
+          response->cef.base.release(&response->cef.base);
+        });
+      });
+      return 1;
+    };
+    cef.get_response_headers = [](cef_resource_handler_t *self, cef_response_t *response, int64_t *length,
+                                  cef_string_t *) {
+      auto *handler = of(self);
+      IFHPRef<cef_response_t> owned(response);
+      std::lock_guard<std::mutex> guard(handler->lock);
+      response->set_status(response, handler->status);
+      for (NSString *name in handler->headers) {
+        NSString *value = handler->headers[name];
+        IFHPWith(name, [&](cef_string_t *n) {
+          IFHPWith(value, [&](cef_string_t *v) { response->set_header_by_name(response, n, v, 1); });
+        });
+        if ([name caseInsensitiveCompare:@"content-type"] != NSOrderedSame) continue;
+        NSArray<NSString *> *parts = [value componentsSeparatedByString:@";"];
+        NSCharacterSet *spaces = NSCharacterSet.whitespaceCharacterSet;
+        IFHPWith([parts[0] stringByTrimmingCharactersInSet:spaces],
+                 [&](cef_string_t *mime) { response->set_mime_type(response, mime); });
+        for (NSString *part in parts) {
+          NSString *attribute = [part stringByTrimmingCharactersInSet:spaces].lowercaseString;
+          if (![attribute hasPrefix:@"charset="]) continue;
+          IFHPWith([attribute substringFromIndex:8],
+                   [&](cef_string_t *charset) { response->set_charset(response, charset); });
+        }
+      }
+      *length = static_cast<int64_t>(handler->body.length);
+    };
+    cef.read = [](cef_resource_handler_t *self, void *out, int want, int *read,
+                  cef_resource_read_callback_t *callback) -> int {
+      auto *handler = of(self);
+      IFHPRef<cef_resource_read_callback_t> owned(callback);
+      std::lock_guard<std::mutex> guard(handler->lock);
+      const size_t left = handler->body.length - handler->offset;
+      const size_t count = std::min(left, static_cast<size_t>(std::max(want, 0)));
+      *read = static_cast<int>(count);
+      if (!count) return 0;
+      [handler->body getBytes:out range:NSMakeRange(handler->offset, count)];
+      handler->offset += count;
+      return 1;
+    };
+    cef.cancel = [](cef_resource_handler_t *self) {
+      auto *handler = of(self);
+      std::lock_guard<std::mutex> guard(handler->lock);
+      handler->cancelled = true;
+      IFHPRelease(handler->waiting);
+      handler->waiting = nullptr;
+    };
+  }
+
+  void answer(int answeredStatus, NSDictionary<NSString *, NSString *> *answeredHeaders, NSData *answeredBody) {
+    cef_callback_t *callback = nullptr;
+    {
+      std::lock_guard<std::mutex> guard(lock);
+      if (cancelled) return;
+      status = answeredStatus;
+      headers = answeredHeaders;
+      body = answeredBody;
+      callback = waiting;
+      waiting = nullptr;
+    }
+    if (!callback) return;
+    if (answeredBody) callback->cont(callback);
+    else callback->cancel(callback);
+    IFHPRelease(callback);
+  }
+};
+
+/// What happens to each request of a page. Without a delegate it cancels everything.
+struct IFHPRequests : IFHPObject<IFHPRequests, cef_resource_request_handler_t> {
+  IFHiddenPageDelegate *delegate;
+
+  explicit IFHPRequests(IFHiddenPageDelegate *delegate) : delegate(delegate) {
+    cef.on_before_resource_load = [](cef_resource_request_handler_t *self, cef_browser_t *browser,
+                                     cef_frame_t *frame, cef_request_t *request,
+                                     cef_callback_t *callback) -> cef_return_value_t {
+      auto *handler = of(self);
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      IFHPRef<cef_callback_t> ownedCallback(callback);
+      if (!handler->delegate) return RV_CANCEL;
+      NSString *url = IFHPTake(request->get_url(request));
+      NSString *method = IFHPTake(request->get_method(request));
+      if (handler->delegate.mayRequest(url, method)) return RV_CONTINUE;
+      handler->delegate.refused(@"request", url);
+      return RV_CANCEL;
+    };
+    cef.get_resource_handler = [](cef_resource_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                                  cef_request_t *request) -> cef_resource_handler_t * {
+      auto *handler = of(self);
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      // data: and blob: hold what the page made itself; Chromium reads them without a network.
+      if (!handler->delegate || IFHPIsInPage(IFHPTake(request->get_url(request)))) return nullptr;
+      return &(new IFHPResponse(handler->delegate))->cef;
+    };
+    cef.on_protocol_execution = [](cef_resource_request_handler_t *, cef_browser_t *browser, cef_frame_t *frame,
+                                   cef_request_t *request, int *allow_os_execution) {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      *allow_os_execution = 0;
+    };
+  }
+};
+
+struct IFHPRequestHandler : IFHPObject<IFHPRequestHandler, cef_request_handler_t> {
+  IFHiddenPageDelegate *delegate;
+  __weak IFHiddenPage *page;
+  IFHPRequests *requests;
+
+  explicit IFHPRequestHandler(IFHiddenPage *page) : delegate(page->_delegate), page(page),
+                                                    requests(new IFHPRequests(page->_delegate)) {
+    cef.on_before_browse = [](cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                              cef_request_t *request, int, int) -> int {
+      auto *handler = of(self);
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      NSString *url = IFHPTake(request->get_url(request));
+      if (handler->delegate.mayNavigate(url, frame->is_main(frame) != 0)) return 0;
+      handler->delegate.refused(@"navigation", url);
+      return 1;
+    };
+    cef.on_open_urlfrom_tab = [](cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                                 const cef_string_t *url, cef_window_open_disposition_t, int) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      of(self)->delegate.refused(@"popup", IFHPString(url));
+      return 1;
+    };
+    cef.get_resource_request_handler = [](cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                                          cef_request_t *request, int, int, const cef_string_t *,
+                                          int *disable_default_handling) -> cef_resource_request_handler_t * {
+      auto *handler = of(self);
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      // Whatever has no handler of ours is cancelled by CEF and never loaded by itself.
+      if (!IFHPIsInPage(IFHPTake(request->get_url(request)))) *disable_default_handling = 1;
+      return handler->requests->retained();
+    };
+    cef.on_render_process_terminated = [](cef_request_handler_t *self, cef_browser_t *browser,
+                                          cef_termination_status_t status, int code, const cef_string_t *) {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHiddenPage *page = of(self)->page;
+      if (page) {
+        page->_delegate.gone(@"crashed", [NSString stringWithFormat:@"The page's renderer ended (status %d, code %d).",
+                                                                  static_cast<int>(status), code]);
+      }
+    };
+  }
+  ~IFHPRequestHandler() { requests->cef.base.release(&requests->cef.base); }
+};
+
+struct IFHPLifeSpan : IFHPObject<IFHPLifeSpan, cef_life_span_handler_t> {
+  __weak IFHiddenPage *page;
+  IFHiddenPageDelegate *delegate;
+
+  explicit IFHPLifeSpan(IFHiddenPage *page) : page(page), delegate(page->_delegate) {
+    cef.on_before_popup = [](cef_life_span_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, int,
+                             const cef_string_t *url, const cef_string_t *, cef_window_open_disposition_t, int,
+                             const cef_popup_features_t *, cef_window_info_t *, cef_client_t **,
+                             cef_browser_settings_t *, cef_dictionary_value_t **, int *) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      of(self)->delegate.refused(@"popup", IFHPString(url));
+      return 1;
+    };
+    cef.on_after_created = [](cef_life_span_handler_t *self, cef_browser_t *browser) {
+      IFHiddenPage *page = of(self)->page;
+      if (!page) {
+        IFHPRelease(browser);
+        return;
+      }
+      page->_browser = browser;  // the callback's reference
+      page->_creating = NO;
+      cef_browser_host_t *host = browser->get_host(browser);
+      if (page->_closing) host->close_browser(host, 1);
+      else host->set_audio_muted(host, 1);
+      IFHPRelease(host);
+    };
+    cef.do_close = [](cef_life_span_handler_t *, cef_browser_t *browser) -> int {
+      IFHPRelease(browser);
+      return 0;  // there is no window: CEF destroys the browser itself
+    };
+    cef.on_before_close = [](cef_life_span_handler_t *self, cef_browser_t *browser) {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      [of(self)->page finishClose];
+    };
+  }
+};
+
+struct IFHPLoad : IFHPObject<IFHPLoad, cef_load_handler_t> {
+  __weak IFHiddenPage *page;
+
+  explicit IFHPLoad(IFHiddenPage *page) : page(page) {
+    cef.on_load_start = [](cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                           cef_transition_type_t) {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHiddenPage *page = of(self)->page;
+      if (!page || page->_committed || !frame->is_main(frame)) return;
+      if (![IFHPTake(frame->get_url(frame)) isEqualToString:page->_url]) return;
+      page->_committed = YES;
+      page->_delegate.committed();
+    };
+    cef.on_load_error = [](cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                           cef_errorcode_t code, const cef_string_t *text, const cef_string_t *url) {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHiddenPage *page = of(self)->page;
+      // After the document arrived, an error is a navigation that was refused: the page stays.
+      if (!page || page->_committed || !frame->is_main(frame) || ![IFHPString(url) isEqualToString:page->_url]) return;
+      page->_delegate.gone(@"failed", [NSString stringWithFormat:@"The page did not load (%d %@).",
+                                                                 static_cast<int>(code), IFHPString(text)]);
+    };
+  }
+};
+
+/// An off-screen page has to be given a size; nothing it paints is read.
+struct IFHPRender : IFHPObject<IFHPRender, cef_render_handler_t> {
+  IFHPRender() {
+    cef.get_view_rect = [](cef_render_handler_t *, cef_browser_t *browser, cef_rect_t *rect) {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      *rect = {0, 0, 1200, 900};
+    };
+    cef.get_screen_info = [](cef_render_handler_t *, cef_browser_t *browser, cef_screen_info_t *info) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      info->device_scale_factor = 1;
+      info->depth = 24;
+      info->depth_per_component = 8;
+      info->rect = {0, 0, 1200, 900};
+      info->available_rect = info->rect;
+      return 1;
+    };
+    cef.on_paint = [](cef_render_handler_t *, cef_browser_t *browser, cef_paint_element_type_t, size_t,
+                      const cef_rect_t *, const void *, int, int) { IFHPRef<cef_browser_t> ownedBrowser(browser); };
+  }
+};
+
+struct IFHPJSDialogs : IFHPObject<IFHPJSDialogs, cef_jsdialog_handler_t> {
+  IFHiddenPageDelegate *delegate;
+
+  explicit IFHPJSDialogs(IFHiddenPageDelegate *delegate) : delegate(delegate) {
+    cef.on_jsdialog = [](cef_jsdialog_handler_t *self, cef_browser_t *browser, const cef_string_t *origin,
+                         cef_jsdialog_type_t, const cef_string_t *, const cef_string_t *,
+                         cef_jsdialog_callback_t *callback, int *suppress_message) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_jsdialog_callback_t> ownedCallback(callback);
+      of(self)->delegate.refused(@"dialog", IFHPString(origin));
+      *suppress_message = 1;
+      return 0;
+    };
+    cef.on_before_unload_dialog = [](cef_jsdialog_handler_t *, cef_browser_t *browser, const cef_string_t *, int,
+                                     cef_jsdialog_callback_t *callback) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_jsdialog_callback_t> ownedCallback(callback);
+      callback->cont(callback, 1, nullptr);
+      return 1;
+    };
+  }
+};
+
+struct IFHPFileDialogs : IFHPObject<IFHPFileDialogs, cef_dialog_handler_t> {
+  IFHPFileDialogs() {
+    cef.on_file_dialog = [](cef_dialog_handler_t *, cef_browser_t *browser, cef_file_dialog_mode_t,
+                            const cef_string_t *, const cef_string_t *, cef_string_list_t, cef_string_list_t,
+                            cef_string_list_t, cef_file_dialog_callback_t *callback) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_file_dialog_callback_t> ownedCallback(callback);
+      callback->cancel(callback);
+      return 1;
+    };
+  }
+};
+
+struct IFHPDownloads : IFHPObject<IFHPDownloads, cef_download_handler_t> {
+  IFHiddenPageDelegate *delegate;
+
+  explicit IFHPDownloads(IFHiddenPageDelegate *delegate) : delegate(delegate) {
+    cef.can_download = [](cef_download_handler_t *self, cef_browser_t *browser, const cef_string_t *url,
+                          const cef_string_t *) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      of(self)->delegate.refused(@"download", IFHPString(url));
+      return 0;
+    };
+  }
+};
+
+/// Camera, microphone, location and the like: always no, without a prompt.
+struct IFHPPermissions : IFHPObject<IFHPPermissions, cef_permission_handler_t> {
+  IFHPPermissions() {
+    cef.on_request_media_access_permission = [](cef_permission_handler_t *, cef_browser_t *browser,
+                                                cef_frame_t *frame, const cef_string_t *, uint32_t,
+                                                cef_media_access_callback_t *callback) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_media_access_callback_t> ownedCallback(callback);
+      callback->cancel(callback);
+      return 1;
+    };
+    cef.on_show_permission_prompt = [](cef_permission_handler_t *, cef_browser_t *browser, uint64_t,
+                                       const cef_string_t *, uint32_t,
+                                       cef_permission_prompt_callback_t *callback) -> int {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_permission_prompt_callback_t> ownedCallback(callback);
+      callback->cont(callback, CEF_PERMISSION_RESULT_DENY);
+      return 1;
+    };
+  }
+};
+
+struct IFHPClient : IFHPObject<IFHPClient, cef_client_t> {
+  IFHPLifeSpan *lifeSpan;
+  IFHPRequestHandler *requests;
+  IFHPLoad *load;
+  IFHPRender *render;
+  IFHPJSDialogs *scriptDialogs;
+  IFHPFileDialogs *fileDialogs;
+  IFHPDownloads *downloads;
+  IFHPPermissions *permissions;
+
+  explicit IFHPClient(IFHiddenPage *page)
+      : lifeSpan(new IFHPLifeSpan(page)), requests(new IFHPRequestHandler(page)), load(new IFHPLoad(page)),
+        render(new IFHPRender()), scriptDialogs(new IFHPJSDialogs(page->_delegate)),
+        fileDialogs(new IFHPFileDialogs()), downloads(new IFHPDownloads(page->_delegate)),
+        permissions(new IFHPPermissions()) {
+    cef.get_life_span_handler = [](cef_client_t *self) { return of(self)->lifeSpan->retained(); };
+    cef.get_request_handler = [](cef_client_t *self) { return of(self)->requests->retained(); };
+    cef.get_load_handler = [](cef_client_t *self) { return of(self)->load->retained(); };
+    cef.get_render_handler = [](cef_client_t *self) { return of(self)->render->retained(); };
+    cef.get_jsdialog_handler = [](cef_client_t *self) { return of(self)->scriptDialogs->retained(); };
+    cef.get_dialog_handler = [](cef_client_t *self) { return of(self)->fileDialogs->retained(); };
+    cef.get_download_handler = [](cef_client_t *self) { return of(self)->downloads->retained(); };
+    cef.get_permission_handler = [](cef_client_t *self) { return of(self)->permissions->retained(); };
+  }
+  ~IFHPClient() {
+    lifeSpan->cef.base.release(&lifeSpan->cef.base);
+    requests->cef.base.release(&requests->cef.base);
+    load->cef.base.release(&load->cef.base);
+    render->cef.base.release(&render->cef.base);
+    scriptDialogs->cef.base.release(&scriptDialogs->cef.base);
+    fileDialogs->cef.base.release(&fileDialogs->cef.base);
+    downloads->cef.base.release(&downloads->cef.base);
+    permissions->cef.base.release(&permissions->cef.base);
+  }
+};
+
+/// Sets a preference of the page's context. False if Chromium refused it.
+bool IFHPPrefer(cef_request_context_t *context, NSString *name, id value) {
+  NSData *json = [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingFragmentsAllowed error:nil];
+  cef_value_t *parsed = cef_parse_json_buffer(json.bytes, json.length, JSON_PARSER_RFC);
+  if (!parsed) return false;
+  cef_string_t key{}, error{};
+  IFSetCefString(&key, name.UTF8String);
+  const int set = context->base.set_preference(&context->base, &key, parsed, &error);
+  cef_string_clear(&key);
+  cef_string_clear(&error);
+  return set != 0;
+}
+
+/// Starts the browser once the context is ready, which is when it takes preferences.
+struct IFHPContext : IFHPObject<IFHPContext, cef_request_context_handler_t> {
+  __weak IFHiddenPage *page;
+  IFHPRequests *others;  // for requests no page's handler sees, such as a service worker's: all cancelled
+
+  explicit IFHPContext(IFHiddenPage *page) : page(page), others(new IFHPRequests(nil)) {
+    cef.get_resource_request_handler = [](cef_request_context_handler_t *self, cef_browser_t *browser,
+                                          cef_frame_t *frame, cef_request_t *request, int, int, const cef_string_t *,
+                                          int *disable_default_handling) -> cef_resource_request_handler_t * {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHPRef<cef_frame_t> ownedFrame(frame);
+      IFHPRef<cef_request_t> ownedRequest(request);
+      *disable_default_handling = 1;
+      return of(self)->others->retained();
+    };
+    cef.on_request_context_initialized = [](cef_request_context_handler_t *self, cef_request_context_t *context) {
+      IFHPRef<cef_request_context_t> owned(context);
+      IFHiddenPage *page = of(self)->page;
+      if (!page || page->_closing) return;
+      // A proxy that is not there (the discard port), for loopback too; WebRTC only through it; nothing printed, so
+      // that window.print() opens no dialog over the app.
+      if (!IFHPPrefer(context, @"proxy", @{@"mode": @"fixed_servers", @"server": @"127.0.0.1:9",
+                                           @"bypass_list": @"<-loopback>"}) ||
+          !IFHPPrefer(context, @"webrtc.ip_handling_policy", @"disable_non_proxied_udp") ||
+          !IFHPPrefer(context, @"printing.enabled", @NO)) {
+        page->_delegate.gone(@"failed", @"The page's restrictions could not be set.");
+        return;
+      }
+      cef_window_info_t window{};
+      window.size = sizeof(window);
+      window.windowless_rendering_enabled = 1;
+      window.hidden = 1;
+      window.bounds = {0, 0, 1200, 900};
+      window.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+      cef_browser_settings_t settings{};
+      settings.size = sizeof(settings);
+      settings.background_color = 0xFFFFFFFFu;
+      auto *client = new IFHPClient(page);
+      cef_string_t url{};
+      IFSetCefString(&url, page->_url.UTF8String);
+      context->base.base.add_ref(&context->base.base);  // the browser's
+      page->_creating = YES;
+      if (!cef_browser_host_create_browser(&window, &client->cef, &url, &settings, nullptr, context)) {
+        page->_creating = NO;
+        page->_delegate.gone(@"failed", @"The page's browser could not be created.");
+      }
+      cef_string_clear(&url);
+    };
+  }
+  ~IFHPContext() { others->cef.base.release(&others->cef.base); }
+};
+
+// --- Results (main thread) --------------------------------------------------
+
+struct IFHPObserver : IFHPObject<IFHPObserver, cef_dev_tools_message_observer_t> {
+  __weak IFHiddenPage *page;
+
+  explicit IFHPObserver(IFHiddenPage *page) : page(page) {
+    cef.on_dev_tools_method_result = [](cef_dev_tools_message_observer_t *self, cef_browser_t *browser, int message,
+                                        int success, const void *result, size_t size) {
+      IFHPRef<cef_browser_t> ownedBrowser(browser);
+      IFHiddenPage *page = of(self)->page;
+      if (!page) return;
+      IFHiddenPageResult completion = page->_pending[@(message)];
+      if (!completion) return;
+      const NSUInteger limit = page->_limits[@(message)].unsignedIntegerValue;
+      [page->_pending removeObjectForKey:@(message)];
+      [page->_limits removeObjectForKey:@(message)];
+      if (size > limit) return completion(nil, nil, YES);  // left unread
+      NSData *json = result ? [NSData dataWithBytes:result length:size] : [NSData data];
+      if (success) return completion(json, nil, NO);
+      NSDictionary *error = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+      NSString *reason = [error isKindOfClass:NSDictionary.class] ? error[@"message"] : nil;
+      completion(nil, reason ?: @"The page could not be asked.", NO);
+    };
+  }
+};
+
+struct IFHPCookies : IFHPObject<IFHPCookies, cef_cookie_visitor_t> {
+  NSMutableArray<NSString *> *names = [NSMutableArray array];
+  void (^completion)(NSArray<NSString *> *);
+
+  explicit IFHPCookies(void (^completion)(NSArray<NSString *> *)) : completion(completion) {
+    cef.visit = [](cef_cookie_visitor_t *self, const cef_cookie_t *cookie, int, int, int *) -> int {
+      [of(self)->names addObject:IFHPString(&cookie->name)];
+      return 1;
+    };
+  }
+  // CEF drops the visitor once it has seen every cookie, and also when there are none to visit.
+  ~IFHPCookies() {
+    void (^done)(NSArray<NSString *> *) = completion;
+    NSArray<NSString *> *found = names;
+    dispatch_async(dispatch_get_main_queue(), ^{ done(found); });
+  }
+};
+
+void IFHPVisit(cef_cookie_manager_t *manager, void (^completion)(NSArray<NSString *> *)) {
+  if (!manager) return completion(@[]);
+  auto *visitor = new IFHPCookies(completion);
+  manager->visit_all_cookies(manager, &visitor->cef);
+  IFHPRelease(manager);
+}
+
+/// Closing CEF closes the pages with the other browsers, without waiting for what they were doing.
+void IFCloseHiddenPages() {
+  for (IFHiddenPage *page in [gHiddenPages copy]) [page close];
+}
+
+bool IFHiddenPagesLeft() {
+  return gHiddenPages.count > 0;
+}
+
+}  // namespace
+
+@implementation IFHiddenPage
+
++ (IFHiddenPage *)pageWithURL:(NSString *)url delegate:(IFHiddenPageDelegate *)delegate {
+  if (!NSThread.isMainThread || !gCEFInitialized || gCEFStopping) return nil;
+  IFHiddenPage *page = [IFHiddenPage new];
+  page->_url = [url copy];
+  page->_delegate = delegate;
+  page->_pending = [NSMutableDictionary dictionary];
+  page->_limits = [NSMutableDictionary dictionary];
+  if (!gHiddenPages) gHiddenPages = [NSMutableSet set];
+  [gHiddenPages addObject:page];
+  cef_request_context_settings_t settings{};
+  settings.size = sizeof(settings);  // no cache_path: in memory, shared with nothing
+  auto *handler = new IFHPContext(page);
+  page->_context = cef_request_context_create_context(&settings, &handler->cef);
+  if (!page->_context) {
+    [page finishClose];
+    return nil;
+  }
+  return page;
+}
+
+- (void)evaluate:(NSString *)expression maxBytes:(NSUInteger)maxBytes completion:(IFHiddenPageResult)completion {
+  if (_closing || _closed || !_browser) return completion(nil, @"The page is closed.", NO);
+  cef_browser_host_t *host = _browser->get_host(_browser);
+  if (!_registration) {
+    auto *observer = new IFHPObserver(self);
+    _registration = host->add_dev_tools_message_observer(host, &observer->cef);
+  }
+  NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"expression": expression, @"returnByValue": @YES,
+                                                          @"awaitPromise": @YES}
+                                                 options:0 error:nil];
+  cef_value_t *parsed = json ? cef_parse_json_buffer(json.bytes, json.length, JSON_PARSER_RFC) : nullptr;
+  cef_dictionary_value_t *params = parsed ? parsed->get_dictionary(parsed) : nullptr;
+  IFHPRelease(parsed);
+  const int message = ++_lastMessage;
+  _pending[@(message)] = completion;
+  _limits[@(message)] = @(maxBytes);
+  cef_string_t method{};
+  IFSetCefString(&method, "Runtime.evaluate");
+  const int sent = params ? host->execute_dev_tools_method(host, message, &method, params) : 0;
+  cef_string_clear(&method);
+  IFHPRelease(host);
+  if (!sent) {
+    [_pending removeObjectForKey:@(message)];
+    [_limits removeObjectForKey:@(message)];
+    completion(nil, @"The page could not be asked.", NO);
+  }
+}
+
+- (void)close {
+  if (_closing || _closed) return;
+  _closing = YES;
+  if (_browser) {
+    cef_browser_host_t *host = _browser->get_host(_browser);
+    host->close_browser(host, 1);
+    IFHPRelease(host);
+  } else if (!_creating) {
+    [self finishClose];
+  }
+}
+
+- (void)finishClose {
+  if (_closed) return;
+  _closing = _closed = YES;
+  IFHPRelease(_registration);
+  _registration = nullptr;
+  IFHPRelease(_browser);
+  _browser = nullptr;
+  if (cef_request_context_t *context = _context) {
+    _context = nullptr;
+    // Not released once CEF is shutting down, which takes every context with it; quitting does not wait for this.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kIFHPContextLinger), dispatch_get_main_queue(), ^{
+      if (gCEFInitialized && !gCEFStopping) IFHPRelease(context);
+    });
+  }
+  NSArray<IFHiddenPageResult> *pending = _pending.allValues;
+  [_pending removeAllObjects];
+  [_limits removeAllObjects];
+  for (IFHiddenPageResult completion in pending) completion(nil, @"The page is closed.", NO);
+  _delegate.gone(@"closed", @"The page is closed.");
+  [gHiddenPages removeObject:self];
+}
+
+- (void)cookieNames:(void (^)(NSArray<NSString *> *))completion {
+  if (!_context || _closed) return completion(@[]);
+  IFHPVisit(_context->get_cookie_manager(_context, nullptr), completion);
+}
+
+@end
+
+void IFGlobalCookieNames(void (^completion)(NSArray<NSString *> *)) {
+  if (!gCEFInitialized || gCEFStopping) return completion(@[]);
+  IFHPVisit(cef_cookie_manager_get_global_manager(nullptr), completion);
+}

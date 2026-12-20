@@ -29,6 +29,9 @@ import ScreenCaptureKit
 ///   {"cmd":"refusals"}  the navigations, popups and downloads CEF has refused (mac/checks/sandbox.mjs)
 ///   {"cmd":"close"}  requests normal application shutdown
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
+///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied, and the editor's cookie names
+///   {"cmd":"hiddenPages","op":"probe","files":{url: {headers, body}},"url":…,"script":…,"timeoutMs":…}  runs a
+///                                                                       script in a hidden page served from `files`
 ///
 /// Commands run one at a time in the order they arrived, each reply emitted before the next command starts,
 /// so pipelined input still gets strictly ordered replies.
@@ -104,12 +107,35 @@ final class TestControl {
         case "focus": book.toggleFocusMode(); reply(["focus": book.isFocusMode])
         case "chrome":
             chrome(command, book)
+        case "hiddenPages":
+            await hiddenPages(command, book)
         case "eval":
             guard let browser = book.browser else { return reply(["error": "no editor"]) }
             do { reply(["result": try await book.engine.evaluate(browser, command["script"] as? String ?? "") ?? NSNull()]) }
             catch { reply(["error": error.localizedDescription]) }
         default: reply(["error": "unknown command " + name])
         }
+    }
+
+    private func hiddenPages(_ command: [String: Any], _ book: BookWindowController) async {
+        guard let pages = book.service.pages else { return reply(["error": "this engine has no hidden pages"]) }
+        guard command["op"] as? String == "probe" else { return reply(await pages.record()) }
+        let files = command["files"] as? [String: [String: Any]] ?? [:]
+        let request = OpenHiddenPageRequest(page: "probe-" + UUID().uuidString, script: command["script"] as? String ?? "",
+            timeoutMs: command["timeoutMs"] as? Int ?? 30_000, maxLength: command["maxLength"] as? Int ?? 100_000,
+            url: command["url"] as? String ?? "")
+        let result = await pages.open(request) { url in
+            guard let file = files[url] else { throw ServiceFailure(message: "Not served.") }
+            return HiddenPageResponse(status: 200, headers: file["headers"] as? [String: String] ?? [:],
+                                      body: Data((file["body"] as? String ?? "").utf8))
+        }
+        var record = await pages.record()
+        record["page"] = request.page
+        record["value"] = result.value
+        record["failure"] = result.failure
+        record["message"] = result.message
+        pages.close(request.page)
+        reply(record)
     }
 
     private func surface(_ command: [String: Any], _ book: BookWindowController) {

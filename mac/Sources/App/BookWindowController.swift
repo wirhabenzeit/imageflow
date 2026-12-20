@@ -120,7 +120,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     init(engine: EditorEngine, options: LaunchOptions) {
         self.engine = engine
         directory = options.work
-        service = DocumentService(node: options.node, script: options.service, directory: options.work)
+        service = DocumentService(node: options.node, script: options.service, directory: options.work,
+                                  pages: (engine as? HiddenPageProviding)?.makeHiddenPages())
         previewCache = PreviewCache(engine: engine.name)
         super.init()
         buildCanvasColumn()
@@ -1226,7 +1227,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Agrees on the protocol version with the service, then has it open the book.
     private func greetService() {
-        service.send(HelloRequest(protocolVersion: ServiceProtocol.version)) { [weak self] result in
+        let greeting = HelloRequest(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
+        service.send(greeting) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let failure): self.startFailed(failure.message)

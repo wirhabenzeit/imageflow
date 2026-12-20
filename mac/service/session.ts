@@ -9,6 +9,8 @@
 import { protocolVersion } from '../../src/service-protocol';
 import type { BookHistory, InspectorState, LayoutsState, ServiceResult, SidebarState } from '../../src/service-protocol';
 import type { ProjectChange } from '../../src/desktop';
+import { createAppFrames } from './app-frames';
+import type { AppFrames } from './app-frames';
 import { createChannel } from './channel';
 import type { RequestContext, ServiceHandlers } from './channel';
 import { createNodeBackend } from './backend';
@@ -32,7 +34,8 @@ export type SessionEditor = {
   close(): unknown;
 };
 export type SessionHost<Book extends SessionBackend> = {
-  openBackend(): Promise<Book>;
+  /** `app`: the app's hidden pages, where it hosts them, for the backend to read templates in. */
+  openBackend(app?: AppFrames): Promise<Book>;
   startEditor(backend: Book): Promise<SessionEditor>;
   /** `openBook` failed: the service has nothing left to do once that reply is written. */
   openFailed?(): void;
@@ -50,6 +53,9 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   let refreshPending = false;
   let lastRevision: string | undefined;
   let greeted = false;
+  // Whether the app's `hello` said it hosts hidden pages.
+  let hostsPages = false;
+  const appFrames = createAppFrames((operation, params) => channel.request(operation, params));
   let appGone = false;
   let cleaning: Promise<void> | undefined;
   // Settles once `openBook` has either a backend to close or has failed: closing waits for it, so a signal that arrives
@@ -195,7 +201,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   const notice = ({ message }: { message?: string }) => (message ? { message } : {});
 
   async function start(): Promise<ServiceResult<'openBook'>> {
-    backend = await host.openBackend();
+    backend = await host.openBackend(hostsPages ? appFrames : undefined);
     forwardBackendEvents(backend);
     const current = await ask<{ id: string; sheets?: string[]; project: { cover?: unknown; spreads: { id: string }[] } }>('currentProject');
     if (!current) throw new Error('Could not read the opened book.');
@@ -270,8 +276,9 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   }
 
   const handlers: ServiceHandlers = {
-    async hello({ protocolVersion: theirs }) {
+    async hello({ protocolVersion: theirs, hiddenPages }) {
       greeted = theirs === protocolVersion;
+      hostsPages = greeted && hiddenPages === true;
       if (!greeted) {
         throw new Error('ImageFlow and its document service do not match: the app speaks protocol version ' + theirs
           + ' and the service version ' + protocolVersion + '. Install ImageFlow again, or rebuild it.');
@@ -428,6 +435,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     discardExport: onBook(async (request: { token: string }) =>
       await ask<{ discarded: boolean }>('export', { ...request, op: 'discard' })),
     checkBook: onBook(async () => await ask<ServiceResult<'checkBook'>>('check', { op: 'run' })),
+    // Not in turn and about no book: a command in turn, `openBook` among them, may be waiting for this very page.
+    pageResource: async ({ page, url }) => await appFrames.resource(page, url),
   };
 
   // Before the two sides have agreed on a version, the service answers nothing but `hello`.

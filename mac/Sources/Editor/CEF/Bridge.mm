@@ -60,6 +60,9 @@ bool gCEFShutDown = false;
 NSString *gTempCachePath = nil;
 
 NSMutableArray<IFCefBrowserBox *> *gBoxes = nil;
+// Hidden pages are browsers too and have to be gone before CEF shuts down (HiddenPage.inc).
+void IFCloseHiddenPages();
+bool IFHiddenPagesLeft();
 char kIFBoxAssociationKey;
 
 // External timer message pump state (main thread only).
@@ -1910,12 +1913,13 @@ void IFStopCEF(void) {
       }
       IFRequestCloseForBox(box);
     }
+    IFCloseHiddenPages();
 
     // Pump CEF and the AppKit run loop until every embedded browser has
     // reported on_before_close (or the safety timeout expires).
     const NSTimeInterval deadline =
         [NSDate timeIntervalSinceReferenceDate] + 5.0;
-    while (gBoxes.count > 0 &&
+    while ((gBoxes.count > 0 || IFHiddenPagesLeft()) &&
            [NSDate timeIntervalSinceReferenceDate] < deadline) {
       for (IFCefBrowserBox *box in [gBoxes copy]) {
         IFRequestCloseForBox(box);
@@ -1983,3 +1987,5 @@ void IFStopCEF(void) {
 }
 
 }  // extern "C"
+
+#include "HiddenPage.inc"
