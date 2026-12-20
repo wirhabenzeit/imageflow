@@ -34,7 +34,7 @@ export type SessionEditor = {
   close(): unknown;
 };
 export type SessionHost<Book extends SessionBackend> = {
-  /** `app`: the app's hidden pages, where it hosts them, for the backend to read templates in. */
+  /** `app`: the app's hidden pages, where it hosts them, for the backend to read templates and render in. */
   openBackend(app?: AppFrames): Promise<Book>;
   startEditor(backend: Book): Promise<SessionEditor>;
   /** `openBook` failed: the service has nothing left to do once that reply is written. */
@@ -283,7 +283,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         throw new Error('ImageFlow and its document service do not match: the app speaks protocol version ' + theirs
           + ' and the service version ' + protocolVersion + '. Install ImageFlow again, or rebuild it.');
       }
-      return { protocolVersion };
+      // Where the app prints to, and the only place it does (app-frames.ts).
+      return { protocolVersion, ...(hostsPages ? { printFolder: await appFrames.folder() } : {}) };
     },
     async openBook() {
       if (opening) throw new Error('The book is already open.');
@@ -462,6 +463,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     else if (backend) await Promise.resolve(backend.close()).catch(console.error);
     editor = undefined;
     backend = undefined;
+    await appFrames.dispose();
   }
 
   return {

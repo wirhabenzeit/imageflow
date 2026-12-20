@@ -17,17 +17,111 @@ final class HiddenPageRulesTests: XCTestCase {
         let rule = try XCTUnwrap(HiddenPageRule(url: url))
         for allowed in [url, "https://render/assets/a.js", "https://render/render/abc/data", "data:image/png;base64,AA",
                         "blob:https://render/1"] {
-            XCTAssertTrue(rule.mayRequest(allowed, method: "GET"), allowed)
+            XCTAssertEqual(rule.access(allowed, method: "GET"), .own, allowed)
         }
         for refused in ["http://render/assets/a.js", "https://example.com/", "https://render.example.com/",
                         "https://renderer/", "https://render:8443/", "https://user@render/", "https://example.com@render/",
                         "ws://render/", "wss://render/", "file:///etc/passwd", "http://127.0.0.1:9/", "chrome://version",
                         "ftp://render/"] {
-            XCTAssertFalse(rule.mayRequest(refused, method: "GET"), refused)
+            XCTAssertEqual(rule.access(refused, method: "GET"), .refused, refused)
         }
         for method in ["POST", "PUT", "DELETE", "HEAD", "OPTIONS"] {
-            XCTAssertFalse(rule.mayRequest(url, method: method), method)
+            XCTAssertEqual(rule.access(url, method: method), .refused, method)
         }
+    }
+
+    func testAPageReachesTheOriginsItWasGivenAndNoOthers() throws {
+        let rule = try XCTUnwrap(HiddenPageRule(url: url, network: [
+            "https://tiles.example", "https://*.maps.example", "http://localhost:8080", "https://render",
+        ]))
+        for reached in ["https://tiles.example/1/2.png", "https://tiles.example:443/x", "https://TILES.example/",
+                        "https://a.maps.example/", "https://a.b.maps.example/", "http://localhost:8080/",
+                        "https://localhost:8080/"] {
+            XCTAssertEqual(rule.access(reached, method: "GET"), .network, reached)
+        }
+        XCTAssertEqual(rule.access("https://tiles.example/", method: "POST"), .network, "as a policy source allows")
+        for refused in ["http://tiles.example/", "https://tiles.example:8443/", "https://user@tiles.example/",
+                        "https://tiles.example.org/", "https://eviltiles.example/", "https://maps.example/",
+                        "https://amaps.example/", "http://localhost/", "http://localhost:8081/", "http://127.0.0.1:8080/",
+                        "wss://tiles.example/", "ws://localhost:8080/", "ftp://tiles.example/"] {
+            XCTAssertEqual(rule.access(refused, method: "GET"), .refused, refused)
+        }
+        // The page's own host is the service's to answer, whatever the list says.
+        XCTAssertEqual(rule.access("https://render/x", method: "GET"), .own)
+        XCTAssertEqual(rule.access("https://render/x", method: "POST"), .refused)
+        XCTAssertEqual(try XCTUnwrap(HiddenPageRule(url: url)).access("https://tiles.example/", method: "GET"), .refused,
+                       "nothing without a list")
+    }
+
+    func testAnEntryThatIsNoOriginAllowsNothing() {
+        for entry in ["", "*", "https://*", "https://a.example/path", "https://a.example; x", "ws://a.example",
+                      "https://user@a.example", "https://a.example\n", "HTTPS://a.example", "https://[::1]"] {
+            XCTAssertNil(HiddenPageOrigin(entry), entry)
+        }
+    }
+
+    func testTheProxyIsNowhereButForTheAllowedOrigins() throws {
+        XCTAssertEqual(HiddenPageProxy([]), .fixed(bypass: "<-loopback>"))
+        let origins = try ["https://*.maps.example", "http://localhost:8080"].map { try XCTUnwrap(HiddenPageOrigin($0)) }
+        let direct = HiddenPageProxy(origins)
+        XCTAssertEqual(direct, .fixed(bypass: "<-loopback>;https://*.maps.example:443;http://localhost:8080;https://localhost:8080"))
+        XCTAssertEqual(direct.preference["server"], "127.0.0.1:9")
+        // Where the system sends one origin through a proxy, a script says so, and still sends the rest nowhere.
+        let routed = HiddenPageProxy(origins) { $0.host == "maps.example" ? "PROXY proxy.example:3128" : nil }
+        guard case .script(let script) = routed else { return XCTFail("\(routed)") }
+        XCTAssertTrue(script.contains(#"["maps.example",true,"PROXY proxy.example:3128"]"#))
+        XCTAssertTrue(script.contains(#"["localhost",false,"DIRECT"]"#))
+        XCTAssertTrue(script.contains(#"return "PROXY 127.0.0.1:9";"#))
+        XCTAssertEqual(routed.preference["mode"], "pac_script")
+        // A route that could break out of the script's string is not written into it.
+        guard case .script(let safe) = HiddenPageProxy(origins, route: { _ in "PROXY \"];evil()//" }) else { return XCTFail() }
+        XCTAssertFalse(safe.contains("evil"))
+    }
+
+    func testOnlyAnOriginOnThisMachineOrNetworkAsksForIt() throws {
+        for local in ["http://localhost", "https://a.localhost", "https://printer.local", "http://127.0.0.1:8080",
+                      "https://10.1.2.3", "https://192.168.0.4", "https://172.31.0.1", "https://169.254.1.1"] {
+            XCTAssertTrue(try XCTUnwrap(HiddenPageOrigin(local)).isLocal, local)
+        }
+        for other in ["https://tiles.example", "https://localhost.example", "https://8.8.8.8", "https://172.32.0.1",
+                      "https://10.example", "https://127.0.0.1.example"] {
+            XCTAssertFalse(try XCTUnwrap(HiddenPageOrigin(other)).isLocal, other)
+        }
+    }
+
+    func testRequestLimits() {
+        XCTAssertEqual(HiddenPageRule.requestLimit(nil), 5000)
+        XCTAssertEqual(HiddenPageRule.requestLimit(100_000), 100_000)
+        XCTAssertEqual(HiddenPageRule.requestLimit(.max), 200_000)
+        XCTAssertEqual(HiddenPageRule.requestLimit(-1), 0)
+    }
+
+    func testAPageIsPrintedOnlyToANewPDFInTheServicesFolder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("print-" + UUID().uuidString)
+        let folder = root.appendingPathComponent("pages")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent("there.pdf"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link.pdf"),
+                                                   withDestinationURL: root.appendingPathComponent("elsewhere.pdf"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("out"), withDestinationURL: root)
+        let path = folder.path
+        XCTAssertTrue(HiddenPagePrintPath.allows(path + "/a-1_b.pdf", in: path))
+        for refused in ["/a.txt", "/.pdf", "/.hidden.pdf", "/there.pdf", "/link.pdf", "/sub/a.pdf", "/out/a.pdf",
+                        "/../a.pdf", "/sub/../a.pdf", "/./a.pdf", "/missing/a.pdf", "/a.pdf\n"] {
+            XCTAssertFalse(HiddenPagePrintPath.allows(path + refused, in: path), refused)
+        }
+        XCTAssertFalse(HiddenPagePrintPath.allows(root.path + "/a.pdf", in: path))
+        XCTAssertFalse(HiddenPagePrintPath.allows("a.pdf", in: path))
+        XCTAssertFalse(HiddenPagePrintPath.allows(path + "/a.pdf", in: nil), "no folder was named")
+    }
+
+    func testAPrintedPageIsSandboxedFromPrintingItself() {
+        let sandbox = "sandbox allow-scripts allow-same-origin"
+        XCTAssertEqual(HiddenPageRule.unableToPrintItself(["content-type": "text/html"]),
+                       ["content-type": "text/html", "content-security-policy": sandbox])
+        XCTAssertEqual(HiddenPageRule.unableToPrintItself(["Content-Security-Policy": "default-src 'none'"]),
+                       ["Content-Security-Policy": "default-src 'none', " + sandbox])
     }
 
     func testAPageNavigatesToItsDocumentOnceAndNowhereElse() throws {

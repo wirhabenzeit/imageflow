@@ -39,6 +39,7 @@ final class DocumentService {
             }
         }
         channel.answer(EvaluateHiddenPageRequest.self) { await pages.evaluate($0) }
+        channel.answer(PrintHiddenPageRequest.self) { await pages.print($0) }
         channel.answer(CloseHiddenPageRequest.self) {
             pages.close($0.page)
             return HiddenPageClosed()
@@ -51,7 +52,7 @@ final class DocumentService {
         let answer = HiddenPageJob<Result<PageResource, ServiceFailure>>()
         send(PageResourceRequest(page: page, url: url)) { answer.settle($0) }
         let resource = try await answer.value(cancelled: .failure(ServiceFailure(message: "Cancelled."))).get()
-        // Off the main thread: the body is read from disk or decoded.
+        // Off the main thread: an inline body is decoded.
         return try await Task.detached(priority: .userInitiated) { try HiddenPageResponse(resource) }.value
     }
 

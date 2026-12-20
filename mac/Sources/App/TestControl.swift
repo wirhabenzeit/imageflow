@@ -123,13 +123,24 @@ final class TestControl {
         let files = command["files"] as? [String: [String: Any]] ?? [:]
         let request = OpenHiddenPageRequest(page: "probe-" + UUID().uuidString, script: command["script"] as? String ?? "",
             timeoutMs: command["timeoutMs"] as? Int ?? 30_000, maxLength: command["maxLength"] as? Int ?? 100_000,
-            url: command["url"] as? String ?? "")
+            url: command["url"] as? String ?? "", network: command["network"] as? [String],
+            print: command["print"] == nil ? nil : true, maxRequests: command["maxRequests"] as? Int)
         let result = await pages.open(request) { url in
             guard let file = files[url] else { throw ServiceFailure(message: "Not served.") }
             return HiddenPageResponse(status: 200, headers: file["headers"] as? [String: String] ?? [:],
                                       body: Data((file["body"] as? String ?? "").utf8))
         }
+        var printed: HiddenPageReply?
+        if let path = command["print"] as? String, result.failure == nil {
+            printed = await pages.print(PrintHiddenPageRequest(page: request.page, path: path, timeoutMs: 30_000,
+                paperWidthInches: 4, paperHeightInches: 4, scale: 1, preferCSSPageSize: true, printBackground: true))
+        }
         var record = await pages.record()
+        record["printFailure"] = printed?.failure
+        record["printMessage"] = printed?.message
+        // What the app shows: a page must not be able to add to it, say with a print dialog.
+        record["windows"] = NSApp.windows.filter(\.isVisible).count
+        record["modal"] = NSApp.modalWindow != nil || book.window.attachedSheet != nil
         record["page"] = request.page
         record["value"] = result.value
         record["failure"] = result.failure

@@ -65,6 +65,48 @@ export type RenderSession = { secret: string; cookieName: string; renderOrigin: 
 
 /** An answer to a frame's request: the bytes, or the file that holds them. */
 export type FrameResponse = { status: number; headers: Record<string, string> } & ({ body: Buffer } | { path: string });
+/** Answers one request of a page that no server is behind, or refuses it with undefined. */
+export type Serve = (url: URL) => Promise<FrameResponse | undefined>;
+
+/** One render of the book: a Book check's, or a print export's. */
+export type RenderJob = {
+  /** `/render/<id>`, with its view. */
+  path: string;
+  /** The idle budget a waiting render allows (src/render-budget.ts, by render mode). */
+  budget: 'export' | 'check';
+  /** The origins the book's template may reach (ADR 0006). */
+  network: readonly string[];
+  /** What a hidden page of the app is answered from; the service's Chromium asks the render server instead. */
+  serve: Serve;
+};
+export type ReadyStatus = Extract<RenderStatus, { state: 'ready' }>;
+/** The paper a print's caller derives from the ready status, in mm. */
+export type PaperSize = { outputWidth: number; height: number };
+
+/** Where a book's Book check and PDF export render: its ServiceChromium (backend.ts), or the app's hidden pages
+ *  (app-frames.ts). */
+export type BookRenderer = {
+  /** The status the render reports once every picture is drawn or failed: 'ready' with its units and findings,
+   *  'error' with the render's message, or its own timeout error. */
+  renderStatus(job: RenderJob, signal?: AbortSignal): Promise<RenderStatus>;
+  /** The printed PDF of the render: its status once ready (an error status throws, as printBook does), the paper size
+   *  `targetFor` derives from that status, then the bytes Chromium's print pipeline produced at that size. */
+  printPdf(job: RenderJob, signal: AbortSignal | undefined, targetFor: (status: ReadyStatus) => PaperSize):
+    Promise<{ status: ReadyStatus; bytes: Uint8Array }>;
+  close(): Promise<void>;
+};
+
+/** How a book is printed, by both engines; the margins are zero, and there is no header, footer, outline or tag. */
+export const printSettings = { preferCSSPageSize: true, printBackground: true, scale: 1 };
+/** mm as Playwright's `page.pdf` turns them into inches, so that the app's engine gets the very same paper. */
+export const paperInches = (mm: number) => mm * 3.78 / 96;
+/** What an error status, or a ready one, is for a print. */
+export function readyToPrint(status: RenderStatus): ReadyStatus {
+  if (status.state !== 'ready') throw new Error(status.state === 'error' ? status.message : 'The book did not render.');
+  return status;
+}
+export const renderTimedOut = (idleMs: number) =>
+  'Timed out rendering the book: nothing finished drawing for ' + Math.round(idleMs / 1000) + ' s.';
 /** A loaded `view=declarations` page. What it returns is JSON written by a page the template controls. */
 export type DeclarationsFrame = {
   declarations: string;
@@ -76,7 +118,7 @@ export type DeclarationsFrame = {
 /** Where the frames that read a template are made: a book's ServiceChromium, or the app's browser engine
  *  (app-frames.ts). Every request of a frame `serve` answers or refuses. */
 export type DeclarationFrames = {
-  openDeclarations(url: string, serve: (url: URL) => Promise<FrameResponse | undefined>): Promise<DeclarationsFrame>;
+  openDeclarations(url: string, serve: Serve): Promise<DeclarationsFrame>;
   /** Starts the engine ahead of the first frame, where that takes a while. */
   warm(): void;
   close(): Promise<void>;
@@ -208,8 +250,7 @@ export class ServiceChromium {
     }
   }
 
-  /** The status a render URL reports once every picture is drawn or failed: 'ready' with its units and findings,
-   *  'error' with the render's message, or its own timeout error — the value renderOffscreen waits for in the
+  /** The status a render URL reports (BookRenderer.renderStatus) — the value renderOffscreen waits for in the
    *  Electron app, which the render view publishes as `window.imageflowRenderStatus`. */
   async renderStatus(url: string, session: RenderSession, signal?: AbortSignal): Promise<RenderStatus> {
     return await this.withPage(url, session, signal ?? new AbortController().signal, async (page) => {
@@ -217,22 +258,17 @@ export class ServiceChromium {
     });
   }
 
-  /** The printed PDF of a render URL: its status once ready (an error status throws, as printBook does), the
-   *  paper size the caller's `targetFor` derives from that status, then the bytes Chromium's print pipeline
-   *  produced at that size. */
+  /** The printed PDF of a render URL (BookRenderer.printPdf). */
   async printPdf(url: string, session: RenderSession, signal: AbortSignal | undefined,
-    targetFor: (status: Extract<RenderStatus, { state: 'ready' }>) => { outputWidth: number; height: number },
-  ): Promise<{ status: Extract<RenderStatus, { state: 'ready' }>; bytes: Uint8Array }> {
+    targetFor: (status: ReadyStatus) => PaperSize): Promise<{ status: ReadyStatus; bytes: Uint8Array }> {
     return await this.withPage(url, session, signal ?? new AbortController().signal, async (page) => {
-      const status = await waitForRenderStatus(page, session, signal);
-      if (status.state !== 'ready') throw new Error(status.state === 'error' ? status.message : 'The book did not render.');
+      const status = readyToPrint(await waitForRenderStatus(page, session, signal));
       const target = targetFor(status);
       signal?.throwIfAborted();
       const printed = await page.pdf({
         width: target.outputWidth + 'mm',
         height: target.height + 'mm',
-        preferCSSPageSize: true,
-        printBackground: true,
+        ...printSettings,
         margin: { top: '0mm', right: '0mm', bottom: '0mm', left: '0mm' },
       });
       return { status, bytes: new Uint8Array(printed) };
@@ -246,7 +282,7 @@ export class ServiceChromium {
 
   /** The `view=declarations` page of one template (template-reader.ts), every request of which `serve` answers or
    *  refuses: no server, cookie or network is behind it. */
-  async openDeclarations(url: string, serve: (url: URL) => Promise<FrameResponse | undefined>): Promise<DeclarationsFrame> {
+  async openDeclarations(url: string, serve: Serve): Promise<DeclarationsFrame> {
     const context = await this.newContext({ proxy: { server: nowhere }, serviceWorkers: 'block', acceptDownloads: false });
     let crashed = false;
     let closed = false;
@@ -305,17 +341,17 @@ export class ServiceChromium {
 async function waitForRenderStatus(page: Awaited<ReturnType<BrowserContext['newPage']>>, session: RenderSession,
   signal?: AbortSignal): Promise<RenderStatus> {
   const idleMs = renderIdleMs(session.budget);
-  const rendering: Promise<RenderStatus> = page.evaluate(({ idleMs }) => new Promise((resolve) => {
+  const rendering: Promise<RenderStatus> = page.evaluate(({ idleMs, message }) => new Promise((resolve) => {
     const start = Date.now();
     const activity = () => (window as unknown as { imageflowRenderActivity?: number }).imageflowRenderActivity || 0;
     function check() {
       if (window.imageflowRenderStatus) resolve(window.imageflowRenderStatus);
       else if (Date.now() - Math.max(start, activity()) > idleMs) {
-        resolve({ state: 'error', message: 'Timed out rendering the book: nothing finished drawing for ' + Math.round(idleMs / 1000) + ' s.' });
+        resolve({ state: 'error', message });
       } else setTimeout(check, 50);
     }
     check();
-  }), { idleMs });
+  }), { idleMs, message: renderTimedOut(idleMs) });
   if (!signal) return await rendering;
   const cancelled = new Promise<RenderStatus>((_, reject) => {
     const abort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Cancelled.'));

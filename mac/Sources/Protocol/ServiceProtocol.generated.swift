@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 2
+    static let version = 3
 }
 
 struct BookHistory: Codable, Equatable {
@@ -327,6 +327,7 @@ struct PhotoLocatorEntry: Codable, Equatable {
 
 struct HelloResult: Codable, Equatable {
     let protocolVersion: Int
+    var printFolder: String? = nil
 }
 
 struct OpenedBook: Codable, Equatable {
@@ -852,6 +853,23 @@ struct OpenHiddenPageRequest: ServiceRequest {
     let timeoutMs: Int
     let maxLength: Int
     let url: String
+    var network: [String]? = nil
+    var print: Bool? = nil
+    var maxRequests: Int? = nil
+}
+
+struct PrintHiddenPageRequest: ServiceRequest {
+    typealias Reply = HiddenPageReply
+    static let operation = "printHiddenPage"
+    static let concernsBook = false
+    let page: String
+    let path: String
+    let timeoutMs: Int
+    let paperWidthInches: Double
+    let paperHeightInches: Double
+    let scale: Double
+    let preferCSSPageSize: Bool
+    let printBackground: Bool
 }
 
 struct EvaluateHiddenPageRequest: ServiceRequest {

@@ -50,7 +50,11 @@ import { bundledFontNames } from '../../desktop/fonts';
 import { finishBookPdf, printTarget, savePdf } from '../../desktop/export-pdf';
 import { errorMessage, inPhotoTurn, serviceContext } from './context';
 import type { BookHost, BookShare, ContextOptions } from './context';
+import { pageOrigin } from './app-frames';
 import type { AppFrames } from './app-frames';
+import { readyToPrint } from './chromium';
+import type { BookRenderer, RenderJob, Serve } from './chromium';
+import { rewriteRenderBody } from './render-rewrite.mjs';
 import { createTemplateReader, templateFault } from './template-reader';
 import type { TemplateReader } from './template-reader';
 import { createProjectWorkspace } from './workspace';
@@ -136,8 +140,10 @@ type RenderSnapshot = {
   };
 };
 
-type BackendResult = { status: number; headers: Record<string, string>; body: Buffer };
-type RenderInit = { method?: string; headers?: Record<string, string>; body?: Buffer };
+type BackendResult = { status: number; headers: Record<string, string>; body: Buffer; path?: string };
+/** `byPath`: a photo is answered with the file that holds it (`path`), its bytes left unread (`body` is empty): the
+ *  app's hidden pages read it themselves. */
+type RenderInit = { method?: string; headers?: Record<string, string>; body?: Buffer; byPath?: boolean };
 
 /** What the service tells the app unasked: a long job's stage progress while it runs, then the finished export's
  *  staged PDF and findings or the finished authoring check's report, and a change of the book from outside. */
@@ -180,8 +186,9 @@ export type BookOptions = {
   edit?: string;
   /** How templates are read. Tests that need none pass one that reads none, and start no Chromium. */
   templates?: TemplateReader;
-  /** The app's hidden pages, where it hosts them: templates are read there, not in the service's Chromium. */
-  app?: Pick<AppFrames, 'frames'>;
+  /** The app's hidden pages, where it hosts them: templates are read, and the Book check and PDF export render,
+   *  there, not in the service's Chromium. */
+  app?: Pick<AppFrames, 'frames' | 'renderer'>;
 };
 
 export type BackendOptions = BookOptions & Pick<ContextOptions, 'userData'>;
@@ -236,9 +243,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   };
   // Where the book's template is read: the app's hidden pages, or a headless Chromium of the service's, which starts
   // while the book loads, as the first sidebar state needs it. The service's own long jobs (print export, authoring
-  // check) have theirs, started on first use. The browsers are the process's; the pages this book opens are its own.
+  // check) render the same way, in pages or a browser started on first use. The browsers are the process's; the pages
+  // this book opens are its own.
   const templateFrames = app?.frames() ?? host.templateChromium();
-  const serviceChromium = host.serviceChromium();
+  const renderer: BookRenderer = app?.renderer() ?? chromiumRenderer(host.serviceChromium());
   const templates = reader ?? createTemplateReader({ chromium: templateFrames, dist });
   if (!reader) templateFrames.warm();
   let loaded: OpenProject;
@@ -439,6 +447,17 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   activate(session.book);
   // Watched from the moment the book was read, so edits made while the app is still starting are not missed.
   watcher.watch(session.book.folder);
+
+  /** The service's own Chromium as the renderer: it asks the render server, with the session's cookie. */
+  function chromiumRenderer(chromium: ReturnType<BookHost['serviceChromium']>): BookRenderer {
+    const session = ({ budget, network }: RenderJob) =>
+      ({ secret: renderSecret, cookieName: renderCookie, renderOrigin, budget, network });
+    return {
+      renderStatus: (job, signal) => chromium.renderStatus(renderOrigin + job.path, session(job), signal),
+      printPdf: (job, signal, targetFor) => chromium.printPdf(renderOrigin + job.path, session(job), signal, targetFor),
+      close: () => chromium.close(),
+    };
+  }
 
   function originsFor(book: OpenProject) {
     return network.get(book.templateHash ?? '') ?? [];
@@ -2027,11 +2046,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         const id = randomUUID();
         renders.set(id, { id, book, mode: 'export', pictureSession: makePictureSession(book) });
         try {
-          const url = renderOrigin + '/render/' + id + (surface === 'cover' ? '?view=cover' : '');
           exportReport(surface === 'cover' ? 'Rendering cover…' : 'Rendering spreads…');
           let target: ReturnType<typeof printTarget> | undefined;
-          const { status, bytes } = await serviceChromium.printPdf(url,
-            { secret: renderSecret, cookieName: renderCookie, renderOrigin, budget: 'export', network: originsFor(book) }, job.signal,
+          const { status, bytes } = await renderer.printPdf(
+            renderJob(id, surface === 'cover' ? '?view=cover' : '', 'export', originsFor(book)), job.signal,
             (ready) => { target = printTarget(ready, surface); return target; });
           job.signal.throwIfAborted();
           const { bytes: finished, warnings, errors } =
@@ -2117,10 +2135,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         const id = randomUUID();
         renders.set(id, { id, book: snapshot, mode: 'export', pictureSession: makePictureSession(snapshot) });
         try {
-          const status = await serviceChromium.renderStatus(renderOrigin + '/render/' + id + '?view=check',
-            { secret: renderSecret, cookieName: renderCookie, renderOrigin, budget: 'check', network: originsFor(snapshot) }, signal);
-          if (status.state !== 'ready') throw new Error(status.message ?? 'The book did not render.');
-          return { status: status as Extract<RenderStatus, { state: 'ready' }> };
+          return { status: readyToPrint(await renderer.renderStatus(renderJob(id, '?view=check', 'check', originsFor(snapshot)), signal)) };
         } finally {
           renders.delete(id);
         }
@@ -2206,6 +2221,38 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const origin = editorOriginValue || editorOrigin || 'http://127.0.0.1';
     const policy = renderPolicy(productionCsp, originsFor(snapshot.book)) + '; frame-ancestors ' + origin + "; base-uri 'self'";
     return { policy, snapshot };
+  }
+
+  const renderJob = (id: string, view: string, budget: RenderJob['budget'], network: readonly string[]): RenderJob =>
+    ({ path: '/render/' + id + view, budget, network, serve: serveRender(id) });
+
+  // What a render's hidden page is answered from (app-frames.ts): the built app and this render's own routes, by the
+  // code that answers them for the render server (fetchRender) and rewritten as editor-server.mjs does. No server, no
+  // session secret and no other render are behind it.
+  function serveRender(id: string): Serve {
+    const own = new RegExp('^/render/' + id + '(?:/(?:data|template-preview|template/.+|'
+      + '(?:turned/\\d+m?/)?(?:photo|proof-photo|thumb)/[\\w-]+(?:/\\d+)?))?$');
+    return async (url) => {
+      if (url.origin !== pageOrigin) return undefined;
+      const snapshot = renders.get(id);
+      if (!snapshot) return undefined;
+      const asset = /^\/assets\/([A-Za-z0-9_-][A-Za-z0-9._-]*)$/.exec(url.pathname);
+      if (asset) {
+        const path = join(dist, 'assets', asset[1]);
+        if (!(await stat(path).catch(() => undefined))?.isFile()) return undefined;
+        return { status: 200, path, headers: { 'x-content-type-options': 'nosniff',
+          'content-type': contentTypesByExt[extname(path).toLowerCase()] ?? 'application/octet-stream' } };
+      }
+      // Template files are named by the template's hash, where it has one (renderData).
+      const hash = snapshot.book.templateHash;
+      if (!own.test(url.pathname) && !(hash && url.pathname.startsWith('/render/' + hash + '/template/'))) return undefined;
+      const response = await backend.fetchRender('imageflow://render' + url.pathname + url.search, { byPath: true });
+      const headers: Record<string, string> = { ...response.headers, 'x-content-type-options': 'nosniff' };
+      if (response.path) return { status: response.status, headers, path: response.path };
+      // The render app's document is served as it is, as the render server does.
+      return { status: response.status, headers, body: url.pathname === '/render/' + id ? response.body
+        : rewriteRenderBody(url.pathname, headers['content-type'] ?? '', response.body, { editorOrigin, renderOrigin: pageOrigin }) };
+    };
   }
 
   const backend = {
@@ -2521,10 +2568,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         const width = size && rendition === 'export' ? Number(size) : undefined;
         const priority = rendition === 'preview' ? 0 : 1;
         const file = await queuedPhotoFile(photo, rendition, width, priority, orientation);
-        const bytes = await readFile(file);
-        return result(200, bytes, {
-          'content-type': contentTypesByExt[extname(file).toLowerCase()] ?? 'image/jpeg',
-        });
+        const headers = { 'content-type': contentTypesByExt[extname(file).toLowerCase()] ?? 'image/jpeg' };
+        if (init.byPath) return { status: 200, headers, body: Buffer.alloc(0), path: file };
+        return result(200, await readFile(file), headers);
       }
       if (resource === 'template-preview') {
         const declared = url.searchParams.get('path') ?? '';
@@ -2559,7 +2605,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     checkJob?.abort();
     // The pages first: a template still loading in a frame (up to its 30 s limit) fails at once when its context
     // goes, so the reader's close does not wait for it while the lock and the work folder are still held.
-    await Promise.all([templateFrames.close(), serviceChromium.close()]).catch(() => {});
+    await Promise.all([templateFrames.close(), renderer.close()]).catch(() => {});
     await templates.close().catch(() => {});
     const settledWithin = (work: Promise<unknown>, ms: number) => Promise.race([
       work.then(() => true, () => true),
