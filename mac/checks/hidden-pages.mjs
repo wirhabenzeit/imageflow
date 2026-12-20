@@ -165,13 +165,13 @@ async function reference(folder) {
   await build({ bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'warning', outfile: bundle,
     stdin: { resolveDir: resolve('.'), loader: 'ts', contents: `
       export { createTemplateReader } from './mac/service/template-reader';
-      export { ServiceChromium, SharedChromium } from './mac/service/chromium';
+      export { playwrightPages } from './mac/service/chromium';
       export { loadProject } from './desktop/project';` } });
-  const { createTemplateReader, ServiceChromium, SharedChromium, loadProject } = await import(pathToFileURL(bundle).href);
-  const browser = new SharedChromium('shell');
-  const frames = new ServiceChromium(browser);
+  const { createTemplateReader, playwrightPages, loadProject } = await import(pathToFileURL(bundle).href);
+  const browser = playwrightPages();
+  const frames = browser.frames();
   const seen = {};
-  const reader = createTemplateReader({ dist: resolve('dist'), chromium: {
+  const reader = createTemplateReader({ dist: resolve('dist'), frames: {
     async openDeclarations(url, serve) {
       const frame = await frames.openDeclarations(url, serve);
       seen.declarations = frame.declarations;
@@ -318,7 +318,7 @@ try {
   assert.deepEqual(reached, []);
 
   // The template repaired, it is read again, and the app quits with the pages closed a moment ago still being let go.
-  // (With the looping template still in place quitting is refused, as with the service's Chromium: saving fails.)
+  // (With the looping template still in place quitting is refused, as with Playwright's Chromium: saving fails.)
   const tried = (await records()).pages.map(({ page: id }) => id);
   await writeFile(source, sound + '\n// repaired\n');
   await until('the repaired template to be read', async () => (await records()).pages.some(({ page: id, url, replies }) =>

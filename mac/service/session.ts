@@ -53,10 +53,17 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   let refreshPending = false;
   let lastRevision: string | undefined;
   let greeted = false;
-  // Whether the app's `hello` said it hosts hidden pages.
-  let hostsPages = false;
+  // Whose pages run template code (pages.ts): the app's, where its `hello` says it has them. Chosen by the first hello
+  // for as long as the service runs; nothing else is answered before it, so no job needs a page before the choice.
+  let hostsPages: boolean | undefined;
   const appFrames = createAppFrames((operation, params) => channel.request(operation, params));
   let appGone = false;
+  // A command that waits for the editor's page to show a sheet gives up once the app is gone: the page went with it,
+  // and showing a sheet holds nothing to save. Otherwise the book stays locked until the worker stops waiting.
+  let loseApp!: () => void;
+  const appLost = new Promise<never>((_, reject) => { loseApp = () => reject(new Error('The app closed the channel.')); });
+  appLost.catch(() => {});
+  const onPage = <T>(shown: Promise<T>) => Promise.race([appLost, shown]);
   let cleaning: Promise<void> | undefined;
   // Settles once `openBook` has either a backend to close or has failed: closing waits for it, so a signal that arrives
   // while the book is being opened cannot leave its writer lock half taken.
@@ -278,7 +285,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   const handlers: ServiceHandlers = {
     async hello({ protocolVersion: theirs, hiddenPages }) {
       greeted = theirs === protocolVersion;
-      hostsPages = greeted && hiddenPages === true;
+      if (greeted) hostsPages ??= hiddenPages === true;
       if (!greeted) {
         throw new Error('ImageFlow and its document service do not match: the app speaks protocol version ' + theirs
           + ' and the service version ' + protocolVersion + '. Install ImageFlow again, or rebuild it.');
@@ -304,17 +311,17 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     openSheet: onBook(async ({ sheet }: { sheet: number }) => {
       requireSheet(sheet);
       if (!mounted) {
-        await editor!.ready(sheet);
+        await onPage(editor!.ready(sheet));
         mounted = true;
         refreshPending = false;
       } else {
         // A sidebar mutation or a disk reload has already changed the mounted page's data. Refresh the
         // mounted spread on the next open without replaying the mutation or selecting an unrelated spread.
         if (refreshPending) {
-          await editor!.reload(lastRevision);
+          await onPage(editor!.reload(lastRevision));
           refreshPending = false;
         }
-        await editor!.select(sheet);
+        await onPage(editor!.select(sheet));
       }
       active = sheet;
       return { sheet };
@@ -348,7 +355,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       if (ids && ids.length && ids.every((entry): entry is string => typeof entry === 'string')) sheets = ids;
       const revision = typeof value.id === 'string' ? value.id : undefined;
       if (revision) lastRevision = revision;
-      if (mounted && active !== undefined) await editor!.select(active);
+      if (mounted && active !== undefined) await onPage(editor!.select(active));
       // The mounted live frame still shows the previous revision, but no sheet is active to re-select:
       // the next open must reload it first.
       else if (mounted) refreshPending = true;
@@ -485,6 +492,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     /** stdin has ended: nobody is left to answer or to tell. A running export is cancelled. */
     disconnect() {
       appGone = true;
+      loseApp();
       channel.close();
     },
     /** Settles when the commands received so far have been worked through. */

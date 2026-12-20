@@ -36,8 +36,9 @@ function start() {
   worker.stderr.setEncoding('utf8');
   worker.stderr.on('data', (chunk) => { stderr += chunk; });
   const exited = new Promise((resolve) => worker.on('exit', (code, signal) => { workers.delete(worker); resolve({ code, signal }); }));
-  const hello = connect(worker, { diagnostics: () => stderr }).open().catch(() => undefined);
-  return { worker, hello, exited, stderr: () => stderr };
+  const client = connect(worker, { diagnostics: () => stderr });
+  const hello = client.open().catch(() => undefined);
+  return { worker, client, hello, exited, stderr: () => stderr };
 }
 
 async function opened() {
@@ -77,6 +78,16 @@ try {
   next.worker.stdin.end();
   await next.exited;
   assert.equal(await locked(), false);
+
+  // The app can be gone while a sheet still waits for its page, which then never comes: nothing is unsaved, so the
+  // book is free at once, not when the service stops waiting for the app (10 s).
+  const waiting = await opened();
+  void waiting.client.request('openSheet', { sheet: 0 }).catch(() => {});
+  const gone = Date.now();
+  waiting.worker.stdin.end();
+  assert.deepEqual(await waiting.exited, { code: 0, signal: null });
+  assert.ok(Date.now() - gone < 5000, 'the service waited ' + (Date.now() - gone) + ' ms for a sheet nobody shows');
+  assert.equal(await locked(), false, 'a sheet still opening left the lock');
 
   // The app can be gone before the book is open.
   const early = start();

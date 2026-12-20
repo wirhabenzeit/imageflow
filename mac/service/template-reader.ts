@@ -1,11 +1,11 @@
 // What the document service knows about a book's template: its declarations and the names it gives the sheets. The
 // compiled template.js is code from whoever made the book, so this process never evaluates it (#538). It runs in a
-// hidden frame of the service's Chromium (chromium.ts), in the render app the editor's own frames use (src/render.tsx,
-// `view=declarations`), and only plain data comes back, which is checked here like any other input from the book.
+// hidden frame of a browser (pages.ts: the app's, or Playwright's), in the render app the editor's own frames use
+// (src/render.tsx, `view=declarations`), and only plain data comes back, which is checked here like any other input from
+// the book.
 //
 // The frame's page is not served by any server: every request it makes is answered below, from the built app and this
-// one book, and all others are refused. It holds no session secret and reaches nothing of the service. Where the app
-// hosts hidden pages, the frame is one of those instead (app-frames.ts), asked and answered the same way.
+// one book, and all others are refused. It holds no session secret and reaches nothing of the service.
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -19,8 +19,8 @@ import { formatSchema } from '../../src/format';
 import { parameterSchema } from '../../src/parameters';
 import { identifier } from '../../src/project';
 import type { TemplateInfo } from '../../src/desktop';
-import { TemplateTimeout } from './chromium';
-import type { DeclarationFrames, DeclarationsFrame, FrameResponse } from './chromium';
+import { TemplateTimeout } from './pages';
+import type { DeclarationFrames, DeclarationsFrame, FrameResponse } from './pages';
 
 export type TemplateReader = {
   /** The declarations of the book's template for the book's format. */
@@ -121,7 +121,7 @@ export function readTitles(json: string, book: OpenProject): Record<string, stri
 
 type Frame = { id: string; page: DeclarationsFrame; info: TemplateInfo };
 
-export function createTemplateReader({ chromium, dist }: { chromium: Pick<DeclarationFrames, 'openDeclarations'>; dist: string }): TemplateReader {
+export function createTemplateReader({ frames: browser, dist }: { frames: Pick<DeclarationFrames, 'openDeclarations'>; dist: string }): TemplateReader {
   // Frames kept for the sheet names of later revisions, least recently used first, by template hash and format.
   const frames = new Map<string, Promise<Frame>>();
   const maxFrames = 3;
@@ -162,7 +162,7 @@ export function createTemplateReader({ chromium, dist }: { chromium: Pick<Declar
       const bytes = book.assets.files.get(path);
       return bytes && reply(Buffer.from(bytes), assetTypes[extname(path).toLowerCase()] ?? 'application/octet-stream');
     };
-    const page = await chromium.openDeclarations(origin + '/render/' + id + '?view=declarations', serve);
+    const page = await browser.openDeclarations(origin + '/render/' + id + '?view=declarations', serve);
     try {
       return { id, page, info: readDeclarations(page.declarations) };
     } catch (error) {

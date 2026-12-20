@@ -8,7 +8,7 @@ import type { OpenProject } from '../desktop/project';
 import { createAppFrames } from '../mac/service/app-frames';
 import type { AskApp } from '../mac/service/app-frames';
 import { createNodeBackend } from '../mac/service/backend';
-import { TemplateTimeout } from '../mac/service/chromium';
+import { TemplateTimeout } from '../mac/service/pages';
 import { createSession } from '../mac/service/session';
 import { createTemplateReader, maxReply, templateFault } from '../mac/service/template-reader';
 import { mm, printFormat } from '../src/format';
@@ -106,7 +106,7 @@ test('a page is served the built app and its own book’s template, and nothing 
     served = true;
     return declared;
   });
-  const reader = createTemplateReader({ chromium: app.frames(), dist });
+  const reader = createTemplateReader({ frames: app.frames(), dist });
   assert.equal((await reader.info(book())).spreads.one.label, 'Scripted');
   assert.equal(served, true);
   await reader.close();
@@ -119,7 +119,7 @@ test('a kept page names the sheets of later revisions, and takes its book’s va
     scripts.push(script);
     return op === 'openHiddenPage' ? declared : { value: JSON.stringify({ named: 'May', other: 'not in this book' }) };
   });
-  const reader = createTemplateReader({ chromium: app.frames(), dist });
+  const reader = createTemplateReader({ frames: app.frames(), dist });
   const loaded = book();
   loaded.texts = JSON.parse('{"__proto__":{"a":1}}');
   assert.deepEqual(await reader.titles(loaded), { named: 'May' });
@@ -133,12 +133,12 @@ test('a kept page names the sheets of later revisions, and takes its book’s va
   await assert.rejects(app.resource(asked[0].params.page, 'https://render/assets/render-1.js'), /no such resource/);
 });
 
-test('what the app answers for a page becomes the same kind of failure as the service’s Chromium has', async (t) => {
+test('what the app answers for a page becomes the same kind of failure as Playwright’s pages have', async (t) => {
   const { dist, book } = await fixture(t);
   const failing = async (reply: Reply) => {
     let next: Reply = reply;
     const host = scripted(() => next);
-    const reader = createTemplateReader({ chromium: host.app.frames(), dist });
+    const reader = createTemplateReader({ frames: host.app.frames(), dist });
     const loaded = book();
     const error = await reader.info(loaded).then(() => assert.fail('nothing was refused'), (error: Error) => error);
     next = declared;
@@ -186,7 +186,7 @@ test('sheet names that do not come in time, or whose renderer ends, lose the pag
   for (const [failure, expected] of [['timeout', /Timed out naming the sheets/], ['crashed', /gave no answer/]] as const) {
     let next: Reply = { failure };
     const host = scripted((op) => (op === 'openHiddenPage' ? declared : next));
-    const reader = createTemplateReader({ chromium: host.app.frames(), dist });
+    const reader = createTemplateReader({ frames: host.app.frames(), dist });
     const loaded = book();
     await assert.rejects(reader.titles(loaded), (error: Error) => expected.test(error.message) && !templateFault(error));
     assert.equal(host.closed().length, 1);
@@ -221,7 +221,7 @@ test('closing a book’s pages fails what waits for them, leaves other books’,
 
     answer = false;
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const reader = createTemplateReader({ chromium: host.app.frames(), dist });
+    const reader = createTemplateReader({ frames: host.app.frames(), dist });
     const unanswered = assert.rejects(reader.info(book()), /did not answer/);
     // The reader stats no file and waits for nothing before it asks; the timer is set by the next turn.
     await new Promise((done) => setImmediate(done));

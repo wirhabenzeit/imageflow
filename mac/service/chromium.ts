@@ -1,29 +1,29 @@
-// The document service's own headless Chromium (Playwright, the same build the app's checks drive): the render
-// origin's book views print to PDF and answer authoring checks here, and the book's template is read here
-// (template-reader.ts), in plain Node — the role Electron's hidden BrowserWindow plays for desktop/export.ts and
-// desktop/preview.ts. Kept for the service's lifetime once launched.
+// The pages of a host that has none of its own (pages.ts): the headless checks, the unit tests and the WebKit build. A
+// headless Chromium installed outside the app, driven by Playwright, started on first use and kept for the service's
+// lifetime. The book's template is read in it, and its book views print to PDF and answer authoring checks there, in
+// plain Node — the role Electron's hidden BrowserWindow plays for desktop/export.ts and desktop/preview.ts. Where the
+// app hosts hidden pages, this file is never loaded (context.ts).
 //
 // Every page here runs the book's template: code from whoever made the book. It gets what Electron's render windows get
 // and no more: the sandbox, no popups, no network beyond what a trusted template may reach (ADR 0006), and no WebRTC
 // around that (desktop/network-gate.ts).
 //
-// The bundle keeps npm packages external, so playwright-core resolves from the repository's node_modules at
-// runtime; the browser binary comes from Playwright's cache (~/Library/Caches/ms-playwright) or
-// PLAYWRIGHT_CHROMIUM_EXECUTABLE, exactly as mac/checks/service.mjs finds it.
+// The bundle keeps npm packages external, so playwright-core resolves from the repository's node_modules at runtime,
+// where it is imported only to launch; the browser binary comes from PLAYWRIGHT_CHROMIUM_EXECUTABLE or Playwright's
+// cache (~/Library/Caches/ms-playwright), exactly as mac/checks/service.mjs finds it.
 import { access, readdir } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
 import type { Browser, BrowserContext, BrowserContextOptions } from 'playwright-core';
 import { renderIdleMs } from '../../src/render-budget';
 import type { RenderStatus } from '../../src/desktop';
-import type { RenderProject } from '../../src/project';
+import { declarationsLoadMs, declarationsTimeout, printSettings, readyToPrint, renderTimedOut, reportDeclarations,
+  titlesMs, within } from './pages';
+import type { BookRenderer, DeclarationFrames, DeclarationsFrame, PageHost, PaperSize, ReadyStatus, RenderJob,
+  RenderServer, Serve } from './pages';
 
 // A proxy that is not there (the discard port, as desktop/network-gate.ts `nowhere`): whatever a page sends to it fails.
 const nowhere = 'http://127.0.0.1:9';
-/** How long a template may take to load in its frame, and to name the sheets. */
-export const declarationsLoadMs = 30_000;
-export const titlesMs = 15_000;
 // WebRTC goes through the proxy or not at all. Chromium's two builds (full and headless shell) read one spelling each.
 const webrtc = ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
 
@@ -37,7 +37,7 @@ const builds: Record<ChromiumBuild, { folder: RegExp; paths: string[][] }> = {
     .map((arch) => [arch, 'chrome-headless-shell']) },
 };
 
-/** The Chromium the service drives, if this machine has one: the build asked for, else the full one. */
+/** The Chromium to drive, if this machine has one: the build asked for, else the full one. */
 async function chromiumExecutable(build: ChromiumBuild): Promise<string | undefined> {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE) return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
   // The account's own home too: a check runs the service with a temporary HOME, and Chromium is installed in the real one.
@@ -63,93 +63,8 @@ async function chromiumExecutable(build: ChromiumBuild): Promise<string | undefi
  *  template may reach. */
 export type RenderSession = { secret: string; cookieName: string; renderOrigin: string; budget: 'export' | 'check'; network: readonly string[] };
 
-/** An answer to a frame's request: the bytes, or the file that holds them. */
-export type FrameResponse = { status: number; headers: Record<string, string> } & ({ body: Buffer } | { path: string });
-/** Answers one request of a page that no server is behind, or refuses it with undefined. `upload` is what a page
- *  sends, which only a preview's page does. */
-export type Serve = (url: URL, upload?: { body: Buffer; type: string }) => Promise<FrameResponse | undefined>;
-
-/** One render of the book: a Book check's, or a print export's. */
-export type RenderJob = {
-  /** `/render/<id>`, with its view. */
-  path: string;
-  /** The idle budget a waiting render allows (src/render-budget.ts, by render mode). */
-  budget: 'export' | 'check';
-  /** The origins the book's template may reach (ADR 0006). */
-  network: readonly string[];
-  /** What a hidden page of the app is answered from; the service's Chromium asks the render server instead. */
-  serve: Serve;
-};
-export type ReadyStatus = Extract<RenderStatus, { state: 'ready' }>;
-/** The paper a print's caller derives from the ready status, in mm. */
-export type PaperSize = { outputWidth: number; height: number };
-
-/** Where a book's Book check and PDF export render: its ServiceChromium (backend.ts), or the app's hidden pages
- *  (app-frames.ts). */
-export type BookRenderer = {
-  /** The status the render reports once every picture is drawn or failed: 'ready' with its units and findings,
-   *  'error' with the render's message, or its own timeout error. */
-  renderStatus(job: RenderJob, signal?: AbortSignal): Promise<RenderStatus>;
-  /** The printed PDF of the render: its status once ready (an error status throws, as printBook does), the paper size
-   *  `targetFor` derives from that status, then the bytes Chromium's print pipeline produced at that size. */
-  printPdf(job: RenderJob, signal: AbortSignal | undefined, targetFor: (status: ReadyStatus) => PaperSize):
-    Promise<{ status: ReadyStatus; bytes: Uint8Array }>;
-  close(): Promise<void>;
-};
-
-/** How a book is printed, by both engines; the margins are zero, and there is no header, footer, outline or tag. */
-export const printSettings = { preferCSSPageSize: true, printBackground: true, scale: 1 };
-/** mm as Playwright's `page.pdf` turns them into inches, so that the app's engine gets the very same paper. */
-export const paperInches = (mm: number) => mm * 3.78 / 96;
-/** What an error status, or a ready one, is for a print. */
-export function readyToPrint(status: RenderStatus): ReadyStatus {
-  if (status.state !== 'ready') throw new Error(status.state === 'error' ? status.message : 'The book did not render.');
-  return status;
-}
-export const renderTimedOut = (idleMs: number) =>
-  'Timed out rendering the book: nothing finished drawing for ' + Math.round(idleMs / 1000) + ' s.';
-/** A loaded `view=declarations` page. What it returns is JSON written by a page the template controls. */
-export type DeclarationsFrame = {
-  declarations: string;
-  titles(data: RenderProject): Promise<string>;
-  alive(): boolean;
-  close(): Promise<void>;
-};
-
-/** Where the frames that read a template are made: a book's ServiceChromium, or the app's browser engine
- *  (app-frames.ts). Every request of a frame `serve` answers or refuses. */
-export type DeclarationFrames = {
-  openDeclarations(url: string, serve: Serve): Promise<DeclarationsFrame>;
-  /** Starts the engine ahead of the first frame, where that takes a while. */
-  warm(): void;
-  close(): Promise<void>;
-};
-
-/** The template did not finish loading in time. */
-export class TemplateTimeout extends Error {}
-export const declarationsTimeout = () =>
-  new TemplateTimeout('Timed out loading the template: it did not finish within ' + declarationsLoadMs / 1000 + ' s.');
-
-/** Run in a declarations page once it is ready or has failed: what is read of it. Passed to the page as source. */
-export const reportDeclarations = () => {
-  const status = window.imageflowRenderStatus;
-  return JSON.stringify(window.imageflowSheetTitles ? { info: window.imageflowTemplate }
-    : status?.state === 'error' ? { error: status.message, issue: status.declarationIssues?.[0] }
-      : { error: 'The template did not load.' });
-};
-
-/** `work`, unless it takes longer than `ms`: template code can loop for ever. */
-export async function within<T>(work: Promise<T>, ms: number, failure: Error): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(failure), ms); })]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** One headless Chromium for every book of the process (context.ts), started on first use. A book drives it through
- *  a ServiceChromium of its own. */
+/** One headless Chromium of one build for every book of the process, started on first use. A book drives it through a
+ *  ServiceChromium of its own. */
 export class SharedChromium {
   private browser?: Browser;
   private launch?: Promise<Browser>;
@@ -165,15 +80,17 @@ export class SharedChromium {
     if (this.browser) { this.browser = undefined; this.launch = undefined; }
     if (!this.launch) {
       this.launch = (async () => {
-        const executablePath = await chromiumExecutable(this.build);
         try {
+          const { chromium } = await import('playwright-core');
+          const executablePath = await chromiumExecutable(this.build);
           // Signals are the service's own (worker.mjs): Playwright's handlers would exit the process before the book's
           // writer lock is released. The browser ends with the pipe to it.
           return await chromium.launch({ headless: true, chromiumSandbox: true, args: webrtc,
             handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, ...(executablePath ? { executablePath } : {}) });
         } catch (error) {
-          throw new Error('The document service could not start its headless Chromium for rendering (install it with'
-            + ' `npx playwright-core install chromium`): ' + (error instanceof Error ? error.message : String(error)));
+          throw new Error('This build has no browser of its own for template code, and the document service could not'
+            + ' start Playwright’s Chromium (install it with `npx playwright-core install chromium`): '
+            + (error instanceof Error ? error.message : String(error)));
         }
       })();
       this.launch.catch(() => { if (this.launch) this.launch = undefined; });
@@ -205,7 +122,7 @@ const closeContext = (context: BrowserContext) =>
 
 /** One book's use of a shared browser. Every page lives in a browser context of its own, so books share the process
  *  and nothing else; closing this closes the book's contexts, which fails its running jobs, and leaves other books'. */
-export class ServiceChromium {
+export class ServiceChromium implements DeclarationFrames {
   private readonly contexts = new Set<BrowserContext>();
   private closed = false;
 
@@ -276,11 +193,6 @@ export class ServiceChromium {
     });
   }
 
-  /** Starts the shared browser ahead of the first page that needs it. */
-  warm() {
-    if (!this.closed) this.shared.warm();
-  }
-
   /** The `view=declarations` page of one template (template-reader.ts), every request of which `serve` answers or
    *  refuses: no server, cookie or network is behind it. */
   async openDeclarations(url: string, serve: Serve): Promise<DeclarationsFrame> {
@@ -333,6 +245,42 @@ export class ServiceChromium {
     this.closed = true;
     await Promise.all([...this.contexts].map(closeContext));
   }
+}
+
+/** The host of a service whose app has no pages (context.ts). */
+export function playwrightPages(): PageHost & { close(): Promise<void> } {
+  // One pair for all books, each started when a book first needs it.
+  const template = new SharedChromium('shell');
+  const service = new SharedChromium();
+  return {
+    frames() {
+      // Started while the book loads, as the first sidebar state needs its template.
+      template.warm();
+      return new ServiceChromium(template);
+    },
+    renderer(server: () => RenderServer): BookRenderer {
+      const book = new ServiceChromium(service);
+      // The pages ask the render server, with the session's cookie.
+      const visit = ({ path, budget, network }: RenderJob) => {
+        const { origin, secret, cookieName } = server();
+        return { url: origin + path, session: { secret, cookieName, renderOrigin: origin, budget, network } };
+      };
+      return {
+        renderStatus(job, signal) {
+          const { url, session } = visit(job);
+          return book.renderStatus(url, session, signal);
+        },
+        printPdf(job, signal, targetFor) {
+          const { url, session } = visit(job);
+          return book.printPdf(url, session, signal, targetFor);
+        },
+        close: () => book.close(),
+      };
+    },
+    async close() {
+      await Promise.all([template.close(), service.close()]);
+    },
+  };
 }
 
 /** Waits while the book makes progress: every picture has its own timeout, so the job gives up only when nothing
