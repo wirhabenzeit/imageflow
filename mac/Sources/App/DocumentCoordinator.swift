@@ -78,6 +78,8 @@ struct DocumentCoordinator {
     /// sidebar edit — the live sheet finishes first, then the command goes out — and while it waits, selections only
     /// update `requested`. The window controller owns the queue and sends the command itself (`.requestBookChange`).
     var bookChangeQueued = false
+    /// The service is loading the book again after a change outside the app, its template with it (`bookChanged`).
+    var bookLoading = false
     /// The live editor must finish and the requested sheet open again, although `active` may already name it: the
     /// book changed outside the app and what it shows is not known to be that sheet (`sheetsChanged`).
     private var reopen = false
@@ -309,6 +311,13 @@ struct DocumentCoordinator {
     }
 
     private mutating func closingEffects(sidebarBusy: Bool, layoutBusy: Bool) -> [Effect] {
+        // While the book loads, a sheet opens only once its template has, however long that takes. It holds nothing
+        // to save, since the sheet before it finished first, so closing does not wait for it. An edit that waits is
+        // different: sent now it would meet the sheet still opening and be refused, and so lost; it waits as before.
+        if bookLoading && pending?.action == .open && !sidebarBusy && !layoutBusy {
+            pending = nil
+            active = nil
+        }
         guard pending == nil, !capturing else { return [] }
         if !failed {
             if sidebarBusy {

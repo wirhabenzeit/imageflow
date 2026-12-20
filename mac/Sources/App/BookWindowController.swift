@@ -1270,6 +1270,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The book changed outside the app and the service loads it again (`bookChanged`). The page in the live
     /// editor follows by itself, so the live sheet stays unless its sheet moved or went.
     private func bookChanged(_ change: BookChanged) {
+        coordinator.bookLoading = change.building == true
         if let error = change.error {
             report(error)
             NSSound.beep()

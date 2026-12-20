@@ -81,6 +81,7 @@ node mac/run.mjs
 node mac/checks/assets.mjs
 node mac/checks/import.mjs
 node mac/checks/sidebar.mjs
+node mac/checks/broken-template.mjs
 ```
 
 CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
@@ -171,6 +172,9 @@ book are watched where they are; photos of Apple Photos and Lightroom Classic ar
   the one now in its place opens.
 - A book that does not load (a half-written `project.json`, say) shows why in the status bar and keeps the last good
   sheets; other sheets cannot open until it loads again.
+- A template that fails to load, or is still loading, does not keep the window from closing or the app from quitting:
+  only a save that fails does. Saved edits answer without the template, with the sheets' last names or their layouts'
+  IDs.
 - A sheet edit chosen before the manifests changed outside is refused ("The book changed…"), since its sheet index
   may name another sheet now. Undo and Redo start over, as in Electron.
 
