@@ -312,8 +312,9 @@ struct DocumentCoordinator {
 
     private mutating func closingEffects(sidebarBusy: Bool, layoutBusy: Bool) -> [Effect] {
         // While the book loads, a sheet opens only once its template has, however long that takes. It holds nothing
-        // to save, since the sheet before it finished first, so closing does not wait for it.
-        if bookLoading && pending?.action == .open {
+        // to save, since the sheet before it finished first, so closing does not wait for it. An edit that waits is
+        // different: sent now it would meet the sheet still opening and be refused, and so lost; it waits as before.
+        if bookLoading && pending?.action == .open && !sidebarBusy && !layoutBusy {
             pending = nil
             active = nil
         }

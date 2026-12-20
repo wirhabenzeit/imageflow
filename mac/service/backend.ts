@@ -611,12 +611,12 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // the same way.
   async function sheetIds(saved: OpenProject): Promise<string[]> {
     const book = await shown(saved);
-    let available = !!book.project.cover || coverListed;
+    let available = coverListed;
     try {
       const { info } = await loadTemplateInfo(book);
       const pages = pageSequence(book.project.spreads.map((spread) => layoutFootprint(spread, info.spreads)), info.format).count;
       available = coverListed = coverAvailable(book.project, info, pages) && !!book.project.cover;
-    } catch { /* a book whose template will not load keeps its cover entry */ }
+    } catch { /* a book whose template will not load keeps the list it had: a saved cover its format does not offer stays out */ }
     return [...(available ? ['.cover'] : []), ...book.project.spreads.map((spread) => spread.id)];
   }
 
@@ -931,8 +931,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // URL that draws every choice's tile in a single page load (render.tsx view=layouts) for the host to capture.
   type LayoutsRequest = { op?: unknown; sheet?: unknown; page?: unknown; definition?: unknown; revision?: unknown };
   // The sheet a sidebar index names: the exterior cover at 0 when the book has one, a spread after it. The cover
-  // without a saved state is a sheet the picker and the inspector cannot describe yet (they name a spread), so it
-  // answers undefined exactly as a sheet beyond the list does.
+  // without a saved state is a sheet the picker and the inspector cannot describe yet (they name a spread); a sheet
+  // beyond the list answers undefined.
   async function sheetAt(saved: OpenProject, sheetIndex: number) {
     const book = await shown(saved);
     const ids = await sheetIds(book);

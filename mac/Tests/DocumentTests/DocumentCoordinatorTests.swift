@@ -256,6 +256,14 @@ final class DocumentCoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.acknowledgeReply(open0.id))
     }
 
+    func testCloseWaitsForAnOpeningSheetWhenAnEditIsQueued() throws {
+        var coordinator = readyCoordinator()
+        coordinator.bookLoading = true
+        let open0 = try open(0, in: &coordinator)
+        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: true), [])
+        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
+    }
+
     func testCloseWhileTheBookLoadsStillFinishesTheLiveSheet() throws {
         var coordinator = readyCoordinator()
         let open0 = try open(0, in: &coordinator)

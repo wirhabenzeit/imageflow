@@ -45,13 +45,13 @@ const faults = {
 const tick = () => new Promise<void>((done) => setImmediate(done));
 type Reply = { id?: number; kind: string; result?: any; error?: { message: string } };
 
-async function app(t: TestContext) {
+async function app(t: TestContext, other: { project?: object; info?: TemplateInfo; ids?: string[] } = {}) {
   const work = await mkdtemp(join(tmpdir(), 'imageflow-template-failure-'));
   const folder = join(work, 'Theirs.imageflow');
   await mkdir(join(folder, 'template'), { recursive: true });
   await writeFile(join(folder, 'template/index.tsx'), 'export default {};\n');
   await writeFile(join(folder, 'project.json'), JSON.stringify({ schemaVersion: 1, title: 'Theirs',
-    template: { id: 'failing', version: '1' }, spreads: [{ id: 'first', definition: 'one' }, { id: 'last', definition: 'one' }] }));
+    template: { id: 'failing', version: '1' }, spreads: [{ id: 'first', definition: 'one' }, { id: 'last', definition: 'one' }], ...other.project }));
   await writeFile(join(folder, 'photos.json'), '{}');
 
   // `fail` makes every later question fail; `hang` leaves those about a book loaded from then on unanswered.
@@ -66,7 +66,7 @@ async function app(t: TestContext) {
       if (hung && !read.has(book.assets)) { waiting(); return await hung; }
       if (fault) throw fault();
       read.add(book.assets);
-      return info;
+      return other.info ?? info;
     },
     titles: async () => ({ first: 'May', last: 'June' }),
     close: async () => {},
@@ -102,7 +102,7 @@ async function app(t: TestContext) {
   await request('hello', { protocolVersion });
   const opened = await request('openBook');
   book = opened.book;
-  assert.deepEqual(opened.sidebar.ids, ['.cover', 'first', 'last'], 'the cover comes from the template’s declarations');
+  assert.deepEqual(opened.sidebar.ids, other.ids ?? ['.cover', 'first', 'last'], 'the cover comes from the template’s declarations');
   return {
     opened, send, request, editor,
     fail: (next: () => Error) => { fault = next; },
@@ -118,6 +118,21 @@ async function app(t: TestContext) {
 
 const names = (sidebar: any) => sidebar.labels.map((label: any) => label.name);
 const nothing = { add: false, duplicate: false, delete: false, up: false, down: false, start: false, end: false };
+
+test('a saved cover that the format does not offer stays out of the list when the template fails', async (t) => {
+  // Kept from another format: the template says the book has no cover here, and its failure must not add one, or
+  // every sheet after it would be counted one off.
+  const { coverFormats: _, ...coverless } = info as unknown as Record<string, unknown>;
+  const book = await app(t, { project: { cover: { definition: 'plain', params: {}, boxes: {}, elements: {} } },
+    info: coverless as unknown as TemplateInfo, ids: ['first', 'last'] });
+  await book.request('openSheet', { sheet: 1 });
+  book.fail(faults['a template that loops']);
+  await book.request('reloadBook');
+  const finished = await book.request('finishSheet', { sheet: 1 });
+  assert.deepEqual(finished.sidebar.ids, ['first', 'last']);
+  assert.equal(finished.sheet, 1);
+  assert.match(finished.preview, /spread=last$/);
+});
 
 for (const [what, fault] of Object.entries(faults)) {
   test('a finish after a save answers, and keeps the sheet list, with ' + what, async (t) => {
