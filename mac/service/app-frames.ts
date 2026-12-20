@@ -1,5 +1,5 @@
-// The app's own browser engine in place of the service's Chromium, for reading a book's template (template-reader.ts)
-// and for its Book check and PDF export (backend.ts); everything above is the same with either. The app runs each job
+// The app's own browser engine as the service's pages (pages.ts), for reading a book's template (template-reader.ts)
+// and for its Book check and PDF export (backend.ts). The app runs each job
 // in a hidden page that can reach nothing: it asks for every resource the page requests (`pageResource`), which is
 // answered here from what is served for that page and refused otherwise. So the service stays the only one that knows
 // the book, and nothing is served over a network.
@@ -18,8 +18,8 @@ import type { AppOperation, AppParams, AppResult, ServiceResult } from '../../sr
 import type { RenderStatus } from '../../src/desktop';
 import { renderIdleMs } from '../../src/render-budget';
 import { declarationsLoadMs, declarationsTimeout, paperInches, printSettings, readyToPrint, renderTimedOut,
-  reportDeclarations, titlesMs, within } from './chromium';
-import type { BookRenderer, DeclarationFrames, RenderJob, Serve } from './chromium';
+  reportDeclarations, titlesMs, within } from './pages';
+import type { BookRenderer, DeclarationFrames, RenderJob, Serve } from './pages';
 import { maxReply } from './template-reader';
 
 export type AskApp = <K extends AppOperation>(operation: K, params: AppParams<K>) => Promise<AppResult<K>>;
@@ -58,7 +58,7 @@ const renderRequests = 100_000;
 const maxStatus = 32 * 1024 * 1024;
 // The render app starts on this host name (src/main.tsx). Nothing resolves it: the page's requests are answered here.
 export const pageOrigin = 'https://render';
-// As the service's Chromium waits for it (chromium.ts): the render app publishes the one or the other when ready.
+// As Playwright's pages wait for it (chromium.ts): the render app publishes the one or the other when ready.
 const loadScript = 'new Promise((done) => { const look = () => window.imageflowSheetTitles || window.imageflowRenderStatus'
   + ' ? done((' + reportDeclarations + ')()) : setTimeout(look, 20); look(); })';
 // The render's status, or after a while how long nothing has started or finished drawing. The service keeps the idle
@@ -133,7 +133,7 @@ export function createAppFrames(ask: AskApp) {
           id: page,
           alive: () => alive,
           close,
-          /** The value of one job, or an error of the kind the service's Chromium would have thrown. */
+          /** The value of one job, or an error of the kind Playwright's pages throw (chromium.ts). */
           async job(reply: Promise<Reply>, timeoutMs: number, failures: Failures) {
             const unanswered = new Error('The app did not answer about the page.');
             // Raced inside the limit, so that closing the page also ends its timer, which would hold the process open.
@@ -214,7 +214,6 @@ export function createAppFrames(ask: AskApp) {
     frames(): DeclarationFrames {
       const set = pages();
       return {
-        warm() {},
         async openDeclarations(url, serve) {
           const page = set.add(serve);
           const limits = { page: page.id, maxLength: maxReply };
@@ -268,7 +267,7 @@ export function createAppFrames(ask: AskApp) {
             crashed: 'The book did not render: the renderer process of its page ended.',
           };
           const started = Date.now();
-          // Loading the page's document gets the time `page.goto` has in the service's Chromium on top of the budget.
+          // Loading the page's document gets the time `page.goto` has in chromium.ts on top of the budget.
           let timeoutMs = idleMs + 30_000;
           let reply = ask('openHiddenPage', { ...limits, url, timeoutMs, print, network: [...job.network],
             maxRequests: renderRequests });

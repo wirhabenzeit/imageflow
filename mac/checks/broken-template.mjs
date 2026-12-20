@@ -99,7 +99,7 @@ async function check({ name, change, last, error, navigate }) {
     const took = Date.now() - closing;
     assert.equal(code, 0, name + ': the app did not quit cleanly: ' + code);
     assert.ok(took < limitMs, name + ': quitting took ' + took + ' ms');
-    // A sheet still opening keeps the service until it gives up on the app (worker.mjs: 10 s).
+    // The service ends once the app is gone; a write still in flight is given its time first.
     await until('the service to end', () => !running(service), 15_000);
     console.log('Closed with ' + name + ': quit in ' + took + ' ms, the service gone ' + (Date.now() - closing) + ' ms after closing.');
   } finally {

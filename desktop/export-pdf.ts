@@ -1,7 +1,7 @@
 // The Electron-free half of print export: the PDF a Chromium print pipeline produces is checked, boxed and
 // saved by pdf-lib alone. desktop/export.ts keeps the Electron half (the hidden BrowserWindow that renders
-// and prints); the native document service (mac/service/backend.ts) prints the same PDFs through its own
-// headless Chromium and reuses exactly this code, so the two apps box and preflight identically.
+// and prints); the native document service (mac/service/backend.ts) prints the same PDFs in pages of the app's
+// Chromium or, without them, Playwright's, and reuses exactly this code, so the two apps box and preflight identically.
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, rgb } from 'pdf-lib';

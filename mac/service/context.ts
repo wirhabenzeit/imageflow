@@ -1,7 +1,7 @@
 // What the document service holds once per process, however many books it serves (backend.ts opens each book): where
 // machine-local state is (under the desktop app's userData folder, as desktop/main.ts configures it), the source
-// providers and the Lightroom bridge, the panel surfaces this app lacks, the turn to decode a photo and the headless
-// browsers.
+// providers and the Lightroom bridge, the panel surfaces this app lacks, the turn to decode a photo and, where the app
+// has no pages for template code, the browsers that stand in (pages.ts).
 //
 // The desktop modules behind most of these keep them in module variables, so a process has one context at a time, and
 // its userData folder is the process's. After the context closes, another may name another folder; only a write that
@@ -19,7 +19,7 @@ import type { PhotoPriority } from '../../desktop/photos';
 import { setHostWithout } from '../../desktop/host-surfaces';
 import { configurePersistence } from '../../desktop/persistence';
 import { configureSourceAccess } from '../../desktop/source-access';
-import { ServiceChromium, SharedChromium } from './chromium';
+import type { PageHost } from './pages';
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -108,9 +108,9 @@ export type BookHost = {
   /** The bridge the Lightroom provider reads through. */
   lightroom: LightroomBridge;
   join(): BookShare;
-  /** The book's own use of one of the context's two browsers: closing it ends this book's pages and no other's. */
-  templateChromium(): ServiceChromium;
-  serviceChromium(): ServiceChromium;
+  /** Pages for a book whose app has none (chromium.ts): the same browsers for all books, loaded when first asked for, so
+   *  that a service with the app's pages never loads Playwright. */
+  playwright(): Promise<PageHost>;
 };
 
 type Closable = { close(): Promise<void> };
@@ -140,9 +140,7 @@ export function serviceContext<Options, Book extends Closable>(open: (host: Book
   // (`book.without`), the status pass (backend.ts), and the embedded page (editor-server.mjs hands it to the bridge) agree.
   setHostWithout(['picker-components']);
   const lightroom = registerSourceProviders(resolve(userData));
-  // One pair for all books, each started when a book first needs it. A book's template is read in the headless shell
-  // and its export and check run in the full build (chromium.ts).
-  const browsers = { template: new SharedChromium('shell'), service: new SharedChromium() };
+  let playwright: Promise<PageHost & Closable> | undefined;
 
   type Opened = Book & { readonly handle: string };
   const books = new Map<string, Opened>();
@@ -162,8 +160,7 @@ export function serviceContext<Options, Book extends Closable>(open: (host: Book
   function host(handle: string): BookHost {
     return {
       lightroom,
-      templateChromium: () => new ServiceChromium(browsers.template),
-      serviceChromium: () => new ServiceChromium(browsers.service),
+      playwright: () => playwright ??= import('./chromium').then(({ playwrightPages }) => playwrightPages()),
       join() {
         // Not again beside an open book: configuring source access drops the approvals it has read.
         if (!joined) {
@@ -207,7 +204,7 @@ export function serviceContext<Options, Book extends Closable>(open: (host: Book
       // Another context may be made from here on: the browsers are this one's own, and the bridge takes turns.
       openContext = undefined;
       releaseStateFolder();
-      await Promise.all([browsers.template.close(), browsers.service.close()]).catch(() => {});
+      await playwright?.then((pages) => pages.close()).catch(() => {});
     })();
   }
 

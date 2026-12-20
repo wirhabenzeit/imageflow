@@ -253,7 +253,7 @@ test('the photo decoded next is the most urgent one waiting, whichever book aske
   assert.equal(await inPhotoTurn(1, async () => 'next'), 'next');
 });
 
-// The rest wait out real timeouts or start the service's Chromium: they run with IMAGEFLOW_TEST_FULL=1 (nightly), the
+// The rest wait out real timeouts or start Playwright's Chromium: they run with IMAGEFLOW_TEST_FULL=1 (nightly), the
 // ones with Chromium after `npm run build`.
 const nightly = { skip: process.env.IMAGEFLOW_TEST_FULL === '1' ? false : 'runs in the nightly suite' };
 

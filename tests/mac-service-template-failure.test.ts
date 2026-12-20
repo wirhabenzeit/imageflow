@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { createNodeBackend } from '../mac/service/backend';
-import { TemplateTimeout } from '../mac/service/chromium';
+import { TemplateTimeout } from '../mac/service/pages';
 import { createSession } from '../mac/service/session';
 import type { SessionEditor } from '../mac/service/session';
 import { readDeclarations } from '../mac/service/template-reader';

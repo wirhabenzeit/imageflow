@@ -9,8 +9,9 @@ import { PDFDocument } from 'pdf-lib';
 import { createAppFrames, inlineBody, printTimeoutMs, renderPollMs } from '../mac/service/app-frames';
 import type { AskApp } from '../mac/service/app-frames';
 import { createNodeBackend } from '../mac/service/backend';
-import { paperInches, ServiceChromium, SharedChromium } from '../mac/service/chromium';
-import type { RenderJob, Serve } from '../mac/service/chromium';
+import { ServiceChromium, SharedChromium } from '../mac/service/chromium';
+import { paperInches } from '../mac/service/pages';
+import type { RenderJob, Serve } from '../mac/service/pages';
 import { createSession } from '../mac/service/session';
 import { mm, pdfPoints, printFormat, resolveFormat } from '../src/format';
 import { renderIdleMs } from '../src/render-budget';
@@ -18,7 +19,7 @@ import { appOperations, protocolVersion, serviceOperations } from '../src/servic
 
 // The Book check and PDF export in the native app's hidden pages (mac/service/app-frames.ts), with an app that only
 // answers from a script: what the service asks of it, what it serves to a render's page, what it does with each
-// answer, and that without such an app it renders in its own Chromium. No browser is started.
+// answer, and that without such an app it renders in Playwright's Chromium. No browser is started.
 
 type Asked = { op: string; params: any };
 type Reply = { value?: string; failure?: 'timeout' | 'crashed' | 'closed' | 'too-large' | 'failed'; message?: string };
@@ -119,7 +120,7 @@ test('a large body goes by a file of the page’s own, which goes with the page'
   assert.equal(existsSync(folder), false);
 });
 
-test('a print is asked for into the service’s folder, with the service’s Chromium’s settings', async (t) => {
+test('a print is asked for into the service’s folder, with Playwright’s print settings', async (t) => {
   let printed = '';
   const host = scripted(async (op, params) => {
     if (op !== 'printHiddenPage') return status(ready());
@@ -349,7 +350,7 @@ test('cancelling an export closes its page, and the next one succeeds', async (t
   assert.ok((await service.request('exportBook')).result.token);
 });
 
-test('without an app that hosts pages, the check renders in the service’s Chromium', async (t) => {
+test('without an app that hosts pages, the check renders in Playwright’s Chromium', async (t) => {
   const work = await mkdtemp(join(tmpdir(), 'imageflow-hidden-fallback-'));
   let backend: Awaited<ReturnType<typeof createNodeBackend>> | undefined;
   t.after(async () => {

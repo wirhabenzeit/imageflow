@@ -22,10 +22,11 @@ test('the document service holds nothing that evaluates a template', async () =>
     const source = await readFile(join(service, name), 'utf8');
     assert.doesNotMatch(source, /ImageFlowRuntime|ImageFlowReact|ImageFlowJSX/, name + ' installs the renderer\'s globals');
     assert.doesNotMatch(source, /node:vm|\beval\(|new Function\b/, name + ' evaluates source');
-    // The service imports its own two modules by name, and the embedded page its live editor: a book's file is never
-    // imported.
+    // The service imports its own modules and Playwright by name, and the embedded page its live editor: a book's file is
+    // never imported.
     const own: Record<string, string[]> = { 'worker.mjs': ['pathToFileURL(backendBundle).href', "'./editor-server.mjs'"],
-      'editor-bridge.js': ["new URL(basePath + '__imageflow/live-editor.mjs', location.origin"] };
+      'editor-bridge.js': ["new URL(basePath + '__imageflow/live-editor.mjs', location.origin"],
+      'context.ts': ["'./chromium'"], 'chromium.ts': ["'playwright-core'"] };
     const imported = [...source.matchAll(/(?<![\w.])(?<!typeof )import\(/g)].map((match) => source.slice(match.index + match[0].length));
     assert.equal(imported.length, own[name]?.length ?? 0, name + ' imports something at run time');
     imported.forEach((rest, index) => assert.ok(rest.startsWith(own[name][index]), name + ' imports ' + rest.slice(0, 60)));
@@ -38,7 +39,7 @@ test('the document service holds nothing that evaluates a template', async () =>
   assert.deepEqual(bundled.filter((path) => /(^|\/)src\/(template|text-assignments|render)\.tsx?$/.test(path)), []);
 });
 
-// The rest start the service's Chromium: they run with IMAGEFLOW_TEST_FULL=1 (nightly), after `npm run build`.
+// The rest start Playwright's Chromium: they run with IMAGEFLOW_TEST_FULL=1 (nightly), after `npm run build`.
 const nightly = { skip: process.env.IMAGEFLOW_TEST_FULL === '1' ? false : 'runs in the nightly suite' };
 const exists = (path: string) => stat(path).then(() => true, () => false);
 

@@ -1,5 +1,5 @@
 // The Book check and PDF export in the app's hidden pages (mac/service/app-frames.ts, Editor/CEF/HiddenPage.inc),
-// against the same service rendering in its Playwright Chromium, which it does without an app that hosts pages:
+// against the same service rendering in Playwright’s Chromium, which it does without an app that hosts pages:
 // - the starter book's check report is the same, and so is its exported PDF: pages, boxes, fonts, pictures and every
 //   pixel at 150 dpi;
 // - an export cancelled while it renders or prints leaves no file, one whose renderer is killed fails at once, and
@@ -51,7 +51,7 @@ async function until(what, read, ok = Boolean, timeout = 120000, interval = 150)
   throw new Error('Timed out waiting for ' + what + ': ' + JSON.stringify(value)?.slice(0, 2000));
 }
 
-// The service as the headless checks run it: it says nothing of hidden pages, so it renders in its own Chromium.
+// The service as the headless checks run it: it says nothing of hidden pages, so it renders in Playwright’s Chromium.
 async function withPlaywright(out) {
   await mkdir(out, { recursive: true });
   const worker = spawn(process.execPath, [resolve('mac/service/worker.mjs'), join(out, 'edits')],
@@ -203,7 +203,7 @@ const results = {};
 let child;
 try {
   results.playwright = await withPlaywright(join(dir, 'playwright'));
-  console.log('The service’s Chromium exported the starter book in ' + results.playwright.ms + ' ms.');
+  console.log('Playwright’s Chromium exported the starter book in ' + results.playwright.ms + ' ms.');
 
   // The app keeps only what it shows of a report: the service's own lines say all of it.
   const sent = join(dir, 'sent.jsonl');
@@ -365,7 +365,7 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
   const code = await Promise.race([exited, sleep(30000, 'still running')]);
   assert.equal(code, 0, 'the app did not quit cleanly: ' + code);
   await assert.rejects(stat(printFolder), 'the service removes its folder');
-  console.log('Rendering passed: the same check report and PDF as the service’s Chromium, cancel, a killed renderer, '
+  console.log('Rendering passed: the same check report and PDF as Playwright’s Chromium, cancel, a killed renderer, '
     + 'the network allow-list and printing.');
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {

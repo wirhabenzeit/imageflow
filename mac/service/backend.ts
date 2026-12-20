@@ -51,9 +51,8 @@ import { finishBookPdf, printTarget, savePdf } from '../../desktop/export-pdf';
 import { errorMessage, inPhotoTurn, serviceContext } from './context';
 import type { BookHost, BookShare, ContextOptions } from './context';
 import { pageOrigin } from './app-frames';
-import type { AppFrames } from './app-frames';
-import { readyToPrint } from './chromium';
-import type { BookRenderer, RenderJob, Serve } from './chromium';
+import { readyToPrint } from './pages';
+import type { PageHost, RenderJob, Serve } from './pages';
 import { rewriteBundle, rewriteRenderBody } from './render-rewrite.mjs';
 import { createTemplateReader, templateFault } from './template-reader';
 import type { TemplateReader } from './template-reader';
@@ -187,8 +186,8 @@ export type BookOptions = {
   /** How templates are read. Tests that need none pass one that reads none, and start no Chromium. */
   templates?: TemplateReader;
   /** The app's hidden pages, where it hosts them: templates are read, and the Book check and PDF export render,
-   *  there, not in the service's Chromium. */
-  app?: Pick<AppFrames, 'frames' | 'renderer'>;
+   *  there. Without them they run in Playwright's Chromium (pages.ts). */
+  app?: PageHost;
 };
 
 export type BackendOptions = BookOptions & Pick<ContextOptions, 'userData'>;
@@ -224,6 +223,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   if (copied && edit) throw new Error('Choose a book to copy (IMAGEFLOW_BOOK) or to edit in place (IMAGEFLOW_EDIT), not both.');
   const source = copied ? resolve(copied) : undefined;
   if (source && !(await stat(source).catch(() => undefined))?.isDirectory()) throw new Error('IMAGEFLOW_BOOK is not a book folder: ' + source);
+  // Where this book's template runs, chosen here for all of it (pages.ts).
+  const pages = app ?? await host.playwright();
   // The work folder is this service's own, made here; a book it did not create is never inside it (workspace.ts).
   const work = await mkdtemp(join(tmpdir(), 'imageflow-document-service-'));
   let workspace: ProjectWorkspace | undefined;
@@ -241,14 +242,11 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     releaseLock = undefined;
     await release?.().catch((error) => console.error('ImageFlow document service:', errorMessage(error)));
   };
-  // Where the book's template is read: the app's hidden pages, or a headless Chromium of the service's, which starts
-  // while the book loads, as the first sidebar state needs it. The service's own long jobs (print export, authoring
-  // check) render the same way, in pages or a browser started on first use. The browsers are the process's; the pages
-  // this book opens are its own.
-  const templateFrames = app?.frames() ?? host.templateChromium();
-  const renderer: BookRenderer = app?.renderer() ?? chromiumRenderer(host.serviceChromium());
-  const templates = reader ?? createTemplateReader({ chromium: templateFrames, dist });
-  if (!reader) templateFrames.warm();
+  // The pages this book opens are its own; closing the book closes them. The service's long jobs (print export,
+  // authoring check) render on the same host as the template is read on.
+  const templateFrames = reader ? undefined : pages.frames();
+  const renderer = pages.renderer(() => ({ origin: renderOrigin, secret: renderSecret, cookieName: renderCookie }));
+  const templates = reader ?? createTemplateReader({ frames: templateFrames!, dist });
   let loaded: OpenProject;
   let bookFolder: string;
   let cache: string;
@@ -271,7 +269,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     loaded = await loadProject(bookFolder, cache, false, false, { previews: 'none' });
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
-    await templateFrames.close().catch(() => {});
+    await templateFrames?.close().catch(() => {});
     await shared?.closing();
     if (leaveFolders) await SourceStore.release(bookFolder!).catch(() => {});
     if (releaseLock) await AssetFacts.release(bookFolder!).catch(() => {});
@@ -295,8 +293,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   let activeId = '';
   let editorOrigin = '';
   let renderOrigin = '';
-  // The editor session's secret and cookie name, handed over with the origins: the service's own Chromium renders
-  // carry the cookie the render origin requires.
+  // The editor session's secret and cookie name, handed over with the origins: a render in Playwright's Chromium
+  // carries the cookie the render origin requires.
   let renderSecret = '';
   let renderCookie = '';
   let closed = false;
@@ -447,17 +445,6 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   activate(session.book);
   // Watched from the moment the book was read, so edits made while the app is still starting are not missed.
   watcher.watch(session.book.folder);
-
-  /** The service's own Chromium as the renderer: it asks the render server, with the session's cookie. */
-  function chromiumRenderer(chromium: ReturnType<BookHost['serviceChromium']>): BookRenderer {
-    const session = ({ budget, network }: RenderJob) =>
-      ({ secret: renderSecret, cookieName: renderCookie, renderOrigin, budget, network });
-    return {
-      renderStatus: (job, signal) => chromium.renderStatus(renderOrigin + job.path, session(job), signal),
-      printPdf: (job, signal, targetFor) => chromium.printPdf(renderOrigin + job.path, session(job), signal, targetFor),
-      close: () => chromium.close(),
-    };
-  }
 
   function originsFor(book: OpenProject) {
     return network.get(book.templateHash ?? '') ?? [];
@@ -2648,7 +2635,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     checkJob?.abort();
     // The pages first: a template still loading in a frame (up to its 30 s limit) fails at once when its context
     // goes, so the reader's close does not wait for it while the lock and the work folder are still held.
-    await Promise.all([templateFrames.close(), renderer.close()]).catch(() => {});
+    await Promise.all([templateFrames?.close(), renderer.close()]).catch(() => {});
     await templates.close().catch(() => {});
     const settledWithin = (work: Promise<unknown>, ms: number) => Promise.race([
       work.then(() => true, () => true),

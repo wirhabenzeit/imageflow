@@ -22,8 +22,9 @@ npm run test:mac:headless  # the part that needs no window; it also runs nightly
 
 The first build downloads the CEF binary distribution into `.build/cef` and verifies its checksum.
 
-The document service needs Playwright's Chromium (`npx playwright-core install chromium`) to export and check a book,
-and in the WebKit build and the headless checks also to read its template before it can show the book.
+The CEF build needs no browser outside the app: template code runs in the app's own (see [Template code](#template-code)).
+The WebKit build has none to offer, so it needs Playwright's Chromium (`npx playwright-core install chromium`) to read a
+book's template before it can show the book, and to check and export it. So do the headless checks and the unit tests.
 
 ## Template code
 
@@ -33,13 +34,26 @@ editor's frames use (`view=declarations`), and takes the declarations and sheet 
 The page has no server, session cookie or network: the service answers each of its requests from the built app and the
 one book, and refuses the rest.
 
-In the CEF build the hidden page is the app's own (`service/app-frames.ts`, `Sources/Editor/CEF/HiddenPage.inc`): a
+The service's own jobs that run the template (its declarations and sheet names, the Book check and PDF export) have one
+of two hosts for their pages (`service/pages.ts`), chosen when the app says `hello`:
+
+- **The app's hidden pages**, in the CEF build. The service then never loads Playwright, and the app starts, looks for
+  and needs no other browser: `checks/one-browser.mjs` holds that none is started, and
+  `tests/mac-service-one-browser.test.ts` that Playwright is not even loaded.
+- **A Chromium outside the app**, driven by Playwright (`service/chromium.ts`), for hosts that have no pages: the
+  headless checks, the unit tests and the WebKit build. The WebKit build is a development variant and bundles no browser,
+  so it needs this one (`npx playwright-core install chromium`, or name a Chromium in
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`). Without it a book does not open, and the message says so.
+
+In the CEF build the hidden page (`service/app-frames.ts`, `Sources/Editor/CEF/HiddenPage.inc`) is a
 windowless browser in a request context of its own, held in memory, whose renderer can be ended alone. The app asks the
 service for each resource (`pageResource`), runs the service's script in the page within a deadline and size limit,
-and refuses navigation, popups, downloads, dialogs, permissions and printing. `checks/hidden-pages.mjs` drives it. The
-WebKit build has no such pages; there, as in the headless checks, the page is one of the service's Chromium. The frames
-that export and check the book run in the service's Chromium, sandboxed, with no popups, no WebRTC around the proxy and,
-unless the template is a trusted one with declared origins, no network but the render origin.
+and refuses navigation, popups, downloads, dialogs, permissions and printing. `checks/hidden-pages.mjs` and
+`checks/rendering.mjs` drive it. The second compares the app's PDF with one from Playwright's Chromium and passes only
+when that browser is near the app's Chromium version (build 1255 does; the build this repository pins, 1200, differs in
+fonts and pixels): point `PLAYWRIGHT_CHROMIUM_EXECUTABLE` at the full browser, not the headless shell. In Playwright's Chromium the pages are sandboxed too, with no popups, no WebRTC around
+the proxy and, unless the template is a trusted one with declared origins, no network but the render origin (the
+declarations page: no network at all).
 `tests/mac-service-template-isolation.test.ts` fails if the service evaluates template code again.
 
 Previews run the template as well. In the CEF build each sheet preview and each batch of the layout picker's tiles is
@@ -146,8 +160,8 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
-| `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and the headless browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `app-frames.ts` and `chromium.ts` (the template in the app's hidden pages or a headless Chromium; export and check in the latter), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `sandbox.mjs` tries to get out of the CEF one. |
+| `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one. |
 | `Tests` | Swift unit tests of the canvas, caches and navigation rule (`swift test --package-path mac`). |
 
 ## Editing a book in place
@@ -161,7 +175,8 @@ path left in the environment, so a check or a plain run never writes a real book
   `~/Library/Application Support/ImageFlow/persistence` (the released app and a development run of Electron share it;
   one started with `--user-data-dir` does not). Approvals of linked originals are shared too (`source-access`).
 - Quitting the app, closing the service's stdin, or SIGINT, SIGTERM or SIGHUP finishes the live editor, waits for
-  running writes, closes the book and releases the lock.
+  running writes, closes the book and releases the lock. An app that is gone while a sheet was still opening is not
+  waited for.
 - Nothing is copied or removed: the service writes what the desktop app would write into a book (its manifests, imported
   files, `assets-meta.json`). Its cache and source cache stay in its own temporary workspace.
 
