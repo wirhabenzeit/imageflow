@@ -53,10 +53,13 @@ namespace {
 // Pages from their start until CEF has closed their browser. The set is what keeps a page alive.
 NSMutableSet<IFHiddenPage *> *gHiddenPages = nil;
 
-// How long a closed page's request context is kept. Chromium lets go of a renderer only after its browser has closed,
-// later still for one that looped or was killed, and a context released before then takes its browser context along
-// while the renderer's host still points at it: the app then crashes (checks/hidden-pages.mjs).
-constexpr int64_t kIFHPContextLinger = 10 * NSEC_PER_SEC;
+// Chromium calls the handlers below from the middle of its own work on a browser. Closing that browser, or letting go
+// of the last reference to its request context, from inside such a call pulls the browser out from under Chromium and
+// crashes the app (checks/hidden-pages.mjs: the unserved document and the killed renderer). Both wait for the call to
+// return: they run in a later turn of the main queue.
+void IFHPAfterCallback(dispatch_block_t work) {
+  dispatch_async(dispatch_get_main_queue(), work);
+}
 
 template <class T> void IFHPRelease(T *object) {
   if (object) object->base.release(&object->base);
@@ -308,10 +311,11 @@ struct IFHPRequestHandler : IFHPObject<IFHPRequestHandler, cef_request_handler_t
                                           cef_termination_status_t status, int code, const cef_string_t *) {
       IFHPRef<cef_browser_t> ownedBrowser(browser);
       IFHiddenPage *page = of(self)->page;
-      if (page) {
-        page->_delegate.gone(@"crashed", [NSString stringWithFormat:@"The page's renderer ended (status %d, code %d).",
-                                                                  static_cast<int>(status), code]);
-      }
+      if (!page) return;
+      NSString *message = [NSString stringWithFormat:@"The page's renderer ended (status %d, code %d).",
+                                                     static_cast<int>(status), code];
+      // The delegate closes the page.
+      IFHPAfterCallback(^{ page->_delegate.gone(@"crashed", message); });
     };
   }
   ~IFHPRequestHandler() { requests->cef.base.release(&requests->cef.base); }
@@ -376,8 +380,10 @@ struct IFHPLoad : IFHPObject<IFHPLoad, cef_load_handler_t> {
       IFHiddenPage *page = of(self)->page;
       // After the document arrived, an error is a navigation that was refused: the page stays.
       if (!page || page->_committed || !frame->is_main(frame) || ![IFHPString(url) isEqualToString:page->_url]) return;
-      page->_delegate.gone(@"failed", [NSString stringWithFormat:@"The page did not load (%d %@).",
-                                                                 static_cast<int>(code), IFHPString(text)]);
+      NSString *message = [NSString stringWithFormat:@"The page did not load (%d %@).",
+                                                     static_cast<int>(code), IFHPString(text)];
+      // The delegate closes the page.
+      IFHPAfterCallback(^{ page->_delegate.gone(@"failed", message); });
     };
   }
 };
@@ -709,8 +715,8 @@ bool IFHiddenPagesLeft() {
   _browser = nullptr;
   if (cef_request_context_t *context = _context) {
     _context = nullptr;
-    // Not released once CEF is shutting down, which takes every context with it; quitting does not wait for this.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kIFHPContextLinger), dispatch_get_main_queue(), ^{
+    // This runs inside on_before_close. Not released once CEF is shutting down, which takes every context with it.
+    IFHPAfterCallback(^{
       if (gCEFInitialized && !gCEFStopping) IFHPRelease(context);
     });
   }

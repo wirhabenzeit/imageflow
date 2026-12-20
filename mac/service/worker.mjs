@@ -167,6 +167,10 @@ process.on('uncaughtException', (error) => {
   void stop(1);
 });
 process.stdout.on('error', () => {});
+// Whoever read the app's stderr may be gone (the app crashed, or a check that piped it ended). Without this, the
+// failed write is itself an uncaught exception, whose report fails the same way: a loop at full CPU that also kept
+// the clean-up from ever finishing.
+process.stderr.on('error', () => {});
 
 await readLines(process.stdin, (line) => session.receive(line));
 // The app is gone once stdin ends. A command still running (a finish waiting for a page that no longer answers)

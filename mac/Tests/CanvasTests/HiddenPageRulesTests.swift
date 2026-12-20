@@ -99,12 +99,17 @@ final class HiddenPageRulesTests: XCTestCase {
         let thrown = reply(#"{"result":{"type":"object","subtype":"error","value":{}},"exceptionDetails":{"text":"Uncaught","exception":{"description":"Error: no"}}}"#)
         XCTAssertEqual(thrown.failure, "failed")
         XCTAssertEqual(thrown.message, "Error: no")
+        // What the wrapper answers for a script that threw: the start of the error's text.
+        let caught = reply(#"{"result":{"type":"object","value":{"error":"Error: no\n    at <anonymous>:1:7"}}}"#)
+        XCTAssertEqual(caught.failure, "failed")
+        XCTAssertEqual(caught.message, "Error: no\n    at <anonymous>:1:7")
     }
 
     func testTheWrappedScriptHoldsTheLimit() {
         let script = HiddenPageEvaluation.wrap("'a' // ends in a comment", maxLength: 7)
         XCTAssertTrue(script.contains("'a' // ends in a comment\n)"), "a trailing comment does not swallow the wrapper")
         XCTAssertTrue(script.contains("value.length <= 7 ? value : value.length"))
+        XCTAssertTrue(script.contains("catch (error)") && script.contains(".slice(0, 2000)"), "a thrown error comes back cut short")
         XCTAssertGreaterThanOrEqual(HiddenPageEvaluation.maxBytes(maxLength: 7), 7 * 6)
     }
 }

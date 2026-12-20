@@ -95,18 +95,34 @@ extension HiddenPageReply {
 
 /// A job's script and its result, as DevTools' Runtime.evaluate carries them.
 enum HiddenPageEvaluation {
-    /// The script, wrapped so that the page itself answers a value over the limit with its length alone. The page
-    /// could get round this, so `maxBytes` is what the app holds it to.
+    /// The script, wrapped so that the page itself answers a value over the limit with its length alone, and an
+    /// error with the start of its text alone: DevTools would send what the page throws at any size, and the app
+    /// would hold it all before it could refuse it. The page could get round this, so `maxBytes` is what the app
+    /// holds it to.
     static func wrap(_ script: String, maxLength: Int) -> String {
-        "(async () => { const value = await (\(script)\n); return typeof value !== 'string' ? null"
-            + " : value.length <= \(maxLength) ? value : value.length; })()"
+        "(async () => { try { const value = await (\(script)\n); return typeof value !== 'string' ? null"
+            + " : value.length <= \(maxLength) ? value : value.length; }"
+            + " catch (error) { try { return { error: String((error && error.stack) || error).slice(0, \(maxError)) }; }"
+            + " catch { return { error: 'The script failed.' }; } } })()"
     }
+
+    /// How much of a thrown error's text is kept.
+    static let maxError = 2000
 
     /// The most bytes the result of a value within the limit takes: a code unit is at most six in JSON (`\u0000`).
     static func maxBytes(maxLength: Int) -> Int { maxLength * 6 + 4096 }
 
     private struct Result: Decodable {
         struct Value: Decodable { var value: String? }
+        var result: Value
+    }
+
+    /// What the wrapper answers for a script that threw.
+    private struct Thrown: Decodable {
+        struct Value: Decodable {
+            struct Caught: Decodable { var error: String }
+            var value: Caught
+        }
         var result: Value
     }
 
@@ -128,7 +144,10 @@ enum HiddenPageEvaluation {
         guard let outcome = try? decoder.decode(Outcome.self, from: json) else { return .failed("The page's result cannot be read.") }
         // First: a thrown error comes with a value too, an empty object.
         if let exception = outcome.exceptionDetails {
-            return .failed(String((exception.exception?.description ?? exception.text ?? "The script failed.").prefix(2000)))
+            return .failed(String((exception.exception?.description ?? exception.text ?? "The script failed.").prefix(maxError)))
+        }
+        if outcome.result?.type == "object", let thrown = (try? decoder.decode(Thrown.self, from: json))?.result.value.error {
+            return .failed(String(thrown.prefix(maxError)))
         }
         // A number is the length of a value the page found too long.
         if outcome.result?.type == "number" { return .tooLarge }

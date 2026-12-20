@@ -254,6 +254,14 @@ try {
   assert.equal((await probe('"x".repeat(200)', { maxLength: 100 })).failure, 'too-large');
   assert.equal((await probe('"x".repeat(100)', { maxLength: 100 })).value, 'x'.repeat(100));
   assert.match((await probe('(() => { throw new Error("broken on purpose"); })()')).message, /broken on purpose/);
+  // An error's text is the page's to choose: only its start comes back, whatever its size.
+  const huge = await probe('(() => { throw new Error("y".repeat(50000000)); })()');
+  assert.equal(huge.failure, 'failed');
+  assert.ok(huge.message.length <= 2000, 'a thrown error came back at ' + huge.message.length + ' characters');
+  // A page whose own document is not served fails; it used to take the app down.
+  const unserved = await probe('"never"', { files: {} });
+  assert.equal(unserved.failure, 'failed');
+  assert.match(unserved.message, /did not load/);
 
   // A page that loops is ended at its deadline, its process with it; one whose renderer is killed, at once.
   const busy = () => renderers().filter(({ cpu }) => cpu > 50);
