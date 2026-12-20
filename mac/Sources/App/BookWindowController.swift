@@ -334,7 +334,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
         }
         let run = { [weak self] in
-            self?.runBookChange("source", extra: ["op": "remove", "keys": ids.map { Self.assetKey(kind, $0) }])
+            self?.runBookChange(.source) { RemoveSourcesRequest(sheet: $0, keys: ids.map { Self.assetKey(kind, $0) }) }
         }
         guard !placed.isEmpty else { run(); return }
         let alert = NSAlert()
@@ -354,7 +354,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard kind != .photo else { return }
         askForName(title: "Rename", message: "Enter a new name for “\(currentName)”.", initial: currentName, button: "Rename") { [weak self] name in
             guard name != currentName else { return }
-            self?.runBookChange("source", extra: ["op": "rename", "key": Self.assetKey(kind, id), "name": name])
+            self?.runBookChange(.source) { RenameSourceRequest(sheet: $0, key: Self.assetKey(kind, id), name: name) }
         }
     }
 
@@ -363,11 +363,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func createText() {
         askForName(title: "New Text", message: "Name the new text.", initial: "", button: "Create") { [weak self] name in
             let file = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ".md", with: "", options: [.caseInsensitive, .anchored, .backwards]) + ".md"
-            self?.runBookChange("source", extra: ["op": "new-text", "name": name]) { [weak self] reply in
-                guard reply.error == nil, let text = reply.assets?.texts.first(where: { $0.fileName == file }),
+            self?.runBookChange(.source, completion: { [weak self] result in
+                guard case .success(let reply) = result, let text = reply.assets?.texts.first(where: { $0.fileName == file }),
                       let path = text.originalPath else { return }
                 self?.editText(path: path)
-            }
+            }) { CreateTextRequest(sheet: $0, name: name) }
         }
     }
 
@@ -438,26 +438,68 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     // MARK: - Import and repairs
 
-    /// One import or repair waiting to run: the extras the document service command carries, and what its
-    /// reply must tell (the check's completion; the panel and picker need none). A book change queues exactly
-    /// like a sidebar edit — the live editor finishes first — and the reply carries the strip's fresh state.
+    /// One book change waiting to run: how its command goes out, and who to tell if it never does. A change queues
+    /// exactly like a sidebar edit — the live editor finishes first — and its reply carries the strip's fresh state.
     private struct BookChange {
-        let action: String
-        let extra: [String: Any]
-        var completion: ((ServiceReply) -> Void)?
+        let send: @MainActor (_ sheet: Int) -> Void
+        let abandon: @MainActor (ServiceFailure) -> Void
     }
     private var bookChanges: [BookChange] = []
-    /// The completion of the book-change command in flight, consumed by its reply.
-    private var pendingBookChange: ((ServiceReply) -> Void)?
+    /// Tells the import or repair in flight that it was given up, until its reply arrives.
+    private var abandonPendingBookChange: (@MainActor (ServiceFailure) -> Void)?
 
-    /// Runs a book-changing service command (`import` or `source`) once the live editor has finished. The
-    /// command waits for one already in flight, exactly as the sidebar's edits do.
-    func runBookChange(_ action: String, extra: [String: Any], completion: ((ServiceReply) -> Void)? = nil) {
-        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing else {
-            completion?(ServiceReply(id: nil, error: "The document service is not available."))
+    private static let unavailable = ServiceFailure(message: "The document service is not available.")
+    private var serviceAvailable: Bool { coordinator.ready && !coordinator.isFailed && !coordinator.isClosing }
+
+    /// Runs a book-changing service command (an import or a source repair) once the live editor has finished. The
+    /// command waits for one already in flight, exactly as the sidebar's edits do. `request` makes it for the sheet
+    /// selected when it goes out; `completion` hears how it ended (the check's; the panel and picker need none).
+    func runBookChange<R: ServiceRequest>(_ operation: DocumentCoordinator.Operation,
+                                          completion: (@MainActor (Result<BookEdit, ServiceFailure>) -> Void)? = nil,
+                                          request: @escaping (_ sheet: Int) -> R) where R.Reply == BookEdit {
+        guard serviceAvailable else {
+            completion?(.failure(Self.unavailable))
             return
         }
-        bookChanges.append(BookChange(action: action, extra: extra, completion: completion))
+        queue(BookChange(send: { [weak self] sheet in
+            guard let self else { return }
+            self.abandonPendingBookChange = { completion?(.failure($0)) }
+            self.send(operation, sheet: sheet, request(sheet)) { [weak self] result, _ in
+                guard let self else { return }
+                self.abandonPendingBookChange = nil
+                completion?(result)
+                self.bookChangeReply(result)
+                // The queued next change or the reopened sheet follows.
+                self.advance()
+            }
+        }, abandon: { completion?(.failure($0)) }))
+    }
+
+    /// Starts a print export once the live editor has saved, as a book change does. Unlike one it does not wait for
+    /// its reply, which comes when the PDF is rendered: `sent` gets the request's ID, which cancels it.
+    func runExport(surface: String, sent: @escaping @MainActor (Int) -> Void,
+                   completion: @escaping ServiceChannel.Completion<ExportBookRequest>) {
+        guard serviceAvailable else {
+            completion(.failure(Self.unavailable))
+            return
+        }
+        queue(BookChange(send: { [weak self] sheet in
+            guard let self, let command = self.coordinator.beginCommand(.exportCommand, sheet: sheet) else {
+                completion(.failure(Self.unavailable))
+                return
+            }
+            sent(self.ask(ExportBookRequest(surface: surface), then: completion))
+            // The command is out: after this pass through the effects, the book is free again.
+            Task { @MainActor [weak self] in
+                guard let self, self.coordinator.acknowledgeReply(command.id) != nil else { return }
+                self.refreshLayouts()
+                self.advance()
+            }
+        }, abandon: { completion(.failure($0)) }))
+    }
+
+    private func queue(_ change: BookChange) {
+        bookChanges.append(change)
         coordinator.bookChangeQueued = true
         advance()
     }
@@ -467,32 +509,27 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard !bookChanges.isEmpty else { return }
         let change = bookChanges.removeFirst()
         coordinator.bookChangeQueued = !bookChanges.isEmpty
-        pendingBookChange = change.completion
-        send(change.action, requested, extra: change.extra)
+        change.send(requested)
     }
 
-    /// A book-change command's reply (its own dispatch in `receive`): the strip has already refreshed from the
-    /// reply's assets; the book's revision, previews and history follow, and the notice is reported.
-    private func bookChangeReply(_ reply: ServiceReply) {
-        let completion = pendingBookChange
-        pendingBookChange = nil
-        completion?(reply)
-        if let error = reply.error {
+    /// An import's or a repair's reply: the strip has already refreshed from the reply's assets; the book's
+    /// revision, previews and history follow, and the notice is reported.
+    private func bookChangeReply(_ result: Result<BookEdit, ServiceFailure>) {
+        let reply: BookEdit
+        switch result {
+        case .success(let value): reply = value
+        case .failure(let failure):
             queuedClick = nil
-            report(error)
+            report(failure.message)
             NSSound.beep()
             return
         }
-        if let next = reply.sidebar { sidebar.accept(next) }
-        if let urls = reply.previews, !urls.isEmpty {
-            previewURLs = urls
-            currentRevision = reply.revision ?? urls.compactMap(ServiceURL.revision).first ?? currentRevision
-        } else if let revision = reply.revision {
-            currentRevision = revision
-        }
+        sidebar.accept(reply.sidebar)
+        if !reply.previews.isEmpty { previewURLs = reply.previews }
+        currentRevision = reply.revision
         if let message = reply.message { report(message) }
         // Imports and repairs move no spread's output, so no preview pass runs; the mounted editor's page
-        // reloads on the next open (the worker's refreshPending), and the picker's state is re-read at the
+        // reloads on the next open (the service's refreshPending), and the picker's state is re-read at the
         // new revision so its captures stay honest.
         refreshLayouts()
     }
@@ -502,32 +539,33 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     fileprivate func abandonBookChanges(_ message: String) {
         let queued = bookChanges
         bookChanges = []
-        let inFlight = pendingBookChange
-        pendingBookChange = nil
-        for change in queued { change.completion?(ServiceReply(id: nil, error: message)) }
-        inFlight?(ServiceReply(id: nil, error: message))
+        let inFlight = abandonPendingBookChange
+        abandonPendingBookChange = nil
+        let failure = ServiceFailure(message: message)
+        for change in queued { change.abandon(failure) }
+        inFlight?(failure)
     }
 
-    /// Fire-and-forget service calls that neither queue behind the editor nor block the handoff: the
-    /// Lightroom connection and selection queries. Numbered far above command ids, so a reply refreshes only
-    /// its caller and can never match a pending command.
-    private var serviceCallSerial = 0
-    private static let serviceCallBase = 4_000_000
-    private var serviceCallbacks: [Int: (ServiceReply) -> Void] = [:]
-
-    func callService(_ payload: [String: Any], completion: @escaping (ServiceReply) -> Void) {
-        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing else {
-            completion(ServiceReply(id: nil, error: "The document service is not available."))
+    /// Asks the service something beside the commands: it neither queues behind the editor nor blocks the
+    /// handoff, as the Lightroom queries, the check and an export's answers need.
+    func callService<R: ServiceRequest>(_ request: R, completion: @escaping ServiceChannel.Completion<R>) {
+        guard serviceAvailable else {
+            completion(.failure(Self.unavailable))
             return
         }
-        serviceCallSerial += 1
-        let id = Self.serviceCallBase + serviceCallSerial
-        serviceCallbacks[id] = completion
-        var command = payload
-        command["id"] = id
-        do { try service.send(command) } catch {
-            serviceCallbacks.removeValue(forKey: id)
-            completion(ServiceReply(id: nil, error: error.localizedDescription))
+        ask(request, then: completion)
+    }
+
+    func cancelRequest(_ id: Int) {
+        service.cancel(id)
+    }
+
+    /// Sends a request and, when it is answered, takes in what the reply says about the book before anything else.
+    @discardableResult
+    private func ask<R: ServiceRequest>(_ request: R, then completion: @escaping ServiceChannel.Completion<R>) -> Int {
+        service.send(request) { [weak self] result in
+            if case .success(let reply) = result, let news = reply as? BookNewsCarrying { self?.apply(news.news) }
+            completion(result)
         }
     }
 
@@ -536,7 +574,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func importFiles(paths: [String], mode: String) {
         guard !paths.isEmpty else { return }
         report("Importing files…")
-        runBookChange("import", extra: ["op": "files", "paths": paths, "mode": mode])
+        runBookChange(.importCommand) { ImportFilesRequest(sheet: $0, paths: paths, mode: mode) }
     }
 
     /// The strip's and the menu's Import…: the panel the Electron app shows, files and folders together, with
@@ -616,7 +654,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         report("Importing \(locals.count) photo\(locals.count == 1 ? "" : "s")…")
         let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: locals)
         let names = photoFileNames(locals)
-        var locators: [[String: Any]] = []
+        var locators: [PhotoLocatorEntry] = []
         for local in locals {
             // The SDK hands each mapping back as a Result; a photo the library cannot name is left out.
             let identifier: PHCloudIdentifier?
@@ -625,15 +663,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             default: identifier = nil
             }
             guard let cloud = identifier?.archivalStringValue, !cloud.isEmpty else { continue }
-            var locator: [String: Any] = ["provider": "photos", "cloud": cloud, "local": local]
-            if let name = names[local] { locator["name"] = name }
-            locators.append(locator)
+            locators.append(PhotoLocatorEntry(provider: "photos", cloud: cloud, local: local, name: names[local]))
         }
         guard !locators.isEmpty else {
             alertSheet("Only still photos can be linked from Photos.", detail: nil)
             return
         }
-        runBookChange("import", extra: ["op": "provided", "locators": locators])
+        runBookChange(.importCommand) { ImportPhotosRequest(sheet: $0, locators: locators) }
     }
 
     /// The file name of each picked photo, from its asset's resources, as the addon's facts read it.
@@ -653,23 +689,29 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// match the Electron app's (desktop/main.ts importFromLightroom), minus its Settings window.
     @objc func importSelectedFromLightroom() {
         guard coordinator.ready, !coordinator.isClosing else { return }
-        callService(["action": "source", "op": "lightroom-state", "sheet": requested]) { [weak self] reply in
+        callService(GetLightroomConnectionRequest()) { [weak self] result in
             guard let self else { return }
-            guard reply.error == nil else {
-                self.alertSheet(reply.error ?? "Lightroom Classic is not available.", detail: nil)
-                return
-            }
-            guard reply.lightroom != nil else {
-                self.alertSheet("Lightroom Classic is not connected",
-                    detail: "Open Lightroom Classic with the ImageFlow plugin installed (Settings → Sources), select the photos to add, and choose Import Selected from Lightroom Classic… again.",
-                    buttons: [("Open Lightroom Classic", { self.launchLightroomClassic() })])
-                return
-            }
-            self.callService(["action": "source", "op": "lightroom-selection", "sheet": requested]) { [weak self] reply in
-                guard let self, let selection = reply.selection, reply.error == nil else {
-                    self?.alertSheet(reply.error ?? "Lightroom Classic did not answer.", detail: nil)
+            switch result {
+            case .failure(let failure): self.alertSheet(failure.message, detail: nil)
+            case .success(let status):
+                guard status.lightroom != nil else {
+                    self.alertSheet("Lightroom Classic is not connected",
+                        detail: "Open Lightroom Classic with the ImageFlow plugin installed (Settings → Sources), select the photos to add, and choose Import Selected from Lightroom Classic… again.",
+                        buttons: [("Open Lightroom Classic", { self.launchLightroomClassic() })])
                     return
                 }
+                self.importLightroomSelection()
+            }
+        }
+    }
+
+    private func importLightroomSelection() {
+        callService(GetLightroomSelectionRequest()) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let failure): self.alertSheet(failure.message, detail: nil)
+            case .success(let reply):
+                let selection = reply.selection
                 guard !selection.photos.isEmpty else {
                     self.alertSheet("No photos are selected in Lightroom Classic",
                         detail: "Select the photos to add in Lightroom Classic, then choose Import Selected from Lightroom Classic… again. Videos are left out.")
@@ -679,13 +721,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 self.alertSheet("Import \(total == 1 ? "the photo" : "\(total) photos") selected in Lightroom Classic?",
                     detail: "Their previews come from Lightroom. Photos the book holds already are not added again.",
                     buttons: [("Import", {
-                        let locators = selection.photos.map { (photo: LightroomSelection.Photo) -> [String: Any] in
-                            var locator: [String: Any] = ["provider": "lightroom", "catalog": selection.catalog, "uuid": photo.uuid]
-                            if let name = photo.name { locator["name"] = name }
-                            return locator
+                        let locators = selection.photos.map {
+                            PhotoLocatorEntry(provider: "lightroom", catalog: selection.catalog, uuid: $0.uuid, name: $0.name)
                         }
                         self.report("Importing \(total) photo\(total == 1 ? "" : "s")…")
-                        self.runBookChange("import", extra: ["op": "provided", "locators": locators])
+                        self.runBookChange(.importCommand) { ImportPhotosRequest(sheet: $0, locators: locators) }
                     })])
             }
         }
@@ -694,7 +734,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The repair menu's Retry: the book reads its sources again, as the Electron asset menu's Retry does.
     @objc func retrySources() {
         report("Reading the sources again…")
-        runBookChange("source", extra: ["op": "retry"])
+        runBookChange(.source) { RetrySourcesRequest(sheet: $0) }
     }
 
     /// The repair menu's Locate…: the file this asset's original moved to. The panel's types follow the
@@ -713,7 +753,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            self.runBookChange("source", extra: ["op": "locate", "key": Self.assetKey(kind, id), "path": url.path])
+            self.runBookChange(.source) { LocateSourceRequest(sheet: $0, key: Self.assetKey(kind, id), path: url.path) }
         }
     }
 
@@ -729,27 +769,29 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             self.report("Looking for the originals…")
-            self.runBookChange("source", extra: ["op": "locate-folder", "folder": url.path])
+            self.runBookChange(.source) { LocateSourcesInFolderRequest(sheet: $0, folder: url.path) }
         }
     }
 
     /// Show in Lightroom Classic: the plugin selects the photos and brings Lightroom to the front.
     func showInLightroom(photoIDs: [String]) {
-        callService(["action": "source", "op": "show-lightroom", "sheet": requested,
-                     "keys": photoIDs.map { "photo:" + $0 }]) { [weak self] reply in
-            guard let self else { return }
-            if let error = reply.error { self.alertSheet(error, detail: nil) }
-            else if let message = reply.message { self.report(message) }
+        callService(ShowInLightroomRequest(keys: photoIDs.map { "photo:" + $0 })) { [weak self] result in
+            self?.lightroomNotice(result)
         }
     }
 
     /// Open Lightroom Classic, the repair while its photos are offline: the plugin connects by itself, the
     /// provider's watch reports the photos and the book observes them again (ADR 0011).
     func launchLightroomClassic() {
-        callService(["action": "source", "op": "launch", "sheet": requested]) { [weak self] reply in
-            guard let self else { return }
-            if let error = reply.error { self.alertSheet(error, detail: nil) }
-            else if let message = reply.message { self.report(message) }
+        callService(LaunchLightroomRequest()) { [weak self] result in
+            self?.lightroomNotice(result)
+        }
+    }
+
+    private func lightroomNotice(_ result: Result<ServiceNotice, ServiceFailure>) {
+        switch result {
+        case .failure(let failure): alertSheet(failure.message, detail: nil)
+        case .success(let notice): if let message = notice.message { report(message) }
         }
     }
 
@@ -898,9 +940,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return nil
         }
         report("Rendering previews…")
-        service.onReply = { [weak self] reply in self?.receive(reply) }
+        service.onEvent = { [weak self] event in self?.receive(event) }
         service.onStop = { [weak self] message in self?.serviceStopped(message) }
-        do { try service.start() } catch { report(error.localizedDescription) }
+        do {
+            try service.start()
+            greetService()
+        } catch { report(error.localizedDescription) }
     }
 
     func showItems(_ items: [SheetItem]) {
@@ -1027,25 +1072,95 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             prepareEditor(view, container: container, rect: rect)
         }
         report("Preparing spread \(index + 1)…")
-        send("open", index)
+        sendOpen(index)
     }
 
-    func send(_ action: String, _ index: Int, extra: [String: Any] = [:]) {
-        guard let operation = DocumentCoordinator.Operation(rawValue: action),
-              let command = coordinator.beginCommand(operation, sheet: index) else { return }
-        var payload = extra
-        payload["id"] = command.id
-        payload["action"] = action
-        payload["sheet"] = index
-        // The sheet index means these sheets: an edit is refused if the book's manifests changed outside since.
-        if let currentRevision { payload["revision"] = currentRevision }
-        do {
-            try service.send(payload)
-            started = ProcessInfo.processInfo.systemUptime
-        } catch {
+    /// Sends a command the coordinator waits for. `reply` gets its answer and the command it answers, unless the
+    /// coordinator no longer waits for it.
+    private func send<R: ServiceRequest>(
+        _ operation: DocumentCoordinator.Operation, sheet: Int, _ request: R,
+        reply: @escaping @MainActor (Result<R.Reply, ServiceFailure>, DocumentCoordinator.Command) -> Void) {
+        guard let command = coordinator.beginCommand(operation, sheet: sheet) else { return }
+        started = ProcessInfo.processInfo.systemUptime
+        ask(request) { [weak self] result in
+            guard let command = self?.coordinator.acknowledgeReply(command.id) else { return }
+            reply(result, command)
+        }
+    }
+
+    /// The sidebar's edit, once nothing is in its way. The book revision it carries names the sheets its index
+    /// means: it is refused if the book's manifests changed outside since.
+    func sendSidebarEdit<R: ServiceRequest>(_ sheet: Int, _ request: R) where R.Reply == BookEdit {
+        send(.sidebar, sheet: sheet, request) { [weak self] result, _ in
+            self?.sidebar.receive(result)
+            self?.advance()
+        }
+    }
+
+    /// The Inspector's edit (a layout switch or a parameter), as `sendSidebarEdit` sends the sidebar's.
+    func sendInspectorEdit<R: ServiceRequest>(_ operation: DocumentCoordinator.Operation, _ sheet: Int, _ request: R)
+        where R.Reply == BookEdit {
+        send(operation, sheet: sheet, request) { [weak self] result, _ in
+            self?.inspector.receive(result)
+            self?.advance()
+        }
+    }
+
+    private func sendOpen(_ index: Int) {
+        send(.open, sheet: index, OpenSheetRequest(sheet: index)) { [weak self] result, command in
+            guard let self, self.completed(command, result) != nil else { return }
+            let effects = self.coordinator.openSucceeded(command, sidebarBusy: self.sidebar.busy, layoutBusy: self.inspector.busy)
+            self.perform(effects)
+            if effects.isEmpty, !self.coordinator.isClosing, !self.sidebar.busy, !self.inspector.busy,
+               self.coordinator.active == command.sheet, self.coordinator.requested == command.sheet {
+                self.placeBrowser()
+                if let browser = self.browser { self.setEditorVisible(browser, true) }
+                self.startEditBarPolling()
+                self.syncSelectionHint()
+                self.deliverClickIfReady()
+                // The sheet is live: its layout and parameter state read at the revision the book has now —
+                // after a save, a sidebar edit, an inspector edit or an undo reopened it here.
+                self.refreshLayouts()
+                self.refreshInspector()
+            }
+        }
+    }
+
+    private func sendFinish(_ index: Int) {
+        send(.finish, sheet: index, FinishSheetRequest(sheet: index)) { [weak self] result, command in
+            guard let self, let saved = self.completed(command, result) else { return }
+            self.sidebar.accept(saved.sidebar)
+            let index = command.sheet
+            if self.coordinator.isClosing {
+                self.finishEndedUI()
+                self.perform(self.coordinator.finishSucceeded(command, sidebarBusy: self.sidebar.busy,
+                                                              layoutBusy: self.inspector.busy))
+                return
+            }
+            if let preview = saved.preview, self.previewURLs.indices.contains(index) {
+                self.finished(index, preview: preview, command: command)
+            } else {
+                self.finishEnded(command)
+            }
+        }
+    }
+
+    /// The reply of an open or a finish; nil when it failed, which the coordinator is told.
+    private func completed<Reply>(_ command: DocumentCoordinator.Command, _ result: Result<Reply, ServiceFailure>) -> Reply? {
+        fputs("\(command.action.rawValue) spread \(command.sheet + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
+        switch result {
+        case .success(let reply): return reply
+        case .failure(let failure):
             queuedClick = nil
-            perform(coordinator.fail(command, message: error.localizedDescription,
-                                     sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+            if command.action == .finish, let live = coordinator.active {
+                // A rejected save leaves the editor live on that sheet, so the highlights the user sees must
+                // go back to it, not stay on the sheet they asked for next.
+                requested = live
+                if canvas.document.selection != live { canvas.document.selection = live }
+                sidebar.sync()
+            }
+            perform(coordinator.fail(command, message: failure.message, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
+            return nil
         }
     }
 
@@ -1063,7 +1178,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             case .openSheet(let index):
                 open(index)
             case .finishSheet(let index):
-                send("finish", index)
+                sendFinish(index)
             case .requestSidebarEdit:
                 sidebar.sendEdit()
             case .requestLayoutSwitch:
@@ -1078,150 +1193,90 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    private func receive(_ reply: ServiceReply) {
-        // The service's own lines (progress, a finished export or check) answer no command.
-        if reply.id == nil, reply.progress != nil || reply.export != nil || reply.check != nil {
-            jobs.receive(reply)
-            return
-        }
-        jobs.note(reply)
+    /// Takes in what a reply or an event says about the book, before anything else it means: the jobs' facts, the
+    /// strip's state (it rides every reply that can follow a book change) and the sheet's layouts and parameters.
+    private func apply(_ news: BookNews) {
+        jobs.note(revision: news.revision ?? news.previews?.lazy.compactMap(ServiceURL.revision).first, info: news.info)
         if let mm = jobs.info?.sheetWidthMM, canvas.sheetWidthMM != CGFloat(mm) { canvas.sheetWidthMM = CGFloat(mm) }
-        // Every reply that can follow a book change carries the strip's state (startup, finish, sidebar,
-        // layouts switch, reload), and so do the strip's own fire-and-forget queries: it refreshes here first,
-        // before attribution decides what else the reply means.
-        if let next = reply.assets {
+        if let next = news.assets {
             assets = next
             assetStrip.apply(next)
             inspector?.refreshPhotoChoices()
         }
-        // The picker's state rides its own fire-and-forget queries and the layouts switch reply alike. Only
-        // the sheet the user is on is worth applying: a query for a sheet navigated away from is stale.
-        if let next = reply.layouts, let sheet = reply.sheet, sheet == requested {
-            inspector.applyLayouts(next, for: sheet)
-        }
-        // The parameter inspector's state rides its own queries and the inspector set reply alike, under the
-        // same staleness rule. The sidebar's Book settings section reads the document sections of the same
-        // state, so it follows here too.
-        if let next = reply.inspector, let sheet = reply.sheet, sheet == requested {
-            inspector.applyInspector(next, for: sheet)
-            sidebar.applyBookSettings(next)
-        }
-        if let notice = reply.changed {
-            bookChanged(notice, reply)
-            return
-        }
-        // The Lightroom queries answer their own callers (numbered far above command ids) and refresh nothing
-        // else; their replies carry no book state.
-        if let id = reply.id, id >= Self.serviceCallBase, let completion = serviceCallbacks.removeValue(forKey: id) {
-            completion(reply)
-            return
-        }
-        guard let id = reply.id else {
-            // The worker could not attribute the reply, or the line failed to decode: the pending command must
-            // not keep waiting for a reply that will never parse.
-            perform(coordinator.failUnattributedReply(reply.error ?? "The document service sent an unreadable reply.",
-                                                     sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
-            return
-        }
-        if id == 0, let error = reply.error {
-            startFailed(error)
-            return
-        }
-        if id == 0, let url = reply.url {
-            base = URL(string: url)
-            cookieName = reply.cookieName
-            coordinator.serviceReady()
-            sidebar.accept(reply.sidebar)
-            // A book opens on its first spread, as Electron's does, the cover being one click above it.
-            if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
-                coordinator.setRequested(1)
-            }
-            if let previews = reply.previews, canvas.document.sheets.isEmpty {
-                beginPreviewPass(previews, first: coordinator.requested)
-                return
-            }
-            if let previews = reply.previews {
-                previewURLs = previews
-                currentRevision = previews.lazy.compactMap(ServiceURL.revision).first
-            }
-            select(coordinator.requested)
-            return
-        }
-        guard let command = coordinator.acknowledgeReply(id) else { return }
-        if command.action == .sidebar {
-            sidebar.receive(reply)
-            advance()
-            return
-        }
-        if command.action == .layouts || command.action == .inspector {
-            inspector.receive(reply)
-            advance()
-            return
-        }
-        if command.action == .importCommand || command.action == .source || command.action == .exportCommand {
-            // The strip has refreshed above (assets ride the reply); the rest of the book state follows, and
-            // the queued next change or the reopened sheet follows from advance().
-            bookChangeReply(reply)
-            advance()
-            return
-        }
-        sidebar.accept(reply.sidebar)
-        fputs("\(command.action.rawValue) spread \(command.sheet + 1): \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
-        if let error = reply.error {
-            queuedClick = nil
-            if command.action == .finish, let live = coordinator.active {
-                // A rejected save leaves the editor live on that sheet, so the highlights the user sees must
-                // go back to it, not stay on the sheet they asked for next.
-                requested = live
-                if canvas.document.selection != live { canvas.document.selection = live }
-                sidebar.sync()
-            }
-            perform(coordinator.fail(command, message: error, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
-            return
-        }
-        if command.action == .open {
-            let effects = coordinator.openSucceeded(command, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
-            perform(effects)
-            if effects.isEmpty, !coordinator.isClosing, !sidebar.busy, !inspector.busy,
-               coordinator.active == command.sheet, coordinator.requested == command.sheet {
-                placeBrowser()
-                if let browser { setEditorVisible(browser, true) }
-                startEditBarPolling()
-                syncSelectionHint()
-                deliverClickIfReady()
-                // The sheet is live: its layout and parameter state read at the revision the book has now —
-                // after a save, a sidebar edit, an inspector edit or an undo reopened it here.
-                refreshLayouts()
-                refreshInspector()
-            }
-            return
-        }
-        let index = command.sheet
-        if coordinator.isClosing {
-            finishEndedUI()
-            perform(coordinator.finishSucceeded(command, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
-            return
-        }
-        if let preview = reply.preview, previewURLs.indices.contains(index) {
-            finished(index, preview: preview, command: command)
-        } else {
-            finishEnded(command)
+        // Only the sheet the user is on is worth applying: a query for a sheet navigated away from is stale.
+        guard let sheet = news.sheet, sheet == requested else { return }
+        if let layouts = news.layouts { inspector.applyLayouts(layouts, for: sheet) }
+        // The sidebar's Book settings section reads the document sections of the same state.
+        if let state = news.inspector {
+            inspector.applyInspector(state, for: sheet)
+            sidebar.applyBookSettings(state)
         }
     }
 
-    /// The book changed outside the app and the service loads it again (worker.mjs `changed`). The page in the live
+    private func receive(_ event: ServiceEvent) {
+        switch event {
+        case .bookChanged(let change):
+            apply(change.news)
+            bookChanged(change)
+        case .exportProgress(let progress): jobs.exportProgress(progress)
+        case .checkFinished(let report): jobs.checkFinished(report)
+        }
+    }
+
+    /// Agrees on the protocol version with the service, then has it open the book.
+    private func greetService() {
+        service.send(HelloRequest(protocolVersion: ServiceProtocol.version)) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let failure): self.startFailed(failure.message)
+            case .success(let hello):
+                guard hello.protocolVersion == ServiceProtocol.version else {
+                    self.startFailed("ImageFlow and its document service do not match: the service speaks protocol version "
+                        + "\(hello.protocolVersion) and the app version \(ServiceProtocol.version). "
+                        + "Install ImageFlow again, or rebuild it.")
+                    return
+                }
+                self.ask(OpenBookRequest()) { [weak self] result in
+                    switch result {
+                    case .failure(let failure): self?.startFailed(failure.message)
+                    case .success(let book): self?.opened(book)
+                    }
+                }
+            }
+        }
+    }
+
+    private func opened(_ book: OpenedBook) {
+        base = URL(string: book.url)
+        cookieName = book.cookieName
+        coordinator.serviceReady()
+        sidebar.accept(book.sidebar)
+        // A book opens on its first spread, as Electron's does, the cover being one click above it.
+        if coordinator.requested == 0, sidebar.state?.ids.first == ".cover", (sidebar.state?.ids.count ?? 0) > 1 {
+            coordinator.setRequested(1)
+        }
+        if canvas.document.sheets.isEmpty {
+            beginPreviewPass(book.previews, first: coordinator.requested)
+            return
+        }
+        previewURLs = book.previews
+        currentRevision = book.previews.lazy.compactMap(ServiceURL.revision).first
+        select(coordinator.requested)
+    }
+
+    /// The book changed outside the app and the service loads it again (`bookChanged`). The page in the live
     /// editor follows by itself, so the live sheet stays unless its sheet moved or went.
-    private func bookChanged(_ notice: BookChangeNotice, _ reply: ServiceReply) {
-        if let error = notice.error {
+    private func bookChanged(_ change: BookChanged) {
+        if let error = change.error {
             report(error)
             NSSound.beep()
             return
         }
-        if notice.building == true {
+        if change.building == true {
             report("Reading the changed book…")
             return
         }
-        guard !coordinator.isClosing, let next = reply.sidebar, let previous = sidebar.state, let urls = reply.previews,
+        guard !coordinator.isClosing, let next = change.sidebar, let previous = sidebar.state, let urls = change.previews,
               !next.ids.isEmpty, urls.count == next.ids.count else { return }
         let ids = previous.ids
         let place = { (index: Int) in ids.indices.contains(index) ? next.ids.firstIndex(of: ids[index]) : nil }
@@ -1238,7 +1293,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let old = Dictionary(zip(ids, canvas.document.sheets), uniquingKeysWith: { first, _ in first })
         sidebar.bookChanged(next)
         previewURLs = urls
-        currentRevision = reply.revision ?? currentRevision
+        currentRevision = change.revision ?? currentRevision
         if moved && shown {
             let size = canvas.document.sheets.first?.pixelSize ?? CGSize(width: 2400, height: 1600)
             if canvas.document.sheets.count != next.ids.count { canvas.document.selection = -1 }
@@ -1395,21 +1450,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if mode != assetsMode { setAssetsMode(mode) }
     }
 
-    /// Fire-and-forget assets queries never share the coordinator's command ids: this counter starts far above
-    /// them, so a reply only refreshes the strip here and can never match a pending command.
-    private var assetQuerySerial = 0
-    private static let assetQueryBase = 1_000_000
-
     /// Asks the document service for the strip's state without disturbing the editor or the command in
-    /// flight; the reply carries `assets` and refreshes the strip in `receive`.
+    /// flight; the reply refreshes the strip in `apply`. A query that fails leaves the strip's last state: a dead
+    /// service reports itself through `onStop`.
     func refreshAssets() {
-        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing else { return }
-        assetQuerySerial += 1
-        do {
-            try service.send(["id": Self.assetQueryBase + assetQuerySerial, "action": "assets", "op": "state"])
-        } catch {
-            // A dead service reports itself through the pending command; the strip keeps its last state.
-        }
+        callService(GetAssetsRequest()) { _ in }
     }
 
     /// A drop the React editor took queues its own save (api.saveProject through the editor bridge), so the
@@ -1447,60 +1492,25 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     // MARK: - Layout picker
 
-    /// The inspector's own fire-and-forget queries, numbered far above command ids: a layouts reply refreshes
-    /// the picker and can never match a pending command, so it never blocks `DocumentCoordinator`.
-    private var layoutQuerySerial = 0
-    private static let layoutQueryBase = 2_000_000
-
     /// Asks the document service for the selected sheet's layout state without disturbing the editor or the
-    /// command in flight; the reply carries `layouts` and refreshes the picker in `receive`.
+    /// command in flight; the reply refreshes the picker in `apply`.
     func refreshLayouts() {
-        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing,
-              let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
-        layoutQuerySerial += 1
-        do {
-            try service.send(["id": Self.layoutQueryBase + layoutQuerySerial,
-                              "action": "layouts", "op": "state", "sheet": requested])
-        } catch {
-            // A dead service reports itself through the pending command; the picker keeps its last state.
-        }
+        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
+        callService(GetLayoutsRequest(sheet: requested)) { _ in }
     }
 
-    /// The parameter inspector's own queries, numbered above the picker's: a reply refreshes the form and can
-    /// never match a pending command, so it never blocks `DocumentCoordinator`.
-    private var inspectorQuerySerial = 0
-    private static let inspectorQueryBase = 3_000_000
-
-    /// Asks the document service for the selected sheet's parameter state without disturbing the editor or
-    /// the command in flight; the reply carries `inspector` and refreshes the form in `receive`.
+    /// Asks the document service for the selected sheet's parameter state, as `refreshLayouts` asks for the layouts.
     func refreshInspector() {
-        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing,
-              let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
-        inspectorQuerySerial += 1
-        do {
-            try service.send(["id": Self.inspectorQueryBase + inspectorQuerySerial,
-                              "action": "inspector", "op": "state", "sheet": requested])
-        } catch {
-            // A dead service reports itself through the pending command; the form keeps its last state.
-        }
+        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
+        callService(GetInspectorRequest(sheet: requested)) { _ in }
     }
 
     /// Asks the document service for the selected photo's inspector state: its box identity comes from the crop
-    /// editor's edit bar (spread, page, box, attached marked edits). The reply carries `inspector` with
-    /// `selectedPhoto` and refreshes the selected-photo section in `InspectorController.applyInspector`.
+    /// editor's edit bar (spread, page, box, attached marked edits). The reply's `selectedPhoto` refreshes the
+    /// selected-photo section in `InspectorController.applyInspector`.
     func refreshSelectedPhoto(spread: String, page: String?, box: String, attached: [String]) {
-        guard coordinator.ready, !coordinator.isFailed, !coordinator.isClosing,
-              let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
-        inspectorQuerySerial += 1
-        var command: [String: Any] = [
-            "id": Self.inspectorQueryBase + inspectorQuerySerial,
-            "action": "inspector", "op": "state", "sheet": requested,
-            "spread": spread, "box": box, "attached": attached,
-        ]
-        if let page { command["page"] = page }
-        do { try service.send(command) } catch {
-            // A dead service reports itself through the pending command; the section keeps its last state.
-        }
+        guard let ids = sidebar.state?.ids, ids.indices.contains(requested) else { return }
+        callService(GetInspectorRequest(sheet: requested, page: page, spread: spread, box: box, attached: attached)) { _ in }
     }
 
     /// Renders the layout previews of the sheet the picker shows: one batch page, every choice's tile. The
@@ -1930,4 +1940,49 @@ final class PanelEdgeView: NSView {
         guard let origin = extentOrigin?() else { return }
         onDrag?(event.locationInWindow.y - origin, ended)
     }
+}
+
+/// What a reply or an event says about the book, whatever else it means.
+struct BookNews {
+    var revision: String? = nil
+    var previews: [String]? = nil
+    var assets: AssetState? = nil
+    var info: BookInfo? = nil
+    /// The sheet the layouts and parameters are of.
+    var sheet: Int? = nil
+    var layouts: LayoutsState? = nil
+    var inspector: InspectorState? = nil
+}
+
+protocol BookNewsCarrying { var news: BookNews { get } }
+
+extension OpenedBook: BookNewsCarrying {
+    var news: BookNews { BookNews(revision: revision, previews: previews, assets: assets, info: info) }
+}
+extension FinishedSheet: BookNewsCarrying {
+    var news: BookNews { BookNews(revision: revision, assets: assets) }
+}
+extension ReloadedBook: BookNewsCarrying {
+    var news: BookNews { BookNews(revision: revision, assets: assets, info: info) }
+}
+extension BookEdit: BookNewsCarrying {
+    var news: BookNews {
+        BookNews(revision: revision, previews: previews, assets: assets, info: info, sheet: sheet, layouts: layouts,
+                 inspector: inspector)
+    }
+}
+extension SheetLayouts: BookNewsCarrying {
+    var news: BookNews { BookNews(revision: revision, sheet: sheet, layouts: layouts) }
+}
+extension SheetInspector: BookNewsCarrying {
+    var news: BookNews { BookNews(revision: revision, sheet: sheet, inspector: inspector) }
+}
+extension BookAssets: BookNewsCarrying {
+    var news: BookNews { BookNews(revision: revision, assets: assets) }
+}
+extension BookInfoResult: BookNewsCarrying {
+    var news: BookNews { BookNews(info: info) }
+}
+extension BookChanged: BookNewsCarrying {
+    var news: BookNews { BookNews(revision: revision, previews: previews, assets: assets, info: info) }
 }

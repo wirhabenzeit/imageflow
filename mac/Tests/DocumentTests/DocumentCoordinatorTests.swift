@@ -301,13 +301,13 @@ final class DocumentCoordinatorTests: XCTestCase {
         XCTAssertTrue(coordinator.isDrained)
     }
 
-    // MARK: - Unattributed replies
+    // MARK: - Unreadable replies
 
     func testUnreadableReplyFailsThePendingCommandWithoutWedging() throws {
         var coordinator = readyCoordinator()
         let open0 = try open(0, in: &coordinator)
-        // The worker's reply could not be decoded: the pending command fails instead of waiting forever.
-        XCTAssertEqual(coordinator.failUnattributedReply("Unreadable reply", sidebarBusy: false),
+        // The reply could not be decoded: the channel fails that command, which must not wait forever.
+        XCTAssertEqual(coordinator.fail(open0, message: "Unreadable reply", sidebarBusy: false),
                        [.report("Unreadable reply")])
         XCTAssertNil(coordinator.pending)
         XCTAssertNil(coordinator.active)
@@ -323,9 +323,9 @@ final class DocumentCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(coordinator.select(1, sidebarBusy: false), [.finishSheet(0)])
         let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.failUnattributedReply("Unreadable reply", sidebarBusy: false),
+        XCTAssertEqual(coordinator.fail(finish0, message: "Unreadable reply", sidebarBusy: false),
                        [.report("Unreadable reply")])
-        // A rejected save keeps the live sheet, exactly like an error reply attributed to the command.
+        // A rejected save keeps the live sheet, exactly like an error reply.
         XCTAssertEqual(coordinator.active, 0)
         XCTAssertNil(coordinator.pending)
         XCTAssertEqual(coordinator.advance(sidebarBusy: false), [])
@@ -340,19 +340,11 @@ final class DocumentCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(coordinator.beginClosing(sidebarBusy: false), [.finishSheet(0)])
         let finish0 = try XCTUnwrap(coordinator.beginCommand(.finish, sheet: 0))
-        XCTAssertEqual(coordinator.failUnattributedReply("Unreadable reply", sidebarBusy: false),
+        XCTAssertEqual(coordinator.fail(finish0, message: "Unreadable reply", sidebarBusy: false),
                        [.report("Unreadable reply"), .cancelClose])
         XCTAssertFalse(coordinator.isClosing)
         XCTAssertFalse(coordinator.isDrained)
         XCTAssertEqual(coordinator.active, 0)
-    }
-
-    func testUnreadableReplyWithNoPendingCommandOnlyReports() {
-        var coordinator = readyCoordinator()
-        XCTAssertEqual(coordinator.failUnattributedReply("Unreadable reply", sidebarBusy: true),
-                       [.report("Unreadable reply")])
-        XCTAssertEqual(coordinator.failUnattributedReply("Unreadable reply", sidebarBusy: false),
-                       [.report("Unreadable reply")])
     }
 
     func testUnreadableReplyFailsAWaitingSidebarEdit() throws {
@@ -367,7 +359,7 @@ final class DocumentCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.finishSucceeded(finish0, sidebarBusy: true), [.requestSidebarEdit])
         let edit = try XCTUnwrap(coordinator.beginCommand(.sidebar, sheet: 0))
         // The edit is dropped and the coordinator reopens the requested sheet, as after any failed edit.
-        XCTAssertEqual(coordinator.failUnattributedReply("Unreadable reply", sidebarBusy: true),
+        XCTAssertEqual(coordinator.fail(edit, message: "Unreadable reply", sidebarBusy: true),
                        [.report("Unreadable reply"), .failSidebar("Unreadable reply"), .openSheet(0)])
         XCTAssertNil(coordinator.pending)
         XCTAssertEqual(coordinator.active, 0)

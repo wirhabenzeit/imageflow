@@ -7,9 +7,9 @@ import { spawn } from 'node:child_process';
 import { access, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { connect } from './service-client.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -52,41 +52,17 @@ const worker = spawn(process.execPath, [join(root, 'mac/service/worker.mjs'), jo
   env: { ...process.env, HOME: join(work, 'home'), IMAGEFLOW_BOOK: book },
 });
 
-const pending = new Map();
-let resolveHello, rejectHello;
-const hello = new Promise((resolve, reject) => { resolveHello = resolve; rejectHello = reject; });
-worker.on('exit', (code, signal) => {
-  const error = new Error('Worker exited early (code ' + code + ', signal ' + signal + ').');
-  rejectHello(error);
-  for (const entry of pending.values()) entry.reject(error);
-});
-const lines = createInterface({ input: worker.stdout, crlfDelay: Infinity });
-lines.on('line', (line) => {
-  let message;
-  try { message = JSON.parse(line); } catch { return; }
-  if (message.id === 0 && typeof message.url === 'string') return resolveHello(message);
-  const entry = pending.get(message.id);
-  if (!entry) return;
-  pending.delete(message.id);
-  clearTimeout(entry.timer);
-  entry.resolve(message);
-});
-
-let nextId = 1;
-async function command(fields) {
-  const id = nextId++;
-  const reply = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Timed out waiting for the ' + fields.action + ' reply.')), 60000);
-    pending.set(id, { resolve, reject, timer });
-    worker.stdin.write(JSON.stringify({ id, ...fields }) + '\n');
-  });
-  assert.equal(reply.error, undefined, fields.action + ' failed: ' + reply.error);
+const service = connect(worker);
+async function command(operation, params) {
+  const reply = await service.request(operation, params);
+  assert.equal(reply.error, undefined, operation + ' failed: ' + reply.error);
   return reply;
 }
 
 let browser;
 try {
-  const helloReply = await hello;
+  const helloReply = await service.open();
+  assert.equal(helloReply.error, undefined, 'the service did not open the book: ' + helloReply.error);
   const sheet = helloReply.sidebar.ids.indexOf('one');
   const executablePath = await findChromium();
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
@@ -95,10 +71,10 @@ try {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto(helloReply.url + '?sheet=' + sheet, { waitUntil: 'domcontentloaded' });
-  await command({ action: 'open', sheet });
+  await command('openSheet', { sheet });
   await page.waitForSelector('iframe.canvas-live-frame[data-current][data-ready]', { timeout: 60000 });
 
-  const { inspector } = await command({ action: 'inspector', op: 'state', sheet });
+  const { inspector } = await command('getInspector', { sheet });
   assert.deepEqual(inspector.documentEditors, [{ id: 'paper', label: 'Edit paper' }]);
 
   const dialog = (name) => page.getByRole('dialog', { name });
@@ -120,14 +96,13 @@ try {
   await shows('Place the ring', 'ring editor');
   assert.equal(await dialog('Edit paper').count(), 0);
   assert.deepEqual(await open({ editor: 'gone' }), { opened: false });
-  await command({ action: 'finish', sheet });
+  await command('finishSheet', { sheet });
   assert.equal(await page.getByRole('dialog').count(), 0, 'finishing the sheet closes the editor');
 
   assert.deepEqual(pageErrors, []);
   console.log('Editors opened by name passed: a document editor without a marked node, and an element that is not drawn.');
 } finally {
   if (browser) await browser.close().catch(() => {});
-  worker.removeAllListeners('exit');
   if (worker.exitCode === null && worker.signalCode === null) {
     const exited = new Promise((resolve) => worker.once('exit', resolve));
     worker.stdin.end();
@@ -135,6 +110,5 @@ try {
     await exited;
     clearTimeout(timer);
   }
-  lines.close();
   await rm(work, { recursive: true, force: true }).catch(() => {});
 }

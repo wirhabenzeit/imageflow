@@ -31,7 +31,7 @@ test('the document service holds nothing that evaluates a template', async () =>
     imported.forEach((rest, index) => assert.ok(rest.startsWith(own[name][index]), name + ' imports ' + rest.slice(0, 60)));
   }
   // The functions that run a template's own functions live in these modules, which the service bundle must not hold.
-  const { metafile } = await build({ entryPoints: [join(service, 'backend.ts')], bundle: true, platform: 'node', format: 'esm',
+  const { metafile } = await build({ entryPoints: [join(service, 'session.ts')], bundle: true, platform: 'node', format: 'esm',
     packages: 'external', write: false, metafile: true, logLevel: 'silent' });
   const bundled = Object.keys(metafile.inputs);
   assert.ok(bundled.some((path) => path.endsWith('mac/service/template-reader.ts')));

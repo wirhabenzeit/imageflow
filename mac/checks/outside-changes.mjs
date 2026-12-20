@@ -1,6 +1,6 @@
 // Headless check of changes made to a book from outside the document service (another editor, a sync, an agent):
-// the service loads the book again, the embedded page follows and the worker says so in unrequested `changed`
-// lines, while the service's own writes produce none. The book is opened in place, in temporary folders, with a
+// the service loads the book again, the embedded page follows and the worker says so in `bookChanged`
+// events, while the service's own writes produce none. The book is opened in place, in temporary folders, with a
 // temporary HOME; the page runs in a Playwright Chromium instead of the app.
 // Usage: npm run build && node mac/checks/outside-changes.mjs
 import assert from 'node:assert/strict';
@@ -9,9 +9,9 @@ import { access, cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createInterface } from 'node:readline';
 import { chromium } from 'playwright-core';
 import sharp from 'sharp';
+import { connect } from './service-client.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -52,29 +52,14 @@ worker.stderr.setEncoding('utf8');
 worker.stderr.on('data', (chunk) => { stderr += chunk; });
 const exited = new Promise((resolve) => worker.on('exit', (code, signal) => resolve({ code, signal })));
 
-// The unrequested `changed` lines, in order, and the replies by their command id.
+// The `bookChanged` events, in order.
 const changes = [];
-const pending = new Map();
-let resolveHello;
-const hello = new Promise((resolve) => { resolveHello = resolve; });
-createInterface({ input: worker.stdout }).on('line', (line) => {
-  const message = JSON.parse(line);
-  if (message.id === 0) resolveHello(message);
-  else if (message.id === null && message.changed) changes.push(message);
-  else pending.get(message.id)?.(message);
-});
-let nextId = 1;
-function command(fields) {
-  const id = nextId++;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('No reply to ' + fields.action + '. ' + stderr)), 90000);
-    pending.set(id, (message) => { clearTimeout(timer); pending.delete(id); resolve(message); });
-    worker.stdin.write(JSON.stringify({ id, ...fields }) + '\n');
-  });
-}
-async function succeed(fields) {
-  const reply = await command(fields);
-  assert.equal(reply.error, undefined, fields.action + ' ' + (fields.op ?? '') + ': ' + reply.error);
+const service = connect(worker, { diagnostics: () => stderr,
+  onEvent: (event, data) => { if (event === 'bookChanged') changes.push(data); } });
+const command = (operation, params) => service.request(operation, params, 90000);
+async function succeed(operation, params) {
+  const reply = await command(operation, params);
+  assert.equal(reply.error, undefined, operation + ': ' + reply.error);
   return reply;
 }
 
@@ -84,9 +69,9 @@ async function nextChange() {
   let quiet;
   for (;;) {
     while (changes.length) {
-      const message = changes.shift();
-      if (message.changed.building) { quiet = !!message.changed.quiet; continue; }
-      return { ...message, quiet };
+      const change = changes.shift();
+      if (change.building) { quiet = !!change.quiet; continue; }
+      return { ...change, quiet };
     }
     assert.ok(Date.now() < deadline, 'no outside change was reported. ' + stderr);
     await sleep(50);
@@ -94,21 +79,21 @@ async function nextChange() {
 }
 async function loaded() {
   const change = await nextChange();
-  assert.equal(change.changed.error, undefined, change.changed.error);
+  assert.equal(change.error, undefined, change.error);
   assert.ok(change.previews.every((url) => url.includes('/render/' + change.revision + '?')));
   assert.equal(change.previews.length, change.sidebar.ids.length);
-  assert.ok(change.history && change.assets && change.book);
+  assert.ok(change.history && change.assets && change.info);
   return change;
 }
 async function noChange(after) {
   await settle();
-  assert.deepEqual(changes.map(({ changed }) => changed), [], after + ' was reported as an outside change');
+  assert.deepEqual(changes, [], after + ' was reported as an outside change');
 }
 
 let browser;
 let exitCode = 0;
 try {
-  const start = await hello;
+  const start = await service.open();
   assert.ok(start.url, 'the service did not open the book: ' + start.error + stderr);
   browser = await chromium.launch({ headless: true, executablePath: await findChromium() });
   const page = await browser.newPage({ viewport: { width: 900, height: 455 }, deviceScaleFactor: 1 });
@@ -133,7 +118,7 @@ try {
 
   // Sheet 0 is the cover; the title spread follows it.
   await page.goto(start.url + '?sheet=1', { waitUntil: 'domcontentloaded' });
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   await page.waitForSelector(liveFrame, { timeout: 60000 });
   await noChange('opening the book');
 
@@ -148,35 +133,35 @@ try {
   assert.equal(change.sidebar.book.title, 'Renamed outside');
   await showsRevision(change.revision);
   await headingSays('Outside heading');
-  await succeed({ action: 'finish', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
   await noChange('one outside edit');
 
   // Spreads moved outside while a sheet is open: an edit chosen against the old sheets is refused, then applies.
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   const before = change;
   await editProject((project) => { project.spreads.splice(2, 0, ...project.spreads.splice(1, 1)); });
   change = await loaded();
   const moved = [...before.sidebar.ids];
   moved.splice(3, 0, ...moved.splice(2, 1));
   assert.deepEqual(change.sidebar.ids, moved);
-  await succeed({ action: 'finish', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
   const swap = change.sidebar.swappable.indexOf(true);
   assert.ok(swap >= 0, 'the book has a spread with pages to swap');
-  const swapFields = { action: 'sidebar', op: 'swap', sheet: swap, spread: change.sidebar.ids[swap] };
-  for (const refused of [
-    { ...swapFields, revision: before.revision },
-    { action: 'inspector', op: 'set', sheet: 1, key: 'heading', value: 'Stale', revision: before.revision },
-    { action: 'layouts', op: 'switch', sheet: 1, definition: 'cover', revision: before.revision },
-  ]) assert.match((await command(refused)).error ?? '', /The book changed/, refused.action);
+  const swapFields = { sheet: swap, spread: change.sidebar.ids[swap] };
+  for (const [operation, params] of [
+    ['swapSpreadPages', { ...swapFields, revision: before.revision }],
+    ['setParameter', { sheet: 1, key: 'heading', value: 'Stale', revision: before.revision }],
+    ['switchLayout', { sheet: 1, definition: 'cover', revision: before.revision }],
+  ]) assert.match((await command(operation, params)).error ?? '', /The book changed/, operation);
   await noChange('a refused edit');
 
   // The service's own saves, the editor's save and its imports are not outside changes.
-  const swapped = await succeed({ ...swapFields, revision: change.revision });
+  const swapped = await succeed('swapSpreadPages', { ...swapFields, revision: change.revision });
   await noChange('a sidebar edit');
   // A revision from before an own save is still current: nothing changed outside since it.
-  await succeed({ action: 'sidebar', op: 'undo', sheet: swap, spread: swapped.sidebar.ids[swap], revision: change.revision });
+  await succeed('undo', { sheet: swap, spread: swapped.sidebar.ids[swap], revision: change.revision });
   await noChange('an undo');
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   const bridgeSave = await page.evaluate(async () => {
     const current = (await window.imageflow.currentProject()).value;
     const files = structuredClone({ project: current.project, photoIndex: current.photoIndex });
@@ -184,25 +169,25 @@ try {
     return await window.imageflow.saveProject(current.id, files, 'Title');
   });
   assert.equal(bridgeSave.error, undefined);
-  await succeed({ action: 'finish', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
   await noChange('the editor’s save');
   const photo = join(work, 'outside.jpg');
   await sharp({ create: { width: 64, height: 48, channels: 3, background: '#357' } }).jpeg().toFile(photo);
   const text = join(work, 'captions.md');
   await writeFile(text, 'Imported\n');
-  const imported = await succeed({ action: 'import', op: 'files', sheet: 1, paths: [photo, text], mode: 'copy' });
+  const imported = await succeed('importFiles', { sheet: 1, paths: [photo, text], mode: 'copy' });
   assert.match(imported.message ?? '', /Imported/);
   await noChange('a copying import');
-  const created = await succeed({ action: 'source', op: 'new-text', sheet: 1, name: 'Fresh' });
+  const created = await succeed('createText', { sheet: 1, name: 'Fresh' });
   assert.ok(created.assets.texts.some((entry) => entry.id && /Fresh/.test(JSON.stringify(entry))));
   await noChange('New Text');
   const fresh = created.assets.texts.find((entry) => /Fresh/.test(JSON.stringify(entry)));
-  await succeed({ action: 'source', op: 'rename', sheet: 1, key: 'markdown:' + fresh.id, name: 'Renamed' });
+  await succeed('renameSource', { sheet: 1, key: 'markdown:' + fresh.id, name: 'Renamed' });
   await noChange('renaming a stored text');
 
   // A text edited outside reloads quietly.
-  await succeed({ action: 'open', sheet: 1 });
-  let revision = (await succeed({ action: 'assets', op: 'state' })).revision;
+  await succeed('openSheet', { sheet: 1 });
+  let revision = (await succeed('getAssets', {})).revision;
   await writeFile(join(book, 'texts', 'arrival.md'), '# Arrival\n\nWritten in another editor.\n');
   change = await loaded();
   assert.equal(change.quiet, true);
@@ -210,36 +195,36 @@ try {
   await showsRevision(change.revision);
 
   // A linked text outside the book is watched where it is.
-  await succeed({ action: 'finish', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
   const linked = join(work, 'linked.md');
   await writeFile(linked, 'Linked\n');
-  await succeed({ action: 'import', op: 'files', sheet: 1, paths: [linked], mode: 'link' });
+  await succeed('importFiles', { sheet: 1, paths: [linked], mode: 'link' });
   await noChange('a linking import');
   await writeFile(linked, 'Linked, then edited outside\n');
   change = await loaded();
   await noChange('one edit of a linked text');
 
   // A project.json that does not load reports why and keeps the book shown; fixing it recovers.
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   const good = await readFile(projectPath, 'utf8');
   await writeFile(projectPath, good.slice(0, 40));
   const broken = await nextChange();
-  assert.ok(broken.changed.error, 'a broken project.json is reported');
-  await page.getByText(broken.changed.error).first().waitFor({ state: 'attached' });
-  await succeed({ action: 'finish', sheet: 1 });
+  assert.ok(broken.error, 'a broken project.json is reported');
+  await page.getByText(broken.error).first().waitFor({ state: 'attached' });
+  await succeed('finishSheet', { sheet: 1 });
   // Another sheet cannot be rendered meanwhile: the command says why at once, rather than timing out.
   const asked = Date.now();
-  const refusedOpen = await command({ action: 'open', sheet: 2 });
-  assert.equal(refusedOpen.error, broken.changed.error);
+  const refusedOpen = await command('openSheet', { sheet: 2 });
+  assert.equal(refusedOpen.error, broken.error);
   assert.ok(Date.now() - asked < 10000, 'the refusal took ' + (Date.now() - asked) + ' ms');
   await writeFile(projectPath, good);
   change = await loaded();
-  await succeed({ action: 'open', sheet: 2 });
+  await succeed('openSheet', { sheet: 2 });
   await showsRevision(change.revision);
-  await succeed({ action: 'finish', sheet: 2 });
+  await succeed('finishSheet', { sheet: 2 });
 
   // Typing in an open inline editor survives an outside change of something else, and is saved.
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   const openHeading = async () => {
     await heading().waitFor();
     const box = await heading().boundingBox();
@@ -255,56 +240,56 @@ try {
   change = await loaded();
   await showsRevision(change.revision);
   assert.equal((await input.innerText()).trim(), 'Typed here', 'the draft stays in the open editor');
-  await succeed({ action: 'finish', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
   const typed = await readProject();
   assert.equal(typed.spreads[0].params.heading, 'Typed here');
   assert.equal(typed.title, 'Changed while typing');
   await noChange('saving the draft');
 
   // An outside change of the field being typed keeps the editor open with the draft: leaving the sheet fails.
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   input = await openHeading();
   await input.fill('My unsaved words');
   await editProject((project) => { project.spreads[0].params.heading = 'Theirs'; });
   change = await loaded();
   await page.getByText('This field changed while you were typing').waitFor();
-  const kept = await command({ action: 'finish', sheet: 1 });
+  const kept = await command('finishSheet', { sheet: 1 });
   assert.match(kept.error ?? '', /cannot be saved right now/);
   assert.equal(await page.getByLabel('Unsaved text — copy before discarding').inputValue(), 'My unsaved words');
   assert.equal((await readProject()).spreads[0].params.heading, 'Theirs');
   // Discard is on the bar the app draws.
   await page.evaluate(() => window.__imageflowEditBar.action('discard'));
-  await succeed({ action: 'finish', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
   await noChange('discarding the draft');
 
   // The sheet being typed on is removed outside: the draft stays on screen until it is discarded, then another opens.
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   input = await openHeading();
   await input.fill('Words for a sheet that goes');
   const goneWhileTyping = change.sidebar.ids[1];
   await editProject((project) => { project.spreads = project.spreads.filter((spread) => spread.id !== goneWhileTyping); });
   change = await loaded();
-  const stuck = await command({ action: 'finish', sheet: 1 });
+  const stuck = await command('finishSheet', { sheet: 1 });
   assert.match(stuck.error ?? '', /cannot be saved right now/);
   const draft = page.getByLabel('Unsaved text — copy before discarding');
   assert.equal(await draft.inputValue(), 'Words for a sheet that goes');
   assert.ok(await draft.isVisible(), 'the draft of a removed sheet is on screen');
   await page.evaluate(() => window.__imageflowEditBar.action('discard'));
-  await succeed({ action: 'finish', sheet: 1 });
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   await showsRevision(change.revision);
-  await succeed({ action: 'finish', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
 
   // The sheet that is open is removed outside: the editor finishes and another sheet opens.
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   const gone = change.sidebar.ids[1];
   await editProject((project) => { project.spreads = project.spreads.filter((spread) => spread.id !== gone); });
   change = await loaded();
   assert.ok(!change.sidebar.ids.includes(gone));
-  await succeed({ action: 'finish', sheet: 1 });
-  await succeed({ action: 'open', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
+  await succeed('openSheet', { sheet: 1 });
   await showsRevision(change.revision);
-  await succeed({ action: 'finish', sheet: 1 });
+  await succeed('finishSheet', { sheet: 1 });
 
   assert.deepEqual(pageErrors, []);
 
@@ -313,7 +298,7 @@ try {
   worker.stdin.end();
   await editProject((project) => { project.title = 'Changed after closing'; });
   assert.deepEqual(await exited, { code: 0, signal: null });
-  assert.deepEqual(changes.filter(({ changed }) => !changed.building), []);
+  assert.deepEqual(changes.filter((change) => !change.building), []);
   console.log('Outside changes: the page and the app follow them, own writes are not reported, stale edits are refused.');
 } catch (error) {
   exitCode = 1;

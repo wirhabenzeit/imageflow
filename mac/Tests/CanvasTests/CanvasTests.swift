@@ -841,7 +841,7 @@ final class ParameterInspectorTests: XCTestCase {
     }
 
     private func family(current: String = "2") -> FamilyChoiceGroup {
-        FamilyChoiceGroup(family: "columns", label: "Columns", current: current, options: [
+        FamilyChoiceGroup(family: "columns", label: "Columns", tag: "columns", current: current, options: [
             FamilyChoiceOption(value: "1", label: "1", definition: "columns-1"),
             FamilyChoiceOption(value: "2", label: "2", definition: "columns-2"),
         ])
@@ -957,12 +957,12 @@ final class ParameterInspectorTests: XCTestCase {
     }
 
     func testInspectorStateDecodesInsideAReplyEnvelope() throws {
-        let reply = try decode(ServiceReplyShape.self, """
-        {"id":3000001,"sheet":2,"inspector":{"spreadId":"coast","page":null,"title":"Spread settings","readOnly":false,
-         "familyChoices":[],"sections":[],"values":{},"documentValues":{}},"revision":"r1"}
+        let reply = try decode(ResponseLine<SheetInspector>.self, """
+        {"kind":"response","id":7,"result":{"sheet":2,"inspector":{"spreadId":"coast","page":null,"title":"Spread settings",
+         "readOnly":false,"familyChoices":[],"sections":[],"values":{},"documentValues":{}},"revision":"r1"}}
         """)
-        XCTAssertEqual(reply.inspector?.spreadId, "coast")
-        XCTAssertEqual(reply.inspector?.documentValues, [:])
+        XCTAssertEqual(reply.result?.inspector.spreadId, "coast")
+        XCTAssertEqual(reply.result?.inspector.documentValues, [:])
     }
 
     // MARK: View
@@ -1119,12 +1119,4 @@ final class ParameterInspectorTests: XCTestCase {
     private func allSubviews(of view: NSView) -> [NSView] {
         view.subviews.flatMap { [$0] + allSubviews(of: $0) }
     }
-}
-
-/// The part of the service's reply the inspector reads, decoded the way `ServiceReply` carries it.
-private struct ServiceReplyShape: Decodable {
-    var id: Int?
-    var sheet: Int?
-    var inspector: InspectorState?
-    var revision: String?
 }

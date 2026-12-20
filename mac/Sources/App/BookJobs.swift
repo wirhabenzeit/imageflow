@@ -3,53 +3,9 @@ import UniformTypeIdentifiers
 
 // MARK: - What the document service says about the book's long jobs
 
-/// A long job's progress line: the stage's text and, when it counts something, how far it is.
-struct ServiceProgress: Decodable, Equatable {
-    let text: String
-    var done: Int? = nil
-    var total: Int? = nil
-    var cancel: Bool? = nil
-}
+// The messages are the protocol's (Protocol/ServiceProtocol.generated.swift); these add how a finding reads and counts.
 
-/// One finding of a print export (an error the PDF carries or a warning the render raised).
-struct JobIssue: Decodable, Equatable {
-    let message: String
-    var code: String? = nil
-}
-
-/// The print export's messages: the start acknowledgement, the finished render (a staged PDF and its
-/// findings, or why it failed or stopped) and the commit's answer.
-struct ExportMessage: Decodable {
-    var started: Bool? = nil
-    var token: String? = nil
-    var path: String? = nil
-    var warnings: [JobIssue]? = nil
-    var errors: [JobIssue]? = nil
-    var error: String? = nil
-    var cancelled: Bool? = nil
-    var saved: String? = nil
-    var discarded: Bool? = nil
-}
-
-/// Where a check finding is: a spread (or the cover) and, as far as the check knows, the page and box.
-struct FindingPlace: Decodable, Equatable {
-    var spread: String? = nil
-    var cover: Bool? = nil
-    var page: String? = nil
-    var box: String? = nil
-    var place: String? = nil
-
-    enum CodingKeys: String, CodingKey { case spread, cover, page, box, place = "where" }
-
-    init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        spread = try? values.decodeIfPresent(String.self, forKey: .spread)
-        cover = try? values.decodeIfPresent(Bool.self, forKey: .cover)
-        page = try? values.decodeIfPresent(String.self, forKey: .page)
-        box = try? values.decodeIfPresent(String.self, forKey: .box)
-        place = try? values.decodeIfPresent(String.self, forKey: .place)
-    }
-
+extension FindingPlace {
     /// How the place reads in the list: "Pages 16–17 · Full-bleed photo · right page".
     var text: String {
         var parts: [String] = []
@@ -59,47 +15,17 @@ struct FindingPlace: Decodable, Equatable {
     }
 }
 
-/// One finding of the authoring check, possibly with several places (one per empty box, say).
-struct CheckFinding: Decodable, Equatable {
-    var code: String? = nil
-    var severity: String = "warning"
-    var message: String
-    var suggestion: String? = nil
-    var location: FindingPlace? = nil
-    var occurrences: [FindingPlace]? = nil
-
+extension CheckFinding {
     /// What it counts for in the badge: one per place.
     var count: Int { max(occurrences?.count ?? 0, 1) }
     var places: [FindingPlace] { occurrences ?? location.map { [$0] } ?? [] }
-}
-
-/// The check's messages: the start acknowledgement and the finished report.
-struct CheckMessage: Decodable {
-    var started: Bool? = nil
-    var queued: Bool? = nil
-    var state: String? = nil
-    var revision: String? = nil
-    var issues: [CheckFinding]? = nil
-}
-
-/// What the app needs to know about the book as a whole.
-struct BookInfo: Decodable, Equatable {
-    var title: String
-    var hasCover: Bool
-    /// The service edits the user's book where it is, not a disposable copy.
-    var editsInPlace: Bool? = nil
-    var formatLabel: String? = nil
-    /// The print size of a spread in millimetres, for zoom relative to print size.
-    var sheetWidthMM: Double? = nil
-    var sheetHeightMM: Double? = nil
 }
 
 // MARK: - The jobs
 
 /// The window's two background jobs, both run by the document service beside the editor: the print export
 /// (render, then the user's save panel decides where the PDF lands) and the book check, whose findings drive
-/// the status bar's badge. The service reports progress and results as unattributed lines; they arrive in
-/// `receive`.
+/// the status bar's badge. The export's progress and the check's reports are events of the service.
 @MainActor
 final class BookJobs {
     private unowned let book: BookWindowController
@@ -117,6 +43,8 @@ final class BookJobs {
     private(set) var progress: ServiceProgress?
     private var destination: URL?
     private var cancelRequested = false
+    /// The export request in flight, which cancelling names.
+    private var exportRequest: Int?
     /// What the last export ended with, for checks: the saved path or the failure.
     private(set) var lastOutcome = ""
     var exporting: Bool { phase != .idle }
@@ -153,13 +81,11 @@ final class BookJobs {
         phase = .rendering
         progress = ServiceProgress(text: cover ? "Rendering cover…" : "Preparing export…", cancel: true)
         // The live editor saves first, as for any change of the book, so the PDF prints what the canvas shows.
-        book.runBookChange("export", extra: ["op": "render", "surface": cover ? "cover" : "content"]) { [weak self] reply in
-            MainActor.assumeIsolated {
-                guard let self, self.phase == .rendering else { return }
-                if let error = reply.error { self.finish("Export failed: \(error)", alert: error); return }
-                if self.cancelRequested { self.book.callService(["action": "export", "op": "cancel"]) { _ in } }
-            }
-        }
+        book.runExport(surface: cover ? "cover" : "content", sent: { [weak self] id in
+            guard let self else { return }
+            self.exportRequest = id
+            if self.cancelRequested { self.book.cancelRequest(id) }
+        }, completion: { [weak self] result in self?.exportEnded(result) })
         book.refreshChrome()
     }
 
@@ -168,23 +94,30 @@ final class BookJobs {
         guard phase == .rendering else { return }
         cancelRequested = true
         progress = ServiceProgress(text: "Cancelling…")
-        book.callService(["action": "export", "op": "cancel"]) { _ in }
+        if let exportRequest { book.cancelRequest(exportRequest) }
         book.refreshChrome()
     }
 
-    private func exportEvent(_ message: ExportMessage) {
+    /// The export's reply: a staged PDF and its findings, or why it failed or stopped.
+    private func exportEnded(_ result: Result<ExportResult, ServiceFailure>) {
+        exportRequest = nil
+        defer { book.refreshChrome() }
         guard exporting else {
             // A result nobody waits for: drop its staging.
-            if let token = message.token, message.path != nil {
-                book.callService(["action": "export", "op": "discard", "token": token]) { _ in }
-            }
+            if case .success(let reply) = result, let token = reply.token { discard(token) }
             return
         }
-        if let error = message.error { finish("Export failed: \(error)", alert: error); return }
-        if message.cancelled == true { finish("Export cancelled."); return }
-        guard let token = message.token, message.path != nil, phase == .rendering else { return }
-        let errors = message.errors ?? []
-        let warnings = message.warnings ?? []
+        let reply: ExportResult
+        switch result {
+        case .success(let value): reply = value
+        case .failure(let failure):
+            finish("Export failed: \(failure.message)", alert: failure.message)
+            return
+        }
+        if reply.cancelled == true { finish("Export cancelled."); return }
+        guard let token = reply.token, reply.path != nil, phase == .rendering else { return }
+        let errors = reply.errors ?? []
+        let warnings = reply.warnings ?? []
         if errors.isEmpty || Self.automated {
             commit(token: token, warnings: warnings.count, errors: errors.count)
             return
@@ -206,12 +139,15 @@ final class BookJobs {
                 if response == .alertSecondButtonReturn {
                     self.commit(token: token, warnings: warnings.count, errors: errors.count)
                 } else {
-                    self.book.callService(["action": "export", "op": "discard", "token": token]) { _ in }
+                    self.discard(token)
                     self.finish("Export cancelled.")
                 }
             }
         }
-        book.refreshChrome()
+    }
+
+    private func discard(_ token: String) {
+        book.callService(DiscardExportRequest(token: token)) { _ in }
     }
 
     private func commit(token: String, warnings: Int, errors: Int) {
@@ -219,14 +155,15 @@ final class BookJobs {
         phase = .saving
         progress = ServiceProgress(text: "Saving PDF…")
         book.refreshChrome()
-        book.callService(["action": "export", "op": "commit", "token": token, "path": destination.path]) { [weak self] reply in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if let error = reply.error { self.finish("Export failed: \(error)", alert: error); return }
+        book.callService(CommitExportRequest(token: token, path: destination.path)) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let failure): self.finish("Export failed: \(failure.message)", alert: failure.message)
+            case .success(let reply):
                 var notice = "PDF saved."
                 if errors > 0 { notice += " \(errors) error\(errors == 1 ? "" : "s")." }
                 if warnings > 0 { notice += " \(warnings) warning\(warnings == 1 ? "" : "s")." }
-                self.lastOutcome = "saved:" + (reply.export?.saved ?? destination.path)
+                self.lastOutcome = "saved:" + reply.saved
                 self.finish(notice)
             }
         }
@@ -252,7 +189,7 @@ final class BookJobs {
     // MARK: Check
 
     /// The last finished report; nil until the first check ends.
-    private(set) var report: CheckMessage?
+    private(set) var report: CheckReport?
     /// Reports still to come: one per started job and per coalesced re-run.
     private var expected = 0
     private var queuedOutstanding = false
@@ -273,9 +210,8 @@ final class BookJobs {
     }
 
     /// Every reply names the book's revision; a new one means the book changed and wants a check.
-    func note(_ reply: ServiceReply) {
-        if let next = reply.book { info = next }
-        let revision = reply.revision ?? reply.previews?.lazy.compactMap(ServiceURL.revision).first
+    func note(revision: String?, info next: BookInfo?) {
+        if let next { info = next }
         guard let revision, revision != latestRevision else { return }
         latestRevision = revision
         dirtyAt = ProcessInfo.processInfo.systemUptime
@@ -292,22 +228,16 @@ final class BookJobs {
 
     func runCheck() {
         expected += 1
-        book.callService(["action": "check", "op": "run"]) { [weak self] reply in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if reply.error != nil { self.expected = max(0, self.expected - 1); return }
-                if reply.check?.started == false, reply.check?.queued == true {
+        book.callService(CheckBookRequest()) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure: self.expected = max(0, self.expected - 1)
+            case .success(let reply):
+                if !reply.started, reply.queued == true {
                     if self.queuedOutstanding { self.expected = max(0, self.expected - 1) } else { self.queuedOutstanding = true }
                 }
             }
         }
-    }
-
-    private func checkEvent(_ message: CheckMessage) {
-        guard message.state != nil else { return }
-        expected = max(0, expected - 1)
-        queuedOutstanding = false
-        report = message
     }
 
     /// Goes to the spread (or cover) a finding's place names.
@@ -318,15 +248,21 @@ final class BookJobs {
         book.goToSheet(index)
     }
 
-    // MARK: Messages from the service
+    // MARK: Events from the service
 
-    /// A line the service sent on its own: progress, a finished export or a finished check.
-    func receive(_ reply: ServiceReply) {
-        if let next = reply.progress, exporting, phase == .rendering, !cancelRequested {
+    func exportProgress(_ next: ServiceProgress) {
+        if exporting, phase == .rendering, !cancelRequested {
             progress = ServiceProgress(text: next.text, done: next.done, total: next.total, cancel: true)
         }
-        if let message = reply.export { exportEvent(message) }
-        if let message = reply.check { checkEvent(message) }
+        book.refreshChrome()
+    }
+
+    func checkFinished(_ next: CheckReport) {
+        if next.state != nil {
+            expected = max(0, expected - 1)
+            queuedOutstanding = false
+            report = next
+        }
         book.refreshChrome()
     }
 
@@ -334,6 +270,7 @@ final class BookJobs {
     func serviceStopped() {
         phase = .idle
         progress = nil
+        exportRequest = nil
         expected = 0
     }
 }
