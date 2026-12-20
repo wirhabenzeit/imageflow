@@ -57,6 +57,26 @@ export async function checkSpreadStress(request, settled) {
     throw new Error('Could not edit ' + kind);
   }
 
+  // Typed text travels through Chromium's input pipeline and a navigation does not wait for it (#590). Until the
+  // page and the app share one ordered channel, navigate only once the editor has the text: it backs every
+  // reported draft up in localStorage (src/inline-draft.ts), which is where this looks.
+  async function reached(text) {
+    const script = `(() => {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          if ((localStorage.getItem(localStorage.key(i)) ?? '').includes(${JSON.stringify(JSON.stringify(text))})) return true;
+        }
+      } catch {}
+      return false;
+    })()`;
+    const deadline = Date.now() + 5000;
+    do {
+      if (await evaluate(script)) return;
+      await sleep(15);
+    } while (Date.now() < deadline);
+    throw new Error('Typed text never reached the editor');
+  }
+
   const before = await project();
   // Click the incoming preview before its editor opens. Replaying the mouse
   // alone is insufficient: typing must go to the editor, not the sidebar.
@@ -67,6 +87,7 @@ export async function checkSpreadStress(request, settled) {
   await waitForEditor('text');
   assert.equal((await sidebar('state')).editorFocus, true, 'queued click lost keyboard focus');
   await surface({ text: 'Grüezi' });
+  await reached('Grüezi');
   const typed = await burst([2, 3, 1, 4, 3, 2]);
   const afterText = await project();
   assert.notEqual(typed.revision, before[0], 'text was lost on navigation');
