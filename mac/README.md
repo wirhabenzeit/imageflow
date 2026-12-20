@@ -49,7 +49,9 @@ In the CEF build the hidden page (`service/app-frames.ts`, `Sources/Editor/CEF/H
 windowless browser in a request context of its own, held in memory, whose renderer can be ended alone. The app asks the
 service for each resource (`pageResource`), runs the service's script in the page within a deadline and size limit,
 and refuses navigation, popups, downloads, dialogs, permissions and printing. `checks/hidden-pages.mjs` and
-`checks/rendering.mjs` drive it. In Playwright's Chromium the pages are sandboxed too, with no popups, no WebRTC around
+`checks/rendering.mjs` drive it. The second compares the app's PDF with one from Playwright's Chromium and passes only
+when that browser is near the app's Chromium version (build 1255 does; the build this repository pins, 1200, differs in
+fonts and pixels): point `PLAYWRIGHT_CHROMIUM_EXECUTABLE` at the full browser, not the headless shell. In Playwright's Chromium the pages are sandboxed too, with no popups, no WebRTC around
 the proxy and, unless the template is a trusted one with declared origins, no network but the render origin (the
 declarations page: no network at all).
 `tests/mac-service-template-isolation.test.ts` fails if the service evaluates template code again.
