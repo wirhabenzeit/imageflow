@@ -1,66 +1,8 @@
 import AppKit
 import WebKit
 
-// The WKWebView that hosts the editor: a nonpersistent data store, no popups or downloads, and a content rule list
-// that blocks every load but loopback http, blob: and about:.
-
-// MARK: - Navigation policy
-
-enum WebKitNavigationPolicy {
-    /// Only loopback http is allowed for page/frame origins.
-    static func isLoopbackHTTP(_ url: URL) -> Bool {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme?.lowercased() == "http",
-              components.user == nil,
-              components.password == nil,
-              let host = components.host?.lowercased() else {
-            return false
-        }
-        return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
-    }
-
-    static func isAbout(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "about" else { return false }
-        let lower = url.absoluteString.lowercased()
-        return lower == "about:blank" || lower.hasPrefix("about:blank?") ||
-            lower.hasPrefix("about:blank#") || lower == "about:srcdoc" ||
-            lower.hasPrefix("about:srcdoc?") || lower.hasPrefix("about:srcdoc#")
-    }
-
-    static func isBlob(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "blob"
-    }
-
-    static func initialURL(_ raw: String) -> URL? {
-        let string = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if string.isEmpty || string.lowercased() == "about:blank" {
-            return URL(string: "about:blank")
-        }
-        guard let url = URL(string: string), isLoopbackHTTP(url) else {
-            return nil
-        }
-        return url
-    }
-
-    static func allows(_ url: URL?, isMainFrame: Bool) -> Bool {
-        guard let url else { return false }
-        if isLoopbackHTTP(url) {
-            return true
-        }
-        if isAbout(url) {
-            if isMainFrame {
-                let lower = url.absoluteString.lowercased()
-                return lower == "about:blank" || lower.hasPrefix("about:blank?") ||
-                    lower.hasPrefix("about:blank#")
-            }
-            return true
-        }
-        if isBlob(url) {
-            return !isMainFrame
-        }
-        return false
-    }
-}
+// The WKWebView that hosts the editor: a nonpersistent data store, no popups or downloads, navigation only where
+// NavigationRule allows, and a content rule list that blocks every load but loopback http, blob: and about:.
 
 // MARK: - Runtime / rule list
 
@@ -105,9 +47,9 @@ final class WebKitRuntime {
         return true
     }
 
-    func createBrowser(frame: NSRect, initialURL: URL) -> NSView? {
+    func createBrowser(frame: NSRect, initialURL: URL, rule: NavigationRule) -> NSView? {
         guard started, !stopped else { return nil }
-        let container = WebKitBrowserView(frame: frame)
+        let container = WebKitBrowserView(frame: frame, rule: rule)
         browsers.add(container)
         ensureRuleList { [weak container] list in
             guard let container, !container.isStopped else { return }
@@ -115,7 +57,7 @@ final class WebKitRuntime {
                 container.install(ruleList: list)
             } else {
                 // Content rules are defense in depth; the navigation delegate still enforces the
-                // loopback-only origin policy. Load anyway so the editor does not stay blank forever.
+                // navigation rule. Load anyway so the editor does not stay blank forever.
                 fputs("WebKit editor is loading without content rules (compilation failed; navigation policy still active)\n", stderr)
             }
             container.load(initialURL)
@@ -195,6 +137,10 @@ final class WebKitRuntime {
 
 @MainActor
 final class WebKitNavigationDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private let rule: NavigationRule
+
+    init(rule: NavigationRule) { self.rule = rule }
+
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
@@ -208,7 +154,7 @@ final class WebKitNavigationDelegate: NSObject, WKNavigationDelegate, WKUIDelega
             return
         }
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
-        if WebKitNavigationPolicy.allows(navigationAction.request.url, isMainFrame: isMainFrame) {
+        if rule.allows(navigationAction.request.url?.absoluteString ?? "", isMainFrame: isMainFrame) {
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)
@@ -219,7 +165,7 @@ final class WebKitNavigationDelegate: NSObject, WKNavigationDelegate, WKUIDelega
                  decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let isMainFrame = navigationResponse.isForMainFrame
-        guard WebKitNavigationPolicy.allows(navigationResponse.response.url, isMainFrame: isMainFrame),
+        guard rule.allows(navigationResponse.response.url?.absoluteString ?? "", isMainFrame: isMainFrame),
               navigationResponse.canShowMIMEType else {
             decisionHandler(.cancel)
             return
@@ -243,7 +189,7 @@ final class WebKitBrowserView: NSView {
     private let navigationDelegate: WebKitNavigationDelegate
     private(set) var isStopped = false
 
-    override init(frame frameRect: NSRect) {
+    init(frame frameRect: NSRect, rule: NavigationRule) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore.nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -254,7 +200,7 @@ final class WebKitBrowserView: NSView {
         pagePreferences.allowsContentJavaScript = true
         configuration.defaultWebpagePreferences = pagePreferences
         let web = WKWebView(frame: .zero, configuration: configuration)
-        let delegate = WebKitNavigationDelegate()
+        let delegate = WebKitNavigationDelegate(rule: rule)
         self.webView = web
         self.navigationDelegate = delegate
         super.init(frame: frameRect)

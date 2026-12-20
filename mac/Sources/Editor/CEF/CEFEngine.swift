@@ -9,13 +9,14 @@ final class CEFEngine: EditorEngine {
     let name = "CEF"
     let forwardsClicks = true
 
-    func start() -> Bool {
+    func start() throws {
         IFPrepareApplication()
-        return IFStartCEF()
+        if let problem = IFStartCEF() { throw EditorError(problem) }
     }
 
-    func makeEditorView(frame: NSRect, url: String) -> NSView? {
-        IFCreateBrowser(frame, url, true)
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?) -> NSView? {
+        let rule = NavigationRule(page: url, frames: renderURL)
+        return IFCreateBrowser(frame, url, true) { rule.allows($0, isMainFrame: $1) }
     }
 
     func click(_ view: NSView, at point: CGPoint) {
@@ -79,6 +80,8 @@ private final class CEFPreviewRenderer: PreviewRenderer {
     private let engine: CEFEngine
     private let window: NSWindow
     private var browser: NSView?
+    /// The hidden browser's rule; its page follows each URL the app loads.
+    private let rule = NavigationRule(page: "about:blank")
     /// Set by close(); checked by png() so a closed renderer stops retrying instead of spinning.
     private var closed = false
 
@@ -89,6 +92,19 @@ private final class CEFPreviewRenderer: PreviewRenderer {
     init(engine: CEFEngine, window: NSWindow) {
         self.engine = engine
         self.window = window
+    }
+
+    private func createBrowser(side: CGFloat, url: String) -> NSView? {
+        rule.page = url
+        let rule = self.rule
+        return IFCreateBrowser(NSRect(x: 0, y: 0, width: side, height: side), url, false) {
+            rule.allows($0, isMainFrame: $1)
+        }
+    }
+
+    private func load(_ url: String, in view: NSView) async throws {
+        rule.page = url
+        _ = try await engine.evaluate(view, "location.replace(\(PreviewImage.jsonLiteral(url)))")
     }
 
     func png(url: String, pixelWidth: Int) async throws -> Data {
@@ -103,7 +119,7 @@ private final class CEFPreviewRenderer: PreviewRenderer {
             view = existing
         } else {
             let side = CGFloat(pixelWidth) / window.backingScaleFactor
-            guard let created = IFCreateBrowser(NSRect(x: 0, y: 0, width: side, height: side), url, false) else {
+            guard let created = createBrowser(side: side, url: url) else {
                 throw EditorError("Cannot create the preview browser.")
             }
             guard let content = window.contentView else {
@@ -123,9 +139,7 @@ private final class CEFPreviewRenderer: PreviewRenderer {
         if Self.grow(view, toFitWidth: minSide, height: minSide) {
             try await Task.sleep(for: .milliseconds(50))
         }
-        if existing != nil {
-            _ = try await engine.evaluate(view, "location.replace(\(PreviewImage.jsonLiteral(url)))")
-        }
+        if existing != nil { try await load(url, in: view) }
 
         let deadline = ProcessInfo.processInfo.systemUptime + 60
         var problem = "the renderer did not respond"
@@ -189,7 +203,7 @@ private final class CEFPreviewRenderer: PreviewRenderer {
         if let existing {
             view = existing
         } else {
-            guard let created = IFCreateBrowser(NSRect(x: 0, y: 0, width: side, height: side), url, false) else {
+            guard let created = createBrowser(side: side, url: url) else {
                 throw EditorError("Cannot create the preview browser.")
             }
             guard let content = window.contentView else {
@@ -205,9 +219,7 @@ private final class CEFPreviewRenderer: PreviewRenderer {
         if Self.grow(view, toFitWidth: side, height: side) {
             try await Task.sleep(for: .milliseconds(50))
         }
-        if existing != nil {
-            _ = try await engine.evaluate(view, "location.replace(\(PreviewImage.jsonLiteral(url)))")
-        }
+        if existing != nil { try await load(url, in: view) }
 
         let deadline = ProcessInfo.processInfo.systemUptime + 60
         var problem = "the renderer did not respond"

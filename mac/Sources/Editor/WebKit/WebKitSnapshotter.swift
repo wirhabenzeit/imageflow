@@ -89,10 +89,10 @@ private final class SheetSnapshotWindow: NSWindow {
 @MainActor
 private final class SheetSnapshotNavigationDelegate: NSObject, WKNavigationDelegate {
     weak var owner: SheetSnapshotter?
+    /// The same rule as the editor browser (NavigationRule): the page is the URL being snapshotted, so a rendered
+    /// sheet cannot navigate or redirect elsewhere.
+    let rule = NavigationRule(page: "about:blank")
 
-    // The same origin/scheme policy as the editor browser (WebKitBrowser.swift): only loopback http,
-    // about: and non-main-frame blob: loads are allowed, so a rendered sheet cannot navigate to or
-    // follow a redirect to an external origin either.
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
@@ -106,7 +106,7 @@ private final class SheetSnapshotNavigationDelegate: NSObject, WKNavigationDeleg
             return
         }
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
-        if WebKitNavigationPolicy.allows(navigationAction.request.url, isMainFrame: isMainFrame) {
+        if rule.allows(navigationAction.request.url?.absoluteString ?? "", isMainFrame: isMainFrame) {
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)
@@ -117,7 +117,7 @@ private final class SheetSnapshotNavigationDelegate: NSObject, WKNavigationDeleg
                  decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let isMainFrame = navigationResponse.isForMainFrame
-        guard WebKitNavigationPolicy.allows(navigationResponse.response.url, isMainFrame: isMainFrame),
+        guard rule.allows(navigationResponse.response.url?.absoluteString ?? "", isMainFrame: isMainFrame),
               navigationResponse.canShowMIMEType else {
             decisionHandler(.cancel)
             return
@@ -254,6 +254,7 @@ final class SheetSnapshotter {
         // Load the batch page and wait for the main navigation to finish, as a sheet render does; the
         // fresh document also keeps a reused web view's previous status from being read.
         navigationOutcome = .pending
+        navigationDelegate.rule.page = url.absoluteString
         guard let navigation = web.load(URLRequest(url: url)) else {
             throw SheetSnapshotError.navigationFailed("WebKit rejected the URL.")
         }
@@ -369,6 +370,7 @@ final class SheetSnapshotter {
         // Load the sheet page and wait for the main navigation to finish. Waiting for a fresh document
         // before polling also prevents reading the previous sheet's status on a reused web view.
         navigationOutcome = .pending
+        navigationDelegate.rule.page = url.absoluteString
         guard let navigation = web.load(URLRequest(url: url)) else {
             throw SheetSnapshotError.navigationFailed("WebKit rejected the URL.")
         }

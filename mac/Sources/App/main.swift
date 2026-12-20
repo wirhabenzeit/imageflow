@@ -80,9 +80,24 @@ guard let options = LaunchOptions(CommandLine.arguments) else {
 }
 let engine = MainActor.assumeIsolated { makeEditorEngine() }
 // CEF must hook NSApplication before it is first used.
-guard MainActor.assumeIsolated({ engine.start() }) else { fatalError("The editor engine could not start.") }
+var startFailure: String?
+do { try MainActor.assumeIsolated { try engine.start() } } catch { startFailure = error.localizedDescription }
 let application = NSApplication.shared
 application.setActivationPolicy(.regular)
+if let startFailure {
+    fputs("ImageFlow cannot start: \(startFailure)\n", stderr)
+    // A check reads the line above; nobody is there to dismiss an alert.
+    if ProcessInfo.processInfo.environment["IMAGEFLOW_TEST_CONTROL"] != "1" {
+        MainActor.assumeIsolated {
+            let alert = NSAlert()
+            alert.messageText = "ImageFlow cannot start."
+            alert.informativeText = startFailure
+            application.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+    exit(1)
+}
 let delegate = MainActor.assumeIsolated { AppDelegate(engine: engine, options: options) }
 application.delegate = delegate
 application.run()

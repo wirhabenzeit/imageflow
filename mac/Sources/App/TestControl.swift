@@ -26,6 +26,7 @@ import ScreenCaptureKit
 ///   {"cmd":"screenshot","path":…}  saves the window, title bar and toolbar included, as a PNG (optional
 ///                                  `rect`: [x, y, width, height] in window coordinates crops the capture)
 ///   {"cmd":"chrome"}  the toolbar's and status bar's state, with the rects a cropped capture wants
+///   {"cmd":"refusals"}  the navigations, popups and downloads CEF has refused (mac/checks/sandbox.mjs)
 ///   {"cmd":"close"}  requests normal application shutdown
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
 ///
@@ -70,6 +71,12 @@ final class TestControl {
         case "close":
             reply(["closing": true])
             book.window.performClose(nil)
+        case "refusals":
+            #if IMAGEFLOW_CEF
+            reply(["refusals": (try? JSONSerialization.jsonObject(with: Data(IFCEFRefusals().utf8))) ?? []])
+            #else
+            reply(["error": "only the CEF build records refusals"])
+            #endif
         case "surface":
             surface(command, book)
         case "screenshot":

@@ -10,6 +10,7 @@
 
 #include <dispatch/dispatch.h>
 #include <crt_externs.h>
+#include <dlfcn.h>
 
 #include <algorithm>
 #include <atomic>
@@ -30,10 +31,12 @@
 #include "include/capi/cef_context_menu_handler_capi.h"
 #include "include/capi/cef_cookie_capi.h"
 #include "include/capi/cef_display_handler_capi.h"
+#include "include/capi/cef_download_handler_capi.h"
 #include "include/capi/cef_frame_capi.h"
 #include "include/capi/cef_life_span_handler_capi.h"
 #include "include/capi/cef_menu_model_capi.h"
 #include "include/capi/cef_parser_capi.h"
+#include "include/capi/cef_request_handler_capi.h"
 #include "include/capi/cef_values_capi.h"
 #include "include/internal/cef_types_mac.h"
 
@@ -79,6 +82,8 @@ struct IFClient {
   cef_display_handler_t *display;
   cef_context_menu_handler_t *contextMenu;
   cef_keyboard_handler_t *keyboard;
+  cef_request_handler_t *request;
+  cef_download_handler_t *download;
 };
 
 struct IFLifeSpanHandler {
@@ -119,6 +124,8 @@ int CEF_CALLBACK IFClientRelease(cef_base_ref_counted_t *base) {
     if (client->display) client->display->base.release(&client->display->base);
     if (client->contextMenu) client->contextMenu->base.release(&client->contextMenu->base);
     if (client->keyboard) client->keyboard->base.release(&client->keyboard->base);
+    if (client->request) client->request->base.release(&client->request->base);
+    if (client->download) client->download->base.release(&client->download->base);
     delete client;
     return 1;
   }
@@ -223,6 +230,7 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 // completes. The association/global registry cycle is broken on close.
 @property(nonatomic, strong) NSView *container;
 @property(nonatomic, assign) cef_browser_t *browser;
+@property(nonatomic, copy) IFNavigationRule rule;
 @property(nonatomic, copy) NSString *pendingURL;
 @property(nonatomic, assign) BOOL closeRequested;
 @property(nonatomic, assign) BOOL closed;
@@ -523,6 +531,8 @@ void CEF_CALLBACK IFOnAfterCreated(cef_life_span_handler_t *self,
   }
 }
 
+void IFRecordRefusal(NSString *kind, NSString *url, bool mainFrame, bool offscreen);
+
 int CEF_CALLBACK IFOnBeforePopup(
     cef_life_span_handler_t *self,
     cef_browser_t *browser,
@@ -538,9 +548,7 @@ int CEF_CALLBACK IFOnBeforePopup(
     cef_browser_settings_t *settings,
     cef_dictionary_value_t **extra_info,
     int *no_javascript_access) {
-  (void)self;
   (void)popup_id;
-  (void)target_url;
   (void)target_frame_name;
   (void)target_disposition;
   (void)user_gesture;
@@ -551,6 +559,11 @@ int CEF_CALLBACK IFOnBeforePopup(
   (void)extra_info;
   (void)no_javascript_access;
 
+  auto *handler = reinterpret_cast<IFLifeSpanHandler *>(self);
+  IFClient *owner = handler ? handler->client : nullptr;
+  IFRecordRefusal(@"popup", target_url ? [NSString stringWithCharacters:(const unichar *)target_url->str
+                                                                 length:target_url->length] : @"",
+                  frame && frame->is_main(frame), owner && owner->render);
   if (frame) {
     frame->base.release(&frame->base);
   }
@@ -669,6 +682,7 @@ void IFResetSurfaceInput(NSView *view);
 
 #include "Surface.inc"
 #include "Popups.inc"
+#include "Guard.inc"
 
 namespace {
 
@@ -757,6 +771,19 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
     };
   }
   windowInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+
+  client->request = IFMakeRequestHandler(box.rule, client->render != nullptr);
+  client->client.get_request_handler = [](cef_client_t *self) {
+    auto *request = reinterpret_cast<IFClient *>(self)->request;
+    request->base.add_ref(&request->base);
+    return request;
+  };
+  client->download = IFMakeDownloadHandler(client->render != nullptr);
+  client->client.get_download_handler = [](cef_client_t *self) {
+    auto *download = reinterpret_cast<IFClient *>(self)->download;
+    download->base.add_ref(&download->base);
+    return download;
+  };
 
   cef_browser_settings_t browserSettings{};
   browserSettings.size = sizeof(cef_browser_settings_t);
@@ -1373,16 +1400,44 @@ void IFPrepareApplication(void) {
   });
 }
 
-bool IFStartCEF(void) {
-  if (![NSThread isMainThread]) {
-    return false;
+// Why the helpers could not enter the sandbox, or nil. Asked before Chromium starts: a helper that cannot enter it
+// exits (Helper.mm), which would leave a blank editor with no reason given.
+static NSString *IFSandboxProblem(void) {
+  // Chromium reads the app's own launch arguments, and some of them run the template code outside the sandbox: in
+  // the app's process itself, or in helpers that never enter it. No template can pass one, but the app does not
+  // start with one either, so "always on" holds for whoever launches it too.
+  for (NSString *argument in NSProcessInfo.processInfo.arguments) {
+    NSString *name = [argument componentsSeparatedByString:@"="].firstObject;
+    if ([@[@"--no-sandbox", @"--single-process", @"--in-process-gpu", @"--disable-gpu-sandbox",
+           @"--renderer-cmd-prefix", @"--utility-cmd-prefix", @"--gpu-launcher"] containsObject:name]) {
+      return [NSString stringWithFormat:@"The launch argument %@ would turn Chromium’s sandbox off.", name];
+    }
   }
+  NSString *library = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:
+      @"Chromium Embedded Framework.framework/Libraries/libcef_sandbox.dylib"];
+  void *handle = dlopen(library.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
+  if (!handle) {
+    return [NSString stringWithFormat:@"Chromium’s sandbox library cannot be loaded: %s", dlerror()];
+  }
+  const bool usable = dlsym(handle, "cef_sandbox_initialize") != nullptr;
+  dlclose(handle);
+  return usable ? nil : @"Chromium’s sandbox library has no cef_sandbox_initialize.";
+}
+
+NSString *IFStartCEF(void) {
+  if (![NSThread isMainThread]) {
+    return @"Chromium must be started on the main thread.";
+  }
+  NSString *const failed = @"Chromium could not start.";
   @autoreleasepool {
     if (gCEFInitialized) {
-      return true;
+      return nil;
     }
     if (gCEFAttempted || gCEFShutDown) {
-      return false;
+      return failed;
+    }
+    if (NSString *problem = IFSandboxProblem()) {
+      return problem;
     }
 
     IFPrepareApplication();
@@ -1400,13 +1455,14 @@ bool IFStartCEF(void) {
       withIntermediateDirectories:YES
                        attributes:nil
                             error:&error]) {
-      return false;
+      return failed;
     }
     gTempCachePath = tempDir;
 
     cef_settings_t settings{};
     settings.size = sizeof(cef_settings_t);
-    settings.no_sandbox = 1;
+    // Renderers run the book's template code, so Chromium's sandbox is always on (Helper.mm enters it).
+    settings.no_sandbox = 0;
     settings.multi_threaded_message_loop = 0;
     settings.external_message_pump = 1;
     settings.windowless_rendering_enabled = 1;
@@ -1421,7 +1477,7 @@ bool IFStartCEF(void) {
       cef_string_clear(&settings.cache_path);
       cef_string_clear(&settings.root_cache_path);
       IFRemoveTempCache();
-      return false;
+      return failed;
     }
 
     IFApp *app = new (std::nothrow) IFApp{};
@@ -1433,7 +1489,7 @@ bool IFStartCEF(void) {
       cef_string_clear(&settings.cache_path);
       cef_string_clear(&settings.root_cache_path);
       IFRemoveTempCache();
-      return false;
+      return failed;
     }
 
     browserProcessHandler->handler.base.size =
@@ -1471,7 +1527,7 @@ bool IFStartCEF(void) {
 
     if (!initialized) {
       IFRemoveTempCache();
-      return false;
+      return failed;
     }
 
     gCEFInitialized = true;
@@ -1481,11 +1537,11 @@ bool IFStartCEF(void) {
 
     // Kick the external pump so initialization work starts promptly.
     IFScheduleWorkOnMain(0);
-    return true;
+    return nil;
   }
 }
 
-NSView *IFCreateBrowser(NSRect frame, const char *url, bool offscreen) {
+NSView *IFCreateBrowser(NSRect frame, const char *url, bool offscreen, IFNavigationRule rule) {
   if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
     return nil;
   }
@@ -1494,6 +1550,7 @@ NSView *IFCreateBrowser(NSRect frame, const char *url, bool offscreen) {
                                   : [[IFCefBrowserContainerView alloc] initWithFrame:frame];
     IFCefBrowserBox *box = [[IFCefBrowserBox alloc] init];
     box.container = container;
+    box.rule = rule;
 
     IFRegisterBox(box);
     objc_setAssociatedObject(container, &kIFBoxAssociationKey, box,

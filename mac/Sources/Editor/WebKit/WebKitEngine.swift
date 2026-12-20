@@ -11,11 +11,14 @@ final class WebKitEngine: EditorEngine {
     let name = "WebKit"
     let forwardsClicks = false
 
-    func start() -> Bool { WebKitRuntime.shared.start() }
+    func start() throws {
+        if !WebKitRuntime.shared.start() { throw EditorError("WebKit could not start.") }
+    }
 
-    func makeEditorView(frame: NSRect, url: String) -> NSView? {
-        guard let initial = WebKitNavigationPolicy.initialURL(url) else { return nil }
-        return WebKitRuntime.shared.createBrowser(frame: frame, initialURL: initial)
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?) -> NSView? {
+        guard let initial = URL(string: url) else { return nil }
+        return WebKitRuntime.shared.createBrowser(frame: frame, initialURL: initial,
+                                                  rule: NavigationRule(page: url, frames: renderURL))
     }
 
     func click(_ view: NSView, at point: CGPoint) {}

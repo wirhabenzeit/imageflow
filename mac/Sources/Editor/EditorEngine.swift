@@ -14,9 +14,11 @@ protocol EditorEngine: AnyObject {
     var name: String { get }
     /// Whether a click on a sheet's preview can be replayed into the editor once it is ready.
     var forwardsClicks: Bool { get }
-    /// Called once before `NSApplication.shared` is first used.
-    func start() -> Bool
-    func makeEditorView(frame: NSRect, url: String) -> NSView?
+    /// Called once before `NSApplication.shared` is first used. Throws why the engine cannot run.
+    func start() throws
+    /// The editor at `url`, whose render frames come from the origin of `renderURL`. Like every view the engines
+    /// make, it navigates only where `NavigationRule` allows and opens no popups or downloads.
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?) -> NSView?
     /// A left click at a point in the view's top-left coordinates.
     func click(_ view: NSView, at point: CGPoint)
     /// Evaluates a JavaScript expression (awaiting a promise) and returns its string value, or JSON for others.
