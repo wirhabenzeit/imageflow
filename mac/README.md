@@ -38,7 +38,8 @@ The service's own jobs that run the template (its declarations and sheet names, 
 of two hosts for their pages (`service/pages.ts`), chosen when the app says `hello`:
 
 - **The app's hidden pages**, in the CEF build. The service then never loads Playwright, and the app starts, looks for
-  and needs no other browser; `checks/one-browser.mjs` holds that.
+  and needs no other browser: `checks/one-browser.mjs` holds that none is started, and
+  `tests/mac-service-one-browser.test.ts` that Playwright is not even loaded.
 - **A Chromium outside the app**, driven by Playwright (`service/chromium.ts`), for hosts that have no pages: the
   headless checks, the unit tests and the WebKit build. The WebKit build is a development variant and bundles no browser,
   so it needs this one (`npx playwright-core install chromium`, or name a Chromium in

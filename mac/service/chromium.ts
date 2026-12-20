@@ -90,7 +90,8 @@ export class SharedChromium {
         } catch (error) {
           throw new Error('This build has no browser of its own for template code, and the document service could not'
             + ' start Playwright’s Chromium (install it with `npx playwright-core install chromium`): '
-            + (error instanceof Error ? error.message : String(error)));
+            // Its first line: the rest is Playwright's own advice, which names another command.
+            + (error instanceof Error ? error.message : String(error)).split('\n')[0]);
         }
       })();
       this.launch.catch(() => { if (this.launch) this.launch = undefined; });
