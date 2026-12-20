@@ -2740,19 +2740,25 @@ export function App() {
   function embeddedSelectedSpread() {
     return coverPickedRef.current ? COVER_SPREAD_ID : spreadIdRef.current || null;
   }
-  async function drainEmbeddedQueue() {
+  async function drainEmbeddedQueue(awaitReload: boolean) {
     for (;;) {
       const pending = queue.current;
       await pending;
       if (pending === queue.current && pendingTasks.current === 0) break;
     }
-    if (reloading.current && !reloadFailed.current) await reloadSettled();
+    if (awaitReload && reloading.current && !reloadFailed.current) await reloadSettled();
   }
-  async function finishEmbeddedEditingNow(): Promise<CommittedRevision> {
+  // Something a finish has to save: an edit still queued, or an open editor with its draft.
+  const embeddedUnsaved = () => pendingTasks.current > 0 || !!editing || !!elementEditor || !!cropping
+    || Object.values(finishRefs.current).some((ref) => !!ref.current);
+  // The host's own finish, which it asks before it closes: with nothing to save it does not wait for a reload, whose
+  // template may never load.
+  const finishEmbeddedEditingForHost = () => finishEmbeddedEditingNow(embeddedUnsaved());
+  async function finishEmbeddedEditingNow(awaitReload = true): Promise<CommittedRevision> {
     if (lifecycleDisposed.current) throw new EmbeddedEditorError('The embedded editor was disposed.', 'disposed', current.current?.id);
     if (!current.current) await waitForEmbedded(() => !!current.current, 30000, 'the book to load');
     // An editor held by a running reload cannot save until the reloaded book is on show (a book changed outside).
-    if (reloading.current && !reloadFailed.current) {
+    if (awaitReload && reloading.current && !reloadFailed.current) {
       await reloadSettled();
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
@@ -2763,7 +2769,7 @@ export function App() {
     const result = await finishEmbeddedEdits({
       flush,
       drain: async () => {
-        await drainEmbeddedQueue();
+        await drainEmbeddedQueue(awaitReload);
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       },
       takeFailures: () => queueFailures.current.splice(0),
@@ -2947,7 +2953,7 @@ export function App() {
   coverGeometryRef.current = !!coverGeometry;
   embeddedActionsRef.current = {
     openSpread: openEmbeddedSpread,
-    finishEditing: finishEmbeddedEditingNow,
+    finishEditing: finishEmbeddedEditingForHost,
     reload: reloadEmbeddedSpread,
     openEditor: openEmbeddedEditor,
     dispose: disposeEmbeddedEditor,

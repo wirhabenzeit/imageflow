@@ -127,7 +127,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     history ?? { canUndo: sidebar.canUndo, canRedo: sidebar.canRedo };
 
   /** The reply to a sidebar command, a layout switch or a parameter edit that the backend committed. */
-  async function committed({ sheet, sidebar, changed, revision, affectedSpreadIDs, history, layouts, inspector }:
+  async function committed({ sheet, sidebar, changed, revision, affectedSpreadIDs, history, message, layouts, inspector }:
     BookMutation & { layouts?: LayoutsState; inspector?: InspectorState }, info = false): Promise<ServiceResult<'getSidebar'>> {
     sheets = sidebar.ids;
     // The mounted live frame still shows the previous revision: the next open reloads it first.
@@ -135,7 +135,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     lastRevision = revision;
     return {
       sheet, previews: await previewURLs(revision), sidebar, revision, affectedSpreadIDs: affectedSpreadIDs ?? [],
-      history: withHistory(sidebar, history), assets: await assetsForReply(),
+      history: withHistory(sidebar, history), assets: await assetsForReply(), ...(message ? { message } : {}),
       ...(layouts ? { layouts } : {}), ...(inspector ? { inspector } : {}),
       ...(info ? { info: await bookInfoForReply() } : {}),
     };
@@ -144,7 +144,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   /** The reply to an import or a source repair: the sidebar as it now stands, under the command's notice. Neither moves
    *  a spread's output; `affected` names the spreads a removal took content from. */
   async function sourcesChanged(sheet: number, { changed, message, affected }: { changed?: boolean; message?: string; affected?: string[] }) {
-    const state = await ask<BookMutation>('sidebar', { op: 'state', sheet });
+    const state = await ask<BookMutation>('sidebar', { op: 'state', sheet, saved: true });
     const { sidebar, revision, history } = state;
     sheets = sidebar.ids;
     if (revision) lastRevision = revision;
@@ -318,13 +318,14 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
       active = sheet;
       return { sheet };
     }),
-    // A rejected finish leaves the editor live, and keeps blocking changes until one succeeds.
+    // A rejected finish leaves the editor live, and keeps blocking changes until one succeeds. It cancels a close too,
+    // so only a failed save rejects it: the state after a save answers without a template it cannot read.
     finishSheet: onBook(async ({ sheet }: { sheet: number }) => {
       requireSheet(sheet);
       const saved = await editor!.finish();
       active = undefined;
       const finished = Number.isInteger(saved?.sheet) ? saved!.sheet as number : sheet;
-      const { sidebar, revision: stateRevision, history } = await ask<BookMutation>('sidebar', { op: 'state', sheet: finished });
+      const { sidebar, revision: stateRevision, history } = await ask<BookMutation>('sidebar', { op: 'state', sheet: finished, saved: true });
       sheets = sidebar.ids;
       const revision = stateRevision ?? saved?.summary?.id;
       const affectedSpreadIDs = revision && lastRevision && revision !== lastRevision ? sidebar.ids.slice() : [];

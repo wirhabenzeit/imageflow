@@ -248,6 +248,23 @@ final class DocumentCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.finishSucceeded(finish0, sidebarBusy: false), [.stopService])
     }
 
+    func testCloseDoesNotWaitForASheetOpeningWhileTheBookLoads() throws {
+        var coordinator = readyCoordinator()
+        coordinator.bookLoading = true
+        let open0 = try open(0, in: &coordinator)
+        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: false), [.stopService])
+        XCTAssertNil(coordinator.acknowledgeReply(open0.id))
+    }
+
+    func testCloseWhileTheBookLoadsStillFinishesTheLiveSheet() throws {
+        var coordinator = readyCoordinator()
+        let open0 = try open(0, in: &coordinator)
+        XCTAssertEqual(coordinator.acknowledgeReply(open0.id), open0)
+        XCTAssertEqual(coordinator.openSucceeded(open0, sidebarBusy: false), [])
+        coordinator.bookLoading = true
+        XCTAssertEqual(coordinator.beginClosing(sidebarBusy: false), [.finishSheet(0)])
+    }
+
     func testFailedSaveCancelsCloseAndAllowsRetry() throws {
         var coordinator = readyCoordinator()
         let open0 = try open(0, in: &coordinator)

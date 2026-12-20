@@ -75,7 +75,7 @@ import { stripSource } from '../../src/photo-filter';
 import { importFeedback } from '../../src/import-feedback';
 import { isLightroomIdentifier, isPhotosIdentifier } from '../../src/source-locator';
 import type { LightroomLocator, PhotoLocator, PhotosLocator } from '../../src/source-locator';
-import { boxBase, coverInstance, coverSheet, projectSchema, scopeSpread, withBookFormat } from '../../src/project';
+import { boxBase, coverInstance, coverSheet, emptyCoverSheet, projectSchema, scopeSpread, withBookFormat } from '../../src/project';
 import type { PageSide, SpreadState } from '../../src/project';
 import { coverLayoutsFor, resolveCover } from '../../src/cover';
 import { coverTemplate } from '../../src/cover-sheet';
@@ -156,6 +156,8 @@ export type BookMutation = {
   revision: string;
   affectedSpreadIDs: string[];
   history: BookHistory;
+  /** Why the template could not be read for this sidebar state. */
+  message?: string;
 };
 
 const bookChanged = 'The book changed. Try again using the current book.';
@@ -329,13 +331,20 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (revision !== undefined && !sinceOutsideChange.has(revision as string)) throw new Error(bookChanged);
   }
 
+  // Loads under way. Each holds the mutation queue until its template is read, which can take that read's whole limit.
+  let loads = 0;
   // The load of a book to show: whatever must be ready before it can be shown belongs here. Safe for a load that
   // is then thrown away.
   async function loadBook(folder: string) {
-    // The same load options as the initial load: no read-only pinning, no source pinning, no previews.
-    const book = await loadProject(folder, cache, false, false, { previews: 'none' });
-    await prepareNetwork(book);
-    return book;
+    loads++;
+    try {
+      // The same load options as the initial load: no read-only pinning, no source pinning, no previews.
+      const book = await loadProject(folder, cache, false, false, { previews: 'none' });
+      await prepareNetwork(book);
+      return book;
+    } finally {
+      loads--;
+    }
   }
 
   /** Publishes a book loaded from disk, which may have been changed outside this service's history. */
@@ -557,7 +566,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     statusListener?.('projectChanged', { value: summary() });
   }
 
-  type SidebarRequest = { op?: unknown; sheet?: unknown; target?: unknown; spread?: unknown; format?: unknown; revision?: unknown };
+  // `saved`: the state asked for is the reply to a save.
+  type SidebarRequest = { op?: unknown; sheet?: unknown; target?: unknown; spread?: unknown; format?: unknown; revision?: unknown;
+    saved?: unknown };
   function historyMetadata(): BookHistory {
     const history = session.history;
     return {
@@ -571,7 +582,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
 
   function sidebarResult(sheet: number, sidebar: SidebarState, changed: boolean, affectedSpreadIDs: string[]): BookMutation {
     // activeId is the revision of the book now loaded, set by activate() after every mutation.
-    return { sheet, sidebar, changed, revision: activeId, affectedSpreadIDs, history: historyMetadata() };
+    const problem = undescribed.get(sidebar);
+    return { sheet, sidebar, changed, revision: activeId, affectedSpreadIDs, history: historyMetadata(),
+      ...(problem === undefined ? {} : { message: problem }) };
   }
 
   // The cover layouts this book's format offers (App.tsx coverLayouts): what its cover entry can choose among.
@@ -590,17 +603,20 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return false;
   }
 
+  // Whether the cover was listed when the template last said: a book saved without one has it only as the template
+  // declares it, and a template that then fails must not take a sheet from the list the app shows.
+  let coverListed = false;
   // The book's sheets in sidebar order: the exterior cover when this format has one, then the spreads (Electron's
   // tileIds), so every sheet index — the sidebar's rows, the canvas's sheets, the commands that name one — counts it
   // the same way.
   async function sheetIds(saved: OpenProject): Promise<string[]> {
     const book = await shown(saved);
-    let available = !!book.project.cover;
+    let available = !!book.project.cover || coverListed;
     try {
       const { info } = await loadTemplateInfo(book);
       const pages = pageSequence(book.project.spreads.map((spread) => layoutFootprint(spread, info.spreads)), info.format).count;
-      available = coverAvailable(book.project, info, pages) && !!book.project.cover;
-    } catch { /* a book whose template will not load keeps its saved cover state as the cover entry */ }
+      available = coverListed = coverAvailable(book.project, info, pages) && !!book.project.cover;
+    } catch { /* a book whose template will not load keeps its cover entry */ }
     return [...(available ? ['.cover'] : []), ...book.project.spreads.map((spread) => spread.id)];
   }
 
@@ -620,9 +636,46 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return hasSingleEnds(info.format) && ['left', 'right'].includes(sequence.spreads[at]?.span ?? '');
   }
 
-  async function sidebarMetadata(): Promise<SidebarState> {
+  // The last state the template described, and what a state without it failed with.
+  let described: SidebarState | undefined;
+  const undescribed = new WeakMap<SidebarState, string>();
+  // The sidebar once the template cannot be read: the sheets keep their names while their layouts are the same, else
+  // go by their layouts' IDs, and offer nothing that asks the template.
+  async function sidebarAsDescribed(book: OpenProject, last: SidebarState): Promise<SidebarState> {
+    const ids = await sheetIds(book);
+    const { spreads } = book.project;
+    const layouts: SidebarSheetLayouts[] = ids.map((id) => {
+      const spread = spreads[spreadIndexById(spreads, id)];
+      return { current: (spread?.split ? scopeSpread(spread, 'left')?.definition : spread?.definition) || null, choices: [] };
+    });
+    const labels: SidebarSheetLabel[] = ids.map((id, index) => {
+      const at = last.ids.indexOf(id);
+      const name = at >= 0 && last.layouts?.[at]?.current === layouts[index].current ? last.labels?.[at]?.name : undefined;
+      // Page numbers are the template's: a sheet keeps them only where it was.
+      return { pages: at === index ? last.labels?.[at]?.pages ?? '' : '', name: name ?? layouts[index].current ?? '' };
+    });
+    const none = ids.map(() => false);
+    const history = historyMetadata();
+    return { ids, movable: none, swappable: none, labels, layouts,
+      actions: ids.map(() => ({ add: false, duplicate: false, delete: false, up: false, down: false, start: false, end: false })),
+      ...(last.book ? { book: { ...last.book, title: book.project.title, spreads: spreads.length } } : {}),
+      canUndo: history.canUndo, canRedo: history.canRedo };
+  }
+
+  // `required`: a template that cannot be read is the answer, as for a book that opens or changed outside. A reply to a
+  // save never fails for it.
+  async function sidebarMetadata(required = false): Promise<SidebarState> {
     const book = await shown(session.book);
-    const { info } = await loadTemplateInfo(book);
+    let info: TemplateInfo;
+    try {
+      ({ info } = await loadTemplateInfo(book));
+    } catch (error) {
+      if (required || !described) throw error;
+      console.error('ImageFlow document service could not read the template:', errorMessage(error));
+      const state = await sidebarAsDescribed(book, described);
+      undescribed.set(state, errorMessage(error));
+      return state;
+    }
     const spreads = book.project.spreads;
     const ids = await sheetIds(book);
     const coverCount = ids[0] === '.cover' ? 1 : 0;
@@ -685,7 +738,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       return { current: (spread.split ? scopeSpread(spread, 'left')?.definition : spread.definition) || null, choices };
     });
     const history = historyMetadata();
-    return { ids, movable, swappable, labels, actions, layouts, book: bookInfo,
+    return described = { ids, movable, swappable, labels, actions, layouts, book: bookInfo,
       canUndo: history.canUndo, canRedo: history.canRedo };
   }
 
@@ -703,7 +756,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (!Number.isInteger(sheet) || (sheet as number) < 0 || (sheet as number) >= idsBefore.length) throw new Error('Invalid spread.');
     const sheetIndex = sheet as number;
     if (op === 'state') {
-      return sidebarResult(sheetIndex, await sidebarMetadata(), false, []);
+      return sidebarResult(sheetIndex, await sidebarMetadata(!request.saved), false, []);
     }
     if (typeof request.spread !== 'string' || request.spread !== idsBefore[sheetIndex]) {
       throw new Error('The book changed. Refresh the sidebar and try again.');
@@ -885,7 +938,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const ids = await sheetIds(book);
     if (!Number.isInteger(sheetIndex) || sheetIndex < 0 || sheetIndex >= ids.length) return undefined;
     const id = ids[sheetIndex];
-    const spread = id === coverInstance ? coverSheet(book.project.cover)
+    // A cover still listed once the template failed has no saved state.
+    const spread = id === coverInstance ? coverSheet(book.project.cover) ?? emptyCoverSheet
       : book.project.spreads[sheetIndex - (ids[0] === coverInstance ? 1 : 0)];
     return spread ? { id, spread } : undefined;
   }
@@ -2258,10 +2312,13 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         case 'sidebar': {
           const [request] = args as [SidebarRequest];
           try {
-            const value = await serializedMutation(async () => {
+            const answer = async () => {
               if (request?.op !== 'state') requireCurrentSheets(request?.revision);
               return sidebarCommand(request);
-            });
+            };
+            // What follows a save only reads, and the book on show stays until a load ends: it does not wait for one,
+            // so that closing does not wait for a template.
+            const value = await (request?.saved && loads ? answer() : serializedMutation(answer));
             return { value };
           } catch (error) {
             return { error: errorMessage(error) };

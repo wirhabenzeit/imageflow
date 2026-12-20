@@ -404,6 +404,8 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         if next.ids.indices.contains(selected) { dirtyIDs.insert(next.ids[selected]) }
         state = next
         self.edit = nil
+        // A saved edit whose template cannot be read says so.
+        if let message = reply.message { book.report(message) }
         book.previewURLs = urls
         book.currentRevision = reply.revision
         book.requested = selected

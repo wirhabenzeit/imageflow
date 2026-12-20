@@ -331,7 +331,7 @@ const bookEdit = named('BookEdit', z.object({
   info: bookInfo.optional(),
   layouts: layoutsState.optional(),
   inspector: inspectorState.optional(),
-  /** What an import or a repair finished with, for the status bar. */
+  /** For the status bar: what an import or a repair finished with, or why the template could not be read. */
   message: string.optional(),
 }));
 const sheetLayouts = named('SheetLayouts', z.object({ sheet: int, layouts: layoutsState, revision: string.optional() }));
