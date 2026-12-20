@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -105,6 +105,11 @@ test('a large body goes by a file of the page’s own, which goes with the page'
   assert.equal(spilled.body, undefined);
   assert.equal(dirname(spilled.path!), join(await host.app.folder(), page));
   assert.deepEqual(await readFile(spilled.path!), large);
+  // Asked for again, under any address: the same file, not another copy. A page cannot fill the disk by asking.
+  for (let i = 0; i < 20; i++) assert.equal((await host.app.resource(page, 'https://render/large?' + i)).path, spilled.path);
+  assert.equal((await readdir(dirname(spilled.path!))).length, 1);
+  // The folder names the service's process, so that one left by a killed service can be told from a live one's.
+  assert.match(await host.app.folder(), new RegExp('imageflow-pages-' + process.pid + '-'));
   answer!();
   await rendered;
   assert.equal(existsSync(spilled.path!), false);

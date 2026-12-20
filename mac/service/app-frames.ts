@@ -6,8 +6,8 @@
 //
 // Large bytes do not travel through the message channel: a body is a file the app reads, and the PDF is one the app
 // writes, both in a folder of the service's own that the app is told of in the `hello` reply.
-import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppOperation, AppParams, AppResult, ServiceResult } from '../../src/service-protocol';
@@ -26,6 +26,21 @@ const graceMs = 10_000;
 // A body up to this size is sent in the message; a larger one that exists only in memory goes by a file, so that it is
 // neither one long line of base64 nor several copies of itself on the way.
 export const inlineBody = 64 * 1024;
+/** The most one page's larger bodies may take on disk together. A book's own template files and data are far below it. */
+export const maxPageFiles = 1024 * 1024 * 1024;
+const folderPrefix = 'imageflow-pages-';
+
+// A service that was killed could not remove its folder. Each names its process, so one whose process is gone is
+// nobody's, and the next service to need a folder removes it.
+async function removeAbandonedFolders() {
+  for (const name of await readdir(tmpdir()).catch(() => [] as string[])) {
+    const pid = Number(/^imageflow-pages-(\d+)-/.exec(name)?.[1]);
+    if (!pid || pid === process.pid) continue;
+    try { process.kill(pid, 0); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') await rm(join(tmpdir(), name), { recursive: true, force: true }).catch(() => {});
+    }
+  }
+}
 // How long one look at a render lasts before the service asks again, which is also how soon a page that loops is
 // noticed once the render's idle budget has passed.
 export const renderPollMs = 5000;
@@ -56,13 +71,18 @@ type Failures = { timedOut(): Error; tooLarge: string; failed: string; crashed?:
 export function createAppFrames(ask: AskApp) {
   // What each open page is answered from, whichever book it belongs to.
   const serving = new Map<string, Serve>();
+  // The files each page's larger bodies went by, by content. Template code chooses what its page asks for and how
+  // often: a body is written once however often it is asked for, and a page's files have a limit, so a page cannot
+  // fill the disk.
+  const files = new Map<string, { bytes: number; byDigest: Map<string, Promise<string>> }>();
   let made: Promise<string> | undefined;
   let disposed = false;
   /** The service's folder for what is exchanged as files, made when first needed. */
   function folder() {
     if (disposed) return Promise.reject(closedError());
     // Resolved: the app compares a path to print to with this.
-    return made ??= mkdtemp(join(tmpdir(), 'imageflow-pages-')).then((path) => realpath(path));
+    return made ??= removeAbandonedFolders().then(() => mkdtemp(join(tmpdir(), folderPrefix + process.pid + '-')))
+      .then((path) => realpath(path));
   }
 
   /** The pages of one book's one use; closing them closes its pages and no other's. */
@@ -83,6 +103,7 @@ export function createAppFrames(ask: AskApp) {
           if (!open.delete(page)) return;
           alive = false;
           serving.delete(page);
+          files.delete(page);
           lose(closedError());
           // Not waited for: the app closes the page in its own time, and may be gone itself.
           void ask('closeHiddenPage', { page }).catch(() => {});
@@ -129,9 +150,22 @@ export function createAppFrames(ask: AskApp) {
       if ('path' in found) return { status, headers, path: found.path };
       if (found.body.length <= inlineBody) return { status, headers, body: found.body.toString('base64') };
       const spill = join(await folder(), page);
-      await mkdir(spill, { recursive: true });
-      const path = join(spill, randomUUID());
-      await writeFile(path, found.body);
+      let written = files.get(page);
+      if (!written) files.set(page, written = { bytes: 0, byDigest: new Map() });
+      const digest = createHash('sha256').update(found.body).digest('hex');
+      let writing = written.byDigest.get(digest);
+      if (!writing) {
+        if (written.bytes + found.body.length > maxPageFiles) throw new Error('The page asked for more than it may be given.');
+        written.bytes += found.body.length;
+        const { body } = found;
+        writing = mkdir(spill, { recursive: true }).then(async () => {
+          const path = join(spill, randomUUID());
+          await writeFile(path, body, { mode: 0o600 });
+          return path;
+        });
+        written.byDigest.set(digest, writing);
+      }
+      const path = await writing;
       // Closed meanwhile: its files have been removed already.
       if (!serving.has(page)) {
         await rm(spill, { recursive: true, force: true });
