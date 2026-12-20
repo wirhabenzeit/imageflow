@@ -56,8 +56,8 @@ final class WebKitEngine: EditorEngine {
 
     private static let previewWidth = 2400
 
-    func makePreviewRenderer(window: NSWindow, base: URL, cookieName: String,
-                             secret: String) async throws -> PreviewRenderer {
+    func makePreviewRenderer(window: NSWindow, base: URL, cookieName: String, secret: String,
+                             service: DocumentService) async throws -> PreviewRenderer {
         let snapshotter = SheetSnapshotter()
         // Parsed from a header because HTTPCookiePropertyKey has no HttpOnly: page script must not read the secret.
         let header = "\(cookieName)=\(secret); Path=/; HttpOnly; SameSite=Strict"

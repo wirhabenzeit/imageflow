@@ -125,7 +125,7 @@ final class TestControl {
             timeoutMs: command["timeoutMs"] as? Int ?? 30_000, maxLength: command["maxLength"] as? Int ?? 100_000,
             url: command["url"] as? String ?? "", network: command["network"] as? [String],
             print: command["print"] == nil ? nil : true, maxRequests: command["maxRequests"] as? Int)
-        let result = await pages.open(request) { url in
+        let result = await pages.open(request) { url, _ in
             guard let file = files[url] else { throw ServiceFailure(message: "Not served.") }
             return HiddenPageResponse(status: 200, headers: file["headers"] as? [String: String] ?? [:],
                                       body: Data((file["body"] as? String ?? "").utf8))

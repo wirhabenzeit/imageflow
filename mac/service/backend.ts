@@ -54,7 +54,7 @@ import { pageOrigin } from './app-frames';
 import type { AppFrames } from './app-frames';
 import { readyToPrint } from './chromium';
 import type { BookRenderer, RenderJob, Serve } from './chromium';
-import { rewriteRenderBody } from './render-rewrite.mjs';
+import { rewriteBundle, rewriteRenderBody } from './render-rewrite.mjs';
 import { createTemplateReader, templateFault } from './template-reader';
 import type { TemplateReader } from './template-reader';
 import { createProjectWorkspace } from './workspace';
@@ -2202,14 +2202,18 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return { status: response.status, headers, body: bytes };
   }
 
-  async function photoResponse(pathname: string) {
+  async function photoResponse(pathname: string, byPath?: boolean): Promise<BackendResult | undefined> {
+    let path: string | undefined;
     const keyed = await resolveKeyedPhoto(pathname, photoScopes, async (photo, rendition, priority, orientation, width) => {
       const file = await queuedPhotoFile(photo, rendition as 'thumb' | 'preview' | 'export', width, priority, orientation);
-      const bytes = await readFile(file);
       const type = contentTypesByExt[extname(file).toLowerCase()] ?? 'image/jpeg';
-      return new Response(new Uint8Array(bytes), { status: 200, headers: { 'Content-Type': type } });
+      if (byPath) path = file;
+      const bytes = byPath ? undefined : new Uint8Array(await readFile(file));
+      return new Response(bytes, { status: 200, headers: { 'Content-Type': type } });
     });
-    return keyed ? await webResponse(keyed) : undefined;
+    if (!keyed) return undefined;
+    const answered = await webResponse(keyed);
+    return path ? { ...answered, path } : answered;
   }
 
   function frameHtmlResponse(pathname: string, editorOriginValue: string) {
@@ -2226,33 +2230,71 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   const renderJob = (id: string, view: string, budget: RenderJob['budget'], network: readonly string[]): RenderJob =>
     ({ path: '/render/' + id + view, budget, network, serve: serveRender(id) });
 
+  // The built scripts that say where the origins are, as a preview's page gets them.
+  const previewScripts = new Map<string, Promise<Buffer | undefined>>();
+  function previewScript(path: string) {
+    let script = previewScripts.get(path);
+    if (!script) {
+      script = readFile(path, 'utf8').then((source) => {
+        const rewritten = rewriteBundle(source, { editorOrigin, renderOrigin: pageOrigin });
+        return rewritten === source ? undefined : Buffer.from(rewritten);
+      });
+      previewScripts.set(path, script);
+    }
+    return script;
+  }
+
   // What a render's hidden page is answered from (app-frames.ts): the built app and this render's own routes, by the
   // code that answers them for the render server (fetchRender) and rewritten as editor-server.mjs does. No server, no
-  // session secret and no other render are behind it.
-  function serveRender(id: string): Serve {
+  // session secret and no other render are behind it. A preview's page also gets the photos under their editor URLs
+  // and the book's picture cache, which its render reads and stores like the editor's frames, and the scripts as the
+  // render server rewrites them: the render talks to the window around it, which a preview's page is itself.
+  function serveRender(id: string, preview = false): Serve {
     const own = new RegExp('^/render/' + id + '(?:/(?:data|template-preview|template/.+|'
       + '(?:turned/\\d+m?/)?(?:photo|proof-photo|thumb)/[\\w-]+(?:/\\d+)?))?$');
-    return async (url) => {
+    const picture = new RegExp('^/render/' + id + '/(?:picture|place)/[a-f0-9]{64}$');
+    return async (url, upload) => {
       if (url.origin !== pageOrigin) return undefined;
       const snapshot = renders.get(id);
       if (!snapshot) return undefined;
+      const stored = preview && picture.test(url.pathname);
+      if (upload && !stored) return undefined;
       const asset = /^\/assets\/([A-Za-z0-9_-][A-Za-z0-9._-]*)$/.exec(url.pathname);
       if (asset) {
         const path = join(dist, 'assets', asset[1]);
         if (!(await stat(path).catch(() => undefined))?.isFile()) return undefined;
-        return { status: 200, path, headers: { 'x-content-type-options': 'nosniff',
-          'content-type': contentTypesByExt[extname(path).toLowerCase()] ?? 'application/octet-stream' } };
+        const headers = { 'x-content-type-options': 'nosniff',
+          'content-type': contentTypesByExt[extname(path).toLowerCase()] ?? 'application/octet-stream' };
+        const script = preview && path.endsWith('.js') ? await previewScript(path) : undefined;
+        return script ? { status: 200, headers, body: script } : { status: 200, path, headers };
       }
       // Template files are named by the template's hash, where it has one (renderData).
       const hash = snapshot.book.templateHash;
-      if (!own.test(url.pathname) && !(hash && url.pathname.startsWith('/render/' + hash + '/template/'))) return undefined;
-      const response = await backend.fetchRender('imageflow://render' + url.pathname + url.search, { byPath: true });
+      if (!stored && !(preview && url.pathname.startsWith('/render/photos/')) && !own.test(url.pathname)
+        && !(hash && url.pathname.startsWith('/render/' + hash + '/template/'))) return undefined;
+      const response = await backend.fetchRender('imageflow://render' + url.pathname + url.search, { byPath: true,
+        ...(upload ? { method: 'PUT', headers: { 'content-type': upload.type }, body: upload.body } : {}) });
       const headers: Record<string, string> = { ...response.headers, 'x-content-type-options': 'nosniff' };
       if (response.path) return { status: response.status, headers, path: response.path };
       // The render app's document is served as it is, as the render server does.
       return { status: response.status, headers, body: url.pathname === '/render/' + id ? response.body
         : rewriteRenderBody(url.pathname, headers['content-type'] ?? '', response.body, { editorOrigin, renderOrigin: pageOrigin }) };
     };
+  }
+
+  // What the app's page for a preview loads, for a render URL handed to it (`/render/<revision>?view=sheet&spread=…`,
+  // or `view=layouts`): the render at that revision and no other, with the origins its own template may reach.
+  function previewPage(target: string) {
+    let url: URL | undefined;
+    try { url = new URL(target); } catch { /* refused below */ }
+    const match = url && url.origin === renderOrigin ? /^\/render\/([a-f0-9-]{36})$/.exec(url.pathname) : null;
+    const view = url?.searchParams.get('view');
+    if (!url || !match || (view !== 'sheet' && view !== 'layouts')) throw new Error('There is no preview at this address.');
+    const snapshot = renders.get(match[1]);
+    if (!snapshot) throw new Error(bookChanged);
+    ensurePreviewPictureScope(snapshot.pictureSession);
+    return { url: pageOrigin + url.pathname + url.search, network: [...originsFor(snapshot.book)],
+      serve: serveRender(match[1], true) };
   }
 
   const backend = {
@@ -2263,6 +2305,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     get activeId() { return activeId; },
     get renderOrigin() { return renderOrigin; },
     hostWithout,
+    previewPage,
 
     setOrigins(origins: { editorOrigin: string; renderOrigin: string; secret?: string; cookieName?: string }) {
       editorOrigin = origins.editorOrigin;
@@ -2482,7 +2525,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
 
       if (pathname.startsWith('/render/photos/')) {
         if (method !== 'GET' && method !== 'HEAD') return notFound();
-        const photo = await photoResponse(pathname);
+        const photo = await photoResponse(pathname, init.byPath);
         return photo ?? notFound();
       }
 

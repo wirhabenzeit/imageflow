@@ -28,11 +28,11 @@ typedef BOOL (^IFNavigationRule)(NSString *url, BOOL mainFrame);
 /// {kind, url, main, editor}. For the window checks.
 NSString *IFCEFRefusals(void);
 
-/// Creates a child NSView container that hosts a windowed or off-screen CEF browser. The
-/// caller keeps the returned view alive while it is on screen. Returns nil if
-/// CEF is not initialized or browser creation fails. The browser navigates only
-/// where `rule` allows, and opens no popups or downloads.
-NSView * _Nullable IFCreateBrowser(NSRect frame, const char * _Nullable url, bool offscreen, IFNavigationRule rule);
+/// Creates the view of an off-screen CEF browser. The caller keeps the returned
+/// view alive while it is on screen. Returns nil if CEF is not initialized or
+/// browser creation fails. The browser navigates only where `rule` allows, and
+/// opens no popups or downloads.
+NSView * _Nullable IFCreateBrowser(NSRect frame, const char * _Nullable url, IFNavigationRule rule);
 void IFSetSurfaceActive(NSView *view, bool active);
 void IFUpdateSurface(NSView *view, double scale);
 
@@ -60,15 +60,6 @@ void IFCloseBrowser(NSView *view);
 
 /// Sends one completed left click in top-left browser coordinates (points).
 void IFClickBrowser(NSView *view, int x, int y);
-
-/// Navigates the browser hosted by a view returned from IFCreateBrowser().
-void IFNavigate(NSView *view, const char *url);
-
-/// Sets an HTTP cookie in CEF's global cookie store. Used to give the
-/// standalone render URLs the editor session cookie when previews are
-/// snapshotted in the embedded browser. Pumps CEF until the cookie manager
-/// confirms (or a short timeout expires). Call from the main thread.
-bool IFSetSessionCookie(const char *url, const char *name, const char *value);
 
 /// Deletes the cookie `name` for `url` from the global cookie store, without
 /// waiting for CEF to do it. Call from the main thread.

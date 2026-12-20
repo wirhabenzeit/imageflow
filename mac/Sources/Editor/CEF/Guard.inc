@@ -6,9 +6,9 @@ namespace {
 // The latest refusals, newest last, for the window checks (mac/checks/sandbox.mjs).
 NSMutableArray<NSDictionary *> *gRefusals = nil;
 
-void IFRecordRefusal(NSString *kind, NSString *url, bool mainFrame, bool offscreen) {
+void IFRecordRefusal(NSString *kind, NSString *url, bool mainFrame) {
   if (!gRefusals) gRefusals = [NSMutableArray array];
-  [gRefusals addObject:@{@"kind": kind, @"url": url, @"main": @(mainFrame), @"editor": @(offscreen)}];
+  [gRefusals addObject:@{@"kind": kind, @"url": url, @"main": @(mainFrame)}];
   if (gRefusals.count > 100) [gRefusals removeObjectAtIndex:0];
   // Only where it pointed: a refused URL can carry anything the template put in it, or the editor's secret path.
   NSURLComponents *parts = [NSURLComponents componentsWithString:url];
@@ -21,17 +21,15 @@ struct IFGuardHandler {
   T api{};
   std::atomic<int> refs{1};
   IFNavigationRule rule = nil;
-  bool offscreen = false;
 };
 
 template <typename T>
 IFGuardHandler<T> *IFGuardOf(void *self) { return reinterpret_cast<IFGuardHandler<T> *>(self); }
 
 template <typename T>
-T *IFMakeGuardHandler(IFNavigationRule rule, bool offscreen) {
+T *IFMakeGuardHandler(IFNavigationRule rule) {
   auto *handler = new IFGuardHandler<T>;
   handler->rule = rule;
-  handler->offscreen = offscreen;
   auto &base = handler->api.base;
   base.size = sizeof(T);
   base.add_ref = [](cef_base_ref_counted_t *self) { ++IFGuardOf<T>(self)->refs; };
@@ -46,8 +44,8 @@ T *IFMakeGuardHandler(IFNavigationRule rule, bool offscreen) {
   return &handler->api;
 }
 
-cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, bool offscreen) {
-  auto *request = IFMakeGuardHandler<cef_request_handler_t>(rule, offscreen);
+cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule) {
+  auto *request = IFMakeGuardHandler<cef_request_handler_t>(rule);
   // Every navigation of every frame, whoever started it, redirects included.
   request->on_before_browse = [](cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                                  cef_request_t *request, int, int) -> int {
@@ -55,7 +53,7 @@ cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, bool offscree
     NSString *url = IFStringFromUserFree(request->get_url(request));
     const bool mainFrame = frame->is_main(frame) != 0;
     const bool allowed = handler->rule && handler->rule(url, mainFrame);
-    if (!allowed) IFRecordRefusal(@"navigation", url, mainFrame, handler->offscreen);
+    if (!allowed) IFRecordRefusal(@"navigation", url, mainFrame);
     IFRelease(request);
     IFRelease(frame);
     IFRelease(browser);
@@ -65,7 +63,7 @@ cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, bool offscree
   request->on_open_urlfrom_tab = [](cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                                     const cef_string_t *target, cef_window_open_disposition_t, int) -> int {
     NSString *url = target ? [NSString stringWithCharacters:(const unichar *)target->str length:target->length] : @"";
-    IFRecordRefusal(@"popup", url, frame->is_main(frame) != 0, IFGuardOf<cef_request_handler_t>(self)->offscreen);
+    IFRecordRefusal(@"popup", url, frame->is_main(frame) != 0);
     IFRelease(frame);
     IFRelease(browser);
     return 1;
@@ -73,20 +71,19 @@ cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, bool offscree
   return request;
 }
 
-cef_download_handler_t *IFMakeDownloadHandler(bool offscreen) {
-  auto *download = IFMakeGuardHandler<cef_download_handler_t>(nil, offscreen);
+cef_download_handler_t *IFMakeDownloadHandler() {
+  auto *download = IFMakeGuardHandler<cef_download_handler_t>(nil);
   download->can_download = [](cef_download_handler_t *self, cef_browser_t *browser, const cef_string_t *target,
                               const cef_string_t *) -> int {
     NSString *url = target ? [NSString stringWithCharacters:(const unichar *)target->str length:target->length] : @"";
-    IFRecordRefusal(@"download", url, true, IFGuardOf<cef_download_handler_t>(self)->offscreen);
+    IFRecordRefusal(@"download", url, true);
     IFRelease(browser);
     return 0;
   };
   // For a download that did not ask can_download: claiming it and dropping the callback cancels it.
   download->on_before_download = [](cef_download_handler_t *self, cef_browser_t *browser, cef_download_item_t *item,
                                     const cef_string_t *, cef_before_download_callback_t *callback) -> int {
-    IFRecordRefusal(@"download", IFStringFromUserFree(item->get_url(item)), true,
-                    IFGuardOf<cef_download_handler_t>(self)->offscreen);
+    IFRecordRefusal(@"download", IFStringFromUserFree(item->get_url(item)), true);
     IFRelease(callback);
     IFRelease(item);
     IFRelease(browser);

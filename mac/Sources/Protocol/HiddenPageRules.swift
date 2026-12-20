@@ -126,29 +126,46 @@ final class HiddenPageRule: @unchecked Sendable {
     let url: String
     let origins: [HiddenPageOrigin]
     private let host: String
-    /// Whether the document was navigated to. Only the main thread reads or writes it.
+    /// Whether the page may `PUT` pictures into the book's picture cache: a preview's page, as the editor's frames do
+    /// (desktop/preview-picture-cache.ts). No other page sends anything.
+    private let storesPictures: Bool
+    /// The document the app sends the page to, and whether it has gone there. Only the main thread reads or writes them.
+    private var destination: String
     private var navigated = false
 
     /// Nil for a URL no hidden page is made for: anything but `https` on a plain host name. A network entry that is no
     /// origin allows nothing.
-    init?(url: String, network: [String] = []) {
-        guard let parts = URLComponents(string: url), parts.scheme == "https", let host = parts.host, !host.isEmpty,
-              parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
+    init?(url: String, network: [String] = [], storesPictures: Bool = false) {
+        guard let host = Self.pageHost(url) else { return nil }
         self.url = url
         self.host = host
+        self.storesPictures = storesPictures
+        destination = url
         origins = network.compactMap(HiddenPageOrigin.init)
     }
 
+    private static func pageHost(_ url: String) -> String? {
+        guard let parts = URLComponents(string: url), parts.scheme == "https", let host = parts.host, !host.isEmpty,
+              parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
+        return host
+    }
+
     /// Safe on any thread. `data:` and `blob:` hold what the page made itself and reach nothing. The page's own origin
-    /// is only read, and is never the network's, whatever the list says.
+    /// is only read, but for a stored picture, and is never the network's, whatever the list says.
     func access(_ url: String, method: String) -> Access {
         if url.hasPrefix("data:") || url.hasPrefix("blob:") { return .own }
         guard let parts = URLComponents(string: url) else { return .refused }
         if parts.host?.lowercased() == host {
-            return method == "GET" && parts.scheme == "https" && parts.port == nil && parts.user == nil
-                && parts.password == nil ? .own : .refused
+            guard parts.scheme == "https", parts.port == nil, parts.user == nil, parts.password == nil else { return .refused }
+            return method == "GET" || (method == "PUT" && storesPictures && Self.isPicture(parts.percentEncodedPath))
+                ? .own : .refused
         }
         return origins.contains { $0.allows(parts) } ? .network : .refused
+    }
+
+    /// An entry of a render's picture cache.
+    private static func isPicture(_ path: String) -> Bool {
+        path.range(of: #"^/render/[a-f0-9-]{36}/(picture|place)/[a-f0-9]{64}\z"#, options: .regularExpression) != nil
     }
 
     /// A page to be printed may print, so what it is answered with is sandboxed against `window.print()`, which would
@@ -162,9 +179,18 @@ final class HiddenPageRule: @unchecked Sendable {
         return headers
     }
 
-    /// The page's own document, the first time: it cannot go anywhere else, nor load itself again, and has no frames.
+    /// Lets the app send the page to another document of its own origin. False for any other address.
+    func expect(_ url: String) -> Bool {
+        guard Self.pageHost(url) == host else { return false }
+        destination = url
+        navigated = false
+        return true
+    }
+
+    /// The document the app sent the page to, once: it cannot go anywhere else, nor load itself again, and has no
+    /// frames.
     func mayNavigate(_ url: String, isMainFrame: Bool) -> Bool {
-        guard isMainFrame, !navigated, url == self.url else { return false }
+        guard isMainFrame, !navigated, url == destination else { return false }
         navigated = true
         return true
     }

@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 3;
+export const protocolVersion = 4;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -289,7 +289,8 @@ const photoLocator = named('PhotoLocatorEntry', z.strictObject({
 
 const hello = named('HelloResult', z.object({
   protocolVersion: int,
-  /** A folder the service made for this run, where the app hosts hidden pages: the only one the app prints into. */
+  /** A folder the service made for this run, where the app hosts hidden pages: the only one the app prints into, and
+   * where it puts what a preview's page sends. */
   printFolder: string.optional(),
 }));
 const openedBook = named('OpenedBook', z.object({
@@ -381,6 +382,15 @@ const pageResource = named('PageResource', z.object({
   body: string.optional(),
 }));
 
+/** What the app's hidden page for a preview loads, and what it may reach. */
+const previewPage = named('PreviewPage', z.object({
+  /** The render URL on the host name the page is answered under. */
+  url: string,
+  /** The origins the page may also reach over the network, as the book's template declares them (ADR 0006). */
+  network: z.array(string),
+}));
+const previewReleased = named('PreviewReleased', z.object({}));
+
 // ── Operations ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** An operation on one open book: its requests carry the handle `openBook` answered. */
@@ -450,9 +460,18 @@ export const serviceOperations = {
   discardExport: onBook({ token: string }, discardedExport),
   /** Starts the authoring check; its report arrives as `checkFinished`. */
   checkBook: onBook({}, checkStarted),
+  /** The app is about to load a sheet preview or a batch of layout previews in the hidden page `page` (a name of its
+   * own): `url` is a render URL the service handed out. From now on `pageResource` answers that page for that render
+   * and no other, until the next one for the page or `releasePreview`. Not in turn: a command that is under way does
+   * not hold previews up. */
+  preparePreview: onBook({ page: string, url: string }, previewPage),
+  /** The app has closed a preview's page. */
+  releasePreview: withoutBook({ page: string }, previewReleased),
   /** A hidden page asks for something. The service answers from the set it keeps for that page and refuses every
-   * other URL with an error. It names the page, not the book: a page is read while `openBook` is still in flight. */
-  pageResource: withoutBook({ page: string, url: string }, pageResource),
+   * other URL with an error. It names the page, not the book: a page is read while `openBook` is still in flight.
+   * With `upload` the page sends a picture for the picture cache: a file the app wrote in the service's folder (the
+   * `printFolder` of `hello`), which the app removes once answered; `type` is its content type. */
+  pageResource: withoutBook({ page: string, url: string, upload: string.optional(), type: string.optional() }, pageResource),
 };
 
 /** A job on a hidden page: the script's value (a string, or a promise of one) within the deadline and the limit. */

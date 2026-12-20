@@ -32,10 +32,18 @@ typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable e
 @property(nonatomic) BOOL localNetwork;
 /// Whether the page is to be printed; printing is off in every other one.
 @property(nonatomic) BOOL printing;
+/// Whether the page is one of the app's previews, which are pictured as they draw.
+@property(nonatomic) BOOL isView;
+/// The page's viewport in points, and how many device pixels a point is, as of when the page is made. `resize` changes
+/// the viewport later.
+@property(nonatomic) CGSize viewport;
+@property(nonatomic) double deviceScale;
 /// Whether a frame may navigate. Called on the main thread.
 @property(nonatomic, copy) BOOL (^mayNavigate)(NSString *url, BOOL mainFrame);
-/// Fetches what an allowed request is answered with. Called on the main thread.
-@property(nonatomic, copy) void (^load)(NSString *url, IFHiddenPageRespond respond);
+/// Fetches what an allowed request is answered with. `upload` and `type` are the body of a `PUT` the delegate allows,
+/// which is only a page that stores pictures; nil otherwise. Called on the main thread.
+@property(nonatomic, copy) void (^load)(NSString *url, NSData *_Nullable upload, NSString *_Nullable type,
+                                        IFHiddenPageRespond respond);
 /// Something was refused: "request", "navigation", "popup", "download", "dialog". Called on any thread.
 @property(nonatomic, copy) void (^refused)(NSString *kind, NSString *url);
 /// A request carried a Cookie header, which none of a hidden page's should. Called on CEF's IO thread.
@@ -63,11 +71,28 @@ typedef void (^IFHiddenPageResult)(NSData *_Nullable json, NSString *_Nullable e
 preferCSSPageSize:(BOOL)preferCSSPageSize
    printBackground:(BOOL)printBackground
         completion:(void (^)(BOOL printed))completion;
+/// Loads another document in the page, which the delegate's `mayNavigate` must allow. `committed` is called again
+/// once it has arrived.
+- (void)load:(NSString *)url;
+/// Gives the page's viewport another size, in points.
+- (void)resize:(CGSize)size;
+/// A PNG of a rectangle of the page, in CSS pixels, at `scale` times the device scale. `completion` is called once,
+/// also when the page is closed first. The image is handed over as the DevTools result it arrives in, which
+/// `IFHiddenPageImage` reads off the main thread.
+- (void)captureX:(double)x
+               y:(double)y
+           width:(double)width
+          height:(double)height
+           scale:(double)scale
+      completion:(IFHiddenPageResult)completion;
 /// Closes the page without asking it: the only thing that stops a page that loops.
 - (void)close;
 /// The names of the cookies in the page's own store, which should be none. For the window checks.
 - (void)cookieNames:(void (^)(NSArray<NSString *> *names))completion;
 @end
+
+/// The PNG in the result of `captureX:y:width:height:scale:completion:`, or nil. Safe on any thread.
+FOUNDATION_EXTERN NSData *_Nullable IFHiddenPageImage(NSData *json);
 
 /// The names of the cookies in the editor's store. For the window checks.
 FOUNDATION_EXTERN void IFGlobalCookieNames(void (^completion)(NSArray<NSString *> *names));

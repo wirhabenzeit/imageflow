@@ -32,8 +32,21 @@ struct HiddenPageResponse: Sendable {
     }
 }
 
+/// The body of a `PUT` a page sends: a picture for the book's picture cache.
+struct HiddenPageUpload: Sendable {
+    let data: Data
+    let type: String
+}
+
 /// Answers a page's request, or throws to refuse it.
-typealias HiddenPageLoad = @MainActor (String) async throws -> HiddenPageResponse
+typealias HiddenPageLoad = @MainActor (String, HiddenPageUpload?) async throws -> HiddenPageResponse
+
+/// Why a job on a hidden page gave nothing, as the reply that says so.
+struct HiddenPageFailure: LocalizedError {
+    let reply: HiddenPageReply
+    init(_ reply: HiddenPageReply) { self.reply = reply }
+    var errorDescription: String? { reply.message ?? "The page gave no answer." }
+}
 
 /// Pages of the app's browser engine that are never shown, which the document service has template code run in. A
 /// page reaches nothing but what `load` answers and the network origins it was opened with, and stays until it is
@@ -49,10 +62,32 @@ protocol HiddenPageHost: AnyObject {
     func print(_ request: PrintHiddenPageRequest) async -> HiddenPageReply
     /// Also for a page not opened yet, which then never is.
     func close(_ page: String)
+    /// A page the app drives itself, for a preview. It reaches what `load` answers, the network origins given here,
+    /// and may store pictures. Nil if none can be made.
+    func openView(_ page: String, url: String, network: [String], viewport: CGSize, scale: Double,
+                  load: @escaping HiddenPageLoad) -> HiddenView?
     /// Closes every page at once: nothing waits for what they were doing.
     func closeAll()
     /// What each page did, for the window checks. Empty unless `IMAGEFLOW_TEST_CONTROL` is set.
     func record() async -> [String: Any]
+}
+
+/// A hidden page of the app's own: it is sent from one document to the next and pictured. A job that does not end
+/// within its time closes the page, as does a cancelled one; nothing can be asked of it then.
+@MainActor
+protocol HiddenView: AnyObject {
+    var isGone: Bool { get }
+    /// Waits for the document the page was last sent to. Throws why it will not arrive.
+    func loaded(timeout: Duration) async throws
+    /// Sends the page to another document of its origin. False if it cannot go there, or is gone.
+    func navigate(to url: String) -> Bool
+    /// Gives the viewport another size, in points.
+    func resize(_ size: CGSize)
+    var viewport: CGSize { get }
+    func evaluate(_ script: String, timeout: Duration) async -> HiddenPageReply
+    /// A PNG of a rectangle of the page in CSS pixels, at `scale` times the device scale.
+    func capture(_ rect: CGRect, scale: Double, timeout: Duration) async throws -> Data
+    func close()
 }
 
 /// An editor engine that can host hidden pages. The WebKit variant has none: the service renders itself there.

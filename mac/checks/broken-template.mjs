@@ -10,9 +10,9 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-// A normal close takes a fraction of a second. After the book changed outside, CEF can take its own 5 s more to let a
-// hidden browser go; the template's limit, which closing must not wait out, is 30 s.
-const limitMs = 12_000;
+// A close takes a fraction of a second, whatever the template does: less than CEF's own 5 s wait for a browser that
+// does not close (#595), and far less than the template's limit of 30 s.
+const limitMs = 4_000;
 
 const looping = (source) => source + '\n;for (;;) {}\n';
 const invalid = (source) => {

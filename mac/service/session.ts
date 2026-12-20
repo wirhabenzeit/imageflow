@@ -21,7 +21,7 @@ export { readLines } from './channel';
 
 type Backend = Awaited<ReturnType<typeof createNodeBackend>>;
 /** What the session needs of one book's backend. */
-export type SessionBackend = Pick<Backend, 'handle' | 'bookFolder' | 'call' | 'setJobListener' | 'close'>;
+export type SessionBackend = Pick<Backend, 'handle' | 'bookFolder' | 'call' | 'setJobListener' | 'previewPage' | 'close'>;
 /** What it needs of the embedded editor's server (editor-server.mjs). */
 export type SessionEditor = {
   url: string;
@@ -437,8 +437,21 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     discardExport: onBook(async (request: { token: string }) =>
       await ask<{ discarded: boolean }>('export', { ...request, op: 'discard' })),
     checkBook: onBook(async () => await ask<ServiceResult<'checkBook'>>('check', { op: 'run' })),
+    // Not in turn: the revision a preview shows is in its URL, so a command under way does not hold it up.
+    async preparePreview({ page, url }, context) {
+      requireBook(context);
+      if (!hostsPages) throw new Error('The app hosts no hidden pages.');
+      const { serve, ...preview } = backend!.previewPage(url);
+      appFrames.preview(page, serve);
+      return preview;
+    },
+    async releasePreview({ page }) {
+      await appFrames.release(page);
+      return {};
+    },
     // Not in turn and about no book: a command in turn, `openBook` among them, may be waiting for this very page.
-    pageResource: async ({ page, url }) => await appFrames.resource(page, url),
+    pageResource: async ({ page, url, upload, type }) =>
+      await appFrames.resource(page, url, upload === undefined ? undefined : { path: upload, type: type ?? '' }),
   };
 
   // Before the two sides have agreed on a version, the service answers nothing but `hello`.

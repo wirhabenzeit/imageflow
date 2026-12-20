@@ -65,8 +65,9 @@ export type RenderSession = { secret: string; cookieName: string; renderOrigin: 
 
 /** An answer to a frame's request: the bytes, or the file that holds them. */
 export type FrameResponse = { status: number; headers: Record<string, string> } & ({ body: Buffer } | { path: string });
-/** Answers one request of a page that no server is behind, or refuses it with undefined. */
-export type Serve = (url: URL) => Promise<FrameResponse | undefined>;
+/** Answers one request of a page that no server is behind, or refuses it with undefined. `upload` is what a page
+ *  sends, which only a preview's page does. */
+export type Serve = (url: URL, upload?: { body: Buffer; type: string }) => Promise<FrameResponse | undefined>;
 
 /** One render of the book: a Book check's, or a print export's. */
 export type RenderJob = {

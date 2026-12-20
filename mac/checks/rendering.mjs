@@ -260,8 +260,9 @@ await import(${JSON.stringify(pathToFileURL(resolve('mac/service/worker.mjs')).h
   assert.match(first.outcome, /^saved:/, JSON.stringify(first));
   console.log('The app’s engine exported it in ' + first.ms + ' ms.');
   const pages = async () => (await records()).pages;
-  const renderPages = async () => (await pages()).filter(({ url }) => /^https:\/\/render\/render\/[a-f0-9-]{36}($|\?view=)/.test(url)
-    && !url.includes('view=declarations'));
+  // The export's and the check's: not the previews', which the app keeps.
+  const renderPages = async () => (await pages()).filter(({ page, url }) => !page.startsWith('preview-')
+    && /^https:\/\/render\/render\/[a-f0-9-]{36}($|\?view=)/.test(url) && !url.includes('view=declarations'));
   const exportPage = (await renderPages()).findLast(({ url }) => !url.includes('view='));
   assert.ok(exportPage?.served.some((url) => url.includes('/photo/')), 'the export rendered in a hidden page with its photos');
   assert.equal(exportPage.cookieHeaders, undefined);
