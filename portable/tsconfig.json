@@ -1,0 +1,31 @@
+{
+  // The document core: the part of src/ that decides what a book is and how it changes, and that every host of the
+  // app must be able to run (Node in the desktop apps today; JavaScriptCore or a browser later). It is checked here
+  // without Node's types and without the browser's, so reaching for a file, a process or the DOM fails the build.
+  // What the core may ask of its host is listed in host.d.ts, and nothing else.
+  //
+  // `files` names the entry points; everything they import is checked with them. A file belongs here when it holds
+  // rules about books (model, commands, layout rules, revisions, merging), not when it draws or stores anything.
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "lib": ["ES2023"], "types": [], "noEmit": true },
+  "include": ["host.d.ts"],
+  "exclude": [],
+  "files": [
+    "../src/project.ts",
+    "../src/project-commands.ts",
+    "../src/editing.ts",
+    "../src/layouts.ts",
+    "../src/format.ts",
+    "../src/cover.ts",
+    "../src/default-cover.ts",
+    "../src/parameters.ts",
+    "../src/controls.ts",
+    "../src/declaration-check.ts",
+    "../src/inspector-model.ts",
+    "../src/edit-bar.ts",
+    "../src/canonical-json.ts",
+    "../src/book-revision.ts",
+    "../src/sync-snapshot.ts",
+    "../src/sync-merge.ts"
+  ]
+}
