@@ -35,6 +35,20 @@ that export and check the book run in the same Chromium, sandboxed, with no popu
 unless the template is a trusted one with declared origins, no network but the render origin.
 `tests/mac-service-template-isolation.test.ts` fails if the service evaluates template code again.
 
+The app's own browsers run the template too, in previews and the live editor:
+
+- CEF always runs with Chromium's sandbox on. The app does not start when launched with one of Chromium's own
+  switches that would run template code outside it (`--no-sandbox`, `--single-process` and the like). The helpers enter it through the framework's
+  `libcef_sandbox.dylib` (`Sources/Editor/CEF/Helper.mm`), and a renderer that was given no sandbox to enter exits.
+  Without that library the app says so and does not start.
+- In both engines `Sources/Navigation/NavigationRule.swift` decides every navigation: the page loads only the URL the
+  app sent it to, and a frame only a render view of the book or an empty document (in a preview page also a `blob:`
+  document of its own origin). No popups, new windows or downloads.
+
+`checks/sandbox.mjs` fails if the CEF build loses the sandbox or one of those refusals. Unlike the Electron app's
+network gate, neither engine limits WebRTC yet, and in CEF only the content security policy limits the hosts a page
+reaches.
+
 ## Template panel surfaces (ADR 0016)
 
 The document service declares what this app cannot draw once, at start (`setHostWithout` in `service/context.ts`):
@@ -114,9 +128,10 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `Sources/Protocol` | The app's end of the channel to the document service: `ServiceChannel` (requests by ID, replies, events, the service's own requests) and the Swift types generated from `src/service-protocol.ts`. |
 | `Sources/App` | `BookWindowController` hands the live editor from sheet to sheet; `WindowToolbar` is the unified title bar (the panels' toggles, undo/redo and the zoom group, with tracking separators that follow the split view's dividers); `StatusBarView` is the window's bottom bar (the reported status with a spinner while work runs, the spread position, the notice of where edits go); `SidebarController` turns sidebar actions into book edits; `DocumentService` talks to the Node process; `PreviewCache` keeps previews between launches. |
 | `Sources/Editor` | `EditorEngine`, with two implementations chosen at build time: `CEF` (default, Chromium like the Electron app's artwork and print path) and `WebKit` (`build.sh --webkit`, no bundled browser). |
+| `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and the headless browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts` and `chromium.ts` (the template, export and check, in a headless Chromium), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
-| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `sidebar.mjs` drives the app window. |
-| `Tests` | Swift unit tests of the canvas and caches (`swift test --package-path mac`). |
+| `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `sidebar.mjs` drives the app window; `sandbox.mjs` tries to get out of the CEF one. |
+| `Tests` | Swift unit tests of the canvas, caches and navigation rule (`swift test --package-path mac`). |
 
 ## Editing a book in place
 

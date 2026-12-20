@@ -1057,7 +1057,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         } else {
             var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
             parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "sheet", value: String(index))]
-            guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString) else {
+            guard let view = engine.makeEditorView(frame: NSRect(origin: .zero, size: rect.size), url: parts.url!.absoluteString,
+                                                   renderURL: previewURLs.first) else {
                 queuedClick = nil
                 perform(coordinator.openFailed(index, message: "Cannot create the embedded editor.",
                                               sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))

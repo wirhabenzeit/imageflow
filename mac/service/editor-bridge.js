@@ -521,8 +521,9 @@
     }
   }
 
+  // Not `beforeunload`: it also fires for a navigation the app then refuses (template code can try one), and the
+  // page that stays has to keep answering.
   window.addEventListener('pagehide', () => { closed = true; });
-  window.addEventListener('beforeunload', () => { closed = true; });
 
   bootDone = boot().catch(async (error) => {
     await reportFailure('ready-error', undefined, error);

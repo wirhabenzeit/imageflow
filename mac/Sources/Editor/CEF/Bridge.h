@@ -15,14 +15,23 @@ extern "C" {
 void IFPrepareApplication(void);
 
 /// Initializes CEF for the browser process with an external main-thread timer
-/// pump and a unique temporary cache directory. Safe to call once; returns
-/// true when CEF is initialized.
-bool IFStartCEF(void);
+/// pump and a unique temporary cache directory, with Chromium's sandbox on. Safe
+/// to call once; returns nil when CEF is initialized, else why it could not be
+/// (a sandbox library that cannot be loaded included: CEF is then not started).
+NSString * _Nullable IFStartCEF(void);
+
+/// Whether a frame of the browser may navigate to `url`. Asked on the main thread for every navigation.
+typedef BOOL (^IFNavigationRule)(NSString *url, BOOL mainFrame);
+
+/// The navigations, popups and downloads refused so far, the latest hundred as a JSON array of
+/// {kind, url, main, editor}. For the window checks.
+NSString *IFCEFRefusals(void);
 
 /// Creates a child NSView container that hosts a windowed or off-screen CEF browser. The
 /// caller keeps the returned view alive while it is on screen. Returns nil if
-/// CEF is not initialized or browser creation fails.
-NSView * _Nullable IFCreateBrowser(NSRect frame, const char * _Nullable url, bool offscreen);
+/// CEF is not initialized or browser creation fails. The browser navigates only
+/// where `rule` allows, and opens no popups or downloads.
+NSView * _Nullable IFCreateBrowser(NSRect frame, const char * _Nullable url, bool offscreen, IFNavigationRule rule);
 void IFSetSurfaceActive(NSView *view, bool active);
 void IFUpdateSurface(NSView *view, double scale);
 
