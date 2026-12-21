@@ -22,8 +22,8 @@ import { importablePhotoExtensions } from './photo-decode';
 import { renditionCacheFor } from './rendition-cache';
 import { photoDate } from './capture-time';
 import type { ProjectPhoto } from './photos';
-import { CommittedProjectSaveError, persistProjectManifests, recoverProjectSave } from './persistence';
-import type { SaveCheckpoint } from './persistence';
+import { beginImport, CommittedProjectSaveError, persistProjectManifests, recoverProjectSave } from './persistence';
+import type { ImportStaging, SaveCheckpoint } from './persistence';
 import { fileSourceOf, sourceEntries, sourcePath, sourceLinked, storedFileName } from '../src/source-locations';
 import type { PhotoSourceEntry, SourceEntry, SourceStatus } from '../src/source-locations';
 import { isFileLocator, locatorKindOf, readableFileName, readLocator } from '../src/source-locator';
@@ -661,6 +661,10 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
   if (mode !== 'copy' && mode !== 'link') throw new Error('Unknown import mode.');
   const imported: string[] = [];
   const copied: string[] = [];
+  // Copies are made in a staging folder in the book and given their final names just before the save that refers to
+  // them (persistence.ts, Imports), so a kill leaves the whole import or only files this Mac's next open removes.
+  let staging: ImportStaging | undefined;
+  const moves: { from: string; to: string }[] = [];
   const counts: ImportCounts = { photos: 0, texts: 0, files: 0, skipped: 0, failed: 0 };
   const createdDirectories: string[] = [];
   const prepare = async (folder: string) => {
@@ -760,9 +764,16 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
       const original = await realpath(file);
       const linked = mode === 'link' && !isInside(book.folder, original);
       if (linked) approvals.push({ key: kind + ':' + id, kind, path: original, linked });
-      if (!linked) { await prepare(folder); await copyFile(original, path, constants.COPYFILE_EXCL); copied.push(path);
+      const stagedName = id + '-' + name;
+      if (!linked) staging ??= await beginImport(book.folder);
+      const staged = linked ? path : staging!.path(stagedName);
+      if (!linked) {
+        await copyFile(original, staged, constants.COPYFILE_EXCL);
         // Keep the original's modification time: photo views estimate an undated photo's capture time from it.
-        await utimes(path, info.atime, info.mtime).catch(() => {}); }
+        await utimes(staged, info.atime, info.mtime).catch(() => {});
+        moves.push({ from: stagedName, to: relativePath });
+        copied.push(path);
+      }
       if (kind === 'photo') photoIndex[id] = { path: linked ? original : relativePath, ...(linked ? { linked: true } : {}), title: basename(file, extname(file)) };
       else {
         // A text from an app with a syntax of its own is stored with that dialect, linked or copied (ADR 0015). A file
@@ -772,16 +783,22 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
       }
       if (kind === 'photo') counts.photos++; else if (kind === 'markdown') counts.texts++; else counts.files++;
       imported.push(id);
-      held.push({ kind, id, linked, path: linked ? original : path });
+      held.push({ kind, id, linked, path: linked ? original : staged });
     }
     // Links are approved before the book refers to them, all in one write.
     await approveSources(book.folder, approvals, request.accept);
+    // Every copy is whole by now; they take their final names, and the save follows.
+    for (const folder of new Set(moves.map(({ to }) => to.split('/')[0]))) await prepare(folder);
+    await staging?.moveIn(moves);
     const next = await finishImport(book, { project, photoIndex }, { imported, counts }, request, progress, checkpoint, layouts);
+    await staging?.finish();
     return { book: next, imported, copied, createdDirectories, counts };
   } catch (error) {
-    // A durable save intent may already refer to these assets, including when it needs recovery on next open.
-    if (!(error instanceof CommittedProjectSaveError)) {
-      await Promise.all(copied.map((path) => rm(path, { force: true })));
+    // A durable save intent may already refer to these assets, including when it needs recovery on next open: the
+    // files stay, and the next writable open settles them. Any other failure leaves nothing of the import behind.
+    if (error instanceof CommittedProjectSaveError) staging?.release();
+    else {
+      await staging?.abort().catch(() => {});
       for (const folder of [...createdDirectories].reverse()) await rmdir(folder).catch(() => {});
     }
     throw error;
