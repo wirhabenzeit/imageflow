@@ -29,8 +29,15 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     private unowned let book: BookWindowController
     private let toolbar = NSToolbar(identifier: "imageflow.book")
     /// The separators that follow the split view's dividers: the sidebar's (divider 0) and the inspector's (1).
-    private let sidebarDivider: NSTrackingSeparatorToolbarItem
-    private let inspectorDivider: NSTrackingSeparatorToolbarItem
+    /// Nil on macOS 27.0 to 27.2: there AppKit throws while it registers a tracking separator for a split view
+    /// that has a delegate of its own and no split view controller, and the app would not start. The toolbar
+    /// then has no separators above the dividers.
+    private let sidebarDivider: NSTrackingSeparatorToolbarItem?
+    private let inspectorDivider: NSTrackingSeparatorToolbarItem?
+    private static let tracksDividers: Bool = {
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        return system.majorVersion != 27 || system.minorVersion >= 3
+    }()
     private var sidebarItem: NSToolbarItem!
     private var undoItem: NSToolbarItem!
     private var redoItem: NSToolbarItem!
@@ -49,10 +56,12 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
 
     init(book: BookWindowController) {
         self.book = book
-        sidebarDivider = NSTrackingSeparatorToolbarItem(identifier: IDs.sidebarDivider,
-                                                        splitView: book.sidebar.split, dividerIndex: 0)
-        inspectorDivider = NSTrackingSeparatorToolbarItem(identifier: IDs.inspectorDivider,
-                                                          splitView: book.sidebar.split, dividerIndex: 1)
+        sidebarDivider = Self.tracksDividers
+            ? NSTrackingSeparatorToolbarItem(identifier: IDs.sidebarDivider, splitView: book.sidebar.split, dividerIndex: 0)
+            : nil
+        inspectorDivider = Self.tracksDividers
+            ? NSTrackingSeparatorToolbarItem(identifier: IDs.inspectorDivider, splitView: book.sidebar.split, dividerIndex: 1)
+            : nil
         super.init()
         sidebarItem = panelItem(IDs.sidebar, label: "Sidebar", symbol: "sidebar.leading", fallback: "sidebar.left",
                                 action: #selector(toggleSidebar),
@@ -191,8 +200,11 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     // MARK: - NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [IDs.sidebar, IDs.sidebarDivider, IDs.undo, IDs.redo, IDs.zoom, .flexibleSpace,
-         IDs.export, IDs.focus, IDs.assets, IDs.inspectorDivider, .flexibleSpace, IDs.inspector]
+        guard Self.tracksDividers else {
+            return [IDs.sidebar, IDs.undo, IDs.redo, IDs.zoom, .flexibleSpace, IDs.export, IDs.focus, IDs.assets, IDs.inspector]
+        }
+        return [IDs.sidebar, IDs.sidebarDivider, IDs.undo, IDs.redo, IDs.zoom, .flexibleSpace,
+                IDs.export, IDs.focus, IDs.assets, IDs.inspectorDivider, .flexibleSpace, IDs.inspector]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
