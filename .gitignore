@@ -8,3 +8,4 @@ out/
 site/.vitepress/dist/
 site/.vitepress/cache/
 mac/service/backend.generated.mjs
+mac/service/backend.generated.*.mjs
