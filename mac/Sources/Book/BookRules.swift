@@ -1,0 +1,60 @@
+import Foundation
+
+/// The seam between the store and the document rules: "given this book and this command, what is the new book?".
+/// Where the rules run (JavaScriptCore, the app's Chromium, Swift) does not matter to the store. It passes documents and
+/// takes them back as bytes, and calls one function at a time per book, never from the main thread's actor.
+///
+/// Each call has a time limit (`rulesPatience` of `BookSession.open`). A call that has not answered by then is cancelled and
+/// given up; the store ignores what it still returns, and may call again while it runs.
+///
+/// An implementation returns whole files as Electron would write them (two-space JSON and a final newline), sets the
+/// `schemaVersion` that the project and the photo index need together (`withBookFormat`), and must not call the session.
+/// The `bookId` is the store's: it puts its own back into a `project.json` that lacks it or has another.
+public protocol BookRules: Sendable {
+    /// Whether the app can show this book: the whole of `projectSchema` and `photoIndexSchema`. The store asks when it
+    /// opens a book and before it takes in manifests changed outside. Throws what to tell the user.
+    func validate(_ book: BookSnapshot) async throws
+
+    /// Carries out `commands`, whose form only the caller and the rules know.
+    func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange
+
+    /// Takes back (`.undo`) or repeats (`.redo`) a step on a book that has moved on since. The store does both itself, byte
+    /// for byte, except in two cases, in which `ProjectSession.undo` in desktop/ says what must survive:
+    /// - a change that is not undoable touched the step's files since (a linked photo located again, say);
+    /// - Undo would take a photo or file out of the book's list, as after an import. It stays listed: its copy stays in
+    ///   the book folder, and nothing else would ever show or remove it.
+    ///
+    /// Revert to Last Opened asks for it too, with a step that leads from the book as it was opened to the present one.
+    func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange
+}
+
+/// What the rules need besides the book's files, passed on as given: the template's declarations and the photos' sizes,
+/// say, as JSON.
+public struct RulesContext: Sendable {
+    public var facts: Data
+    public init(facts: Data = Data()) { self.facts = facts }
+}
+
+public enum FileEdit: Equatable, Sendable {
+    case write(Data)
+    case remove
+}
+
+/// What a command does to the book: whole new contents of the documents it touches. The others stay as they are, byte
+/// for byte. It may write the manifests and texts (`texts/…`), and remove texts.
+public struct BookChange: Sendable {
+    public var edits: [String: FileEdit]
+    /// What Undo names it.
+    public var label: String
+    /// False for a change of where a source is, which Undo never takes back.
+    public var undoable: Bool
+    /// What the rules answer the caller besides the book, passed through.
+    public var reply: Data?
+
+    public init(edits: [String: FileEdit], label: String, undoable: Bool = true, reply: Data? = nil) {
+        self.edits = edits
+        self.label = label
+        self.undoable = undoable
+        self.reply = reply
+    }
+}

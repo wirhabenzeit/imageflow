@@ -11,10 +11,12 @@ let package = Package(
         .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["DocumentCoordinator.swift", "ServiceRestart.swift"]),
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
         .target(name: "ImageFlowPictures", dependencies: ["ImageFlowCanvas"], path: "Sources/Pictures"),
+        .target(name: "ImageFlowBook", path: "Sources/Book"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowCanvas"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),
         .testTarget(name: "NavigationTests", dependencies: ["ImageFlowNavigation"], path: "Tests/NavigationTests"),
         .testTarget(name: "PicturesTests", dependencies: ["ImageFlowPictures", "ImageFlowCanvas"], path: "Tests/PicturesTests", exclude: ["Fixtures"]),
+        .testTarget(name: "BookTests", dependencies: ["ImageFlowBook"], path: "Tests/BookTests"),
     ]
 )

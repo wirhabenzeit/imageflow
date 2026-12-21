@@ -190,7 +190,8 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
 | `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one. |
-| `Tests` | Swift unit tests of the canvas, caches and navigation rule (`swift test --package-path mac`). |
+| `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app yet (see [The book store](#the-book-store)). |
+| `Tests` | Swift unit tests of the canvas, caches, navigation rule and book store (`swift test --package-path mac`). |
 
 ## Editing a book in place
 
@@ -425,6 +426,133 @@ change, a Duplicate Spread or an import waiting, with a crop editor open, twice 
 times in a minute, and while reconnecting, and holds that the book is usable again, the text saved or offered, the notice
 names what was not applied, the next change is saved, Undo is off, and no process is left. It also ends the whole
 app with text typed and holds that the next run's editor offers it. It is not in the PR checks.
+
+## The book store
+
+`Sources/Book` (`ImageFlowBook`) owns an open book in Swift: it opens a book folder, holds its state and Undo, saves it and
+notices changes from outside (#612). **The app does not use it yet**; the document service still owns the book. What a
+command does to a book is not in it: that is asked of `BookRules`, a protocol of three functions that take and return
+whole files as bytes. `BookSession` is the entry point.
+
+The native app replaces ImageFlow 1.0 on every Mac. The store reads and finishes what 1.0 left; 1.0 cannot read what the
+store leaves on this Mac. The book folder itself stays in the format both know.
+
+**What is on disk.** A book is a folder with `project.json`, `photos.json`, `template/`, `photos/`, `texts/`, `files/` and
+derived files (`assets-meta.json`, `mirror.json`, `mirror/`), which the store leaves alone. The store holds the two
+manifests and `texts/` as bytes, and a save writes only the files that changed. It reads their JSON only as far as it needs
+(`JSONObject`), accepts what JavaScript accepts, and never writes it anew. Of `template/`, `photos/` and `files/` it
+knows which files there are and their stamps.
+
+**Revisions** are random UUIDs, one per published state, as in the document service. Render URLs and commands only hand them
+back, and `NavigationRule` and `HiddenPageRules` require their shape. The preview cache is keyed by content, sync hashes the
+folder itself (`computeBookStateRevision`), and an agent's `expectedRevision` is 1.0's own hash of the files.
+
+### Saving
+
+`apply` changes the book in memory and `save` writes it, in the caller's time.
+
+- A save of one file is one atomic exchange. The old book or the new one is on disk at every instant.
+- A save of several files writes a record (`pending-save.json`) into the state folder first, then exchanges the files one by
+  one. Between the first and the last the folder holds some of each: every file is whole and the book opens, but a program
+  that reads it at that instant, or after a crash before ImageFlow opens it again, sees the mixture. The next open for
+  editing finishes the save. If files were changed since, they stay as they are, and the record is set aside and reported.
+- An error during a save takes the exchanged files back. If that fails, or a file cannot be read to tell what it holds,
+  `save` throws `saveInterrupted` and removes nothing it is unsure of. The next `save` reads the folder and goes on from what is there.
+- The exchange (`RENAME_SWAP`) hands back the displaced file. If it is not what the session last read, another program wrote it
+  meanwhile: it goes back in place, and the save ends as a conflict. If it cannot go back, it is kept in the book folder as
+  `.imageflow-write-kept-….tmp`, which nothing reads or sweeps, and reported. Volumes without the exchange (exFAT,
+  HFS+, some network shares) have a moment between looking and replacing in which such a write is lost.
+- Files and folders are flushed with `F_FULLFSYNC`. A power loss is covered as far as the disk honours it; tests cover killed processes only.
+
+The rules may run in an engine that hangs. A call that has not answered after 30 s (`rulesPatience`) is given up, at once when its
+task is cancelled or the book closes. Until then a save waits for its turn behind it.
+
+### State of this Mac
+
+State is outside the book, in `<books>/<bookId>/`; the caller names the folders (`BookLocations`). `home.json` in it names the one book
+folder that may use it: path, volume UUID, inode, birth time, and a digest of the manifests, texts and template as last
+seen. In doubt a folder is a copy, because two books' sync and history cannot be taken apart again once mixed.
+
+| The folder that is opened | Its `bookId` | Its state |
+|---|---|---|
+| is the home, also renamed or moved on its disk | stays | the same |
+| another one, the home exists | a new one | new (`newID` notice) |
+| another one, the home's disk is not connected | a new one | new (`newID`, offline). It may be the book itself, moved: that cannot be known |
+| another one, the home is gone or in the Trash, same content | stays | the same: it was moved to another disk |
+| another one, the home is gone, other content (a backup) | stays | new; the old is set aside (`stateSetAside`) |
+| the id was never seen here (sync, a gift, a second Mac) | stays | new; nothing is allowed yet |
+| has no id (books before ADR 0010) | a new one | from 1.0, if any |
+
+A new id is written when the book is opened, before any edit, so that no step of Undo lacks it. While a book is open its id is
+the store's: edits, Undo and other programs do not change it. Opening read-only writes nothing.
+
+**What 1.0 left** is found under its key, `<volume UUID>-<inode>-<birth time>`, and only read. The first opening for editing takes over:
+
+| 1.0 | |
+|---|---|
+| `persistence/<key>/pending-save.json`, or in the book's `.imageflow/persistence/` | finished first, then removed (the one thing changed there) |
+| `…/history/ledger.jsonl` | copied |
+| `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest), unless the folder gets a new id or the record is of another `bookId` |
+| `…/sync/sync.json` with an unfinished pull | the book is refused: nothing in Swift can finish it yet |
+| `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
+| `…/sync/staged/`, `import-*.json`, `save-*/`, `writer*` | left. A copy that an import was killed over stays in `photos/` |
+| `source-cache/books/<key>.json` | left: a cache |
+
+The state is built beside its place and renamed when complete, so it can be interrupted and repeated. When a copy and its original both
+have the id and 1.0 synced only the other one under it, the other keeps it even if the copy is opened first.
+
+### Changes from outside, and Undo
+
+FSEvents says that something changed; the store then reads the folder and compares, so its own
+saves need no bookkeeping. A changed file without unsaved edits is taken in. One with unsaved edits is a conflict, which blocks saving until
+`resolve` keeps one side; the two manifests count as one file here. Taking the version on disk is a step of Undo. Manifests that cannot be
+read or that the rules refuse are reported and the last good book stays. A renamed book is followed.
+
+Undo steps hold only the files they changed. A change from outside removes the steps that touched the same files and those
+before them, instead of all. Undo restores bytes. The rules replay the step instead where a change that is not undoable came
+in between, and where Undo would take a photo or file out of the book's list: as in 1.0 an imported photo stays listed, since its
+copy stays in the folder.
+
+### Under an `NSDocument`
+
+The document class comes with the app wiring. Its data is the session, and it never lets AppKit write the package:
+AppKit's own `writeSafely` replaces the whole folder. What AppKit calls was observed with a throwaway document class without a
+window (macOS 27.3); `BookDocumentTests` holds the store's side, with a plain file presenter as the document.
+
+| `NSDocument` | does |
+|---|---|
+| opening | open the `BookSession` first (it is asynchronous), then make the document with it and call `setPresenter(BookPresenter(document))`. `read(from:ofType:)` does nothing then |
+| `autosavesInPlace` | true; `preservesVersions` false (below) |
+| `save(to:ofType:for:completionHandler:)` | for `.saveOperation` and `.autosaveInPlaceOperation`: inside `performAsynchronousFileAccess`, `session.save()`, then `updateChangeCount(withToken:for:)` and `fileModificationDate`; not `super`. For Save As: `session.copy(to:)` |
+| `writeSafely(to:ofType:for:)` | is not reached. It could call the store too, but would block the main thread while it does |
+| `move(to:)`, and Rename and Move To in the title bar | `super`, then `session.moved(to:)` when it is done |
+| `presentedItemDidMove(to:)` | `super`, then `session.moved(to:)` |
+| `presentedItemDidChange`, `presentedSubitemDidChange(at:)` | `session.checkOutside()`, not `super`, which may revert or warn by itself |
+| `duplicate()` | not `super`, which copies the book to `~/Library/Autosave Information` on the startup disk: `session.copy(to:)` to a place beside the book, then open that |
+| `revertToSaved(_:)`, `revert(toContentsOf:ofType:)` | `session.revert(to: .saved)`, or `.opened` |
+| `undoManager`, `updateChangeCount` | the session's history is the Undo; the document only mirrors `hasUnsavedEdits` |
+| `close()` | `session.save()`, then `session.close()` |
+
+`setPresenter` matters. The document is a file presenter, which the system asks to save when someone else writes the
+folder. If the store wrote as someone else, the document would ask the store to save while it saves, and each would wait
+for the other until the store gives up after 30 s.
+
+What cannot be made right:
+
+- A book on another disk is another folder. `moved(to:)` keeps the state, lock and unsaved edits if the old folder is gone and the new one
+  holds what the session last read or wrote. Between the two the session reports `missing`. A book that Finder "moves" to
+  another disk while it is open is missing until someone tells the session where it went.
+- File coordination is voluntary. Another program that reads the folder without it can see a save of several files half done.
+- **Versions.** With them, AppKit keeps the whole package at each version. A copy of a real book (7.6 MB, 240 files) took 60–150 ms per
+  version and, on an APFS disk image, 10 MB for the first and at most 2 MB for each later one, as APFS shares unchanged files; with 400 MB of photos added it was
+  the same. Bringing a version back took 0.2–15 s and puts a *new folder* in place, which the store would have to follow as
+  after a move. On exFAT `NSFileVersion` fails (Cocoa error 512): there are no versions there.
+
+### Tests
+
+`BookTests` (`swift test --package-path mac --filter BookTests`) stops a save at each step and opens what is on disk then. With
+`IMAGEFLOW_REAL_BOOK=<book>` it also times a copy of that book. `IMAGEFLOW_BOOK_TEST_FOLDER=<folder>` puts the books
+elsewhere, to run it on another kind of volume (exFAT, HFS+, case-sensitive APFS); the state stays on the startup disk.
 
 ## How the pieces work together
 
