@@ -39,6 +39,7 @@ import { hostWithout } from '../../desktop/host-surfaces';
 import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-hash.mjs';
 import { renderPolicy } from '../../desktop/csp';
 import { keepBookIn } from '../../desktop/book-folders';
+import { approveNetwork, approvedNetwork, bookTrusted, trustBook } from '../../desktop/source-access';
 import { acquireProjectLock } from '../../desktop/persistence';
 import type { ProjectLock } from '../../desktop/persistence';
 import { SourceStore } from '../../desktop/source-store';
@@ -188,6 +189,9 @@ export type BookOptions = {
   /** The app's hidden pages, where it hosts them: templates are read, and the Book check and PDF export render,
    *  there. Without them they run in Playwright's Chromium (pages.ts). */
   app?: PageHost;
+  /** Asks the user whether to trust this book's template with the sites it declares; true when they did. Without it
+   *  nothing is asked, and a template that is neither built-in nor trusted reaches no site. */
+  trust?: (origins: string[]) => Promise<boolean>;
 };
 
 export type BackendOptions = BookOptions & Pick<ContextOptions, 'userData'>;
@@ -219,7 +223,7 @@ function editFromEnvironment() {
   return undefined;
 }
 
-async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copied, edit, templates: reader, app }: BookOptions) {
+async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copied, edit, templates: reader, app, trust }: BookOptions) {
   if (copied && edit) throw new Error('Choose a book to copy (IMAGEFLOW_BOOK) or to edit in place (IMAGEFLOW_EDIT), not both.');
   const source = copied ? resolve(copied) : undefined;
   if (source && !(await stat(source).catch(() => undefined))?.isDirectory()) throw new Error('IMAGEFLOW_BOOK is not a book folder: ' + source);
@@ -286,9 +290,10 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   const photoScopes: PhotoScopes = new Map();
   const previewPictures = new PreviewPictureCache().view(randomUUID());
   const renders = new Map<string, RenderSnapshot>();
-  // The network origins each template loaded here declares and may reach (ADR 0006), by its hash: the built-in
-  // templates and the template versions earlier releases shipped are trusted, like Electron's library trust; other
-  // templates get none until the native app has a trust store. Set by prepareNetwork before a book is shown.
+  // The network origins each template loaded here declares and may reach (ADR 0006), by its hash: decided as
+  // Electron's DocumentSession does, from the approvals stored for the book (desktop/source-access.ts, shared with
+  // the desktop app) and the built-in and released templates' trust. Set by prepareNetwork before a book is shown;
+  // the origins the user has yet to be asked about are added when they agree (askAboutNetwork).
   const network = new Map<string, readonly string[]>();
   let activeId = '';
   let editorOrigin = '';
@@ -2312,6 +2317,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
      *  event into a protocol line for the app. */
     setJobListener(listener: ((event: JobEvent) => void) | undefined) {
       jobListener = listener;
+      // Whoever listens can be told the answer's effect: the book is open, and the question can go to the app.
+      if (listener) askAboutNetwork(session.book);
     },
 
     async call(method: string, args: unknown[]) {
@@ -2693,25 +2700,77 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     return builtInHashesPromise;
   }
 
-  // Decides the origins a book's template may reach, as Electron's DocumentSession.prepareNetwork does for a
-  // built-in or released built-in template. Runs before the backend is handed to the worker and for every load of
-  // the book, also one that is then thrown away: it only says what that template may reach.
-  async function prepareNetwork(book: OpenProject) {
+  /** What a book's template declares, and which of that it may reach now: every declared site for a book the user trusts
+   *  (those it newly declares are recorded as approved), otherwise the sites approved for the book and, for a built-in or
+   *  released template, all it declares. The rest is `pending`: the user is to be asked (Electron's editorNetwork). */
+  async function decideNetwork(book: OpenProject) {
     const hash = book.templateHash;
     let declared: string[] = [];
     try { declared = [...new Set((await loadTemplateInfo(book)).info.network ?? [])]; } catch { /* no template */ }
-    let origins: string[] = [];
-    if (hash && declared.length) {
-      const trusted = (await releasedHashes()).has(hash) || (await builtInHashes()).has(hash);
-      if (trusted) origins = declared;
+    const none = { hash, declared, allowed: [] as string[], pending: [] as string[] };
+    if (!hash || !declared.length) return none;
+    const known = await approvedNetwork(book.folder).catch((error) => {
+      console.error('ImageFlow document service could not read the approved sites:', errorMessage(error));
+      return [] as string[];
+    });
+    if (await bookTrusted(book.folder).catch(() => false)) {
+      const added = declared.filter((origin) => !known.includes(origin));
+      if (added.length) await approveNetwork(book.folder, added, hash).catch((error) =>
+        console.error('ImageFlow document service could not record the approved sites:', errorMessage(error)));
+      return { ...none, allowed: declared };
     }
+    const builtIn = (await releasedHashes()).has(hash) || (await builtInHashes()).has(hash);
+    const approved = builtIn ? declared : declared.filter((origin) => known.includes(origin));
+    return { ...none, allowed: approved, pending: declared.filter((origin) => !approved.includes(origin)) };
+  }
+
+  // Decides the origins a book's template may reach, as Electron's DocumentSession.prepareNetwork does. Runs before the
+  // backend is handed to the worker and for every load of the book, also one that is then thrown away: it only says what
+  // that template may reach. It never waits for the user: sites still to be asked about are left out until they agree.
+  async function prepareNetwork(book: OpenProject) {
+    const { hash, allowed, pending } = await decideNetwork(book);
     if (!hash) return;
     const before = network.get(hash);
-    network.set(hash, origins);
+    network.set(hash, allowed);
     // Warm frames' picture-cache scopes follow the origins the book may reach now.
-    if (before?.join(' ') !== origins.join(' ')) {
-      for (const snapshot of renders.values()) snapshot.pictureSession.pictureScope = undefined;
-    }
+    if (before?.join(' ') !== allowed.join(' ')) resetPictureScopes();
+    if (pending.length) askAboutNetwork(book);
+  }
+
+  function resetPictureScopes() {
+    for (const snapshot of renders.values()) snapshot.pictureSession.pictureScope = undefined;
+  }
+
+  // The one question about the sites a template declares, asked of the app once the book is open (a session listens)
+  // and again only for other sites or another template: declining keeps the frames offline until the book opens again,
+  // as in Electron. Questions take turns; each decides afresh what is still pending.
+  const asked = new Set<string>();
+  let questions: Promise<void> = Promise.resolve();
+  function askAboutNetwork(book: OpenProject) {
+    if (!trust || !jobListener || closed) return;
+    questions = questions.then(async () => {
+      if (closed) return;
+      const { hash, declared, pending } = await decideNetwork(book);
+      const key = hash + '\n' + pending.join(' ');
+      if (!hash || !pending.length || asked.has(key)) return;
+      asked.add(key);
+      // The app is gone, or the service is closing: no answer, and nothing changes.
+      if (!await trust(pending).catch(() => false) || closed) return;
+      // Electron's "Trust This Book": the book's approvals and its trust mark, shared with the desktop app. If they cannot
+      // be written the answer still holds for this run.
+      try {
+        await approveNetwork(book.folder, declared, hash);
+        await trustBook(book.folder);
+      } catch (error) { console.error('ImageFlow document service could not record the trust:', errorMessage(error)); }
+      // The frames and previews load again under the new origins, as for a change from outside.
+      await serializedMutation(async () => {
+        network.set(hash, declared);
+        resetPictureScopes();
+        if (session.book.templateHash !== hash) return;
+        activate(session.book);
+        publishOutsideChange({ value: summary() });
+      }).catch(() => { /* the service is closing */ });
+    }).catch((error) => console.error('ImageFlow document service:', errorMessage(error)));
   }
 
   try { await prepareNetwork(session.book); }

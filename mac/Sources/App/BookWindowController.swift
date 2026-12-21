@@ -72,6 +72,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var supervisor = ServiceSupervisor()
     /// Says that the window reconnects, what a crash cost, or why it stopped trying.
     let banner = ServiceBannerView()
+    /// The sheet that asks whether to trust the book's template with the sites it declares (BookTrust.swift).
+    let trustQuestion = BookTrustQuestion()
     var restartTask: Task<Void, Never>?
     /// Numbers the services, so a late callback of an older one is ignored.
     var serviceGeneration = 0
@@ -1808,6 +1810,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private func beginShutdown() {
+        // A question for the user waits for no one once the window is closing.
+        trustQuestion.dismiss()
         // A restart that has not started its service never will; one that has is stopped with the rest below.
         restartTask?.cancel()
         shutdownGeneration += 1
@@ -1881,6 +1885,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func close() {
+        trustQuestion.dismiss()
         restartTask?.cancel()
         previewTask?.cancel()
         captureTask?.cancel()

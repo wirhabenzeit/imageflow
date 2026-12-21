@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 5;
+export const protocolVersion = 6;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -376,6 +376,11 @@ const hiddenPageReply = named('HiddenPageReply', z.object({
   message: string.optional(),
 }));
 const hiddenPageClosed = named('HiddenPageClosed', z.object({}));
+const bookTrustAnswer = named('BookTrustAnswer', z.object({
+  /** The user chose to trust the book's template with the sites it declares. Anything else, a dismissed question
+   * included, is false. */
+  trusted: boolean,
+}));
 const pageResource = named('PageResource', z.object({
   status: int,
   headers: z.record(string, string),
@@ -503,6 +508,11 @@ export const appOperations = {
   evaluateHiddenPage: withoutBook(hiddenPageJob, hiddenPageReply),
   /** Also for a page whose `openHiddenPage` has not been answered, or has not arrived: it is not kept. */
   closeHiddenPage: withoutBook({ page: string }, hiddenPageClosed),
+  /** Asks the user whether to trust the book's template with the sites it declares (ADR 0006), as a sheet on the book's
+   * window: "Trust this book's template?", with Trust This Book and Not Now. The service has opened the book without
+   * these sites and goes on without waiting; it answers for them only once the user has chosen. A service serves one book,
+   * so the question names none. */
+  confirmBookTrust: withoutBook({ origins: z.array(string) }, bookTrustAnswer),
 };
 
 /** While the service loads a book that changed outside the app (`building`), if it failed to (`error`), or once it has,

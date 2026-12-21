@@ -113,9 +113,9 @@ await rm(backendBundle, { force: true }).catch(() => {});
 const { startEditor } = await import('./editor-server.mjs');
 
 const session = createSession((line) => protocolWrite(line), {
-  async openBackend(app) {
+  async openBackend(app, trust) {
     await mkdir(outputDirectory, { recursive: true });
-    return await createNodeBackend({ app });
+    return await createNodeBackend({ app, trust });
   },
   startEditor,
   // A start that fails says why to the app, which shows it: the reason goes out first, while the cleanup, which can

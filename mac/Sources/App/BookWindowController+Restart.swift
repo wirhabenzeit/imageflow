@@ -128,6 +128,12 @@ extension BookWindowController {
     func attach(_ next: DocumentService) {
         serviceGeneration += 1
         let generation = serviceGeneration
+        // A question the earlier service asked goes with it: the new one asks again, as the book opens.
+        trustQuestion.dismiss()
+        next.onTrustQuestion = { [weak self] origins in
+            guard let self, self.serviceGeneration == generation, !self.coordinator.isClosing else { return false }
+            return await self.trustQuestion.ask(origins, in: self.window)
+        }
         next.onEvent = { [weak self] event in
             guard let self, self.serviceGeneration == generation else { return }
             self.receive(event)

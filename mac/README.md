@@ -78,6 +78,28 @@ The app's own browsers run the template too, in the live editor and in the WebKi
 network gate, neither engine limits WebRTC yet, and in CEF only the content security policy limits the hosts a page
 reaches.
 
+### Sites a template may reach
+
+A template declares the sites it loads maps or data from (`network`, ADR 0006). The service decides which of them the book's
+frames, previews, Book check and PDF export may reach (`prepareNetwork` in `service/backend.ts`), as the Electron app does and
+from the same stored approvals (`source-access` in the desktop app's folder), so a book trusted in one app is trusted in the
+other:
+
+- A **trusted** book (the user trusted it, or allowed any site for it) reaches every site its template declares; sites it
+  newly declares are recorded as approved.
+- Otherwise the book reaches what is approved for it, plus everything a built-in or released template declares.
+- What is left is asked once, with Electron's words: a sheet on the book window, "Trust this book's template?", with Trust
+  This Book and Not Now (`confirmBookTrust`, answered by `Sources/App/BookTrust.swift`). **The book does not wait for it**: it opens and
+  renders without those sites. On Trust This Book the service records the approvals and the trust mark and publishes a new
+  revision as a change from outside does, so the editor's frames and every preview load again with the sites. Not Now changes
+  nothing and is not asked again until the book opens again.
+- A disposable copy (`--book`) is a new folder with no approvals, and its approvals live in its own workspace, so it asks the
+  same question and its answer neither reaches the desktop app's store nor outlives the copy.
+
+`tests/mac-service-template-trust.test.ts` holds the decision, `checks/template-trust.mjs` the sheet in the app. Not done here:
+Settings → Templates' trust by template hash, a template edited from one that was trusted keeping its sites, the notice that
+names newly declared sites, and stopping to trust a book.
+
 ## Template panel surfaces (ADR 0016)
 
 The document service declares what this app cannot draw once, at start (`setHostWithout` in `service/context.ts`):
@@ -174,7 +196,7 @@ path left in the environment, so a check or a plain run never writes a real book
   which the app shows before quitting. A lock left by a process that died does not block the next open.
 - The lock, save journal and history are in the desktop app's folder,
   `~/Library/Application Support/ImageFlow/persistence` (the released app and a development run of Electron share it;
-  one started with `--user-data-dir` does not). Approvals of linked originals are shared too (`source-access`).
+  one started with `--user-data-dir` does not). Approvals of linked originals and of the sites a template may reach are shared too (`source-access`).
 - Quitting the app, closing the service's stdin, or SIGINT, SIGTERM or SIGHUP finishes the live editor, waits for
   running writes, closes the book and releases the lock. An app that is gone while a sheet was still opening is not
   waited for.
