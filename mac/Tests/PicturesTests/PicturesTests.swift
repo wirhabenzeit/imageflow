@@ -243,6 +243,37 @@ final class PictureRenditionsTests: PicturesTestCase {
         XCTAssertEqual(try second.mapValues { try XCTUnwrap(FileStamp($0.get())).inode }, inodes)
     }
 
+    /// Another key would make every thumbnail of every user anew.
+    func testKeysAreElectrons() throws {
+        let keys = try XCTUnwrap(golden()["keys"]), stamp = try XCTUnwrap(keys["stamp"]?.string), digest = try XCTUnwrap(keys["digest"]?.string)
+        XCTAssertEqual(PictureRenditions.Source.key(preview: digest, identity: stamp.split(separator: ":").prefix(2).joined(separator: ":")), keys["preview"]?.string)
+        XCTAssertEqual(PictureRenditions.Source.key(original: try XCTUnwrap(keys["path"]?.string), stamp: stamp), keys["original"]?.string)
+        XCTAssertEqual(PictureRenditions.Source.key(stored: digest), keys["stored"]?.string)
+        // And sources use them, with what the file system says.
+        let store = try store(), file = try store.put(digest, testPicture(30, 20)), info = try XCTUnwrap(FileStamp(file))
+        XCTAssertEqual(PictureRenditions.Source(original: file)?.key, PictureRenditions.Source.key(original: file.path, stamp: "\(info.inode):\(info.size):\(info.modified):\(info.changed)"))
+        XCTAssertEqual(PictureRenditions.Source(stored: digest, at: file)?.key, PictureRenditions.Source.key(stored: digest))
+        // Last, as looking a preview up touches its times.
+        XCTAssertEqual(PictureRenditions.Source(preview: digest, in: store)?.key, PictureRenditions.Source.key(preview: digest, identity: "\(info.inode):\(info.size)"))
+    }
+
+    func testAReplacedPreviewIsFollowed() async throws {
+        let store = try store(), renditions = try renditions(), digest = String(repeating: "a", count: 64)
+        try store.put(digest, testPicture(300, 200, (0.1, 0.1, 0.1)))
+        let source = try XCTUnwrap(PictureRenditions.Source(preview: digest, in: store)), small = try await renditions.rendition(source, .thumb)
+        try store.put(digest, testPicture(1400, 900, (0.9, 0.1, 0.1)))
+        // The thumbnail of the old bytes is still on disk, and no longer handed out.
+        XCTAssertNil(renditions.stored(source, .thumb))
+        for await (_, file) in renditions.thumbnails([("a", source)]) {
+            XCTAssertNotEqual(try file.get(), small)
+            XCTAssertGreaterThan(colorAt(0.9, 0.9, of: try Data(contentsOf: file.get())).0, 200)
+        }
+        // Also one in the other format.
+        try store.put(digest, testPicture(500, 300, as: .png, alpha: true))
+        let png = try await renditions.rendition(source, .preview)
+        XCTAssertEqual(png.pathExtension, "png")
+    }
+
     func testAChangedFileGetsAnotherRendition() async throws {
         let file = folder.appendingPathComponent("a.jpg"), renditions = try renditions()
         try testPicture(600, 400).write(to: file)

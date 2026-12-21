@@ -3,7 +3,7 @@
 //   node make.mjs check <store> <file> <renditions>   reads a store Swift wrote, and makes a thumbnail of a file
 // It needs the repository's node_modules (sharp, esbuild).
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -13,6 +13,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '../../../..');
 await mkdir(join(root, '.build'), { recursive: true });
 const out = await mkdtemp(join(root, '.build', 'pictures-'));
+// Rendition keys hold a file's inode and times, so for the golden ones every file has the same stamp. `proxyPhoto` and
+// `originalPhoto`, which make two of the three, are not exported: only the bundle here sees them.
+const stamp = '123456789:4242:1700000000000000000:1700000000000000001';
+const golden = process.argv[2] !== 'check';
+const fixed = { name: 'fixed', setup({ onLoad }) {
+  onLoad({ filter: /[/]desktop[/]file-stamp\.ts$/ }, () => ({ contents: `export const fileStamp = () => '${stamp}';`, loader: 'ts' }));
+  onLoad({ filter: /[/]desktop[/]project\.ts$/ }, async ({ path }) => ({ contents: await readFile(path, 'utf8') + '\nexport { proxyPhoto, originalPhoto };', loader: 'ts', resolveDir: dirname(path) }));
+} };
 let desktop;
 try {
   await build({ stdin: { resolveDir: root, contents: `
@@ -21,13 +29,15 @@ try {
     export { photosRevisions, photosFacts, photosFailure } from './desktop/providers/photos';
     export { captureTime, lightroomFacts } from './desktop/providers/lightroom';
     export { photoRowSchema } from './desktop/lightroom/protocol';
-    export { photoDetails, photoFile } from './desktop/photos';` },
+    export { photoDetails, photoFile } from './desktop/photos';` + (golden ? `
+    export { proxyPhoto, originalPhoto } from './desktop/project'; export { configureProxyStore } from './desktop/proxy-store';` : '') },
+    plugins: golden ? [fixed] : [],
     bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: join(out, 'desktop.mjs'), logLevel: 'error' });
   desktop = await import(pathToFileURL(join(out, 'desktop.mjs')));
 } finally { await rm(out, { recursive: true, force: true }); }
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
-if (process.argv[2] === 'check') {
+if (!golden) {
   const [folder, file, renditions] = process.argv.slice(3);
   const names = await readdir(folder);
   const store = await desktop.ProxyStore.at(folder), read = {};
@@ -70,10 +80,18 @@ if (process.argv[2] === 'check') {
     { ...base, captured: '2026-06-01T09:30:00+02:00', orientation: 'AB', fileName: 'DSC_1.ARW', cameraMake: 'SONY', cameraModel: 'ILCE-7M3', title: 'A title', caption: ' ', copyright: '© me', creator: 'someone', altText: 'Alt', gps: { latitude: -1.5, longitude: 2 }, rating: 3, pickStatus: -1, colorNameForLabel: 'red', label: 'To print' },
     { ...base, captured: '2026-06-01T09:30Z', creator: 'someone', rating: 0, pickStatus: 1, colorNameForLabel: 'grey' },
   ].map((row) => ({ row, facts: desktop.lightroomFacts(desktop.photoRowSchema.parse(row)) }));
-  const golden = {
+  // The keys the app names renditions with: of a stored preview, of a file and of the book's own copy of an original.
+  process.chdir(here);
+  await desktop.configureProxyStore(folder);
+  const digest = sha(compact), book = { photoIndex: { a: {} }, cache: '' }, fact = { digest, width: 480, height: 320 };
+  const keys = { digest, stamp, path: 'landscape.jpg',
+    preview: (await desktop.proxyPhoto(book, 'a', fact)).key,
+    original: (await desktop.photoDetails('landscape.jpg')).key,
+    stored: (await desktop.originalPhoto(book, 'a', fact, { pinned: 'landscape.jpg', stored: { digest } })).key };
+  const all = {
     store: { landscape: sha(compact), clear: sha(clear), original },
     stripped: sha(desktop.strippedPreview(landscape)),
-    photos, failures, lightroom,
+    photos, failures, lightroom, keys,
   };
-  await writeFile(join(here, 'golden.json'), JSON.stringify(golden, null, 1) + '\n');
+  await writeFile(join(here, 'golden.json'), JSON.stringify(all, null, 1) + '\n');
 }

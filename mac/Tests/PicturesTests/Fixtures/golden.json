@@ -230,5 +230,13 @@
     }
    }
   }
- ]
+ ],
+ "keys": {
+  "digest": "aa1dd3d6e883e5d5291f773423aea89020375d64bf96ea7dc0056c49650e7db7",
+  "stamp": "123456789:4242:1700000000000000000:1700000000000000001",
+  "path": "landscape.jpg",
+  "preview": "26fd92f554503d256ff574469b93f7ed7d9e01abee1589c1e219b127a3dc8dbc",
+  "original": "fd161fb7967cadb722f3b157acd071e5e567541ed3f77768ccfc3fd48c94157b",
+  "stored": "cd67007a579e8b6c61a250288cabca5ae1a7d761ff00d7f02c96543db25bc831"
+ }
 }

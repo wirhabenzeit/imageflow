@@ -61,6 +61,13 @@ final class FakeLibrary: PictureProvider, @unchecked Sendable {
     func repairs(for state: PictureUnavailable) -> [PictureRepair] { [] }
 }
 
+actor Gate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func wait() async { if !isOpen { await withCheckedContinuation { waiting.append($0) } } }
+    func open() { isOpen = true; for own in waiting { own.resume() }; waiting = [] }
+}
+
 class LibraryTestCase: PicturesTestCase {
     let library = FakeLibrary()
     let facts = PictureFactMemory()
@@ -244,6 +251,24 @@ final class PictureFetchTests: LibraryTestCase {
         XCTAssertNil(facts.fact("b"))
     }
 
+    /// A place is looked up anew with each launch, and the look does not wait for it.
+    func testAnOffsetFoundBeforeStaysWhileItsPlaceIsLookedUp() async throws {
+        library.photos["a"] = .init()
+        await refresh(["a"])
+        var known = facts.fact("a")!
+        known.facts.captured = .init(dateTime: "2026-06-01T09:30:00", offset: "+02:00")
+        (known.facts.latitude, known.facts.longitude) = (47, 8)
+        facts.record(known, for: "a")
+        var bare = known.facts
+        bare.captured?.offset = nil
+        let fetch = PictureFetch(store: previews, facts: facts, staging: staging)
+        _ = fetch.look([FakeLibrary.reference("a")], [.success(.init(revisions: known.revisions!, facts: bare))])
+        XCTAssertEqual(facts.fact("a"), known)
+        bare.latitude = 40
+        _ = fetch.look([FakeLibrary.reference("a")], [.success(.init(revisions: known.revisions!, facts: bare))])
+        XCTAssertEqual(facts.fact("a")?.facts.captured, bare.captured)
+    }
+
     func testARealCaptureOffsetIsNotLostToAGuess() async throws {
         library.photos["a"] = .init()
         await refresh(["a"])
@@ -318,6 +343,62 @@ final class BookPicturesTests: LibraryTestCase {
         let state = await book.states["a"]
         XCTAssertEqual(state?.fact, facts.fact("a"))
         XCTAssertEqual(PicturePreview.pixelSize(try XCTUnwrap(previews.bytes(facts.fact("a")!.digest)))?.width, 1400)
+        await book.close()
+    }
+
+    /// A preview replaced under the digest it had: neither digest nor facts say so.
+    func testABetterPreviewUnderAKeptDigestIsTold() async throws {
+        library.photos["a"] = .init()
+        let fact = try shown(await refresh(["a"])["a"]).fact
+        unlink(try XCTUnwrap(previews.path(fact.digest)).path)
+        library.edit("a") { $0.kept = testPicture(480, 320, (0.9, 0.9, 0.1)) }
+        let library = library, gate = Gate(), before = library.made.count
+        library.during = { _ in if library.made.last?.1 == .always { await gate.wait() } }
+        let book = book(), heard = Heard(book)
+        await book.open([FakeLibrary.reference("a")])
+        await eventually("the small one told") { heard.changes.contains { $0.redrawn == ["a"] } }
+        let renditions = try PictureRenditions(folder: folder.appendingPathComponent("renditions"))
+        let source = try XCTUnwrap(PictureRenditions.Source(preview: fact.digest, in: previews)), small = try await renditions.rendition(source, .thumb)
+        await eventually("rendering") { library.made.count == before + 2 }
+        heard.clear()
+        await gate.open()
+        await book.settle()
+        await eventually("the full one told") { heard.changes == [PictureChanges(pictures: ["a"], redrawn: ["a"])] }
+        XCTAssertEqual(facts.fact("a"), fact)
+        let full = try await renditions.rendition(source, .thumb)
+        XCTAssertNotEqual(full, small)
+        XCTAssertLessThan(colorAt(0.9, 0.9, of: try Data(contentsOf: full)).0, 40)
+        // Told once: a look that finds nothing new says nothing.
+        heard.clear()
+        await book.retry()
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(heard.changes, [])
+        await book.close()
+    }
+
+    func testALookLeavesARefreshInTheQueue() async throws {
+        library.photos = ["a": .init(), "b": .init(), "c": .init()]
+        await refresh(["a", "c"])
+        let library = library, gate = Gate(), looks = library.made.count
+        library.during = { id in if id == "b" { await gate.wait() } }
+        let book = book(), pictures = ["a", "b", "c"].map(FakeLibrary.reference)
+        await book.open(pictures)
+        await eventually("busy") { library.made.count == looks + 1 }
+        await book.refresh(["a", "c"])
+        // Each kind of look in between, and new content for one of them.
+        await book.open(pictures)
+        library.edit("c") { $0.content = 5; $0.kept = testPicture(1440, 960, (0.5, 0.4, 0.6)) }
+        let seen = library.observed.count
+        library.emit(.changed(["a", "c"]))
+        await eventually("looked") { library.observed.count > seen }
+        await book.retry()
+        await gate.open()
+        await book.settle()
+        XCTAssertEqual(library.made[(looks + 1)...].filter { $0.0 != "b" }.map { "\($0.0) \($0.1)" }.sorted(), ["a always", "c always"])
+        // Done, it is forgotten.
+        await book.open(pictures)
+        await book.settle()
+        XCTAssertEqual(library.made.count, looks + 3)
         await book.close()
     }
 

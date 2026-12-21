@@ -31,14 +31,11 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
     // every load, and the plugin reads a hash once per revision.
     private var hashes: [String: PictureRevisions] = [:]
     private var watchers: [UUID: Watcher] = [:]
-    // The catalog the books' photos were last observed with.
-    private var seenCatalog: String?
     private var subscription: PictureWatch?
 
     init(listener: LightroomListener, places: PlaceZones? = nil) {
         self.listener = listener
         self.places = places
-        seenCatalog = listener.plugin?.catalog
         subscription = listener.subscribe { [weak self] event in
             switch event {
             case .connection: self?.connectionChanged()
@@ -81,6 +78,7 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
 
     func observe(_ pictures: [PictureReference]) async -> [PictureObservation] {
         let plugin = listener.plugin
+        var unplaced: [(id: String, facts: PictureFacts)] = []
         var results: [PictureObservation?] = pictures.map { Self.unreachable(Self.place($0).catalog, plugin).map { .failure($0) } }
         let open = results.indices.filter { results[$0] == nil }
         for start in stride(from: 0, to: open.count, by: Self.rowsPerJob) {
@@ -104,11 +102,27 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
                     guard let row = rows[place.uuid] else { results[index] = .failure(Self.gone); continue }
                     let revisions = PictureRevisions(revision: row.revision, contentRevision: row.develop ?? (known[index]?.revision == row.revision ? known[index]?.contentRevision : nil))
                     if revisions.contentRevision != nil { lock.withLock { hashes[place.catalog + ":" + place.uuid] = revisions } }
-                    results[index] = .success(PictureObserved(revisions: revisions, facts: await places?.placed(row.facts) ?? row.facts))
+                    let placed = places?.placed(row.facts) ?? (facts: row.facts, isUnknown: false)
+                    if placed.isUnknown { unplaced.append((pictures[index].id, row.facts)) }
+                    results[index] = .success(PictureObserved(revisions: revisions, facts: placed.facts))
                 }
             } catch { for index in chunk { results[index] = .failure(Self.problem(error)) } }
         }
+        // Nothing waits for a geocoder: a place found later is a change.
+        if let places, !unplaced.isEmpty {
+            Task(priority: .utility) { [weak self, unplaced] in
+                let found = await places.look(unplaced)
+                if !found.isEmpty { self?.placed(found) }
+            }
+        }
         return results.map { $0! }
+    }
+
+    private func placed(_ ids: Set<String>) {
+        for watcher in lock.withLock({ Array(watchers.values) }) {
+            let own = ids.intersection(watcher.all)
+            if !own.isEmpty { watcher.report(.changed(own)) }
+        }
     }
 
     private struct Unreadable: LocalizedError {
@@ -326,15 +340,11 @@ final class LightroomProvider: PictureProvider, @unchecked Sendable {
         }
     }
 
-    // A connection that comes, goes or opens another catalog changes every photo's state.
+    // A connection that comes, goes or opens another catalog changes every photo's state. Every one is told, also where the
+    // plugin is there again by now: what was asked in between has failed.
     private func connectionChanged() {
-        let catalog = listener.plugin?.catalog, now = status
-        let told: [Watcher] = lock.withLock {
-            guard catalog != seenCatalog else { return [] }
-            seenCatalog = catalog
-            return Array(watchers.values)
-        }
-        for watcher in told { watcher.report(.status(now)); watcher.report(.changed(watcher.all)) }
+        let now = status
+        for watcher in lock.withLock({ Array(watchers.values) }) { watcher.report(.status(now)); watcher.report(.changed(watcher.all)) }
     }
 
     func watch(_ pictures: [PictureReference], report: @escaping @Sendable (PictureProviderEvent) -> Void) -> PictureWatch {

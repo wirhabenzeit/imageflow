@@ -13,7 +13,8 @@ struct PictureProgress: Equatable, Sendable { var done: Int; var total: Int }
 struct PictureChanges: Equatable, Sendable {
     /// Anything shown of these differs: state, problem, titles, marks, size or pixels.
     var pictures: Set<String> = []
-    /// Of these the preview is another one, so what was drawn from it is stale.
+    /// Of these the preview is another one, perhaps under the same digest: what was drawn from it is stale, and a new
+    /// `PictureRenditions.Source` finds it.
     var redrawn: Set<String> = []
     /// Of these the proportions moved too (over 1%), so pages may be laid out anew.
     var reshaped: Set<String> = []
@@ -151,6 +152,7 @@ actor BookPictures {
         pictures = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         states = states.filter { pictures[$0.key] != nil }
         asked = asked.filter { pictures[$0.key] != nil }
+        for kind in queued.keys { queued[kind] = queued[kind]?.filter { pictures[$0.key] != nil } }
         // Watched before it is looked at: a change in between is reported.
         watch()
         await look(Set(pictures.keys), tell: false)
@@ -165,7 +167,6 @@ actor BookPictures {
 
     /// Fetches these anew, whatever is stored: the user's Refresh.
     func refresh(_ ids: Set<String>) async {
-        for id in ids { asked[id] = nil }
         await look(ids, again: true)
     }
 
@@ -211,8 +212,15 @@ actor BookPictures {
             let result = fetch.look(still.map(\.0), still.map(\.1), again: again)
             let wanted = Dictionary(result.wanted.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             for (id, state) in result.states {
-                guard let want = wanted[id] else { asked[id] = nil; queued[kind]?[id] = nil; set(id, state, kind, tell: tell); continue }
-                if let earlier = asked[id], earlier.key == want.contentKey {
+                // Only the user takes back what the user asked for.
+                let refresh = queued[kind]?[id].map(\.isRefresh) ?? false
+                guard var want = wanted[id] else {
+                    if !refresh { asked[id] = nil; queued[kind]?[id] = nil }
+                    set(id, state, kind, tell: tell)
+                    continue
+                }
+                if refresh { want = want.refreshed }
+                if !again, let earlier = asked[id], earlier.key == want.contentKey {
                     set(id, earlier.problem.map { failed(id, state, $0) } ?? state, kind, tell: tell)
                 } else {
                     asked[id] = Asked(key: want.contentKey)
@@ -236,6 +244,8 @@ actor BookPictures {
     private func set(_ id: String, _ state: PictureState, _ kind: PictureProviderKind, tell: Bool = true) {
         guard pictures[id] != nil else { return }
         let before = states[id]
+        var state = state
+        if case .shown(var shown) = state { shown.isRedrawn = false; state = .shown(shown) }
         states[id] = state
         guard tell else { return }
         let change = PictureChanges.of(id, from: before, to: state, provider: kind)
@@ -280,7 +290,10 @@ actor BookPictures {
     }
 
     private func finished(_ id: String, _ state: PictureState, key: String?, _ kind: PictureProviderKind) {
-        guard !isClosed, queued[kind]?[id] == nil else { return }
+        guard !isClosed else { return }
+        // Its file is another one now, whatever becomes of the state below.
+        if case .shown(let shown) = state, shown.isRedrawn, pictures[id] != nil { changes.add(PictureChanges(pictures: [id], redrawn: [id])); scheduleFlush() }
+        guard queued[kind]?[id] == nil else { return }
         if let own = asked[id] {
             // Asked for again meanwhile, for other content: that one's answer counts.
             guard own.key == key else { return }

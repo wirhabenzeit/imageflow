@@ -292,7 +292,12 @@ holds what the Electron app's own code wrote; `node mac/Tests/PicturesTests/Fixt
 previews in the background, one fetch per library (4 pictures at once from Photos, jobs of 24 from Lightroom, 8
 compressions). `events` is one stream of status, changes and progress; what a busy consumer has not taken is merged.
 Reports of a library are looked at once it was quiet for 0.3 s, or after 2 s. While `setEditing(true)`, changes wait.
-The facts are kept by whoever implements `PictureFactStore`.
+The facts are kept by whoever implements `PictureFactStore`. A picture in `redrawn` has another preview, perhaps under the
+digest it had: ask `PictureRenditions` for it again.
+
+Nothing waits for ever: a picture from Photos is given up after 60 s without progress and asked for with the next look; a
+place's time zone has 15 s, in the background, and arrives as a change; a connection without a request is closed after
+10 s; and a listener that fails starts again with a new port and token.
 
 ### What a digest means (#587)
 
@@ -308,14 +313,23 @@ from a stored file. Whether a picture changed is told by its library's content r
 So the first time an updated Mac opens a book whose previews Electron made, nothing is fetched, recorded or uploaded for
 them; only edits from then on make previews with ImageIO. When two updated Macs sync that book, both hold the same
 digests and there is nothing to send. An edit in a shared library reaches both, each makes its own preview, and their
-digests may differ: `PictureDigest.sameContent` is for the sync code to see that both facts are of the same content and
-take the other Mac's. Sync checks downloaded bytes against their own SHA-256 beside the digest, which stays right.
+digests may differ. **Sync must call `PictureDigest.sameContent` before the native app syncs**, to see that both facts are
+of the same content and take the other Mac's. Sync checks downloaded bytes against their own SHA-256 beside the digest, which stays right.
 
 Two costs. A preview remade under rule 2 does not have the bytes a snapshot recorded: should the remote lose that
 preview, this Mac cannot put it back as it was, and its next push uploads its own. And an edit that moves the content
 revision but no pixel counts as a change once, where Electron, comparing its own bytes, saw none.
 
+**A "relink" that points a photo ID at another asset must remove its fact.** With the same revision (which holds only the
+last edit, the size and the caption, for Photos), another photo would keep the old one's preview, and one remade under
+rule 2 would put the new photo's pixels under the old digest.
+
+**The 1 GB limit of the store can evict previews of a large book.** The one real store looked at holds 1.0 GB already.
+What is evicted is fetched again, under rule 2, where its library can be reached.
+
 ImageIO's quality 0.5 is about mozjpeg's 82: on 51 photos of a real book at 700 px, 33.2 dB to 32.6 at 9% more bytes.
+
+CMYK originals convert to slightly different colours than Electron's, as ColorSync does it here.
 
 ### Thumbnails of the asset strip (#614)
 
@@ -346,7 +360,8 @@ enough.
 Add the folder to `mac/build.sh`; implement `PictureFactStore` over the session's `assets-meta.json`; make one
 `PhotosProvider` over `PhotosLibraries.shared` and one `LightroomListener`
 (`~/Library/Application Support/ImageFlow/lightroom-bridge.json`) for the app; call `checkStatus()` when the app becomes
-active; hand `PictureRenditions.thumbnails` to the strip; prune both caches at start; take `sameContent` into sync.
+active; hand `PictureRenditions.thumbnails` to the strip; prune both caches at start; take `sameContent` into
+sync first.
 Installing and updating the plugin, starting Lightroom, the import dialogs and copies of originals (`desktop/materialized-photos.ts`)
 are still Electron's and the service's.
 

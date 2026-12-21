@@ -9,6 +9,7 @@ actor FakeLightroomPlugin {
         var edits = 1, width = 6000, height = 4000, develop = 0
         var color = (0.5, 0.5, 0.5)
         var title: String?, rating: Int?
+        var captured = "2026-06-01T09:30:00+02:00", gps: (Double, Double)?
     }
     struct Answer { var status: Int; var body: PictureJSON }
 
@@ -101,7 +102,8 @@ actor FakeLightroomPlugin {
             var rows: [PictureJSON] = [], missing: [PictureJSON] = []
             for asked in job["photos"]!.array! {
                 guard let photo = photos[asked["uuid"]!.string!] else { missing.append(asked["uuid"]!); continue }
-                var row: [String: PictureJSON] = ["uuid": asked["uuid"]!, "revision": .string(revision(photo)), "width": .number(Double(photo.width)), "height": .number(Double(photo.height)), "captured": .string("2026-06-01T09:30:00+02:00")]
+                var row: [String: PictureJSON] = ["uuid": asked["uuid"]!, "revision": .string(revision(photo)), "width": .number(Double(photo.width)), "height": .number(Double(photo.height)), "captured": .string(photo.captured)]
+                row["gps"] = photo.gps.map { .object(["latitude": .number($0.0), "longitude": .number($0.1)]) }
                 if asked["known"]?.string != revision(photo) { row["developHash"] = .string(hash(photo)) }
                 row["title"] = photo.title.map(PictureJSON.string)
                 row["rating"] = photo.rating.map { .number(Double($0)) }

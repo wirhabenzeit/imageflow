@@ -26,6 +26,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
 
     private let library: PhotosLibraryPort
     private let recheck: Duration
+    private let stall: Duration
     private let lock = NSLock()
     // This Mac's local identifier of each cloud identifier, once looked up: the lookup is costly.
     private var locals: [String: String] = [:]
@@ -34,7 +35,10 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     private var lastStatus: String
     private var subscription: PhotosSubscription?
 
-    init(library: PhotosLibraryPort, recheck: Duration = .seconds(300)) {
+    /// `stall`: how long a picture may take without any progress. A download from iCloud can hang for good, and a few of
+    /// them would keep every other picture waiting.
+    init(library: PhotosLibraryPort, recheck: Duration = .seconds(300), stall: Duration = .seconds(60)) {
+        self.stall = stall
         self.library = library
         self.recheck = recheck
         lastStatus = library.status
@@ -100,6 +104,8 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
     }
 
     static func problem(_ error: Error) -> PictureProblem {
+        // As a place that cannot be reached: asked again with the next look.
+        if error is PictureTimeout { return PictureProblem(state: .offline, text: "Photos did not deliver this picture in time.") }
         let failure = error as? ServiceFailure
         let message = failure?.message ?? error.localizedDescription
         let cloud = PictureProblem(state: .offline, text: "Not downloaded from iCloud, and iCloud cannot be reached now.")
@@ -215,7 +221,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
             for picture in pictures { await deliver(picture.id, .unavailable(Self.problem(error))) }
             return
         }
-        let library = library
+        let library = library, stall = stall
         await forEachPicture(Array(zip(pictures.indices, zip(pictures, before))), atOnce: full ? Self.originalsAtOnce : Self.previewsAtOnce) { [self] index, item in
             let (picture, found) = item
             let start: PictureObserved
@@ -226,7 +232,7 @@ final class PhotosProvider: PictureProvider, @unchecked Sendable {
             guard let local = found.local else { return await deliver(picture.id, .unavailable(Self.gone)) }
             // Named by place, not by ID: an ID is the book's text.
             let file = folder.appendingPathComponent("\(index).jpg")
-            do { _ = try await library.image(local: local, file: file.path, full: full, progress: { _ in }) }
+            do { _ = try await withPictureDeadline(stall) { alive in try await library.image(local: local, file: file.path, full: full, progress: { _ in alive() }) } }
             catch { return Task.isCancelled ? () : await deliver(picture.id, .unavailable(Self.problem(error))) }
             switch await observe([picture])[0] {
             case .failure(let problem): await deliver(picture.id, .unavailable(problem))

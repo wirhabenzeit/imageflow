@@ -149,6 +149,80 @@ final class LightroomListenerTests: LightroomTestCase {
         await plugin.quit()
     }
 
+    private func bridge() throws -> (port: Int, token: String) {
+        let json = try PictureJSON(parsing: Data(contentsOf: file))
+        return (json["port"]!.integer!, json["token"]!.string!)
+    }
+    private func connect(_ port: Int) -> Int32 {
+        let socket = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in(), time = timeval(tv_sec: 2, tv_usec: 0)
+        setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &time, socklen_t(MemoryLayout<timeval>.size))
+        address.sin_family = sa_family_t(AF_INET); address.sin_port = in_port_t(port).bigEndian; address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }, 0)
+        return socket
+    }
+    private func write(_ text: String, to socket: Int32) { _ = text.withCString { send(socket, $0, strlen($0), 0) } }
+    /// What comes until the other end closes, or until nothing came for two seconds.
+    private func read(_ socket: Int32) -> (data: Data, isClosed: Bool) {
+        var answer = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = recv(socket, &buffer, buffer.count, 0)
+            if count <= 0 { return (answer, count == 0) }
+            answer.append(contentsOf: buffer[..<count])
+        }
+    }
+
+    func testSilentConnectionsAreClosed() async throws {
+        try await listen { $0.idle = 0.3 }
+        let bridge = try bridge(), silent = (0..<64).map { _ in connect(bridge.port) }
+        defer { silent.forEach { close($0) } }
+        XCTAssertTrue(silent.allSatisfy { read($0).isClosed })
+        // One that asked something and then keeps quiet.
+        let idle = connect(bridge.port)
+        defer { close(idle) }
+        write("GET /lightroom/jobs?session=x HTTP/1.1\r\nHost: 127.0.0.1:\(bridge.port)\r\nAuthorization: Bearer \(bridge.token)\r\n\r\n", to: idle)
+        let answer = read(idle)
+        XCTAssertTrue(String(decoding: answer.data, as: UTF8.self).hasPrefix("HTTP/1.1 409"))
+        XCTAssertTrue(answer.isClosed)
+        // The plugin gets in, and a poll it holds is no silent connection.
+        let plugin = FakeLightroomPlugin(file: file)
+        try await plugin.connect()
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertTrue(listener.isHolding)
+        XCTAssertNotNil(listener.plugin)
+        await plugin.quit()
+    }
+
+    func testAStrangersBodyIsNotReadFor() async throws {
+        try await listen()
+        let port = try bridge().port
+        for coding in ["Content-Length: 3000000", "Transfer-Encoding: chunked"] {
+            let socket = connect(port)
+            defer { close(socket) }
+            write("POST /lightroom/hello HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer wrong\r\n\(coding)\r\n\r\n", to: socket)
+            let answer = read(socket)
+            XCTAssertTrue(String(decoding: answer.data, as: UTF8.self).hasPrefix("HTTP/1.1 401"), coding)
+            XCTAssertTrue(answer.isClosed)
+        }
+    }
+
+    func testAListenerThatFailsStartsAgain() async throws {
+        try await listen { $0.restart = 0.05 }
+        let before = try bridge(), plugin = FakeLightroomPlugin(file: file)
+        try await plugin.connect()
+        listener.failed()
+        await eventually("gone") { self.listener.plugin == nil }
+        await eventually("again") { (try? self.bridge()).map { $0.token != before.token } ?? false }
+        try await plugin.connect()
+        XCTAssertNotNil(listener.plugin)
+        await plugin.quit()
+        // One that was stopped stays stopped, and leaves no file.
+        listener.failed()
+        await listener.stop()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     /// As a client that sends its request in pieces does.
     func testReadsARequestInPieces() async throws {
         try await listen()
@@ -156,17 +230,13 @@ final class LightroomListenerTests: LightroomTestCase {
         let body = #"{"catalog":{"id":"C0FFEE00-1"},"plugin":{"version":"1.3.1"}}"#
         let head = "POST /lightroom/hello HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(token)\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
         let chunks = "a\r\n\(body.prefix(10))\r\n" + String(body.count - 10, radix: 16) + "\r\n\(body.dropFirst(10))\r\n0\r\n\r\n"
-        let socket = socket(AF_INET, SOCK_STREAM, 0)
+        let socket = connect(port)
         defer { close(socket) }
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET); address.sin_port = in_port_t(port).bigEndian; address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }, 0)
         for piece in [String(head.prefix(40)), String(head.dropFirst(40)), String(chunks.prefix(20)), String(chunks.dropFirst(20))] {
-            _ = piece.withCString { send(socket, $0, strlen($0), 0) }
+            write(piece, to: socket)
             try await Task.sleep(for: .milliseconds(10))
         }
-        var answer = Data(), buffer = [UInt8](repeating: 0, count: 4096)
-        while case let count = recv(socket, &buffer, buffer.count, 0), count > 0 { answer.append(contentsOf: buffer[..<count]) }
+        let answer = read(socket).data
         XCTAssertTrue(String(decoding: answer, as: UTF8.self).hasPrefix("HTTP/1.1 200 OK\r\n"))
         XCTAssertEqual(listener.plugin?.catalog, "C0FFEE00-1")
     }
@@ -295,6 +365,73 @@ final class LightroomProviderTests: LightroomTestCase {
         XCTAssertEqual(shown.missing, [uuid(9)])
         let selection = try await provider.selection()
         XCTAssertEqual(selection.photos, [.init(uuid: uuid(1), name: "a.ARW")])
+        await plugin.quit()
+    }
+
+    private func book(_ provider: LightroomProvider, _ facts: PictureFactMemory) throws -> BookPictures {
+        BookPictures(providers: [provider], store: try store(), facts: facts, staging: folder.appendingPathComponent("staging"), pace: .init(quiet: .milliseconds(20), most: .milliseconds(100), events: .milliseconds(10)))
+    }
+
+    /// As after a sleep, or a poll that failed: the plugin has forgotten the job it had.
+    func testAJobOutDuringASecondHelloIsAskedForAgain() async throws {
+        try await listen()
+        let provider = LightroomProvider(listener: listener), plugin = FakeLightroomPlugin(file: file, version: "1.0.0")
+        await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)] = .init(width: 300, height: 200); $0.ignored = ["render"] }
+        try await plugin.connect()
+        let book = try book(provider, PictureFactMemory())
+        await book.open([reference(1)])
+        await eventually("asked") { await plugin.types().contains("render") }
+        await plugin.update { $0.ignored = [] }
+        try await plugin.connect()
+        await eventually("there", within: 2) { await book.states["p1"]?.isAvailable == true }
+        // Not for another catalog, where the photo means nothing.
+        await plugin.update { $0.ignored = ["selection"] }
+        let asked = Task { try await provider.selection() }
+        await eventually("asked") { await plugin.types().contains("selection") }
+        try await plugin.connect(catalog: "ANOTHER-CATALOG")
+        do { _ = try await asked.value; XCTFail() } catch { XCTAssertEqual(error as? LightroomError, .offline("Another Lightroom catalog was opened.")) }
+        await book.close()
+        await plugin.quit()
+    }
+
+    /// The plugin is back before anyone was told that it went.
+    func testAShortAbsenceIsLookedAtAgain() async throws {
+        try await listen()
+        let provider = LightroomProvider(listener: listener), plugin = FakeLightroomPlugin(file: file, version: "1.0.0")
+        await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)] = .init(width: 300, height: 200); $0.ignored = ["render"] }
+        try await plugin.connect()
+        let book = try book(provider, PictureFactMemory())
+        await book.open([reference(1)])
+        await eventually("asked") { await plugin.types().contains("render") }
+        let gate = DispatchSemaphore(value: 0), stuck = Log<Bool>()
+        let subscription = listener.subscribe { event in if case .changed = event { stuck.add(true); gate.wait() } }
+        _ = try await plugin.post("changes", ["uuids": .array([.string(uuid(9))])])
+        await eventually("events held up") { !stuck.all.isEmpty }
+        await plugin.update { $0.ignored = [] }
+        await plugin.quit()
+        try await plugin.connect()
+        await eventually("failed") { await book.states["p1"]?.problem?.state == .offline }
+        gate.signal()
+        await eventually("there", within: 2) { await book.states["p1"]?.isAvailable == true }
+        subscription.cancel()
+        await book.close()
+        await plugin.quit()
+    }
+
+    func testOpeningDoesNotWaitForAPlace() async throws {
+        try await listen()
+        let gate = Gate(), zones = PlaceZones(lookup: { _, _ in await gate.wait(); return .zone(TimeZone(identifier: "Asia/Tokyo")!) }), facts = PictureFactMemory()
+        let provider = LightroomProvider(listener: listener, places: zones), plugin = FakeLightroomPlugin(file: file)
+        await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)] = .init(width: 300, height: 200, captured: "2026-06-01T09:30:00", gps: (35.7, 139.7)) }
+        try await plugin.connect()
+        let book = try book(provider, facts), started = Date()
+        await book.open([reference(1)])
+        await book.settle()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertEqual(facts.fact("p1")?.facts.captured, .init(dateTime: "2026-06-01T09:30:00", offset: nil))
+        await gate.open()
+        await eventually("placed") { facts.fact("p1")?.facts.captured?.offset == "+09:00" }
+        await book.close()
         await plugin.quit()
     }
 

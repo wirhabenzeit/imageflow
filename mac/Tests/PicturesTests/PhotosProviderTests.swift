@@ -107,18 +107,55 @@ final class PhotosProviderTests: PicturesTestCase {
         await book.close()
     }
 
+    private func droneFacts(_ dateTime: String) -> PictureFacts {
+        var facts = PictureFacts(width: 3, height: 2)
+        facts.captured = .init(dateTime: dateTime, offset: nil)
+        (facts.latitude, facts.longitude) = (47.37, 8.54)
+        return facts
+    }
+
     func testAPlaceTellsAMissingOffset() async throws {
         let calls = Counter()
         let zones = PlaceZones(lookup: { _, _ in await calls.add(); return .zone(TimeZone(identifier: "Europe/Zurich")!) })
-        var facts = PictureFacts(width: 3, height: 2)
-        facts.captured = .init(dateTime: "2026-01-05T12:00:00", offset: nil)
-        (facts.latitude, facts.longitude) = (47.37, 8.54)
-        let winter = await zones.placed(facts)
-        facts.captured?.dateTime = "2026-07-05T12:00:00"
-        let summer = await zones.placed(facts)
-        XCTAssertEqual([winter.captured?.offset, summer.captured?.offset], ["+01:00", "+02:00"])
+        let winter = droneFacts("2026-01-05T12:00:00"), summer = droneFacts("2026-07-05T12:00:00")
+        XCTAssertTrue(zones.placed(winter).isUnknown)
+        // Two books at once ask once.
+        async let one = zones.look([("w", winter)])
+        async let two = zones.look([("s", summer), ("x", PictureFacts(width: 1, height: 1))])
+        let found = await [one, two]
+        XCTAssertEqual(found, [["w"], ["s"]])
+        XCTAssertEqual([winter, summer].map { zones.placed($0).facts.captured?.offset }, ["+01:00", "+02:00"])
         let count = await calls.count
         XCTAssertEqual(count, 1)
+    }
+
+    func testAGeocoderThatHangsIsGivenUp() async throws {
+        let calls = Counter()
+        // It does not even hear that it is cancelled.
+        let zones = PlaceZones(timeout: .milliseconds(50), lookup: { _, _ in await calls.add(); await withCheckedContinuation { (own: CheckedContinuation<Void, Never>) in DispatchQueue.global().asyncAfter(deadline: .now() + 3) { own.resume() } }; return .none })
+        let started = Date(), found = await zones.look([("a", droneFacts("2026-01-05T12:00:00")), ("b", droneFacts("2026-01-06T12:00:00"))])
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        XCTAssertEqual(found, [])
+        // And none is asked for a while.
+        let count = await calls.count
+        XCTAssertEqual(count, 1)
+    }
+
+    func testADownloadThatHangsGivesItsPlaceUp() async throws {
+        let library = FakePhotosLibrary(assets: (1...9).map { asset($0) }), provider = PhotosProvider(library: library, stall: .milliseconds(100)), made = Made()
+        library.imageDelay = .seconds(20)
+        let started = Date()
+        await provider.previews(of: (1...9).map { reference($0) }, rendering: .fallback, staging: folder) { await made.add($0, $1) }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+        let all = await made.all
+        XCTAssertEqual(all.count, 9)
+        XCTAssertTrue(all.values.allSatisfy { if case .unavailable(let problem) = $0 { return problem.state == .offline }; return false })
+        await eventually("cancelled") { library.cancelledImages == 9 }
+        // A slow one that goes on is waited for: progress comes in quarters.
+        library.imageDelay = .milliseconds(1200)
+        let slow = PhotosProvider(library: library, stall: .milliseconds(700)), later = Made()
+        await slow.previews(of: [reference(1)], rendering: .fallback, staging: folder) { await later.add($0, $1) }
+        guard case .file? = await later.all["p1"] else { return XCTFail("given up") }
     }
 }
 actor Counter { private(set) var count = 0; func add() { count += 1 } }

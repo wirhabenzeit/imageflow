@@ -28,28 +28,48 @@ final class PictureRenditions: @unchecked Sendable {
         let file: URL
         let key: String
         fileprivate let stamp: String
+        /// The digest of a stored preview, which may be replaced by a better one.
+        fileprivate var preview: String?
 
         /// A stored preview, standing in for a picture without a file or a missing original.
         init?(preview digest: String, in store: PicturePreviewStore) {
             guard let file = store.path(digest), let info = FileStamp(file) else { return nil }
+            self.init(preview: digest, at: file, info)
+        }
+        private init(preview digest: String, at file: URL, _ info: FileStamp) {
             // Not its times: they say when it was last used.
             let identity = "\(info.inode):\(info.size)"
-            self.file = file; stamp = identity
-            key = PictureHash.sha256("\(digest):proxy-v1:\(identity)")
+            self.file = file; stamp = identity; preview = digest
+            key = Self.key(preview: digest, identity: identity)
         }
+
+        // The keys of desktop/project.ts and desktop/photos.ts. Another one makes every rendition anew.
+        static func key(preview digest: String, identity: String) -> String { PictureHash.sha256("\(digest):proxy-v1:\(identity)") }
+        static func key(original path: String, stamp: String) -> String { PictureHash.sha256("\(path):\(stamp):rendition-3") }
+        static func key(stored digest: String) -> String { PictureHash.sha256(digest + ":rendition-3") }
 
         /// A file on this Mac, by its real path.
         init?(original: URL) {
             guard let file = original.realPath, let info = FileStamp(file), info.isFile else { return nil }
             self.file = file; stamp = info.text
-            key = PictureHash.sha256([file.path, info.text, "rendition-3"].joined(separator: ":"))
+            key = Self.key(original: file.path, stamp: info.text)
         }
 
         /// The book's own copy of an original, by the digest it is stored under: it never changes.
         init?(stored digest: String, at file: URL) {
             guard let info = FileStamp(file), info.isFile else { return nil }
             self.file = file; stamp = info.text
-            key = PictureHash.sha256(digest + ":rendition-3")
+            key = Self.key(stored: digest)
+        }
+
+        /// This, or the preview that has taken its place since. An original that changed is another picture: it stays.
+        fileprivate var current: Source {
+            guard let preview, !isUnchanged else { return self }
+            for type in ["jpg", "png"] {
+                let file = file.deletingPathExtension().appendingPathExtension(type)
+                if let info = FileStamp(file), info.isFile { return Source(preview: preview, at: file, info) }
+            }
+            return self
         }
 
         fileprivate var isUnchanged: Bool {
@@ -78,7 +98,7 @@ final class PictureRenditions: @unchecked Sendable {
 
     /// One that was made before, without waiting.
     func stored(_ source: Source, _ kind: Kind, turn: Turn = Turn()) -> URL? {
-        let name = Self.name(source, kind, turn)
+        let name = Self.name(source.current, kind, turn)
         for type in ["jpg", "png"] {
             let file = folder.appendingPathComponent(name + "." + type)
             guard let info = FileStamp(file), info.isFile else { continue }
@@ -94,6 +114,17 @@ final class PictureRenditions: @unchecked Sendable {
     /// The rendition's file, made where there is none. What is asked for twice is made once, at the more urgent priority;
     /// one that waits no longer does not stop it for the other.
     func rendition(_ source: Source, _ kind: Kind, turn: Turn = Turn(), priority: PictureWorkQueue.Priority = 1) async throws -> URL {
+        let source = source.current
+        do { return try await rendition(of: source, kind, turn, priority) }
+        catch {
+            // The preview was replaced while it was read.
+            let now = source.current
+            guard now.key != source.key, !Task.isCancelled else { throw error }
+            return try await rendition(of: now, kind, turn, priority)
+        }
+    }
+
+    private func rendition(of source: Source, _ kind: Kind, _ turn: Turn, _ priority: PictureWorkQueue.Priority) async throws -> URL {
         if let file = stored(source, kind, turn: turn) { return file }
         let name = Self.name(source, kind, turn)
         let task: Task<URL, Error> = lock.withLock {

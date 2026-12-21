@@ -54,6 +54,9 @@ enum PictureState: Equatable, Sendable {
         var isOutOfDate = false
         /// Why there is no newer one, where one was asked for.
         var problem: String?
+        /// This fetch just stored other bytes for it, perhaps under the digest it had: what was drawn from it is stale.
+        /// Told once, by the fetch; the state a book keeps never has it.
+        var isRedrawn = false
     }
     case shown(Shown)
     /// A preview is on its way. The fact lays the picture out and is recorded nowhere.
@@ -114,6 +117,14 @@ struct PictureFetch: Sendable {
         fileprivate var first: PictureFact??
         var id: String { reported.picture.id }
         var contentKey: String { reported.observed.revisions.contentKey }
+        /// Asked for by the user, whatever is stored.
+        var isRefresh: Bool { again }
+        /// This, for content that moved while a refresh waited.
+        var refreshed: Wanted {
+            var want = self
+            want.again = true; want.rendering = .always; want.digest = nil
+            return want
+        }
         /// Lays the picture out until its preview is there. Its digest names nothing.
         var provisional: PictureFact {
             PictureFact(digest: String(repeating: "0", count: 64), facts: reported.observed.facts, revisions: reported.observed.revisions, verified: "1970-01-01T00:00:00.000Z")
@@ -127,6 +138,13 @@ struct PictureFetch: Sendable {
     /// The capture time and marks to record. A time whose offset was only guessed does not replace the same instant with a
     /// real one: the library forgets what it read when the app quits, and another Mac may not have the original.
     private func recorded(_ reported: PictureFacts, over previous: PictureFact?) -> PictureFacts {
+        // Nor does one whose place was not looked up yet lose the offset found before.
+        if let own = reported.captured, own.offset == nil, let before = previous?.facts, before.captured?.offset != nil, before.captured?.dateTime == own.dateTime,
+           before.latitude == reported.latitude, before.longitude == reported.longitude {
+            var facts = reported
+            facts.captured = before.captured
+            return facts
+        }
         guard reported.extra?["offsetGuessed"] == .bool(true), let previous, previous.facts.extra?["offsetGuessed"] != .bool(true),
               let before = previous.facts.captured, let instant = reported.captured?.instant, instant == before.instant else { return reported }
         var facts = reported
@@ -277,7 +295,10 @@ struct PictureFetch: Sendable {
         func keep(_ want: Wanted, _ problem: String) {
             let previous = fetch.facts.fact(want.id)
             // Stored a moment ago in this very fetch.
-            if want.isHeld, case .shown(let stored)? = states[want.id], !stored.isOutOfDate, stored.fact == previous { return settle(want.id, .shown(stored)) }
+            if want.isHeld, case .shown(var stored)? = states[want.id], !stored.isOutOfDate, stored.fact == previous {
+                stored.isRedrawn = false
+                return settle(want.id, .shown(stored))
+            }
             if want.isHeld, let previous {
                 if previous.revisions?.contentKey == want.contentKey { return settle(want.id, .shown(.init(fact: previous, previous: previous, change: .none, problem: problem))) }
                 if let state = fetch.outOfDate(previous, want.reported, problem: problem) { return settle(want.id, state) }
@@ -311,7 +332,7 @@ struct PictureFetch: Sendable {
             let kept = PictureDigest.kept(from: first, at: file.after) == want.digest ? want.digest : nil
             let moved = recorded?.revisions.map { $0.contentKey != file.after.contentKey } ?? false
             do {
-                let store = fetch.store, held = want.isHeld ? recorded?.digest : nil
+                let store = fetch.store, isHeld = want.isHeld, held = want.isHeld ? recorded?.digest : nil
                 enum Read { case provisional, stale, preview(Data, digest: String, isSmall: Bool) }
                 let read = try await fetch.work.run(priority: 2) { () -> Read in
                     let input = try Data(contentsOf: file.file)
@@ -339,10 +360,15 @@ struct PictureFetch: Sendable {
                 case .preview(let bytes, let own, let isSmall):
                     let digest = kept ?? own
                     // One that a sync brought meanwhile is as good, and the others have it.
-                    if kept == nil || want.isHeld || store.path(digest) == nil { try await fetch.work.run(priority: 2) { _ = try store.put(digest, bytes) } }
+                    let isRedrawn = try await fetch.work.run(priority: 2) {
+                        let stored = store.bytes(digest)
+                        if stored == bytes || stored != nil && kept != nil && !isHeld { return false }
+                        try store.put(digest, bytes)
+                        return true
+                    }
                     let fact = fetch.record(want.id, digest, want.reported.observed.facts, file.after)
                     let change: PictureState.Change = first?.digest != digest ? .content : first?.revisions?.revision == file.after.revision ? .none : .metadata
-                    settle(want.id, .shown(.init(fact: fact, previous: first, change: change)))
+                    settle(want.id, .shown(.init(fact: fact, previous: first, change: change, isRedrawn: isRedrawn)))
                     // Too small to lay out by: shown until one made from the photo replaces it.
                     if isSmall { want.isHeld = true; want.rendering = .always; next.append(want) }
                 }
