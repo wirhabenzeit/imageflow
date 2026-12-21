@@ -129,6 +129,7 @@ node mac/checks/sidebar.mjs
 node mac/checks/previews.mjs
 node mac/checks/broken-template.mjs
 node mac/checks/service-restart.mjs
+node mac/checks/photos.mjs [authorized|denied|asks|refused]
 ```
 
 CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
@@ -211,7 +212,8 @@ Sync proxies of originals that are not on this Mac are not read.
 Another editor saving a text, a sync or an agent editing the template or `project.json` loads the book again, in place
 and in a disposable copy alike. The service uses the desktop app's folder watcher (`desktop/project-watch.ts`), which
 holds the book while it loads, so a command sent meanwhile runs against the reloaded book. Linked originals outside the
-book are watched where they are; photos of Apple Photos and Lightroom Classic are not.
+book are watched where they are. Photos of Apple Photos and Lightroom Classic are watched through their providers: they
+load again when the provider becomes available or reports a change (see [Photos and Lightroom pictures](#photos-and-lightroom-pictures)).
 
 - The embedded editor gets the same changes as Electron's. An open inline editor keeps its typing; if the field it
   edits changed, or its sheet is gone, it cannot be saved, and leaving it is refused until it is discarded.
@@ -225,6 +227,31 @@ book are watched where they are; photos of Apple Photos and Lightroom Classic ar
   IDs.
 - A sheet edit chosen before the manifests changed outside is refused ("The book changed…"), since its sheet index
   may name another sheet now. Undo and Redo start over, as in Electron.
+
+## Photos and Lightroom pictures
+
+Pictures that are not files (Apple Photos, Lightroom Classic) are read through their providers and travel to the editor
+as files, never as bytes on the protocol.
+
+- **PhotoKit runs in the app.** The service is a plain Node process without a bundle, so the addon reports
+  `unsupported-build` there. The app answers the service's `photos*` requests instead (`Sources/Photos/`: `PhotosBridge`
+  over a small `PhotosLibrary` protocol, `PhotoKitLibrary` for the real one). It is a Swift port of the PhotoKit calls
+  in `desktop/native/photos.mm`, with the same request options, iCloud download, error codes and facts; the service
+  side is `mac/service/photos-remote.ts`, which fills `desktop/photos-library.ts`. `imageInfo`, `decode` and
+  `rendition` (ImageIO only) stay on the addon where it loads in the service.
+- **Access.** `status()` is synchronous, so the app tells the service the status in `hello` and with `photosStatus`
+  whenever it changes (also when the service restarts: the new service gets it at `hello`). A change makes the service
+  retry the previews and load the book again. A book with Photos pictures asks for access once per run when the status
+  is not determined; "Allow Access to Photos…" in the strip's menu asks again, or opens System Settings when the user
+  declined. Denied shows the same problem text as the Electron app.
+- **Previews.** The service opens the preview store (`<userData>/Cache/proxies`, also for disposable copies) and, as the
+  Electron app does, fetches the previews a book lacks in the background, reports them in a `previewProgress` event
+  (status bar: "Loading previews n of m…"), and loads the book again as they arrive. Retry clears failed requests.
+  Pictures whose provider is not ready show a loading state in the strip (`sourcePending`).
+- **Testing without a library.** The app uses a fake library only with `IMAGEFLOW_TEST_CONTROL=1` and
+  `IMAGEFLOW_FAKE_PHOTOS=<fixture>`; the `photos` test-control command changes its status. `IMAGEFLOW_SERVICE_USER_DATA`
+  (also only with test control) keeps the service's state out of the real user folder. `checks/photos.mjs` drives the
+  four access scenarios. No automated check reads the real library; the PhotoKit path is tried by hand.
 
 ## When the document service stops
 

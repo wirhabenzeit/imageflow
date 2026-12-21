@@ -11,6 +11,10 @@ protocol ServiceRequest: Codable, Equatable {
 /// Why a request failed: the other side's reason, or that it could not be asked or understood.
 struct ServiceFailure: Error, Equatable {
     let message: String
+    /// `<domain>:<code>` of the error behind it where it has one (Apple Photos' requests), and the network error an
+    /// iCloud download failed with: both ride the reply's error as the service's `photosFailure` reads them.
+    var code: String? = nil
+    var underlying: String? = nil
     static let unreadable = ServiceFailure(message: "The document service sent an unreadable reply.")
     /// What every request still waiting hears when the service ends by itself (`ServiceChannel.fail(waiting:)`).
     static let stoppedMessage = "The document service stopped."
@@ -82,7 +86,7 @@ final class ServiceChannel: @unchecked Sendable {
         do {
             let response = try JSONDecoder().decode(ResponseLine<R.Reply>.self, from: line)
             if let error = response.error {
-                result = .failure(ServiceFailure(message: error.message))
+                result = .failure(ServiceFailure(message: error.message, code: error.code, underlying: error.underlying))
             } else if let value = response.result {
                 result = .success(value)
                 if let opened = value as? OpenedBook {
@@ -123,9 +127,9 @@ final class ServiceChannel: @unchecked Sendable {
                 let result = try await answer(line)
                 self?.finish(id, result: result, error: nil)
             } catch {
-                let message = (error as? ServiceFailure)?.message
-                    ?? (error is CancellationError ? "Cancelled." : error.localizedDescription)
-                self?.finish(id, result: nil, error: ServiceError(message: message))
+                let failure = error as? ServiceFailure
+                let message = failure?.message ?? (error is CancellationError ? "Cancelled." : error.localizedDescription)
+                self?.finish(id, result: nil, error: ServiceError(message: message, code: failure?.code, underlying: failure?.underlying))
             }
         }
     }

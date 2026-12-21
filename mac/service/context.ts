@@ -13,12 +13,14 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { registerProvider } from '../../desktop/providers';
 import { lightroomProvider } from '../../desktop/providers/lightroom';
 import { photosProvider } from '../../desktop/providers/photos';
+import type { PhotosPort } from '../../desktop/providers/photos';
 import { LightroomBridge } from '../../desktop/lightroom/bridge';
 import { photosLibrary } from '../../desktop/photos-library';
 import type { PhotoPriority } from '../../desktop/photos';
 import { setHostWithout } from '../../desktop/host-surfaces';
 import { configurePersistence } from '../../desktop/persistence';
 import { configureSourceAccess } from '../../desktop/source-access';
+import { configureProxyStore } from '../../desktop/proxy-store';
 import type { PageHost } from './pages';
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -45,15 +47,16 @@ function canonicalFolder(path: string): string {
 // the plugin reads the port and token from ~/Library/Application Support/ImageFlow/lightroom-bridge.json, so this
 // service writes exactly that file, as the app does. Only one ImageFlow holds the plugin at a time: an Electron app
 // running beside this service reconnects the plugin to whoever wrote the file last. Photos pictures are read through
-// PhotoKit where the addon runs; the plain Node process has no bundle, so its status is 'unsupported-build' and its
-// photos show as unreadable — the app process picks and names photos for the import (BookWindowController), and this
-// service writes the locators.
+// PhotoKit, which a plain Node process cannot use (no app bundle, so its addon's status is 'unsupported-build'): the
+// app reads the library for the service (photos-remote.ts) and picks and names photos for the import
+// (BookWindowController). Without an app that does (the headless checks), the photos show as unreadable. When the app says (`hello`) that it reads the library for the service (photos-remote.ts),
+// `photos` is that library, and the pictures are read there.
 let unregisterProviders: (() => void)[] = [];
-function registerSourceProviders(userData: string) {
+function registerSourceProviders(userData: string, photos: PhotosPort | undefined) {
   for (const unregister of unregisterProviders) unregister();
   // The bridge file the plugin reads (resources/ImageFlow.lrplugin/Bridge.lua): the fixed place the Electron app writes.
   const lightroom = new LightroomBridge({ file: join(userData, 'lightroom-bridge.json'), version: 'native' });
-  unregisterProviders = [registerProvider(lightroomProvider(lightroom)), registerProvider(photosProvider(photosLibrary()))];
+  unregisterProviders = [registerProvider(lightroomProvider(lightroom)), registerProvider(photosProvider(photos ?? photosLibrary()))];
   return lightroom;
 }
 
@@ -118,6 +121,9 @@ type Closable = { close(): Promise<void> };
 export type ContextOptions = {
   /** The desktop app's userData folder. Tests pass a temporary one. */
   userData?: string;
+  /** The Photos library the app reads for the service (photos-remote.ts). Without it the addon is used, which in a plain
+   *  Node process cannot read the library. */
+  photos?: PhotosPort;
   /** Closes the context with its last book, for one made to serve a single book (createNodeBackend). */
   closeWhenEmpty?: boolean;
 };
@@ -126,7 +132,7 @@ let openContext: { folder: string; busy: () => boolean } | undefined;
 
 /** The process's context, with `open` to open each book from it. */
 export function serviceContext<Options, Book extends Closable>(open: (host: BookHost, options: Options) => Promise<Book>,
-  { userData = electronUserData(), closeWhenEmpty = false }: ContextOptions = {}) {
+  { userData = electronUserData(), closeWhenEmpty = false, photos }: ContextOptions = {}) {
   const folder = canonicalFolder(userData);
   if (openContext) {
     throw new Error(openContext.folder === folder ? 'This process already has a document service context: open the book from it.'
@@ -139,7 +145,12 @@ export function serviceContext<Options, Book extends Closable>(open: (host: Book
   // document editor opens in the embedded page, over the sheet. Set before any book loads, so that render frames
   // (`book.without`), the status pass (backend.ts), and the embedded page (editor-server.mjs hands it to the bridge) agree.
   setHostWithout(['picker-components']);
-  const lightroom = registerSourceProviders(resolve(userData));
+  const lightroom = registerSourceProviders(resolve(userData), photos);
+  // Sync proxies of photos whose originals are not on this Mac (ADR 0010), kept with the other caches, never in books:
+  // the previews of photos without a file (Apple Photos, Lightroom Classic) are stored there too, so a book finds those
+  // the desktop app stored, and the next open needs no fetch. Pruned as the desktop app does at its start.
+  void configureProxyStore(join(resolve(userData), 'Cache', 'proxies')).then((store) => store.prune(1024 * 1024 * 1024))
+    .catch((error) => console.error('ImageFlow document service could not open the preview cache:', errorMessage(error)));
   let playwright: Promise<PageHost & Closable> | undefined;
 
   type Opened = Book & { readonly handle: string };
@@ -203,6 +214,7 @@ export function serviceContext<Options, Book extends Closable>(open: (host: Book
       }
       // Another context may be made from here on: the browsers are this one's own, and the bridge takes turns.
       openContext = undefined;
+      configureProxyStore(undefined);
       releaseStateFolder();
       await playwright?.then((pages) => pages.close()).catch(() => {});
     })();

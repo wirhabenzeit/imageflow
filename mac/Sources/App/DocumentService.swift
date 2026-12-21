@@ -22,17 +22,22 @@ final class DocumentService {
     /// browser of its own.
     let pages: HiddenPageHost?
     var hostsHiddenPages: Bool { pages != nil }
+    /// What answers the service's questions about the Photos library, and tells it what changes there (nil without a
+    /// library: the service then reads Photos itself, and says it cannot).
+    let photos: PhotosBridge?
     /// The process is still there (a service whose output ended may not be gone yet).
     var isRunning: Bool { process.isRunning }
     /// The service's process ID, for the window checks that end it.
     var processID: Int32 { process.processIdentifier }
 
-    init(node: URL, script: URL, directory: URL, pages: HiddenPageHost?) {
+    init(node: URL, script: URL, directory: URL, pages: HiddenPageHost?, photos: PhotosLibraryPort? = nil) {
         self.pages = pages
         process.executableURL = node
         process.arguments = [script.path, directory.appendingPathComponent("edits").path]
         let writer = input.fileHandleForWriting
-        channel = ServiceChannel(write: { try writer.write(contentsOf: $0) })
+        let channel = ServiceChannel(write: { try writer.write(contentsOf: $0) })
+        self.channel = channel
+        self.photos = photos.map { PhotosBridge(library: $0, channel: channel) }
         // Test only: of the direction from the service to the app.
         channel.answer(PingRequest.self) { PingResult(message: $0.message) }
         channel.answer(ConfirmBookTrustRequest.self) { [weak self] request in
@@ -110,7 +115,7 @@ final class DocumentService {
                 }
             }
             // No reply can come any more: whatever still waits for one hears that, before the window does.
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.pages?.closeAll() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.pages?.closeAll(); self?.photos?.stop() } }
             let message = ServiceFailure.stoppedMessage
             let failed = channel.fail(waiting: message)
             DispatchQueue.main.async {
@@ -152,6 +157,7 @@ final class DocumentService {
         guard !stopped else { return }
         stopped = true
         pages?.closeAll()
+        photos?.stop()
         channel.close()
         try? input.fileHandleForWriting.close()
         guard process.isRunning else { return }

@@ -80,6 +80,7 @@ struct PhotoAsset: Codable, Equatable {
     var sourceState: String? = nil
     var sourceProblem: String? = nil
     var repairs: [String]? = nil
+    var sourcePending: Bool? = nil
     var properties: [String]? = nil
     var keywords: [String]? = nil
     var caption: String? = nil
@@ -102,6 +103,7 @@ struct TextAsset: Codable, Equatable {
     var sourceState: String? = nil
     var sourceProblem: String? = nil
     var repairs: [String]? = nil
+    var sourcePending: Bool? = nil
     var importIndex: Int? = nil
     var places: [AssetPlace]? = nil
 }
@@ -116,6 +118,7 @@ struct FileAsset: Codable, Equatable {
     var sourceState: String? = nil
     var sourceProblem: String? = nil
     var repairs: [String]? = nil
+    var sourcePending: Bool? = nil
     var places: [AssetPlace]? = nil
 }
 
@@ -326,6 +329,23 @@ struct PhotoLocatorEntry: Codable, Equatable {
     var name: String? = nil
 }
 
+struct PhotosFact: Codable, Equatable {
+    let width: Int
+    let height: Int
+    var created: Double? = nil
+    var latitude: Double? = nil
+    var longitude: Double? = nil
+    var offsetMinutes: Double? = nil
+    var offsetGuessed: Bool? = nil
+    var adjusted: Double? = nil
+    var base: String? = nil
+    var caption: String? = nil
+    var keywords: [String]? = nil
+    var filename: String? = nil
+    var type: String? = nil
+    var favorite: Bool? = nil
+}
+
 struct HelloResult: Codable, Equatable {
     let protocolVersion: Int
     var printFolder: String? = nil
@@ -437,6 +457,26 @@ struct PingResult: Codable, Equatable {
     let message: String
 }
 
+struct PhotosAccessResult: Codable, Equatable {
+    let status: String
+}
+
+struct PhotosIdentifiers: Codable, Equatable {
+    let identifiers: [String?]
+}
+
+struct PhotosFactsResult: Codable, Equatable {
+    let facts: [PhotosFact?]
+}
+
+struct PhotosImageResult: Codable, Equatable {
+    let width: Int
+    let height: Int
+}
+
+struct PhotosDone: Codable, Equatable {
+}
+
 struct HiddenPageReply: Codable, Equatable {
     var value: String? = nil
     var failure: String? = nil
@@ -477,8 +517,15 @@ struct BookChanged: Codable, Equatable {
     var info: BookInfo? = nil
 }
 
+struct PreviewProgress: Codable, Equatable {
+    var done: Int? = nil
+    var total: Int? = nil
+}
+
 struct ServiceError: Codable, Equatable {
     let message: String
+    var code: String? = nil
+    var underlying: String? = nil
 }
 
 struct RequestLine<Payload: Codable & Equatable>: Codable, Equatable {
@@ -514,6 +561,7 @@ struct HelloRequest: ServiceRequest {
     static let concernsBook = false
     let protocolVersion: Int
     var hiddenPages: Bool? = nil
+    var photos: String? = nil
 }
 
 struct OpenBookRequest: ServiceRequest {
@@ -867,6 +915,28 @@ struct PageResourceRequest: ServiceRequest {
     var type: String? = nil
 }
 
+struct PhotosStatusRequest: ServiceRequest {
+    typealias Reply = PhotosDone
+    static let operation = "photosStatus"
+    static let concernsBook = false
+    let status: String
+}
+
+struct PhotosChangedRequest: ServiceRequest {
+    typealias Reply = PhotosDone
+    static let operation = "photosChanged"
+    static let concernsBook = false
+    let locals: [String]
+}
+
+struct PhotosProgressRequest: ServiceRequest {
+    typealias Reply = PhotosDone
+    static let operation = "photosProgress"
+    static let concernsBook = false
+    let id: Int
+    let fraction: Double
+}
+
 struct PingRequest: ServiceRequest {
     typealias Reply = PingResult
     static let operation = "ping"
@@ -926,9 +996,55 @@ struct ConfirmBookTrustRequest: ServiceRequest {
     let origins: [String]
 }
 
+struct PhotosRequestAccessRequest: ServiceRequest {
+    typealias Reply = PhotosAccessResult
+    static let operation = "photosRequestAccess"
+    static let concernsBook = false
+}
+
+struct PhotosCloudIdentifiersRequest: ServiceRequest {
+    typealias Reply = PhotosIdentifiers
+    static let operation = "photosCloudIdentifiers"
+    static let concernsBook = false
+    let locals: [String]
+}
+
+struct PhotosLocalIdentifiersRequest: ServiceRequest {
+    typealias Reply = PhotosIdentifiers
+    static let operation = "photosLocalIdentifiers"
+    static let concernsBook = false
+    let clouds: [String]
+}
+
+struct PhotosFactsRequest: ServiceRequest {
+    typealias Reply = PhotosFactsResult
+    static let operation = "photosFacts"
+    static let concernsBook = false
+    let locals: [String]
+}
+
+struct PhotosImageRequest: ServiceRequest {
+    typealias Reply = PhotosImageResult
+    static let operation = "photosImage"
+    static let concernsBook = false
+    let local: String
+    let file: String
+    let full: Bool
+    let id: Int
+}
+
+struct PhotosTrackRequest: ServiceRequest {
+    typealias Reply = PhotosDone
+    static let operation = "photosTrack"
+    static let concernsBook = false
+    let locals: [String]
+    let generation: Int
+}
+
 /// What the service tells the app unasked.
 enum ServiceEvent: Equatable {
     case bookChanged(BookChanged)
+    case previewProgress(PreviewProgress)
     case exportProgress(ServiceProgress)
     case checkFinished(CheckReport)
 
@@ -937,6 +1053,7 @@ enum ServiceEvent: Equatable {
         let decoder = JSONDecoder()
         switch name {
         case "bookChanged": self = .bookChanged(try decoder.decode(EventLine<BookChanged>.self, from: line).data)
+        case "previewProgress": self = .previewProgress(try decoder.decode(EventLine<PreviewProgress>.self, from: line).data)
         case "exportProgress": self = .exportProgress(try decoder.decode(EventLine<ServiceProgress>.self, from: line).data)
         case "checkFinished": self = .checkFinished(try decoder.decode(EventLine<CheckReport>.self, from: line).data)
         default: return nil

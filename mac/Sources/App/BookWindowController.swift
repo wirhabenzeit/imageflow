@@ -160,7 +160,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         launch = options
         directory = options.work
         service = DocumentService(node: options.node, script: options.service, directory: options.work,
-                                  pages: (engine as? HiddenPageProviding)?.makeHiddenPages())
+                                  pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         previewCache = PreviewCache(engine: engine.name)
         super.init()
         buildCanvasColumn()
@@ -350,6 +350,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStrip.onRetry = { [weak self] in self?.retrySources() }
         assetStrip.onShowInLightroom = { [weak self] _, ids in self?.showInLightroom(photoIDs: ids) }
         assetStrip.onLaunchLightroom = { [weak self] in self?.launchLightroomClassic() }
+        assetStrip.onAllowPhotos = { [weak self] in self?.allowPhotosAccess() }
         assetStrip.onRemove = { [weak self] kind, ids in self?.removeAssets(kind: kind, ids: ids) }
         assetStrip.onRename = { [weak self] kind, id, name in self?.renameAsset(kind: kind, id: id, currentName: name) }
         assetStrip.onNewText = { [weak self] in self?.createText() }
@@ -907,7 +908,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// An alert as a sheet on the book window, with optional detail and a first button that does more than
     /// dismiss; the service's errors and the Lightroom questions both read here.
-    private func alertSheet(_ message: String, detail: String?, buttons: [(String, () -> Void)] = []) {
+    func alertSheet(_ message: String, detail: String?, buttons: [(String, () -> Void)] = []) {
         let alert = NSAlert()
         alert.messageText = message
         if let detail { alert.informativeText = detail }
@@ -1309,6 +1310,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if let next = news.assets {
             assets = next
             assetStrip.apply(next)
+            askForPhotosAccessIfNeeded(next)
             inspector?.refreshPhotoChoices()
         }
         // Only the sheet the user is on is worth applying: a query for a sheet navigated away from is stale.
@@ -1326,6 +1328,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         case .bookChanged(let change):
             apply(change.news)
             bookChanged(change)
+        case .previewProgress(let progress): jobs.previewProgress(progress)
         case .exportProgress(let progress): jobs.exportProgress(progress)
         case .checkFinished(let report): jobs.checkFinished(report)
         }
@@ -1334,7 +1337,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Agrees on the protocol version with the service, then has it open the book.
     func greetService(restarting: Bool = false) {
         let generation = serviceGeneration
-        let greeting = HelloRequest(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
+        // With the Photos library's status as it is now: a service that replaces a dead one learns it here too.
+        let greeting = service.photos?.hello(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
+            ?? HelloRequest(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
         // A service started over fails to start as a reopen fails: the window offers to try again, it does not quit.
         let failed = { [weak self] (message: String, serviceEnded: Bool) in
             guard let self, generation == self.serviceGeneration else { return }
@@ -1358,6 +1363,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                     return
                 }
                 self.service.pages?.printFolder = hello.printFolder
+                self.service.photos?.helloAnswered()
                 self.ask(OpenBookRequest()) { [weak self] result in
                     guard let self, generation == self.serviceGeneration else { return }
                     switch result {
