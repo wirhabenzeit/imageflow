@@ -102,7 +102,7 @@ enum LostRequest<Value: Equatable>: Equatable {
     /// was typed, for the notice; `sent` is false for one the window held back (waiting behind the live editor's save,
     /// or typed into a field and not yet committed), which the service never saw.
     case parameter(spread: String, page: String?, key: String, scope: String, old: Value?, new: Value, text: String? = nil,
-                   sent: Bool = true)
+                   sent: Bool = true, label: String? = nil)
     /// Anything else the service may have carried out (an import, a structural edit, a repair, a save): what it was, for
     /// the notice.
     case other(String)
@@ -131,11 +131,14 @@ extension LostRequest {
         switch self {
         case .other, .notSent:
             return .tell(notice)
-        case .parameter(_, _, _, _, let old, let new, _, _):
-            guard case .value(let held) = reopened else { return .tell(notice) }
+        case .parameter(_, _, let key, _, let old, let new, _, let sent, let label):
+            let name = label ?? key
+            guard case .value(let held) = reopened else {
+                return .tell(sent ? notice : "Your change to “\(name)” was not saved, because that field is gone.")
+            }
             if held == new { return .applied }
             if let old, held == old { return .resend }
-            return .tell(notice)
+            return .tell(sent ? notice : "Your change to “\(name)” was not saved, because the field holds something else now.")
         }
     }
 
@@ -144,9 +147,10 @@ extension LostRequest {
         switch self {
         case .other(let what): return Self.message(what)
         case .notSent(let what): return Self.unsentMessage(what)
-        case .parameter(_, _, let key, _, _, _, let text, let sent):
-            let named = "the change to “\(key)”" + Self.quoted(text)
-            return sent ? Self.message(named) : Self.unsentMessage("Your " + named.dropFirst(4))
+        case .parameter(_, _, let key, _, _, _, let text, let sent, let label):
+            let name = label ?? key
+            return sent ? Self.message("the change to “\(name)”" + Self.quoted(text))
+                : Self.unsentMessage("Your change to “\(name)”" + Self.quoted(text) + " was not applied")
         }
     }
 
@@ -154,14 +158,15 @@ extension LostRequest {
         "The document service stopped during \(what), so it may not have been applied. Please check the book."
     }
 
+    /// `what` says what did not happen ("Duplicate Spread was not applied").
     static func unsentMessage(_ what: String) -> String {
-        "\(what) was not applied, because the document service stopped first."
+        "\(what), because the document service stopped first."
     }
 
-    /// The typed text, as far as a notice shows it.
+    /// The typed text, as far as a notice shows it: `InlineDraft.shown`.
     private static func quoted(_ text: String?) -> String {
         guard let text, !text.isEmpty else { return "" }
-        return " (“" + (text.count > 300 ? String(text.prefix(300)) + "…" : text) + "”)"
+        return " (" + InlineDraft.shown(text) + ")"
     }
 }
 
@@ -186,6 +191,11 @@ struct InlineDraft: Codable, Equatable {
     var before: String
     /// Milliseconds since 1970, as the page's `Date.now()`.
     var at: Double
+
+    /// A text as a notice shows it, quoted and shortened; the whole of it stays in the store or goes to the pasteboard.
+    static func shown(_ text: String, limit: Int = 160) -> String {
+        "“" + (text.count > limit ? String(text.prefix(limit)) + "…" : text) + "”"
+    }
 }
 
 /// The field a draft belongs to: the page's backup key, `JSON.stringify([book, spread, page, key])`, where the key is
@@ -205,6 +215,14 @@ struct DraftField: Equatable {
         spread = parts[1]
         page = parts[2].isEmpty ? nil : parts[2]
         key = parts[3]
+    }
+
+    /// The page's backup key for a field, as `JSON.stringify([book, spread, page ?? '', key])` writes it.
+    static func backup(book: String, spread: String, page: String?, key: String) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let data = try? encoder.encode([book, spread, page ?? "", key]) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
     }
 
     var isCaption: Bool { key.hasPrefix("caption:") }
@@ -325,6 +343,8 @@ struct InlineDraftStore: Equatable {
 
     /// Written whole and moved into place, readable by the user alone: a reader never sees half a file.
     func save(to url: URL) {
+        // The last draft gone: the file goes with it.
+        if isEmpty { try? FileManager.default.removeItem(at: url); return }
         do {
             let folder = url.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
@@ -347,15 +367,28 @@ struct InlineDraftStore: Equatable {
 
     /// The folder that holds one file of backups per book, so two running apps never write the same file. A test run
     /// (`IMAGEFLOW_TEST_CONTROL`) keeps it under its own work folder, never in the account's Application Support.
-    static func folder(environment: [String: String], work: URL, support: URL, bundleIdentifier: String?) -> URL {
+    static func folder(environment: [String: String], work: URL, support: URL, bundleIdentifier: String?,
+                       inPlace: Bool = true) -> URL {
         if let path = environment["IMAGEFLOW_DRAFT_STORE"], !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
-        if environment["IMAGEFLOW_TEST_CONTROL"] == "1" { return work.appendingPathComponent("inline-drafts", isDirectory: true) }
+        // A temporary copy's backups die with its work folder: they would never be offered again.
+        if environment["IMAGEFLOW_TEST_CONTROL"] == "1" || !inPlace {
+            return work.appendingPathComponent("inline-drafts", isDirectory: true)
+        }
         return support.appendingPathComponent(bundleIdentifier ?? "ImageFlow", isDirectory: true)
             .appendingPathComponent("inline-drafts", isDirectory: true)
     }
 
-    /// One book's file, named by the book's own place (a disposable copy has none that outlives the run: its work
-    /// folder stands for it).
+    /// Removes the files nothing was saved to for as long as a draft is kept.
+    static func removeExpired(in folder: URL, now: Date = Date()) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where file.pathExtension == "json" {
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let modified, now.timeIntervalSince(modified) * 1000 > maximumAge { try? FileManager.default.removeItem(at: file) }
+        }
+    }
+
+    /// One book's file, named by the key the editor page files the book's drafts under (it stays with the book when the
+    /// folder is renamed or moved, and no other book has it); `bookKey` is the book's place only until the book has said it.
     static func file(in folder: URL, bookKey: String) -> URL {
         let name = SHA256.hash(data: Data(bookKey.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32)
         return folder.appendingPathComponent(String(name) + ".json")

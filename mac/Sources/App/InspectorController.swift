@@ -572,6 +572,11 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         return scope == "document" ? state.documentValues?[key] : state.values[key]
     }
 
+    /// The label the form shows for a field, for what a notice says; the key when the form does not show it.
+    func fieldLabel(scope: String, key: String) -> String {
+        parameterInspector.state.sections.lazy.flatMap(\.fields).first { $0.scope == scope && $0.key == key }?.label ?? key
+    }
+
     /// An edit this controller holds and has not sent, as the window tells of it when the service ends. `sending` is the
     /// kind of command that was out when it did: an edit of this controller is in flight (told with the request) only
     /// when that was the Inspector's own; anything else (the live editor's save, say) held it back, unseen by the service.
@@ -580,28 +585,35 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         switch edit.change {
         case .parameter(let key, let value, let scope):
             return .parameter(spread: edit.spread, page: edit.page, key: key, scope: scope,
-                              old: currentValue(scope: scope, key: key), new: value, text: { if case .string(let text) = value { return text } else { return nil } }(), sent: false)
-        case .layout: return .notSent("The layout change")
-        case .selectedParameter, .replacePhoto: return .notSent("Your last change in the Inspector")
+                              old: currentValue(scope: scope, key: key), new: value, text: Self.text(of: value), sent: false,
+                              label: fieldLabel(scope: scope, key: key))
+        case .layout: return .notSent("The layout change was not applied")
+        case .selectedParameter, .replacePhoto: return .notSent("Your last change in the Inspector was not applied")
         }
     }
 
-    /// Text typed into a field of the Inspector (or of the sidebar's book settings) that was not committed yet, as a
-    /// change the window tells of or applies after the reopen. Looked at before focus moves, which would commit it.
+    /// What was entered into a field of the Inspector, the sidebar's book settings or the selected photo's section and
+    /// not committed yet (a text still being typed, a number, a colour waiting for its pause), as a change the window
+    /// tells of or applies after the reopen. Looked at before focus moves, which would commit it.
     func uncommittedLoss(in responder: NSResponder?) -> LostRequest<ParameterValue>? {
         let state = parameterInspector.state
-        if let typed = parameterInspector.uncommittedEdit(in: responder), !state.spreadId.isEmpty {
-            return loss(for: typed.field, text: typed.text, spread: state.spreadId, page: state.page)
+        if !state.spreadId.isEmpty {
+            if let typed = parameterInspector.uncommittedEdit(in: responder) ?? book.sidebar.list.bookSettings.uncommittedEdit(in: responder) {
+                return .parameter(spread: state.spreadId, page: state.page, key: typed.field.key, scope: typed.field.scope,
+                                  old: typed.field.value, new: typed.value, text: Self.text(of: typed.value), sent: false,
+                                  label: typed.field.label)
+            }
         }
-        if let typed = book.sidebar.list.bookSettings.uncommittedEdit(in: responder), !state.spreadId.isEmpty {
-            return loss(for: typed.field, text: typed.text, spread: state.spreadId, page: state.page)
+        // A box or attached field of the selected photo is not a parameter of the spread: it is named, not applied.
+        if let typed = selectedPhotoView.uncommittedEdit(in: responder) {
+            return .notSent("Your change to “\(typed.field.label)”" + (Self.text(of: typed.value).map { " (" + InlineDraft.shown($0) + ")" } ?? "") + " was not applied")
         }
         return nil
     }
 
-    private func loss(for field: ParameterField, text: String, spread: String, page: String?) -> LostRequest<ParameterValue> {
-        .parameter(spread: spread, page: page, key: field.key, scope: field.scope, old: field.value, new: .string(text),
-                   text: text, sent: false)
+    private static func text(of value: ParameterValue) -> String? {
+        if case .string(let text) = value { return text }
+        return nil
     }
 
     func sendEdit() {

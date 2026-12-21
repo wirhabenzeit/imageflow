@@ -68,7 +68,7 @@ final class ParameterInspectorView: NSView {
     private var sectionBoxes: [SectionBox] = []
 
     /// The field being typed into, with the text not committed yet (see `SectionBox.uncommitted`).
-    func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, text: String)? {
+    func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, value: ParameterValue)? {
         sectionBoxes.lazy.compactMap { $0.uncommitted(in: responder) }.first
     }
 
@@ -553,9 +553,9 @@ final class SectionBox {
     }
 
     /// The field whose editor is `responder` and holds text that is not committed, with that text.
-    func uncommitted(in responder: NSResponder?) -> (field: ParameterField, text: String)? {
+    func uncommitted(in responder: NSResponder?) -> (field: ParameterField, value: ParameterValue)? {
         for control in controls {
-            if let text = control.uncommittedText(in: responder) { return (control.field, text) }
+            if let value = control.uncommittedValue(in: responder) { return (control.field, value) }
         }
         return nil
     }
@@ -623,9 +623,9 @@ class FieldControl: NSObject {
         onCommit?(value)
     }
 
-    /// Text typed into this field and not committed yet, when `responder` is the field's editor; nil for a field that
-    /// has none, or none that differs from what the book holds.
-    func uncommittedText(in responder: NSResponder?) -> String? { nil }
+    /// What was entered into this field and not committed yet: text in the field's editor (`responder`), or a colour
+    /// picked and waiting for its pause; nil for a field with none, or none that differs from what the book holds.
+    func uncommittedValue(in responder: NSResponder?) -> ParameterValue? { nil }
 
     /// Starts typing `text` into the field without committing it (the checks' stand-in for a user who is mid-edit).
     func beginTyping(_ text: String) -> Bool { false }
@@ -790,6 +790,14 @@ private final class NumberControl: FieldControl, NSTextFieldDelegate {
         }
     }
 
+    override func uncommittedValue(in responder: NSResponder?) -> ParameterValue? {
+        guard let editor = responder as? NSTextView, editor.delegate === textField, let parsed = NumberText.parse(editor.string) else {
+            return nil
+        }
+        let value = normalized(parsed)
+        return abs(value - committed) > 1e-9 ? .number(value) : nil
+    }
+
     @objc private func textCommitted(_ sender: NSTextField) {
         guard let parsed = NumberText.parse(sender.stringValue) else {
             sender.stringValue = NumberText.format(committed)
@@ -843,9 +851,9 @@ private final class StringControl: FieldControl, NSTextFieldDelegate {
         commit(.string(value))
     }
 
-    override func uncommittedText(in responder: NSResponder?) -> String? {
+    override func uncommittedValue(in responder: NSResponder?) -> ParameterValue? {
         guard let editor = responder as? NSTextView, editor.delegate === textField, editor.string != committed else { return nil }
-        return editor.string
+        return .string(editor.string)
     }
 
     override func beginTyping(_ text: String) -> Bool {
@@ -895,6 +903,12 @@ private final class ColorControl: FieldControl {
         if HexColor.format(well.color) != hex.lowercased() || hex.isEmpty {
             well.color = HexColor.parse(hex) ?? .black
         }
+    }
+
+    override func uncommittedValue(in responder: NSResponder?) -> ParameterValue? {
+        guard pending != nil else { return nil }
+        let hex = HexColor.format(well.color)
+        return hex == committed.lowercased() ? nil : .string(hex)
     }
 
     @objc private func changed(_ sender: NSColorWell) {

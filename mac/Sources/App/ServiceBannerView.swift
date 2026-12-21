@@ -11,9 +11,9 @@ final class ServiceBannerView: NSView {
         /// A new service is starting, or the window is being rebuilt from it.
         case reconnecting(String)
         /// The window carries on again; these lines say what a crash cost.
-        case notice([String])
+        case notice([String], copy: String?)
         /// The window will not start another service: why, with Try Again and Close Book.
-        case stopped(String, detail: [String])
+        case stopped(String, detail: [String], copy: String?)
     }
 
     private(set) var mode: Mode = .hidden
@@ -24,11 +24,14 @@ final class ServiceBannerView: NSView {
     private let retry = NSButton(title: "Try Again", target: nil, action: nil)
     private let close = NSButton(title: "Close Book", target: nil, action: nil)
     private let dismiss = NSButton(title: "OK", target: nil, action: nil)
+    /// Puts the whole of a text the window could not put back on the pasteboard (the banner shows it shortened).
+    private let copy = NSButton(title: "Copy Text", target: nil, action: nil)
+    private var copyText: String?
 
     /// The text the banner shows, for the checks.
     var text: String { isHidden ? "" : message.stringValue }
     /// The titles of the buttons showing, for the checks.
-    var buttonTitles: [String] { [retry, close, dismiss].filter { !$0.isHidden }.map(\.title) }
+    var buttonTitles: [String] { [copy, retry, close, dismiss].filter { !$0.isHidden }.map(\.title) }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -52,13 +55,16 @@ final class ServiceBannerView: NSView {
         close.action = #selector(closePressed)
         dismiss.target = self
         dismiss.action = #selector(dismissPressed)
-        for button in [retry, close, dismiss] {
+        copy.target = self
+        copy.action = #selector(copyPressed)
+        copy.setAccessibilityIdentifier("service.banner.copy")
+        for button in [copy, retry, close, dismiss] {
             button.bezelStyle = .rounded
             button.controlSize = .small
         }
         retry.setAccessibilityIdentifier("service.banner.retry")
         close.setAccessibilityIdentifier("service.banner.close")
-        let row = NSStackView(views: [spinner, message, retry, close, dismiss])
+        let row = NSStackView(views: [spinner, message, copy, retry, close, dismiss])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 10
@@ -95,6 +101,8 @@ final class ServiceBannerView: NSView {
         retry.isHidden = true
         close.isHidden = true
         dismiss.isHidden = true
+        copy.isHidden = true
+        copyText = nil
         switch next {
         case .hidden:
             isHidden = true
@@ -104,20 +112,24 @@ final class ServiceBannerView: NSView {
             message.stringValue = text
             spinner.isHidden = false
             spinner.startAnimation(nil)
-        case .notice(let lines):
+        case .notice(let lines, let text):
             message.stringValue = lines.joined(separator: "\n")
             dismiss.isHidden = false
-        case .stopped(let reason, let detail):
+            copyText = text
+            copy.isHidden = text == nil
+        case .stopped(let reason, let detail, let text):
             message.stringValue = ([reason] + detail).joined(separator: "\n")
             retry.isHidden = false
             close.isHidden = false
+            copyText = text
+            copy.isHidden = text == nil
         }
         isHidden = false
     }
 
     /// What a press of one of its buttons does, for the checks; false when the banner does not show that button.
     func press(_ title: String) -> Bool {
-        guard let button = [retry, close, dismiss].first(where: { $0.title == title && !$0.isHidden }) else { return false }
+        guard let button = [copy, retry, close, dismiss].first(where: { $0.title == title && !$0.isHidden }) else { return false }
         button.performClick(nil)
         return true
     }
@@ -125,4 +137,9 @@ final class ServiceBannerView: NSView {
     @objc private func retryPressed() { onRetry?() }
     @objc private func closePressed() { onClose?() }
     @objc private func dismissPressed() { show(.hidden) }
+    @objc private func copyPressed() {
+        guard let copyText else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(copyText, forType: .string)
+    }
 }

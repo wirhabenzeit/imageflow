@@ -2,7 +2,7 @@
 // without the app. A request resolves to its result, or to `{ error }`.
 
 // Written out like any other client would: a service that no longer speaks it fails these checks.
-const protocolVersion = 4;
+const protocolVersion = 5;
 
 export function connect(worker, { onEvent, diagnostics = () => '' } = {}) {
   const pending = new Map();

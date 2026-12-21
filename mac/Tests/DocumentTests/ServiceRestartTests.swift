@@ -256,16 +256,19 @@ final class ServiceRestartTests: XCTestCase {
         XCTAssertEqual(held.reconcile(with: .value("A")), .resend, "the book still has the old value: it is applied now")
         XCTAssertEqual(held.reconcile(with: .value("B")), .applied)
         guard case .tell(let message) = held.reconcile(with: .value("C")) else { return XCTFail("no notice") }
-        XCTAssertTrue(message.contains("was not applied"), message)
+        XCTAssertEqual(message, "Your change to “heading” was not saved, because the field holds something else now.")
         XCTAssertFalse(message.contains("may not have been"), "it is known not to have been sent: \(message)")
-        XCTAssertTrue(message.contains("“B”"), "the typed text is named: \(message)")
+        guard case .tell(let gone) = held.reconcile(with: .missing) else { return XCTFail("no notice") }
+        XCTAssertEqual(gone, "Your change to “heading” was not saved, because that field is gone.")
+        XCTAssertTrue(held.notice.contains("“B”"), "the typed text is named before the book is open again: \(held.notice)")
     }
 
     func testAnEditNeverSentIsToldAsNotApplied() {
-        let lost = LostRequest<String>.notSent("Duplicate Spread")
+        let lost = LostRequest<String>.notSent("Duplicate Spread was not applied")
         guard case .tell(let message) = lost.reconcile(with: .value("x")) else { return XCTFail("no notice") }
         XCTAssertEqual(message, "Duplicate Spread was not applied, because the document service stopped first.")
-        XCTAssertEqual(LostRequest<String>.notSent("The import").reconcile(with: .missing), .tell(LostRequest<String>.notSent("The import").notice))
+        XCTAssertEqual(LostRequest<String>.notSent("The PDF export was not started").notice,
+                       "The PDF export was not started, because the document service stopped first.")
     }
 
     func testTypedTextLongerThanANoticeIsCut() {
@@ -306,6 +309,57 @@ final class ServiceRestartTests: XCTestCase {
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [url.lastPathComponent],
                        "no temporary file is left")
+    }
+
+    // MARK: - Labels, whole texts and the drafts' files
+
+    func testNoticesNameTheFieldByItsLabel() {
+        let sent = LostRequest<String>.parameter(spread: "s", page: nil, key: "heading", scope: "spread", old: "a", new: "b",
+                                                 text: nil, sent: true, label: "Heading")
+        XCTAssertTrue(sent.notice.contains("“Heading”"), sent.notice)
+        XCTAssertFalse(sent.notice.contains("heading"), sent.notice)
+    }
+
+    func testAShortenedTextIsMarkedAndTheWholeIsNotTheNoticesToKeep() {
+        let text = String(repeating: "y", count: 500)
+        XCTAssertTrue(InlineDraft.shown(text).hasSuffix("…”"))
+        XCTAssertEqual(InlineDraft.shown("short"), "“short”")
+    }
+
+    func testTheBackupKeyIsWhatThePageWrites() {
+        XCTAssertEqual(DraftField.backup(book: "abc", spread: "coast", page: nil, key: "heading"), #"["abc","coast","","heading"]"#)
+        XCTAssertEqual(DraftField.backup(book: "abc", spread: "a/b", page: "left", key: "document.title"),
+                       #"["abc","a/b","left","document.title"]"#, "a slash stays as the page writes it")
+        let field = DraftField(backup: DraftField.backup(book: "abc", spread: "coast", page: nil, key: "document.title"))
+        XCTAssertEqual(field?.parameter?.scope, "document")
+        XCTAssertEqual(field?.parameter?.key, "title")
+    }
+
+    func testATemporaryCopyKeepsItsBackupsInItsWorkFolder() {
+        let work = URL(fileURLWithPath: "/tmp/work", isDirectory: true)
+        let support = URL(fileURLWithPath: "/Users/someone/Library/Application Support", isDirectory: true)
+        let temporary = InlineDraftStore.folder(environment: [:], work: work, support: support, bundleIdentifier: "app", inPlace: false)
+        XCTAssertEqual(temporary.path, "/tmp/work/inline-drafts")
+    }
+
+    func testTheFileGoesWithItsLastDraftAndOldFilesAreSwept() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drafts-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = InlineDraftStore.file(in: folder, bookKey: "book")
+        var store = InlineDraftStore()
+        store.record(field: "f", InlineDraft(session: "a", text: "Typed", before: "Old", at: Date().timeIntervalSince1970 * 1000))
+        store.save(to: url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        store.forget(field: "f")
+        store.save(to: url)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "no drafts left, no file")
+
+        let fresh = folder.appendingPathComponent("fresh.json"), stale = folder.appendingPathComponent("stale.json")
+        for file in [fresh, stale] { try Data("{}".utf8).write(to: file) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -31 * 24 * 3600)], ofItemAtPath: stale.path)
+        InlineDraftStore.removeExpired(in: folder)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path), "older than the 30 days a draft is kept")
     }
 
     // MARK: - What the coordinator allows meanwhile (the Inspector's and every other control's gate)

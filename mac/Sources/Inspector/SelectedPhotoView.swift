@@ -250,12 +250,16 @@ final class SelectedPhotoView: NSView {
         captionButton.setAccessibilityTitle(caption.text.isEmpty ? "Add caption…" : caption.text)
     }
 
+    /// The native parameter controls the section shows now.
+    private var sectionBoxes: [SectionBox] = []
+
     /// Applies `when` clauses against the box's and the book's resolved values, then rebuilds the existing native
     /// parameter controls (`SectionBox`) for the fields that show. Each control commits its shared edit path.
     private func rebuildSections(_ state: SelectedPhotoState) {
         clear(boxStack)
         clear(attachedStack)
         visibleFields = []
+        sectionBoxes = []
 
         let boxSections = shownSections(state.boxSections, state: state)
         let attachedSections = shownSections(state.attachedSections, state: state)
@@ -287,7 +291,13 @@ final class SelectedPhotoView: NSView {
         }
     }
 
+    /// The field of the photo or its box being edited, with what is not committed yet.
+    func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, value: ParameterValue)? {
+        sectionBoxes.lazy.compactMap { $0.uncommitted(in: responder) }.first
+    }
+
     private func wire(_ box: SectionBox) {
+        sectionBoxes.append(box)
         for control in box.controls {
             visibleFields.append(control.field)
             control.onCommit = { [weak self, weak control] value in

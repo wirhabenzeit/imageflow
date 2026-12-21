@@ -66,7 +66,9 @@ extension BookWindowController {
         case .open, .exportCommand:
             return nil
         case .finish:
-            return .other("the save of spread \(sheet + 1)")
+            // Every change of sheet saves the live one, whether or not anything was edited: what was open in the editor
+            // says whether anything is at stake (`takeDownEditor`).
+            return nil
         case .sidebar:
             return .other("your last change to the spreads")
         case .layouts:
@@ -74,8 +76,11 @@ extension BookWindowController {
         case .inspector:
             if let set = request as? SetParameterRequest, let ids = sidebar.state?.ids, ids.indices.contains(set.sheet) {
                 let scope = set.scope ?? "spread"
+                var text: String?
+                if case .string(let typed) = set.value { text = typed }
                 return .parameter(spread: ids[set.sheet], page: set.page, key: set.key, scope: scope,
-                                  old: inspector.currentValue(scope: scope, key: set.key), new: set.value)
+                                  old: inspector.currentValue(scope: scope, key: set.key), new: set.value, text: text,
+                                  sent: true, label: inspector.fieldLabel(scope: scope, key: set.key))
             }
             return .other("your last change in the Inspector")
         case .importCommand:
@@ -139,19 +144,21 @@ extension BookWindowController {
         guard supervisor.reopenFailed(message) else { return }
         coordinator.reconnectAbandoned()
         report(message)
-        banner.show(.stopped("The book could not be opened again. \(message)", detail: keptLines()))
+        banner.show(.stopped("The book could not be opened again. \(message)", detail: keptLines(), copy: copyableText()))
     }
 
     /// No more attempts: the window stays as it is, the editor taken down so nothing can be typed into it.
     private func giveUp(_ reason: String) {
         coordinator.reconnectAbandoned()
         report(reason)
-        banner.show(.stopped(reason, detail: keptLines()))
+        banner.show(.stopped(reason, detail: keptLines(), copy: copyableText()))
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in
             await self?.takeDownEditor()
             guard let self, !Task.isCancelled else { return }
-            if case .stopped(let reason) = self.supervisor.phase { self.banner.show(.stopped(reason, detail: self.keptLines())) }
+            if case .stopped(let reason) = self.supervisor.phase {
+                self.banner.show(.stopped(reason, detail: self.keptLines(), copy: self.copyableText()))
+            }
         }
     }
 
@@ -171,9 +178,19 @@ extension BookWindowController {
             lines.append(offersDrafts
                 ? "Your unsaved text in “\(rescued.label)” is kept. It is offered again when the book is open and you open that field."
                 : "Your unsaved text in “\(rescued.label)” is shown here, because a temporary copy cannot offer it again: "
-                    + Self.shown(rescued.draft.text))
+                    + InlineDraft.shown(rescued.draft.text))
         }
         return lines
+    }
+
+    /// The whole of every text the window holds that no field can offer, for the banner's Copy Text.
+    private func copyableText() -> String? {
+        var texts: [String] = []
+        for lost in lostRequests {
+            if case .parameter(_, _, _, _, _, .string(let typed), _, false, _) = lost { texts.append(typed) }
+        }
+        if let rescued, !offersDrafts { texts.append(rescued.draft.text) }
+        return texts.isEmpty ? nil : texts.joined(separator: "\n\n")
     }
 
     /// A line the notice after the restart carries, once.
@@ -184,10 +201,6 @@ extension BookWindowController {
     /// Whether a field of the reopened book can offer a text that was kept for it: backups belong to the book's place,
     /// which a temporary copy (no `--edit`) does not keep from one service to the next.
     private var offersDrafts: Bool { jobs.info?.editsInPlace == true }
-
-    private static func shown(_ text: String) -> String {
-        "“" + (text.count > 300 ? String(text.prefix(300)) + "…" : text) + "”"
-    }
 
     // MARK: - The editor page
 
@@ -206,8 +219,14 @@ extension BookWindowController {
             self.browser = nil
             editorContainer = nil
         }
-        absorb(reply, seeded: draftsSeeded == ObjectIdentifier(browser))
+        let readable = absorb(reply, seeded: draftsSeeded == ObjectIdentifier(browser))
         draftsSeeded = nil
+        // A save was out when the service ended and the page cannot say whether anything was open in it: the user checks.
+        if let sheet = finishLostSheet, !readable {
+            noteForRestart("The document service stopped while spread \(sheet + 1) was being saved. "
+                + "Please check that your last changes there are in the book.")
+        }
+        finishLostSheet = nil
     }
 
     private static let readEditorScript = """
@@ -221,9 +240,10 @@ extension BookWindowController {
     }
 
     /// The page's backups, and the text of an editor that was open, into the store and the notice.
-    private func absorb(_ reply: String?, seeded: Bool) {
+    @discardableResult
+    private func absorb(_ reply: String?, seeded: Bool) -> Bool {
         guard let reply, let data = reply.data(using: .utf8),
-              let snapshot = try? JSONDecoder().decode(EditorSnapshot.self, from: data) else { return }
+              let snapshot = try? JSONDecoder().decode(EditorSnapshot.self, from: data) else { return false }
         // The page's copy knows what it saved and forgot, but only once it holds ours.
         if seeded { drafts.mirror(pageJSON: snapshot.drafts) }
         if let bar = snapshot.bar, bar.kind == .crop {
@@ -237,6 +257,7 @@ extension BookWindowController {
             rescued = RescuedText(field: field, draft: draft, label: bar.label)
         }
         drafts.save(to: draftsURL)
+        return true
     }
 
     /// An evaluation that gives up after `seconds`: a page that hangs must not hold the window.
@@ -249,17 +270,25 @@ extension BookWindowController {
 
     // MARK: - Drafts the page keeps
 
-    /// This book's file of backups. A book edited in place is named by its place, so a later run finds it; a temporary
-    /// copy by the run's work folder. Tests keep it under their own work folder (`InlineDraftStore.folder`).
+    /// This book's file of backups, named by the key the editor page files the book's drafts under (the service says it
+    /// when the book opens), so a renamed or moved book keeps its drafts and another book at its old place never gets
+    /// them. A temporary copy's file lives in its work folder; tests keep theirs there too (`InlineDraftStore.folder`).
     var draftsURL: URL {
         let environment = ProcessInfo.processInfo.environment
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let folder = InlineDraftStore.folder(environment: environment, work: launch.work, support: support,
-                                             bundleIdentifier: Bundle.main.bundleIdentifier)
         // The service takes IMAGEFLOW_EDIT only with its launch marker (mac/run.mjs --edit).
-        var key = launch.work.path
-        if environment["IMAGEFLOW_EDIT_LAUNCH"] == "1", let edit = environment["IMAGEFLOW_EDIT"], !edit.isEmpty { key = edit }
-        return InlineDraftStore.file(in: folder, bookKey: key)
+        let edit = environment["IMAGEFLOW_EDIT_LAUNCH"] == "1" ? environment["IMAGEFLOW_EDIT"] : nil
+        let inPlace = jobs.info?.editsInPlace ?? (edit?.isEmpty == false)
+        let folder = InlineDraftStore.folder(environment: environment, work: launch.work, support: support,
+                                             bundleIdentifier: Bundle.main.bundleIdentifier, inPlace: inPlace)
+        return InlineDraftStore.file(in: folder, bookKey: bookDraftKey ?? edit ?? launch.work.path)
+    }
+
+    /// The book is open: its backups are the ones of its file, and files nothing was saved to for a month go.
+    func loadDrafts(for book: OpenedBook) {
+        bookDraftKey = book.info?.draftKey
+        InlineDraftStore.removeExpired(in: draftsURL.deletingLastPathComponent())
+        drafts = InlineDraftStore.load(from: draftsURL)
     }
 
     /// Puts the app's backups into a new editor page before any field can open, which is what makes an earlier run's (or
@@ -301,14 +330,24 @@ extension BookWindowController {
         Task { @MainActor [weak self] in await self?.mirrorDraftsNow() }
     }
 
+    /// Reads run one after the other, so the answer of an earlier one is never dropped for a later one's: the last
+    /// read to finish is the newest, and a caller that awaits this returns when its own read has been taken in.
     func mirrorDraftsNow() async {
+        let previous = draftMirror
+        let read = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.readDrafts()
+        }
+        draftMirror = read
+        await read.value
+    }
+
+    private func readDrafts() async {
         guard let browser, draftsSeeded == ObjectIdentifier(browser) else { return }
-        draftMirrors += 1
-        let turn = draftMirrors
         let script = "localStorage.getItem('\(InlineDraftStore.storageKey)') || ''"
         let raw = await evaluate(browser, script, within: 3)
-        // The answers of two reads may cross; only the newest counts, and only for the page that was read.
-        guard let raw, turn == draftMirrors, self.browser === browser else { return }
+        // Only for the page that was read: it may have been taken down meanwhile.
+        guard let raw, self.browser === browser else { return }
         var next = drafts
         next.mirror(pageJSON: raw.isEmpty ? nil : raw)
         guard next != drafts else { return }
@@ -325,6 +364,7 @@ extension BookWindowController {
         let generation = serviceGeneration
         base = URL(string: book.url)
         cookieName = book.cookieName
+        bookDraftKey = book.info?.draftKey ?? bookDraftKey
         coordinator.serviceReady()
         // The sheets, as after a change from outside: the book may hold a save the dead service had begun.
         bookChanged(BookChanged(revision: book.revision, previews: book.previews, sidebar: book.sidebar,
@@ -343,6 +383,7 @@ extension BookWindowController {
         // What was lost stays on the window until the notice is made: another end of the service in between starts
         // over with it.
         let losses = lostRequests, rescued = rescued
+        unplacedTexts = []
         for lost in losses { notes += await reconcile(lost, generation) }
         if let rescued { notes += await settle(rescued, generation) }
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return }
@@ -350,44 +391,73 @@ extension BookWindowController {
         self.rescued = nil
         restartNotes = []
         supervisor.opened()
-        banner.show(.notice(notes))
+        banner.show(.notice(notes, copy: unplacedTexts.isEmpty ? nil : unplacedTexts.joined(separator: "\n\n")))
         report("The document service was restarted.")
         perform(coordinator.resumeAfterReconnect(sidebarBusy: sidebar.busy, layoutBusy: inspector.busy))
         refreshLayouts()
         refreshInspector()
     }
 
-    /// The request in flight when the service ended: sent again if the book still holds what it was set from, never
-    /// otherwise.
+    /// A change the dead service may not have taken: compared with what the reopened book holds. Sent again only if the
+    /// book still has the old value, and only if the sheet and the book are still as they were when it was read; a
+    /// change that cannot be saved is told with the reason, and a text with it is kept (`keep`).
     private func reconcile(_ lost: LostRequest<ParameterValue>, _ generation: Int) async -> [String] {
-        guard case .parameter(let spread, let page, let key, let scope, _, let new, _, _) = lost else {
+        guard case .parameter(let spread, let page, let key, let scope, _, let new, _, _, let label) = lost else {
             if case .tell(let message) = lost.reconcile(with: .missing) { return [message] }
             return []
         }
-        guard let sheet = sidebar.state?.ids.firstIndex(of: spread) else {
-            return [lost.notice]
+        let name = label ?? key
+        func unsaved(_ reason: String) -> [String] {
+            guard case .string(let text) = new else { return [reason] }
+            keep(text, spread: spread, page: page, scope: scope, key: key)
+            return [reason + " Your text: " + InlineDraft.shown(text)]
         }
+        guard let sheet = sidebar.state?.ids.firstIndex(of: spread) else {
+            if case .tell(let message) = lost.reconcile(with: .missing) { return unsaved(message) }
+            return unsaved(lost.notice)
+        }
+        let revision = currentRevision
         let held = await parameterValue(sheet: sheet, page: page, scope: scope, key: key)
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return [] }
         switch lost.reconcile(with: held.map { .value($0) } ?? .missing) {
         case .applied:
             return []
-        case .resend:
-            do {
-                try await setParameter(sheet: sheet, page: page, scope: scope, key: key, value: new)
-                return ["Your last change (“\(key)”) had not been saved, and was applied again."]
-            } catch {
-                return [lost.notice]
-            }
         case .tell(let message):
-            return [message]
+            return unsaved(message)
+        case .resend:
+            // The sheet number was read before the wait: the book and the sheet must be as they were.
+            guard currentRevision == revision, sidebar.state?.ids.firstIndex(of: spread) == sheet else {
+                return unsaved("Your change to “\(name)” was not saved, because the book changed in the meantime.")
+            }
+            do {
+                try await setParameter(sheet: sheet, page: page, scope: scope, key: key, value: new, revision: revision)
+                return ["Your change to “\(name)” had not been saved. It is saved now."]
+            } catch {
+                return unsaved("Your change to “\(name)” was not saved: " + Self.reason(error))
+            }
         }
+    }
+
+    private static func reason(_ error: Error) -> String {
+        (error as? ServiceFailure)?.message ?? error.localizedDescription
+    }
+
+    /// A text that went into no field: its whole is a draft where a field of the book can offer it (the field's own draft
+    /// UI, once its editor opens) and, in `unplacedTexts`, what the banner's Copy Text puts on the pasteboard.
+    private func keep(_ text: String, spread: String, page: String?, scope: String, key: String) {
+        if !unplacedTexts.contains(text) { unplacedTexts.append(text) }
+        guard let bookDraftKey else { return }
+        let field = DraftField.backup(book: bookDraftKey, spread: spread, page: page, key: scope == "document" ? "document." + key : key)
+        drafts.record(field: field, InlineDraft(session: "restart-" + field, text: text, before: "",
+                                                at: (Date().timeIntervalSince1970 * 1000).rounded()))
+        drafts.save(to: draftsURL)
     }
 
     /// The text of an open inline editor: saved as a change of its field when the field is as it was, otherwise kept and
     /// offered by the page's recovery when the field opens (its store is put into the page, `whenDraftsSeeded`).
     private func settle(_ rescued: RescuedText, _ generation: Int) async -> [String] {
         let sheet = sidebar.state?.ids.firstIndex(of: rescued.field.spread)
+        let revision = currentRevision
         var saved: String?
         if let sheet, let parameter = rescued.field.parameter,
            case .string(let text)? = await parameterValue(sheet: sheet, page: rescued.field.page, scope: parameter.scope,
@@ -395,32 +465,32 @@ extension BookWindowController {
             saved = text
         }
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return [] }
-        let offered = offersDrafts
-            ? "Your unsaved text in “\(rescued.label)” was kept. It is offered when you open that field."
-            : "Your unsaved text in “\(rescued.label)” was not put back, and a temporary copy cannot offer it again: "
-                + Self.shown(rescued.draft.text)
+        let text = rescued.draft.text
+        // Where no field can offer it again (a temporary copy, a spread that is gone) the text is shown, whole on request.
+        let shown: () -> [String] = {
+            if !self.unplacedTexts.contains(text) { self.unplacedTexts.append(text) }
+            return ["Your unsaved text in “\(rescued.label)” was not put back: " + InlineDraft.shown(text)]
+        }
+        let offered = ["Your unsaved text in “\(rescued.label)” was kept. It is offered when you open that field."]
         switch rescued.outcome(saved: saved) {
         case .alreadySaved:
             forget(rescued)
             return []
         case .apply:
-            guard let sheet, let parameter = rescued.field.parameter else { return [offered] }
+            guard let sheet, let parameter = rescued.field.parameter else { return offersDrafts ? offered : shown() }
+            guard currentRevision == revision, sidebar.state?.ids.firstIndex(of: rescued.field.spread) == sheet else {
+                return offersDrafts ? offered : shown()
+            }
             do {
                 try await setParameter(sheet: sheet, page: rescued.field.page, scope: parameter.scope, key: parameter.key,
-                                       value: .string(rescued.draft.text))
+                                       value: .string(text), revision: revision)
                 forget(rescued)
                 return ["Your text in “\(rescued.label)” was saved."]
             } catch {
-                return [offered]
+                return (offersDrafts ? offered : shown()) + ["The document service said: " + Self.reason(error)]
             }
         case .offer:
-            // A spread that is gone has no field to open: the text is shown here, so it is not lost.
-            if sheet == nil {
-                let text = rescued.draft.text
-                return ["Your unsaved text in “\(rescued.label)” could not be put back (its spread is gone): "
-                    + (text.count > 300 ? String(text.prefix(300)) + "…" : text)]
-            }
-            return [offered]
+            return sheet != nil && offersDrafts ? offered : shown()
         }
     }
 
@@ -436,8 +506,9 @@ extension BookWindowController {
         return reply.inspector.sections.lazy.flatMap(\.fields).first { $0.scope == scope && $0.key == key }?.value
     }
 
-    private func setParameter(sheet: Int, page: String?, scope: String, key: String, value: ParameterValue) async throws {
-        let reply = try await request(SetParameterRequest(sheet: sheet, page: page, revision: currentRevision, key: key,
+    private func setParameter(sheet: Int, page: String?, scope: String, key: String, value: ParameterValue,
+                              revision: String?) async throws {
+        let reply = try await request(SetParameterRequest(sheet: sheet, page: page, revision: revision, key: key,
                                                           value: value, scope: scope))
         let next = reply.sidebar
         guard next.ids.count == reply.previews.count, next.ids.count == canvas.document.sheets.count else {

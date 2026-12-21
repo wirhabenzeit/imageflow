@@ -127,6 +127,7 @@ final class TestControl {
         case "retry": pressed = book.banner.press("Try Again")
         case "close": pressed = book.banner.press("Close Book")
         case "dismiss": pressed = book.banner.press("OK")
+        case "copy": pressed = book.banner.press("Copy Text")
         case "drafts":
             return reply(["drafts": book.drafts.json, "file": book.draftsURL.path])
         case "kill", "setAndKill", "duplicateAndKill", "importAndKill":

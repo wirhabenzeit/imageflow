@@ -88,7 +88,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     var drafts = InlineDraftStore()
     /// The editor page that holds the app's backups, and the count of reads that mirror its own copy out.
     var draftsSeeded: ObjectIdentifier?
-    var draftMirrors = 0
+    /// The last read of the page's backups, which the next one waits for.
+    var draftMirror: Task<Void, Never>?
+    /// The key the editor page files this book's drafts under (the service tells it), and the whole of the texts that no
+    /// field could take back after a restart (the banner's Copy Text).
+    var bookDraftKey: String?
+    var unplacedTexts: [String] = []
+    /// The sheet whose save was out when the service ended.
+    var finishLostSheet: Int?
     /// The edits waiting behind a command have been noted for the death of this service (`noteWaitingEdits`).
     var waitingNoted = false
 
@@ -161,7 +168,6 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // constrains that pane's divider.
         inspector = InspectorController(self)
         sidebar = SidebarController(self)
-        drafts = InlineDraftStore.load(from: draftsURL)
     }
 
     /// The canvas above, the strip below: the canvas takes whatever the strip leaves, and the strip keeps
@@ -508,7 +514,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             completion?(.failure(Self.unavailable))
             return
         }
-        queue(BookChange(name: operation == .importCommand ? "The import" : "The change to the book’s files", send: { [weak self] sheet in
+        queue(BookChange(name: operation == .importCommand ? "The import was not applied" : "The change to the book’s files was not applied", send: { [weak self] sheet in
             guard let self else { return }
             self.abandonPendingBookChange = { completion?(.failure($0)) }
             self.send(operation, sheet: sheet, request(sheet)) { [weak self] result, _ in
@@ -531,7 +537,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             completion(.failure(Self.unavailable))
             return
         }
-        queue(BookChange(name: "The PDF export", send: { [weak self] sheet in
+        queue(BookChange(name: "The PDF export was not started", send: { [weak self] sheet in
             guard let self, let command = self.coordinator.beginCommand(.exportCommand, sheet: sheet) else {
                 completion(.failure(Self.unavailable))
                 return
@@ -551,7 +557,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private func refuseWhileUnavailable() {
         report(supervisor.stoppedReason == nil
             ? "The document service is starting again. Try again when the book is open."
-            : "The document service is not running. Try Again or close the book first.")
+            : "The document service is not running. Choose Try Again or Close Book.")
         NSSound.beep()
     }
 
@@ -1160,6 +1166,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             // the restart to compare the reopened book with.
             if case .failure(let failure) = result, failure.isServiceStop, let self {
                 if let lost = self.inFlight, !self.lostRequests.contains(lost) { self.lostRequests.append(lost) }
+                if operation == .finish { self.finishLostSheet = sheet }
                 // The edits queued behind this command are dropped as its failure is taken in: noted first.
                 if !self.waitingNoted {
                     self.waitingNoted = true
@@ -1362,6 +1369,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     private func opened(_ book: OpenedBook) {
         supervisor.opened()
+        loadDrafts(for: book)
         base = URL(string: book.url)
         cookieName = book.cookieName
         coordinator.serviceReady()

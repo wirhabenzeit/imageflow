@@ -39,7 +39,7 @@ final class BookSettingsSection: NSView {
     private var sectionBoxes: [SectionBox] = []
 
     /// The book setting being typed into, with the text not committed yet.
-    func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, text: String)? {
+    func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, value: ParameterValue)? {
         sectionBoxes.lazy.compactMap { $0.uncommitted(in: responder) }.first
     }
     private(set) var state: InspectorState?

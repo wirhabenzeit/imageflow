@@ -346,7 +346,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         let names = ["move": "Move Spread", "swap": "Swap Pages", "undo": "Undo", "redo": "Redo", "add": "Add Spread",
                      "duplicate": "Duplicate Spread", "delete": "Delete Spread", "start": "Move Spread to Start",
                      "end": "Move Spread to End", "format": "The format change"]
-        return .notSent(names[edit.op] ?? "Your last change to the spreads")
+        return .notSent((names[edit.op] ?? "Your last change to the spreads") + " was not applied")
     }
 
     func sendEdit() {

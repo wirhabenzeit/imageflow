@@ -224,12 +224,16 @@ running ──service ends──▶ reconnecting ──book open again──▶ 
   the text started from, the text is saved as an ordinary change of that field; if the service saved it first, nothing is
   done; otherwise (the field changed, is gone, or is a caption) it is kept and the field offers it through its own
   recovery (`src/inline-draft.ts`). A temporary copy cannot offer it again, so there the notice shows the text itself.
-  **Text typed into an Inspector field** and not yet committed is read before the focus moves (which would commit it into
-  a window that takes no edit) and treated like a request in flight. An open **crop editor** is named in the notice: what
-  was changed in it is not saved.
+  **What was entered into a field** of the Inspector, the book settings or the selected photo and not yet committed (a
+  text being typed, a number, a colour waiting for its pause) is read before the focus moves (which would commit it into a
+  window that takes no edit) and treated like a request in flight; a selected photo's field is named, not applied. An
+  open **crop editor** is named in the notice: what was changed in it is not saved. A save that was out when the service
+  ended is mentioned only when the page cannot say whether anything was open in it.
 - **The request in flight, and edits waiting behind it,** are never sent again blindly. A parameter set from the Inspector
   (in flight, waiting behind the live editor's save, or typed) is sent again only if the reopened book still holds the old
-  value. Anything else the service may have carried out (a save, an import, a structural edit) is told as "may not have been
+  value, and only if the book and the sheet are still as they were when that was read; if the service refuses it, the
+  notice gives the service's own reason. A text that went into no field is never lost: the whole is kept as a draft where
+  the field's editor can offer it, and the notice shows it shortened with a **Copy Text** button for the whole. Anything else the service may have carried out (a save, an import, a structural edit) is told as "may not have been
   applied". An edit the window held back (Duplicate Spread, an import or repair waiting behind the save, a layout switch) was
   never sent, and the notice says it "was not applied". A request for a change that comes while the window reconnects says
   so in the status bar instead of doing nothing.
@@ -243,8 +247,11 @@ is new for each app run (it is not made persistent), so neither a new service no
 mirrors the page's copy into a file of its own while a text editor is open, after each save (also while the window closes,
 so a saved text's backup goes) and when the editor is taken down, and puts it into each new editor page before the editor
 is shown, so the page's own recovery offers it. There is one file per book,
-`~/Library/Application Support/<bundle id>/inline-drafts/<hash of the book's place>.json`, written whole and moved into
-place (mode 0600), so two running apps never overwrite each other's; only the open book's backups go into its page. A run
+`~/Library/Application Support/<bundle id>/inline-drafts/<hash of the page's key for the book>.json` (the key is the one the
+page files the book's drafts under, which the service reports as `BookInfo.draftKey`, so a renamed or moved book keeps its
+drafts), written whole and moved into place (mode 0600), so two running apps never overwrite each other's; only the open
+book's backups go into its page. The file goes with its last draft, and files nothing was saved to for 30 days are removed
+when a book opens. A temporary copy keeps its file in its work folder. A run
 under the test control (`IMAGEFLOW_TEST_CONTROL=1`) keeps the folder under its `--work` folder instead
 (`IMAGEFLOW_DRAFT_STORE` names another). Electron is unchanged: only the native shell reads the bar's `draft` field.
 

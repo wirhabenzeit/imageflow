@@ -20,8 +20,8 @@
 // unlocked). `--webkit`, after `bash mac/build.sh --webkit`, runs the WebKit build and leaves out the two cases that type
 // into the editor (the typed-text and crop scenarios). Not in the PR checks.
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -217,6 +217,7 @@ try {
   assert.equal(back.book.selection, TITLE, 'the same sheet is selected again');
   assert.equal(back.book.ids.length, opened.book.ids.length, 'the same book');
   assert.match(back.service.banner, /restart/i, 'the window says it restarted: ' + back.service.banner);
+  assert.doesNotMatch(back.service.banner, /sav(e|ed|ing)/i, 'an idle kill, with nothing edited, shows no warning about a save: ' + back.service.banner);
   assert.equal(back.service.undo, false, 'Undo is off, the history died with the service');
   assert.equal(back.service.redo, false);
   assert.equal(await a.heading('title'), 'Along the coast', 'the book is unchanged by the restart');
@@ -258,7 +259,8 @@ try {
   const backB = await recovered(b, pidB, 1);
   assert.equal(backB.service.inspectorBusy, false, 'the Inspector is not stuck busy');
   await b.until('the waiting change to be applied', () => b.heading('coast'), (value) => value === 'Waiting');
-  assert.match(backB.service.banner, /Your last change \(“heading”\) had not been saved, and was applied again/, backB.service.banner);
+  assert.match(backB.service.banner, /Your change to “Heading” had not been saved\. It is saved now\./, backB.service.banner);
+  assert.doesNotMatch(backB.service.banner, /being saved|heading/, 'no warning about a save nothing was edited in, and the label, not the key: ' + backB.service.banner);
   assert.equal(oldHeading, starterHeading);
   await b.settled('the book after the waiting change');
   note('inspector change waiting behind the live editor\'s save: applied after the restart, and the notice says so');
@@ -319,6 +321,7 @@ try {
   assert.match(backG.service.banner, /Duplicate Spread was not applied, because the document service stopped first/, backG.service.banner);
   assert.doesNotMatch(backG.service.banner.split('\n').find((line) => line.includes('Duplicate Spread')), /may not have been/,
     'an edit that was never sent is not "maybe": ' + backG.service.banner);
+  assert.doesNotMatch(backG.service.banner, /being saved|during the save/, 'no warning about a save nothing was edited in: ' + backG.service.banner);
   note('Duplicate Spread waiting behind the save: not applied, and the notice names it');
 
   const photosBefore = Object.keys(JSON.parse(await readFile(join(g.book, 'photos.json'), 'utf8'))).length;
@@ -365,10 +368,53 @@ try {
   const backH2 = await recovered(m, pidM, 1);
   await m.until('the typed Inspector text to be applied', () => m.heading('title'), (value) => value === titleHeading + ' and more', 60_000)
     .catch((error) => { throw new Error(error.message + '\nbanner: ' + backH2.service.banner); });
-  assert.match(backH2.service.banner, /“heading”/, 'the notice names the field: ' + backH2.service.banner);
+  assert.match(backH2.service.banner, /Your change to “Heading” had not been saved\. It is saved now\./, backH2.service.banner);
   assert.equal(backH2.service.inspectorBusy, false);
   note('text typed in an Inspector field, uncommitted: applied after the restart (' + JSON.stringify(backH2.service.banner.split('\n').slice(1)) + ')');
   assert.deepEqual(await m.quit(), []);
+
+  // 8b. A resend the service refuses, and a long text whose field changed outside ----------------------------------------
+  const n = await launch('n');
+  const openedN = await n.settled('the book to open');
+  const headingN = await n.heading('title');
+  const tooLong = 'x'.repeat(100);
+  assert.equal((await n.killWith('setAndKill', { key: 'heading', value: tooLong })).killed, openedN.service.pid);
+  const backN = await recovered(n, openedN.service.pid, 1);
+  assert.equal(await n.heading('title'), headingN, 'the book did not take the text');
+  assert.match(backN.service.banner, /Your change to “Heading” was not saved: \S/, 'the service\'s own reason is given: ' + backN.service.banner);
+  assert.doesNotMatch(backN.service.banner, /because the document service stopped first/, 'it did reach the service: ' + backN.service.banner);
+  assert.ok(backN.service.banner.includes(tooLong.slice(0, 40)), 'the text is shown: ' + backN.service.banner);
+  assert.ok(backN.service.buttons.includes('Copy Text'), JSON.stringify(backN.service.buttons));
+  note('a resend the service refuses: its own reason is in the notice, with the text and Copy Text');
+
+  await n.service('dismiss');
+  const longText = 'y'.repeat(350);
+  await n.settled('the window to settle again');
+  await n.inspector('type', { key: 'heading', text: longText });
+  await sleep(300);
+  const pidN = (await n.service()).pid;
+  assert.equal((await n.killWith('kill')).killed, pidN);
+  // The book changes while no service runs: the field holds something that is neither the old text nor the typed one.
+  const projectFile = join(n.book, 'project.json');
+  const project = JSON.parse(await readFile(projectFile, 'utf8'));
+  project.spreads.find((spread) => spread.id === 'title').params.heading = 'Changed outside';
+  await writeFile(projectFile, JSON.stringify(project, null, 2) + '\n');
+  const backN2 = await recovered(n, pidN, 2);
+  assert.equal(await n.heading('title'), 'Changed outside', 'the outside change stays');
+  assert.match(backN2.service.banner, /Your change to “Heading” was not saved, because the field holds something else now/, backN2.service.banner);
+  assert.ok(backN2.service.buttons.includes('Copy Text'), JSON.stringify(backN2.service.buttons));
+  assert.ok(!backN2.service.banner.includes(longText), 'the banner shows it shortened');
+  const kept = (await n.service('drafts')).drafts;
+  assert.ok(kept.includes(longText), 'the whole text is kept as a draft of the field');
+  const clipboard = execFileSync('pbpaste', { encoding: 'utf8' });
+  try {
+    assert.equal((await n.service('copy')).pressed, true);
+    assert.equal(execFileSync('pbpaste', { encoding: 'utf8' }), headingN + longText, 'Copy Text puts the whole text on the pasteboard');
+  } finally {
+    execFileSync('pbcopy', { input: clipboard });
+  }
+  note('a 350-character text whose field changed outside: kept whole as a draft, shortened in the notice, whole through Copy Text');
+  assert.deepEqual(await n.quit(), []);
 
   // 9. A crop editor that was open ----------------------------------------------------------------------------------------
   if (!webkit) {
@@ -394,12 +440,12 @@ try {
     const fileK = (await k.service('drafts')).file;
     assert.ok(fileK.startsWith(join(dir, 'k', 'work')), 'the backups of a test run stay under its work folder: ' + fileK);
     await readFile(fileK, 'utf8').then((text) => assert.ok(text.includes(lastWordsK), 'the app copied the text out while it was typed'));
+    assert.equal((await stat(fileK)).mode & 0o777, 0o600, 'the file is private');
     assert.deepEqual(await k.quit(), []);
     assert.equal((await readFile(join(dir, 'k', 'Mine.imageflow/project.json'), 'utf8')).includes(startedK + lastWordsK), true, 'quitting saved the text');
-    const afterQuit = await readFile(fileK, 'utf8');
-    assert.ok(!afterQuit.includes(lastWordsK), 'the saved text is no longer kept as unsaved: ' + afterQuit.slice(0, 200));
-    assert.equal((await stat(fileK)).mode & 0o777, 0o600, 'the file is private');
-    note('text saved by quitting: the app\'s copy of it is gone');
+    // The last draft gone, the file goes with it.
+    assert.equal(await stat(fileK).then(() => true, () => false), false, 'no draft is kept as unsaved, so no file is: ' + fileK);
+    note('text saved by quitting: the app\'s copy of it, and its file, are gone');
 
     // 11. Unsaved text across a relaunch -----------------------------------------------------------------------------------
     // The page's own backup died with the app's browser cache; the app's copy of it did not.
