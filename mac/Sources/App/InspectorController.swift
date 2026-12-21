@@ -549,18 +549,39 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     }
 
     private func queue(_ change: Change, sheet: Int?, spread: String, page: String?) {
-        guard !busy, !book.coordinator.isClosing, let sheet, !spread.isEmpty else {
+        // No edit while the window has no service to take it (it is starting over, or gave up): a change queued then
+        // would wait for ever, with the Inspector busy under it.
+        guard book.acceptsEdits, !busy, let sheet, !spread.isEmpty else {
             // A control that committed while another edit ran must not keep showing a value nothing took.
             switch change {
             case .parameter: parameterInspector.apply(parameterInspector.state)
             case .selectedParameter, .replacePhoto: selectedPhotoView.apply(selectedPhotoState)
             default: break
             }
+            if !book.acceptsEdits { NSSound.beep() }
             return
         }
         edit = Edit(change: change, sheet: sheet, spread: spread, page: page)
         book.cancelSettling()
         book.advance()
+    }
+
+    /// The parameter the Inspector shows for the key, as the service last reported it.
+    func currentValue(scope: String, key: String) -> ParameterValue? {
+        guard let state = inspectorState else { return nil }
+        return scope == "document" ? state.documentValues?[key] : state.values[key]
+    }
+
+    /// An edit this controller holds and has not sent, as the request the window tells of when the service ends.
+    var queuedLoss: LostRequest<ParameterValue>? {
+        guard let edit else { return nil }
+        switch edit.change {
+        case .parameter(let key, let value, let scope):
+            return .parameter(spread: edit.spread, page: edit.page, key: key, scope: scope,
+                              old: currentValue(scope: scope, key: key), new: value)
+        case .layout: return .other("the layout change")
+        case .selectedParameter, .replacePhoto: return .other("your last change in the Inspector")
+        }
     }
 
     func sendEdit() {

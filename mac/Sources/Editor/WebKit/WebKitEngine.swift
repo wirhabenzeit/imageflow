@@ -21,6 +21,11 @@ final class WebKitEngine: EditorEngine {
                                                   rule: NavigationRule(page: url, frames: renderURL))
     }
 
+    func closeEditorView(_ view: NSView) {
+        (view as? WebKitBrowserView)?.stop()
+        view.removeFromSuperview()
+    }
+
     func click(_ view: NSView, at point: CGPoint) {}
 
     func evaluate(_ view: NSView, _ expression: String) async throws -> String? {

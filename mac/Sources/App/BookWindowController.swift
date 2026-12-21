@@ -12,7 +12,10 @@ import UniformTypeIdentifiers
 @MainActor
 final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidation, PHPickerViewControllerDelegate {
     let engine: EditorEngine
-    let service: DocumentService
+    /// The document service, which a restart replaces by a new one (`BookWindowController+Restart.swift`).
+    var service: DocumentService
+    /// How the app starts a service, which a restart does again.
+    let launch: LaunchOptions
     let previewCache: PreviewCache
     /// Where the canvas reads its previews from. Removed with the app's temporary folder.
     let directory: URL
@@ -30,7 +33,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     // A reused browser may answer an old poll after another spread has opened.
     private var editSession = 0
     private var editBarVersion = -1
-    private var editBarState: EditBarState = .none
+    private(set) var editBarState: EditBarState = .none
     private var assetStripHeight: NSLayoutConstraint!
     /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
     private let assetStripEdge = PanelEdgeView()
@@ -63,16 +66,40 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private(set) var inspector: InspectorController!
     var coordinator = DocumentCoordinator()
 
+    // MARK: Restarting the document service (BookWindowController+Restart.swift)
+
+    /// Whether the window starts a new service when this one ends, and when it gives up.
+    var supervisor = ServiceSupervisor()
+    /// Says that the window reconnects, what a crash cost, or why it stopped trying.
+    let banner = ServiceBannerView()
+    var restartTask: Task<Void, Never>?
+    /// Numbers the services, so a late callback of an older one is ignored.
+    var serviceGeneration = 0
+    /// What the command in flight would lose if the service ended now.
+    var inFlight: LostRequest<ParameterValue>?
+    /// What the service held when it ended (the request in flight, an edit still waiting to go out), to compare the
+    /// reopened book with.
+    var lostRequests: [LostRequest<ParameterValue>] = []
+    /// The text of an inline editor that was open when the service ended.
+    var rescued: RescuedText?
+    /// Things a crash cost that the notice says, besides the request and the text.
+    var restartNotes: [String] = []
+    /// The inline-text backups: the page's own copy is bound to one service's origin, so the app keeps them.
+    var drafts = InlineDraftStore.load(from: BookWindowController.draftsURL)
+    /// The editor page that holds the app's backups, and the count of reads that mirror its own copy out.
+    var draftsSeeded: ObjectIdentifier?
+    var draftMirrors = 0
+
     /// The embedded editor, created on the first open and moved from sheet to sheet.
-    private(set) var browser: NSView?
+    var browser: NSView?
     /// Hosts the editor over the selected sheet. While the editor is nearly transparent the container reports
     /// no hit-test target, so clicks, scrolls and gestures fall through to the sheet preview beneath.
-    private(set) var editorContainer: EditorContainerView?
+    var editorContainer: EditorContainerView?
     let presentation = EditorPresentation()
     /// The editor URL from the document service.
-    private(set) var base: URL?
+    var base: URL?
     /// Set with `base`; nil once the book's session cookie has been removed.
-    private(set) var cookieName: String?
+    var cookieName: String?
     /// The sheet the editor shows, from its open request until it finishes.
     var active: Int? { coordinator.active }
     /// The serial number of the command awaiting its reply (or the capture blocking further commands).
@@ -91,7 +118,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// (AppKit latches a gesture to the view under the cursor where the gesture began; see `show(menu:)`).
     private var pinchInEditor = false
     /// A click on the selected sheet's preview, replayed into the editor once it shows that sheet.
-    private var queuedClick: CGPoint?
+    var queuedClick: CGPoint?
 
     var previewTask: Task<Void, Never>?
     var captureTask: Task<Void, Never>?
@@ -119,6 +146,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     init(engine: EditorEngine, options: LaunchOptions) {
         self.engine = engine
+        launch = options
         directory = options.work
         service = DocumentService(node: options.node, script: options.service, directory: options.work,
                                   pages: (engine as? HiddenPageProviding)?.makeHiddenPages())
@@ -149,8 +177,16 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let self else { return 0 }
             return self.canvasColumn.convert(NSPoint(x: 0, y: self.canvasColumn.isFlipped ? self.canvasColumn.bounds.maxY : 0), to: nil).y
         }
+        banner.translatesAutoresizingMaskIntoConstraints = false
+        canvasColumn.addSubview(banner, positioned: .above, relativeTo: nil)
         assetStripHeight = assetStrip.heightAnchor.constraint(equalToConstant: AssetStripView.stripHeight)
         NSLayoutConstraint.activate([
+            banner.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 10),
+            banner.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            banner.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 16),
+            banner.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -16),
+            banner.widthAnchor.constraint(lessThanOrEqualToConstant: 760),
+
             canvas.topAnchor.constraint(equalTo: canvasColumn.topAnchor),
             canvas.leadingAnchor.constraint(equalTo: canvasColumn.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: canvasColumn.trailingAnchor),
@@ -211,7 +247,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    private func stopEditBarPolling() {
+    func stopEditBarPolling() {
         editSession += 1
         editBarPollTask?.cancel()
         editBarPollTask = nil
@@ -246,10 +282,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         ), !raw.isEmpty, let next = EditBarState.decode(raw) else { return }
         guard !Task.isCancelled, session == editSession, next.version > editBarVersion else { return }
         editBarVersion = next.version
+        let wasText = editBarState.kind == .text
         editBarState = next
         editBar.apply(next)
         inspector?.updateEditBarState(next)
         syncSelectionHint()
+        // Typing, saving and closing a text editor change the page's backups: the app's copy follows.
+        if next.kind == .text || wasText { mirrorDrafts() }
     }
 
     /// True when the Crop editor is open and `windowPoint` lies over the photo box being cropped.
@@ -450,6 +489,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private var abandonPendingBookChange: (@MainActor (ServiceFailure) -> Void)?
 
     private static let unavailable = ServiceFailure(message: "The document service is not available.")
+    /// The service is up: what reads from it may ask. An edit asks `acceptsEdits`, which also waits for a restart.
     private var serviceAvailable: Bool { coordinator.ready && !coordinator.isFailed && !coordinator.isClosing }
 
     /// Runs a book-changing service command (an import or a source repair) once the live editor has finished. The
@@ -458,7 +498,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func runBookChange<R: ServiceRequest>(_ operation: DocumentCoordinator.Operation,
                                           completion: (@MainActor (Result<BookEdit, ServiceFailure>) -> Void)? = nil,
                                           request: @escaping (_ sheet: Int) -> R) where R.Reply == BookEdit {
-        guard serviceAvailable else {
+        guard acceptsEdits else {
             completion?(.failure(Self.unavailable))
             return
         }
@@ -480,7 +520,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// its reply, which comes when the PDF is rendered: `sent` gets the request's ID, which cancels it.
     func runExport(surface: String, sent: @escaping @MainActor (Int) -> Void,
                    completion: @escaping ServiceChannel.Completion<ExportBookRequest>) {
-        guard serviceAvailable else {
+        guard acceptsEdits else {
             completion(.failure(Self.unavailable))
             return
         }
@@ -537,7 +577,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Drops the queue after a failure (the coordinator's `.failBookChange` effect): its report has already
     /// been shown, so only the waiting completions are answered.
-    fileprivate func abandonBookChanges(_ message: String) {
+    func abandonBookChanges(_ message: String) {
         let queued = bookChanges
         bookChanges = []
         let inFlight = abandonPendingBookChange
@@ -563,7 +603,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Sends a request and, when it is answered, takes in what the reply says about the book before anything else.
     @discardableResult
-    private func ask<R: ServiceRequest>(_ request: R, then completion: @escaping ServiceChannel.Completion<R>) -> Int {
+    func ask<R: ServiceRequest>(_ request: R, then completion: @escaping ServiceChannel.Completion<R>) -> Int {
         service.send(request) { [weak self] result in
             if case .success(let reply) = result, let news = reply as? BookNewsCarrying { self?.apply(news.news) }
             completion(result)
@@ -574,6 +614,10 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// drop delivered. The service walks folders, skips what the book cannot take and reports in `message`.
     func importFiles(paths: [String], mode: String) {
         guard !paths.isEmpty else { return }
+        guard acceptsEdits else {
+            NSSound.beep()
+            return
+        }
         report("Importing files…")
         runBookChange(.importCommand) { ImportFilesRequest(sheet: $0, paths: paths, mode: mode) }
     }
@@ -581,7 +625,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The strip's and the menu's Import…: the panel the Electron app shows, files and folders together, with
     /// its "Copy into book" accessory checked as the book's policy says (ADR 0011; unchecked links).
     @objc func runImportPanel() {
-        guard coordinator.ready, !coordinator.isClosing else { return }
+        guard acceptsEdits else { return }
         let panel = NSOpenPanel()
         panel.title = "Import"
         panel.message = "Choose photos, Markdown texts or other files this book accepts"
@@ -610,7 +654,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// access; naming the photos (their archival cloud identifiers, the same ones the addon's cloudIdentifiers
     /// reads) needs this app's, so the plain Node service — which has no bundle and cannot ask — is spared it.
     @objc func importFromPhotos() {
-        guard coordinator.ready, !coordinator.isClosing else { return }
+        guard acceptsEdits else { return }
         guard #available(macOS 15.2, *) else {
             alertSheet("Photos from Apple Photos need macOS 15.2 or later.",
                        detail: "To use these photos anyway, export them from Photos (File → Export) and import the files.")
@@ -689,7 +733,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Import Selected from Lightroom Classic…: the plugin answers with the catalog's selection; the dialogs
     /// match the Electron app's (desktop/main.ts importFromLightroom), minus its Settings window.
     @objc func importSelectedFromLightroom() {
-        guard coordinator.ready, !coordinator.isClosing else { return }
+        guard acceptsEdits else { return }
         callService(GetLightroomConnectionRequest()) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -941,8 +985,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return nil
         }
         report("Rendering previews…")
-        service.onEvent = { [weak self] event in self?.receive(event) }
-        service.onStop = { [weak self] message in self?.serviceStopped(message) }
+        attach(service)
+        banner.onRetry = { [weak self] in self?.tryAgain() }
+        banner.onClose = { [weak self] in self?.window.performClose(nil) }
         do {
             try service.start()
             greetService()
@@ -1084,7 +1129,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         reply: @escaping @MainActor (Result<R.Reply, ServiceFailure>, DocumentCoordinator.Command) -> Void) {
         guard let command = coordinator.beginCommand(operation, sheet: sheet) else { return }
         started = ProcessInfo.processInfo.systemUptime
+        inFlight = lossIfLost(operation, sheet: sheet, request)
         ask(request) { [weak self] result in
+            // A request the service held when it ended may or may not have been carried out: what it was is kept for
+            // the restart to compare the reopened book with.
+            if case .failure(let failure) = result, failure.isServiceStop, let lost = self?.inFlight, self?.lostRequests.contains(lost) == false {
+                self?.lostRequests.append(lost)
+            }
+            self?.inFlight = nil
             guard let command = self?.coordinator.acknowledgeReply(command.id) else { return }
             reply(result, command)
         }
@@ -1117,6 +1169,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                self.coordinator.active == command.sheet, self.coordinator.requested == command.sheet {
                 self.placeBrowser()
                 if let browser = self.browser { self.setEditorVisible(browser, true) }
+                self.seedDraftsIfNeeded()
                 self.startEditBarPolling()
                 self.syncSelectionHint()
                 self.deliverClickIfReady()
@@ -1166,7 +1219,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    private func perform(_ effects: [DocumentCoordinator.Effect]) {
+    func perform(_ effects: [DocumentCoordinator.Effect]) {
         for effect in effects {
             switch effect {
             case .report(let message):
@@ -1215,7 +1268,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    private func receive(_ event: ServiceEvent) {
+    func receive(_ event: ServiceEvent) {
         switch event {
         case .bookChanged(let change):
             apply(change.news)
@@ -1226,24 +1279,31 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// Agrees on the protocol version with the service, then has it open the book.
-    private func greetService() {
+    func greetService(restarting: Bool = false) {
+        let generation = serviceGeneration
         let greeting = HelloRequest(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
+        // A service started over fails to start as a reopen fails: the window offers to try again, it does not quit.
+        let failed = { [weak self] (message: String) in
+            guard let self, generation == self.serviceGeneration else { return }
+            if restarting { self.restartFailed(message) } else { self.startFailed(message) }
+        }
         service.send(greeting) { [weak self] result in
-            guard let self else { return }
+            guard let self, generation == self.serviceGeneration else { return }
             switch result {
-            case .failure(let failure): self.startFailed(failure.message)
+            case .failure(let failure): failed(failure.message)
             case .success(let hello):
                 guard hello.protocolVersion == ServiceProtocol.version else {
-                    self.startFailed("ImageFlow and its document service do not match: the service speaks protocol version "
+                    failed("ImageFlow and its document service do not match: the service speaks protocol version "
                         + "\(hello.protocolVersion) and the app version \(ServiceProtocol.version). "
                         + "Install ImageFlow again, or rebuild it.")
                     return
                 }
                 self.service.pages?.printFolder = hello.printFolder
                 self.ask(OpenBookRequest()) { [weak self] result in
+                    guard let self, generation == self.serviceGeneration else { return }
                     switch result {
-                    case .failure(let failure): self?.startFailed(failure.message)
-                    case .success(let book): self?.opened(book)
+                    case .failure(let failure): failed(failure.message)
+                    case .success(let book): if restarting { self.reopened(book) } else { self.opened(book) }
                     }
                 }
             }
@@ -1251,6 +1311,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private func opened(_ book: OpenedBook) {
+        supervisor.opened()
         base = URL(string: book.url)
         cookieName = book.cookieName
         coordinator.serviceReady()
@@ -1270,7 +1331,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// The book changed outside the app and the service loads it again (`bookChanged`). The page in the live
     /// editor follows by itself, so the live sheet stays unless its sheet moved or went.
-    private func bookChanged(_ change: BookChanged) {
+    func bookChanged(_ change: BookChanged) {
         coordinator.bookLoading = change.building == true
         if let error = change.error {
             report(error)
@@ -1366,7 +1427,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    private func hideEditor() {
+    func hideEditor() {
         guard let browser else { return }
         setEditorVisible(browser, false)
     }
@@ -1396,6 +1457,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // While the service starts over, or once the window has given up on it, nothing that changes the book runs.
+        if !acceptsEdits, let action = menuItem.action, [
+            #selector(runImportPanel), #selector(importFromPhotos), #selector(importSelectedFromLightroom),
+            #selector(retrySources), #selector(locateMissingAssets), #selector(locateChosenAsset),
+        ].contains(action) { return false }
         if menuItem.action == #selector(exportContentPDF) { return jobs.canExport(cover: false) }
         if menuItem.action == #selector(exportCoverPDF) { return jobs.canExport(cover: true) }
         if menuItem.action == #selector(toggleFocusMode) { menuItem.state = isFocusMode ? .on : .off }
@@ -1615,7 +1681,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Closes the picker's preview renderer, if it ever needed one. Fire-and-forget on purpose: both engines'
     /// renderers stop their in-flight work without waiting, so nothing the shutdown waits on can hang here.
-    private func closeLayoutPreviewRenderer() {
+    func closeLayoutPreviewRenderer() {
         layoutRenderGeneration += 1
         layoutRenderTask?.cancel()
         layoutRenderTask = nil
@@ -1684,6 +1750,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private func beginShutdown() {
+        // A restart that has not started its service never will; one that has is stopped with the rest below.
+        restartTask?.cancel()
         shutdownGeneration += 1
         let token = shutdownGeneration
         previewShutdownDone = false
@@ -1726,13 +1794,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         captureTask?.cancel()
         captureTask = nil
         removeSessionCookie()
+        restartTask?.cancel()
         service.stop()
         // Leave shouldTerminate before asking AppKit to terminate again.
         Task { @MainActor in NSApp.terminate(nil) }
     }
 
     /// Why the service could not open the book, such as another session holding its writer lock.
-    private var startFailure: String?
+    var startFailure: String?
 
     /// The service says why before it exits: show that instead of the exit itself. UI checks get no alert.
     private func startFailed(_ message: String) {
@@ -1747,21 +1816,14 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         alert.beginSheetModal(for: window) { _ in NSApp.terminate(nil) }
     }
 
-    private func serviceStopped(_ stopped: String) {
-        let message = startFailure ?? stopped
-        removeSessionCookie()
-        jobs.serviceStopped()
-        let effects = coordinator.serviceStopped(message: message, sidebarBusy: sidebar.busy, layoutBusy: inspector.busy)
-        if !effects.isEmpty {
-            previewTask?.cancel()
-            captureTask?.cancel()
-            closeLayoutPreviewRenderer()
-            hideEditor()
-        }
-        perform(effects)
+    /// The service ended by itself (or its output did): a new one, or the reason there is none, in
+    /// `BookWindowController+Restart.swift`.
+    func serviceStopped(_ stopped: String) {
+        serviceEnded(message: startFailure ?? stopped)
     }
 
     func close() {
+        restartTask?.cancel()
         previewTask?.cancel()
         captureTask?.cancel()
         closeLayoutPreviewRenderer()
@@ -1771,7 +1833,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     /// The book's servers are stopping or gone: its session cookie must not stay in the browser's store.
-    private func removeSessionCookie() {
+    func removeSessionCookie() {
         if let base, let cookieName { engine.removeSessionCookie(base: base, name: cookieName) }
         cookieName = nil
     }

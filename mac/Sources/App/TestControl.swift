@@ -27,6 +27,8 @@ import ScreenCaptureKit
 ///                                  `rect`: [x, y, width, height] in window coordinates crops the capture)
 ///   {"cmd":"chrome"}  the toolbar's and status bar's state, with the rects a cropped capture wants
 ///   {"cmd":"refusals"}  the navigations, popups and downloads CEF has refused (mac/checks/sandbox.mjs)
+///   {"cmd":"service","op":"state"|"retry"|"close"|"dismiss"|"drafts"}  the document service's pid and restarts, what the
+///                                       window says about them, and presses the banner's buttons (mac/checks/service-restart.mjs)
 ///   {"cmd":"close"}  requests normal application shutdown
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
 ///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied, and the editor's cookie names
@@ -84,6 +86,7 @@ final class TestControl {
             surface(command, book)
         case "screenshot":
             await screenshot(command, book)
+        case "service": serviceState(command, book)
         case "export": exportJob(command, book)
         case "check": checkJob(command, book)
         case "zoom": zoom(command, book)
@@ -115,6 +118,37 @@ final class TestControl {
             catch { reply(["error": error.localizedDescription]) }
         default: reply(["error": "unknown command " + name])
         }
+    }
+
+    /// `{"cmd":"service", …}`: the state of the window's document service and its restart, for the restart check.
+    private func serviceState(_ command: [String: Any], _ book: BookWindowController) {
+        var pressed: Bool?
+        switch command["op"] as? String {
+        case "retry": pressed = book.banner.press("Try Again")
+        case "close": pressed = book.banner.press("Close Book")
+        case "dismiss": pressed = book.banner.press("OK")
+        case "drafts":
+            return reply(["drafts": book.drafts.json, "file": BookWindowController.draftsURL.path])
+        default: break
+        }
+        let phase: String
+        switch book.supervisor.phase {
+        case .running: phase = "running"
+        case .reconnecting: phase = "reconnecting"
+        case .stopped: phase = "stopped"
+        }
+        var value: [String: Any] = [
+            "phase": phase, "restarts": book.supervisor.restarts, "pid": Int(book.service.processID),
+            "acceptsEdits": book.acceptsEdits, "ready": book.coordinator.ready, "failed": book.coordinator.isFailed,
+            "reconnecting": book.coordinator.reconnecting, "banner": book.banner.text,
+            "buttons": book.banner.buttonTitles, "editor": book.browser != nil,
+            "inspectorBusy": book.inspector.busy, "sidebarBusy": book.sidebar.busy,
+            "status": book.status.stringValue, "undo": book.sidebar.state?.canUndo ?? false,
+            "redo": book.sidebar.state?.canRedo ?? false,
+        ]
+        if let reason = book.supervisor.stoppedReason { value["reason"] = reason }
+        if let pressed { value["pressed"] = pressed }
+        reply(value)
     }
 
     private func hiddenPages(_ command: [String: Any], _ book: BookWindowController) async {

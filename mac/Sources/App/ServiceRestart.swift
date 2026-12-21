@@ -1,0 +1,298 @@
+import Foundation
+
+// What the window decides when its document service ends by itself (a crash, an out-of-memory kill, a signal), and what
+// it does not want to lose meanwhile. No AppKit, browser or process here: `BookWindowController+Restart.swift` carries
+// these decisions out, and the unit tests run them without a window.
+
+// MARK: - Whether to start a new service
+
+/// Whether the window starts a new service when the one it has ends, and when it stops trying.
+///
+/// A service that ends within a minute of the last restarts is not worth another: after `limit` deaths inside `window`
+/// seconds (counting those of services that died while the book was still opening) the window stays as it is and offers
+/// "Try Again" and "Close Book". A book that did not open the first time never restarts: that is a start that fails, with
+/// its own reason (a book another session holds), not a crash.
+struct ServiceSupervisor: Equatable {
+    enum Phase: Equatable {
+        /// The service is up and the book is open (or it is the first start, which has no phase of its own).
+        case running
+        /// The service ended and a new one is starting, opening the book again, or the window is rebuilding from it.
+        case reconnecting
+        /// The window gave up, for this reason; only the user starts it again.
+        case stopped(String)
+    }
+
+    enum Decision: Equatable {
+        case restart
+        /// No more attempts, for this reason.
+        case stop(String)
+        /// Not a crash to answer: the window is closing, the book never opened, or it already gave up.
+        case ignore
+    }
+
+    let limit: Int
+    let window: TimeInterval
+    private(set) var phase: Phase = .running
+    /// The book opened at least once: only then is an end of the service a crash.
+    private(set) var hasOpened = false
+    /// How many new services this window started, for the user's notice and the checks.
+    private(set) var restarts = 0
+    private var deaths: [TimeInterval] = []
+
+    init(limit: Int = 3, window: TimeInterval = 60) {
+        self.limit = limit
+        self.window = window
+    }
+
+    /// The book opened, the first time or again after a restart.
+    mutating func opened() {
+        hasOpened = true
+        phase = .running
+    }
+
+    /// The service ended. `now` is a monotonic time in seconds.
+    mutating func died(at now: TimeInterval, closing: Bool) -> Decision {
+        guard hasOpened, !closing else { return .ignore }
+        if case .stopped = phase { return .ignore }
+        deaths.append(now)
+        deaths.removeAll { now - $0 > window }
+        if deaths.count >= limit {
+            let reason = "The document service stopped \(deaths.count) times within \(Int(window)) seconds."
+            phase = .stopped(reason)
+            return .stop(reason)
+        }
+        phase = .reconnecting
+        restarts += 1
+        return .restart
+    }
+
+    /// The new service could not open the book again (its own reason, such as a lock that is stuck): no loop.
+    mutating func reopenFailed(_ message: String) {
+        guard hasOpened else { return }
+        phase = .stopped(message)
+    }
+
+    /// "Try Again": a fresh start, with the earlier deaths forgotten. False unless the window had given up.
+    mutating func retry() -> Bool {
+        guard case .stopped = phase else { return false }
+        deaths = []
+        phase = .reconnecting
+        restarts += 1
+        return true
+    }
+
+    var isReconnecting: Bool { phase == .reconnecting }
+    var stoppedReason: String? {
+        if case .stopped(let reason) = phase { return reason }
+        return nil
+    }
+}
+
+// MARK: - The request that was in flight
+
+/// The request the service held when it ended. It may or may not have been saved, so the window never sends it again
+/// blindly: it looks at the book the new service opened.
+enum LostRequest<Value: Equatable>: Equatable {
+    /// A parameter set from the Inspector: sent again only if the reopened book still holds the old value.
+    case parameter(spread: String, page: String?, key: String, scope: String, old: Value?, new: Value)
+    /// Anything else (an import, a structural edit, a repair, a save): what it was, for the notice.
+    case other(String)
+}
+
+/// What the reopened book holds for the parameter the lost request set.
+enum ReopenedValue<Value: Equatable>: Equatable {
+    case value(Value)
+    /// The spread or the field is gone.
+    case missing
+}
+
+enum Reconciliation: Equatable {
+    /// The reopened book holds the new value: the service saved it before it ended.
+    case applied
+    /// It still holds the old value: send the same set again.
+    case resend
+    /// Cannot tell, or cannot send again: say that the last change may not have been applied.
+    case tell(String)
+}
+
+extension LostRequest {
+    func reconcile(with reopened: ReopenedValue<Value>) -> Reconciliation {
+        switch self {
+        case .other:
+            return .tell(notice)
+        case .parameter(_, _, _, _, let old, let new):
+            guard case .value(let held) = reopened else { return .tell(notice) }
+            if held == new { return .applied }
+            if let old, held == old { return .resend }
+            return .tell(notice)
+        }
+    }
+
+    /// What the window tells the user when it cannot say whether the request was carried out.
+    var notice: String {
+        switch self {
+        case .other(let what): return Self.message(what)
+        case .parameter(_, _, let key, _, _, _): return Self.message("the change to “\(key)”")
+        }
+    }
+
+    static func message(_ what: String) -> String {
+        "The document service stopped during \(what), so it may not have been applied. Please check the book."
+    }
+}
+
+// MARK: - Text typed in an inline editor
+
+/// One backup of the text typed into a field, as the page keeps it (src/inline-draft.ts).
+struct InlineDraft: Codable, Equatable {
+    var session: String
+    var text: String
+    var before: String
+    /// Milliseconds since 1970, as the page's `Date.now()`.
+    var at: Double
+}
+
+/// The field a draft belongs to: the page's backup key, `JSON.stringify([book, spread, page, key])`, where the key is
+/// the edit path of a parameter or `caption:<box>`.
+struct DraftField: Equatable {
+    let backup: String
+    let book: String
+    let spread: String
+    let page: String?
+    let key: String
+
+    init?(backup: String) {
+        guard let data = backup.data(using: .utf8), let parts = try? JSONDecoder().decode([String].self, from: data),
+              parts.count == 4, !parts[1].isEmpty, !parts[3].isEmpty else { return nil }
+        self.backup = backup
+        book = parts[0]
+        spread = parts[1]
+        page = parts[2].isEmpty ? nil : parts[2]
+        key = parts[3]
+    }
+
+    var isCaption: Bool { key.hasPrefix("caption:") }
+
+    /// Where the Inspector keeps the field: `document.title` is the book's, any other path the spread's.
+    var parameter: (scope: String, key: String)? {
+        guard !isCaption else { return nil }
+        if key.hasPrefix("document.") { return ("document", String(key.dropFirst("document.".count))) }
+        // A path through a box or an element is not a parameter of the spread.
+        return key.contains(".") ? nil : ("spread", key)
+    }
+}
+
+/// The text of an inline editor that was open when the service ended.
+struct RescuedText: Equatable {
+    let field: DraftField
+    let draft: InlineDraft
+    /// The editor's label ("Heading"), for the notice.
+    let label: String
+
+    enum Outcome: Equatable {
+        /// The field still holds what the draft started from: save the draft as a change of the field.
+        case apply
+        /// The save went through before the service ended: nothing to do but forget the backup.
+        case alreadySaved
+        /// The field is gone or changed, or is a caption: keep the draft and offer it through the page's own recovery.
+        case offer
+    }
+
+    /// `saved` is what the reopened book holds in the field; nil when the field is not there or is not text.
+    func outcome(saved: String?) -> Outcome {
+        guard draft.text != draft.before else { return .alreadySaved }
+        guard let saved else { return .offer }
+        if saved == draft.text { return .alreadySaved }
+        if field.parameter != nil, saved == draft.before { return .apply }
+        return .offer
+    }
+}
+
+/// The inline-text backups the app keeps for the page: the page's own copy (localStorage) belongs to one loopback origin
+/// with a random port, in a browser cache that is new for each app run, so neither a restarted service nor a relaunch
+/// ever finds it again. The app mirrors the page's copy out while a text editor is open, keeps it in a file, and puts it
+/// into each new editor page before a field can be opened. The rules are those of src/inline-draft.ts.
+struct InlineDraftStore: Equatable {
+    static let storageKey = "imageflow.inline-text-drafts"
+    static let perField = 3
+    static let fields = 40
+    static let maximumAge: Double = 30 * 24 * 60 * 60 * 1000
+
+    private(set) var drafts: [String: [InlineDraft]] = [:]
+
+    init() {}
+
+    /// What the page's `localStorage.getItem(storageKey)` held; anything unreadable is nothing.
+    init(pageJSON: String?, now: Double = Date().timeIntervalSince1970 * 1000) {
+        guard let pageJSON, let data = pageJSON.data(using: .utf8),
+              let parsed = try? JSONDecoder().decode([String: [LenientDraft]].self, from: data) else { return }
+        for (field, list) in parsed {
+            let valid = list.compactMap(\.draft).filter { now - $0.at < Self.maximumAge }
+            if !valid.isEmpty { drafts[field] = Array(valid.prefix(Self.perField)) }
+        }
+        prune()
+    }
+
+    var isEmpty: Bool { drafts.isEmpty }
+
+    /// The store as the page reads it. The keys are sorted so the same drafts always give the same text.
+    var json: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(drafts) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The page's copy replaces ours: it is the one that knows what it saved and what it forgot. Never called with a
+    /// page that has not been given ours yet.
+    mutating func mirror(pageJSON: String?, now: Double = Date().timeIntervalSince1970 * 1000) {
+        self = InlineDraftStore(pageJSON: pageJSON, now: now)
+    }
+
+    /// Records one session's typing for the field, newest first; typing back to the saved text removes it.
+    mutating func record(field: String, _ draft: InlineDraft) {
+        let others = (drafts[field] ?? []).filter { $0.session != draft.session }
+        drafts[field] = draft.text == draft.before ? others : Array(([draft] + others).prefix(Self.perField))
+        prune()
+    }
+
+    /// Removes one session's draft of the field, or all of them (after the field is saved).
+    mutating func forget(field: String, session: String? = nil) {
+        guard let list = drafts[field] else { return }
+        drafts[field] = session.map { session in list.filter { $0.session != session } } ?? []
+        prune()
+    }
+
+    func draft(field: String, session: String) -> InlineDraft? {
+        drafts[field]?.first { $0.session == session }
+    }
+
+    private mutating func prune() {
+        drafts = drafts.filter { !$0.value.isEmpty }
+        if drafts.count > Self.fields {
+            let newest = drafts.sorted { ($0.value.first?.at ?? 0) > ($1.value.first?.at ?? 0) }.prefix(Self.fields)
+            drafts = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+        }
+    }
+
+    /// A draft the page wrote may have lost a field to an older script; one that cannot be read is dropped, not fatal.
+    private struct LenientDraft: Decodable {
+        let draft: InlineDraft?
+        init(from decoder: Decoder) throws { draft = try? InlineDraft(from: decoder) }
+    }
+
+    // MARK: A file
+
+    static func load(from url: URL) -> InlineDraftStore {
+        InlineDraftStore(pageJSON: try? String(contentsOf: url, encoding: .utf8))
+    }
+
+    func save(to url: URL) {
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try json.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            fputs("Could not keep the unsaved text: \(error.localizedDescription)\n", stderr)
+        }
+    }
+}

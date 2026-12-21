@@ -19,6 +19,8 @@ protocol EditorEngine: AnyObject {
     /// The editor at `url`, whose render frames come from the origin of `renderURL`. Like every view the engines
     /// make, it navigates only where `NavigationRule` allows and opens no popups or downloads.
     func makeEditorView(frame: NSRect, url: String, renderURL: String?) -> NSView?
+    /// Takes an editor view `makeEditorView` made out of the window and closes its browser; the page is gone with it.
+    func closeEditorView(_ view: NSView)
     /// A left click at a point in the view's top-left coordinates.
     func click(_ view: NSView, at point: CGPoint)
     /// Evaluates a JavaScript expression (awaiting a promise) and returns its string value, or JSON for others.

@@ -105,6 +105,7 @@ node mac/checks/import.mjs
 node mac/checks/sidebar.mjs
 node mac/checks/previews.mjs
 node mac/checks/broken-template.mjs
+node mac/checks/service-restart.mjs
 ```
 
 CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
@@ -201,6 +202,49 @@ book are watched where they are; photos of Apple Photos and Lightroom Classic ar
   IDs.
 - A sheet edit chosen before the manifests changed outside is refused ("The book changed…"), since its sheet index
   may name another sheet now. Undo and Redo start over, as in Electron.
+
+## When the document service stops
+
+A document service that ends by itself (a crash, a memory kill, a signal) no longer ends the window. The window starts a
+new service, opens the same book in it and carries on, in the same window and on the same sheet:
+
+```
+running ──service ends──▶ reconnecting ──book open again──▶ running   (a notice says what the crash cost)
+   ▲                         │  ▲ the service ends again, or the book cannot be opened
+   └──── Try Again ──── stopped ◀┘   (3 deaths within a minute, or the reopen is refused)
+```
+
+- **While it reconnects** a banner over the canvas says so and nothing takes an edit: the Inspector, sidebar, import,
+  repair, export and Undo/Redo refuse (`acceptsEdits`), and every request that was waiting on the dead service has
+  failed, so no control stays busy. The sidebar, previews and canvas stay as they were.
+- **The book** comes back through a normal open: a save the dead service had begun is recovered from its journal, and
+  its writer lock is taken over. A book edited in place keeps what was saved; a disposable copy (no `--edit`) starts over
+  from the starter book, and the notice says so.
+- **Text in an open inline editor** is read from the editor's page before it is taken down. If the field still holds what
+  the text started from, the text is saved as an ordinary change of that field; if the service saved it first, nothing is
+  done; otherwise (the field changed, is gone, or is a caption) it is kept and the field offers it through its own
+  recovery (`src/inline-draft.ts`).
+- **The request in flight** is never sent again blindly. A parameter set from the Inspector is sent again only if the
+  reopened book still holds the old value; anything else (an import, a structural edit, a save) is told in the notice
+  as "may not have been applied".
+- **Undo and Redo** start over, as after a change from outside: the history lived in the service.
+- **Stopped.** After three deaths within a minute, or when the book cannot be opened again (a writer lock that is stuck,
+  say, whose message is shown), the window stops with the reason and two buttons: "Try Again" and "Close Book".
+- **Quit and close** work in every state, also while reconnecting, and leave no process behind.
+
+The editor page's backup of typed text lives in `localStorage` of a loopback origin with a random port, in a CEF cache that
+is new for each app run (it is not made persistent), so neither a new service nor a relaunch ever found it. The app now
+mirrors the page's copy into `~/Library/Application Support/<bundle id>/inline-drafts.json` while a text editor is open
+(`InlineDraftStore`, `IMAGEFLOW_DRAFT_STORE` overrides the file in tests) and puts it into each new editor page before
+any field opens, so the page's own recovery offers it. Electron is unchanged: only the native shell reads the bar's
+`draft` field.
+
+`ServiceRestart.swift` holds the decisions (restart or stop, the request in flight, the rescued text, the draft store),
+`BookWindowController+Restart.swift` carries them out, and `ServiceRestartTests` in `mac/Tests/DocumentTests` runs them without a
+window. `checks/service-restart.mjs` kills the service of its own app run by pid: idle, with text typed into the Heading
+editor, right after an Inspector change, three times in a minute, and while reconnecting, and holds that the book is
+usable again, the text saved or offered, the next change saved, Undo off, and no process left. It also ends the whole
+app with text typed and holds that the next run's editor offers it. It is not in the PR checks.
 
 ## How the pieces work together
 

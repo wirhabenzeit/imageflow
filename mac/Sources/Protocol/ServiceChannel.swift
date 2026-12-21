@@ -12,6 +12,10 @@ protocol ServiceRequest: Codable, Equatable {
 struct ServiceFailure: Error, Equatable {
     let message: String
     static let unreadable = ServiceFailure(message: "The document service sent an unreadable reply.")
+    /// What every request still waiting hears when the service ends by itself (`ServiceChannel.fail(waiting:)`).
+    static let stoppedMessage = "The document service stopped."
+    /// The request was in the service's hands when it ended: whether it was carried out is not known.
+    var isServiceStop: Bool { message == Self.stoppedMessage }
 }
 
 /// The app's end of the message channel (src/service-protocol.ts), one JSON message per line. It numbers the app's

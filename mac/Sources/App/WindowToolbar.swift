@@ -325,7 +325,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate, NSToolbarItemValidation 
     // MARK: - State
 
     /// An edit queued or in flight is not a step the history items may take.
-    private var editInFlight: Bool { book.sidebar.busy || book.inspector.busy }
+    private var editInFlight: Bool { book.sidebar.busy || book.inspector.busy || !book.acceptsEdits }
     /// The history the undo and redo items may step through, matching the sidebar's own buttons.
     private var canUndo: Bool { !editInFlight && (book.sidebar.state?.canUndo ?? false) }
     private var canRedo: Bool { !editInFlight && (book.sidebar.state?.canRedo ?? false) }
