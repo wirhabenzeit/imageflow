@@ -1,0 +1,374 @@
+import Foundation
+
+/// What an open book hears of its pictures.
+enum PictureEvent: Equatable, Sendable {
+    case status(PictureProviderKind, PictureProviderStatus)
+    case changed(PictureChanges)
+    /// The previews on their way, over all libraries; nil once there are none.
+    case progress(PictureProgress?)
+}
+struct PictureProgress: Equatable, Sendable { var done: Int; var total: Int }
+
+/// The pictures to look at again, by their ID in the book. Several changes are told as one.
+struct PictureChanges: Equatable, Sendable {
+    /// Anything shown of these differs: state, problem, titles, marks, size or pixels.
+    var pictures: Set<String> = []
+    /// Of these the preview is another one, perhaps under the same digest: what was drawn from it is stale, and a new
+    /// `PictureRenditions.Source` finds it.
+    var redrawn: Set<String> = []
+    /// Of these the proportions moved too (over 1%), so pages may be laid out anew.
+    var reshaped: Set<String> = []
+    var isEmpty: Bool { pictures.isEmpty }
+    mutating func add(_ other: PictureChanges) { pictures.formUnion(other.pictures); redrawn.formUnion(other.redrawn); reshaped.formUnion(other.reshaped) }
+
+    static func of(_ id: String, from before: PictureState?, to after: PictureState, provider: PictureProviderKind) -> PictureChanges {
+        var changes = PictureChanges()
+        let old = before?.fact, new = after.fact
+        let content = old != nil && new != nil && old!.digest != new!.digest || (old == nil) != (new == nil)
+        let shown = old.flatMap { old in new.map { $0.showsDifferently(from: old, provider: provider) } } ?? (old != new)
+        guard content || shown || before.map({ $0.isAvailable != after.isAvailable || $0.isOutOfDate != after.isOutOfDate || $0.problem != after.problem }) ?? true else { return changes }
+        changes.pictures = [id]
+        if content { changes.redrawn = [id] }
+        if let old, let new {
+            let was = Double(old.facts.width) / Double(old.facts.height), now = Double(new.facts.width) / Double(new.facts.height)
+            if abs(now / was - 1) > 0.01 { changes.reshaped = [id] }
+        }
+        return changes
+    }
+}
+
+/// Holds what was not taken yet, merged: a consumer that is busy gets one event for many.
+final class PictureMailbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var statuses: [(PictureProviderKind, PictureProviderStatus)] = []
+    private var changes = PictureChanges()
+    private var progress: PictureProgress??
+    private var isClosed = false
+    private var waiter: CheckedContinuation<PictureEvent?, Never>?
+
+    func put(_ event: PictureEvent) {
+        lock.withLock { () -> (() -> Void)? in
+            guard !isClosed else { return nil }
+            switch event {
+            case .status(let kind, let status): statuses.removeAll { $0.0 == kind }; statuses.append((kind, status))
+            case .changed(let more): changes.add(more)
+            case .progress(let now): progress = .some(now)
+            }
+            return give()
+        }?()
+    }
+    func close() { lock.withLock { () -> (() -> Void)? in isClosed = true; return give() }?() }
+
+    /// The next event, or nil once closed.
+    func next() async -> PictureEvent? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let earlier: (() -> Void)? = lock.withLock {
+                    let old = waiter
+                    waiter = continuation
+                    let give = give()
+                    return old == nil ? give : { old?.resume(returning: nil); give?() }
+                }
+                earlier?()
+                if Task.isCancelled { stop() }
+            }
+        } onCancel: { stop() }
+    }
+    private func stop() { lock.withLock { defer { waiter = nil }; return waiter }?.resume(returning: nil) }
+
+    /// Under the lock; what it returns is called outside it.
+    private func give() -> (() -> Void)? {
+        guard let waiter else { return nil }
+        let event: PictureEvent
+        if !statuses.isEmpty { let (kind, status) = statuses.removeFirst(); event = .status(kind, status) }
+        else if !changes.isEmpty { event = .changed(changes); changes = PictureChanges() }
+        else if let now = progress { event = .progress(now); progress = nil }
+        else if isClosed { self.waiter = nil; return { waiter.resume(returning: nil) } }
+        else { return nil }
+        self.waiter = nil
+        return { waiter.resume(returning: event) }
+    }
+}
+
+/// The provider pictures of one open book: their states, the previews on their way, and what changes in their libraries.
+/// The book's session makes one, gives it the pictures of photos.json with `open`, and follows `events`. Loading never
+/// waits for a preview: what is stored is shown at once and the rest comes in the background.
+actor BookPictures {
+    struct Pace: Sendable {
+        /// Changes are looked at once their library was quiet for this time, or after `most`: Photos reports one edit in
+        /// several steps, and a sync of the library reports hundreds.
+        var quiet: Duration = .milliseconds(300)
+        var most: Duration = .seconds(2)
+        /// Between two `changed` events, and between two `progress` ones.
+        var events: Duration = .milliseconds(250)
+    }
+
+    private let providers: [PictureProviderKind: any PictureProvider]
+    private let facts: PictureFactStore
+    private let fetch: PictureFetch
+    private let pace: Pace
+    private let mailbox = PictureMailbox()
+
+    private var pictures: [String: PictureReference] = [:]
+    private(set) var states: [String: PictureState] = [:]
+    private var watches: [PictureProviderKind: (pictures: Set<PictureReference>, watch: PictureWatch)] = [:]
+    private var isClosed = false
+
+    /// The previews asked for, by content: one that could not be had is not asked for again until its content moves, its
+    /// library reports it or the user retries. One whose library was out of reach is, with the next look.
+    private struct Asked { var key: String; var problem: PictureProblem? }
+    private var asked: [String: Asked] = [:]
+    private var queued: [PictureProviderKind: [String: PictureFetch.Wanted]] = [:]
+    private var workers: [PictureProviderKind: Task<Void, Never>] = [:]
+    private var progress: [PictureProviderKind: PictureProgress] = [:]
+
+    private var reported: [PictureProviderKind: Set<String>] = [:]
+    private var reportedSince: [PictureProviderKind: ContinuousClock.Instant] = [:]
+    private var looks: [PictureProviderKind: Task<Void, Never>] = [:]
+
+    private var changes = PictureChanges()
+    private var isEditing = false
+    private var flush: Task<Void, Never>?
+    private var lastFlush: ContinuousClock.Instant?
+    private var progressFlush: Task<Void, Never>?
+
+    init(providers: [any PictureProvider], store: PicturePreviewStore, facts: PictureFactStore, staging: URL, pace: Pace = Pace()) {
+        self.providers = Dictionary(providers.map { ($0.kind, $0) }, uniquingKeysWith: { $1 })
+        self.facts = facts
+        self.fetch = PictureFetch(store: store, facts: facts, staging: staging)
+        self.pace = pace
+    }
+
+    /// What happens, coalesced. For one consumer.
+    nonisolated var events: AsyncStream<PictureEvent> { AsyncStream { [mailbox] in await mailbox.next() } }
+
+    // MARK: The book
+
+    /// The provider pictures of the book, all of them, on opening and whenever its photos change. Returns how each is
+    /// shown now; missing previews then come in the background.
+    @discardableResult
+    func open(_ all: [PictureReference]) async -> [String: PictureState] {
+        guard !isClosed else { return [:] }
+        pictures = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        states = states.filter { pictures[$0.key] != nil }
+        asked = asked.filter { pictures[$0.key] != nil }
+        for kind in queued.keys { queued[kind] = queued[kind]?.filter { pictures[$0.key] != nil } }
+        // Watched before it is looked at: a change in between is reported.
+        watch()
+        await look(Set(pictures.keys), tell: false)
+        return states
+    }
+
+    /// Asks again for previews that could not be had: all, or these.
+    func retry(_ ids: Set<String>? = nil) async {
+        for id in ids ?? Set(asked.keys) where asked[id]?.problem != nil { asked[id] = nil }
+        await look(ids ?? Set(pictures.keys))
+    }
+
+    /// Fetches these anew, whatever is stored: the user's Refresh.
+    func refresh(_ ids: Set<String>) async {
+        await look(ids, again: true)
+    }
+
+    /// While the user drags or types, pages stay as they are: changes are told when they are done.
+    func setEditing(_ editing: Bool) {
+        isEditing = editing
+        if !editing { scheduleFlush() }
+    }
+
+    func close() async {
+        isClosed = true
+        for (_, own) in watches { own.watch.cancel() }
+        watches = [:]
+        let running = Array(workers.values) + Array(looks.values)
+        for task in running + [flush, progressFlush].compactMap({ $0 }) { task.cancel() }
+        mailbox.close()
+        for task in running { await task.value }
+    }
+
+    /// Returns when no preview is on its way and no change waits to be looked at.
+    func settle() async {
+        while let task = looks.values.first ?? workers.values.first { await task.value }
+    }
+
+    // MARK: Looking
+
+    private func look(_ ids: Set<String>, again: Bool = false, tell: Bool = true) async {
+        for kind in PictureProviderKind.allCases {
+            let own = ids.compactMap { pictures[$0] }.filter { $0.locator.provider == kind }.sorted { $0.id < $1.id }.map { picture in
+                var picture = picture
+                picture.known = facts.fact(picture.id)?.revisions
+                return picture
+            }
+            guard !own.isEmpty else { continue }
+            guard let provider = providers[kind] else {
+                for picture in own { set(picture.id, .unavailable(PictureProblem(state: .unreadable, text: "This picture’s library is not supported here."), fact: facts.fact(picture.id)), kind, tell: tell) }
+                continue
+            }
+            let observed = await provider.observe(own)
+            guard !isClosed else { return }
+            // The book may have changed meanwhile.
+            let still = zip(own, observed).filter { pictures[$0.0.id]?.locator == $0.0.locator }
+            let result = fetch.look(still.map(\.0), still.map(\.1), again: again)
+            let wanted = Dictionary(result.wanted.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+            for (id, state) in result.states {
+                // Only the user takes back what the user asked for.
+                let refresh = queued[kind]?[id].map(\.isRefresh) ?? false
+                guard var want = wanted[id] else {
+                    if !refresh { asked[id] = nil; queued[kind]?[id] = nil }
+                    set(id, state, kind, tell: tell)
+                    continue
+                }
+                if refresh { want = want.refreshed }
+                if !again, let earlier = asked[id], earlier.key == want.contentKey {
+                    set(id, earlier.problem.map { failed(id, state, $0) } ?? state, kind, tell: tell)
+                } else {
+                    asked[id] = Asked(key: want.contentKey)
+                    queued[kind, default: [:]][id] = want
+                    set(id, state, kind, tell: tell)
+                }
+            }
+            startWorker(kind)
+        }
+    }
+
+    /// The state of a picture whose preview was asked for in vain: not on its way any more.
+    private func failed(_ id: String, _ state: PictureState, _ problem: PictureProblem) -> PictureState {
+        switch state {
+        case .shown(var shown): shown.problem = problem.text; return .shown(shown)
+        case .pending: return .unavailable(problem, fact: facts.fact(id))
+        case .unavailable: return state
+        }
+    }
+
+    private func set(_ id: String, _ state: PictureState, _ kind: PictureProviderKind, tell: Bool = true) {
+        guard pictures[id] != nil else { return }
+        let before = states[id]
+        var state = state
+        if case .shown(var shown) = state { shown.isRedrawn = false; state = .shown(shown) }
+        states[id] = state
+        guard tell else { return }
+        let change = PictureChanges.of(id, from: before, to: state, provider: kind)
+        if !change.isEmpty { changes.add(change); scheduleFlush() }
+    }
+
+    // MARK: Previews
+
+    /// One fetch at a time for each library, which bounds what it is asked for at once itself.
+    private func startWorker(_ kind: PictureProviderKind) {
+        guard workers[kind] == nil, !isClosed, queued[kind]?.isEmpty == false, let provider = providers[kind] else { return }
+        workers[kind] = Task(priority: .utility) {
+            while let wanted = self.take(kind) { await self.work(wanted, provider, kind) }
+        }
+    }
+
+    private func take(_ kind: PictureProviderKind) -> [PictureFetch.Wanted]? {
+        guard !isClosed, let next = queued[kind], !next.isEmpty else { workers[kind] = nil; return nil }
+        queued[kind] = nil
+        return next.values.sorted { $0.id < $1.id }
+    }
+
+    private func work(_ wanted: [PictureFetch.Wanted], _ provider: any PictureProvider, _ kind: PictureProviderKind) async {
+        progress[kind] = PictureProgress(done: 0, total: wanted.count)
+        tellProgress(now: true)
+        let keys = Dictionary(wanted.map { ($0.id, $0.contentKey) }, uniquingKeysWith: { $1 })
+        let (settled, continuation) = AsyncStream.makeStream(of: (String, PictureState, Int).self)
+        let fetching = Task(priority: .utility) { [fetch] in
+            defer { continuation.finish() }
+            _ = await fetch.fetch(wanted, from: provider) { id, state, done, _ in continuation.yield((id, state, done)) }
+        }
+        await withTaskCancellationHandler {
+            for await (id, state, done) in settled {
+                finished(id, state, key: keys[id], kind)
+                progress[kind]?.done = done
+                tellProgress(now: false)
+            }
+            await fetching.value
+        } onCancel: { fetching.cancel() }
+        progress[kind] = nil
+        tellProgress(now: true)
+    }
+
+    private func finished(_ id: String, _ state: PictureState, key: String?, _ kind: PictureProviderKind) {
+        guard !isClosed else { return }
+        // Its file is another one now, whatever becomes of the state below.
+        if case .shown(let shown) = state, shown.isRedrawn, pictures[id] != nil { changes.add(PictureChanges(pictures: [id], redrawn: [id])); scheduleFlush() }
+        guard queued[kind]?[id] == nil else { return }
+        if let own = asked[id] {
+            // Asked for again meanwhile, for other content: that one's answer counts.
+            guard own.key == key else { return }
+        } else {
+            // A look found this fetch's first preview already; a larger one that replaced it counts still.
+            guard case .shown(let shown) = state, shown.fact == facts.fact(id) else { return }
+        }
+        if let problem = state.problem, problem.state != .offline { asked[id]?.problem = problem } else { asked[id] = nil }
+        set(id, state, kind)
+    }
+
+    // MARK: Changes
+
+    private func watch() {
+        for (kind, provider) in providers {
+            let own = Set(pictures.values.filter { $0.locator.provider == kind })
+            if watches[kind]?.pictures == own { continue }
+            watches[kind]?.watch.cancel()
+            watches[kind] = own.isEmpty ? nil : (own, provider.watch(own.sorted { $0.id < $1.id }) { [weak self] event in
+                Task { await self?.heard(event, kind) }
+            })
+        }
+    }
+
+    private func heard(_ event: PictureProviderEvent, _ kind: PictureProviderKind) {
+        guard !isClosed else { return }
+        switch event {
+        case .status: mailbox.put(.status(kind, providers[kind]!.status))
+        case .changed(let ids):
+            reported[kind, default: []].formUnion(ids)
+            if reportedSince[kind] == nil { reportedSince[kind] = .now }
+            quietUntil[kind] = .now + pace.quiet
+            guard looks[kind] == nil else { return }
+            looks[kind] = Task { await self.lookWhenQuiet(kind) }
+        }
+    }
+    private var quietUntil: [PictureProviderKind: ContinuousClock.Instant] = [:]
+
+    private func lookWhenQuiet(_ kind: PictureProviderKind) async {
+        while !isClosed, let since = reportedSince[kind], let quiet = quietUntil[kind] {
+            let until = min(quiet, since + pace.most)
+            if until > .now { try? await Task.sleep(until: until, clock: .continuous); if Task.isCancelled { break }; continue }
+            let ids = reported.removeValue(forKey: kind) ?? []
+            reportedSince[kind] = nil
+            for id in ids where asked[id]?.problem != nil { asked[id] = nil }
+            await look(ids)
+        }
+        looks[kind] = nil
+    }
+
+    private func scheduleFlush() {
+        guard flush == nil, !isEditing, !isClosed, !changes.isEmpty else { return }
+        flush = Task {
+            if let last = self.lastFlush, last + self.pace.events > .now { try? await Task.sleep(until: last + self.pace.events, clock: .continuous) }
+            self.flush = nil
+            guard !Task.isCancelled, !self.isEditing, !self.changes.isEmpty else { return }
+            self.lastFlush = .now
+            let told = self.changes
+            self.changes = PictureChanges()
+            self.mailbox.put(.changed(told))
+        }
+    }
+
+    private func tellProgress(now: Bool) {
+        if !now {
+            guard progressFlush == nil else { return }
+            progressFlush = Task {
+                try? await Task.sleep(for: self.pace.events)
+                if !Task.isCancelled { self.progressFlush = nil; self.tellProgress(now: true) }
+            }
+            return
+        }
+        progressFlush?.cancel()
+        progressFlush = nil
+        let all = progress.values.reduce(PictureProgress(done: 0, total: 0)) { PictureProgress(done: $0.done + $1.done, total: $0.total + $1.total) }
+        mailbox.put(.progress(all.total == 0 ? nil : all))
+    }
+}

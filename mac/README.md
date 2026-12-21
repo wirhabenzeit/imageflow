@@ -268,6 +268,103 @@ as files, never as bytes on the protocol.
   (also only with test control) keeps the service's state out of the real user folder. `checks/photos.mjs` drives the
   four access scenarios. No automated check reads the real library; the PhotoKit path is tried by hand.
 
+## Pictures in Swift (not used by the app yet)
+
+`Sources/Pictures/` (target `ImageFlowPictures`) does in Swift what the document service does today for pictures that are
+not files, and makes the editor's renditions. The app does not use it: `mac/build.sh` does not compile it. Tests:
+`swift test --package-path mac --filter PicturesTests`.
+
+| Part | Replaces |
+| --- | --- |
+| `PictureProvider`: `PhotosProvider` (over `PhotosLibraryPort`), `LightroomProvider` (over `LightroomListener`) | `desktop/source-provider.ts`, `desktop/providers/`, `desktop/lightroom/bridge.ts` and `protocol.ts`, `desktop/place-zones.ts` |
+| `PicturePreviewStore`, `PicturePreview` | `desktop/proxy-store.ts`, `compactPreview` |
+| `PictureFetch`, `BookPictures` | `desktop/provided-photos.ts`, `desktop/preview-requests.ts`, the reloads of `mac/service/backend.ts` |
+| `PictureRenditions` | `desktop/photos.ts` (thumbnails and screen previews), `desktop/rendition-cache.ts` |
+
+**What stays as it is**, because users' books and Lightroom's plugin have it: the locators in `photos.json`; the entries of
+`assets-meta.json`, fields of a newer version included; the revisions, letter for letter (one that came out differently
+would fetch every preview of every book again); the plugin protocol; the preview store
+(`<userData>/Cache/proxies/<digest>-preview-v1.(jpg|png)`, 1 GB, least recently used first); and the names and keys of
+renditions (`<userData>/Cache/renditions`, 512 MB), so thumbnails made by Electron are used. `Tests/PicturesTests/Fixtures`
+holds what the Electron app's own code wrote; `node mac/Tests/PicturesTests/Fixtures/make.mjs` writes it again.
+
+**`BookPictures`** is the part a book's session uses. `open(pictures)` returns how each is shown now and fetches missing
+previews in the background, one fetch per library (4 pictures at once from Photos, jobs of 24 from Lightroom, 8
+compressions). `events` is one stream of status, changes and progress; what a busy consumer has not taken is merged.
+Reports of a library are looked at once it was quiet for 0.3 s, or after 2 s. While `setEditing(true)`, changes wait.
+The facts are kept by whoever implements `PictureFactStore`. A picture in `redrawn` has another preview, perhaps under the
+digest it had: ask `PictureRenditions` for it again.
+
+Nothing waits for ever: a picture from Photos is given up after 60 s without progress and asked for with the next look; a
+place's time zone has 15 s, in the background, and arrives as a change; a connection without a request is closed after
+10 s; and a listener that fails starts again with a new port and token.
+
+### What a digest means (#587)
+
+**The digest of a picture without a file is the name of its preview, not a checksum.** It is made once, from the bytes of
+the first preview stored of new content. After that it is looked up and compared with other digests, never computed again
+from a stored file. Whether a picture changed is told by its library's content revision, which no encoder influences.
+
+1. The preview is stored and the content revision is the recorded one: digest and preview stay, whoever made them.
+2. The content revision is the recorded one but the preview is gone (pruned, or not synced): the new one is stored under
+   the recorded digest.
+3. The content revision moved, or the user chose Refresh: a new preview, named by its own bytes.
+
+So the first time an updated Mac opens a book whose previews Electron made, nothing is fetched, recorded or uploaded for
+them; only edits from then on make previews with ImageIO. When two updated Macs sync that book, both hold the same
+digests and there is nothing to send. An edit in a shared library reaches both, each makes its own preview, and their
+digests may differ. **Sync must call `PictureDigest.sameContent` before the native app syncs**, to see that both facts are
+of the same content and take the other Mac's. Sync checks downloaded bytes against their own SHA-256 beside the digest, which stays right.
+
+Two costs. A preview remade under rule 2 does not have the bytes a snapshot recorded: should the remote lose that
+preview, this Mac cannot put it back as it was, and its next push uploads its own. And an edit that moves the content
+revision but no pixel counts as a change once, where Electron, comparing its own bytes, saw none.
+
+**A "relink" that points a photo ID at another asset must remove its fact.** With the same revision (which holds only the
+last edit, the size and the caption, for Photos), another photo would keep the old one's preview, and one remade under
+rule 2 would put the new photo's pixels under the old digest.
+
+**The 1 GB limit of the store can evict previews of a large book.** The one real store looked at holds 1.0 GB already.
+What is evicted is fetched again, under rule 2, where its library can be reached.
+
+ImageIO's quality 0.5 is about mozjpeg's 82: on 51 photos of a real book at 700 px, 33.2 dB to 32.6 at 9% more bytes.
+
+CMYK originals convert to slightly different colours than Electron's, as ColorSync does it here.
+
+### Thumbnails of the asset strip (#614)
+
+`PictureRenditions.thumbnails` hands out what is on disk at once and makes the rest 8 at a time (fewer on a small Mac).
+On a real preview store of 3,801 previews (1 GB, in the system's file cache; Apple M6, release build):
+
+| At a time | None made yet | All made |
+| --- | --- | --- |
+| 1 | 27.3 s (7.2 ms each) | 0.18 s |
+| 4 | 6.8 s (1.8 ms each) | 0.17 s |
+| 8 | 4.2 s (1.1 ms each) | 0.18 s |
+
+For the 1,193 pictures of #614 that is about 1.3 s once and 0.06 s from then on. They take 20 KB each. To measure again:
+`IMAGEFLOW_REAL_PROXIES=<copy of a store> swift test --package-path mac -c release -Xswiftc -enable-testing --filter PicturesMeasurements`.
+
+### Print and export
+
+Print renditions (`-export`) are not made here. To give the same print as today, a Swift version needs what sharp does:
+orientation from EXIF; conversion to sRGB with lcms, with the intent and black point
+sharp sets (ColorSync's result may differ); the box's mirror, then its turn; reduction to the placement's width with libvips' lanczos3,
+never enlarging; JPEG at quality 95 with 4:4:4 chroma, or PNG with transparency; and an untagged, upright sRGB JPEG passed
+through unchanged. HEIC is decoded by macOS already, at twice the size needed. ImageIO has neither that kernel nor a
+choice of chroma sampling, so either libvips is linked, or a comparison of printed pages decides that vImage is good
+enough.
+
+### To use it in the app
+
+Add the folder to `mac/build.sh`; implement `PictureFactStore` over the session's `assets-meta.json`; make one
+`PhotosProvider` over `PhotosLibraries.shared` and one `LightroomListener`
+(`~/Library/Application Support/ImageFlow/lightroom-bridge.json`) for the app; call `checkStatus()` when the app becomes
+active; hand `PictureRenditions.thumbnails` to the strip; prune both caches at start; take `sameContent` into
+sync first.
+Installing and updating the plugin, starting Lightroom, the import dialogs and copies of originals (`desktop/materialized-photos.ts`)
+are still Electron's and the service's.
+
 ## When the document service stops
 
 A document service that ends by itself (a crash, a memory kill, a signal) no longer ends the window. The window starts a

@@ -1,0 +1,78 @@
+import CoreLocation
+import Foundation
+
+/// The offset of a capture time that has none, from the place the picture was taken (API-020): a drone's, read through
+/// Lightroom Classic. The rules of desktop/place-zones.ts: a zone is asked once per cell of about 10 km, a failed lookup
+/// is not kept, and after one none is asked for five minutes. Unlike there, nothing waits for a lookup: `placed` uses what
+/// is known, and `look` asks for the rest.
+final class PlaceZones: @unchecked Sendable {
+    enum Answer: Sendable { case zone(TimeZone), none, unknown }
+    typealias Lookup = @Sendable (_ latitude: Double, _ longitude: Double) async -> Answer
+
+    private let lookup: Lookup
+    private let pause: TimeInterval
+    private let timeout: Duration
+    private let lock = NSLock()
+    private var zones: [String: Answer] = [:]
+    private var asking: [String: Task<Void, Never>] = [:]
+    private var failed: Date?
+
+    init(pause: TimeInterval = 300, timeout: Duration = .seconds(15), lookup: @escaping Lookup) { self.lookup = lookup; self.pause = pause; self.timeout = timeout }
+
+    /// The place of facts that lack an offset only a place can tell.
+    private static func place(_ facts: PictureFacts) -> (cell: String, latitude: Double, longitude: Double)? {
+        guard let captured = facts.captured, captured.offset == nil, let latitude = facts.latitude, let longitude = facts.longitude else { return nil }
+        return (String(format: "%.1f,%.1f", latitude, longitude), latitude, longitude)
+    }
+
+    /// With the offset of its place where that is known. `isUnknown` where it has yet to be asked.
+    func placed(_ facts: PictureFacts) -> (facts: PictureFacts, isUnknown: Bool) {
+        guard let place = Self.place(facts) else { return (facts, false) }
+        guard let answer = lock.withLock({ zones[place.cell] }) else { return (facts, true) }
+        guard case .zone(let zone) = answer, let offset = Self.offset(of: zone, atWallTime: facts.captured!.dateTime) else { return (facts, false) }
+        var placed = facts
+        placed.captured?.offset = offset
+        return (placed, false)
+    }
+
+    /// Asks for the places of these, one after the other, and tells which of them have an offset now.
+    func look(_ pictures: [(id: String, facts: PictureFacts)]) async -> Set<String> {
+        for (_, facts) in pictures {
+            guard let place = Self.place(facts) else { continue }
+            await lock.withLock { () -> Task<Void, Never>? in
+                if let own = asking[place.cell] { return own }
+                if zones[place.cell] != nil || failed.map({ Date().timeIntervalSince($0) < pause }) == true { return nil }
+                let own = Task { await ask(place) }
+                asking[place.cell] = own
+                return own
+            }?.value
+        }
+        return Set(pictures.filter { placed($0.facts).facts.captured?.offset != nil }.map(\.id))
+    }
+
+    private func ask(_ place: (cell: String, latitude: Double, longitude: Double)) async {
+        let answer = (try? await withPictureDeadline(timeout) { [lookup] _ in await lookup(place.latitude, place.longitude) }) ?? .unknown
+        lock.withLock {
+            asking[place.cell] = nil
+            if case .unknown = answer { failed = Date() } else { zones[place.cell] = answer }
+        }
+    }
+
+    /// At the instant the wall clock shows `dateTime`, so a time just after a change of summer time has the offset after it.
+    static func offset(of zone: TimeZone, atWallTime dateTime: String) -> String? {
+        guard let wall = ISO8601DateFormatter().date(from: dateTime + "Z") else { return nil }
+        let first = zone.secondsFromGMT(for: wall)
+        let minutes = zone.secondsFromGMT(for: wall.addingTimeInterval(-Double(first))) / 60
+        return String(format: "%@%02d:%02d", minutes < 0 ? "-" : "+", abs(minutes) / 60, abs(minutes) % 60)
+    }
+
+    /// Apple's geocoder: it needs the network and no permission. No test runs it.
+    static let geocoder: Lookup = { latitude, longitude in
+        let geocoder = CLGeocoder()
+        return await withTaskCancellationHandler {
+            do { return try await geocoder.reverseGeocodeLocation(CLLocation(latitude: latitude, longitude: longitude)).first?.timeZone.map(Answer.zone) ?? Answer.none }
+            catch let error as CLError where error.code == .geocodeFoundNoResult { return .none }
+            catch { return .unknown }
+        } onCancel: { geocoder.cancelGeocode() }
+    }
+}
