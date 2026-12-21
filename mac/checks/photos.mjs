@@ -138,7 +138,7 @@ const shown = state => pictures.every(({ id }) =>
   state.sourceStates[id] === 'available' && state.thumbnails[id] && !state.sourcePending[id]
   && (state.tileThumbnails[id] === undefined || state.tileThumbnails[id] === 'loaded'));
 
-// `node mac/checks/photos.mjs denied` runs one of the scenarios: authorized, denied, asks, refused.
+// `node mac/checks/photos.mjs denied` runs one of the scenarios: authorized, editing, denied, asks, refused.
 const only = name => !process.argv[2] || process.argv[2] === name;
 
 try {
@@ -188,6 +188,37 @@ try {
       const revoked = await app.until('the strip to say there is no access', () => app.assets(), s => pictures.every(({ id }) => s.sourceStates[id] === 'denied'));
       for (const { id } of pictures) assert.equal(revoked.sourceProblems[id], NO_ACCESS);
       console.error('Authorized: the service that started again drew the pictures and heard of the revoked access.');
+      await app.quit();
+    } finally { await app.finish(); }
+  }
+
+  // 1b. Editing: the page says the user is editing (an open inline editor), the app tells the service, and tells it
+  // again when the editing ends. The service's holding back of reloads meanwhile is tested in
+  // tests/mac-service-provided-photos.test.ts.
+  if (only('editing')) {
+    const app = await launch('editing', fixture('authorized'));
+    try {
+      const book = await app.settled();
+      await app.until('the Photos pictures in the strip', () => app.assets(), shown);
+      const COAST = book.ids.indexOf('coast');
+      await app.request({ cmd: 'sidebar', op: 'select', sheet: COAST });
+      await app.settled();
+      const inspector = (op, args) => app.request({ cmd: 'inspector', op, ...args });
+      const form = await app.until('the coast inspector', () => inspector('state'),
+        value => value.sheet === COAST && value.contents?.some(item => item.kind === 'text' && item.label === 'Heading') && !value.busy);
+      assert.equal((await app.photos()).editingReported, false, 'nothing is being edited yet');
+      await inspector('selectContent', { id: form.contents.find(item => item.kind === 'text' && item.label === 'Heading').id });
+      const pageSays = async () => JSON.parse((await app.request({ cmd: 'eval', script: 'JSON.stringify(window.__imageflowEditing || false)' })).result);
+      await app.until('the page to say the user is editing', pageSays, value => value !== false, 30000);
+      await app.until('the service to be told', () => app.photos(), now => now.editingReported === true, 30000);
+      // The editor's bar discards it (asked again until the page has closed it, as the first ask may come before the editor is up).
+      await app.until('the page to say the editing is over', async () => {
+        await app.request({ cmd: 'eval', script: 'JSON.stringify(window.__imageflowEditBar && window.__imageflowEditBar.action("discard"))' });
+        await sleep(400);
+        return pageSays();
+      }, value => value === false, 30000);
+      await app.until('the service to be told it is over', () => app.photos(), now => now.editingReported === false, 30000);
+      console.error('Editing: the page reported the open inline editor, and the app told the service when it began and ended.');
       await app.quit();
     } finally { await app.finish(); }
   }

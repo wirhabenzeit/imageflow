@@ -71,7 +71,7 @@ async function connect(handlers: Handlers, { access = 'authorized' }: { access?:
       } finally { running.delete(message.id!); }
     })();
   }, {
-    openBackend: async (_app, photos) => { library = photos; return backend; },
+    openBackend: async (_app, _trust, photos) => { library = photos; return backend; },
     startEditor: async () => ({ url: 'http://editor/', cookieName: 'session', origins: { render: 'http://render' }, ready: async () => {},
       select: async () => {}, reload: async () => {}, finish: async () => ({ sheet: 0 }), close: () => {} }),
   });

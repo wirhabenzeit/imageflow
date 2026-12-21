@@ -33,6 +33,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     // A reused browser may answer an old poll after another spread has opened.
     private var editSession = 0
     private var editBarVersion = -1
+    /// Whether the service was last told that the user is editing in the page, and which service (a new one knows nothing).
+    private(set) var reportedEditing: (service: ObjectIdentifier, active: Bool)?
     private(set) var editBarState: EditBarState = .none
     private var assetStripHeight: NSLayoutConstraint!
     /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
@@ -267,6 +269,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         editBar.apply(.none)
         inspector?.updateEditBarState(.none)
         statusBar.setSelectionHint(false)
+        reportEditing(false)
+    }
+
+    /// Tells the service whether the user is editing in the page (an open editor, typing, a drag): it holds back the
+    /// reloads that arriving previews cause meanwhile, and makes one when the editing ends (`editing`).
+    func reportEditing(_ active: Bool) {
+        let id = ObjectIdentifier(service)
+        let before = reportedEditing.map { $0.service == id && $0.active } ?? false
+        guard active != before else { return }
+        reportedEditing = (id, active)
+        _ = service.send(EditingRequest(active: active)) { _ in }
     }
 
     /// The status line's editing hint shows only while the editor is live and nothing in it is selected.
@@ -279,6 +292,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if presentation.isRevealing { return }
         let session = editSession
         guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else {
+            reportEditing(false)
             if editBarVersion != -1 {
                 editBarVersion = -1
                 editBarState = .none
@@ -287,6 +301,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
             return
         }
+        if let editing = try? await engine.evaluate(browser, "window.__imageflowEditing ? '1' : ''"),
+           !Task.isCancelled, session == editSession { reportEditing(editing == "1") }
         guard let raw = try? await engine.evaluate(
             browser,
             "window.__imageflowEditBar ? JSON.stringify(window.__imageflowEditBar.getState()) : ''"
@@ -694,13 +710,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                        detail: "To use these photos anyway, export them from Photos (File → Export) and import the files.")
             return
         }
-        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
-        case .authorized:
+        // Through the app's Photos library (PhotosBridge), so that an answer to the system prompt reaches the document
+        // service as the library's status: the pictures imported here do not show as unreadable.
+        let library = service.photos?.library
+        switch library?.status ?? "unsupported-build" {
+        case "authorized":
             showPhotosPicker()
-        case .notDetermined:
+        case "notDetermined":
             // The system prompt names this app; the answer re-enters with the picker.
-            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.importFromPhotos() }
+            Task { @MainActor [weak self] in
+                // Asked once: an answer other than "not yet" re-enters, so this cannot loop on a library that stays unasked.
+                if let answer = await library?.requestAccess(), answer != "notDetermined" { self?.importFromPhotos() }
             }
         default:
             alertSheet("ImageFlow may not read the Photos library, so it cannot link photos from it.",

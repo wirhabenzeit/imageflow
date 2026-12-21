@@ -2537,6 +2537,15 @@ export function App() {
   });
   const menuKey = JSON.stringify(menuState);
   useEffect(() => { void api?.setBookMenuState(menuState); }, [api, menuKey]);
+  // What the native Mac shell asks of the page, to hold back reloads for previews that would throw away what the user is
+  // doing (the Electron session reads the same from the menu state): an open editor (inline text, crop, element, parameter)
+  // or a drag of a spread. Not `textEditing`: it follows focus events, which an editor that closes while it holds the
+  // focus does not send, so it can stay set with nothing left to protect.
+  const userEditing = activeEditor?.label ?? (reorder.dragging ? 'a drag' : '');
+  useEffect(() => {
+    if (!embeddedMode) return;
+    (window as unknown as { __imageflowEditing?: string }).__imageflowEditing = userEditing;
+  }, [userEditing]);
   // An agent's save beside an open editor leaves the toolbar as it was: Undo, Redo, Export and Book settings wait for
   // it (agentSettled), so they need not grey out and back with every save (F-042). The menus still refuse meanwhile.
   const quietAgent = agentWorking === 'beside' || agentRendering;

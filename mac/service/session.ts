@@ -25,7 +25,7 @@ export { readLines } from './channel';
 type Backend = Awaited<ReturnType<typeof createNodeBackend>>;
 /** What the session needs of one book's backend. */
 export type SessionBackend = Pick<Backend, 'handle' | 'bookFolder' | 'call' | 'setJobListener' | 'previewPage' | 'close'>
-  & Partial<Pick<Backend, 'photosAccessChanged'>>;
+  & Partial<Pick<Backend, 'photosAccessChanged' | 'editingChanged'>>;
 /** What it needs of the embedded editor's server (editor-server.mjs). */
 export type SessionEditor = {
   url: string;
@@ -475,6 +475,10 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     // these start (an image request's progress, a changed status that lets it read photos).
     async photosStatus({ status }) {
       if (photos?.statusChanged(status)) backend?.photosAccessChanged?.();
+      return {};
+    },
+    async editing({ active }) {
+      backend?.editingChanged?.(active);
       return {};
     },
     async photosChanged({ locals }) {

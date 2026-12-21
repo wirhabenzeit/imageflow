@@ -220,7 +220,7 @@ final class TestControl {
         var value: [String: Any] = [
             "status": bridge.status, "fake": fake != nil, "answered": activity.answered, "cancelled": activity.cancelled,
             "tracked": activity.tracked, "generation": activity.generation, "statusesSent": activity.statusesSent,
-            "changesSent": activity.changesSent,
+            "changesSent": activity.changesSent, "editingReported": book.reportedEditing?.active ?? false,
         ]
         if let fake {
             value["requestAccessCalls"] = fake.requestAccessCalls

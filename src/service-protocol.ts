@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 6;
+export const protocolVersion = 7;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -387,6 +387,7 @@ const photosIdentifiers = named('PhotosIdentifiers', z.object({ identifiers: z.a
 const photosFactsResult = named('PhotosFactsResult', z.object({ facts: z.array(photosFact.nullable()) }));
 const photosImageResult = named('PhotosImageResult', z.object({ width: int, height: int }));
 const photosDone = named('PhotosDone', z.object({}));
+const editingDone = named('EditingDone', z.object({}));
 
 // Hidden pages: the app's browser engine runs template code for the service, in pages that are never shown.
 const hiddenPageReply = named('HiddenPageReply', z.object({
@@ -505,6 +506,10 @@ export const serviceOperations = {
    * With `upload` the page sends a picture for the picture cache: a file the app wrote in the service's folder (the
    * `printFolder` of `hello`), which the app removes once answered; `type` is its content type. */
   pageResource: withoutBook({ page: string, url: string, upload: string.optional(), type: string.optional() }, pageResource),
+  /** Whether the user is editing in the page (inline text, crop or element editor, a parameter popover, a drag): a reload
+   * of the page throws that away, so the service holds back the reloads that previews arriving cause, and makes one
+   * when the editing ends. The app tells it when this changes, and with `false` when the page goes. */
+  editing: withoutBook({ active: z.boolean() }, editingDone),
   /** The app's access to the Photos library changed (the user answered the system prompt). */
   photosStatus: withoutBook({ status: photosAccess }, photosDone),
   /** Photos among those the service asked the app to track (`photosTrack`) changed in the library; `*` stands for all. */

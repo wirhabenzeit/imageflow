@@ -101,6 +101,44 @@ test('a Lightroom plugin that connects after the book loaded brings its pictures
   void work;
 });
 
+test('previews that arrive while the user is editing do not reload the book; it loads once when the editing ends', nightly, async (t) => {
+  const { folder, userData } = await bookWith(t, {
+    lr1: lightroomLocator.write({ provider: 'lightroom', catalog: catalogId, uuid: uuid(1), name: 'DSC_0001.ARW' }),
+    lr2: lightroomLocator.write({ provider: 'lightroom', catalog: catalogId, uuid: uuid(2) }),
+  });
+  const backend = await createNodeBackend({ userData, book: '', edit: folder, templates });
+  t.after(() => backend.close());
+  const events = await listen(backend);
+  // The page holds a crop, an inline editor or a drag: the app has told the service so.
+  backend.editingChanged!(true);
+  const plugin = new FakeLightroom(join(userData, 'lightroom-bridge.json'), '1.1.0');
+  plugin.add(1, { title: 'Harbour', color: '#ff0000' });
+  plugin.add(2, { title: 'Ridge', color: '#0000ff' });
+  t.after(() => plugin.quit(true));
+  await plugin.connect();
+  // The previews are fetched (the fetch says it has no more), and still no reload came: the page was left alone, long
+  // after the quiet reload's delay.
+  await until(async () => events.some((event) => event.kind === 'previewProgress' && event.total) &&
+    events.some((event) => event.kind === 'previewProgress' && event.total === undefined) && true, 'the previews to be fetched');
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal(events.some((event) => event.kind === 'bookChanged'), false, 'no reload while the user edits');
+  assert.equal(photo(await assetsOf(backend), 'lr1')!.sourceState, 'offline', 'the book on show is the one the editing began in');
+  // Editing over: one reload brings the pictures in.
+  backend.editingChanged!(false);
+  const after = await until(async () => {
+    const assets = await assetsOf(backend);
+    return photo(assets, 'lr1')?.sourceState === 'available' && photo(assets, 'lr2')?.sourceState === 'available' && assets;
+  }, 'the pictures after the editing');
+  assert.ok(photo(after, 'lr1')!.thumbnailPath);
+  assert.ok(events.some((event) => event.kind === 'bookChanged' && 'value' in event.change), 'the app was told the book loaded again');
+  // Nothing was held that did not need to be: ending an edit with nothing held reloads nothing.
+  const reloads = events.filter((event) => event.kind === 'bookChanged' && 'value' in event.change).length;
+  backend.editingChanged!(true);
+  backend.editingChanged!(false);
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.equal(events.filter((event) => event.kind === 'bookChanged' && 'value' in event.change).length, reloads);
+});
+
 test('previews stored before are found while the provider is away, and the pictures are drawn offline', nightly, async (t) => {
   const { folder, userData } = await bookWith(t, {
     lr1: lightroomLocator.write({ provider: 'lightroom', catalog: catalogId, uuid: uuid(1), name: 'DSC_0001.ARW' }),

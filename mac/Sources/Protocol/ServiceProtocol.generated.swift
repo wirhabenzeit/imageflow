@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 6
+    static let version = 7
 }
 
 struct BookHistory: Codable, Equatable {
@@ -477,6 +477,9 @@ struct PhotosImageResult: Codable, Equatable {
 struct PhotosDone: Codable, Equatable {
 }
 
+struct EditingDone: Codable, Equatable {
+}
+
 struct HiddenPageReply: Codable, Equatable {
     var value: String? = nil
     var failure: String? = nil
@@ -913,6 +916,13 @@ struct PageResourceRequest: ServiceRequest {
     let url: String
     var upload: String? = nil
     var type: String? = nil
+}
+
+struct EditingRequest: ServiceRequest {
+    typealias Reply = EditingDone
+    static let operation = "editing"
+    static let concernsBook = false
+    let active: Bool
 }
 
 struct PhotosStatusRequest: ServiceRequest {

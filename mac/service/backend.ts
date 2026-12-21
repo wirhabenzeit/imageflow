@@ -492,7 +492,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     const problem = 'Preview unavailable: ' + errorMessage(error);
     previewRequests.finish(ids, () => ({ state: 'unreadable', problem }));
     publishOutsideChange({ error: errorMessage(error) });
-    if (!closed && ids.some((id) => session.book.sources?.['photo:' + id]?.pending)) { linkedChanges.add(providedChange); scheduleLinkedReload(); }
+    if (!closed && ids.some((id) => session.book.sources?.['photo:' + id]?.pending)) reloadProvided();
   }
   // The photos without a file among `ids`, by their provider.
   function providedRefs(ids: readonly string[]): Map<SourceProvider<Locator>, SourceRef<Locator>[]> {
@@ -522,7 +522,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         progress: (id, changed, done, count) => {
           previewRequests.settled(id, changed.problems?.get(id));
           fetch.progress(done, count);
-          if (!changed.reload.length || done === count || closed) return;
+          if (!changed.reload.length || done === count || closed || editingNow) return;
           if (Date.now() - last < previewReloadMs[Math.min(reloads, previewReloadMs.length - 1)]) return;
           reloads++; last = Date.now();
           showProvided(changed);
@@ -538,15 +538,28 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   const providedChange = '@photo/*';
   function showProvided(changes: ProvidedChanges) {
     if (changes.revised.length) session.inputs.providedChanged();
-    if (changes.reload.length) { linkedChanges.add(providedChange); scheduleLinkedReload(); }
+    if (changes.reload.length) reloadProvided();
+  }
+  // The user editing in the page (the app reports it, `editing`): a reload of the page throws away a crop, a move or an
+  // open inline editor (App.tsx `beginReload`), as Electron's session spares them (`textEditing || activeEditor`). What
+  // the photos changed waits, and the book loads once, when the editing ends.
+  let editingNow = false;
+  let heldProvided = false;
+  function reloadProvided() {
+    if (editingNow) { heldProvided = true; return; }
+    linkedChanges.add(providedChange);
+    scheduleLinkedReload();
+  }
+  function editingChanged(active: boolean) {
+    editingNow = active;
+    if (!active && heldProvided && !closed) { heldProvided = false; reloadProvided(); }
   }
   /** Access to the Photos library was given or taken (ADR 0013): the book's photos from Photos are read again, as
    *  Electron's `photosAccessGiven` does for every open book that holds some. */
   function photosAccessChanged() {
     if (closed || !sourceEntries(session.book).some((entry) => entry.kind === 'photo' && entry.locator.provider === 'photos')) return;
     retryPreviews();
-    linkedChanges.add(providedChange);
-    scheduleLinkedReload();
+    reloadProvided();
   }
   /** Retry asks again for previews that failed before. */
   function retryPreviews() { previewRequests.clear(); photoEpoch++; }
@@ -2451,6 +2464,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     /** The app's access to the Photos library changed (the user answered the system prompt): the photos from it are
      *  read again. */
     photosAccessChanged,
+    editingChanged,
 
     async call(method: string, args: unknown[]) {
       switch (method) {

@@ -129,7 +129,7 @@ node mac/checks/sidebar.mjs
 node mac/checks/previews.mjs
 node mac/checks/broken-template.mjs
 node mac/checks/service-restart.mjs
-node mac/checks/photos.mjs [authorized|denied|asks|refused]
+node mac/checks/photos.mjs [authorized|editing|denied|asks|refused]
 ```
 
 CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
@@ -247,7 +247,16 @@ as files, never as bytes on the protocol.
 - **Previews.** The service opens the preview store (`<userData>/Cache/proxies`, also for disposable copies) and, as the
   Electron app does, fetches the previews a book lacks in the background, reports them in a `previewProgress` event
   (status bar: "Loading previews n of m…"), and loads the book again as they arrive. Retry clears failed requests.
-  Pictures whose provider is not ready show a loading state in the strip (`sourcePending`).
+  Pictures whose provider is not ready show a loading state in the strip (`sourcePending`). While the user is editing
+  in the page (an open inline text, crop, element or parameter editor, or a spread being dragged: the page sets
+  `window.__imageflowEditing`, the app polls it with the edit bar and sends `editing` to the service), these reloads
+  wait, since a reload of the page throws the editing away; the book loads once when the editing ends.
+- **Import from Photos…** asks for access through the same library (`PhotosLibraries.shared`), so the answer to the
+  system prompt reaches the service as a status change, as for the open-time ask.
+- **The prompt names ImageFlow only when ImageFlow is the responsible app.** macOS asks the app that started the
+  process, so `node mac/run.mjs` starts the app through LaunchServices (`open -n -W`, with the environment passed by
+  `--env` and stdin, stdout and stderr through named pipes) instead of as a child of the terminal, which has no usage
+  description. The window checks in `mac/checks/` start the binary directly: they use the fake library.
 - **Testing without a library.** The app uses a fake library only with `IMAGEFLOW_TEST_CONTROL=1` and
   `IMAGEFLOW_FAKE_PHOTOS=<fixture>`; the `photos` test-control command changes its status. `IMAGEFLOW_SERVICE_USER_DATA`
   (also only with test control) keeps the service's state out of the real user folder. `checks/photos.mjs` drives the
