@@ -8,6 +8,8 @@
 //  2. The same book, "Trust This Book": the sites are allowed, the editor and the previews load again under a new
 //     revision, and the approvals and the trust mark are in the desktop app's store (`source-access`).
 //  3. The same book opened again asks nothing and has the sites from the first revision on.
+//     Every launch shares one preview cache (the on-disk previews a reopened book shows at once): the launch after trusting
+//     must not show the previews the untrusted launch drew, which have no map tiles.
 //  4. A disposable copy of that book (`IMAGEFLOW_BOOK`) is another folder: it asks again, and its answer is kept in its own
 //     workspace, so the desktop app's store holds exactly what it did and the copy's work folder takes the rest away.
 //
@@ -51,7 +53,7 @@ async function stored() {
 
 async function launch(label, { copy = false } = {}) {
   const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: join(home, 'tmp') + '/',
-    IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, label, 'cache') };
+    IMAGEFLOW_TEST_CONTROL: '1', IMAGEFLOW_PREVIEW_CACHE: join(dir, 'cache') };
   delete env.IMAGEFLOW_BOOK;
   delete env.IMAGEFLOW_EDIT;
   if (copy) env.IMAGEFLOW_BOOK = book;
@@ -138,6 +140,13 @@ async function question(app) {
   return asked;
 }
 
+/** How many sheets the launch took from the preview cache at its first pass. */
+const cached = (app) => {
+  const found = /Preview cache: (\d+) of (\d+) sheets cached/.exec(app.log());
+  assert.ok(found, 'the launch reported its preview cache\n' + app.log().slice(-2000));
+  return Number(found[1]);
+};
+
 const results = [];
 const note = (message) => { results.push(message); console.log(message); };
 
@@ -158,6 +167,7 @@ try {
   assert.deepEqual((await first.settled()).ids, shown.ids);
   assert.equal((await first.trust()).asking, false, 'it is not asked again');
   assert.equal((await stored()).text.includes('network:'), false, 'Not Now writes no approval');
+  assert.equal(cached(first), 0, 'the first launch has nothing cached');
   await first.quit();
   note('Not Now: the book opened and rendered under the sheet, no site was allowed and nothing was stored');
 
@@ -165,6 +175,7 @@ try {
   const second = await launch('second');
   await question(second);
   await second.settled('the book to open under the sheet');
+  assert.ok(cached(second) > 0, 'still untrusted, the book shows the previews the first launch drew');
   const unchanged = await second.frame();
   const revision = (await second.sidebar()).revision;
   await second.trust('answer', { trust: true });
@@ -183,6 +194,7 @@ try {
   // 3. Opened again --------------------------------------------------------------------------------------------------------
   const third = await launch('third');
   await third.settled('the book to open again');
+  assert.equal(cached(third), 0, 'trusted, the book does not show the previews drawn before it was: they have no map tiles');
   assert.deepEqual([...(await third.sites())].sort(), [...declared].sort(), 'the sites are allowed from the first revision');
   await sleep(3000);
   assert.equal((await third.trust()).asking, false, 'a trusted book asks nothing');

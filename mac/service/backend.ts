@@ -2742,8 +2742,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   }
 
   // The one question about the sites a template declares, asked of the app once the book is open (a session listens)
-  // and again only for other sites or another template: declining keeps the frames offline until the book opens again,
-  // as in Electron. Questions take turns; each decides afresh what is still pending.
+  // and again only for other sites or another template: declining keeps the frames offline until the book opens again.
+  // Electron asks again as well when an element editor opens; here the editor page's first render calls the same bridge
+  // and would ask right after a decline, so it does not. Questions take turns; each decides afresh what is still pending.
   const asked = new Set<string>();
   let questions: Promise<void> = Promise.resolve();
   function askAboutNetwork(book: OpenProject) {
@@ -2766,7 +2767,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       await serializedMutation(async () => {
         network.set(hash, declared);
         resetPictureScopes();
-        if (session.book.templateHash !== hash) return;
+        // The template changed while the sheet was up: the trust is the book's, so the template it has now is decided
+        // afresh, and the book shows what that allows.
+        if (session.book.templateHash !== hash) await prepareNetwork(session.book);
         activate(session.book);
         publishOutsideChange({ value: summary() });
       }).catch(() => { /* the service is closing */ });

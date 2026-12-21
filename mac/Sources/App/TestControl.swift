@@ -31,7 +31,7 @@ import ScreenCaptureKit
 ///                                       window says about them, and presses the banner's buttons (mac/checks/service-restart.mjs)
 ///   {"cmd":"trust","op":"state"|"answer","trust":true|false}  the sheet that asks whether to trust the book's template
 ///                                       (its text, buttons and sites), and answers it as a click on one of its buttons
-///   {"cmd":"close"}  requests normal application shutdown
+///   {"cmd":"close"}  requests normal application shutdown (the trust question, if it is up, is answered No first)
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
 ///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied, and the editor's cookie names
 ///   {"cmd":"hiddenPages","op":"probe","files":{url: {headers, body}},"url":…,"script":…,"timeoutMs":…}  runs a
@@ -76,6 +76,10 @@ final class TestControl {
         case "inspector": inspector(command, book)
         case "panels": panels(command, book)
         case "close":
+            // A window with a sheet on it cannot be closed with its close button, as for a user. The question about trusting
+            // the book's template appears by itself when a check edits the template, so a close takes it down first.
+            book.trustQuestion.dismiss()
+            for _ in 0..<50 where book.window.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(20)) }
             reply(["closing": true])
             book.window.performClose(nil)
         case "refusals":

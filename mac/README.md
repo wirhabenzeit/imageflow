@@ -92,13 +92,14 @@ other:
   This Book and Not Now (`confirmBookTrust`, answered by `Sources/App/BookTrust.swift`). **The book does not wait for it**: it opens and
   renders without those sites. On Trust This Book the service records the approvals and the trust mark and publishes a new
   revision as a change from outside does, so the editor's frames and every preview load again with the sites. Not Now changes
-  nothing and is not asked again until the book opens again.
+  nothing and is not asked again until the book opens again (Electron also asks again when an element editor opens).
 - A disposable copy (`--book`) is a new folder with no approvals, and its approvals live in its own workspace, so it asks the
   same question and its answer neither reaches the desktop app's store nor outlives the copy.
 
-`tests/mac-service-template-trust.test.ts` holds the decision, `checks/template-trust.mjs` the sheet in the app. Not done here:
-Settings → Templates' trust by template hash, a template edited from one that was trusted keeping its sites, the notice that
-names newly declared sites, and stopping to trust a book.
+`tests/mac-service-template-trust.test.ts` holds the decision, `checks/template-trust.mjs` the sheet in the app. Not done here, and different from Electron:
+Settings → Templates' trust by template hash is not consulted; a built-in or trusted template that is edited in a book that
+is not itself trusted loses its sites and asks (Electron's `updateNetwork` carries them over); a declined question is not asked
+again when an element editor opens; there is no notice naming newly declared sites, and no way to stop trusting a book.
 
 ## Template panel surfaces (ADR 0016)
 

@@ -32,6 +32,8 @@ const info = {
 const templates: TemplateReader = { info: async () => info, titles: async () => ({}), close: async () => {} };
 
 const tick = () => new Promise<void>((done) => setImmediate(done));
+// Long enough for a question that was going to be asked to have been: it needs a few file reads and a template read.
+const settle = () => new Promise<void>((done) => setTimeout(done, 300));
 async function until(what: string, done: () => boolean) {
   for (const deadline = Date.now() + 10_000; !done(); await tick()) if (Date.now() > deadline) throw new Error('Timed out waiting for ' + what + '.');
 }
@@ -75,7 +77,7 @@ test('a book the user trusts reaches every site its template declares, and the o
   await approveNetwork(folder, ['https://tiles.example']);
   const asked: string[][] = [];
   const { network } = await open({ trust: async (origins) => { asked.push(origins); return false; } });
-  await tick();
+  await settle();
   assert.deepEqual((await network()).network, declared);
   assert.deepEqual(asked, [], 'nothing is asked of a trusted book');
   assert.deepEqual((await approvedNetwork(folder)).sort(), [...declared].sort(), 'the newly declared site is approved too');
@@ -105,9 +107,37 @@ test('a book with no approvals asks once, opens without the sites, and reaches t
   assert.deepEqual((await approvedNetwork(folder)).sort(), [...declared].sort());
   // Loaded again, the book is trusted: no second question, the sites stay.
   await backend.call('reload', []);
-  await tick();
+  await settle();
   assert.equal(asked.length, 1);
   assert.deepEqual((await network()).network, declared);
+});
+
+test('the user trusts the book after its template changed: the template it has now reaches the sites', async (t) => {
+  const { folder, store, open } = await setup(t);
+  store();
+  let answer!: (trusted: boolean) => void;
+  const asked: string[][] = [];
+  const { backend, events, network, previewNetwork } = await open({ trust: (origins) => { asked.push(origins); return new Promise((resolve) => { answer = resolve; }); } });
+  await until('the question', () => asked.length > 0);
+  const first = await network();
+  // The template is edited while the sheet is up (an agent, say), and the book loads it.
+  await writeFile(join(folder, 'template/index.tsx'), 'export default { edited: true };\n');
+  await backend.call('reload', []);
+  const edited = await network();
+  assert.notEqual(edited.id, first.id);
+  assert.deepEqual(edited.network, []);
+  // The folder watcher reports the edit too; what it loads has been decided before the answer comes.
+  await settle();
+  assert.deepEqual((await network()).network, []);
+  events.length = 0;
+  answer(true);
+  await until('the change', () => events.some((event) => event.kind === 'bookChanged' && 'value' in event.change));
+  const after = await network();
+  assert.deepEqual(after.network, declared, 'the book stays trusted and shows the sites of the template it has now');
+  assert.deepEqual(previewNetwork(after.id), declared);
+  assert.equal(await bookTrusted(folder), true);
+  await settle();
+  assert.equal(asked.length, 1, 'the template that came meanwhile is trusted too: no second question');
 });
 
 test('a book whose user says Not Now stays without the sites, and is not asked again until it opens again', async (t) => {
@@ -116,9 +146,9 @@ test('a book whose user says Not Now stays without the sites, and is not asked a
   const asked: string[][] = [];
   const { backend, events, network } = await open({ trust: async (origins) => { asked.push(origins); return false; } });
   await until('the question', () => asked.length > 0);
-  await tick();
+  await settle();
   await backend.call('reload', []);
-  await tick();
+  await settle();
   assert.equal(asked.length, 1, 'declining is remembered while the book stays open');
   assert.deepEqual((await network()).network, []);
   assert.equal(events.some((event) => event.kind === 'bookChanged' && 'value' in event.change && (event.change.value.network?.length ?? 0) > 0), false);
@@ -130,11 +160,11 @@ test('a question the app cannot answer changes nothing, and a service without on
   const { store, open } = await setup(t);
   store();
   const failed = await open({ trust: async () => { throw new Error('The app closed the channel.'); } });
-  await tick();
+  await settle();
   assert.deepEqual((await failed.network()).network, []);
   await failed.backend.close();
   const silent = await open({});
-  await tick();
+  await settle();
   assert.deepEqual((await silent.network()).network, []);
 });
 
@@ -144,7 +174,7 @@ test('a built-in template reaches its sites without a question', async (t) => {
   const asked: string[][] = [];
   // The starter book opens when none is named; its template is one of the app's own.
   const { network } = await open({ starter: true, trust: async (origins) => { asked.push(origins); return false; } });
-  await tick();
+  await settle();
   assert.deepEqual((await network()).network, declared);
   assert.deepEqual(asked, []);
 });
