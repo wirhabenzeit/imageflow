@@ -190,7 +190,8 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `Sources/Navigation` | `NavigationRule`: where the embedded browsers may navigate. |
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
 | `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one. |
-| `Tests` | Swift unit tests of the canvas, caches and navigation rule (`swift test --package-path mac`). |
+| `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app yet (see [The book store](#the-book-store)). |
+| `Tests` | Swift unit tests of the canvas, caches, navigation rule and book store (`swift test --package-path mac`). |
 
 ## Editing a book in place
 
@@ -425,6 +426,60 @@ change, a Duplicate Spread or an import waiting, with a crop editor open, twice 
 times in a minute, and while reconnecting, and holds that the book is usable again, the text saved or offered, the notice
 names what was not applied, the next change is saved, Undo is off, and no process is left. It also ends the whole
 app with text typed and holds that the next run's editor offers it. It is not in the PR checks.
+
+## The book store
+
+`Sources/Book` (`ImageFlowBook`) owns an open book in Swift: it opens a book folder, holds its state and Undo, saves it and
+notices changes from outside (#612). **The app does not use it yet**; the document service still owns the book. What a
+command does to a book is not in it: that is asked of `BookRules`, a protocol of three functions that take and return
+whole files as bytes. `BookSession` is the entry point.
+
+**What is on disk.** A book is a folder with `project.json`, `photos.json`, `template/`, `photos/`, `texts/`, `files/` and
+derived files (`assets-meta.json`, `mirror.json`, `mirror/`), which the store leaves alone. The store holds the two
+manifests and `texts/` as bytes, and a save writes only the files that changed. Of `template/`, `photos/` and `files/` it
+knows which files there are and their stamps. State of this Mac is outside the book, in
+`<state root>/<volume UUID>-<inode>-<birth time>/`, the folder Electron uses (`persistence` in its Application Support
+folder); the caller names the root.
+
+**Revisions** are random UUIDs, one per published state, as in the document service. Render URLs and commands only hand them
+back, and `NavigationRule` and `HiddenPageRules` require their shape. The preview cache is keyed by content, sync hashes the
+folder itself (`computeBookStateRevision`), and an agent's `expectedRevision` is Electron's own hash of the files.
+
+**Saving.** `apply` changes the book in memory and `save` writes it, in the caller's time.
+
+- A save of one file is one atomic exchange. The old book or the new one is on disk at every instant.
+- A save of several files writes a record into the state folder first, then exchanges the files one by one. Between the
+  first and the last the folder holds some of each: every file is whole and the book opens, but a program that reads it
+  at that instant, or after a crash before ImageFlow opens it again, sees the mixture. The next open for editing finishes the save. For a
+  save of just the two manifests the record is Electron's journal (`pending-save.json`), so Electron finishes it too.
+  Any other save of several files uses `native-save.json`, which Electron does not know: it opens the mixture. If files were changed
+  since, that record is set aside and the files stay as they are.
+- An error during a save takes the exchanged files back. If that fails too, `save` says so and the record stays.
+- The exchange (`RENAME_SWAP`) hands back the displaced file. If it is not what the session last read, another program wrote it
+  meanwhile: it goes back in place, and the save ends as a conflict. Volumes without the exchange (exFAT, some
+  network shares) have a moment between looking and replacing in which such a write is lost. So does a crash in the
+  moment between an exchange and the look at what it displaced.
+- Files and folders are flushed with `F_FULLFSYNC`. A power loss is covered as far as the disk honours it; tests cover killed processes only.
+
+The whole folder is never replaced, although macOS could do that at one instant (and `NSDocument` does): a new folder
+is another book to Electron, without its approvals, history and sync record.
+
+**What became of Electron's machinery.** The journal remains, only for saves of several files. The writer lock is an
+`flock` on `native-writer.lock`, which the system releases with the process; it does not see an Electron that has the book open,
+nor Electron it. The history (`history/ledger.jsonl`) is left as it is and gets no new lines, except the one of an
+Electron save that the store finishes. A sync pull that Electron left half done is refused (`sync/sync.json`). Records of
+interrupted imports (`import-*.json`) are left for Electron.
+
+**Changes from outside.** FSEvents says that something changed; the store then reads the folder and compares, so its own
+saves need no bookkeeping. A changed file without unsaved edits is taken in. One with unsaved edits is a conflict, which blocks saving until
+`resolve` keeps one side; the two manifests count as one file here. Taking the version on disk is a step of Undo. Manifests that cannot be
+read or that the rules refuse are reported and the last good book stays. A renamed book is followed.
+
+**Undo** steps hold only the files they changed. A change from outside removes the steps that touched the same files and those
+before them, instead of all. Undo restores bytes (so it also takes an imported photo out of the book's list, which Electron keeps); where a change that is not undoable came in between, the rules replay the step.
+
+`BookTests` (`swift test --package-path mac --filter BookTests`) stops a save at each step and opens what is on disk then. With
+`IMAGEFLOW_REAL_BOOK=<book>` it also times a copy of that book.
 
 ## How the pieces work together
 
