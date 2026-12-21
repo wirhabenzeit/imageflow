@@ -19,6 +19,7 @@ final class BookOutsideTests: BookTestCase {
         // Files that stay on disk are noticed too, and what is no part of the book is not.
         try write("export default 1;\n", folder, "template/index.tsx")
         try write("x", folder, "assets-meta.json")
+        try write("x", folder, "texts/._intro.md")
         let template = try await event(session) { if case .reloaded(_, let paths) = $0 { return paths } else { return nil } }
         XCTAssertEqual(template, ["template/index.tsx"])
         await session.close()
@@ -118,6 +119,19 @@ final class BookOutsideTests: BookTestCase {
         await session.close()
     }
 
+    /// Undo would place a photo that another program took out of the book.
+    func testUndoForgetsAStepOfTheOtherManifest() async throws {
+        let folder = try makeBook()
+        let session = try await open(folder)
+        try await edit(session, ["project.json": Self.project("Without the photo")])
+        try await session.save()
+        try write("{}\n", folder, "photos.json")
+        await session.checkOutside()
+        let history = await session.current.history
+        XCTAssertEqual(history, BookHistoryState(undo: nil, redo: nil, shortened: true))
+        await session.close()
+    }
+
     func testABookThatDoesNotLoadKeepsTheLastGoodOne() async throws {
         let folder = try makeBook()
         let session = try await open(folder)
@@ -183,14 +197,15 @@ final class BookOutsideTests: BookTestCase {
         _ = try await event(session) { if case .reloaded = $0 { return true } else { return nil } }
 
         // Another book at the old place is not taken for this one.
+        let unsaved = Self.project("Unsaved")
+        try await edit(session, ["project.json": unsaved])
         _ = try makeBook()
-        try await edit(session, ["project.json": Self.project("Unsaved")])
         try FileManager.default.removeItem(at: moved)
         _ = try await event(session) { $0 == .missing ? true : nil }
         await assertThrows(.missing) { try await session.save() }
         XCTAssertEqual(text(folder, "project.json"), Self.project("Before"))
         let project = await session.current.snapshot.project
-        XCTAssertEqual(project, Data(Self.project("Unsaved").utf8))
+        XCTAssertEqual(project, Data(unsaved.utf8))
         await session.close()
     }
 }

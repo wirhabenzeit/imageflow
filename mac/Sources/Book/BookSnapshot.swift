@@ -35,9 +35,10 @@ enum BookPath {
     /// The limits of desktop/persistence.ts and desktop/revisions.ts: Electron reads nothing larger.
     static func maximumSize(_ path: String) -> Int { manifests.contains(path) ? 16 << 20 : 5 << 20 }
 
-    /// `ignoredName` in desktop/revisions.ts: what is in a book folder without being part of the book.
+    /// `ignoredName` in desktop/revisions.ts: what is in a book folder without being part of the book. Besides, `._name`,
+    /// in which macOS keeps the attributes of a file on volumes that have none (exFAT, some network shares).
     static func ignores(_ name: String) -> Bool {
-        [".DS_Store", ".imageflow", ".imageflow-sdk", ".git", "node_modules"].contains(name) || name.hasPrefix(stagingPrefix)
+        name.hasPrefix("._") || [".DS_Store", ".imageflow", ".imageflow-sdk", ".git", "node_modules"].contains(name) || name.hasPrefix(stagingPrefix)
             || name.hasSuffix(".tmp") || name.hasSuffix("~") || [".swo", ".swp", ".swx"].contains { name.hasSuffix($0) }
     }
 
@@ -49,17 +50,27 @@ enum BookPath {
             && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." && !ignores($0) }
     }
 
+    /// How a volume that ignores case and the composition of accents sees a name.
+    static func folded(_ path: String) -> String { path.decomposedStringWithCanonicalMapping.lowercased() }
+    /// The folders a path goes through: `texts`, `texts/a`.
+    static func folders(of path: String) -> [String] {
+        let parts = path.split(separator: "/")
+        return (1..<max(parts.count, 1)).map { parts.prefix($0).joined(separator: "/") }
+    }
+
     static let stagingPrefix = ".imageflow-write-"
     /// A short-lived file in the book root, on the volume of the file it becomes. Electron ignores the name, and removes
     /// what a crash left of it when it opens the book, as this store does.
     static func staging() -> String { stagingPrefix + BookFiles.newName() + ".tmp" }
+    /// For a staging file that may hold what another program wrote: also ignored everywhere, but never removed.
+    static func kept() -> String { stagingPrefix + "kept-" + BookFiles.newName() + ".tmp" }
     static func isStaging(_ name: String) -> Bool {
         name.range(of: #"^\.imageflow-write-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$"#, options: .regularExpression) != nil
     }
 }
 
-/// The little the store must know about the manifests: that they are JSON of a book, in a format this app reads. What
-/// is in them is for the rules (`BookRules.validate`).
+/// The little the store must know about the manifests: that they are JSON of a book, in a format this app reads, the
+/// book's id, and which sources it lists. What else is in them is for the rules (`BookRules.validate`).
 enum BookFormat {
     /// `bookFormatVersion` in src/project.ts.
     static let newest = 7
@@ -70,22 +81,41 @@ enum BookFormat {
         }
         let project = try object(documents, BookPath.project)
         // First, so that the message is only the request to update.
-        if let version = project["schemaVersion"] as? Int, version > newest { throw BookError.newerFormat(version) }
-        guard let version = project["schemaVersion"] as? Int, version >= 1, project["title"] is String,
-              project["template"] is [String: Any], project["spreads"] is [Any] else {
+        if let version = project.integer("schemaVersion"), version > newest { throw BookError.newerFormat(version) }
+        guard let version = project.integer("schemaVersion"), version >= 1, project.string("title") != nil,
+              project.object("template") != nil, project.isArray("spreads") else {
             throw BookError.unreadable(file: BookPath.project, reason: "It does not hold a book.")
+        }
+        guard !project.has("bookId") || id(of: documents[BookPath.project]) != nil else {
+            throw BookError.unreadable(file: BookPath.project, reason: "Its book ID is not valid.")
         }
         _ = try object(documents, BookPath.photos)
     }
 
-    private static func object(_ documents: [String: Data], _ name: String) throws -> [String: Any] {
-        guard let value = try? JSONSerialization.jsonObject(with: documents[name]!) else {
-            throw BookError.unreadable(file: name, reason: "It contains invalid JSON.")
-        }
-        guard let object = value as? [String: Any] else {
-            throw BookError.unreadable(file: name, reason: "It does not hold a book.")
-        }
-        return object
+    private static func object(_ documents: [String: Data], _ name: String) throws -> JSONObject {
+        let bytes = documents[name]!
+        if let object = JSONObject(bytes) { return object }
+        let array = JSONObject(Data("{\"a\":".utf8) + bytes + Data("}".utf8)) != nil
+        throw BookError.unreadable(file: name, reason: array ? "It does not hold a book." : "It contains invalid JSON.")
+    }
+
+    /// The `bookId` in a `project.json`, in lower case; nil when it has none, or none that is a UUID.
+    static func id(of project: Data?) -> String? {
+        guard let text = project.flatMap(JSONObject.init)?.string("bookId"), text.utf8.count == 36, UUID(uuidString: text) != nil else { return nil }
+        return text.lowercased()
+    }
+
+    /// `project` with this `bookId`, every other byte as it was. Bytes that hold no object are returned as they are.
+    static func with(id: String, _ project: Data) -> Data {
+        guard Self.id(of: project) != id, let object = JSONObject(project) else { return project }
+        return object.setting("bookId", to: id, after: "title")
+    }
+
+    /// The photos and files the book lists.
+    static func sources(_ documents: [String: Data]) -> Set<String> {
+        let photos = documents[BookPath.photos].flatMap(JSONObject.init)?.members ?? []
+        let files = documents[BookPath.project].flatMap(JSONObject.init)?.object("files")?.members ?? []
+        return Set(photos.map { "photo:" + $0.key } + files.map { "file:" + $0.key })
     }
 }
 

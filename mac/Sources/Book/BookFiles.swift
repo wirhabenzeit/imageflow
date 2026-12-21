@@ -52,10 +52,16 @@ enum BookFiles {
     }
 
     /// A regular file's bytes, never through a link, at most `maximum`, and only if nobody wrote to it meanwhile.
-    static func read(_ path: String, maximum: Int) throws -> Data {
+    /// `exactName`: a file whose name differs in case is not this one, also where the volume finds it.
+    static func read(_ path: String, maximum: Int, exactName: Bool = false) throws -> Data {
         let file = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard file >= 0 else { throw failure("Opening", path) }
         defer { Darwin.close(file) }
+        if exactName {
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            if fcntl(file, F_GETPATH, &buffer) == 0,
+               (String(cString: buffer) as NSString).lastPathComponent != (path as NSString).lastPathComponent { throw failure("Opening", path, ENOENT) }
+        }
         var before = stat()
         guard fstat(file, &before) == 0 else { throw failure("Reading", path) }
         guard isRegular(before) else { throw failure("Reading", path, EFTYPE) }
@@ -90,6 +96,22 @@ enum BookFiles {
         }
     }
 
+    /// Replaces a file of the state folder. After a power loss it is the old one or the new one, not necessarily the new.
+    static func replace(_ path: String, with bytes: Data) throws {
+        let staged = path + "." + newName() + ".tmp"
+        let file = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw failure("Creating", staged) }
+        defer { Darwin.close(file) }
+        do {
+            try write(bytes, to: file, staged)
+            guard fcntl(file, F_BARRIERFSYNC) == 0 || fsync(file) == 0 else { throw failure("Writing", staged) }
+            guard rename(staged, path) == 0 else { throw failure("Replacing", path) }
+        } catch {
+            unlink(staged)
+            throw error
+        }
+    }
+
     static func write(_ bytes: Data, to file: Int32, _ path: String) throws {
         var count = 0
         while count < bytes.count {
@@ -117,6 +139,12 @@ enum BookFiles {
         SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Empty for a folder that is not there.
+    static func names(in folder: String) throws -> [String] {
+        guard try infoIfPresent(folder, following: true) != nil else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: folder)
+    }
+
     static func newName() -> String { UUID().uuidString.lowercased() }
 }
 
@@ -127,16 +155,24 @@ func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async thro
     }
 }
 
+/// The file presenter that stands for the open book in the app: its `NSDocument`. The system does not ask it to save, or
+/// tell it of a change, for what the store itself does.
+public struct BookPresenter: @unchecked Sendable {
+    fileprivate weak var presenter: (any NSFilePresenter)?
+    public init(_ presenter: any NSFilePresenter) { self.presenter = presenter }
+}
+
 /// Reads and writes of the book folder take turns with programs that use file coordination: iCloud Drive and other file
-/// providers, Finder, document apps. Programs that do not (Electron, git, an agent) are caught by comparing bytes.
-enum Coordinated {
-    static let patience: TimeInterval = 30
+/// providers, Finder, document apps. Programs that do not (git, an agent) are caught by comparing bytes.
+struct Coordinated: Sendable {
+    var presenter: BookPresenter?
+    var patience: TimeInterval = 30
 
-    static func read<T>(_ folder: URL, _ body: (URL) throws -> T) throws -> T { try run(folder, writing: false, body) }
-    static func write<T>(_ folder: URL, _ body: (URL) throws -> T) throws -> T { try run(folder, writing: true, body) }
+    func read<T>(_ folder: URL, _ body: (URL) throws -> T) throws -> T { try run(folder, writing: false, body) }
+    func write<T>(_ folder: URL, _ body: (URL) throws -> T) throws -> T { try run(folder, writing: true, body) }
 
-    private static func run<T>(_ folder: URL, writing: Bool, _ body: (URL) throws -> T) throws -> T {
-        let coordinator = NSFileCoordinator(filePresenter: nil)
+    private func run<T>(_ folder: URL, writing: Bool, _ body: (URL) throws -> T) throws -> T {
+        let coordinator = NSFileCoordinator(filePresenter: presenter?.presenter)
         // Only ends the wait for other programs: `cancel` does nothing to a body that already runs.
         let giveUp = DispatchWorkItem { coordinator.cancel() }
         DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: giveUp)

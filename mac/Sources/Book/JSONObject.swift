@@ -1,0 +1,188 @@
+import Foundation
+
+/// The members of a JSON object, found in its bytes without reading them as text.
+///
+/// The store keeps documents as bytes and needs little of what is in them. `JSONSerialization` would refuse files that
+/// JavaScript reads and writes, such as one with half a surrogate pair (`"\ud83d"`) in a title, and writing its result
+/// back would change the rest of the file. This accepts what `JSON.parse` accepts.
+struct JSONObject {
+    struct Member {
+        let key: String
+        /// Where the key's quotation mark is, and the value, in `bytes`.
+        let start: Int
+        let value: Range<Int>
+    }
+    private let bytes: [UInt8]
+    /// Of the object itself, not of those inside it.
+    let members: [Member]
+
+    /// nil when it is not JSON, or not an object.
+    init?(_ data: Data) {
+        let bytes = [UInt8](data)
+        guard let members = Self.scan(bytes) else { return nil }
+        (self.bytes, self.members) = (bytes, members)
+    }
+
+    /// Of members with the same name the last counts, as in JavaScript.
+    private func value(_ key: String) -> Range<Int>? { members.last { $0.key == key }?.value }
+
+    func has(_ key: String) -> Bool { value(key) != nil }
+    func isArray(_ key: String) -> Bool { value(key).map { bytes[$0.lowerBound] == UInt8(ascii: "[") } ?? false }
+    func string(_ key: String) -> String? {
+        value(key).flatMap { bytes[$0.lowerBound] == UInt8(ascii: "\"") ? Self.text(bytes[$0]) : nil }
+    }
+    func integer(_ key: String) -> Int? {
+        value(key).flatMap { Double(String(decoding: bytes[$0], as: UTF8.self)) }.flatMap { Int(exactly: $0) }
+    }
+    func object(_ key: String) -> JSONObject? { value(key).flatMap { JSONObject(Data(bytes[$0])) } }
+
+    /// The file with the string member `key` set. A new one goes after `after`, spaced as that member is.
+    func setting(_ key: String, to text: String, after: String) -> Data {
+        let quoted = Array("\"\(text)\"".utf8)
+        if let value = value(key) { return Data(bytes[..<value.lowerBound] + quoted + bytes[value.upperBound...]) }
+        guard let index = members.lastIndex(where: { $0.key == after }) ?? members.indices.first else {
+            let open = bytes.firstIndex(of: UInt8(ascii: "{"))! + 1
+            return Data(bytes[..<open] + Array("\"\(key)\":".utf8) + quoted + bytes[open...])
+        }
+        let member = members[index]
+        var gap = member.start
+        while gap > 0, Self.isSpace(bytes[gap - 1]) { gap -= 1 }
+        var colon = member.value.lowerBound
+        while Self.isSpace(bytes[colon - 1]) { colon -= 1 }
+        return Data(bytes[..<member.value.upperBound] + [UInt8(ascii: ",")] + bytes[gap..<member.start]
+            + Array("\"\(key)\":".utf8) + bytes[colon..<member.value.lowerBound] + quoted + bytes[member.value.upperBound...])
+    }
+
+    // MARK: - Scanning
+
+    private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0a || byte == 0x0d || byte == 0x09 }
+
+    /// Without recursion: a file of nothing but brackets must not end the app.
+    private static func scan(_ all: [UInt8]) -> [Member]? {
+        all.withUnsafeBufferPointer { bytes -> [Member]? in
+            var at = 0
+            var members: [Member] = []
+            /// The brackets that are open, true for `{`.
+            var open: [Bool] = []
+            var key: (text: String, start: Int) = ("", 0)
+            var valueStart = 0
+
+            func skipSpace() { while at < bytes.count, isSpace(bytes[at]) { at += 1 } }
+            func take(_ byte: Unicode.Scalar) -> Bool {
+                guard at < bytes.count, bytes[at] == UInt8(ascii: byte) else { return false }
+                at += 1
+                return true
+            }
+            func string() -> Bool {
+                guard take("\"") else { return false }
+                while at < bytes.count {
+                    let byte = bytes[at]
+                    at += 1
+                    if byte == UInt8(ascii: "\"") { return true }
+                    if byte < 0x20 { return false }
+                    guard byte == UInt8(ascii: "\\") else { continue }
+                    guard at < bytes.count else { return false }
+                    let escaped = bytes[at]
+                    at += 1
+                    if escaped == UInt8(ascii: "u") {
+                        guard at + 4 <= bytes.count, (at..<at + 4).allSatisfy({ isxdigit(Int32(bytes[$0])) != 0 }) else { return false }
+                        at += 4
+                    } else if !"\"\\/bfnrt".utf8.contains(escaped) { return false }
+                }
+                return false
+            }
+            func digits() -> Bool {
+                let start = at
+                while at < bytes.count, bytes[at] >= 0x30, bytes[at] <= 0x39 { at += 1 }
+                return at > start
+            }
+            func number() -> Bool {
+                _ = take("-")
+                if !take("0") { guard digits() else { return false } }
+                if take(".") { guard digits() else { return false } }
+                if take("e") || take("E") {
+                    if !take("+") { _ = take("-") }
+                    guard digits() else { return false }
+                }
+                return true
+            }
+            func name() -> Bool {
+                skipSpace()
+                let start = at
+                guard string() else { return false }
+                if open.count == 1 { key = (text(bytes[start..<at]), start) }
+                skipSpace()
+                return take(":")
+            }
+
+            skipSpace()
+            guard at < bytes.count, bytes[at] == UInt8(ascii: "{") else { return nil }
+            while true {
+                skipSpace()
+                guard at < bytes.count else { return nil }
+                if open.count == 1 { valueStart = at }
+                var ended = true
+                switch bytes[at] {
+                case UInt8(ascii: "{"), UInt8(ascii: "["):
+                    let object = bytes[at] == UInt8(ascii: "{")
+                    at += 1
+                    open.append(object)
+                    skipSpace()
+                    if take(object ? "}" : "]") { open.removeLast() } else {
+                        if object { guard name() else { return nil } }
+                        ended = false
+                    }
+                case UInt8(ascii: "\""): guard string() else { return nil }
+                case UInt8(ascii: "t"), UInt8(ascii: "f"), UInt8(ascii: "n"):
+                    guard let word = ["true", "false", "null"].first(where: { bytes[at...].starts(with: $0.utf8) }) else { return nil }
+                    at += word.utf8.count
+                default: guard number() else { return nil }
+                }
+                // After a value: the end of what it is in, as often as that ends too, or the next one.
+                while ended {
+                    if open.isEmpty {
+                        skipSpace()
+                        return at == bytes.count ? members : nil
+                    }
+                    if open.count == 1 { members.append(Member(key: key.text, start: key.start, value: valueStart..<at)) }
+                    skipSpace()
+                    if take(",") {
+                        if open.last! { guard name() else { return nil } }
+                        ended = false
+                    } else {
+                        guard take(open.last! ? "}" : "]") else { return nil }
+                        open.removeLast()
+                    }
+                }
+            }
+        }
+    }
+
+    /// The text of a JSON string, quotation marks included. Half a surrogate pair becomes U+FFFD.
+    private static func text<Bytes: Collection>(_ quoted: Bytes) -> String where Bytes.Element == UInt8 {
+        let bytes = Array(quoted.dropFirst().dropLast())
+        guard bytes.contains(UInt8(ascii: "\\")) else { return String(decoding: bytes, as: UTF8.self) }
+        var units: [UInt16] = []
+        var plain: [UInt8] = []
+        var at = 0
+        func flush() { units += Array(String(decoding: plain, as: UTF8.self).utf16); plain = [] }
+        while at < bytes.count {
+            guard bytes[at] == UInt8(ascii: "\\") else { plain.append(bytes[at]); at += 1; continue }
+            flush()
+            switch bytes[at + 1] {
+            case UInt8(ascii: "u"):
+                units.append(UInt16(String(decoding: bytes[(at + 2)..<(at + 6)], as: UTF8.self), radix: 16)!)
+                at += 4
+            case UInt8(ascii: "b"): units.append(8)
+            case UInt8(ascii: "f"): units.append(12)
+            case UInt8(ascii: "n"): units.append(10)
+            case UInt8(ascii: "r"): units.append(13)
+            case UInt8(ascii: "t"): units.append(9)
+            case let other: units.append(UInt16(other))
+            }
+            at += 2
+        }
+        flush()
+        return String(decoding: units, as: UTF16.self)
+    }
+}

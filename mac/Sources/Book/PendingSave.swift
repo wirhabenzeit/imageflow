@@ -2,62 +2,56 @@ import Foundation
 
 /// A save that was written down before it began to replace files, and has not been crossed out.
 ///
-/// Two forms exist. A save of just the two manifests uses Electron's journal (`pending-save.json`, version 2), so that
-/// Electron finishes it as well as this store does. Electron's form has no room for other files, so any other save of
-/// several files uses `native-save.json`, which only this store reads.
+/// The store's own record is `pending-save.json` in the book's state folder, for every save of several files. Electron's
+/// journal of the same name is only read: a save that Electron left unfinished is finished when the book is opened.
 struct PendingSave: Sendable {
     struct File: Sendable {
         enum Content: Sendable { case keep, write(Data), remove }
         let path: String
-        /// SHA-256 of the file before and after the save; nil where there is no file.
+        /// SHA-256 of the file before and after the save; nil where there is no file. A digest, since what was there before
+        /// may be anything, also a half-written file.
         let before: String?
         let after: String?
         let content: Content
+        /// The staging file it is exchanged with, which holds what was displaced.
+        var slot: String?
     }
 
     let path: String
-    let isElectron: Bool
     let files: [File]
     let transaction: String
     /// The line Electron adds to the book's history with this save (journal version 3).
-    let checkpoint: String?
+    var checkpoint: String?
 
-    private static let electronName = "pending-save.json"
-    private static let ownName = "native-save.json"
+    private static let name = "pending-save.json"
     private static let maximumBytes = 256 << 20
 
     // MARK: - Writing
 
-    static func publish(_ changes: [FileChange], state: StateFolder) throws -> PendingSave {
+    static func publish(_ changes: [FileChange], slots: [String: String], state: StateFolder) throws -> PendingSave {
         let transaction = BookFiles.newName()
-        let electron = Set(changes.map(\.path)) == BookPath.manifests && changes.allSatisfy { $0.before != nil && $0.after != nil }
-        let value: [String: Any]
-        if electron {
-            value = ["version": 2, "transaction": transaction, "manifests": Dictionary(uniqueKeysWithValues: changes.map {
-                ($0.path, ["before": $0.before!.base64EncodedString(), "after": $0.after!.base64EncodedString()])
-            })]
-        } else {
-            value = ["version": 1, "transaction": transaction, "files": changes.map { change -> [String: Any] in
-                var file: [String: Any] = ["path": change.path]
-                file["before"] = change.before.map(BookFiles.digest)
-                file["after"] = change.after?.base64EncodedString()
-                return file
-            }]
-        }
-        let path = state.url.appendingPathComponent(electron ? electronName : ownName).path
-        let staged = state.url.appendingPathComponent("native-save-\(transaction).tmp").path
+        let value: [String: Any] = ["version": 1, "transaction": transaction, "files": changes.map { change -> [String: Any] in
+            var file: [String: Any] = ["path": change.path]
+            file["before"] = change.before.map(BookFiles.digest)
+            file["after"] = change.after?.base64EncodedString()
+            file["slot"] = slots[change.path].map { ($0 as NSString).lastPathComponent }
+            return file
+        }]
+        let path = state.path + "/" + name
+        let staged = state.path + "/pending-save-\(transaction).tmp"
         try BookFiles.writeDurably(try JSONSerialization.data(withJSONObject: value) + Data("\n".utf8), to: staged)
-        // Never over another record. The state folder is on the startup disk, which has RENAME_EXCL.
+        // Never over another record.
         guard renamex_np(staged, path, UInt32(RENAME_EXCL)) == 0 else {
             let error = BookFiles.failure("Recording", path)
             unlink(staged)
             throw error
         }
-        do { try BookFiles.syncDirectory(state.url.path) } catch {
-            unlink(path)
+        do { try BookFiles.syncDirectory(state.path) } catch {
+            // Nothing was replaced yet, but a record that stays would do so later.
+            guard unlink(path) == 0 || errno == ENOENT else { throw BookError.saveInterrupted(error.localizedDescription) }
             throw error
         }
-        return PendingSave(path: path, isElectron: electron, files: [], transaction: transaction, checkpoint: nil)
+        return PendingSave(path: path, files: [], transaction: transaction)
     }
 
     func forget() throws {
@@ -66,40 +60,30 @@ struct PendingSave: Sendable {
     }
 
     /// Keeps a record that no longer applies, for whoever wants to look.
-    func setAside() throws {
-        let aside = (path as NSString).deletingLastPathComponent + "/native-save-set-aside-\(transaction).json"
+    func setAside() throws -> URL {
+        let aside = (path as NSString).deletingLastPathComponent + "/set-aside-save-\(transaction).json"
         guard rename(path, aside) == 0 else { throw BookFiles.failure("Setting aside", path) }
+        return URL(fileURLWithPath: aside)
     }
 
-    /// The files are in place: adds the history line Electron promised, once, and crosses the save out.
-    func finish(folder: String, state: StateFolder) throws {
-        if let checkpoint {
-            try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append(checkpoint, transaction: transaction)
+    /// Records that a crash cut short, which hold a copy of the book's text.
+    static func sweep(_ state: StateFolder) throws {
+        for name in try BookFiles.names(in: state.path) where name.hasSuffix(".tmp") && (name.hasPrefix("pending-save-") || name.hasPrefix(BookHome.name)) {
+            unlink(state.path + "/" + name)
         }
-        try forget()
     }
 
     // MARK: - Reading
 
-    /// In the state folder, or for Electron's also where releases before ADR 0010 kept it, inside the book.
-    static func find(folder: String, state: StateFolder?) throws -> PendingSave? {
-        var places: [(String, Bool)] = []
-        if let state {
-            places.append((state.url.appendingPathComponent(electronName).path, true))
-            places.append((state.url.appendingPathComponent(ownName).path, false))
-        }
-        let legacy = folder + "/.imageflow/persistence"
-        if let info = try BookFiles.infoIfPresent(legacy), BookFiles.isDirectory(info) { places.append((legacy + "/" + electronName, true)) }
-        for (path, electron) in places {
-            let bytes: Data
-            do { bytes = try BookFiles.read(path, maximum: maximumBytes) } catch where BookFiles.isMissing(error) { continue }
-            guard let save = electron ? readElectron(bytes, path) : readOwn(bytes, path) else {
-                throw BookError.interruptedSave("The record of an interrupted save is damaged or of an unknown version. "
-                    + "Preserve \(path) before repairing this book.")
-            }
-            return save
-        }
-        return nil
+    static func find(state: StateFolder) throws -> PendingSave? {
+        let path = state.path + "/" + name
+        guard let bytes = try state.bytes(name) else { return nil }
+        guard let save = readOwn(bytes, path) else { throw damaged(path) }
+        return save
+    }
+
+    private static func damaged(_ path: String) -> BookError {
+        .interruptedSave("The record of an interrupted save is damaged or of an unknown version. Preserve \(path) before repairing this book.")
     }
 
     private static func readOwn(_ bytes: Data, _ path: String) -> PendingSave? {
@@ -114,10 +98,43 @@ struct PendingSave: Sendable {
                 guard let data = Data(base64Encoded: text) else { return nil }
                 after = data
             }
+            let slot = entry["slot"] as? String
+            guard slot.map(BookPath.isStaging) != false else { return nil }
             files.append(File(path: name, before: entry["before"] as? String, after: after.map(BookFiles.digest),
-                              content: after.map { .write($0) } ?? .remove))
+                              content: after.map { .write($0) } ?? .remove, slot: slot))
         }
-        return PendingSave(path: path, isElectron: false, files: files, transaction: transaction, checkpoint: nil)
+        return PendingSave(path: path, files: files, transaction: transaction)
+    }
+
+    // MARK: - Electron's
+
+    /// In Electron's state folder, or where releases before ADR 0010 kept it, inside the book.
+    static func findElectron(folder: String, state: StateFolder?) throws -> PendingSave? {
+        var places = state.map { [$0.path + "/" + name] } ?? []
+        let legacy = folder + "/.imageflow/persistence"
+        if let info = try BookFiles.infoIfPresent(legacy), BookFiles.isDirectory(info) { places.append(legacy + "/" + name) }
+        for path in places {
+            let bytes: Data
+            do { bytes = try BookFiles.read(path, maximum: maximumBytes) } catch where BookFiles.isMissing(error) { continue }
+            guard let save = readElectron(bytes, path) else { throw damaged(path) }
+            return save
+        }
+        return nil
+    }
+
+    /// Finishes what Electron left, as Electron would, with the history line it promised.
+    static func finishElectron(folder: String, state: StateFolder?, probe: @escaping @Sendable (SaveStep) throws -> Void) throws {
+        while let pending = try findElectron(folder: folder, state: state) {
+            let foreign = try BookSaver(folder: folder, state: nil, probe: probe).bring(pending)
+            guard foreign.isEmpty else {
+                throw BookError.interruptedSave("\(foreign.joined(separator: " and ")) changed outside ImageFlow during an interrupted save. "
+                    + "Preserve \(pending.path) and restore the file to its recorded original or saved bytes before reopening.")
+            }
+            if let checkpoint = pending.checkpoint, let state {
+                try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append(checkpoint, transaction: pending.transaction)
+            }
+            try pending.forget()
+        }
     }
 
     /// `journalSchema` in desktop/persistence.ts, versions 1 to 3.
@@ -139,12 +156,12 @@ struct PendingSave: Sendable {
         }
         let checkpoint = value["checkpoint"] as? String
         if version == 3 { guard let checkpoint, SaveLedger.checkpoint(of: Data(checkpoint.utf8)) == transaction else { return nil } }
-        return PendingSave(path: path, isElectron: true, files: files, transaction: transaction, checkpoint: checkpoint)
+        return PendingSave(path: path, files: files, transaction: transaction, checkpoint: checkpoint)
     }
 
     private static func manifest(_ text: String?) -> Data? {
         guard let text, let data = Data(base64Encoded: text), data.count <= BookPath.maximumSize(BookPath.project),
-              (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { return nil }
+              JSONObject(data) != nil else { return nil }
         return data
     }
 }
@@ -157,11 +174,11 @@ struct SaveLedger {
     let legacyFolder: String
 
     static func checkpoint(of line: Data) -> String? {
-        (try? JSONSerialization.jsonObject(with: line) as? [String: Any])?["checkpoint"] as? String
+        JSONObject(line)?.string("checkpoint")
     }
 
     func append(_ line: String, transaction: String) throws {
-        let folder = state.url.appendingPathComponent("history").path
+        let folder = state.path + "/history"
         if mkdir(folder, 0o700) != 0 && errno != EEXIST { throw BookFiles.failure("Creating", folder) }
         guard BookFiles.isDirectory(try BookFiles.info(folder)) else { throw BookFiles.failure("Opening", folder, ENOTDIR) }
         let path = folder + "/ledger.jsonl"

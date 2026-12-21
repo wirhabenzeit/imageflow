@@ -47,8 +47,10 @@ struct BookHistory: Sendable {
     }
 
     /// `paths` were changed outside. A step that touched one of them would take that change back, so it goes, and with
-    /// it every step beyond, which is reached only through it.
-    mutating func forget(_ paths: Set<String>) {
+    /// it every step beyond, which is reached only through it. The two manifests refer to each other and count as one: a
+    /// step of `project.json` alone could place a photo that `photos.json` no longer lists.
+    mutating func forget(_ changed: Set<String>) {
+        let paths = changed.isDisjoint(with: BookPath.manifests) ? changed : changed.union(BookPath.manifests)
         func reachable(_ steps: [BookStep]) -> [BookStep] {
             let kept = steps.reversed().prefix { step in step.undo.keys.allSatisfy { !paths.contains($0) } }
             return kept.reversed()

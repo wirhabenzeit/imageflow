@@ -10,6 +10,8 @@ final class RealBookTests: BookTestCase {
         }
         let folder = work.appendingPathComponent("Copy.imageflow", isDirectory: true)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: source), to: folder)
+        // An older book gets its id with the first opening, which is not what is timed.
+        try await open(folder).close()
         let before = try contents(folder)
         let clock = ContinuousClock()
         var session: BookSession!
@@ -34,6 +36,12 @@ final class RealBookTests: BookTestCase {
         try await edit(session, ["project.json": String(decoding: edited, as: UTF8.self)])
         try await session.save()
         let saved = await session.current.snapshot.documents
+        let copy = work.appendingPathComponent("Second.imageflow", isDirectory: true)
+        note("copy", try await clock.measure { try await session.copy(to: copy) })
+        await session.close()
+        note("open the copy", try await clock.measure { session = try await self.open(copy) })
+        let photos2 = await session.current.snapshot.photos
+        XCTAssertTrue(photos2 == saved["photos.json"], "the copy is not the book")
         await session.close()
 
         note("open again", try await clock.measure { session = try await self.open(folder) })
