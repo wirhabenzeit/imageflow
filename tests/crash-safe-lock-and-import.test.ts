@@ -418,12 +418,13 @@ test('only what this Mac\'s own record names is removed: never staging by patter
     assert.equal((await stagingFolders(folder)).length, 2);
     assert.deepEqual(await filesIn(folder, 'photos'), ['ph-111111111111-a.png']);
     await writeFile(join(folder, 'photos.json'), good);
-    // The record of a process that is not this one's import: removed once the book opens with its lock.
-    await loadProject(folder, cache);
+    // The record of a process that is not this one's import: removed once the book opens with its lock, the first time.
+    await held();
+    await (await acquireProjectLock(folder))();
+    await (await acquireProjectLock(folder).then(async (release) => { await loadProject(folder, cache); return release; }))();
     assert.deepEqual(await filesIn(folder, 'photos'), []);
     assert.deepEqual(await stagingFolders(folder), [foreign.slice(folder.length + 1)]);
     assert.deepEqual(await records(folder), []);
-    await held();
   } finally { await rm(root, { recursive: true }); }
 });
 
@@ -563,4 +564,249 @@ test('a 1.0 build recovers a book whose import was killed after the journal, wit
       assert.equal((await filesIn(book, 'photos')).length, 4, point);
     }
   } finally { await rm(root, { recursive: true }); await rm(old, { recursive: true }); }
+});
+
+// --- Replacing the lock of a dead owner ---------------------------------------------------------------------------------
+
+/** A writer.lock left by an owner that is gone (a killed process), as its record. */
+async function leaveStaleLock(folder: string) {
+  const record = await goneOwner(folder);
+  await mkdir(await state(folder), { recursive: true });
+  await writeFile(join(await state(folder), 'writer.lock'), record);
+  return JSON.parse(record) as { token: string };
+}
+const stateFiles = async (folder: string) => (await readdir(await state(folder))).sort();
+
+test('a kill between claiming a stale lock and removing it does not block the book, and a live claimant is refused', async () => {
+  const { root, folder } = await fixture();
+  const unlink = fs.unlink;
+  try {
+    const dead = await leaveStaleLock(folder);
+    // The acquirer dies when it is about to remove the stale lock: its claim stays, its owner is gone.
+    fs.unlink = async (path) => {
+      if (String(path).endsWith('/writer.lock')) throw new Error('Injected kill after the claim');
+      return unlink(path);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(acquireProjectLock(folder), /Injected kill/);
+    fs.unlink = unlink;
+    syncBuiltinESMExports();
+    assert.ok((await stateFiles(folder)).includes('writer-claim-' + dead.token + '-0.json'));
+    const release = await acquireProjectLock(folder);
+    // The evidence of the dead owner is kept, and the claims for it are done with.
+    assert.equal(JSON.parse(await readFile(join(await state(folder), 'writer-stale-' + dead.token + '.json'), 'utf8')).token, dead.token);
+    assert.deepEqual((await stateFiles(folder)).filter((name) => name.includes('claim') || name.includes('retiring')), []);
+    await release();
+
+    // A claim by an acquirer that is alive: this one is refused, and nothing of it is touched.
+    const second = await leaveStaleLock(folder);
+    const token = randomUUID();
+    const proof = await createLockOwner(token);
+    try {
+      const claim = join(await state(folder), 'writer-claim-' + second.token + '-0.json');
+      await writeFile(claim, JSON.stringify({ version: 2, pid: process.pid, token, endpoint: proof.endpoint, directory: await identityOf(folder) }));
+      await assert.rejects(acquireProjectLock(folder), /already open for editing/);
+      assert.equal(JSON.parse(await readFile(join(await state(folder), 'writer.lock'), 'utf8')).token, second.token);
+      // When that claimant is gone, the next one goes ahead.
+    } finally { await proof.close(); }
+    await (await acquireProjectLock(folder))();
+  } finally { fs.unlink = unlink; syncBuiltinESMExports(); await rm(root, { recursive: true }); }
+});
+
+test('a stale lock together with a dead gate, or with evidence a 1.0 build kept, still opens', async () => {
+  const { root, folder } = await fixture();
+  try {
+    const dead = await leaveStaleLock(folder);
+    await leaveGate(folder, await goneOwner(folder));
+    await (await acquireProjectLock(folder))();
+    assert.equal(JSON.parse(await readFile(join(await state(folder), 'writer-stale-' + dead.token + '.json'), 'utf8')).token, dead.token);
+    assert.equal((await deadGates(folder)).length, 1);
+    // A 1.0 build that was killed after keeping the evidence and before removing the lock. It held the gate for that, and
+    // this acquirer holds the gate now, so that build is gone.
+    const older = await leaveStaleLock(folder);
+    await writeFile(join(await state(folder), 'writer-stale-' + older.token + '.json'), 'evidence');
+    await (await acquireProjectLock(folder))();
+    assert.equal(await readFile(join(await state(folder), 'writer-stale-' + older.token + '.json'), 'utf8'), 'evidence');
+  } finally { await rm(root, { recursive: true }); }
+});
+
+test('the writer clears what acquirers killed on the way left in the state folder, and nothing of a live one', async () => {
+  const { root, folder } = await fixture();
+  const token = randomUUID();
+  const proof = await createLockOwner(token);
+  try {
+    await mkdir(await state(folder), { recursive: true });
+    const dead = join(await state(folder), 'writer-' + randomUUID() + '.json');
+    const live = join(await state(folder), 'writer-' + token + '.json');
+    const cut = join(await state(folder), '.import-' + randomUUID() + '.tmp');
+    const fresh = join(await state(folder), '.import-' + randomUUID() + '.tmp');
+    await writeFile(dead, await goneOwner(folder));
+    await writeFile(live, JSON.stringify({ version: 2, pid: process.pid, token, endpoint: proof.endpoint, directory: await identityOf(folder) }));
+    await writeFile(cut, '{"version":1,"stag');
+    await writeFile(fresh, '{"version":1,"stag');
+    const old = new Date(Date.now() - 5 * minute);
+    await utimes(cut, old, old);
+    await (await acquireProjectLock(folder))();
+    const left = await stateFiles(folder);
+    assert.ok(!left.includes(dead.split('/').pop()!));
+    assert.ok(!left.includes(cut.split('/').pop()!));
+    assert.ok(left.includes(live.split('/').pop()!));
+    assert.ok(left.includes(fresh.split('/').pop()!));
+  } finally { await proof.close(); await rm(root, { recursive: true }); }
+});
+
+// --- Imports: volumes without hard links, and records left behind -------------------------------------------------------
+
+test('an import onto a volume that cannot make hard links renames its files into place, and still never replaces one', async () => {
+  const { root, folder, cache } = await fixture();
+  const link = fs.link;
+  try {
+    fs.link = async (source, destination) => {
+      if (String(destination).includes('/photos/')) throw Object.assign(new Error('ENOTSUP: operation not supported on socket, link'), { code: 'ENOTSUP' });
+      return link(source, destination);
+    };
+    syncBuiltinESMExports();
+    const result = await importIntoProject(await loadProject(folder, cache), { kind: 'photo' }, await pictures(root, 3));
+    assert.equal(result.imported.length, 3);
+    assert.equal((await filesIn(folder, 'photos')).length, 3);
+    assert.deepEqual(await stagingFolders(folder), []);
+    assert.deepEqual(await records(folder), []);
+    // A name that exists is an error here too, and what exists is left alone.
+    const staging = await beginImport(folder);
+    const [taken] = await filesIn(folder, 'photos');
+    await writeFile(staging.path(taken), 'second');
+    await assert.rejects(staging.moveIn([{ from: taken, to: 'photos/' + taken }]), { code: 'EEXIST' });
+    await staging.abort();
+    assert.notEqual(await readFile(join(folder, 'photos', taken), 'utf8').catch(() => ''), 'second');
+    assert.equal((await filesIn(folder, 'photos')).length, 3);
+    await reopen(folder, cache);
+  } finally { fs.link = link; syncBuiltinESMExports(); await rm(root, { recursive: true }); }
+});
+
+test('a record that could not be finished stops naming the files, so an Undo and a reload cannot take what Redo needs', async () => {
+  const { root, folder, cache } = await fixture();
+  const rm_ = fs.rm;
+  try {
+    const book = await loadProject(folder, cache);
+    fs.rm = async (path, options) => {
+      if (String(path).includes('.imageflow-write-import-') && options?.recursive) throw Object.assign(new Error('Operation not permitted'), { code: 'EPERM' });
+      return rm_(path, options);
+    };
+    syncBuiltinESMExports();
+    const done = await importIntoProject(book, { kind: 'photo' }, await pictures(root, 2));
+    fs.rm = rm_;
+    syncBuiltinESMExports();
+    assert.equal(done.imported.length, 2);
+    // The staging folder stayed, and the one record left names nothing.
+    assert.equal((await stagingFolders(folder)).length, 1);
+    const [record] = await records(folder);
+    assert.deepEqual(JSON.parse(await readFile(join(await state(folder), record), 'utf8')).targets, []);
+    // Undo: the manifests are as they were, the files stay (Redo). The book is opened again.
+    await writeFile(join(folder, 'project.json'), JSON.stringify(project));
+    await writeFile(join(folder, 'photos.json'), '{}');
+    assert.equal((await filesIn(folder, 'photos')).length, 2);
+    await (await acquireProjectLock(folder).then(async (release) => { await loadProject(folder, cache); return release; }))();
+    assert.equal((await filesIn(folder, 'photos')).length, 2);
+    assert.deepEqual(await stagingFolders(folder), []);
+    assert.deepEqual(await records(folder), []);
+  } finally { fs.rm = rm_; syncBuiltinESMExports(); await rm(root, { recursive: true }); }
+});
+
+test('leftovers are settled once, when the lock is taken, and a reload of the open book leaves its files alone', async () => {
+  const { root, folder, cache } = await fixture();
+  try {
+    const held = await acquireProjectLock(folder);
+    await loadProject(folder, cache);
+    const staging = await beginImport(folder);
+    await writeFile(staging.path('ph-111111111111-a.png'), 'a');
+    await mkdir(join(folder, 'photos'));
+    await staging.moveIn([{ from: 'ph-111111111111-a.png', to: 'photos/ph-111111111111-a.png' }]);
+    staging.release();
+    await loadProject(folder, cache);
+    assert.deepEqual(await filesIn(folder, 'photos'), ['ph-111111111111-a.png']);
+    assert.equal((await records(folder)).length, 1);
+    await held();
+    await reopen(folder, cache);
+    assert.deepEqual(await filesIn(folder, 'photos'), []);
+  } finally { await rm(root, { recursive: true }); }
+});
+
+test('a file the cleanup cannot remove keeps its record and does not stop the book opening', async () => {
+  const { root, folder, cache } = await fixture();
+  const rm_ = fs.rm;
+  try {
+    const staging = await beginImport(folder);
+    await writeFile(staging.path('ph-111111111111-a.png'), 'a');
+    await writeFile(staging.path('ph-222222222222-b.png'), 'b');
+    await mkdir(join(folder, 'photos'));
+    await staging.moveIn([{ from: 'ph-111111111111-a.png', to: 'photos/ph-111111111111-a.png' }, { from: 'ph-222222222222-b.png', to: 'photos/ph-222222222222-b.png' }]);
+    staging.release();
+    fs.rm = async (path, options) => {
+      if (String(path).endsWith('ph-111111111111-a.png')) throw Object.assign(new Error('Operation not permitted'), { code: 'EPERM' });
+      return rm_(path, options);
+    };
+    syncBuiltinESMExports();
+    const release = await acquireProjectLock(folder);
+    assert.equal((await loadProject(folder, cache)).project.title, 'Before');
+    await release();
+    assert.equal((await records(folder)).length, 1);
+    assert.deepEqual(await filesIn(folder, 'photos'), ['ph-111111111111-a.png']);
+    fs.rm = rm_;
+    syncBuiltinESMExports();
+    await reopen(folder, cache);
+    assert.deepEqual(await filesIn(folder, 'photos'), []);
+  } finally { fs.rm = rm_; syncBuiltinESMExports(); await rm(root, { recursive: true }); }
+});
+
+// --- Nightly: a real kill before each file operation of acquiring the lock --------------------------------------------------
+
+test('a kill before any file operation of acquiring the lock, with and without a stale lock, never blocks the next open', nightly, async () => {
+  const { root, folder } = await fixture();
+  await mkdir(resolve('.build'), { recursive: true });
+  const output = await mkdtemp(join(resolve('.build'), 'lock-kill-'));
+  const helper = join(output, 'lock.mjs');
+  try {
+    await build({ stdin: { contents: `
+      import fs from 'node:fs/promises';
+      import { syncBuiltinESMExports } from 'node:module';
+      import { acquireProjectLock, configurePersistence } from './desktop/persistence';
+      const [folder, state, killAt] = process.argv.slice(2);
+      configurePersistence(state);
+      let count = 0;
+      for (const name of ['mkdir', 'open', 'link', 'unlink', 'rename', 'rm', 'writeFile']) {
+        const original = fs[name];
+        fs[name] = async (...args) => {
+          if (args.some((arg) => typeof arg === 'string' && arg.startsWith(state)) && ++count === Number(killAt)) process.kill(process.pid, 'SIGKILL');
+          return original(...args);
+        };
+      }
+      syncBuiltinESMExports();
+      await acquireProjectLock(folder);
+      process.exit(0);
+    `, resolveDir: resolve('.') }, outfile: helper, bundle: true, packages: 'external', platform: 'node', format: 'esm' });
+    for (const stale of [false, true]) {
+      let killed = 0;
+      for (let at = 1; at < 80; at++) {
+        const book = join(root, 'Book ' + stale + at);
+        await fs.cp(folder, book, { recursive: true });
+        if (stale) await leaveStaleLock(book);
+        const child = fork(helper, [book, persistenceRoot, String(at)], { silent: true });
+        const signal = await exited(child);
+        if (!signal) break;
+        killed++;
+        // A gate no record was written into yet is refused as in progress until it is old: the one wait there is.
+        let release: Lock | undefined;
+        try { release = await acquireProjectLock(book); }
+        catch (error) {
+          assert.match(String(error), inProgress, 'before operation ' + at);
+          const gate = await gatePath(book);
+          const old = new Date(Date.now() - 5 * minute);
+          await utimes(gate, old, old);
+          release = await acquireProjectLock(book);
+        }
+        await release();
+      }
+      assert.ok(killed >= 8, 'kill points ' + killed);
+    }
+  } finally { await rm(root, { recursive: true }); await rm(output, { recursive: true }); }
 });

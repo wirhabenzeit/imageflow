@@ -516,6 +516,7 @@ const importTarget = (target: string) => {
 };
 const importRecordSchema = z.object({ version: z.literal(1), staging: z.string().regex(stagingPattern),
   targets: z.array(z.string().refine(importTarget)).max(100000) }).strict();
+const linkless = ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK', 'EINVAL', 'ENOSYS'];
 // Records of imports under way in this process: a load of the same book meanwhile must not settle them.
 const activeImports = new Set<string>();
 
@@ -564,9 +565,17 @@ export async function beginImport(folder: string) {
         const source = join(root, staging, from);
         const target = join(root, to);
         if (!(await lstat(source).catch(() => undefined))?.isFile()) throw new Error('The staged copy of ' + to + ' is missing. The import was not saved.');
-        await link(source, target);
+        let linked = false;
+        try { await link(source, target); linked = true; }
+        catch (error) {
+          // A hard link never replaces a file that is already there. Volumes that cannot link (exFAT, some network
+          // shares) get a rename after looking, as the folder sync store does (sync-store-folder.ts).
+          if (!linkless.includes(code(error) ?? '')) throw error;
+          if (await lstat(target).catch(() => undefined)) throw Object.assign(new Error('EEXIST: ' + to + ' exists already.'), { code: 'EEXIST' });
+          await fs.rename(source, target);
+        }
         moved.push(target);
-        await unlink(source);
+        if (linked) await unlink(source);
       }
       for (const parent of new Set(moves.map(({ to }) => dirname(join(root, to))))) await syncDirectory(parent);
     },
@@ -579,7 +588,10 @@ export async function beginImport(folder: string) {
     /** The save is done and the files are in place. A failure here leaves the record, which the next open settles. */
     async finish() {
       activeImports.delete(recordPath);
-      await forget().catch(() => {});
+      // The record stops naming the files first: whatever happens to the staging folder, a later open cannot take the
+      // files the book refers to now (and Redo may need after an Undo) for leftovers.
+      await write([]).catch(() => rm(recordPath, { force: true }));
+      await rm(join(root, staging), { recursive: true, force: true }).then(() => rm(recordPath, { force: true })).catch(() => {});
     },
     /** The save's journal was published and it needs recovery: the files stay, and the next writable open settles them. */
     release() { activeImports.delete(recordPath); },
@@ -597,32 +609,39 @@ function manifestStrings(bytes: Buffer, into: Set<string>) {
 
 /**
  * Removes what this Mac's records of imports name and no manifest refers to: the final names of a copy that was never
- * saved, and the staging folder, and then the record. Only by the writer, and only for records no import of this process
- * is still using. If a manifest cannot be read, nothing is removed.
+ * saved, and the staging folder, and then the record. Only by the writer, only for records no import of this process is
+ * still using, and only once for each time this process takes the lock: a book that is loaded again while it is open has
+ * files an Undo took out that Redo needs. If a manifest cannot be read, nothing is removed, and a record whose cleanup
+ * fails is kept for the next open, which goes on meanwhile.
  */
 async function settleImports(folder: string) {
-  if (!await holdsProjectLock(folder)) return;
-  const root = await realpath(folder);
-  const internal = await stateFolder(root, false);
-  if (!internal) return;
-  const records = (await readdir(internal)).filter((name) => recordPattern.test(name) && !activeImports.has(join(internal, name)));
-  if (!records.length) return;
-  const mentioned = new Set<string>();
-  try { for (const name of names) manifestStrings(await manifest(root, name), mentioned); }
-  catch { return; }
-  for (const name of records) {
-    const path = join(internal, name);
-    let record: z.infer<typeof importRecordSchema>;
-    try { record = importRecordSchema.parse(JSON.parse((await boundedFile(path, 16 * 1024 * 1024)).bytes.toString('utf8'))); }
-    catch { continue; }
-    for (const target of record.targets) {
-      if (mentioned.has(target)) continue;
-      const file = join(root, target);
-      if ((await lstat(file).catch(() => undefined))?.isFile()) await rm(file, { force: true });
+  const location = await realpath(folder).catch(() => undefined);
+  const lock = location ? [...heldLocks].find((held) => held.folder === location) : undefined;
+  if (!lock || lock.settled) return;
+  lock.settled = true;
+  try {
+    const root = await realpath(folder);
+    const internal = await stateFolder(root, false);
+    if (!internal) return;
+    const records = (await readdir(internal)).filter((name) => recordPattern.test(name) && !activeImports.has(join(internal, name)));
+    if (!records.length) return;
+    const mentioned = new Set<string>();
+    for (const name of names) manifestStrings(await manifest(root, name), mentioned);
+    for (const name of records) {
+      const path = join(internal, name);
+      try {
+        const record = importRecordSchema.parse(JSON.parse((await boundedFile(path, 16 * 1024 * 1024)).bytes.toString('utf8')));
+        let done = true;
+        for (const target of record.targets) {
+          if (mentioned.has(target)) continue;
+          const file = join(root, target);
+          try { if ((await lstat(file).catch(() => undefined))?.isFile()) await rm(file, { force: true }); } catch { done = false; }
+        }
+        await rm(join(root, record.staging), { recursive: true, force: true });
+        if (done) await rm(path, { force: true });
+      } catch { /* this record stays for the next open */ }
     }
-    await rm(join(root, record.staging), { recursive: true, force: true });
-    await rm(path, { force: true });
-  }
+  } catch { /* the book opens regardless; the records stay */ }
 }
 
 export async function persistProjectManifests(folder: string, before: ProjectManifests, after: ProjectManifests,
@@ -708,12 +727,15 @@ async function ownerLive(owner: Owner, directory: { device: string; inode: strin
 // Call before opening a writable project and keep the returned release function for that editor's lifetime.
 // Books this process holds the writer lock for, by their current folder. Derived files such as assets-meta.json are
 // written only while the lock is held (ADR 0010).
-const heldLocks = new Set<{ folder: string }>();
+const heldLocks = new Set<{ folder: string; settled?: boolean }>();
 export async function holdsProjectLock(folder: string) {
   const location = await realpath(folder).catch(() => undefined);
   return !!location && [...heldLocks].some((held) => held.folder === location);
 }
 
+// The gate keeps acquirers from stepping on each other's work in the common case, and a dead owner's gate is taken over
+// below. It is not what makes the lock exclusive: that is the exclusive links to `writer.lock` (and to the claim of a
+// stale one), so an acquirer whose gate was taken over, however long it stalled, cannot end up holding a second lock.
 // A live acquirer records itself in the gate within moments of making it, so a gate that has none (or only part of one,
 // cut short by a kill) and has not been touched for this long was abandoned. A gate that does hold a record is judged by
 // its owner alone, as `writer.lock` is, however old it is. A time this far ahead of the clock (the clock was set back)
@@ -741,7 +763,7 @@ async function readGateRecord(path: string) {
 /**
  * Makes way for a new acquirer when the `writer-lock-acquire` gate was left by an owner that is gone: one whose recorded
  * endpoint no longer answers for its token (`ownerLive`, the test `writer.lock` recovery uses), or one that never
- * finished recording itself and is old (`gateGraceMs`). A live owner's gate is never touched. Returns whether to try the
+ * finished recording itself and is old (`gateGraceMs`). A gate whose recorded owner answers is not taken over. Returns whether to try the
  * gate again; false means it belongs to someone who may still be using it.
  *
  * The takers race, so the gate is not deleted: it is renamed to a name made from its own identity, which only one of
@@ -781,6 +803,11 @@ async function takeOverDeadGate(internal: string, gate: string, directoryIdentit
   return true;
 }
 
+const ownGate = async (gate: string, made: { dev: bigint; ino: bigint } | undefined) => {
+  const now = await lstat(gate, { bigint: true }).catch(() => undefined);
+  return !!now && !!made && now.dev === made.dev && now.ino === made.ino;
+};
+
 // Removes the gate this process made, and only that one: a gate that was taken over from a stalled acquirer, and made
 // again by another, is not ours to remove.
 async function removeOwnGate(gate: string, made: { dev: bigint; ino: bigint } | undefined) {
@@ -793,6 +820,72 @@ async function removeOwnGate(gate: string, made: { dev: bigint; ino: bigint } | 
       if (code(error) === 'ENOENT') return;
       if (code(error) !== 'ENOTEMPTY' || attempt >= 3) throw error;
     }
+  }
+}
+
+// Replaces the lock of an owner that is gone. Several things can happen to the acquirer on the way, so each step can be
+// found half done by the next: the claim names its claimant, and one whose claimant is gone is claimed again.
+//  1. The claim: this acquirer's own record, exclusively linked to `writer-claim-<P>-<n>.json`. A name that exists was
+//     claimed by an acquirer that is live (this open is refused: someone is replacing the lock) or dead (the next n).
+//     A `writer-stale-<P>.json` that exists decides nothing: a 1.0 build writes it before it removes the lock, but only
+//     while it holds the gate, and a gate whose recorded owner answers is not taken over, so by the time this acquirer holds the
+//     gate, whoever wrote it is gone or finished.
+//  2. The lock is linked to a name of this acquirer, so that what is retired is the record it read, and removed only
+//     while it still is that record.
+//  3. Its evidence is kept as `writer-stale-<P>.json`, as before.
+async function replaceStaleLock(internal: string, path: string, mine: string, previous: Awaited<ReturnType<typeof readOwner>>,
+  directoryIdentity: { device: string; inode: string }, taken: Error) {
+  const token = previous.owner.token;
+  let claimed = false;
+  for (let n = 0; n < 64 && !claimed; n++) {
+    try { await link(mine, join(internal, 'writer-claim-' + token + '-' + n + '.json')); claimed = true; }
+    catch (error) {
+      if (code(error) !== 'EEXIST') throw error;
+      const claimant = await readOwner(join(internal, 'writer-claim-' + token + '-' + n + '.json')).catch(() => undefined);
+      if (claimant && await ownerLive(claimant.owner, directoryIdentity)) throw taken;
+    }
+  }
+  if (!claimed) throw taken;
+  const retiring = join(internal, 'writer-retiring-' + token + '-' + randomUUID() + '.json');
+  try { await link(path, retiring); }
+  catch (error) { if (code(error) === 'ENOENT') throw taken; throw error; }
+  try {
+    const held = await readOwner(retiring);
+    const [current, linked] = await Promise.all([lstat(path, { bigint: true }), lstat(retiring, { bigint: true })]);
+    // Still the record that was found dead, the same file, or a newer lock is not ours to remove.
+    if (held.owner.token !== token || current.ino !== linked.ino || current.dev !== linked.dev) throw taken;
+    await unlink(path);
+    await syncDirectory(internal);
+    await link(retiring, join(internal, 'writer-stale-' + token + '.json')).catch((error: unknown) => { if (code(error) !== 'EEXIST') throw error; });
+  } catch (error) {
+    if (code(error) === 'ENOENT') throw taken;
+    throw error;
+  } finally { await rm(retiring, { force: true }); }
+  // The claims for this lock are done with.
+  for (const name of await readdir(internal)) if (name.startsWith('writer-claim-' + token + '-')) await rm(join(internal, name), { force: true });
+}
+
+// Records and files an acquirer killed on the way leaves in the state folder. The writer clears what no owner can still
+// need: its own owner is gone, or it is old. Best effort: they never block an open.
+async function sweepAcquisitionLeftovers(internal: string, directoryIdentity: { device: string; inode: string }) {
+  const old = (time: number) => Math.abs(Date.now() - time) > gateGraceMs;
+  for (const name of await readdir(internal)) {
+    const file = join(internal, name);
+    try {
+      if (/^writer-[0-9a-f-]{36}\.json$/.test(name)) {
+        // An acquirer's own record: gone when it is cut short and old, or its owner no longer answers.
+        const info = await lstat(file);
+        const record = await readOwner(file).then((value) => value.owner, () => undefined);
+        if (record ? !await ownerLive(record, directoryIdentity) : old(info.mtimeMs)) await rm(file, { force: true });
+      } else if (/^writer-retiring-[0-9a-f-]{36}-[0-9a-f-]{36}\.json$/.test(name)) {
+        // The retired lock of an acquirer killed before it kept the evidence: keep it now.
+        const retired = await readOwner(file);
+        await link(file, join(internal, 'writer-stale-' + retired.owner.token + '.json')).catch((error: unknown) => { if (code(error) !== 'EEXIST') throw error; });
+        await rm(file, { force: true });
+      } else if (/^\.import-[0-9a-f-]{36}\.tmp$/.test(name)) {
+        if (old((await lstat(file)).mtimeMs)) await rm(file, { force: true });
+      }
+    } catch { /* left for the next open */ }
   }
 }
 
@@ -830,6 +923,7 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
   const taken = new Error('This book is already open for editing in another ImageFlow session.');
   let owned: Awaited<ReturnType<typeof readOwner>> | undefined;
   let proof: Awaited<ReturnType<typeof createLockOwner>> | undefined;
+  let displaced = false;
   try {
     try {
       const previous = await readOwner(path).catch((error: unknown) => {
@@ -845,27 +939,25 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
       try { await link(mine, join(gate, 'owner.json')); }
       catch (error) { if (code(error) === 'EEXIST' || code(error) === 'ENOENT') throw new Error(gateMessage); throw error; }
       await syncDirectory(gate);
-      if (previous) {
-        // Preserve a proven retired owner's record. Only the one that makes this name goes on to replace the lock.
-        try { await link(path, join(internal, 'writer-stale-' + previous.owner.token + '.json')); }
-        catch (error) { if (code(error) === 'EEXIST') throw taken; throw error; }
-        await unlink(path);
-        await syncDirectory(internal);
-      }
+      if (previous) await replaceStaleLock(internal, path, mine, previous, directoryIdentity, taken);
       try { await link(mine, path); }
       catch (error) { if (code(error) === 'EEXIST') throw taken; throw error; }
       await syncDirectory(internal);
       owned = await readOwner(path);
       if (owned.owner.version !== 2 || owned.owner.token !== token) throw taken;
     } finally {
+      displaced = !await ownGate(gate, made);
       await rm(mine, { force: true });
       await removeOwnGate(gate, made);
       await syncDirectory(internal);
     }
   } catch (error) {
     await proof?.close();
+    // A contender that lost a race meets files that are gone or taken, whichever call it was in.
+    if (displaced && ['ENOENT', 'EEXIST', 'EINVAL', 'ENOTEMPTY'].includes(code(error) ?? '') && (error as NodeJS.ErrnoException).syscall) throw new Error(gateMessage);
     throw error;
   }
+  await sweepAcquisitionLeftovers(internal, directoryIdentity).catch(() => {});
   // Only the writer may sweep: a crash between staging and rename leaves a `.imageflow-write-<uuid>.tmp`, and any live
   // save of this book would hold the lock. Exact names and regular files only; failures never block opening.
   try {
