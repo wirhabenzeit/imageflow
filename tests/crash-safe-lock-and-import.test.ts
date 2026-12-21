@@ -180,13 +180,15 @@ test('an acquirer that stalls over its gate and resumes after a takeover does no
       const taker = acquireProjectLock(folder);
       await until(2);
       const takersGate = await lstat(gate, { bigint: true });
-      // The stalled one wakes up first and finishes: it holds the lock, and it leaves the taker's gate where it is.
+      // The stalled one wakes up first: it is no longer at the gate, so it is refused, and it leaves the taker's gate
+      // where it is and without a record of its own in it. The taker finishes and holds the lock.
       waiting[0]();
-      const lock = await stalled;
+      await assert.rejects(stalled, inProgress);
       const left = await lstat(gate, { bigint: true });
       assert.equal(left.ino, takersGate.ino);
+      await assert.rejects(lstat(join(gate, 'owner.json')), { code: 'ENOENT' });
       waiting[1]();
-      await assert.rejects(taker, inProgress);
+      const lock = await taker;
       // A third open is refused, as the one lock is held.
       await assert.rejects(acquireProjectLock(folder), /already open for editing/);
       const record = JSON.parse(await readFile(join(await state(folder), 'writer.lock'), 'utf8'));
@@ -591,7 +593,10 @@ test('a kill between claiming a stale lock and removing it does not block the bo
     await assert.rejects(acquireProjectLock(folder), /Injected kill/);
     fs.unlink = unlink;
     syncBuiltinESMExports();
-    assert.ok((await stateFiles(folder)).includes('writer-claim-' + dead.token + '-0.json'));
+    // An acquirer that fails takes its claim with it: failures do not add up to a book refused for good.
+    assert.deepEqual((await stateFiles(folder)).filter((name) => name.includes('claim')), []);
+    // One that was killed leaves it, naming an owner that is gone, and the next acquirer passes it.
+    await writeFile(join(await state(folder), 'writer-claim-' + dead.token + '-0.json'), await goneOwner(folder));
     const release = await acquireProjectLock(folder);
     // The evidence of the dead owner is kept, and the claims for it are done with.
     assert.equal(JSON.parse(await readFile(join(await state(folder), 'writer-stale-' + dead.token + '.json'), 'utf8')).token, dead.token);
@@ -728,6 +733,30 @@ test('leftovers are settled once, when the lock is taken, and a reload of the op
     await held();
     await reopen(folder, cache);
     assert.deepEqual(await filesIn(folder, 'photos'), []);
+  } finally { await rm(root, { recursive: true }); }
+});
+
+test('a record whose interrupted save was finished since is dropped on a reload, so a later open cannot take its files', async () => {
+  const { root, folder, cache } = await fixture();
+  try {
+    const held = await acquireProjectLock(folder);
+    await loadProject(folder, cache);
+    const staging = await beginImport(folder);
+    await writeFile(staging.path('ph-111111111111-a.png'), 'a');
+    await mkdir(join(folder, 'photos'));
+    await staging.moveIn([{ from: 'ph-111111111111-a.png', to: 'photos/ph-111111111111-a.png' }]);
+    staging.release();
+    // The save went through after all: the book refers to the file when it is loaded again.
+    await writeFile(join(folder, 'project.json'), JSON.stringify({ ...project, params: { picture: 'photos/ph-111111111111-a.png' } }));
+    await loadProject(folder, cache);
+    assert.equal((await records(folder)).length, 0);
+    // The user takes the picture out again, which leaves its file in the book, as ever.
+    await writeFile(join(folder, 'project.json'), JSON.stringify(project));
+    await held();
+    const again = await acquireProjectLock(folder);
+    await loadProject(folder, cache);
+    assert.deepEqual(await filesIn(folder, 'photos'), ['ph-111111111111-a.png']);
+    await again();
   } finally { await rm(root, { recursive: true }); }
 });
 

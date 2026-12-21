@@ -617,7 +617,10 @@ function manifestStrings(bytes: Buffer, into: Set<string>) {
 async function settleImports(folder: string) {
   const location = await realpath(folder).catch(() => undefined);
   const lock = location ? [...heldLocks].find((held) => held.folder === location) : undefined;
-  if (!lock || lock.settled) return;
+  if (!lock) return;
+  // On a later load under the same lock only records with nothing left to decide go: every file they name is referred to
+  // (a save that was interrupted has been finished since). No file is removed then.
+  const first = !lock.settled;
   lock.settled = true;
   try {
     const root = await realpath(folder);
@@ -631,6 +634,7 @@ async function settleImports(folder: string) {
       const path = join(internal, name);
       try {
         const record = importRecordSchema.parse(JSON.parse((await boundedFile(path, 16 * 1024 * 1024)).bytes.toString('utf8')));
+        if (!first && !record.targets.every((target) => mentioned.has(target))) continue;
         let done = true;
         for (const target of record.targets) {
           if (mentioned.has(target)) continue;
@@ -834,18 +838,28 @@ async function removeOwnGate(gate: string, made: { dev: bigint; ino: bigint } | 
 //     while it still is that record.
 //  3. Its evidence is kept as `writer-stale-<P>.json`, as before.
 async function replaceStaleLock(internal: string, path: string, mine: string, previous: Awaited<ReturnType<typeof readOwner>>,
-  directoryIdentity: { device: string; inode: string }, taken: Error) {
+  directoryIdentity: { device: string; inode: string }, taken: Error, stillAtTheGate: () => Promise<boolean>) {
   const token = previous.owner.token;
-  let claimed = false;
-  for (let n = 0; n < 64 && !claimed; n++) {
-    try { await link(mine, join(internal, 'writer-claim-' + token + '-' + n + '.json')); claimed = true; }
+  let claim: string | undefined;
+  for (let n = 0; n < 4096 && !claim; n++) {
+    const name = join(internal, 'writer-claim-' + token + '-' + n + '.json');
+    try { await link(mine, name); claim = name; }
     catch (error) {
       if (code(error) !== 'EEXIST') throw error;
-      const claimant = await readOwner(join(internal, 'writer-claim-' + token + '-' + n + '.json')).catch(() => undefined);
+      // Only a claim that is gone or whose claimant is gone is passed; one that cannot be read refuses the open.
+      const claimant = await readOwner(name).catch((problem: unknown) => { if (code(problem) !== 'ENOENT') throw problem; return undefined; });
       if (claimant && await ownerLive(claimant.owner, directoryIdentity)) throw taken;
     }
   }
-  if (!claimed) throw taken;
+  if (!claim) throw taken;
+  try { await retireStaleLock(internal, path, token, taken, stillAtTheGate); }
+  // An acquirer that fails takes its claim with it: it removes no lock any more, and left behind it would count for ever.
+  catch (error) { await rm(claim, { force: true }).catch(() => {}); throw error; }
+  // The claims for this lock are done with.
+  for (const name of await readdir(internal)) if (name.startsWith('writer-claim-' + token + '-')) await rm(join(internal, name), { force: true });
+}
+
+async function retireStaleLock(internal: string, path: string, token: string, taken: Error, stillAtTheGate: () => Promise<boolean>) {
   const retiring = join(internal, 'writer-retiring-' + token + '-' + randomUUID() + '.json');
   try { await link(path, retiring); }
   catch (error) { if (code(error) === 'ENOENT') throw taken; throw error; }
@@ -854,6 +868,9 @@ async function replaceStaleLock(internal: string, path: string, mine: string, pr
     const [current, linked] = await Promise.all([lstat(path, { bigint: true }), lstat(retiring, { bigint: true })]);
     // Still the record that was found dead, the same file, or a newer lock is not ours to remove.
     if (held.owner.token !== token || current.ino !== linked.ino || current.dev !== linked.dev) throw taken;
+    // And only by the acquirer at the gate: one whose gate was taken over meanwhile may be looking at the lock of a
+    // build that reads no claims.
+    if (!await stillAtTheGate()) throw taken;
     await unlink(path);
     await syncDirectory(internal);
     await link(retiring, join(internal, 'writer-stale-' + token + '.json')).catch((error: unknown) => { if (code(error) !== 'EEXIST') throw error; });
@@ -861,8 +878,6 @@ async function replaceStaleLock(internal: string, path: string, mine: string, pr
     if (code(error) === 'ENOENT') throw taken;
     throw error;
   } finally { await rm(retiring, { force: true }); }
-  // The claims for this lock are done with.
-  for (const name of await readdir(internal)) if (name.startsWith('writer-claim-' + token + '-')) await rm(join(internal, name), { force: true });
 }
 
 // Records and files an acquirer killed on the way leaves in the state folder. The writer clears what no owner can still
@@ -880,7 +895,8 @@ async function sweepAcquisitionLeftovers(internal: string, directoryIdentity: { 
       } else if (/^writer-retiring-[0-9a-f-]{36}-[0-9a-f-]{36}\.json$/.test(name)) {
         // The retired lock of an acquirer killed before it kept the evidence: keep it now.
         const retired = await readOwner(file);
-        await link(file, join(internal, 'writer-stale-' + retired.owner.token + '.json')).catch((error: unknown) => { if (code(error) !== 'EEXIST') throw error; });
+        // Only the record the name says: a late claimant may have linked a newer lock here.
+        if (name.startsWith('writer-retiring-' + retired.owner.token + '-')) await link(file, join(internal, 'writer-stale-' + retired.owner.token + '.json')).catch((error: unknown) => { if (code(error) !== 'EEXIST') throw error; });
         await rm(file, { force: true });
       } else if (/^\.import-[0-9a-f-]{36}\.tmp$/.test(name)) {
         if (old((await lstat(file)).mtimeMs)) await rm(file, { force: true });
@@ -939,7 +955,14 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
       try { await link(mine, join(gate, 'owner.json')); }
       catch (error) { if (code(error) === 'EEXIST' || code(error) === 'ENOENT') throw new Error(gateMessage); throw error; }
       await syncDirectory(gate);
-      if (previous) await replaceStaleLock(internal, path, mine, previous, directoryIdentity, taken);
+      // The record may have gone into a gate another acquirer made after taking this one's over while it stalled.
+      if (!await ownGate(gate, made)) {
+        // It is taken out again, so that the gate's own acquirer can record itself, and this open is refused.
+        const [there, own] = await Promise.all([lstat(join(gate, 'owner.json'), { bigint: true }), lstat(mine, { bigint: true })]).catch(() => []);
+        if (there && own && there.ino === own.ino && there.dev === own.dev) await rm(join(gate, 'owner.json'), { force: true });
+        throw new Error(gateMessage);
+      }
+      if (previous) await replaceStaleLock(internal, path, mine, previous, directoryIdentity, taken, () => ownGate(gate, made));
       try { await link(mine, path); }
       catch (error) { if (code(error) === 'EEXIST') throw taken; throw error; }
       await syncDirectory(internal);
