@@ -33,6 +33,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     // A reused browser may answer an old poll after another spread has opened.
     private var editSession = 0
     private var editBarVersion = -1
+    /// Whether the service was last told that the user is editing in the page, and which service (a new one knows nothing).
+    private(set) var reportedEditing: (service: ObjectIdentifier, active: Bool)?
     private(set) var editBarState: EditBarState = .none
     private var assetStripHeight: NSLayoutConstraint!
     /// The strip's top edge, dragged to pass the strip through its modes like a split view divider.
@@ -160,7 +162,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         launch = options
         directory = options.work
         service = DocumentService(node: options.node, script: options.service, directory: options.work,
-                                  pages: (engine as? HiddenPageProviding)?.makeHiddenPages())
+                                  pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         previewCache = PreviewCache(engine: engine.name)
         super.init()
         buildCanvasColumn()
@@ -267,6 +269,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         editBar.apply(.none)
         inspector?.updateEditBarState(.none)
         statusBar.setSelectionHint(false)
+        reportEditing(false)
+    }
+
+    /// Tells the service whether the user is editing in the page (an open editor, typing, a drag): it holds back the
+    /// reloads that arriving previews cause meanwhile, and makes one when the editing ends (`editing`).
+    func reportEditing(_ active: Bool) {
+        let id = ObjectIdentifier(service)
+        let before = reportedEditing.map { $0.service == id && $0.active } ?? false
+        guard active != before else { return }
+        reportedEditing = (id, active)
+        _ = service.send(EditingRequest(active: active)) { _ in }
     }
 
     /// The status line's editing hint shows only while the editor is live and nothing in it is selected.
@@ -279,6 +292,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if presentation.isRevealing { return }
         let session = editSession
         guard let browser, browser.alphaValue >= 0.5, !coordinator.isClosing else {
+            reportEditing(false)
             if editBarVersion != -1 {
                 editBarVersion = -1
                 editBarState = .none
@@ -287,6 +301,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             }
             return
         }
+        if let editing = try? await engine.evaluate(browser, "window.__imageflowEditing ? '1' : ''"),
+           !Task.isCancelled, session == editSession { reportEditing(editing == "1") }
         guard let raw = try? await engine.evaluate(
             browser,
             "window.__imageflowEditBar ? JSON.stringify(window.__imageflowEditBar.getState()) : ''"
@@ -350,6 +366,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         assetStrip.onRetry = { [weak self] in self?.retrySources() }
         assetStrip.onShowInLightroom = { [weak self] _, ids in self?.showInLightroom(photoIDs: ids) }
         assetStrip.onLaunchLightroom = { [weak self] in self?.launchLightroomClassic() }
+        assetStrip.onAllowPhotos = { [weak self] in self?.allowPhotosAccess() }
         assetStrip.onRemove = { [weak self] kind, ids in self?.removeAssets(kind: kind, ids: ids) }
         assetStrip.onRename = { [weak self] kind, id, name in self?.renameAsset(kind: kind, id: id, currentName: name) }
         assetStrip.onNewText = { [weak self] in self?.createText() }
@@ -693,13 +710,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                        detail: "To use these photos anyway, export them from Photos (File → Export) and import the files.")
             return
         }
-        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
-        case .authorized:
+        // Through the app's Photos library (PhotosBridge), so that an answer to the system prompt reaches the document
+        // service as the library's status: the pictures imported here do not show as unreadable.
+        let library = service.photos?.library
+        switch library?.status ?? "unsupported-build" {
+        case "authorized":
             showPhotosPicker()
-        case .notDetermined:
+        case "notDetermined":
             // The system prompt names this app; the answer re-enters with the picker.
-            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.importFromPhotos() }
+            Task { @MainActor [weak self] in
+                // Asked once: an answer other than "not yet" re-enters, so this cannot loop on a library that stays unasked.
+                if let answer = await library?.requestAccess(), answer != "notDetermined" { self?.importFromPhotos() }
             }
         default:
             alertSheet("ImageFlow may not read the Photos library, so it cannot link photos from it.",
@@ -907,7 +928,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// An alert as a sheet on the book window, with optional detail and a first button that does more than
     /// dismiss; the service's errors and the Lightroom questions both read here.
-    private func alertSheet(_ message: String, detail: String?, buttons: [(String, () -> Void)] = []) {
+    func alertSheet(_ message: String, detail: String?, buttons: [(String, () -> Void)] = []) {
         let alert = NSAlert()
         alert.messageText = message
         if let detail { alert.informativeText = detail }
@@ -1309,6 +1330,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if let next = news.assets {
             assets = next
             assetStrip.apply(next)
+            askForPhotosAccessIfNeeded(next)
             inspector?.refreshPhotoChoices()
         }
         // Only the sheet the user is on is worth applying: a query for a sheet navigated away from is stale.
@@ -1326,6 +1348,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         case .bookChanged(let change):
             apply(change.news)
             bookChanged(change)
+        case .previewProgress(let progress): jobs.previewProgress(progress)
         case .exportProgress(let progress): jobs.exportProgress(progress)
         case .checkFinished(let report): jobs.checkFinished(report)
         }
@@ -1334,7 +1357,9 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Agrees on the protocol version with the service, then has it open the book.
     func greetService(restarting: Bool = false) {
         let generation = serviceGeneration
-        let greeting = HelloRequest(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
+        // With the Photos library's status as it is now: a service that replaces a dead one learns it here too.
+        let greeting = service.photos?.hello(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
+            ?? HelloRequest(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
         // A service started over fails to start as a reopen fails: the window offers to try again, it does not quit.
         let failed = { [weak self] (message: String, serviceEnded: Bool) in
             guard let self, generation == self.serviceGeneration else { return }
@@ -1358,6 +1383,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                     return
                 }
                 self.service.pages?.printFolder = hello.printFolder
+                self.service.photos?.helloAnswered()
                 self.ask(OpenBookRequest()) { [weak self] result in
                     guard let self, generation == self.serviceGeneration else { return }
                     switch result {

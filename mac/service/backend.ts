@@ -14,7 +14,7 @@
 // The book's template is code from whoever made the book. This process never evaluates it (#538): its declarations and
 // sheet names come as data from a render frame (template-reader.ts).
 
-import { mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +24,12 @@ import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loa
 import type { OpenProject } from '../../desktop/project';
 import { ProjectSession } from '../../desktop/project-session';
 import { ProjectWatcher } from '../../desktop/project-watch';
-import { linkedProvider, watchLinkedFiles } from '../../desktop/providers/files';
+import { watchLinkedFiles } from '../../desktop/providers/files';
+import { providerOf } from '../../desktop/providers';
+import { backgroundPreviews, providedChanges } from '../../desktop/provided-photos';
+import type { ProvidedChanges, WantedPreview } from '../../desktop/provided-photos';
+import { PreviewFetches, PreviewRequests } from '../../desktop/preview-requests';
+import type { Revisions, SourceProvider, SourceRef } from '../../desktop/source-provider';
 import { createMarkdownSource, relocateSource, relinkFolder, removeSources, renameSource } from '../../desktop/source-actions';
 import { photoFile } from '../../desktop/photos';
 import { photosDrop } from '../../desktop/photos-drop';
@@ -77,8 +82,8 @@ import { captureWallTime, photoDate } from '../../src/photo-view';
 import { propertiesOf, sourceColors } from '../../src/source-properties';
 import { stripSource } from '../../src/photo-filter';
 import { importFeedback } from '../../src/import-feedback';
-import { isLightroomIdentifier, isPhotosIdentifier } from '../../src/source-locator';
-import type { LightroomLocator, PhotoLocator, PhotosLocator } from '../../src/source-locator';
+import { isFileLocator, isLightroomIdentifier, isPhotosIdentifier } from '../../src/source-locator';
+import type { LightroomLocator, Locator, PhotoLocator, PhotosLocator } from '../../src/source-locator';
 import { boxBase, coverInstance, coverSheet, emptyCoverSheet, projectSchema, scopeSpread, withBookFormat } from '../../src/project';
 import type { PageSide, SpreadState } from '../../src/project';
 import { coverLayoutsFor, resolveCover } from '../../src/cover';
@@ -88,7 +93,6 @@ import type { SourcePlace } from '../../src/editing';
 import { excerpt, sourceList, sourceTitle, words } from '../../src/source-items';
 import { boxDeclaration, setItemKeys } from '../../src/photo-sets';
 import type { FileSourceEntry, SourceEntry } from '../../src/source-locations';
-import type { LinkedLocator } from '../../src/source-locator';
 import { photoSourceName, sourceEntries, sourceFileName, sourceLinked, sourcePath } from '../../src/source-locations';
 import type { PhotoSourceEntry } from '../../src/source-locations';
 import type { TextReference } from '../../src/source-locations';
@@ -151,7 +155,9 @@ export type JobEvent =
   | { kind: 'progress'; text: string; done?: number; total?: number; cancel?: boolean }
   | { kind: 'exportDone'; token: string; path?: string; warnings?: Issue[]; errors?: Issue[]; error?: string; cancelled?: boolean }
   | { kind: 'checkDone'; report: CheckReport }
-  | { kind: 'bookChanged'; change: ProjectChange };
+  | { kind: 'bookChanged'; change: ProjectChange }
+  /** How far the previews of photos without a file have come; no `done` and `total` once none is being fetched. */
+  | { kind: 'previewProgress'; done?: number; total?: number };
 
 /** What a sidebar command, a layout switch or a parameter edit leaves: the sheet now selected and the book as it
  *  stands. The session turns it into the protocol's `BookEdit`. */
@@ -194,7 +200,7 @@ export type BookOptions = {
   trust?: (origins: string[]) => Promise<boolean>;
 };
 
-export type BackendOptions = BookOptions & Pick<ContextOptions, 'userData'>;
+export type BackendOptions = BookOptions & Pick<ContextOptions, 'userData' | 'photos'>;
 
 /** The per-process context of the document service (context.ts): `openBook` opens each book it serves. */
 export function createServiceContext(options: ContextOptions = {}) {
@@ -206,8 +212,8 @@ let oneBook: ReturnType<typeof createServiceContext> | undefined;
 
 /** One book with a context of its own, closed with the book: what the worker, the checks and most tests use. The book
  *  is the one the environment names, unless the options name one. */
-export async function createNodeBackend({ userData, book = process.env.IMAGEFLOW_BOOK, edit = editFromEnvironment(), ...options }: BackendOptions = {}) {
-  if (!oneBook?.shares(userData)) oneBook = createServiceContext({ userData, closeWhenEmpty: true });
+export async function createNodeBackend({ userData, photos, book = process.env.IMAGEFLOW_BOOK, edit = editFromEnvironment(), ...options }: BackendOptions = {}) {
+  if (!oneBook?.shares(userData)) oneBook = createServiceContext({ userData, photos, closeWhenEmpty: true });
   return await oneBook.openBook({ book, edit, ...options });
 }
 
@@ -252,6 +258,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   const renderer = pages.renderer(() => ({ origin: renderOrigin, secret: renderSecret, cookieName: renderCookie }));
   const templates = reader ?? createTemplateReader({ frames: templateFrames!, dist });
   let loaded: OpenProject;
+  const openWanted: WantedPreview[] = [];
   let bookFolder: string;
   let cache: string;
   // Set once the book has folders of its own (book-folders.ts); called when nothing may write there any more.
@@ -270,7 +277,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     leaveFolders = await keepBookIn(bookFolder, { sourceCache: workspace.sourceCache,
       ...(persistent ? {} : { persistence: workspace.persistence, sourceAccess: join(workspace.root, 'source-access') }) });
     await shared.startBridge();
-    loaded = await loadProject(bookFolder, cache, false, false, { previews: 'none' });
+    // Opening a book waits for no previews: those this load wants are fetched once the book is open (as Electron's main.ts).
+    const stopCollecting = backgroundPreviews(await realpath(bookFolder), { wanted: (previews) => openWanted.push(...previews), problem: () => undefined });
+    loaded = await loadProject(bookFolder, cache, false, false).finally(stopCollecting);
   } catch (error) {
     // A failed start must leak neither the work folder nor the book's writer lock.
     await templateFrames?.close().catch(() => {});
@@ -285,8 +294,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   }
   const session = new ProjectSession(loaded);
   const photoScope = randomUUID();
-  const photoEpoch = 0;
-  const photoRoute = { scope: photoScope, epoch: photoEpoch };
+  // Counts up when failed previews are asked for again, which the pictures' URLs carry.
+  let photoEpoch = 0;
   const photoScopes: PhotoScopes = new Map();
   const previewPictures = new PreviewPictureCache().view(randomUUID());
   const renders = new Map<string, RenderSnapshot>();
@@ -349,8 +358,9 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   async function loadBook(folder: string) {
     loads++;
     try {
-      // The same load options as the initial load: no read-only pinning, no source pinning, no previews.
-      const book = await loadProject(folder, cache, false, false, { previews: 'none' });
+      // The same load options as the initial load: no read-only pinning, no source pinning. The previews it lacks are
+      // fetched in the background (`previewSource`).
+      const book = await loadProject(folder, cache, false, false);
       await prepareNetwork(book);
       return book;
     } finally {
@@ -389,29 +399,32 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     watchLinkedSources(book);
   }
 
-  // Linked originals outside the book are watched where they are, as Electron's DocumentSession.watchLinkedSources
-  // does for files (ADR 0011). Photos of Apple Photos and Lightroom Classic are not watched here.
+  // Linked originals outside the book are watched where they are, and photos without a file by their providers, as
+  // Electron's DocumentSession.watchLinkedSources does (ADR 0011). A change of a file invalidates the inputs and loads
+  // the book again. A change of a photo without a file (Apple Photos, Lightroom Classic) is observed first
+  // (`providedChanged`): it loads the book again only when the photo's preview or availability changed. So a Lightroom
+  // that connects after the book loaded, or Photos access that is given later, brings the pictures in.
   let linkedWatch: { signature: string; stop: () => void } | undefined;
   let linkedGeneration = 0;
   let linkedTimer: ReturnType<typeof setTimeout> | undefined;
   // What the watch has reported and no reload has read yet.
   const linkedChanges = new Set<string>();
 
+  const factsOf = (book: OpenProject) => book.readOnly ? AssetFacts.readOnly(book.folder) : AssetFacts.forBook(book.folder);
+
   function watchLinkedSources(book: OpenProject) {
     const generation = ++linkedGeneration;
     void (async () => {
       const watched = sourceEntries(book).filter((source) => book.sources?.[source.key]?.state !== 'unapproved');
-      const photos = watched.filter((source): source is PhotoSourceEntry => source.kind === 'photo' && source.locator.provider === 'linked');
+      const photos = watched.filter((source): source is PhotoSourceEntry => source.kind === 'photo');
       const linked = watched.filter((source): source is FileSourceEntry => source.kind !== 'photo' && source.linked);
-      const store = photos.length || linked.length ? await SourceStore.forBook(book.folder, cache) : undefined;
+      const store = linked.length || photos.some(({ locator }) => locator.provider === 'linked') ? await SourceStore.forBook(book.folder, cache) : undefined;
+      const provided = photos.some(({ locator }) => !isFileLocator(locator)) ? await factsOf(book) : undefined;
       // What was last read of each source, so a change between that and the watch starting is seen too.
-      const known = (source: SourceEntry) =>
-        book.sources?.[source.key]?.state === 'available' ? store?.observed(source.key) : undefined;
-      const files = linked.map((source) => ({ id: source.key, source, known: known(source) }));
-      const refs = photos.map((source) => {
-        const revision = known(source);
-        return { id: source.id, locator: source.locator as LinkedLocator, known: revision ? { revision } : undefined };
-      });
+      const known = (source: SourceEntry): Revisions | undefined => source.kind === 'photo' && !isFileLocator(source.locator) ? provided?.get(source.id)?.revisions
+        : book.sources?.[source.key]?.state === 'available' && store?.observed(source.key) ? { revision: store.observed(source.key)! } : undefined;
+      const files = linked.map((source) => ({ id: source.key, source, known: known(source)?.revision }));
+      const refs = photos.map((source) => ({ id: source.id, locator: source.locator as Locator, known: known(source) }));
       const signature = JSON.stringify([files, refs]);
       if (closed || generation !== linkedGeneration || signature === linkedWatch?.signature) return;
       linkedWatch?.stop();
@@ -424,10 +437,132 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         scheduleLinkedReload();
       };
       const stops = [watchLinkedFiles(book.folder, files, (keys) => changed(keys.map((key) => '@' + key.replace(':', '/')))),
-        ...(refs.length ? [linkedProvider.watch(book.folder, refs, (ids) => changed(ids.map((id) => '@photo/' + id)))] : [])];
+        ...[...new Set(refs.map(({ locator }) => locator.provider))].map((name) => {
+          const own = refs.filter(({ locator }) => locator.provider === name).map(({ id, locator, known: revisions }) => ({ id, locator, ...(revisions ? { known: revisions } : {}) }));
+          const provider = providerOf(own[0].locator);
+          if (isFileLocator(own[0].locator) || !provided) return provider.watch(book.folder, own, (ids) => changed(ids.map((id) => '@photo/' + id)));
+          return provider.watch(book.folder, own, (ids) => void providedChanged(provider, own.filter(({ id }) => ids.includes(id)), provided));
+        })];
       linkedWatch = { signature, stop: () => stops.forEach((stop) => stop()) };
     })().catch((error) => publishOutsideChange({ error: errorMessage(error) }));
   }
+
+  // --- Previews of photos without a file ---------------------------------------------------------------------------
+  // As Electron's DocumentSession (ADR 0011, §2): a load shows the photos that have no preview yet, or an older one,
+  // and leaves the previews to the book's session: they are fetched after it, in the background, and the book loads
+  // again as they come. Until a photo's preview is stored it is `pending` (shown as loading), and one that could not be
+  // had says why. The desktop modules do the fetching (`providedChanges`); this is the part that is the session's.
+  const previewJob = new AbortController();
+  const previewRequests = new PreviewRequests();
+  let fetchingPreviews = false;
+  // Fetching starts once the book is open: what the first load wanted is handed in then.
+  let previewsReady = false;
+  const previewFetches = new PreviewFetches((progress) => jobListener?.({ kind: 'previewProgress', ...(progress ?? {}) }));
+  let stopPreviewSource: (() => void) | undefined;
+  /** `folder` is the book's real path, as a load names it. */
+  function previewSource(folder: string) {
+    stopPreviewSource?.();
+    stopPreviewSource = backgroundPreviews(folder, { wanted: (previews) => wantPreviews(previews), problem: (preview) => previewRequests.problem(preview) });
+  }
+  /** Previews a load of this book wants; those of the load that opened it are handed in once the book is open. */
+  function wantPreviews(previews: readonly WantedPreview[]) {
+    // After the load that wanted them, so the book it loads is the one they are fetched for.
+    if (previewRequests.want(previews) && previewsReady) setImmediate(() => void fetchPreviews());
+  }
+  async function fetchPreviews() {
+    if (fetchingPreviews || closed) return;
+    fetchingPreviews = true;
+    try {
+      for (;;) {
+        // An import saves and loads the book before it becomes the open one.
+        while (pendingMutations > 0 && !closed) await new Promise((resolve) => setTimeout(resolve, 100));
+        const ids = closed ? [] : previewRequests.take();
+        if (!ids.length) return;
+        try {
+          const facts = await factsOf(session.book);
+          for (const [provider, refs] of providedRefs(ids)) await providedChanged(provider, refs, facts, { total: refs.length });
+        } catch (error) { previewsFailed(ids, error); }
+        // Those no longer in the book (an import undone meanwhile) are asked for again if they come back.
+        previewRequests.finish(ids);
+      }
+    } finally { fetchingPreviews = false; }
+  }
+  // A fetch that failed as a whole: its photos say so instead of loading for ever.
+  function previewsFailed(ids: readonly string[], error: unknown) {
+    const problem = 'Preview unavailable: ' + errorMessage(error);
+    previewRequests.finish(ids, () => ({ state: 'unreadable', problem }));
+    publishOutsideChange({ error: errorMessage(error) });
+    if (!closed && ids.some((id) => session.book.sources?.['photo:' + id]?.pending)) reloadProvided();
+  }
+  // The photos without a file among `ids`, by their provider.
+  function providedRefs(ids: readonly string[]): Map<SourceProvider<Locator>, SourceRef<Locator>[]> {
+    const wanted = new Set(ids);
+    const groups = new Map<SourceProvider<Locator>, SourceRef<Locator>[]>();
+    for (const entry of sourceEntries(session.book)) {
+      if (entry.kind !== 'photo' || !wanted.has(entry.id) || isFileLocator(entry.locator)) continue;
+      const provider = providerOf(entry.locator);
+      groups.set(provider, [...groups.get(provider) ?? [], { id: entry.id, locator: entry.locator }]);
+    }
+    return groups;
+  }
+  // Reloads as previews come: soon for the first ones, then less often, since each reload renders the book again.
+  const previewReloadMs = [1500, 5000, 10_000];
+  // A provider reported photos without a file as changed, or a load wants their previews: their facts and previews are
+  // brought up to date, and the book loads again only for what it shows differently.
+  async function providedChanged(provider: SourceProvider<Locator>, refs: SourceRef<Locator>[], facts: AssetFacts, { total: asked }: { total?: number } = {}) {
+    if (closed || !refs.length) return;
+    const ids = refs.map(({ id }) => id);
+    let reloads = 0, last = Date.now();
+    const fetch = previewFetches.start(asked);
+    try {
+      const status = (id: string) => session.book.sources?.['photo:' + id];
+      const changes = await providedChanges(session.book.folder, provider, refs, facts, { staging: join(cache, 'provider-staging'), signal: previewJob.signal,
+        available: (id) => status(id)?.state === 'available',
+        shown: (id) => ({ available: status(id)?.state === 'available', outOfDate: !!status(id)?.outOfDate, pending: !!status(id)?.pending }),
+        progress: (id, changed, done, count) => {
+          previewRequests.settled(id, changed.problems?.get(id));
+          fetch.progress(done, count);
+          if (!changed.reload.length || done === count || closed || editingNow) return;
+          if (Date.now() - last < previewReloadMs[Math.min(reloads, previewReloadMs.length - 1)]) return;
+          reloads++; last = Date.now();
+          showProvided(changed);
+        } });
+      // Photos the provider answered for without a preview being asked for: offline now, say.
+      previewRequests.finish(ids, (id) => changes.problems?.get(id));
+      if (closed) return;
+      showProvided(changes);
+    } catch (error) { previewsFailed(ids, error); }
+    finally { fetch.end(); }
+  }
+  // Photos' previews or availability changed: the book loads again, quietly, as for texts changed outside the app.
+  const providedChange = '@photo/*';
+  function showProvided(changes: ProvidedChanges) {
+    if (changes.revised.length) session.inputs.providedChanged();
+    if (changes.reload.length) reloadProvided();
+  }
+  // The user editing in the page (the app reports it, `editing`): a reload of the page throws away a crop, a move or an
+  // open inline editor (App.tsx `beginReload`), as Electron's session spares them (`textEditing || activeEditor`). What
+  // the photos changed waits, and the book loads once, when the editing ends.
+  let editingNow = false;
+  let heldProvided = false;
+  function reloadProvided() {
+    if (editingNow) { heldProvided = true; return; }
+    linkedChanges.add(providedChange);
+    scheduleLinkedReload();
+  }
+  function editingChanged(active: boolean) {
+    editingNow = active;
+    if (!active && heldProvided && !closed) { heldProvided = false; reloadProvided(); }
+  }
+  /** Access to the Photos library was given or taken (ADR 0013): the book's photos from Photos are read again, as
+   *  Electron's `photosAccessGiven` does for every open book that holds some. */
+  function photosAccessChanged() {
+    if (closed || !sourceEntries(session.book).some((entry) => entry.kind === 'photo' && entry.locator.provider === 'photos')) return;
+    retryPreviews();
+    reloadProvided();
+  }
+  /** Retry asks again for previews that failed before. */
+  function retryPreviews() { previewRequests.clear(); photoEpoch++; }
 
   function scheduleLinkedReload() {
     clearTimeout(linkedTimer);
@@ -447,6 +582,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     }).catch(() => { /* the service is closing */ }), 220);
   }
 
+  previewSource(session.book.folder);
   activate(session.book);
   // Watched from the moment the book was read, so edits made while the app is still starting are not missed.
   watcher.watch(session.book.folder);
@@ -1543,6 +1679,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       state: status ? status.state : null,
       problem: status?.problem ? status.problem : null,
       repairs: status?.repairs ? [...status.repairs] : [],
+      pending: status?.pending === true,
     };
   }
 
@@ -1660,6 +1797,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
         sourceState: status.state,
         sourceProblem: status.problem,
         repairs: status.repairs,
+        ...(status.pending ? { sourcePending: true } : {}),
         keywords: photoKeywords(extra),
         caption: current.photoProvided?.[id]?.caption?.trim() || null,
         properties: (propertiesOf(provider ?? undefined)?.properties ?? []).map(({ kind }) => kind),
@@ -1726,7 +1864,7 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
   // (print PDF, authoring check) reads the book in 'export' mode with full-resolution photo URLs of its own
   // session, exactly as Electron's export sessions serve them (document-session.ts runExport, checkOpenBook).
   function renderDataFor(book: OpenProject, id: string, mode: 'edit' | 'export' = 'edit') {
-    return renderData(book, id, mode, originsFor(book), 'imageflow://render', mode === 'edit' ? photoRoute : undefined);
+    return renderData(book, id, mode, originsFor(book), 'imageflow://render', mode === 'edit' ? { scope: photoScope, epoch: photoEpoch } : undefined);
   }
 
   function currentBook(id: string) {
@@ -1904,6 +2042,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     if (op === 'retry') {
       // Retry reads the book's sources again, as the Electron asset menu's Retry does: the book reloads from
       // disk (its provider photos are observed again — a Lightroom that came back, a drive that returned).
+      // Previews that failed are asked for again too (Electron's retryPreviews).
+      retryPreviews();
       const next = await loadBook(bookFolder);
       const changed = next !== session.book;
       adoptBook(next);
@@ -2321,6 +2461,11 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       if (listener) askAboutNetwork(session.book);
     },
 
+    /** The app's access to the Photos library changed (the user answered the system prompt): the photos from it are
+     *  read again. */
+    photosAccessChanged,
+    editingChanged,
+
     async call(method: string, args: unknown[]) {
       switch (method) {
         case 'currentProject':
@@ -2635,6 +2780,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     watcher.discard();
     clearTimeout(linkedTimer);
     linkedWatch?.stop();
+    stopPreviewSource?.();
+    previewJob.abort();
     // The Lightroom bridge, stopped with the process's last open book, removes its own file only while the token is still
     // this run's, so a concurrently running Electron app keeps its connection.
     await shared!.closing();
@@ -2781,5 +2928,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     await backend.close();
     throw error;
   }
+  // The book is open: the previews its first load wanted are fetched now.
+  previewsReady = true;
+  wantPreviews(openWanted);
   return backend;
 }

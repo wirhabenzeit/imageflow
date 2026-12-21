@@ -31,6 +31,10 @@ import ScreenCaptureKit
 ///                                       window says about them, and presses the banner's buttons (mac/checks/service-restart.mjs)
 ///   {"cmd":"trust","op":"state"|"answer","trust":true|false}  the sheet that asks whether to trust the book's template
 ///                                       (its text, buttons and sites), and answers it as a click on one of its buttons
+///   {"cmd":"photos","op":"state"|"status"|"change"|"delay","status":…,"ids":[…],"ms":…}  the Photos bridge's activity (requests
+///                                       answered, the photos tracked, the statuses and changes reported to the service) and,
+///                                       with the fake library (IMAGEFLOW_FAKE_PHOTOS), its status and requests; `status` sets
+///                                       the fake's, `change` reports ids as changed, `delay` makes pictures take `ms`
 ///   {"cmd":"close"}  requests normal application shutdown (the trust question, if it is up, is answered No first)
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
 ///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied, and the editor's cookie names
@@ -94,6 +98,7 @@ final class TestControl {
             await screenshot(command, book)
         case "service": serviceState(command, book)
         case "trust": await trust(command, book)
+        case "photos": photos(command, book)
         case "export": exportJob(command, book)
         case "check": checkJob(command, book)
         case "zoom": zoom(command, book)
@@ -192,6 +197,37 @@ final class TestControl {
         ]
         if let reason = book.supervisor.stoppedReason { value["reason"] = reason }
         if let pressed { value["pressed"] = pressed }
+        reply(value)
+    }
+
+    /// `{"cmd":"photos", …}`: see the list above (mac/checks/photos.mjs).
+    private func photos(_ command: [String: Any], _ book: BookWindowController) {
+        guard let bridge = book.service.photos else { return reply(["error": "the app reads no Photos library for the service"]) }
+        let fake = bridge.library as? FakePhotosLibrary
+        switch command["op"] as? String {
+        case "status":
+            guard let fake, let status = command["status"] as? String else { return reply(["error": "status needs the fake library and a status"]) }
+            fake.setStatus(status)
+        case "change":
+            guard let fake else { return reply(["error": "change needs the fake library"]) }
+            fake.emitChange(command["ids"] as? [String] ?? [])
+        case "delay":
+            guard let fake else { return reply(["error": "delay needs the fake library"]) }
+            fake.imageDelay = .milliseconds(command["ms"] as? Int ?? 0)
+        default: break
+        }
+        let activity = bridge.activity
+        var value: [String: Any] = [
+            "status": bridge.status, "fake": fake != nil, "answered": activity.answered, "cancelled": activity.cancelled,
+            "tracked": activity.tracked, "generation": activity.generation, "statusesSent": activity.statusesSent,
+            "changesSent": activity.changesSent, "editingReported": book.reportedEditing?.active ?? false,
+        ]
+        if let fake {
+            value["requestAccessCalls"] = fake.requestAccessCalls
+            value["imageRequests"] = fake.imageRequests
+            value["cancelledImages"] = fake.cancelledImages
+            value["trackedSets"] = fake.trackedSets
+        }
         reply(value)
     }
 
@@ -764,10 +800,16 @@ final class TestControl {
         // stays type-checkable.
         var providers: [String: Any] = [:]
         var sourceStates: [String: Any] = [:]
+        var sourceProblems: [String: Any] = [:]
+        var sourcePending: [String: Bool] = [:]
+        var thumbnails: [String: Any] = [:]
         if let state {
             for photo in state.photos {
                 providers[photo.id] = photo.provider ?? NSNull()
                 sourceStates[photo.id] = photo.sourceState ?? NSNull()
+                sourceProblems[photo.id] = photo.sourceProblem ?? NSNull()
+                sourcePending[photo.id] = photo.sourcePending == true
+                thumbnails[photo.id] = photo.thumbnailPath ?? NSNull()
             }
             for text in state.texts {
                 providers[text.id] = text.provider ?? NSNull()
@@ -813,6 +855,10 @@ final class TestControl {
             "unusedTexts": state?.texts.filter(\.unused).count ?? 0,
             "providers": providers,
             "sourceStates": sourceStates,
+            "sourceProblems": sourceProblems,
+            "sourcePending": sourcePending,
+            "thumbnails": thumbnails,
+            "tileThumbnails": strip.tileThumbnailStates,
             "importMode": state?.importMode ?? "copy",
             "height": book.canvas.frame.height,
             "status": book.status.stringValue,

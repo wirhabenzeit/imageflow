@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 6;
+export const protocolVersion = 7;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -82,8 +82,10 @@ const sourceStatus = {
    * `needs-sign-in`). */
   sourceState: string.nullable().optional(),
   sourceProblem: string.nullable().optional(),
-  /** The repairs the source's provider offers while it is unavailable: 'locate', 'locate-folder', 'launch'. */
+  /** The repairs the source's provider offers while it is unavailable: 'locate', 'locate-folder', 'launch', 'allow'. */
   repairs: z.array(string).optional(),
+  /** The source's preview is being fetched: a photo of another provider that has none yet shows as loading, not unreadable. */
+  sourcePending: boolean.optional(),
 };
 const photoAsset = named('PhotoAsset', z.object({
   id: string, title: string, fileName: string,
@@ -287,6 +289,20 @@ const photoLocator = named('PhotoLocatorEntry', z.strictObject({
   cloud: string.optional(), local: string.optional(), catalog: string.optional(), uuid: string.optional(), name: string.optional(),
 }));
 
+// Apple Photos, through the app (ADR 0013): the plain Node service has no app bundle, so PhotoKit answers there.
+/** The app's access to the Photos library, as `desktop/photos-library.ts` names it. */
+const photosAccess = z.enum(['authorized', 'notDetermined', 'denied', 'restricted', 'limited', 'unsupported-system', 'unsupported-build']);
+/** A photo's facts as PhotoKit reports them (`PhotosFacts` of desktop/photos-library.ts); times in ms since 1970. */
+const photosFact = named('PhotosFact', z.object({
+  width: int, height: int, created: number.optional(), latitude: number.optional(), longitude: number.optional(),
+  /** The UTC offset the photo was taken at, in minutes, and whether it is only this Mac's guess. */
+  offsetMinutes: number.optional(), offsetGuessed: boolean.optional(),
+  /** The last edit or revert; null (or absent, where the system does not say) for a photo never edited. */
+  adjusted: number.nullable().optional(),
+  base: z.enum(['raw', 'compressed']).optional(), caption: string.optional(), keywords: z.array(string).optional(),
+  filename: string.optional(), type: string.optional(), favorite: boolean.optional(),
+}));
+
 // ── Results ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const hello = named('HelloResult', z.object({
@@ -365,6 +381,14 @@ const checkStarted = named('CheckStarted', z.object({
 const bookInfoResult = named('BookInfoResult', z.object({ info: bookInfo.optional() }));
 const pong = named('PingResult', z.object({ message: string }));
 
+// What the app answers of Apple Photos, and the acknowledgement of what it reports.
+const photosAccessResult = named('PhotosAccessResult', z.object({ status: photosAccess }));
+const photosIdentifiers = named('PhotosIdentifiers', z.object({ identifiers: z.array(string.nullable()) }));
+const photosFactsResult = named('PhotosFactsResult', z.object({ facts: z.array(photosFact.nullable()) }));
+const photosImageResult = named('PhotosImageResult', z.object({ width: int, height: int }));
+const photosDone = named('PhotosDone', z.object({}));
+const editingDone = named('EditingDone', z.object({}));
+
 // Hidden pages: the app's browser engine runs template code for the service, in pages that are never shown.
 const hiddenPageReply = named('HiddenPageReply', z.object({
   /** What the script evaluated to. Absent with `failure`. */
@@ -419,7 +443,10 @@ const sheetOnly = { sheet };
 /** What the app asks of the document service. */
 export const serviceOperations = {
   /** `hiddenPages`: the app has an engine that runs them, so the service asks for its pages there. */
-  hello: withoutBook({ protocolVersion: int, hiddenPages: boolean.optional() }, hello),
+  hello: withoutBook({ protocolVersion: int, hiddenPages: boolean.optional(),
+    /** The app reads the Photos library for the service, and this is its access now (`photosStatus` reports changes); the
+     * service then asks the app for the library's answers (`photosFacts` and the like) instead of using PhotoKit itself. */
+    photos: photosAccess.optional() }, hello),
   openBook: withoutBook({}, openedBook),
   /** Mounts the sheet in the embedded editor. */
   openSheet: onBook(sheetOnly, openedSheet),
@@ -479,6 +506,16 @@ export const serviceOperations = {
    * With `upload` the page sends a picture for the picture cache: a file the app wrote in the service's folder (the
    * `printFolder` of `hello`), which the app removes once answered; `type` is its content type. */
   pageResource: withoutBook({ page: string, url: string, upload: string.optional(), type: string.optional() }, pageResource),
+  /** Whether the user is editing in the page (inline text, crop or element editor, a parameter popover, a drag): a reload
+   * of the page throws that away, so the service holds back the reloads that previews arriving cause, and makes one
+   * when the editing ends. The app tells it when this changes, and with `false` when the page goes. */
+  editing: withoutBook({ active: z.boolean() }, editingDone),
+  /** The app's access to the Photos library changed (the user answered the system prompt). */
+  photosStatus: withoutBook({ status: photosAccess }, photosDone),
+  /** Photos among those the service asked the app to track (`photosTrack`) changed in the library; `*` stands for all. */
+  photosChanged: withoutBook({ locals: z.array(string) }, photosDone),
+  /** How far the image request `id` of `photosImage` has come, 0 to 1. */
+  photosProgress: withoutBook({ id: int, fraction: number }, photosDone),
 };
 
 /** A job on a hidden page: the script's value (a string, or a promise of one) within the deadline and the limit. */
@@ -513,6 +550,22 @@ export const appOperations = {
    * these sites and goes on without waiting; it answers for them only once the user has chosen. A service serves one book,
    * so the question names none. */
   confirmBookTrust: withoutBook({ origins: z.array(string) }, bookTrustAnswer),
+  /** Asks the system for access to the Photos library (the prompt, once) and answers the status after it. Failures of
+   * these requests carry the NSError's `code` (`<domain>:<code>`) and `underlying`, as the PhotoKit addon's do. */
+  photosRequestAccess: withoutBook({}, photosAccessResult),
+  /** The archival cloud identifier of each local identifier, or null. */
+  photosCloudIdentifiers: withoutBook({ locals: z.array(string) }, photosIdentifiers),
+  /** This library's local identifier of each archival cloud identifier, or null. */
+  photosLocalIdentifiers: withoutBook({ clouds: z.array(string) }, photosIdentifiers),
+  /** The facts of each local identifier, or null for one that names no still photo. */
+  photosFacts: withoutBook({ locals: z.array(string) }, photosFactsResult),
+  /** Writes the photo as it is now (with its edits) to the JPEG `file` the service names, 1400 px on its long edge or at
+   * full size. It stays in flight while the photo downloads, is numbered by `id` for `photosProgress`, and is stopped by
+   * cancelling the request, which then fails with code `ImageFlowPhotos:3072`. The picture travels as the file. */
+  photosImage: withoutBook({ local: string, file: string, full: boolean, id: int }, photosImageResult),
+  /** The photos whose changes the app reports from now on (`photosChanged`), replacing the ones before. `generation`
+   * counts up: a request older than one applied is ignored. */
+  photosTrack: withoutBook({ locals: z.array(string), generation: int }, photosDone),
 };
 
 /** While the service loads a book that changed outside the app (`building`), if it failed to (`error`), or once it has,
@@ -530,9 +583,15 @@ const bookChanged = named('BookChanged', z.object({
   info: bookInfo.optional(),
 }));
 
+/** How far the previews of photos that are not files (Apple Photos, Lightroom Classic) have come, which the service
+ * fetches in the background after a book opens or its photos change; absent `done` and `total` once none is being
+ * fetched. The book loads again as they come (`bookChanged`). */
+const previewProgress = named('PreviewProgress', z.object({ done: int.optional(), total: int.optional() }));
+
 /** What the service tells the app unasked. Each concerns one book and carries its handle. */
 export const serviceEvents = {
   bookChanged,
+  previewProgress,
   exportProgress,
   checkFinished: checkReport,
 };
@@ -540,7 +599,13 @@ export const serviceEvents = {
 // ── Envelope ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const requestID = z.int().min(1);
-const errorInfo = named('ServiceError', z.object({ message: string }));
+const errorInfo = named('ServiceError', z.object({
+  message: string,
+  /** `<domain>:<code>` of the error behind it, where it has one (Apple Photos' requests). */
+  code: string.optional(),
+  /** The network error an iCloud download failed with, such as `NSURLErrorDomain:-1009`. */
+  underlying: string.optional(),
+}));
 export const requestLine = named('RequestLine', z.strictObject({
   kind: z.literal('request'), id: requestID, op: string, book: string.optional(), params: z.unknown(),
 }));

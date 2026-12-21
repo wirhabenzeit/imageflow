@@ -41,6 +41,9 @@ final class BookJobs {
     enum ExportPhase { case idle, rendering, reviewing, saving }
     private(set) var phase: ExportPhase = .idle
     private(set) var progress: ServiceProgress?
+    /// The previews of photos without a file (Apple Photos, Lightroom) the service is fetching, as it reports them
+    /// (`previewProgress`); nil once none are. The status bar shows it while no export or check shows its own.
+    private(set) var previewsLoading: ServiceProgress?
     private var destination: URL?
     private var cancelRequested = false
     /// The export request in flight, which cancelling names.
@@ -259,6 +262,15 @@ final class BookJobs {
         book.refreshChrome()
     }
 
+    func previewProgress(_ next: PreviewProgress) {
+        if let done = next.done, let total = next.total, total > 0 {
+            previewsLoading = ServiceProgress(text: "Loading previews \(done) of \(total)…", done: done, total: total)
+        } else {
+            previewsLoading = nil
+        }
+        book.refreshChrome()
+    }
+
     func checkFinished(_ next: CheckReport) {
         if next.state != nil {
             expected = max(0, expected - 1)
@@ -272,6 +284,7 @@ final class BookJobs {
     func serviceStopped() {
         phase = .idle
         progress = nil
+        previewsLoading = nil
         exportRequest = nil
         expected = 0
     }

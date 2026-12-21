@@ -585,6 +585,8 @@ final class AssetPhotoItem: NSCollectionViewItem, AssetTile {
             thumbnailView.image = nil
             thumbnailView.loadState = path == nil ? .failed : .loading
         }
+        // A photo whose preview the service is still fetching shows as loading, not as failed.
+        if path == nil { thumbnailView.loadState = photo.sourcePending == true ? .loading : .failed }
         guard let path else { return }
         if let image = AssetThumbnailCache.shared.cachedImage(for: path) {
             thumbnailView.image = image

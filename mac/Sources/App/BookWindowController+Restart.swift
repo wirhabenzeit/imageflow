@@ -118,7 +118,7 @@ extension BookWindowController {
     /// opens the same book. A start that fails is a failed reopen.
     func launchService() {
         let next = DocumentService(node: launch.node, script: launch.service, directory: launch.work,
-                                   pages: (engine as? HiddenPageProviding)?.makeHiddenPages())
+                                   pages: (engine as? HiddenPageProviding)?.makeHiddenPages(), photos: PhotosLibraries.shared)
         service = next
         attach(next)
         do { try next.start() } catch { restartFailed(error.localizedDescription) }

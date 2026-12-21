@@ -153,6 +153,8 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
     var onShowInLightroom: ((AssetKind, [String]) -> Void)?
     /// Open Lightroom Classic, the repair menu item while its photos are offline.
     var onLaunchLightroom: (() -> Void)?
+    /// Allow Access to Photos…, the repair menu item for photos of a library ImageFlow may not read (Apple Photos).
+    var onAllowPhotos: (() -> Void)?
 
     /// One full-size row of tiles: the expanded strip's default, the size slider at its largest.
     static let maxTileHeight: CGFloat = 120
@@ -803,6 +805,25 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         if let source = view as? AssetSourceBadge, !source.isHidden { found.append("source") }
         for subview in view.subviews { found += badgeTexts(in: subview) }
         return found
+    }
+
+    /// What each visible photo tile shows of its picture ("loaded", "loading" or "failed"), by asset ID, for checks.
+    var tileThumbnailStates: [String: String] {
+        var states: [String: String] = [:]
+        func find(in view: NSView) -> AssetThumbnailView? {
+            if let thumbnail = view as? AssetThumbnailView { return thumbnail }
+            for subview in view.subviews { if let found = find(in: subview) { return found } }
+            return nil
+        }
+        for item in collectionView.visibleItems() {
+            guard let id = item.view.identifier?.rawValue, let thumbnail = find(in: item.view) else { continue }
+            switch thumbnail.loadState {
+            case .loaded: states[id] = thumbnail.image == nil ? "loading" : "loaded"
+            case .loading: states[id] = "loading"
+            case .failed: states[id] = "failed"
+            }
+        }
+        return states
     }
 
     /// The day headers shown, for checks.
@@ -1631,6 +1652,9 @@ final class AssetStripView: NSView, NSCollectionViewDataSource, NSCollectionView
         }
         if offers("launch"), let onLaunchLightroom {
             menu.addItem(AssetMenuItem("Open Lightroom Classic") { onLaunchLightroom() })
+        }
+        if offers("allow"), let onAllowPhotos {
+            menu.addItem(AssetMenuItem("Allow Access to Photos…") { onAllowPhotos() })
         }
         if missing && !offers("locate") && !offers("locate-folder"), let onRetry {
             menu.addItem(AssetMenuItem("Retry") { onRetry() })

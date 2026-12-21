@@ -12,6 +12,9 @@ import type { ProjectChange } from '../../src/desktop';
 import { createAppFrames } from './app-frames';
 import type { AppFrames } from './app-frames';
 import { createChannel } from './channel';
+import { appPhotosLibrary } from './photos-remote';
+import type { AppPhotosLibrary } from './photos-remote';
+import { photosLibrary } from '../../desktop/photos-library';
 import type { RequestContext, ServiceHandlers } from './channel';
 import { createNodeBackend } from './backend';
 import type { BookMutation, JobEvent } from './backend';
@@ -21,7 +24,8 @@ export { readLines } from './channel';
 
 type Backend = Awaited<ReturnType<typeof createNodeBackend>>;
 /** What the session needs of one book's backend. */
-export type SessionBackend = Pick<Backend, 'handle' | 'bookFolder' | 'call' | 'setJobListener' | 'previewPage' | 'close'>;
+export type SessionBackend = Pick<Backend, 'handle' | 'bookFolder' | 'call' | 'setJobListener' | 'previewPage' | 'close'>
+  & Partial<Pick<Backend, 'photosAccessChanged' | 'editingChanged'>>;
 /** What it needs of the embedded editor's server (editor-server.mjs). */
 export type SessionEditor = {
   url: string;
@@ -35,8 +39,9 @@ export type SessionEditor = {
 };
 export type SessionHost<Book extends SessionBackend> = {
   /** `app`: the app's hidden pages, where it hosts them, for the backend to read templates and render in. `trust`: asks
-   *  the app whether the user trusts the book's template with the sites it declares. */
-  openBackend(app?: AppFrames, trust?: (origins: string[]) => Promise<boolean>): Promise<Book>;
+   *  the app whether the user trusts the book's template with the sites it declares. `photos`: the Photos library the
+   *  app reads for the service, where its `hello` said it does (photos-remote.ts). */
+  openBackend(app?: AppFrames, trust?: (origins: string[]) => Promise<boolean>, photos?: AppPhotosLibrary): Promise<Book>;
   startEditor(backend: Book): Promise<SessionEditor>;
   /** `openBook` failed: the service has nothing left to do once that reply is written. */
   openFailed?(): void;
@@ -58,6 +63,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   // for as long as the service runs; nothing else is answered before it, so no job needs a page before the choice.
   let hostsPages: boolean | undefined;
   const appFrames = createAppFrames((operation, params) => channel.request(operation, params));
+  // The Photos library the app reads for the service, from the first `hello` that names its access on (photos-remote.ts).
+  let photos: AppPhotosLibrary | undefined;
   let appGone = false;
   // A command that waits for the editor's page to show a sheet gives up once the app is gone: the page went with it,
   // and showing a sheet holds nothing to save. Otherwise the book stays locked until the worker stops waiting.
@@ -210,7 +217,7 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
 
   async function start(): Promise<ServiceResult<'openBook'>> {
     backend = await host.openBackend(hostsPages ? appFrames : undefined,
-      async (origins) => (await channel.request('confirmBookTrust', { origins })).trusted);
+      async (origins) => (await channel.request('confirmBookTrust', { origins })).trusted, photos);
     forwardBackendEvents(backend);
     const current = await ask<{ id: string; sheets?: string[]; project: { cover?: unknown; spreads: { id: string }[] } }>('currentProject');
     if (!current) throw new Error('Could not read the opened book.');
@@ -275,6 +282,9 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
         else waiter.resolve(cancelled ? { cancelled: true } : { token, path, warnings, errors });
       } else if (event.kind === 'checkDone') {
         channel.event('checkFinished', source.handle, event.report);
+      } else if (event.kind === 'previewProgress') {
+        const { done, total } = event;
+        if (!appGone && !cleaning) channel.event('previewProgress', source.handle, { ...(done !== undefined ? { done } : {}), ...(total !== undefined ? { total } : {}) });
       } else if (event.kind === 'bookChanged') {
         // At once, not in turn: a command queued after the change must reload the mounted page at this revision.
         if ('value' in event.change) lastRevision = event.change.value.id;
@@ -285,9 +295,12 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   }
 
   const handlers: ServiceHandlers = {
-    async hello({ protocolVersion: theirs, hiddenPages }) {
+    async hello({ protocolVersion: theirs, hiddenPages, photos: access }) {
       greeted = theirs === protocolVersion;
       if (greeted) hostsPages ??= hiddenPages === true;
+      if (greeted && access !== undefined) {
+        photos ??= appPhotosLibrary({ ask: (operation, params, options) => channel.request(operation, params, options), status: access, base: photosLibrary() });
+      }
       if (!greeted) {
         throw new Error('ImageFlow and its document service do not match: the app speaks protocol version ' + theirs
           + ' and the service version ' + protocolVersion + '. Install ImageFlow again, or rebuild it.');
@@ -456,6 +469,24 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
     },
     async releasePreview({ page }) {
       await appFrames.release(page);
+      return {};
+    },
+    // The app's reports of the Photos library: about no book, and not in turn, as the book may be waiting for the answers
+    // these start (an image request's progress, a changed status that lets it read photos).
+    async photosStatus({ status }) {
+      if (photos?.statusChanged(status)) backend?.photosAccessChanged?.();
+      return {};
+    },
+    async editing({ active }) {
+      backend?.editingChanged?.(active);
+      return {};
+    },
+    async photosChanged({ locals }) {
+      photos?.changed(locals);
+      return {};
+    },
+    async photosProgress({ id, fraction }) {
+      photos?.progressed(id, fraction);
       return {};
     },
     // Not in turn and about no book: a command in turn, `openBook` among them, may be waiting for this very page.

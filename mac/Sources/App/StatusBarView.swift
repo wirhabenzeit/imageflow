@@ -193,7 +193,7 @@ final class StatusBarView: NSView {
     /// selected spread's position.
     func refreshState(from book: BookWindowController) {
         let jobs = book.jobs
-        let task = jobs.progress
+        let task = jobs.progress ?? jobs.previewsLoading
         let busy = Self.workInProgress(book) || (jobs.exporting && task == nil)
         // The animation state and the visibility are set together: a stopped indicator would otherwise
         // keep drawing its last frame on some systems.

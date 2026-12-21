@@ -70,11 +70,13 @@ export function createChannel(write: (line: string) => void, handlers: ServiceHa
     })();
   }
 
-  function answered(id: number, result: unknown, error: { message: string } | undefined) {
+  function answered(id: number, result: unknown, error: { message: string; code?: string; underlying?: string } | undefined) {
     const asked = waiting.get(id);
     if (!asked) return log('dropped a reply to no request: ' + id);
     waiting.delete(id);
-    if (error) return asked.reject(new Error(error.message));
+    // The app's reason, with the code of the error behind it where it has one (Apple Photos' requests, `photosFailure`).
+    if (error) return asked.reject(Object.assign(new Error(error.message), error.code === undefined ? {} : { code: error.code },
+      error.underlying === undefined ? {} : { underlying: error.underlying }));
     const checked = appOperations[asked.operation].result.safeParse(result);
     if (checked.success) asked.resolve(checked.data);
     else asked.reject(new Error('The app answered ' + asked.operation + ' with a reply that does not match the protocol: ' + issues(checked.error)));

@@ -113,9 +113,12 @@ await rm(backendBundle, { force: true }).catch(() => {});
 const { startEditor } = await import('./editor-server.mjs');
 
 const session = createSession((line) => protocolWrite(line), {
-  async openBackend(app, trust) {
+  async openBackend(app, trust, photos) {
     await mkdir(outputDirectory, { recursive: true });
-    return await createNodeBackend({ app, trust });
+    // A window check keeps the service's state (its caches, the Lightroom bridge file) out of the real user's folder.
+    const userData = process.env.IMAGEFLOW_TEST_CONTROL === '1' && process.env.IMAGEFLOW_SERVICE_USER_DATA
+      ? resolve(process.env.IMAGEFLOW_SERVICE_USER_DATA) : undefined;
+    return await createNodeBackend({ app, trust, photos, ...(userData ? { userData } : {}) });
   },
   startEditor,
   // A start that fails says why to the app, which shows it: the reason goes out first, while the cleanup, which can
