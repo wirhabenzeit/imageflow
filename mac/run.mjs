@@ -1,6 +1,9 @@
 // Builds and opens the native app on a disposable copy of the starter book.
-// Usage: npm run build && node mac/run.mjs [--webkit] [--book PATH | --edit PATH]
-// The app is started by LaunchServices (`open`), so ImageFlow, not the terminal, is the app macOS asks for Photos access.
+// Usage: npm run build && node mac/run.mjs [--webkit] [--as-app] [--book PATH | --edit PATH]
+// --as-app starts the app through LaunchServices (`open`), as the Finder does: ImageFlow, not the terminal, is then the
+// app macOS asks about Photos and about the folders the book and this checkout are in. Without it the app is a child of
+// this shell and the terminal answers for it: Photos pictures then need a terminal that declares Photos use
+// (NSPhotoLibraryUsageDescription), or macOS refuses the request or ends the app.
 // --book PATH opens a copy of that .imageflow book instead of the starter; the original is never written.
 // --edit PATH opens that book where it is: edits are saved into it, under the writer lock the desktop app takes.
 import { spawn, execFileSync } from 'node:child_process';
@@ -11,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const webkit = process.argv.includes('--webkit');
-const usage = () => { console.error('Usage: node mac/run.mjs [--webkit] [--book PATH | --edit PATH]'); process.exit(2); };
+const asApp = process.argv.includes('--as-app');
+const usage = () => { console.error('Usage: node mac/run.mjs [--webkit] [--as-app] [--book PATH | --edit PATH]'); process.exit(2); };
 function bookArgument(flag) {
   const index = process.argv.indexOf(flag);
   if (index < 0) return undefined;
@@ -34,9 +38,38 @@ if (bookPath) env.IMAGEFLOW_BOOK = bookPath;
 if (editPath) { delete env.IMAGEFLOW_BOOK; env.IMAGEFLOW_EDIT = editPath; env.IMAGEFLOW_EDIT_LAUNCH = '1'; }
 execFileSync('bash', ['mac/build.sh', ...(webkit ? ['--webkit'] : [])], { cwd: root, stdio: 'inherit' });
 const work = mkdtempSync(join(tmpdir(), 'imageflow-native-'));
-// The app is started by LaunchServices (`open -n -W`), not as a child of this shell: macOS asks the responsible app
-// for the privacy prompts (Photos), and for a child of node that is the terminal, which has no
-// NSPhotoLibraryUsageDescription, so the request would be denied (spikes/apple-photos/README.md launches this way too).
+if (!asApp) {
+  let child;
+  let stopped;
+  try {
+    child = spawn(join(root, `.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app/Contents/MacOS/ImageFlow`), [
+      '--work', work, '--node', process.execPath, '--service', join(root, 'mac/service/worker.mjs'),
+      ...(webkit ? [] : ['--use-mock-keychain', '--disable-background-networking']),
+    ], { cwd: root, stdio: 'inherit', env });
+    // Ctrl-C or `kill` stops the app first and still runs the temp-folder cleanup below: the child exit
+    // settles the await, so the handler only has to ask the app to stop (escalating if it hangs).
+    for (const received of ['SIGINT', 'SIGTERM']) {
+      process.on(received, () => {
+        if (stopped) return;
+        stopped = received;
+        if (child.exitCode === null && child.signalCode === null) child.kill(received);
+        const escalate = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        }, 5000);
+        escalate.unref?.();
+      });
+    }
+    await new Promise((done, fail) => {
+      child.on('error', fail);
+      child.on('exit', (code, exitedAs) => stopped ? done() : code === 0 ? done() : fail(new Error('ImageFlow exited ' + (exitedAs ?? code))));
+    });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  process.exit(stopped ? (stopped === 'SIGINT' ? 130 : 143) : 0);
+}
+// --as-app: started by LaunchServices (`open -n -W`), not as a child of this shell, so the app itself is the one macOS
+// asks (spikes/apple-photos/README.md launches this way too).
 // `open` hands over no environment of its own: what the app and its service read is passed with --env, and the
 // app's output reaches this terminal through pipes (named pipes in the work folder).
 const appBinary = join(root, `.build/${webkit ? 'mac-webkit' : 'mac'}/ImageFlow.app`);

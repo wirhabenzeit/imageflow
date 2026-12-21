@@ -254,9 +254,12 @@ as files, never as bytes on the protocol.
 - **Import from Photos…** asks for access through the same library (`PhotosLibraries.shared`), so the answer to the
   system prompt reaches the service as a status change, as for the open-time ask.
 - **The prompt names ImageFlow only when ImageFlow is the responsible app.** macOS asks the app that started the
-  process, so `node mac/run.mjs` starts the app through LaunchServices (`open -n -W`, with the environment passed by
-  `--env` and stdin, stdout and stderr through named pipes) instead of as a child of the terminal, which has no usage
-  description. The window checks in `mac/checks/` start the binary directly: they use the fake library.
+  process. `node mac/run.mjs` starts the app as a child of the terminal, so the terminal answers for it: Photos pictures
+  then need a terminal that declares Photos use (Ghostty does; Terminal.app does not, and macOS then refuses the request
+  or ends the app). `node mac/run.mjs --as-app` starts it through LaunchServices instead (`open -n -W`, with the
+  environment passed by `--env` and stdin, stdout and stderr through named pipes), as the Finder would. ImageFlow then
+  also answers for the folders it reads: started that way from a checkout on an external volume the book did not load,
+  for a reason not yet found. The window checks in `mac/checks/` start the binary directly: they use the fake library.
 - **Testing without a library.** The app uses a fake library only with `IMAGEFLOW_TEST_CONTROL=1` and
   `IMAGEFLOW_FAKE_PHOTOS=<fixture>`; the `photos` test-control command changes its status. `IMAGEFLOW_SERVICE_USER_DATA`
   (also only with test control) keeps the service's state out of the real user folder. `checks/photos.mjs` drives the
