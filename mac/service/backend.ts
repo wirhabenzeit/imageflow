@@ -20,7 +20,7 @@ import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, renderData } from '../../desktop/project';
+import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, readProjectDocument, renderData } from '../../desktop/project';
 import type { OpenProject } from '../../desktop/project';
 import { ProjectSession } from '../../desktop/project-session';
 import { ProjectWatcher } from '../../desktop/project-watch';
@@ -44,7 +44,7 @@ import { hostWithout } from '../../desktop/host-surfaces';
 import { hashTemplateFiles, listTemplateFiles } from '../../desktop/template-hash.mjs';
 import { renderPolicy } from '../../desktop/csp';
 import { keepBookIn } from '../../desktop/book-folders';
-import { approveNetwork, approvedNetwork, bookTrusted, trustBook } from '../../desktop/source-access';
+import { approveNetwork, approvedNetwork, bookTrusted, transferSourceAccess, trustBook } from '../../desktop/source-access';
 import { acquireProjectLock } from '../../desktop/persistence';
 import type { ProjectLock } from '../../desktop/persistence';
 import { SourceStore } from '../../desktop/source-store';
@@ -212,6 +212,12 @@ let oneBook: ReturnType<typeof createServiceContext> | undefined;
 
 /** One book with a context of its own, closed with the book: what the worker, the checks and most tests use. The book
  *  is the one the environment names, unless the options name one. */
+/** Carries the approvals of the links of `from` to its copy `to`, whose manifests are read as the copy has them. */
+async function carryApprovals(from: string, to: string) {
+  const [{ document: project }, { document: photoIndex }] = await Promise.all([readProjectDocument(to, 'project.json'), readProjectDocument(to, 'photos.json')]);
+  await transferSourceAccess(from, to, sourceEntries({ project: withBookFormat(project, photoIndex), photoIndex }), { readOnly: true });
+}
+
 export async function createNodeBackend({ userData, photos, book = process.env.IMAGEFLOW_BOOK, edit = editFromEnvironment(), ...options }: BackendOptions = {}) {
   if (!oneBook?.shares(userData)) oneBook = createServiceContext({ userData, photos, closeWhenEmpty: true });
   return await oneBook.openBook({ book, edit, ...options });
@@ -276,6 +282,14 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
     // Only now: an open the lock refused must leave the folders of the book that holds it.
     leaveFolders = await keepBookIn(bookFolder, { sourceCache: workspace.sourceCache,
       ...(persistent ? {} : { persistence: workspace.persistence, sourceAccess: join(workspace.root, 'source-access') }) });
+    // What the user approved on this Mac for the book the copy was made of comes along, as Save a Copy carries it in the
+    // desktop app: the copy is a new folder, which the approvals are not keyed by. The original's are read where they
+    // are stored (the desktop app's folder, or the book's own folders), written nowhere; the copy's go to its own
+    // store. The folders chosen with Locate Folder… come too, and trust for network access does not (ADR 0006): the
+    // copy asks again. A failure leaves the links to be approved by locating them, and does not fail the open.
+    if (source && !persistent) {
+      await carryApprovals(source, bookFolder).catch((error) => console.error('ImageFlow document service could not carry the book\'s approvals to its copy:', errorMessage(error)));
+    }
     await shared.startBridge();
     // Opening a book waits for no previews: those this load wants are fetched once the book is open (as Electron's main.ts).
     const stopCollecting = backgroundPreviews(await realpath(bookFolder), { wanted: (previews) => openWanted.push(...previews), problem: () => undefined });
