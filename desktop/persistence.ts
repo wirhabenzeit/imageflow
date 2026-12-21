@@ -61,19 +61,6 @@ export type SaveCheckpoint = { origin: 'app' | 'mcp'; label: string; mcp?: Check
 const maximumCheckpointBytes = 64 * 1024;
 // The ledger is pruned to its newest records when an append would make it larger than `bytes`.
 export const ledgerLimits = { bytes: 4 * 1024 * 1024, retainedBytes: 2 * 1024 * 1024 };
-// A file an import copied into the book, by its staging path and the name it gets once the save that refers to it
-// commits. Both are relative to the book; the checks keep a damaged journal from moving anything else.
-const stagingPattern = /^\.imageflow-write-import-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
-const plainName = (name: string) => !!name && name !== '.' && name !== '..' && !/[\\\0]/.test(name);
-const stagedMoveSchema = z.object({ from: z.string(), to: z.string() }).strict().refine(({ from, to }) => {
-  const [staging, file, ...extra] = from.split('/');
-  const [folder, name, ...more] = to.split('/');
-  return !extra.length && !more.length && stagingPattern.test(staging) && plainName(file) && ['photos', 'texts', 'files'].includes(folder) && plainName(name);
-}, 'A staged import file must move from its staging folder to photos/, texts/ or files/.');
-export type StagedMove = { from: string; to: string };
-/** The name of a new staging folder for an import's copies, in the book root. Revision tracking ignores it, as it does
- * `.imageflow-write-*`; the writer sweeps it on open unless a pending save journal refers to it. */
-export const importStagingName = () => '.imageflow-write-import-' + randomUUID() + '.tmp';
 const journalSchema = z.discriminatedUnion('version', [
   z.object({ version: z.literal(1), transaction: z.string().uuid(),
     manifests: z.object({ 'project.json': entrySchema, 'photos.json': entrySchema }).strict() }).strict(),
@@ -83,11 +70,6 @@ const journalSchema = z.discriminatedUnion('version', [
   z.object({ version: z.literal(3), transaction: z.string().uuid(),
     manifests: z.object({ 'project.json': guardedEntrySchema, 'photos.json': guardedEntrySchema }).strict(),
     checkpoint: z.string().max(maximumCheckpointBytes) }).strict(),
-  // Version 4 also names the files an import staged in the book: recovery moves them to their final names. Only a save
-  // that has such files is written as version 4, so an ordinary interrupted save stays readable by a 1.0 build.
-  z.object({ version: z.literal(4), transaction: z.string().uuid(),
-    manifests: z.object({ 'project.json': guardedEntrySchema, 'photos.json': guardedEntrySchema }).strict(),
-    checkpoint: z.string().max(maximumCheckpointBytes), moves: z.array(stagedMoveSchema).min(1).max(100000) }).strict(),
 ]);
 const ownerFields = { pid: z.number().int().positive().max(2147483647), token: z.string().uuid() };
 const ownerSchema = z.discriminatedUnion('version', [
@@ -96,7 +78,7 @@ const ownerSchema = z.discriminatedUnion('version', [
     directory: z.object({ device: z.string(), inode: z.string() }).strict().optional() }).strict(),
 ]);
 type ManifestEdit = { before: Buffer; after: Buffer } | { sha256: string };
-type Journal = { transaction: string; manifests: Record<ManifestName, ManifestEdit>; checkpoint?: string; moves?: StagedMove[] };
+type Journal = { transaction: string; manifests: Record<ManifestName, ManifestEdit>; checkpoint?: string };
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 export class CommittedProjectSaveError extends Error {
@@ -234,13 +216,12 @@ function decodeJournal(bytes: Buffer): Journal {
   const parsed = journalSchema.safeParse(value);
   if (!parsed.success) throw new Error('The pending save journal has an unsupported version or invalid manifest entries. Preserve it before repairing this book.');
   const { transaction, manifests } = parsed.data;
-  const checkpoint = parsed.data.version === 3 || parsed.data.version === 4 ? parsed.data.checkpoint : undefined;
-  const moves = parsed.data.version === 4 ? parsed.data.moves : undefined;
+  const checkpoint = parsed.data.version === 3 ? parsed.data.checkpoint : undefined;
   if (checkpoint !== undefined && parseCheckpoint(checkpoint)?.checkpoint !== transaction) {
     throw new Error('The pending save journal has an invalid history record. Preserve it before repairing this book.');
   }
   return {
-    transaction, checkpoint, ...(moves ? { moves } : {}),
+    transaction, checkpoint,
     manifests: Object.fromEntries(names.map((name) => {
       const entry = manifests[name];
       return [name, 'sha256' in entry ? entry : { before: decodeSource(name, entry.before), after: decodeSource(name, entry.after) }];
@@ -460,30 +441,6 @@ async function pendingJournal(folder: string) {
   return undefined;
 }
 
-// Moves what an import staged to its final names. It only ever renames a staged regular file to a name that is free, so
-// running it again after a kill is harmless: a file already moved is skipped, and one that is gone from both places is
-// left to the book's own report of a missing source. The staging folders go once their files have.
-async function completeMoves(folder: string, moves: readonly StagedMove[]) {
-  const absent = (error: unknown) => { if (code(error) !== 'ENOENT') throw error; return undefined; };
-  const touched = new Set<string>();
-  for (const { from, to } of moves) {
-    const source = join(folder, from);
-    const target = join(folder, to);
-    if (await lstat(target).catch(absent)) continue;
-    const info = await lstat(source).catch(absent);
-    if (!info?.isFile()) continue;
-    const parent = dirname(target);
-    await mkdir(parent).catch((error: unknown) => { if (code(error) !== 'EEXIST') throw error; });
-    if (await realpath(parent) !== parent) throw new Error(dirname(to) + '/ must be a folder inside the book.');
-    await fs.rename(source, target);
-    touched.add(parent);
-  }
-  for (const parent of touched) await syncDirectory(parent);
-  const staging = new Set(moves.map(({ from }) => dirname(from)));
-  await Promise.all([...staging].map((name) => rm(join(folder, name), { recursive: true, force: true })));
-  if (staging.size) await syncDirectory(folder);
-}
-
 async function finishSave(folder: string, pending: NonNullable<Awaited<ReturnType<typeof pendingJournal>>>, journal: Journal) {
   // Intended bytes are staged beside their target in the book root (cross-volume rename fails with EXDEV) and are
   // removed again whatever happens: the journal holds them for any later recovery.
@@ -506,8 +463,6 @@ async function finishSave(folder: string, pending: NonNullable<Awaited<ReturnTyp
       }
     }
     if (staged.size) await syncDirectory(folder);
-    // Before the manifests that refer to them are published, so no manifest anyone can read names a file that is not there.
-    if (journal.moves) await completeMoves(folder, journal.moves);
     for (const name of names) {
       const bytes = await recoveryManifest(folder, name, pending.path);
       const entry = journal.manifests[name];
@@ -541,16 +496,137 @@ export async function recoverProjectSave(folder: string, { readOnly = false }: {
     if (readOnly) throw new Error('This book has an interrupted save. Open it as a writable book to recover ' + pending.path + ' before checking or previewing it.');
     await finishSave(await realpath(folder), pending, decodeJournal(pending.bytes));
   }
+  // What an import killed before its save committed left behind, now that the book is as its manifests say.
+  if (!readOnly) await settleImports(folder);
+}
+
+// --- Imports ---------------------------------------------------------------------------------------------------------
+// An import copies its files into a staging folder in the book, then gives them their final names, and only then saves
+// the manifests that refer to them, with the same journal as any save. So a kill leaves the book complete (the save is
+// in its journal, which any build recovers) or leaves files nothing refers to. The staging folder and the final names
+// are recorded first, in a record in the book's machine-local state folder, because that is the only place that is this
+// Mac's own: the book folder may be synced, and another Mac's import, journal or lock must never be taken for ours.
+// Whatever a record names and no manifest refers to is removed by the next writable open of the book on this Mac, and
+// nothing else is ever removed. The copies are not synced to disk before the save: a power loss is not covered, a kill is.
+const stagingPattern = /^\.imageflow-write-import-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+const recordPattern = /^import-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
+const importTarget = (target: string) => {
+  const [folder, name, ...more] = target.split('/');
+  return !more.length && ['photos', 'texts', 'files'].includes(folder) && !!name && name !== '.' && name !== '..' && !/[\\\0]/.test(name);
+};
+const importRecordSchema = z.object({ version: z.literal(1), staging: z.string().regex(stagingPattern),
+  targets: z.array(z.string().refine(importTarget)).max(100000) }).strict();
+// Records of imports under way in this process: a load of the same book meanwhile must not settle them.
+const activeImports = new Set<string>();
+
+export type ImportStaging = Awaited<ReturnType<typeof beginImport>>;
+
+/** Starts an import: records its staging folder, then makes it in the book. */
+export async function beginImport(folder: string) {
+  const root = await realpath(folder);
+  const internal = await stateFolder(root, true);
+  if (!internal) throw new Error('Could not create the book save directory.');
+  const id = randomUUID();
+  const staging = '.imageflow-write-import-' + id + '.tmp';
+  const recordPath = join(internal, 'import-' + id + '.json');
+  activeImports.add(recordPath);
+  const write = async (targets: readonly string[]) => {
+    const temporary = join(internal, '.import-' + id + '.tmp');
+    await rm(temporary, { force: true });
+    await writeDurably(temporary, JSON.stringify({ version: 1, staging, targets }) + '\n');
+    await fs.rename(temporary, recordPath);
+    await syncDirectory(internal);
+  };
+  const moved: string[] = [];
+  try {
+    await write([]);
+    await mkdir(join(root, staging), { mode: 0o700 });
+  } catch (error) {
+    activeImports.delete(recordPath);
+    await rm(recordPath, { force: true });
+    throw error;
+  }
+  const forget = async () => {
+    await rm(join(root, staging), { recursive: true, force: true });
+    await rm(recordPath, { force: true });
+  };
+  return {
+    /** Where a file is copied to, under the staging folder. */
+    path: (name: string) => join(root, staging, name),
+    /**
+     * Gives the staged files their final names (`to`, as `photos/<name>`), one by one. A name that exists already, or a
+     * file that is not in the staging folder any more, is an error: nothing is replaced and nothing is skipped.
+     */
+    async moveIn(moves: readonly { from: string; to: string }[]) {
+      for (const { to } of moves) if (!importTarget(to)) throw new Error(to + ' is not a place an import may put a file.');
+      await write(moves.map(({ to }) => to));
+      for (const { from, to } of moves) {
+        const source = join(root, staging, from);
+        const target = join(root, to);
+        if (!(await lstat(source).catch(() => undefined))?.isFile()) throw new Error('The staged copy of ' + to + ' is missing. The import was not saved.');
+        await link(source, target);
+        moved.push(target);
+        await unlink(source);
+      }
+      for (const parent of new Set(moves.map(({ to }) => dirname(join(root, to))))) await syncDirectory(parent);
+    },
+    /** The save failed before its journal was published: the import leaves nothing behind. */
+    async abort() {
+      activeImports.delete(recordPath);
+      for (const target of moved) await rm(target, { force: true });
+      await forget();
+    },
+    /** The save is done and the files are in place. A failure here leaves the record, which the next open settles. */
+    async finish() {
+      activeImports.delete(recordPath);
+      await forget().catch(() => {});
+    },
+    /** The save's journal was published and it needs recovery: the files stay, and the next writable open settles them. */
+    release() { activeImports.delete(recordPath); },
+  };
+}
+
+function manifestStrings(bytes: Buffer, into: Set<string>) {
+  const collect = (value: unknown): void => {
+    if (typeof value === 'string') into.add(value);
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (value && typeof value === 'object') Object.values(value).forEach(collect);
+  };
+  collect(JSON.parse(bytes.toString('utf8')));
 }
 
 /**
- * Saves the manifests. `moves` are files an import staged in the book (see `importStagingName`): they go to their
- * final names as part of this save, and a kill at any point leaves the save to be finished or not begun by the next
- * writable open. Before the journal is published nothing refers to them, and the writer's sweep removes them.
+ * Removes what this Mac's records of imports name and no manifest refers to: the final names of a copy that was never
+ * saved, and the staging folder, and then the record. Only by the writer, and only for records no import of this process
+ * is still using. If a manifest cannot be read, nothing is removed.
  */
+async function settleImports(folder: string) {
+  if (!await holdsProjectLock(folder)) return;
+  const root = await realpath(folder);
+  const internal = await stateFolder(root, false);
+  if (!internal) return;
+  const records = (await readdir(internal)).filter((name) => recordPattern.test(name) && !activeImports.has(join(internal, name)));
+  if (!records.length) return;
+  const mentioned = new Set<string>();
+  try { for (const name of names) manifestStrings(await manifest(root, name), mentioned); }
+  catch { return; }
+  for (const name of records) {
+    const path = join(internal, name);
+    let record: z.infer<typeof importRecordSchema>;
+    try { record = importRecordSchema.parse(JSON.parse((await boundedFile(path, 16 * 1024 * 1024)).bytes.toString('utf8'))); }
+    catch { continue; }
+    for (const target of record.targets) {
+      if (mentioned.has(target)) continue;
+      const file = join(root, target);
+      if ((await lstat(file).catch(() => undefined))?.isFile()) await rm(file, { force: true });
+    }
+    await rm(join(root, record.staging), { recursive: true, force: true });
+    await rm(path, { force: true });
+  }
+}
+
 export async function persistProjectManifests(folder: string, before: ProjectManifests, after: ProjectManifests,
-  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Book edit' }, moves: readonly StagedMove[] = []) {
-  for (const move of moves) stagedMoveSchema.parse(move);
+  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Book edit' }) {
   const root = await realpath(folder);
   for (const name of names) {
     validateManifest(name, before[name]);
@@ -565,10 +641,10 @@ export async function persistProjectManifests(folder: string, before: ProjectMan
   const line = checkpointLine(transaction, checkpoint, before, after);
   const edits = Object.fromEntries(names.map((name) => [name, before[name].equals(after[name])
     ? { sha256: digest(before[name]) } : { before: before[name], after: after[name] }])) as Journal['manifests'];
-  const bytes = Buffer.from(JSON.stringify({ version: moves.length ? 4 : 3, transaction, manifests: Object.fromEntries(names.map((name) => {
+  const bytes = Buffer.from(JSON.stringify({ version: 3, transaction, manifests: Object.fromEntries(names.map((name) => {
     const entry = edits[name];
     return [name, 'sha256' in entry ? entry : { before: entry.before.toString('base64'), after: entry.after.toString('base64') }];
-  })), checkpoint: line, ...(moves.length ? { moves } : {}) }) + '\n');
+  })), checkpoint: line }) + '\n');
   // The journal is staged in its own folder next to its final name, so the hard link publishing it stays on one volume.
   const staging = await mkdtemp(join(internal, 'save-'));
   let published = false;
@@ -583,7 +659,7 @@ export async function persistProjectManifests(folder: string, before: ProjectMan
     checkpoint.id = transaction;
     await syncDirectory(internal);
     const pending = { internal, path, ...await boundedFile(path, maximumJournalBytes) };
-    await finishSave(root, pending, { transaction, manifests: edits, checkpoint: line, ...(moves.length ? { moves: [...moves] } : {}) });
+    await finishSave(root, pending, { transaction, manifests: edits, checkpoint: line });
     complete = true;
   } catch (error) {
     if (published) throw new CommittedProjectSaveError('The save was interrupted after its recovery journal was committed. Reload this book to finish saving before making more edits.', { cause: error });
@@ -640,19 +716,38 @@ export async function holdsProjectLock(folder: string) {
 
 // A live acquirer records itself in the gate within moments of making it, so a gate that has none (or only part of one,
 // cut short by a kill) and has not been touched for this long was abandoned. A gate that does hold a record is judged by
-// its owner alone, as `writer.lock` is, however old it is.
+// its owner alone, as `writer.lock` is, however old it is. A time this far ahead of the clock (the clock was set back)
+// counts as old too, or the gate would block until the clock caught up.
 const gateGraceMs = 30_000;
+
+// What a gate's owner.json says: its owner; nothing yet; or the start of a JSON text that was cut short. Anything else
+// (a read that failed, a record of a newer version, a file that is not a plain record) is not for this build to judge.
+async function readGateRecord(path: string) {
+  let file: Awaited<ReturnType<typeof boundedFile>>;
+  try { file = await boundedFile(path, 2048); }
+  catch (error) {
+    if (code(error) === 'ENOENT') return 'absent' as const;
+    // EACCES, EMFILE, EIO and the like: the record exists and cannot be judged, so the gate is kept and the error shown.
+    if (code(error) !== undefined) throw error;
+    return 'unusable' as const;
+  }
+  let value: unknown;
+  try { value = JSON.parse(file.bytes.toString('utf8')); }
+  catch { return 'incomplete' as const; }
+  const result = ownerSchema.safeParse(value);
+  return result.success ? { owner: result.data } : 'unusable' as const;
+}
 
 /**
  * Makes way for a new acquirer when the `writer-lock-acquire` gate was left by an owner that is gone: one whose recorded
  * endpoint no longer answers for its token (`ownerLive`, the test `writer.lock` recovery uses), or one that never
- * finished recording itself and is older than `gateGraceMs`. A live owner's gate is never touched. Returns whether to
- * try the gate again; false means it belongs to someone who may still be using it.
+ * finished recording itself and is old (`gateGraceMs`). A live owner's gate is never touched. Returns whether to try the
+ * gate again; false means it belongs to someone who may still be using it.
  *
  * The takers race, so the gate is not deleted: it is renamed to a name made from its own identity, which only one of
  * them can ever do. A taker that read the same dead gate and acts late finds that name taken (a folder with the marker
- * in it) and loses, and it cannot move a newer gate away by mistake. The renamed folder stays as the record that this
- * gate was taken over, as `writer-stale-*.json` does for a lock.
+ * in it) and loses. The renamed folder stays as the record that this gate was taken over, as `writer-stale-*.json` does
+ * for a lock. Taking the gate over does not decide who gets the lock: that is the exclusive `link` to `writer.lock`.
  */
 async function takeOverDeadGate(internal: string, gate: string, directoryIdentity: { device: string; inode: string }) {
   const missing = (error: unknown) => { if (code(error) !== 'ENOENT') throw error; return undefined; };
@@ -660,25 +755,45 @@ async function takeOverDeadGate(internal: string, gate: string, directoryIdentit
   if (!first) return true;
   if (!first.isDirectory()) return false;
   const recordPath = join(gate, 'owner.json');
-  const record = await readOwner(recordPath).then((value) => value.owner, () => undefined);
+  const record = await readGateRecord(recordPath);
+  if (record === 'unusable') return false;
   let dead: boolean;
-  if (record) dead = !await ownerLive(record, directoryIdentity);
+  if (typeof record === 'object') dead = !await ownerLive(record.owner, directoryIdentity);
   else {
+    const abandoned = (time: number) => Math.abs(Date.now() - time) > gateGraceMs;
     const written = await lstat(recordPath).catch(missing);
-    dead = Date.now() - Math.max(Number(first.mtimeMs), written ? written.mtimeMs : 0) > gateGraceMs;
+    dead = abandoned(Number(first.mtimeMs)) && (!written || abandoned(written.mtimeMs));
   }
   if (!dead) return false;
+  const same = (info: Awaited<ReturnType<typeof lstat>> | undefined) => !!info && info.ino === first.ino && info.dev === first.dev;
   const again = await lstat(gate, { bigint: true }).catch(missing);
   if (!again) return true;
   // Another taker has been and gone, and a new gate stands: judge that one afresh.
-  if (again.ino !== first.ino || again.dev !== first.dev) return true;
-  // A gate with nothing in it could be replaced by the rename, so it gets something to be refused by.
+  if (!same(again)) return true;
+  // A gate with nothing in it could be replaced by the rename, so it gets something to be refused by. A taker that is
+  // late can still put this file into a newer gate; its owner removes the gate with whatever is in it.
   try { await writeFile(join(gate, 'taken-over'), String(process.pid)); }
   catch (error) { if (code(error) === 'ENOENT') return true; throw error; }
   try { await fs.rename(gate, join(internal, 'writer-lock-acquire-dead-' + first.dev + '-' + first.ino + '-' + first.birthtimeNs)); }
   catch (error) { if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(code(error) ?? '')) throw error; return true; }
+  if (typeof record === 'object') await rm(join(internal, 'writer-' + record.owner.token + '.json'), { force: true });
   await syncDirectory(internal);
   return true;
+}
+
+// Removes the gate this process made, and only that one: a gate that was taken over from a stalled acquirer, and made
+// again by another, is not ours to remove.
+async function removeOwnGate(gate: string, made: { dev: bigint; ino: bigint } | undefined) {
+  for (let attempt = 0; ; attempt++) {
+    const now = await lstat(gate, { bigint: true }).catch((error: unknown) => { if (code(error) !== 'ENOENT') throw error; return undefined; });
+    if (!now || !made || now.dev !== made.dev || now.ino !== made.ino) return;
+    try { await rm(gate, { recursive: true }); return; }
+    catch (error) {
+      // A taker that was late wrote its marker while this removed the folder: once more.
+      if (code(error) === 'ENOENT') return;
+      if (code(error) !== 'ENOTEMPTY' || attempt >= 3) throw error;
+    }
+  }
 }
 
 export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
@@ -696,16 +811,23 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
   const internal = await stateFolder(location, true);
   if (!internal) throw new Error('Could not create the book lock directory.');
   const gate = join(internal, 'writer-lock-acquire');
+  const gateMessage = 'Book lock acquisition is in progress or was interrupted. Close other ImageFlow instances and inspect ' + gate + ' before retrying.';
   for (let attempt = 0; ; attempt++) {
     try { await mkdir(gate, { mode: 0o700 }); break; }
     catch (error) {
       if (code(error) !== 'EEXIST') throw error;
       if (attempt < 3 && await takeOverDeadGate(internal, gate, directoryIdentity)) continue;
-      throw new Error('Book lock acquisition is in progress or was interrupted. Close other ImageFlow instances and inspect ' + gate + ' before retrying.');
+      throw new Error(gateMessage);
     }
   }
+  // The gate as this process made it. A gate is fresh when its acquirer looks at it, so no taker has judged it dead yet.
+  const made = await lstat(gate, { bigint: true }).catch(() => undefined);
   const token = randomUUID();
   const path = join(internal, 'writer.lock');
+  // The lock is linked from a file of its own, not through the gate: a stalled acquirer whose gate was taken over would
+  // otherwise link whatever record the gate holds by then. The exclusive `link` to `writer.lock` decides the winner.
+  const mine = join(internal, 'writer-' + token + '.json');
+  const taken = new Error('This book is already open for editing in another ImageFlow session.');
   let owned: Awaited<ReturnType<typeof readOwner>> | undefined;
   let proof: Awaited<ReturnType<typeof createLockOwner>> | undefined;
   try {
@@ -717,20 +839,27 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
       if (previous && await ownerLive(previous.owner, directoryIdentity)) throw new Error(liveMessage(previous.owner));
       proof = await createLockOwner(token);
       const owner = { version: 2 as const, pid: process.pid, token, endpoint: proof.endpoint, directory: directoryIdentity };
-      await writeDurably(join(gate, 'owner.json'), JSON.stringify(owner));
-      await syncDirectory(gate);
+      await writeDurably(mine, JSON.stringify(owner));
       await syncDirectory(internal);
+      // What anyone who finds the gate reads: the same file, there whole or not at all.
+      try { await link(mine, join(gate, 'owner.json')); }
+      catch (error) { if (code(error) === 'EEXIST' || code(error) === 'ENOENT') throw new Error(gateMessage); throw error; }
+      await syncDirectory(gate);
       if (previous) {
-        // Preserve a proven retired owner's record. The acquisition gate serializes competing stale-lock claims.
-        await link(path, join(internal, 'writer-stale-' + previous.owner.token + '.json'));
+        // Preserve a proven retired owner's record. Only the one that makes this name goes on to replace the lock.
+        try { await link(path, join(internal, 'writer-stale-' + previous.owner.token + '.json')); }
+        catch (error) { if (code(error) === 'EEXIST') throw taken; throw error; }
         await unlink(path);
         await syncDirectory(internal);
       }
-      await link(join(gate, 'owner.json'), path);
+      try { await link(mine, path); }
+      catch (error) { if (code(error) === 'EEXIST') throw taken; throw error; }
       await syncDirectory(internal);
       owned = await readOwner(path);
+      if (owned.owner.version !== 2 || owned.owner.token !== token) throw taken;
     } finally {
-      await rm(gate, { recursive: true });
+      await rm(mine, { force: true });
+      await removeOwnGate(gate, made);
       await syncDirectory(internal);
     }
   } catch (error) {
@@ -744,16 +873,6 @@ export async function acquireProjectLock(folder: string): Promise<ProjectLock> {
       if (!/^\.imageflow-write-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)) continue;
       const file = join(location, name);
       if ((await lstat(file)).isFile()) await unlink(file);
-    }
-  } catch { /* best effort */ }
-  // An import killed before its save was committed leaves its copies in a staging folder that nothing refers to. One a
-  // pending save journal names is finished by the recovery that follows, so it is left alone while there is a journal.
-  try {
-    if (!await pendingJournal(location)) {
-      for (const name of await readdir(location)) {
-        if (!stagingPattern.test(name) || !(await lstat(join(location, name))).isDirectory()) continue;
-        await rm(join(location, name), { recursive: true, force: true });
-      }
     }
   } catch { /* best effort */ }
   let released = false;

@@ -22,8 +22,8 @@ import { importablePhotoExtensions } from './photo-decode';
 import { renditionCacheFor } from './rendition-cache';
 import { photoDate } from './capture-time';
 import type { ProjectPhoto } from './photos';
-import { CommittedProjectSaveError, importStagingName, persistProjectManifests, recoverProjectSave } from './persistence';
-import type { SaveCheckpoint, StagedMove } from './persistence';
+import { beginImport, CommittedProjectSaveError, persistProjectManifests, recoverProjectSave } from './persistence';
+import type { ImportStaging, SaveCheckpoint } from './persistence';
 import { fileSourceOf, sourceEntries, sourcePath, sourceLinked, storedFileName } from '../src/source-locations';
 import type { PhotoSourceEntry, SourceEntry, SourceStatus } from '../src/source-locations';
 import { isFileLocator, locatorKindOf, readableFileName, readLocator } from '../src/source-locator';
@@ -588,7 +588,7 @@ function projectJson(value: unknown) {
 }
 
 export async function updateProject(book: OpenProject, files: ProjectFiles, reloadContent = false,
-  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Book edit' }, moves: readonly StagedMove[] = []) {
+  checkpoint: SaveCheckpoint = { origin: 'app', label: 'Book edit' }) {
   if (book.readOnly) throw new Error('Use File → New Book… to make an editable copy of the sample.');
   // `bookId` is the book's lineage (ADR 0010): an ordinary save, an undo or a redo never changes it, even when the files
   // handed in come from an older snapshot or a caller that does not know the field.
@@ -615,7 +615,7 @@ export async function updateProject(book: OpenProject, files: ProjectFiles, relo
     'project.json': projectChanged ? Buffer.from(projectSource) : projectFile,
     'photos.json': indexChanged ? Buffer.from(indexSource) : photoFile,
   };
-  await persistProjectManifests(book.folder, { 'project.json': projectFile, 'photos.json': photoFile }, manifests, checkpoint, moves);
+  await persistProjectManifests(book.folder, { 'project.json': projectFile, 'photos.json': photoFile }, manifests, checkpoint);
   if (reloadContent) {
     try { return await readContent({ ...book, project, photoIndex, manifests }); }
     catch (error) {
@@ -661,10 +661,10 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
   if (mode !== 'copy' && mode !== 'link') throw new Error('Unknown import mode.');
   const imported: string[] = [];
   const copied: string[] = [];
-  // Copies are made under a staging folder in the book and get their final names only as part of the save that refers
-  // to them (persistProjectManifests `moves`), so a kill leaves the whole import or nothing a later open cannot sweep.
-  const staging = importStagingName();
-  const moves: StagedMove[] = [];
+  // Copies are made in a staging folder in the book and given their final names just before the save that refers to
+  // them (persistence.ts, Imports), so a kill leaves the whole import or only files this Mac's next open removes.
+  let staging: ImportStaging | undefined;
+  const moves: { from: string; to: string }[] = [];
   const counts: ImportCounts = { photos: 0, texts: 0, files: 0, skipped: 0, failed: 0 };
   const createdDirectories: string[] = [];
   const prepare = async (folder: string) => {
@@ -764,13 +764,14 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
       const original = await realpath(file);
       const linked = mode === 'link' && !isInside(book.folder, original);
       if (linked) approvals.push({ key: kind + ':' + id, kind, path: original, linked });
-      const staged = join(book.folder, staging, id + '-' + name);
+      const stagedName = id + '-' + name;
+      if (!linked) staging ??= await beginImport(book.folder);
+      const staged = linked ? path : staging!.path(stagedName);
       if (!linked) {
-        if (!moves.length) await mkdir(join(book.folder, staging), { mode: 0o700 });
         await copyFile(original, staged, constants.COPYFILE_EXCL);
         // Keep the original's modification time: photo views estimate an undated photo's capture time from it.
         await utimes(staged, info.atime, info.mtime).catch(() => {});
-        moves.push({ from: staging + '/' + id + '-' + name, to: relativePath });
+        moves.push({ from: stagedName, to: relativePath });
         copied.push(path);
       }
       if (kind === 'photo') photoIndex[id] = { path: linked ? original : relativePath, ...(linked ? { linked: true } : {}), title: basename(file, extname(file)) };
@@ -786,17 +787,18 @@ export async function importIntoProject(book: OpenProject, request: ImportReques
     }
     // Links are approved before the book refers to them, all in one write.
     await approveSources(book.folder, approvals, request.accept);
-    // The folders the copies are going to; the save moves them in.
+    // Every copy is whole by now; they take their final names, and the save follows.
     for (const folder of new Set(moves.map(({ to }) => to.split('/')[0]))) await prepare(folder);
-    const next = await finishImport(book, { project, photoIndex }, { imported, counts }, request, progress, checkpoint, layouts, moves);
-    // The save moved the copies and removed the staging folder; one that is left holds nothing a book refers to.
-    await rm(join(book.folder, staging), { recursive: true, force: true });
+    await staging?.moveIn(moves);
+    const next = await finishImport(book, { project, photoIndex }, { imported, counts }, request, progress, checkpoint, layouts);
+    await staging?.finish();
     return { book: next, imported, copied, createdDirectories, counts };
   } catch (error) {
     // A durable save intent may already refer to these assets, including when it needs recovery on next open: the
-    // staged copies stay for that recovery to move.
-    if (!(error instanceof CommittedProjectSaveError)) {
-      await rm(join(book.folder, staging), { recursive: true, force: true });
+    // files stay, and the next writable open settles them. Any other failure leaves nothing of the import behind.
+    if (error instanceof CommittedProjectSaveError) staging?.release();
+    else {
+      await staging?.abort().catch(() => {});
       for (const folder of [...createdDirectories].reverse()) await rmdir(folder).catch(() => {});
     }
     throw error;
@@ -834,8 +836,7 @@ const newSourceId = (kind: 'photo' | 'markdown' | 'file') => ({ photo: 'ph-', ma
  * (`observePhotos`, `refreshProvided`). Nothing new and nothing to place leaves the book as it is.
  */
 async function finishImport(book: OpenProject, { project, photoIndex }: ProjectFiles, { imported, counts }: { imported: string[]; counts: ImportCounts },
-  request: Pick<ImportRequest, 'target' | 'kind'>, progress: ((value: ImportProgress) => void) | undefined, checkpoint: SaveCheckpoint, layouts?: LayoutBoxIds,
-  moves: readonly StagedMove[] = []) {
+  request: Pick<ImportRequest, 'target' | 'kind'>, progress: ((value: ImportProgress) => void) | undefined, checkpoint: SaveCheckpoint, layouts?: LayoutBoxIds) {
   if (!imported.length || (!request.target && !(counts.photos + counts.texts + counts.files))) return book;
   if (request.target && request.kind && request.kind !== 'file') {
     // The target is a sheet of the book: a spread, or the exterior cover.
@@ -847,7 +848,7 @@ async function finishImport(book: OpenProject, { project, photoIndex }: ProjectF
   }
   progress?.({ done: imported.length, total: imported.length, saving: true });
   if (checkpoint.mcp) checkpoint.mcp.sources = [...imported];
-  return updateProject(book, { project, photoIndex }, true, checkpoint, moves);
+  return updateProject(book, { project, photoIndex }, true, checkpoint);
 }
 
 /**

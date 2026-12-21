@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import fs, { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import fs, { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import sharp from 'sharp';
-import { acquireProjectLock, CommittedProjectSaveError } from '../desktop/persistence';
+import { acquireProjectLock, beginImport, CommittedProjectSaveError, configurePersistence } from '../desktop/persistence';
 import { createLockOwner } from '../desktop/lock-owner';
 import { sourceBookKey } from '../desktop/source-identity';
 import { importIntoProject, loadProject } from '../desktop/project';
@@ -37,6 +37,21 @@ async function fixture() {
 const state = async (folder: string) => join(persistenceRoot, await sourceBookKey(folder));
 const gatePath = async (folder: string) => join(await state(folder), 'writer-lock-acquire');
 const deadGates = async (folder: string) => (await readdir(await state(folder))).filter((name) => name.startsWith('writer-lock-acquire-dead-'));
+type Lock = Awaited<ReturnType<typeof acquireProjectLock>>;
+const fulfilled = (claims: PromiseSettledResult<Lock>[]) => claims.filter((claim): claim is PromiseFulfilledResult<Lock> => claim.status === 'fulfilled');
+
+async function exited(child: ChildProcess) {
+  if (child.exitCode !== null || child.signalCode !== null) return child.signalCode;
+  return new Promise<NodeJS.Signals | null>((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
+}
+
+// Replaces fs.open (which the persistence code reaches through its named import) while `run` goes.
+async function withOpen(replacement: (open: typeof fs.open) => typeof fs.open, run: () => Promise<void>) {
+  const open = fs.open;
+  fs.open = replacement(open);
+  syncBuiltinESMExports();
+  try { await run(); } finally { fs.open = open; syncBuiltinESMExports(); }
+}
 
 // --- Fix 1: the acquisition gate of a dead owner ---------------------------------------------------------------------
 
@@ -64,6 +79,7 @@ async function goneOwner(folder: string) {
 }
 
 const minute = 60_000;
+const inProgress = /acquisition is in progress or was interrupted/;
 
 test('a gate left by a dead owner is taken over and the book opens', async () => {
   const { root, folder } = await fixture();
@@ -81,14 +97,28 @@ test('a gate left by a dead owner is taken over and the book opens', async () =>
   } finally { await rm(root, { recursive: true }); }
 });
 
-test('the gate of a live owner is never taken over, however old', async () => {
+test('the gate of a live owner is never taken over, however old, and a record that cannot be judged is never taken over either', async () => {
   const { root, folder } = await fixture();
   const token = randomUUID();
   const proof = await createLockOwner(token);
   try {
-    const gate = await leaveGate(folder, JSON.stringify({ version: 2, pid: process.pid, token, endpoint: proof.endpoint, directory: await identityOf(folder) }), 10 * minute);
-    await assert.rejects(acquireProjectLock(folder), /acquisition is in progress or was interrupted/);
+    const live = JSON.stringify({ version: 2, pid: process.pid, token, endpoint: proof.endpoint, directory: await identityOf(folder) });
+    const gate = await leaveGate(folder, live, 10 * minute);
+    await assert.rejects(acquireProjectLock(folder), inProgress);
     await lstat(join(gate, 'owner.json'));
+    // A record that exists and cannot be read (a permission error, say) is not a missing one: the owner may be alive.
+    await withOpen((open) => (async (...args: Parameters<typeof fs.open>) => {
+      if (args[0] === join(gate, 'owner.json')) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+      return open(...args);
+    }) as typeof fs.open, async () => {
+      await assert.rejects(acquireProjectLock(folder), /Permission denied/);
+    });
+    assert.deepEqual(await deadGates(folder), []);
+    await lstat(join(gate, 'owner.json'));
+    // A record of a newer version is not this build's to judge.
+    await rm(gate, { recursive: true });
+    await leaveGate(folder, JSON.stringify({ version: 3, pid: 1, token: randomUUID(), endpoint: '/tmp/if-owner-x/s' }), 10 * minute);
+    await assert.rejects(acquireProjectLock(folder), inProgress);
     assert.deepEqual(await deadGates(folder), []);
     // An owner that cannot be verified fails closed, as it does for writer.lock: the gate stays.
     await rm(gate, { recursive: true });
@@ -98,42 +128,109 @@ test('the gate of a live owner is never taken over, however old', async () => {
   } finally { await proof.close(); await rm(root, { recursive: true }); }
 });
 
-test('a gate whose owner never recorded itself is left alone while it is young and taken over once it is old', async () => {
+test('a gate whose owner never recorded itself is left alone while it is young and taken over once it is old or dated in the future', async () => {
   const { root, folder } = await fixture();
   try {
     const gate = await gatePath(folder);
+    let taken = 0;
     for (const record of [undefined, '{"version":2,"pid":123,"tok']) {
       await leaveGate(folder, record);
-      await assert.rejects(acquireProjectLock(folder), /acquisition is in progress or was interrupted/);
+      await assert.rejects(acquireProjectLock(folder), inProgress);
       await lstat(gate);
       await rm(gate, { recursive: true });
-      await leaveGate(folder, record, 5 * minute);
-      await (await acquireProjectLock(folder))();
-      await assert.rejects(lstat(gate), { code: 'ENOENT' });
+      // Old, and ahead of the clock (it was set back since): both are abandoned.
+      for (const age of [5 * minute, -5 * minute]) {
+        await leaveGate(folder, record, age);
+        await (await acquireProjectLock(folder))();
+        await assert.rejects(lstat(gate), { code: 'ENOENT' });
+        taken++;
+      }
     }
-    assert.equal((await deadGates(folder)).length, 2);
+    assert.equal((await deadGates(folder)).length, taken);
   } finally { await rm(root, { recursive: true }); }
 });
 
-test('two processes racing to take over a dead gate do not both win', async () => {
+test('two acquirers of one process racing to take over a dead gate do not both win', async () => {
   const { root, folder } = await fixture();
   try {
     await leaveGate(folder, await goneOwner(folder));
-    const claims = await Promise.allSettled([acquireProjectLock(folder), acquireProjectLock(folder)]);
-    const winners = claims.filter((claim): claim is PromiseFulfilledResult<Awaited<ReturnType<typeof acquireProjectLock>>> => claim.status === 'fulfilled');
+    const winners = fulfilled(await Promise.allSettled([acquireProjectLock(folder), acquireProjectLock(folder)]));
     assert.equal(winners.length, 1);
     assert.equal((await deadGates(folder)).length, 1);
     await winners[0].value();
   } finally { await rm(root, { recursive: true }); }
 });
 
-test('a taker that read a dead gate late cannot move a newer gate away', nightly, async () => {
+test('an acquirer that stalls over its gate and resumes after a takeover does not end with a second lock', async () => {
+  const { root, folder } = await fixture();
+  const waiting: (() => void)[] = [];
+  const until = async (count: number) => { while (waiting.length < count) await new Promise((r) => setTimeout(r, 5)); };
+  try {
+    await withOpen((open) => (async (...args: Parameters<typeof fs.open>) => {
+      // The acquirer's own record is the first thing it writes after making its gate; each one waits to be let go.
+      if (waiting.length < 2 && /\/writer-[0-9a-f-]{36}\.json$/.test(String(args[0]))) await new Promise<void>((resume) => waiting.push(resume));
+      return open(...args);
+    }) as typeof fs.open, async () => {
+      const gate = await gatePath(folder);
+      const stalled = acquireProjectLock(folder);
+      await until(1);
+      // It stalled for longer than the grace: the gate has no record and is old.
+      const old = new Date(Date.now() - 5 * minute);
+      await utimes(gate, old, old);
+      const taker = acquireProjectLock(folder);
+      await until(2);
+      const takersGate = await lstat(gate, { bigint: true });
+      // The stalled one wakes up first and finishes: it holds the lock, and it leaves the taker's gate where it is.
+      waiting[0]();
+      const lock = await stalled;
+      const left = await lstat(gate, { bigint: true });
+      assert.equal(left.ino, takersGate.ino);
+      waiting[1]();
+      await assert.rejects(taker, inProgress);
+      // A third open is refused, as the one lock is held.
+      await assert.rejects(acquireProjectLock(folder), /already open for editing/);
+      const record = JSON.parse(await readFile(join(await state(folder), 'writer.lock'), 'utf8'));
+      assert.equal(typeof record.token, 'string');
+      await assert.rejects(lstat(gate), { code: 'ENOENT' });
+      await lock();
+      await (await acquireProjectLock(folder))();
+    });
+  } finally { for (const resume of waiting) resume(); await rm(root, { recursive: true }); }
+});
+
+test('the gate of an acquirer that was taken over before it recorded itself cannot take the lock from a holder', async () => {
+  const { root, folder } = await fixture();
+  const waiting: (() => void)[] = [];
+  const until = async (count: number) => { while (waiting.length < count) await new Promise((r) => setTimeout(r, 5)); };
+  try {
+    await withOpen((open) => (async (...args: Parameters<typeof fs.open>) => {
+      if (waiting.length < 2 && /\/writer-[0-9a-f-]{36}\.json$/.test(String(args[0]))) await new Promise<void>((resume) => waiting.push(resume));
+      return open(...args);
+    }) as typeof fs.open, async () => {
+      const gate = await gatePath(folder);
+      const stalled = acquireProjectLock(folder);
+      await until(1);
+      const old = new Date(Date.now() - 5 * minute);
+      await utimes(gate, old, old);
+      // The taker goes all the way and holds the lock, then the stalled acquirer wakes up: its link to writer.lock fails.
+      const taker = acquireProjectLock(folder);
+      await until(2);
+      waiting[1]();
+      const lock = await taker;
+      waiting[0]();
+      await assert.rejects(stalled, /already open for editing|acquisition is in progress/);
+      await assert.rejects(acquireProjectLock(folder), /already open for editing/);
+      await lock();
+    });
+  } finally { for (const resume of waiting) resume(); await rm(root, { recursive: true }); }
+});
+
+test('racing acquirers of one process never leave two holders, and a late taker cannot move a newer gate away', nightly, async () => {
   const { root, folder } = await fixture();
   try {
     for (let round = 0; round < 25; round++) {
       await leaveGate(folder, round % 2 ? undefined : await goneOwner(folder), round % 2 ? 5 * minute : 0);
-      const claims = await Promise.allSettled(Array.from({ length: 4 }, () => acquireProjectLock(folder)));
-      const winners = claims.filter((claim): claim is PromiseFulfilledResult<Awaited<ReturnType<typeof acquireProjectLock>>> => claim.status === 'fulfilled');
+      const winners = fulfilled(await Promise.allSettled(Array.from({ length: 4 }, () => acquireProjectLock(folder))));
       assert.equal(winners.length, 1, 'round ' + round);
       await assert.rejects(lstat(await gatePath(folder)), { code: 'ENOENT' });
       await winners[0].value();
@@ -142,10 +239,51 @@ test('a taker that read a dead gate late cannot move a newer gate away', nightly
   } finally { await rm(root, { recursive: true }); }
 });
 
-// --- Fix 2: an import is staged until its save commits ---------------------------------------------------------------
+test('separate processes racing to take over a dead gate do not both win', nightly, async () => {
+  const { root, folder } = await fixture();
+  await mkdir(resolve('.build'), { recursive: true });
+  const output = await mkdtemp(join(resolve('.build'), 'gate-race-'));
+  const helper = join(output, 'lock.mjs');
+  const children: ChildProcess[] = [];
+  try {
+    await build({ stdin: { contents: `
+      import { acquireProjectLock, configurePersistence } from './desktop/persistence';
+      configurePersistence(process.argv[3]);
+      process.on('message', async (message) => {
+        if (message === 'go') {
+          try { const release = await acquireProjectLock(process.argv[2]); process.send({ locked: true });
+            process.on('message', async (m) => { if (m === 'release') { await release(); process.exit(0); } }); }
+          catch (error) { process.send({ error: error.message }); process.exit(0); }
+        }
+      });
+      process.send({ ready: true });
+    `, resolveDir: resolve('.') }, outfile: helper, bundle: true, packages: 'external', platform: 'node', format: 'esm' });
+    const next = (child: ChildProcess) => new Promise<{ ready?: true; locked?: true; error?: string }>((resolve) => child.once('message', resolve));
+    for (let round = 0; round < 4; round++) {
+      await leaveGate(folder, await goneOwner(folder));
+      const group = Array.from({ length: 3 }, () => fork(helper, [folder, persistenceRoot], { silent: true }));
+      children.push(...group);
+      await Promise.all(group.map(next));
+      const answers = group.map(next);
+      for (const child of group) child.send('go');
+      const results = await Promise.all(answers);
+      assert.equal(results.filter((result) => result.locked).length, 1, JSON.stringify(results));
+      for (const child of group) { child.send('release'); child.once('error', () => {}); }
+      for (const child of group) await exited(child);
+    }
+  } finally {
+    for (const child of children) { child.kill('SIGKILL'); await exited(child); }
+    await rm(root, { recursive: true });
+    await rm(output, { recursive: true });
+  }
+});
+
+// --- Fix 2: an import is staged, then saved with the ordinary journal -------------------------------------------------
 
 const stagingFolders = async (folder: string) => (await readdir(folder)).filter((name) => name.startsWith('.imageflow-write-import-'));
+const records = async (folder: string) => (await readdir(await state(folder)).catch(() => [] as string[])).filter((name) => /^import-.*\.json$/.test(name));
 const filesIn = async (folder: string, name: string) => (await readdir(join(folder, name)).catch(() => [])).sort();
+const journalPath = async (folder: string) => join(await state(folder), 'pending-save.json');
 
 async function pictures(root: string, count: number) {
   const paths: string[] = [];
@@ -157,7 +295,7 @@ async function pictures(root: string, count: number) {
   return paths;
 }
 
-/** The book as a later writable open sees it: valid, and with photos/ holding exactly what photos.json refers to. */
+/** The book as the next writable open sees it: valid, and with photos/ holding exactly what photos.json refers to. */
 async function reopen(folder: string, cache: string) {
   const release = await acquireProjectLock(folder);
   try {
@@ -165,29 +303,30 @@ async function reopen(folder: string, cache: string) {
     const referred = Object.values(book.photoIndex).map((entry) => (entry as { path: string }).path.replace(/^photos\//, '')).sort();
     assert.deepEqual(await filesIn(folder, 'photos'), referred);
     assert.deepEqual(await stagingFolders(folder), []);
+    assert.deepEqual(await records(folder), []);
     return book;
   } finally { await release(); }
 }
 
-test('a kill after the journal and before the moves is finished by the next writable open', async () => {
+test('a kill after the journal leaves the ordinary journal, and the next writable open finishes the save and settles the import', async () => {
   const { root, folder, cache } = await fixture();
   const rename = fs.rename;
   try {
     const book = await loadProject(folder, cache);
-    // Failing the first move into photos/ leaves what a kill there leaves: the journal published, nothing moved.
+    // Failing the publication of photos.json leaves what a kill there leaves: the journal published, the files in place.
     fs.rename = async (source, destination) => {
-      if (String(destination).startsWith(join(folder, 'photos') + '/')) throw new Error('Injected kill before the first move');
+      if (destination === join(folder, 'photos.json')) throw new Error('Injected kill between manifest publications');
       return rename(source, destination);
     };
     await assert.rejects(importIntoProject(book, { kind: 'photo' }, await pictures(root, 3)), CommittedProjectSaveError);
     fs.rename = rename;
+    assert.equal((await filesIn(folder, 'photos')).length, 3);
     assert.equal((await stagingFolders(folder)).length, 1);
-    assert.deepEqual(await filesIn(folder, 'photos'), []);
-    assert.equal(await readFile(join(folder, 'photos.json'), 'utf8'), '{}');
-    // The journal is of a version only builds that know imports read; one without staged files stays version 3.
-    const journal = JSON.parse(await readFile(join(await state(folder), 'pending-save.json'), 'utf8'));
-    assert.equal(journal.version, 4);
-    assert.equal(journal.moves.length, 3);
+    assert.equal((await records(folder)).length, 1);
+    // The journal is the one every build reads: no version for imports, nothing about them in it.
+    const journal = JSON.parse(await readFile(await journalPath(folder), 'utf8'));
+    assert.equal(journal.version, 3);
+    assert.deepEqual(Object.keys(journal).sort(), ['checkpoint', 'manifests', 'transaction', 'version']);
     // A read-only open refuses the book as having an interrupted save, and changes nothing.
     await assert.rejects(loadProject(folder, cache, true), /interrupted save/);
     assert.equal((await stagingFolders(folder)).length, 1);
@@ -197,101 +336,193 @@ test('a kill after the journal and before the moves is finished by the next writ
   } finally { fs.rename = rename; await rm(root, { recursive: true }); }
 });
 
-test('copies staged by an import that was killed before its save are swept by a writer, not by a read-only open', async () => {
+test('an import that fails before its save, such as a move that is refused, leaves nothing and the book openable', async () => {
+  const { root, folder, cache } = await fixture();
+  const link = fs.link;
+  try {
+    const book = await loadProject(folder, cache);
+    let moves = 0;
+    fs.link = async (source, destination) => {
+      if (String(destination).includes('/photos/') && ++moves === 2) throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+      return link(source, destination);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(importIntoProject(book, { kind: 'photo' }, await pictures(root, 3)), /Permission denied/);
+    fs.link = link;
+    syncBuiltinESMExports();
+    assert.equal(moves, 2);
+    assert.deepEqual(await stagingFolders(folder), []);
+    assert.deepEqual(await records(folder), []);
+    await assert.rejects(lstat(join(folder, 'photos')), { code: 'ENOENT' });
+    assert.equal(await readFile(join(folder, 'photos.json'), 'utf8'), '{}');
+    await assert.rejects(lstat(await journalPath(folder)), { code: 'ENOENT' });
+    await reopen(folder, cache);
+    // And the book still takes an import.
+    assert.equal((await importIntoProject(await loadProject(folder, cache), { kind: 'photo' }, await pictures(root, 2))).imported.length, 2);
+    assert.equal((await filesIn(folder, 'photos')).length, 2);
+  } finally { fs.link = link; syncBuiltinESMExports(); await rm(root, { recursive: true }); }
+});
+
+test('a staged copy that is gone fails the save, a name that is taken is never replaced, and neither leaves anything behind', async () => {
+  const { root, folder, cache } = await fixture();
+  const rename = fs.rename;
+  try {
+    const book = await loadProject(folder, cache);
+    // The staging folder disappears between the copies and the moves (the record is written again just before them).
+    let records = 0;
+    fs.rename = async (source, destination) => {
+      if (/\/import-[0-9a-f-]{36}\.json$/.test(String(destination)) && ++records === 2) await rm(join(folder, (await readdir(folder)).find((name) => name.startsWith('.imageflow-write-import-'))!), { recursive: true });
+      return rename(source, destination);
+    };
+    await assert.rejects(importIntoProject(book, { kind: 'photo' }, await pictures(root, 2)), /staged copy of .* is missing/);
+    fs.rename = rename;
+    assert.deepEqual(await filesIn(folder, 'photos'), []);
+    await reopen(folder, cache);
+
+    // A final name that exists is an error and what exists is left alone.
+    await mkdir(join(folder, 'photos'));
+    await writeFile(join(folder, 'photos/ph-aaaaaaaaaaaa-taken.png'), 'someone else');
+    const staging = await beginImport(folder);
+    await writeFile(staging.path('ph-bbbbbbbbbbbb-first.png'), 'first');
+    await writeFile(staging.path('ph-aaaaaaaaaaaa-taken.png'), 'second');
+    await assert.rejects(staging.moveIn([{ from: 'ph-bbbbbbbbbbbb-first.png', to: 'photos/ph-bbbbbbbbbbbb-first.png' },
+      { from: 'ph-aaaaaaaaaaaa-taken.png', to: 'photos/ph-aaaaaaaaaaaa-taken.png' }]), { code: 'EEXIST' });
+    await staging.abort();
+    assert.deepEqual(await filesIn(folder, 'photos'), ['ph-aaaaaaaaaaaa-taken.png']);
+    assert.equal(await readFile(join(folder, 'photos/ph-aaaaaaaaaaaa-taken.png'), 'utf8'), 'someone else');
+    assert.deepEqual(await stagingFolders(folder), []);
+  } finally { fs.rename = rename; await rm(root, { recursive: true }); }
+});
+
+test('only what this Mac\'s own record names is removed: never staging by pattern, never in a read-only open, never when a manifest cannot be read', async () => {
   const { root, folder, cache } = await fixture();
   try {
-    const staging = join(folder, '.imageflow-write-import-' + randomUUID() + '.tmp');
-    await mkdir(staging);
-    await writeFile(join(staging, 'ph-0123456789ab-picture.png'), 'cut sh');
-    await mkdir(join(folder, '.imageflow-write-import-notes.tmp'));
+    // Staging that no record of this Mac names (another Mac's import in a synced book, say) stays.
+    const foreign = join(folder, '.imageflow-write-import-' + randomUUID() + '.tmp');
+    await mkdir(foreign);
+    await writeFile(join(foreign, 'ph-0123456789ab-picture.png'), 'another Mac copies this');
+    // This Mac's import, killed after it gave its files their names: the record lists them.
+    const staging = await beginImport(folder);
+    await writeFile(staging.path('ph-111111111111-a.png'), 'a');
+    await writeFile(staging.path('ph-222222222222-b.png'), 'b');
+    await mkdir(join(folder, 'photos'));
+    await staging.moveIn([{ from: 'ph-111111111111-a.png', to: 'photos/ph-111111111111-a.png' }]);
+    staging.release();
     await loadProject(folder, cache, true);
     assert.equal((await stagingFolders(folder)).length, 2);
-    await (await acquireProjectLock(folder))();
-    assert.deepEqual(await stagingFolders(folder), ['.imageflow-write-import-notes.tmp']);
+    // A manifest that cannot be read: nothing is removed.
+    const good = await readFile(join(folder, 'photos.json'));
+    await writeFile(join(folder, 'photos.json'), '{ not json');
+    const held = await acquireProjectLock(folder);
+    await assert.rejects(loadProject(folder, cache));
+    assert.equal((await stagingFolders(folder)).length, 2);
+    assert.deepEqual(await filesIn(folder, 'photos'), ['ph-111111111111-a.png']);
+    await writeFile(join(folder, 'photos.json'), good);
+    // The record of a process that is not this one's import: removed once the book opens with its lock.
+    await loadProject(folder, cache);
     assert.deepEqual(await filesIn(folder, 'photos'), []);
-    assert.equal(await readFile(join(folder, 'photos.json'), 'utf8'), '{}');
+    assert.deepEqual(await stagingFolders(folder), [foreign.slice(folder.length + 1)]);
+    assert.deepEqual(await records(folder), []);
+    await held();
   } finally { await rm(root, { recursive: true }); }
 });
 
-test('a failed import leaves nothing behind, and a finished one nothing but its files', async () => {
+test('a second Mac opening the book does not touch the first Mac\'s staging or files, nor the first its own import in progress', async () => {
   const { root, folder, cache } = await fixture();
+  const other = join(root, 'other-state', 'persistence');
   try {
-    const book = await loadProject(folder, cache);
-    await writeFile(join(folder, 'project.json'), JSON.stringify({ ...project, title: 'An external edit' }));
-    await assert.rejects(importIntoProject(book, { kind: 'photo' }, await pictures(root, 2)), /changed on disk/);
-    assert.deepEqual(await stagingFolders(folder), []);
-    await assert.rejects(lstat(join(folder, 'photos')), { code: 'ENOENT' });
-    await writeFile(join(folder, 'project.json'), JSON.stringify(project));
-    const result = await importIntoProject(await loadProject(folder, cache), { kind: 'photo' }, await pictures(root, 2));
-    assert.equal(result.imported.length, 2);
-    assert.deepEqual(await stagingFolders(folder), []);
-    assert.equal((await filesIn(folder, 'photos')).length, 2);
-    for (const path of result.copied) await lstat(path);
-  } finally { await rm(root, { recursive: true }); }
+    const staging = await beginImport(folder);
+    await writeFile(staging.path('ph-111111111111-a.png'), 'a');
+    await writeFile(staging.path('ph-222222222222-b.png'), 'b');
+    await mkdir(join(folder, 'photos'));
+    await staging.moveIn([{ from: 'ph-111111111111-a.png', to: 'photos/ph-111111111111-a.png' }]);
+    // This process still has the import under way: opening the same book here must not settle it.
+    await (await acquireProjectLock(folder).then(async (release) => { await loadProject(folder, cache); return release; }))();
+    assert.equal((await records(folder)).length, 1);
+    assert.deepEqual(await filesIn(folder, 'photos'), ['ph-111111111111-a.png']);
+    // The Mac that made the record is gone (killed), and another Mac, with its own App Support, opens the book.
+    staging.release();
+    configurePersistence(other);
+    try { await (await acquireProjectLock(folder).then(async (release) => { await loadProject(folder, cache); return release; }))(); }
+    finally { configurePersistence(persistenceRoot); }
+    assert.equal((await stagingFolders(folder)).length, 1);
+    assert.deepEqual(await filesIn(folder, 'photos'), ['ph-111111111111-a.png']);
+    assert.equal((await records(folder)).length, 1);
+    // The first Mac opens it again and settles its own.
+    await reopen(folder, cache);
+    assert.deepEqual(await filesIn(folder, 'photos'), []);
+  } finally { configurePersistence(persistenceRoot); await rm(root, { recursive: true }); }
 });
 
 // A real SIGKILL at each step: the child runs the import and kills itself at the named point.
 const points = [
   ['copy:2', 'after some copies', false],
   ['partial:2', 'inside a copy, which is cut short', false],
-  ['journal-before', 'after all copies, before the journal', false],
-  ['journal-after', 'after the journal, before the moves', true],
-  ['move:2', 'in the middle of the moves', true],
-  ['manifest', 'after the moves, before the manifests', true],
+  ['move:2', 'in the middle of the moves', false],
+  ['journal-before', 'after the moves, before the journal', false],
+  ['journal-after', 'after the journal, before the manifests', true],
+  ['manifest-between', 'between the two manifest renames', true],
+  ['manifest-after', 'after the manifests, before the journal is removed', true],
 ] as const;
 
-async function exited(child: ChildProcess) {
-  if (child.exitCode !== null || child.signalCode !== null) return child.signalCode;
-  return new Promise<NodeJS.Signals | null>((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
-}
-
-test('a kill at any step of an import leaves the whole import or nothing a later open cannot clean up', nightly, async () => {
-  const { root, folder, cache } = await fixture();
+async function killedImport(root: string, folder: string, cache: string, point: string) {
   await mkdir(resolve('.build'), { recursive: true });
   const output = await mkdtemp(join(resolve('.build'), 'import-kill-'));
   const helper = join(output, 'import.mjs');
+  await build({ stdin: { contents: `
+    import fs from 'node:fs/promises';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { configurePersistence } from './desktop/persistence';
+    import { importIntoProject, loadProject } from './desktop/project';
+    const [folder, state, cache, point, ...sources] = process.argv.slice(2);
+    configurePersistence(state);
+    const die = () => process.kill(process.pid, 'SIGKILL');
+    const [kind, count] = point.split(':');
+    const { copyFile, link, rename } = fs;
+    let copies = 0, moves = 0;
+    fs.copyFile = async (from, to, flags) => {
+      if (kind === 'copy' && ++copies === Number(count)) die();
+      if (kind === 'partial' && ++copies === Number(count)) {
+        await fs.writeFile(to, (await fs.readFile(from)).subarray(0, 20));
+        die();
+      }
+      return copyFile(from, to, flags);
+    };
+    fs.link = async (from, to) => {
+      if (kind === 'move' && String(to).includes('/photos/') && ++moves === Number(count)) die();
+      const journal = String(to).endsWith('/pending-save.json');
+      if (journal && kind === 'journal-before') die();
+      await link(from, to);
+      if (journal && kind === 'journal-after') die();
+    };
+    fs.rename = async (from, to) => {
+      const manifest = String(to).endsWith('/photos.json');
+      if (manifest && kind === 'manifest-between') die();
+      await rename(from, to);
+      if (manifest && kind === 'manifest-after') die();
+    };
+    syncBuiltinESMExports();
+    const book = await loadProject(folder, cache);
+    await importIntoProject(book, { kind: 'photo' }, sources);
+  `, resolveDir: resolve('.') }, outfile: helper, bundle: true, packages: 'external', platform: 'node', format: 'esm' });
   try {
-    await build({ stdin: { contents: `
-      import fs from 'node:fs/promises';
-      import { syncBuiltinESMExports } from 'node:module';
-      import { configurePersistence } from './desktop/persistence';
-      import { importIntoProject, loadProject } from './desktop/project';
-      const [folder, state, cache, point, ...sources] = process.argv.slice(2);
-      configurePersistence(state);
-      const die = () => process.kill(process.pid, 'SIGKILL');
-      const [kind, count] = point.split(':');
-      const { copyFile, link, rename } = fs;
-      let copies = 0, moves = 0;
-      fs.copyFile = async (from, to, flags) => {
-        if (kind === 'copy' && ++copies === Number(count)) die();
-        if (kind === 'partial' && ++copies === Number(count)) {
-          await fs.writeFile(to, (await fs.readFile(from)).subarray(0, 20));
-          die();
-        }
-        return copyFile(from, to, flags);
-      };
-      fs.link = async (from, to) => {
-        if (kind === 'journal-before') die();
-        await link(from, to);
-        if (kind === 'journal-after') die();
-      };
-      fs.rename = async (from, to) => {
-        if (kind === 'move' && String(to).includes('/photos/') && ++moves === Number(count)) die();
-        if (kind === 'manifest' && String(to).endsWith('/photos.json')) die();
-        return rename(from, to);
-      };
-      syncBuiltinESMExports();
-      const book = await loadProject(folder, cache);
-      await importIntoProject(book, { kind: 'photo' }, sources);
-    `, resolveDir: resolve('.') }, outfile: helper, bundle: true, packages: 'external', platform: 'node', format: 'esm' });
+    const child = fork(helper, [folder, persistenceRoot, cache, point, ...await pictures(root, 4)], { silent: true });
+    return await exited(child);
+  } finally { await rm(output, { recursive: true }); }
+}
+
+test('a kill at any step of an import leaves the whole import or only what this Mac removes on the next writable open', nightly, async () => {
+  const { root, folder, cache } = await fixture();
+  try {
     for (const [point, label, journaled] of points) {
       const book = join(root, 'Book ' + point.replace(':', '-'));
       await fs.cp(folder, book, { recursive: true });
-      const child = fork(helper, [book, persistenceRoot, cache, point, ...await pictures(root, 4)], { silent: true });
-      assert.equal(await exited(child), 'SIGKILL', label);
-      // Before the journal the book is as it was and holds only a staging folder; after it the save is waiting.
+      assert.equal(await killedImport(root, book, cache, point), 'SIGKILL', label);
+      // Before the journal the book is as it was; after it the ordinary journal waits.
       if (!journaled) assert.equal(await readFile(join(book, 'photos.json'), 'utf8'), '{}', label);
-      assert.equal((await stagingFolders(book)).length, journaled && point === 'manifest' ? 0 : 1, label);
+      else await lstat(await journalPath(book));
+      assert.equal((await stagingFolders(book)).length, 1, label);
+      assert.equal((await records(book)).length, 1, label);
       if (!journaled) await loadProject(book, cache, true);
       const recovered = await reopen(book, cache);
       assert.equal(Object.keys(recovered.photoIndex).length, journaled ? 4 : 0, label);
@@ -299,5 +530,37 @@ test('a kill at any step of an import leaves the whole import or nothing a later
       // Whatever the kill left, nothing is cut short: every kept file decodes.
       for (const name of await filesIn(book, 'photos')) assert.equal((await sharp(join(book, 'photos', name)).metadata()).width, 64, label);
     }
-  } finally { await rm(root, { recursive: true }); await rm(output, { recursive: true }); }
+  } finally { await rm(root, { recursive: true }); }
+});
+
+test('a 1.0 build recovers a book whose import was killed after the journal, with all its pictures', nightly, async (t) => {
+  if (spawnSync('git', ['rev-parse', '--verify', 'v1.0.0^{commit}']).status !== 0) { t.skip('the v1.0.0 tag is not in this checkout'); return; }
+  const { root, folder, cache } = await fixture();
+  await mkdir(resolve('.build'), { recursive: true });
+  const old = await mkdtemp(join(resolve('.build'), 'v1-'));
+  try {
+    // v1.0.0's own persistence code, from its tag.
+    assert.equal(spawnSync('sh', ['-c', 'git archive v1.0.0 desktop src | tar -x -C "$1"', 'sh', old]).status, 0);
+    await symlink(resolve('node_modules'), join(old, 'node_modules'));
+    await writeFile(join(old, 'recover.ts'), `
+      import { configurePersistence, recoverProjectSave } from './desktop/persistence';
+      configurePersistence(process.argv[3]);
+      await recoverProjectSave(process.argv[2]);
+    `);
+    await build({ entryPoints: [join(old, 'recover.ts')], outfile: join(old, 'recover.mjs'), bundle: true, packages: 'external', platform: 'node', format: 'esm' });
+    for (const point of ['journal-after', 'manifest-between', 'manifest-after']) {
+      const book = join(root, 'Book ' + point);
+      await fs.cp(folder, book, { recursive: true });
+      assert.equal(await killedImport(root, book, cache, point), 'SIGKILL', point);
+      const run = spawnSync(process.execPath, [join(old, 'recover.mjs'), book, persistenceRoot], { encoding: 'utf8' });
+      assert.equal(run.status, 0, point + ': ' + run.stderr);
+      const index = JSON.parse(await readFile(join(book, 'photos.json'), 'utf8')) as Record<string, { path: string }>;
+      assert.equal(Object.keys(index).length, 4, point);
+      for (const { path } of Object.values(index)) assert.equal((await sharp(join(book, path)).metadata()).width, 64, point);
+      await assert.rejects(lstat(await journalPath(book)), { code: 'ENOENT' });
+      // This build then settles what is left of the import and keeps every picture.
+      assert.equal(Object.keys((await reopen(book, cache)).photoIndex).length, 4, point);
+      assert.equal((await filesIn(book, 'photos')).length, 4, point);
+    }
+  } finally { await rm(root, { recursive: true }); await rm(old, { recursive: true }); }
 });
