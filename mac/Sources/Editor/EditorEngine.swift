@@ -39,13 +39,29 @@ protocol EditorEngine: AnyObject {
 
 @MainActor
 protocol PreviewRenderer: AnyObject {
-    /// The sheet a render URL (`/render/<revision>?view=sheet&spread=…`) shows, as a PNG `pixelWidth` wide.
-    func png(url: String, pixelWidth: Int) async throws -> Data
+    /// The sheet a render URL (`/render/<revision>?view=sheet&spread=…`) shows, as a PNG `pixelWidth` wide. A sheet is
+    /// ready before the pictures its template draws (`<RenderedImage>`, a map from network tiles, say) are:
+    /// `waitForPictures` pictures it once they are done, or their time is up.
+    func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview
     /// Captures multiple layout preview tiles from one batch render URL, keyed by each tile's choice
     /// ID: the layout's ID, or `"__blank__"` for the blank page a full facing sheet can split off, together
     /// with the marked text targets the layouts draw.
     func pngBatch(url: String, tilePixelWidth: Int) async throws -> PreviewBatchResult
     func close() async
+}
+
+struct SheetPreview {
+    enum Pictures: String {
+        /// All drawn, or the sheet has none.
+        case drawn
+        /// Some were still being drawn: the image lacks them.
+        case drawing
+        /// Some could not be drawn, as with no network: the image shows that, and another attempt may not.
+        case failed
+    }
+
+    let png: Data
+    let pictures: Pictures
 }
 
 enum PreviewImage {

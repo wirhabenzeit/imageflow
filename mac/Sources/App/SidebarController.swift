@@ -449,6 +449,12 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         sync()
     }
 
+    /// The sheet's preview lacks pictures its template draws: it is owed another, by a pass that replaces this one too.
+    func previewOwed(_ index: Int) {
+        if let state, state.ids.indices.contains(index) { dirtyIDs.insert(state.ids[index]) }
+        sync()
+    }
+
     private func refresh(_ urls: [String], ids: [String], first: Int) {
         let dirty = Set(ids.indices.filter { dirtyIDs.contains(ids[$0]) })
         guard !dirty.isEmpty else { return }

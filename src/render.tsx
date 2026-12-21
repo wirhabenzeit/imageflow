@@ -11,7 +11,7 @@ import { bundlesFamily, familiesOf, missingCharacters, setTemplateFonts } from '
 import { parseSentinel, sentinelStrip, sentinelWidth } from './capture-sentinel';
 import type { Sentinel } from './capture-sentinel';
 import { impureMessage, impureSuggestion, installPurityGuards, unlocatedImpureSuggestion } from './purity';
-import { activateAllRenderedImages, activateRenderedImageSpreads, configureRenderedImages, pauseRenderedImages, renderedImageNotes, renderedImageState, renderingImages, settleRenderedImages, settleRestoredImages, watchRenderedImages } from './rendered-image';
+import { activateAllRenderedImages, activateRenderedImageSpreads, configureRenderedImages, pauseRenderedImages, renderedImageNotes, renderedImageState, renderedImagesDrawing, renderingImages, settleRenderedImages, settleRestoredImages, watchRenderedImages } from './rendered-image';
 import { measureFacingPage, planFacingPass } from './facing-page';
 import type { RenderedImageFailure } from './rendered-image';
 import type { ImportMode, SourceReference, SourceStatus } from './source-locations';
@@ -3158,6 +3158,7 @@ export async function startRender(root: HTMLElement) {
       const targetId = query.get('spread') ?? '';
       const isCover = targetId === coverInstance;
       if (!isCover && !book.project.spreads.some(({ id }) => id === targetId)) throw new Error('Spread does not exist.');
+      window.imageflowSheetPictures = { drawing: renderedImagesDrawing, settle: async () => (await settleRenderedImages()).length };
       let currentBook = book;
       let renderedRevision = location.pathname.split('/')[2] ?? '';
       let targetSheet: HTMLElement | undefined;

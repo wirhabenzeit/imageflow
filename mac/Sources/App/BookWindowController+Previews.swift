@@ -60,6 +60,10 @@ extension BookWindowController {
     /// Renders the previews of `urls`, one sheet at a time, independent of the live editor. Visible sheets go first,
     /// then the selected one, then outwards. The first pass shows cached previews from an earlier launch at once;
     /// `refreshing` renders only those sheets again (after a sidebar edit).
+    ///
+    /// A sheet whose template still draws pictures (`<RenderedImage>`: a map from network tiles takes seconds) does not
+    /// hold the others up: it is shown without them, and rendered again, waiting for them, once every sheet has a
+    /// preview. Only one with all its pictures is kept for the next launch.
     func generatePreviews(_ urls: [String], first: Int, refreshing: Set<Int>? = nil) async throws {
         // A sidebar edit that finishes while the window is closing must not start another preview pass.
         guard !coordinator.isClosing else { throw CancellationError() }
@@ -84,45 +88,58 @@ extension BookWindowController {
                                                             secret: secret, service: service)
         do {
             var failures = 0
+            var incomplete: Set<Int> = []
             if completed.isEmpty && refreshing == nil {
                 // The first preview fixes the layout: every sheet of a book has the same format.
-                let png = try await renderer.png(url: urls[first], pixelWidth: PreviewCache.width)
+                let preview = try await renderer.sheet(url: urls[first], pixelWidth: PreviewCache.width, waitForPictures: false)
                 try Task.checkCancellation()
                 let file = previewFile(first)
-                try png.write(to: file, options: .atomic)
+                try preview.png.write(to: file, options: .atomic)
                 let item = SheetItem(url: file)
                 guard item.isReadable else { throw EditorError("The first preview is unreadable.") }
-                if let identity { previewCache.store(png, index: first, spread: ServiceURL.spread(urls[first]), identity: identity) }
+                if preview.pictures == .drawing { incomplete.insert(first) }
+                if let identity, preview.pictures == .drawn { previewCache.store(preview.png, index: first, spread: ServiceURL.spread(urls[first]), identity: identity) }
                 previewURLs = urls
                 currentRevision = ServiceURL.revision(urls[first])
                 showItems(urls.indices.map { $0 == first ? item : SheetItem(url: previewFile($0), placeholderSize: item.pixelSize) })
                 fputs("First preview: sheet \(first + 1) in \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms\n", stderr)
                 select(first)
                 completed.insert(first)
+                if incomplete.contains(first) { sidebar.previewOwed(first) }
             }
-            while completed.count < urls.count {
+            while completed.count < urls.count || !incomplete.isEmpty {
                 // Yield to the editor during a handoff, and re-read the viewport after every capture.
                 while pending != nil { try await Task.sleep(for: .milliseconds(30)) }
                 try Task.checkCancellation()
                 let document = canvas.document
-                guard let index = nextPreviewIndex(excluding: completed, selected: requested,
+                // Every sheet once, then those still without their pictures.
+                let again = completed.count == urls.count
+                guard let index = nextPreviewIndex(excluding: again ? completed.subtracting(incomplete) : completed, selected: requested,
                                                    frames: document.sheetFrames, visible: document.visibleRect) else { break }
                 completed.insert(index)
-                guard refreshing != nil || !document.sheets[index].isReadable, previewURLs[index] == urls[index] else { continue }
+                incomplete.remove(index)
+                let wanted = again || refreshing != nil
+                guard wanted || !document.sheets[index].isReadable, previewURLs[index] == urls[index] else { continue }
                 do {
-                    let png = try await renderer.png(url: urls[index], pixelWidth: PreviewCache.width)
+                    let preview = try await renderer.sheet(url: urls[index], pixelWidth: PreviewCache.width, waitForPictures: again)
                     try Task.checkCancellation()
                     // A save can land while the old revision renders.
-                    guard previewURLs[index] == urls[index], refreshing != nil || !document.sheets[index].isReadable else { continue }
+                    guard previewURLs[index] == urls[index], wanted || !document.sheets[index].isReadable else { continue }
+                    if preview.pictures == .drawing, !again {
+                        incomplete.insert(index)
+                        sidebar.previewOwed(index)
+                        // The preview it has shows its pictures as they were: better than none until the next is done.
+                        if document.sheets[index].isReadable { continue }
+                    }
                     let file = previewFile(index)
-                    try png.write(to: file, options: .atomic)
-                    if let identity { previewCache.store(png, index: index, spread: ServiceURL.spread(urls[index]), identity: identity) }
+                    try preview.png.write(to: file, options: .atomic)
+                    if let identity, preview.pictures == .drawn { previewCache.store(preview.png, index: index, spread: ServiceURL.spread(urls[index]), identity: identity) }
                     let item = SheetItem(url: file)
                     await prepareReplacement(item, at: index)
                     try Task.checkCancellation()
                     guard previewURLs[index] == urls[index] else { continue }
                     document.sheets[index] = item
-                    sidebar.previewReady(index)
+                    if incomplete.contains(index) { sidebar.previewOwed(index) } else { sidebar.previewReady(index) }
                     // A format changed outside the app resizes the sheet under the live editor.
                     if index == active { placeBrowser() }
                 } catch {
