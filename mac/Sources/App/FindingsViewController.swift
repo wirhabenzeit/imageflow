@@ -13,6 +13,9 @@ final class FindingsViewController: NSViewController {
     private static let width: CGFloat = 400
     /// The places a finding lists before the rest hide behind a count, as the Electron panel's `shownPlaces`.
     private static let shownPlaces = 6
+    /// The findings the popover lists. A book with hundreds of unreadable pictures has over a thousand, and laying
+    /// that many rows out froze the app for minutes; the ‹ › stepper still visits every one.
+    private static let shownFindings = 50
     private var placeButtons: [(button: NSButton, place: FindingPlace)] = []
     /// Every place of every finding, in the order the popover lists them; a finding without places is one stop
     /// of its own (there is nowhere to go on the canvas for it).
@@ -102,7 +105,7 @@ final class FindingsViewController: NSViewController {
         if findings.isEmpty {
             stack.addArrangedSubview(label("Nothing to fix: the book is ready to export.", size: 12, width: inner))
         }
-        for finding in findings {
+        for finding in findings.prefix(Self.shownFindings) {
             let group = NSStackView()
             group.orientation = .vertical
             group.alignment = .leading
@@ -145,6 +148,10 @@ final class FindingsViewController: NSViewController {
                 group.addArrangedSubview(row)
             }
             stack.addArrangedSubview(group)
+        }
+        if findings.count > Self.shownFindings {
+            stack.addArrangedSubview(label("and \(findings.count - Self.shownFindings) more findings; step through all of them with ‹ ›.",
+                                           size: 11, color: .secondaryLabelColor, width: inner))
         }
         stack.layoutSubtreeIfNeeded()
         let height = min(max(stack.fittingSize.height, 60), 420)
