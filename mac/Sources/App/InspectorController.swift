@@ -572,16 +572,36 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         return scope == "document" ? state.documentValues?[key] : state.values[key]
     }
 
-    /// An edit this controller holds and has not sent, as the request the window tells of when the service ends.
-    var queuedLoss: LostRequest<ParameterValue>? {
-        guard let edit else { return nil }
+    /// An edit this controller holds and has not sent, as the window tells of it when the service ends. `sending` is the
+    /// kind of command that was out when it did: an edit of this controller is in flight (told with the request) only
+    /// when that was the Inspector's own; anything else (the live editor's save, say) held it back, unseen by the service.
+    func waitingLoss(sending operation: DocumentCoordinator.Operation?) -> LostRequest<ParameterValue>? {
+        guard let edit, DocumentCoordinator.Operation.heldBack(by: [.inspector, .layouts], whileSending: operation) else { return nil }
         switch edit.change {
         case .parameter(let key, let value, let scope):
             return .parameter(spread: edit.spread, page: edit.page, key: key, scope: scope,
-                              old: currentValue(scope: scope, key: key), new: value)
-        case .layout: return .other("the layout change")
-        case .selectedParameter, .replacePhoto: return .other("your last change in the Inspector")
+                              old: currentValue(scope: scope, key: key), new: value, text: { if case .string(let text) = value { return text } else { return nil } }(), sent: false)
+        case .layout: return .notSent("The layout change")
+        case .selectedParameter, .replacePhoto: return .notSent("Your last change in the Inspector")
         }
+    }
+
+    /// Text typed into a field of the Inspector (or of the sidebar's book settings) that was not committed yet, as a
+    /// change the window tells of or applies after the reopen. Looked at before focus moves, which would commit it.
+    func uncommittedLoss(in responder: NSResponder?) -> LostRequest<ParameterValue>? {
+        let state = parameterInspector.state
+        if let typed = parameterInspector.uncommittedEdit(in: responder), !state.spreadId.isEmpty {
+            return loss(for: typed.field, text: typed.text, spread: state.spreadId, page: state.page)
+        }
+        if let typed = book.sidebar.list.bookSettings.uncommittedEdit(in: responder), !state.spreadId.isEmpty {
+            return loss(for: typed.field, text: typed.text, spread: state.spreadId, page: state.page)
+        }
+        return nil
+    }
+
+    private func loss(for field: ParameterField, text: String, spread: String, page: String?) -> LostRequest<ParameterValue> {
+        .parameter(spread: spread, page: page, key: field.key, scope: field.scope, old: field.value, new: .string(text),
+                   text: text, sent: false)
     }
 
     func sendEdit() {

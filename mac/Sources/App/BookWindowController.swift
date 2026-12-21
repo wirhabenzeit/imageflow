@@ -85,10 +85,12 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Things a crash cost that the notice says, besides the request and the text.
     var restartNotes: [String] = []
     /// The inline-text backups: the page's own copy is bound to one service's origin, so the app keeps them.
-    var drafts = InlineDraftStore.load(from: BookWindowController.draftsURL)
+    var drafts = InlineDraftStore()
     /// The editor page that holds the app's backups, and the count of reads that mirror its own copy out.
     var draftsSeeded: ObjectIdentifier?
     var draftMirrors = 0
+    /// The edits waiting behind a command have been noted for the death of this service (`noteWaitingEdits`).
+    var waitingNoted = false
 
     /// The embedded editor, created on the first open and moved from sheet to sheet.
     var browser: NSView?
@@ -159,6 +161,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         // constrains that pane's divider.
         inspector = InspectorController(self)
         sidebar = SidebarController(self)
+        drafts = InlineDraftStore.load(from: draftsURL)
     }
 
     /// The canvas above, the strip below: the canvas takes whatever the strip leaves, and the strip keeps
@@ -481,6 +484,8 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// One book change waiting to run: how its command goes out, and who to tell if it never does. A change queues
     /// exactly like a sidebar edit — the live editor finishes first — and its reply carries the strip's fresh state.
     private struct BookChange {
+        /// What the notice names if the service ends before this goes out.
+        let name: String
         let send: @MainActor (_ sheet: Int) -> Void
         let abandon: @MainActor (ServiceFailure) -> Void
     }
@@ -499,10 +504,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                                           completion: (@MainActor (Result<BookEdit, ServiceFailure>) -> Void)? = nil,
                                           request: @escaping (_ sheet: Int) -> R) where R.Reply == BookEdit {
         guard acceptsEdits else {
+            refuseWhileUnavailable()
             completion?(.failure(Self.unavailable))
             return
         }
-        queue(BookChange(send: { [weak self] sheet in
+        queue(BookChange(name: operation == .importCommand ? "The import" : "The change to the book’s files", send: { [weak self] sheet in
             guard let self else { return }
             self.abandonPendingBookChange = { completion?(.failure($0)) }
             self.send(operation, sheet: sheet, request(sheet)) { [weak self] result, _ in
@@ -521,10 +527,11 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func runExport(surface: String, sent: @escaping @MainActor (Int) -> Void,
                    completion: @escaping ServiceChannel.Completion<ExportBookRequest>) {
         guard acceptsEdits else {
+            refuseWhileUnavailable()
             completion(.failure(Self.unavailable))
             return
         }
-        queue(BookChange(send: { [weak self] sheet in
+        queue(BookChange(name: "The PDF export", send: { [weak self] sheet in
             guard let self, let command = self.coordinator.beginCommand(.exportCommand, sheet: sheet) else {
                 completion(.failure(Self.unavailable))
                 return
@@ -537,6 +544,24 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 self.advance()
             }
         }, abandon: { completion(.failure($0)) }))
+    }
+
+    /// A request for a change that arrives while the window has no service for it says so, where the user looks (it
+    /// replaces a status such as "Looking for the originals…" that was shown before the request was known to fail).
+    private func refuseWhileUnavailable() {
+        report(supervisor.stoppedReason == nil
+            ? "The document service is starting again. Try again when the book is open."
+            : "The document service is not running. Try Again or close the book first.")
+        NSSound.beep()
+    }
+
+    /// The edits the window holds back when a service ends (it asks `operation`, the command that was out, or none):
+    /// they were never sent, so they are told apart from the request in flight. A parameter set is compared with the
+    /// reopened book like the one in flight; the others are named in the notice.
+    func noteWaitingEdits(whileSending operation: DocumentCoordinator.Operation?) {
+        var waiting: [LostRequest<ParameterValue>?] = [inspector.waitingLoss(sending: operation), sidebar.waitingLoss(sending: operation)]
+        waiting += bookChanges.map { .notSent($0.name) }
+        for lost in waiting.compactMap({ $0 }) where !lostRequests.contains(lost) { lostRequests.append(lost) }
     }
 
     private func queue(_ change: BookChange) {
@@ -1133,8 +1158,13 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         ask(request) { [weak self] result in
             // A request the service held when it ended may or may not have been carried out: what it was is kept for
             // the restart to compare the reopened book with.
-            if case .failure(let failure) = result, failure.isServiceStop, let lost = self?.inFlight, self?.lostRequests.contains(lost) == false {
-                self?.lostRequests.append(lost)
+            if case .failure(let failure) = result, failure.isServiceStop, let self {
+                if let lost = self.inFlight, !self.lostRequests.contains(lost) { self.lostRequests.append(lost) }
+                // The edits queued behind this command are dropped as its failure is taken in: noted first.
+                if !self.waitingNoted {
+                    self.waitingNoted = true
+                    self.noteWaitingEdits(whileSending: operation)
+                }
             }
             self?.inFlight = nil
             guard let command = self?.coordinator.acknowledgeReply(command.id) else { return }
@@ -1165,18 +1195,26 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let self, self.completed(command, result) != nil else { return }
             let effects = self.coordinator.openSucceeded(command, sidebarBusy: self.sidebar.busy, layoutBusy: self.inspector.busy)
             self.perform(effects)
-            if effects.isEmpty, !self.coordinator.isClosing, !self.sidebar.busy, !self.inspector.busy,
-               self.coordinator.active == command.sheet, self.coordinator.requested == command.sheet {
+            let live = { [weak self] in
+                guard let self else { return false }
+                return !self.coordinator.isClosing && !self.sidebar.busy && !self.inspector.busy
+                    && self.coordinator.active == command.sheet && self.coordinator.requested == command.sheet
+            }
+            if effects.isEmpty, live() {
                 self.placeBrowser()
-                if let browser = self.browser { self.setEditorVisible(browser, true) }
-                self.seedDraftsIfNeeded()
-                self.startEditBarPolling()
-                self.syncSelectionHint()
-                self.deliverClickIfReady()
-                // The sheet is live: its layout and parameter state read at the revision the book has now —
-                // after a save, a sidebar edit, an inspector edit or an undo reopened it here.
-                self.refreshLayouts()
-                self.refreshInspector()
+                // A new editor page holds the app's backups before it is shown, or a click replayed into it opens a
+                // field that does not offer them.
+                self.whenDraftsSeeded { [weak self] in
+                    guard let self, live() else { return }
+                    if let browser = self.browser { self.setEditorVisible(browser, true) }
+                    self.startEditBarPolling()
+                    self.syncSelectionHint()
+                    self.deliverClickIfReady()
+                    // The sheet is live: its layout and parameter state read at the revision the book has now —
+                    // after a save, a sidebar edit, an inspector edit or an undo reopened it here.
+                    self.refreshLayouts()
+                    self.refreshInspector()
+                }
             }
         }
     }
@@ -1187,11 +1225,17 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self.sidebar.accept(saved.sidebar)
             let index = command.sheet
             if self.coordinator.isClosing {
-                self.finishEndedUI()
-                self.perform(self.coordinator.finishSucceeded(command, sidebarBusy: self.sidebar.busy,
-                                                              layoutBusy: self.inspector.busy))
+                // The page forgot the text this save took; the app's copy follows before the window goes.
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.mirrorDraftsNow()
+                    self.finishEndedUI()
+                    self.perform(self.coordinator.finishSucceeded(command, sidebarBusy: self.sidebar.busy,
+                                                                  layoutBusy: self.inspector.busy))
+                }
                 return
             }
+            self.mirrorDrafts()
             if let preview = saved.preview, self.previewURLs.indices.contains(index) {
                 self.finished(index, preview: preview, command: command)
             } else {
@@ -1283,26 +1327,32 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let generation = serviceGeneration
         let greeting = HelloRequest(protocolVersion: ServiceProtocol.version, hiddenPages: service.hostsHiddenPages)
         // A service started over fails to start as a reopen fails: the window offers to try again, it does not quit.
-        let failed = { [weak self] (message: String) in
+        let failed = { [weak self] (message: String, serviceEnded: Bool) in
             guard let self, generation == self.serviceGeneration else { return }
-            if restarting { self.restartFailed(message) } else { self.startFailed(message) }
+            if restarting {
+                // A service that ends while it opens the book is a death like any other: its end is counted
+                // (`serviceEnded`), not taken for a book that cannot be opened.
+                if !serviceEnded { self.restartFailed(message) }
+            } else {
+                self.startFailed(message)
+            }
         }
         service.send(greeting) { [weak self] result in
             guard let self, generation == self.serviceGeneration else { return }
             switch result {
-            case .failure(let failure): failed(failure.message)
+            case .failure(let failure): failed(failure.message, failure.isServiceStop)
             case .success(let hello):
                 guard hello.protocolVersion == ServiceProtocol.version else {
                     failed("ImageFlow and its document service do not match: the service speaks protocol version "
                         + "\(hello.protocolVersion) and the app version \(ServiceProtocol.version). "
-                        + "Install ImageFlow again, or rebuild it.")
+                        + "Install ImageFlow again, or rebuild it.", false)
                     return
                 }
                 self.service.pages?.printFolder = hello.printFolder
                 self.ask(OpenBookRequest()) { [weak self] result in
                     guard let self, generation == self.serviceGeneration else { return }
                     switch result {
-                    case .failure(let failure): failed(failure.message)
+                    case .failure(let failure): failed(failure.message, failure.isServiceStop)
                     case .success(let book): if restarting { self.reopened(book) } else { self.opened(book) }
                     }
                 }

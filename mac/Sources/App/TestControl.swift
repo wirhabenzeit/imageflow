@@ -128,7 +128,27 @@ final class TestControl {
         case "close": pressed = book.banner.press("Close Book")
         case "dismiss": pressed = book.banner.press("OK")
         case "drafts":
-            return reply(["drafts": book.drafts.json, "file": BookWindowController.draftsURL.path])
+            return reply(["drafts": book.drafts.json, "file": book.draftsURL.path])
+        case "kill", "setAndKill", "duplicateAndKill", "importAndKill":
+            // Ends this window's own service by the pid the window holds. The other ops first start an edit, which waits
+            // behind the live editor's save (the request that is out when the service ends), so what the window does with
+            // an edit it holds back is reached in the same turn, whatever the machine's speed.
+            let pid = book.service.processID
+            guard pid > 0 else { return reply(["error": "no service process"]) }
+            switch command["op"] as? String {
+            case "setAndKill":
+                guard let key = command["key"] as? String, let raw = command["value"], let value = ParameterValue(jsonObject: raw) else {
+                    return reply(["error": "setAndKill needs a key and a scalar value"])
+                }
+                book.inspector.parameterInspector.onChangeParameter?(key, value, command["scope"] as? String ?? "spread")
+            case "duplicateAndKill":
+                book.sidebar.list.onAction?("duplicate", command["sheet"] as? Int ?? book.requested)
+            case "importAndKill":
+                book.importFiles(paths: command["paths"] as? [String] ?? [], mode: command["mode"] as? String ?? "copy")
+            default: break
+            }
+            kill(pid, SIGKILL)
+            return reply(["killed": Int(pid)])
         default: break
         }
         let phase: String
@@ -1009,6 +1029,10 @@ final class TestControl {
         let contents = inspector.contentsView
         let selected = inspector.selectedPhotoView
         switch command["op"] as? String {
+        case "type":
+            // Types into the form's field of that key without committing it, as a user in the middle of an edit.
+            guard let key = command["key"] as? String, let text = command["text"] as? String,
+                  form.beginTyping(key: key, text: text) else { return reply(["error": "no such field to type into"]) }
         case "set":
             guard let key = command["key"] as? String, let raw = command["value"],
                   let value = ParameterValue(jsonObject: raw), !form.state.spreadId.isEmpty else {

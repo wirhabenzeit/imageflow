@@ -223,10 +223,16 @@ running ──service ends──▶ reconnecting ──book open again──▶ 
 - **Text in an open inline editor** is read from the editor's page before it is taken down. If the field still holds what
   the text started from, the text is saved as an ordinary change of that field; if the service saved it first, nothing is
   done; otherwise (the field changed, is gone, or is a caption) it is kept and the field offers it through its own
-  recovery (`src/inline-draft.ts`).
-- **The request in flight** is never sent again blindly. A parameter set from the Inspector is sent again only if the
-  reopened book still holds the old value; anything else (an import, a structural edit, a save) is told in the notice
-  as "may not have been applied".
+  recovery (`src/inline-draft.ts`). A temporary copy cannot offer it again, so there the notice shows the text itself.
+  **Text typed into an Inspector field** and not yet committed is read before the focus moves (which would commit it into
+  a window that takes no edit) and treated like a request in flight. An open **crop editor** is named in the notice: what
+  was changed in it is not saved.
+- **The request in flight, and edits waiting behind it,** are never sent again blindly. A parameter set from the Inspector
+  (in flight, waiting behind the live editor's save, or typed) is sent again only if the reopened book still holds the old
+  value. Anything else the service may have carried out (a save, an import, a structural edit) is told as "may not have been
+  applied". An edit the window held back (Duplicate Spread, an import or repair waiting behind the save, a layout switch) was
+  never sent, and the notice says it "was not applied". A request for a change that comes while the window reconnects says
+  so in the status bar instead of doing nothing.
 - **Undo and Redo** start over, as after a change from outside: the history lived in the service.
 - **Stopped.** After three deaths within a minute, or when the book cannot be opened again (a writer lock that is stuck,
   say, whose message is shown), the window stops with the reason and two buttons: "Try Again" and "Close Book".
@@ -234,16 +240,21 @@ running ──service ends──▶ reconnecting ──book open again──▶ 
 
 The editor page's backup of typed text lives in `localStorage` of a loopback origin with a random port, in a CEF cache that
 is new for each app run (it is not made persistent), so neither a new service nor a relaunch ever found it. The app now
-mirrors the page's copy into `~/Library/Application Support/<bundle id>/inline-drafts.json` while a text editor is open
-(`InlineDraftStore`, `IMAGEFLOW_DRAFT_STORE` overrides the file in tests) and puts it into each new editor page before
-any field opens, so the page's own recovery offers it. Electron is unchanged: only the native shell reads the bar's
-`draft` field.
+mirrors the page's copy into a file of its own while a text editor is open, after each save (also while the window closes,
+so a saved text's backup goes) and when the editor is taken down, and puts it into each new editor page before the editor
+is shown, so the page's own recovery offers it. There is one file per book,
+`~/Library/Application Support/<bundle id>/inline-drafts/<hash of the book's place>.json`, written whole and moved into
+place (mode 0600), so two running apps never overwrite each other's; only the open book's backups go into its page. A run
+under the test control (`IMAGEFLOW_TEST_CONTROL=1`) keeps the folder under its `--work` folder instead
+(`IMAGEFLOW_DRAFT_STORE` names another). Electron is unchanged: only the native shell reads the bar's `draft` field.
 
 `ServiceRestart.swift` holds the decisions (restart or stop, the request in flight, the rescued text, the draft store),
 `BookWindowController+Restart.swift` carries them out, and `ServiceRestartTests` in `mac/Tests/DocumentTests` runs them without a
-window. `checks/service-restart.mjs` kills the service of its own app run by pid: idle, with text typed into the Heading
-editor, right after an Inspector change, three times in a minute, and while reconnecting, and holds that the book is
-usable again, the text saved or offered, the next change saved, Undo off, and no process left. It also ends the whole
+window. `checks/service-restart.mjs` ends the service of its own app run by pid (or through the test control, in the same
+turn as an edit that waits behind the save): idle, with text typed into the Heading editor or an Inspector field, with a
+change, a Duplicate Spread or an import waiting, with a crop editor open, twice in a row while the book opens, three
+times in a minute, and while reconnecting, and holds that the book is usable again, the text saved or offered, the notice
+names what was not applied, the next change is saved, Undo is off, and no process is left. It also ends the whole
 app with text typed and holds that the next run's editor offers it. It is not in the PR checks.
 
 ## How the pieces work together

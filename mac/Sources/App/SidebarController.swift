@@ -339,6 +339,16 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
         book.advance()
     }
 
+    /// An edit of the sidebar that has not been sent, as the window tells of it when the service ends; one the service
+    /// holds (`sending` is a sidebar command) is told with that request instead.
+    func waitingLoss(sending operation: DocumentCoordinator.Operation?) -> LostRequest<ParameterValue>? {
+        guard let edit, DocumentCoordinator.Operation.heldBack(by: [.sidebar], whileSending: operation) else { return nil }
+        let names = ["move": "Move Spread", "swap": "Swap Pages", "undo": "Undo", "redo": "Redo", "add": "Add Spread",
+                     "duplicate": "Duplicate Spread", "delete": "Delete Spread", "start": "Move Spread to Start",
+                     "end": "Move Spread to End", "format": "The format change"]
+        return .notSent(names[edit.op] ?? "Your last change to the spreads")
+    }
+
     func sendEdit() {
         guard let edit else { return }
         let (sheet, spread, revision) = (edit.sheet, edit.spread, book.currentRevision)

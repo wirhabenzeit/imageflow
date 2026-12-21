@@ -66,6 +66,16 @@ final class ParameterInspectorView: NSView {
 
     private var familyRows: [FamilyRow] = []
     private var sectionBoxes: [SectionBox] = []
+
+    /// The field being typed into, with the text not committed yet (see `SectionBox.uncommitted`).
+    func uncommittedEdit(in responder: NSResponder?) -> (field: ParameterField, text: String)? {
+        sectionBoxes.lazy.compactMap { $0.uncommitted(in: responder) }.first
+    }
+
+    /// Types `text` into the field of that key without committing it; false when the form has no such field.
+    func beginTyping(key: String, text: String) -> Bool {
+        sectionBoxes.lazy.compactMap { $0.control(forKey: key) }.first?.beginTyping(text) ?? false
+    }
     private var schema: Schema?
     /// The last natural height measured for a width, so laying out the pane never re-enters Auto Layout or mutates
     /// this view's frame until its state or width changes.
@@ -541,6 +551,16 @@ final class SectionBox {
         controls = section.fields.map { makeFieldControl($0) }
         for control in controls { stack.addFilling(control.stack) }
     }
+
+    /// The field whose editor is `responder` and holds text that is not committed, with that text.
+    func uncommitted(in responder: NSResponder?) -> (field: ParameterField, text: String)? {
+        for control in controls {
+            if let text = control.uncommittedText(in: responder) { return (control.field, text) }
+        }
+        return nil
+    }
+
+    func control(forKey key: String) -> FieldControl? { controls.first { $0.field.key == key } }
 }
 
 // MARK: - Field controls
@@ -602,6 +622,13 @@ class FieldControl: NSObject {
     final func commit(_ value: ParameterValue) {
         onCommit?(value)
     }
+
+    /// Text typed into this field and not committed yet, when `responder` is the field's editor; nil for a field that
+    /// has none, or none that differs from what the book holds.
+    func uncommittedText(in responder: NSResponder?) -> String? { nil }
+
+    /// Starts typing `text` into the field without committing it (the checks' stand-in for a user who is mid-edit).
+    func beginTyping(_ text: String) -> Bool { false }
 }
 
 @MainActor
@@ -814,6 +841,19 @@ private final class StringControl: FieldControl, NSTextFieldDelegate {
         guard value != committed else { return }
         committed = value
         commit(.string(value))
+    }
+
+    override func uncommittedText(in responder: NSResponder?) -> String? {
+        guard let editor = responder as? NSTextView, editor.delegate === textField, editor.string != committed else { return nil }
+        return editor.string
+    }
+
+    override func beginTyping(_ text: String) -> Bool {
+        guard let window = textField.window, window.makeFirstResponder(textField),
+              let editor = textField.currentEditor() else { return false }
+        editor.selectedRange = NSRange(location: (editor.string as NSString).length, length: 0)
+        editor.insertText(text)
+        return true
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

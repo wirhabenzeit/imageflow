@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // What the window decides when its document service ends by itself (a crash, an out-of-memory kill, a signal), and what
@@ -66,10 +67,14 @@ struct ServiceSupervisor: Equatable {
         return .restart
     }
 
-    /// The new service could not open the book again (its own reason, such as a lock that is stuck): no loop.
-    mutating func reopenFailed(_ message: String) {
-        guard hasOpened else { return }
+    /// The new service could not open the book again (its own reason, such as a lock that is stuck): no loop. A service
+    /// that ended while it opened the book is not that: its end is a death like any other (`died`), counted there, so
+    /// the window tries again until the limit. Returns whether the window gave up.
+    @discardableResult
+    mutating func reopenFailed(_ message: String, serviceEnded: Bool = false) -> Bool {
+        guard hasOpened, !serviceEnded else { return false }
         phase = .stopped(message)
+        return true
     }
 
     /// "Try Again": a fresh start, with the earlier deaths forgotten. False unless the window had given up.
@@ -93,10 +98,16 @@ struct ServiceSupervisor: Equatable {
 /// The request the service held when it ended. It may or may not have been saved, so the window never sends it again
 /// blindly: it looks at the book the new service opened.
 enum LostRequest<Value: Equatable>: Equatable {
-    /// A parameter set from the Inspector: sent again only if the reopened book still holds the old value.
-    case parameter(spread: String, page: String?, key: String, scope: String, old: Value?, new: Value)
-    /// Anything else (an import, a structural edit, a repair, a save): what it was, for the notice.
+    /// A parameter set from the Inspector: sent again only if the reopened book still holds the old value. `text` is what
+    /// was typed, for the notice; `sent` is false for one the window held back (waiting behind the live editor's save,
+    /// or typed into a field and not yet committed), which the service never saw.
+    case parameter(spread: String, page: String?, key: String, scope: String, old: Value?, new: Value, text: String? = nil,
+                   sent: Bool = true)
+    /// Anything else the service may have carried out (an import, a structural edit, a repair, a save): what it was, for
+    /// the notice.
     case other(String)
+    /// An edit the window held back and never sent, so the book has none of it: what it was, for the notice.
+    case notSent(String)
 }
 
 /// What the reopened book holds for the parameter the lost request set.
@@ -118,9 +129,9 @@ enum Reconciliation: Equatable {
 extension LostRequest {
     func reconcile(with reopened: ReopenedValue<Value>) -> Reconciliation {
         switch self {
-        case .other:
+        case .other, .notSent:
             return .tell(notice)
-        case .parameter(_, _, _, _, let old, let new):
+        case .parameter(_, _, _, _, let old, let new, _, _):
             guard case .value(let held) = reopened else { return .tell(notice) }
             if held == new { return .applied }
             if let old, held == old { return .resend }
@@ -128,16 +139,41 @@ extension LostRequest {
         }
     }
 
-    /// What the window tells the user when it cannot say whether the request was carried out.
+    /// What the window tells the user when it cannot say whether the request was carried out, or knows it was not.
     var notice: String {
         switch self {
         case .other(let what): return Self.message(what)
-        case .parameter(_, _, let key, _, _, _): return Self.message("the change to “\(key)”")
+        case .notSent(let what): return Self.unsentMessage(what)
+        case .parameter(_, _, let key, _, _, _, let text, let sent):
+            let named = "the change to “\(key)”" + Self.quoted(text)
+            return sent ? Self.message(named) : Self.unsentMessage("Your " + named.dropFirst(4))
         }
     }
 
     static func message(_ what: String) -> String {
         "The document service stopped during \(what), so it may not have been applied. Please check the book."
+    }
+
+    static func unsentMessage(_ what: String) -> String {
+        "\(what) was not applied, because the document service stopped first."
+    }
+
+    /// The typed text, as far as a notice shows it.
+    private static func quoted(_ text: String?) -> String {
+        guard let text, !text.isEmpty else { return "" }
+        return " (“" + (text.count > 300 ? String(text.prefix(300)) + "…" : text) + "”)"
+    }
+}
+
+// MARK: - Edits the window held back
+
+extension DocumentCoordinator.Operation {
+    /// An edit the window holds is out with the service only when the command that was out when it ended is the kind that
+    /// carries that edit (`owners`: a sidebar edit is a `.sidebar` command, an Inspector parameter an `.inspector` one).
+    /// Anything else that was out (the live editor's save, an open) held it back, so the service never saw it.
+    static func heldBack(by owners: Set<Self>, whileSending sending: Self?) -> Bool {
+        guard let sending else { return true }
+        return !owners.contains(sending)
     }
 }
 
@@ -287,12 +323,41 @@ struct InlineDraftStore: Equatable {
         InlineDraftStore(pageJSON: try? String(contentsOf: url, encoding: .utf8))
     }
 
+    /// Written whole and moved into place, readable by the user alone: a reader never sees half a file.
     func save(to url: URL) {
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try json.write(to: url, atomically: true, encoding: .utf8)
+            let folder = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let temporary = folder.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+            guard FileManager.default.createFile(atPath: temporary.path, contents: Data(json.utf8),
+                                                 attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            if rename(temporary.path, url.path) != 0 {
+                try? FileManager.default.removeItem(at: temporary)
+                throw CocoaError(.fileWriteUnknown)
+            }
         } catch {
             fputs("Could not keep the unsaved text: \(error.localizedDescription)\n", stderr)
         }
+    }
+
+    // MARK: Where a book's file is
+
+    /// The folder that holds one file of backups per book, so two running apps never write the same file. A test run
+    /// (`IMAGEFLOW_TEST_CONTROL`) keeps it under its own work folder, never in the account's Application Support.
+    static func folder(environment: [String: String], work: URL, support: URL, bundleIdentifier: String?) -> URL {
+        if let path = environment["IMAGEFLOW_DRAFT_STORE"], !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
+        if environment["IMAGEFLOW_TEST_CONTROL"] == "1" { return work.appendingPathComponent("inline-drafts", isDirectory: true) }
+        return support.appendingPathComponent(bundleIdentifier ?? "ImageFlow", isDirectory: true)
+            .appendingPathComponent("inline-drafts", isDirectory: true)
+    }
+
+    /// One book's file, named by the book's own place (a disposable copy has none that outlives the run: its work
+    /// folder stands for it).
+    static func file(in folder: URL, bookKey: String) -> URL {
+        let name = SHA256.hash(data: Data(bookKey.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32)
+        return folder.appendingPathComponent(String(name) + ".json")
     }
 }

@@ -216,6 +216,98 @@ final class ServiceRestartTests: XCTestCase {
         XCTAssertEqual(InlineDraftStore.load(from: url), store)
     }
 
+    // MARK: - A second death during the reopen
+
+    func testAServiceThatEndsWhileTheBookOpensIsCountedNotTakenForARefusedReopen() {
+        var supervisor = ServiceSupervisor()
+        supervisor.opened()
+        XCTAssertEqual(supervisor.died(at: 1, closing: false), .restart)
+        // The new service died before it answered: the failed request reaches the window first, then its end.
+        XCTAssertFalse(supervisor.reopenFailed("The document service stopped.", serviceEnded: true), "no give-up")
+        XCTAssertTrue(supervisor.isReconnecting)
+        XCTAssertEqual(supervisor.died(at: 2, closing: false), .restart, "the second death restarts")
+        XCTAssertFalse(supervisor.reopenFailed("The document service stopped.", serviceEnded: true))
+        guard case .stop = supervisor.died(at: 3, closing: false) else { return XCTFail("the third stops") }
+        XCTAssertEqual(supervisor.restarts, 2)
+    }
+
+    func testARefusedReopenStillStopsAtOnce() {
+        var supervisor = ServiceSupervisor()
+        supervisor.opened()
+        XCTAssertEqual(supervisor.died(at: 1, closing: false), .restart)
+        XCTAssertTrue(supervisor.reopenFailed("The book is open in another window."))
+        XCTAssertEqual(supervisor.stoppedReason, "The book is open in another window.")
+    }
+
+    // MARK: - Edits held back
+
+    func testAnEditIsHeldBackUnlessItsOwnCommandWasOut() {
+        typealias Operation = DocumentCoordinator.Operation
+        XCTAssertTrue(Operation.heldBack(by: [.inspector, .layouts], whileSending: .finish), "behind the live editor's save")
+        XCTAssertTrue(Operation.heldBack(by: [.sidebar], whileSending: .open))
+        XCTAssertTrue(Operation.heldBack(by: [.sidebar], whileSending: nil), "no command was out")
+        XCTAssertFalse(Operation.heldBack(by: [.inspector, .layouts], whileSending: .inspector))
+        XCTAssertFalse(Operation.heldBack(by: [.sidebar], whileSending: .sidebar))
+    }
+
+    func testAHeldBackParameterIsComparedLikeTheOneInFlightAndNamedWhenItCannotBeSent() {
+        let held = LostRequest<String>.parameter(spread: "title", page: nil, key: "heading", scope: "spread", old: "A", new: "B",
+                                                 text: "B", sent: false)
+        XCTAssertEqual(held.reconcile(with: .value("A")), .resend, "the book still has the old value: it is applied now")
+        XCTAssertEqual(held.reconcile(with: .value("B")), .applied)
+        guard case .tell(let message) = held.reconcile(with: .value("C")) else { return XCTFail("no notice") }
+        XCTAssertTrue(message.contains("was not applied"), message)
+        XCTAssertFalse(message.contains("may not have been"), "it is known not to have been sent: \(message)")
+        XCTAssertTrue(message.contains("“B”"), "the typed text is named: \(message)")
+    }
+
+    func testAnEditNeverSentIsToldAsNotApplied() {
+        let lost = LostRequest<String>.notSent("Duplicate Spread")
+        guard case .tell(let message) = lost.reconcile(with: .value("x")) else { return XCTFail("no notice") }
+        XCTAssertEqual(message, "Duplicate Spread was not applied, because the document service stopped first.")
+        XCTAssertEqual(LostRequest<String>.notSent("The import").reconcile(with: .missing), .tell(LostRequest<String>.notSent("The import").notice))
+    }
+
+    func testTypedTextLongerThanANoticeIsCut() {
+        let text = String(repeating: "x", count: 500)
+        let lost = LostRequest<String>.parameter(spread: "s", page: nil, key: "k", scope: "spread", old: "a", new: text, text: text, sent: true)
+        XCTAssertTrue(lost.notice.contains("…"))
+        XCTAssertLessThan(lost.notice.count, 500)
+    }
+
+    // MARK: - Where a book's backups are kept
+
+    func testBackupsArePerBookAndUnderTheWorkFolderInATestRun() {
+        let work = URL(fileURLWithPath: "/tmp/work", isDirectory: true)
+        let support = URL(fileURLWithPath: "/Users/someone/Library/Application Support", isDirectory: true)
+        let normal = InlineDraftStore.folder(environment: [:], work: work, support: support, bundleIdentifier: "app.imageflow")
+        XCTAssertEqual(normal.path, "/Users/someone/Library/Application Support/app.imageflow/inline-drafts")
+        let test = InlineDraftStore.folder(environment: ["IMAGEFLOW_TEST_CONTROL": "1"], work: work, support: support, bundleIdentifier: "x")
+        XCTAssertEqual(test.path, "/tmp/work/inline-drafts", "a test run never reaches the account's folder")
+        let chosen = InlineDraftStore.folder(environment: ["IMAGEFLOW_TEST_CONTROL": "1", "IMAGEFLOW_DRAFT_STORE": "/tmp/mine"],
+                                             work: work, support: support, bundleIdentifier: "x")
+        XCTAssertEqual(chosen.path, "/tmp/mine")
+        let one = InlineDraftStore.file(in: normal, bookKey: "/Books/One.imageflow")
+        let two = InlineDraftStore.file(in: normal, bookKey: "/Books/Two.imageflow")
+        XCTAssertNotEqual(one, two)
+        XCTAssertEqual(one, InlineDraftStore.file(in: normal, bookKey: "/Books/One.imageflow"))
+        XCTAssertEqual(one.deletingLastPathComponent(), normal)
+    }
+
+    func testTheFileIsPrivateAndLeavesNothingBehind() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drafts-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = InlineDraftStore.file(in: folder, bookKey: "book")
+        var store = InlineDraftStore()
+        store.record(field: "f", InlineDraft(session: "a", text: "Typed", before: "Old", at: Date().timeIntervalSince1970 * 1000))
+        store.save(to: url)
+        store.save(to: url)
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [url.lastPathComponent],
+                       "no temporary file is left")
+    }
+
     // MARK: - What the coordinator allows meanwhile (the Inspector's and every other control's gate)
 
     private func readyCoordinator() -> DocumentCoordinator {

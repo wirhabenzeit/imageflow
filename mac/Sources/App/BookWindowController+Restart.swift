@@ -19,10 +19,15 @@ extension BookWindowController {
     /// The service ended by itself. The requests it held have already failed (`ServiceChannel.fail`), each one telling
     /// its caller; this decides what the window does now.
     func serviceEnded(message: String) {
+        // What the user was typing into an Inspector field is read before anything can move the focus, which would
+        // commit it into a window that takes no edit.
+        if let typed = inspector.uncommittedLoss(in: window.firstResponder), !lostRequests.contains(typed) {
+            lostRequests.append(typed)
+        }
+        if !waitingNoted { noteWaitingEdits(whileSending: nil) }
+        waitingNoted = false
         removeSessionCookie()
-        let exportLost = jobs.exporting
         jobs.serviceStopped()
-        for lost in queuedLosses() where !lostRequests.contains(lost) { lostRequests.append(lost) }
         let decision = supervisor.died(at: ProcessInfo.processInfo.systemUptime, closing: coordinator.isClosing)
         let restarting = decision == .restart
         // The window already gave up (the reopen was refused, say): the service going away is no news, and the reason
@@ -43,7 +48,6 @@ extension BookWindowController {
         }
         abandonBookChanges(message)
         perform(effects)
-        if exportLost { restartNotes.append("The PDF export was interrupted. Export again when the book is open.") }
         switch decision {
         case .ignore:
             break
@@ -53,11 +57,6 @@ extension BookWindowController {
         case .stop(let reason):
             giveUp(reason)
         }
-    }
-
-    /// An edit the window held but never sent when the service ended: it was not applied, and is told like one that was.
-    private func queuedLosses() -> [LostRequest<ParameterValue>] {
-        [inspector.queuedLoss, sidebar.busy ? .other("your last change to the spreads") : nil].compactMap { $0 }
     }
 
     /// What a request that goes out now would lose if the service ended, as the reopened book can be compared with it.
@@ -137,7 +136,7 @@ extension BookWindowController {
     /// The new service could not open the book (a lock that is stuck, a book that no longer loads): no loop. The reason
     /// is the service's own.
     func restartFailed(_ message: String) {
-        supervisor.reopenFailed(message)
+        guard supervisor.reopenFailed(message) else { return }
         coordinator.reconnectAbandoned()
         report(message)
         banner.show(.stopped("The book could not be opened again. \(message)", detail: keptLines()))
@@ -169,9 +168,25 @@ extension BookWindowController {
         var lines = restartNotes
         lines += lostRequests.map(\.notice)
         if let rescued {
-            lines.append("Your unsaved text in “\(rescued.label)” is kept. It is offered again when the book is open and you open that field.")
+            lines.append(offersDrafts
+                ? "Your unsaved text in “\(rescued.label)” is kept. It is offered again when the book is open and you open that field."
+                : "Your unsaved text in “\(rescued.label)” is shown here, because a temporary copy cannot offer it again: "
+                    + Self.shown(rescued.draft.text))
         }
         return lines
+    }
+
+    /// A line the notice after the restart carries, once.
+    func noteForRestart(_ line: String) {
+        if !restartNotes.contains(line) { restartNotes.append(line) }
+    }
+
+    /// Whether a field of the reopened book can offer a text that was kept for it: backups belong to the book's place,
+    /// which a temporary copy (no `--edit`) does not keep from one service to the next.
+    private var offersDrafts: Bool { jobs.info?.editsInPlace == true }
+
+    private static func shown(_ text: String) -> String {
+        "“" + (text.count > 300 ? String(text.prefix(300)) + "…" : text) + "”"
     }
 
     // MARK: - The editor page
@@ -211,6 +226,9 @@ extension BookWindowController {
               let snapshot = try? JSONDecoder().decode(EditorSnapshot.self, from: data) else { return }
         // The page's copy knows what it saved and forgot, but only once it holds ours.
         if seeded { drafts.mirror(pageJSON: snapshot.drafts) }
+        if let bar = snapshot.bar, bar.kind == .crop {
+            noteForRestart("The crop editor was open: anything you changed in it was not saved.")
+        }
         if let bar = snapshot.bar, bar.kind == .text, let typed = bar.draft, typed.text != typed.before,
            let field = DraftField(backup: typed.field) {
             let draft = InlineDraft(session: typed.session, text: typed.text, before: typed.before,
@@ -218,7 +236,7 @@ extension BookWindowController {
             drafts.record(field: typed.field, draft)
             rescued = RescuedText(field: field, draft: draft, label: bar.label)
         }
-        drafts.save(to: Self.draftsURL)
+        drafts.save(to: draftsURL)
     }
 
     /// An evaluation that gives up after `seconds`: a page that hangs must not hold the window.
@@ -231,23 +249,28 @@ extension BookWindowController {
 
     // MARK: - Drafts the page keeps
 
-    static var draftsURL: URL {
-        if let path = ProcessInfo.processInfo.environment["IMAGEFLOW_DRAFT_STORE"], !path.isEmpty {
-            return URL(fileURLWithPath: path)
-        }
+    /// This book's file of backups. A book edited in place is named by its place, so a later run finds it; a temporary
+    /// copy by the run's work folder. Tests keep it under their own work folder (`InlineDraftStore.folder`).
+    var draftsURL: URL {
+        let environment = ProcessInfo.processInfo.environment
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "ImageFlow", isDirectory: true)
-            .appendingPathComponent("inline-drafts.json")
+        let folder = InlineDraftStore.folder(environment: environment, work: launch.work, support: support,
+                                             bundleIdentifier: Bundle.main.bundleIdentifier)
+        // The service takes IMAGEFLOW_EDIT only with its launch marker (mac/run.mjs --edit).
+        var key = launch.work.path
+        if environment["IMAGEFLOW_EDIT_LAUNCH"] == "1", let edit = environment["IMAGEFLOW_EDIT"], !edit.isEmpty { key = edit }
+        return InlineDraftStore.file(in: folder, bookKey: key)
     }
 
     /// Puts the app's backups into a new editor page before any field can open, which is what makes an earlier run's (or
-    /// the dead service's) unsaved text offered by the page's own recovery.
-    func seedDraftsIfNeeded() {
-        guard let browser, draftsSeeded != ObjectIdentifier(browser) else { return }
+    /// the dead service's) unsaved text offered by the page's own recovery. `proceed` runs once the page holds them: at
+    /// once when it already does (or there is nothing to give it), otherwise when the page has answered.
+    func whenDraftsSeeded(_ proceed: @escaping @MainActor () -> Void) {
+        guard let browser, draftsSeeded != ObjectIdentifier(browser) else { return proceed() }
         let id = ObjectIdentifier(browser)
         guard !drafts.isEmpty else {
             draftsSeeded = id
-            return
+            return proceed()
         }
         let literal = PreviewImage.jsonLiteral(drafts.json)
         let script = """
@@ -267,27 +290,30 @@ extension BookWindowController {
         """
         Task { @MainActor [weak self] in
             let result = await self?.evaluate(browser, script, within: 5)
-            guard let self, result == "ok", self.browser === browser else { return }
-            self.draftsSeeded = id
+            guard let self, self.browser === browser else { return }
+            if result == "ok" { self.draftsSeeded = id }
+            proceed()
         }
     }
 
     /// Copies the page's backups out after its editor changed them: typing, saving (which forgets them) or closing.
     func mirrorDrafts() {
+        Task { @MainActor [weak self] in await self?.mirrorDraftsNow() }
+    }
+
+    func mirrorDraftsNow() async {
         guard let browser, draftsSeeded == ObjectIdentifier(browser) else { return }
         draftMirrors += 1
         let turn = draftMirrors
         let script = "localStorage.getItem('\(InlineDraftStore.storageKey)') || ''"
-        Task { @MainActor [weak self] in
-            let raw = await self?.evaluate(browser, script, within: 3)
-            // The answers of two reads may cross; only the newest counts, and only for the page that was read.
-            guard let self, let raw, turn == self.draftMirrors, self.browser === browser else { return }
-            var next = self.drafts
-            next.mirror(pageJSON: raw.isEmpty ? nil : raw)
-            guard next != self.drafts else { return }
-            self.drafts = next
-            next.save(to: Self.draftsURL)
-        }
+        let raw = await evaluate(browser, script, within: 3)
+        // The answers of two reads may cross; only the newest counts, and only for the page that was read.
+        guard let raw, turn == draftMirrors, self.browser === browser else { return }
+        var next = drafts
+        next.mirror(pageJSON: raw.isEmpty ? nil : raw)
+        guard next != drafts else { return }
+        drafts = next
+        next.save(to: draftsURL)
     }
 
     // MARK: - The book is open again
@@ -334,7 +360,7 @@ extension BookWindowController {
     /// The request in flight when the service ended: sent again if the book still holds what it was set from, never
     /// otherwise.
     private func reconcile(_ lost: LostRequest<ParameterValue>, _ generation: Int) async -> [String] {
-        guard case .parameter(let spread, let page, let key, let scope, _, let new) = lost else {
+        guard case .parameter(let spread, let page, let key, let scope, _, let new, _, _) = lost else {
             if case .tell(let message) = lost.reconcile(with: .missing) { return [message] }
             return []
         }
@@ -359,7 +385,7 @@ extension BookWindowController {
     }
 
     /// The text of an open inline editor: saved as a change of its field when the field is as it was, otherwise kept and
-    /// offered by the page's recovery when the field opens (its store is put into the page, `seedDraftsIfNeeded`).
+    /// offered by the page's recovery when the field opens (its store is put into the page, `whenDraftsSeeded`).
     private func settle(_ rescued: RescuedText, _ generation: Int) async -> [String] {
         let sheet = sidebar.state?.ids.firstIndex(of: rescued.field.spread)
         var saved: String?
@@ -369,7 +395,10 @@ extension BookWindowController {
             saved = text
         }
         guard generation == serviceGeneration, !Task.isCancelled, !coordinator.isClosing else { return [] }
-        let offered = "Your unsaved text in “\(rescued.label)” was kept. It is offered when you open that field."
+        let offered = offersDrafts
+            ? "Your unsaved text in “\(rescued.label)” was kept. It is offered when you open that field."
+            : "Your unsaved text in “\(rescued.label)” was not put back, and a temporary copy cannot offer it again: "
+                + Self.shown(rescued.draft.text)
         switch rescued.outcome(saved: saved) {
         case .alreadySaved:
             forget(rescued)
@@ -397,7 +426,7 @@ extension BookWindowController {
 
     private func forget(_ rescued: RescuedText) {
         drafts.forget(field: rescued.field.backup)
-        drafts.save(to: Self.draftsURL)
+        drafts.save(to: draftsURL)
     }
 
     // MARK: - Asking the reopened book
