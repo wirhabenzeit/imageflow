@@ -43,8 +43,7 @@ export async function approvedSource(folder: string, source: Target) {
   if (!source.linked) return true;
   if (!source.key) return false;
   const { book } = await accessFor(folder);
-  const grant = book.grants[source.key];
-  return grant?.path === source.path && (source.kind !== 'file' || !!grant.accept?.includes(extname(source.path).toLowerCase()));
+  return grantApproves(book.grants, { ...source, key: source.key });
 }
 export async function requireSourceAccess(folder: string, source: Target) {
   if (!await approvedSource(folder, source)) throw new SourceAccessError('Locate this original to approve access on this Mac.');
@@ -75,21 +74,33 @@ export async function approveSources(folder: string, sources: readonly Target[],
   book.writes = task.catch(() => {});
   await task;
 }
-/** An explicit Save a Copy may retain only this book's already approved links. */
-export async function transferSourceAccess(from: string, to: string, entries: SourceEntry[]) {
-  for (const entry of entries.map(fileSourceOf)) if (entry?.linked && await approvedSource(from, entry)) {
-    const accept = await approvedExtensions(from, entry.key);
-    const { key, book } = await accessFor(to);
-    const task = book.writes.then(async () => {
-      const grants = { ...book.grants, [entry.key]: { path: entry.path, ...(accept ? { accept } : {}) } };
-      await saveGrants(key, grants);
-      book.grants = grants;
-    });
-    book.writes = task.catch(() => {}); await task;
+/** Whether `grants` approve this source: the link's path is the approved one, and a file parameter's extension is accepted. */
+const grantApproves = (grants: Grants, source: Target & { key: string }) => {
+  const grant = grants[source.key];
+  return grant?.path === source.path && (source.kind !== 'file' || !!grant.accept?.includes(extname(source.path).toLowerCase()));
+};
+/** What the book's registry holds, without keeping it in memory or migrating an older record into it: the one read that
+ * writes nothing, for a book that is only the source of a transfer. */
+async function peekGrants(folder: string): Promise<Grants> {
+  const identity = await sourceBookKey(folder);
+  const directory = (await ownBookFolders(folder))?.sourceAccess ?? root;
+  const open = books.get((directory ?? memory) + '/' + identity);
+  if (open) return (await open).grants;
+  return directory ? (await readSourceRegistry(directory, folder, identity, (value) => grantsSchema.parse(value))).entries : {};
+}
+/** An explicit Save a Copy may retain only this book's already approved links. The registry is written once, whatever
+ * the number of links. With `readOnly`, the book `from` is read as stored and nothing is written for it (nor is an older
+ * record of it migrated), as for the native app's disposable copy of a book that stays where it is. */
+export async function transferSourceAccess(from: string, to: string, entries: SourceEntry[], options: { readOnly?: boolean } = {}) {
+  const grants = options.readOnly ? await peekGrants(from) : (await accessFor(from)).book.grants;
+  const carried: Grants = {};
+  for (const entry of entries.map(fileSourceOf)) {
+    if (entry?.linked && grantApproves(grants, entry)) carried[entry.key] = { path: entry.path, ...(grants[entry.key]?.accept ? { accept: grants[entry.key].accept } : {}) };
   }
   // The folders chosen for this book carry over with its links: the copy links the same originals in them.
-  const folders = await chosenFolders(from);
-  if (folders.length) await changeGrants(to, (grants) => ({ ...grants, ...Object.fromEntries(folders.map((path) => [folderKey(path), { path }])) }));
+  for (const [key, grant] of Object.entries(grants)) if (key.startsWith('folder:')) carried[key] = { path: grant.path };
+  if (!Object.keys(carried).length) return;
+  await changeGrants(to, (current) => ({ ...current, ...carried }));
 }
 
 // Folders the user chose with Locate Folder… for this book on this Mac (ADR 0005, revised 2026-12-04). A linked source
