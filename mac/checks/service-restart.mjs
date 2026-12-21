@@ -11,9 +11,12 @@
 //  4. A loop: three deaths within a minute stop the restarts with a message, "Try Again" and "Close Book"; Try Again
 //     starts a service that works.
 //  5. Quit: closing the window afterwards leaves no process of the app behind, also when it closes while reconnecting.
+//  6. Relaunch: the app is ended with text typed; its next run's editor offers that text (the page's own backup died with
+//     the browser cache, the app's copy of it did not).
 //
 // Usage: npm run build && bash mac/build.sh && node mac/checks/service-restart.mjs (opens windows; the Mac must be
-// unlocked). Not in the PR checks.
+// unlocked). `--webkit`, after `bash mac/build.sh --webkit`, runs the WebKit build and leaves out the two cases that type
+// into the editor (2 and 6). Not in the PR checks.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -26,9 +29,11 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const bundle = join(root, '.build/mac/ImageFlow.app');
 const dir = await mkdtemp(join(tmpdir(), 'imageflow-service-restart-'));
 const verbose = !!process.env.VERBOSE;
+// The WebKit build has no editor surface to type into: the two cases with typed text run on the CEF build only.
+const webkit = process.argv.includes('--webkit');
+const bundle = join(root, webkit ? '.build/mac-webkit/ImageFlow.app' : '.build/mac/ImageFlow.app');
 const launched = [];
 
 /** The app with a fresh copy of the starter book. Nothing here touches the account's own ImageFlow folder. */
@@ -181,50 +186,52 @@ try {
   assert.equal(edited.service.undo, true, 'the edit made after the restart can be undone');
   note('1. idle kill: reconnected, the same sheet, a later edit reached the disk');
 
-  // 2. Text in an inline editor ----------------------------------------------------------------------------------------
-  await a.request({ cmd: 'sidebar', op: 'select', sheet: COAST });
-  await a.settled('the coast sheet');
-  const coast = await a.until('the coast inspector', () => a.inspector('state'),
-    (state) => state.sheet === COAST && state.contents?.some((item) => item.kind === 'text' && item.label === 'Heading') && !state.busy);
-  const startedWith = await a.heading('coast');
-  const heading = coast.contents.find((item) => item.kind === 'text' && item.label === 'Heading');
-  await a.inspector('selectContent', { id: heading.id });
-  await a.until('the Heading editor', () => a.request({ cmd: 'eval', script: `document.querySelector('.inline-text-editor') ? 'open' : 'none'` }),
-    (value) => value.result === 'open', 30_000);
-  const typed = 'Typed before the service died';
-  // The editor is a frame of its own, so the page is asked for where it is and for the text the app's bar state carries.
-  const field = () => a.request({ cmd: 'eval', script: `(() => {
-    const box = document.querySelector('.inline-text-editor iframe')?.getBoundingClientRect();
-    return JSON.stringify({ text: window.__imageflowEditBar?.getState().draft?.text,
-      x: box && (box.x + box.width / 2) / innerWidth, y: box && (box.y + box.height / 2) / innerHeight });
-  })()` }).then((reply) => JSON.parse(reply.result));
-  const focus = await a.until('the Heading field', field, (state) => state.text !== undefined && state.x > 0, 30_000);
-  await sleep(500);
-  await a.request({ cmd: 'surface', click: true, x: focus.x, y: focus.y });
-  await sleep(300);
-  await a.request({ cmd: 'surface', text: typed });
-  // The app copies the page's backup out while the editor is open; wait for it to have the text.
-  await a.until('the typed text to be backed up', () => a.service('drafts'), (value) => value.drafts.includes(typed), 30_000).catch(async (error) => {
-    const page = await a.request({ cmd: 'eval', script: `JSON.stringify({ bar: window.__imageflowEditBar?.getState?.(), store: localStorage.getItem('imageflow.inline-text-drafts'),
-      editor: document.querySelector('.inline-text-editor')?.outerHTML.slice(0, 600), active: document.activeElement?.outerHTML.slice(0, 200) })` });
-    throw new Error(error.message.slice(0, 300) + '\nPAGE ' + page.result);
-  });
-  // The click put the caret at the end of the heading, so the field now reads what it did plus what was typed.
-  const expected = startedWith + typed;
-  const pid2 = await a.kill();
-  await reconnecting(a);
-  const back2 = await recovered(a, pid2, 2);
-  // The text is in the book, or the editor offers it.
-  const outcome = await a.until('the typed text to be saved or offered', async () => {
-    const saved = await a.heading('coast');
-    const offered = (await a.request({ cmd: 'eval', script: `document.querySelector('.inline-text-restore') ? document.querySelector('.inline-text-restore').textContent : ''` })).result;
-    const kept = (await a.service('drafts')).drafts.includes(typed);
-    return { saved, offered, kept };
-  }, ({ saved, offered, kept }) => saved === expected || offered.includes(typed) || kept, 60_000);
-  assert.ok(outcome.saved === expected || outcome.offered || outcome.kept, 'the typed text is gone: ' + JSON.stringify(outcome));
-  note('2. text typed in the Heading editor: ' + (outcome.saved === expected ? 'saved into the book' : 'offered by the editor')
-    + ' (field was "' + startedWith + '"); banner: ' + JSON.stringify(back2.service.banner));
-  await a.service('dismiss');
+  if (!webkit) {
+    // 2. Text in an inline editor ----------------------------------------------------------------------------------------
+    await a.request({ cmd: 'sidebar', op: 'select', sheet: COAST });
+    await a.settled('the coast sheet');
+    const coast = await a.until('the coast inspector', () => a.inspector('state'),
+      (state) => state.sheet === COAST && state.contents?.some((item) => item.kind === 'text' && item.label === 'Heading') && !state.busy);
+    const startedWith = await a.heading('coast');
+    const heading = coast.contents.find((item) => item.kind === 'text' && item.label === 'Heading');
+    await a.inspector('selectContent', { id: heading.id });
+    await a.until('the Heading editor', () => a.request({ cmd: 'eval', script: `document.querySelector('.inline-text-editor') ? 'open' : 'none'` }),
+      (value) => value.result === 'open', 30_000);
+    const typed = 'Typed before the service died';
+    // The editor is a frame of its own, so the page is asked for where it is and for the text the app's bar state carries.
+    const field = () => a.request({ cmd: 'eval', script: `(() => {
+      const box = document.querySelector('.inline-text-editor iframe')?.getBoundingClientRect();
+      return JSON.stringify({ text: window.__imageflowEditBar?.getState().draft?.text,
+        x: box && (box.x + box.width / 2) / innerWidth, y: box && (box.y + box.height / 2) / innerHeight });
+    })()` }).then((reply) => JSON.parse(reply.result));
+    const focus = await a.until('the Heading field', field, (state) => state.text !== undefined && state.x > 0, 30_000);
+    await sleep(500);
+    await a.request({ cmd: 'surface', click: true, x: focus.x, y: focus.y });
+    await sleep(300);
+    await a.request({ cmd: 'surface', text: typed });
+    // The app copies the page's backup out while the editor is open; wait for it to have the text.
+    await a.until('the typed text to be backed up', () => a.service('drafts'), (value) => value.drafts.includes(typed), 30_000).catch(async (error) => {
+      const page = await a.request({ cmd: 'eval', script: `JSON.stringify({ bar: window.__imageflowEditBar?.getState?.(), store: localStorage.getItem('imageflow.inline-text-drafts'),
+        editor: document.querySelector('.inline-text-editor')?.outerHTML.slice(0, 600), active: document.activeElement?.outerHTML.slice(0, 200) })` });
+      throw new Error(error.message.slice(0, 300) + '\nPAGE ' + page.result);
+    });
+    // The click put the caret at the end of the heading, so the field now reads what it did plus what was typed.
+    const expected = startedWith + typed;
+    const pid2 = await a.kill();
+    await reconnecting(a);
+    const back2 = await recovered(a, pid2, 2);
+    // The text is in the book, or the editor offers it.
+    const outcome = await a.until('the typed text to be saved or offered', async () => {
+      const saved = await a.heading('coast');
+      const offered = (await a.request({ cmd: 'eval', script: `document.querySelector('.inline-text-restore') ? document.querySelector('.inline-text-restore').textContent : ''` })).result;
+      const kept = (await a.service('drafts')).drafts.includes(typed);
+      return { saved, offered, kept };
+    }, ({ saved, offered, kept }) => saved === expected || offered.includes(typed) || kept, 60_000);
+    assert.ok(outcome.saved === expected || outcome.offered || outcome.kept, 'the typed text is gone: ' + JSON.stringify(outcome));
+    note('2. text typed in the Heading editor: ' + (outcome.saved === expected ? 'saved into the book' : 'offered by the editor')
+      + ' (field was "' + startedWith + '"); banner: ' + JSON.stringify(back2.service.banner));
+    await a.service('dismiss');
+  }
   assert.deepEqual(await a.quit(), [], 'quitting leaves no process behind');
   note('5a. quit after two restarts left no process behind');
 
@@ -284,52 +291,54 @@ try {
   assert.ok(!alive(pidClose));
   note('5b. closing the window while it reconnects left no process behind');
 
-  // 6. Unsaved text across a relaunch -----------------------------------------------------------------------------------
-  // The page's own backup died with the app's browser cache; the app's copy brings it back to a field of the next run.
-  const c = await launch('c');
-  const openedC = await c.settled('the third book to open');
-  const COASTC = openedC.book.ids.indexOf('coast');
-  await c.request({ cmd: 'sidebar', op: 'select', sheet: COASTC });
-  await c.settled('the coast sheet');
-  const coastC = await c.until('the coast inspector', () => c.inspector('state'),
-    (state) => state.sheet === COASTC && state.contents?.some((item) => item.kind === 'text' && item.label === 'Heading') && !state.busy);
-  await c.inspector('selectContent', { id: coastC.contents.find((item) => item.kind === 'text' && item.label === 'Heading').id });
-  const fieldC = () => c.request({ cmd: 'eval', script: `(() => {
-    const box = document.querySelector('.inline-text-editor iframe')?.getBoundingClientRect();
-    return JSON.stringify({ text: window.__imageflowEditBar?.getState().draft?.text,
-      x: box && (box.x + box.width / 2) / innerWidth, y: box && (box.y + box.height / 2) / innerHeight });
-  })()` }).then((reply) => JSON.parse(reply.result));
-  const focusC = await c.until('the Heading field', fieldC, (state) => state.text !== undefined && state.x > 0, 30_000);
-  await sleep(500);
-  await c.request({ cmd: 'surface', click: true, x: focusC.x, y: focusC.y });
-  await sleep(300);
-  const lastWords = 'Typed before the app was killed';
-  await c.request({ cmd: 'surface', text: lastWords });
-  await c.until('the text to be backed up', () => c.service('drafts'), (value) => value.drafts.includes(lastWords), 30_000);
-  // The whole app is ended, by the pid this run started (and its own service, found by the pid it reports).
-  const servicePid = (await c.service()).pid;
-  process.kill(c.child.pid, 'SIGKILL');
-  await sleep(500);
-  try { process.kill(servicePid, 'SIGKILL'); } catch { /* it ended with the app */ }
-  await c.finish();
-  const diskDrafts = await readFile(join(dir, 'c', 'inline-drafts.json'), 'utf8');
-  assert.ok(diskDrafts.includes(lastWords), 'the app kept the text in its own file: ' + diskDrafts.slice(0, 300));
-  const d = await launch('c', { again: true });
-  const openedD = await d.settled('the book to open again');
-  await d.request({ cmd: 'sidebar', op: 'select', sheet: openedD.book.ids.indexOf('coast') });
-  await d.settled('the coast sheet');
-  const stored = await d.request({ cmd: 'eval', script: `localStorage.getItem('imageflow.inline-text-drafts') ?? ''` });
-  assert.ok(stored.result.includes(lastWords), 'the new editor page holds the text before any field opens: ' + stored.result.slice(0, 300));
-  const coastD = await d.until('the coast inspector', () => d.inspector('state'),
-    (state) => state.contents?.some((item) => item.kind === 'text' && item.label === 'Heading') && !state.busy);
-  await d.inspector('selectContent', { id: coastD.contents.find((item) => item.kind === 'text' && item.label === 'Heading').id });
-  // The editor (not its frame, which only draws the field) is part of the page, and so is the offer it makes.
-  const offered = await d.until('the editor to offer the text', () => d.request({ cmd: 'eval',
-    script: `document.querySelector('.inline-text-restore')?.textContent ?? ''` }), (value) => value.result.includes(lastWords), 30_000);
-  note('6. text typed before the whole app was killed: kept in the app\'s file, put into the next run\'s page, and the editor offered it: '
-    + JSON.stringify(offered.result.slice(0, 120)));
-  assert.deepEqual(await d.quit(), [], 'quitting leaves no process behind');
+  if (!webkit) {
+    // 6. Unsaved text across a relaunch -----------------------------------------------------------------------------------
+    // The page's own backup died with the app's browser cache; the app's copy brings it back to a field of the next run.
+    const c = await launch('c');
+    const openedC = await c.settled('the third book to open');
+    const COASTC = openedC.book.ids.indexOf('coast');
+    await c.request({ cmd: 'sidebar', op: 'select', sheet: COASTC });
+    await c.settled('the coast sheet');
+    const coastC = await c.until('the coast inspector', () => c.inspector('state'),
+      (state) => state.sheet === COASTC && state.contents?.some((item) => item.kind === 'text' && item.label === 'Heading') && !state.busy);
+    await c.inspector('selectContent', { id: coastC.contents.find((item) => item.kind === 'text' && item.label === 'Heading').id });
+    const fieldC = () => c.request({ cmd: 'eval', script: `(() => {
+      const box = document.querySelector('.inline-text-editor iframe')?.getBoundingClientRect();
+      return JSON.stringify({ text: window.__imageflowEditBar?.getState().draft?.text,
+        x: box && (box.x + box.width / 2) / innerWidth, y: box && (box.y + box.height / 2) / innerHeight });
+    })()` }).then((reply) => JSON.parse(reply.result));
+    const focusC = await c.until('the Heading field', fieldC, (state) => state.text !== undefined && state.x > 0, 30_000);
+    await sleep(500);
+    await c.request({ cmd: 'surface', click: true, x: focusC.x, y: focusC.y });
+    await sleep(300);
+    const lastWords = 'Typed before the app was killed';
+    await c.request({ cmd: 'surface', text: lastWords });
+    await c.until('the text to be backed up', () => c.service('drafts'), (value) => value.drafts.includes(lastWords), 30_000);
+    // The whole app is ended, by the pid this run started (and its own service, found by the pid it reports).
+    const servicePid = (await c.service()).pid;
+    process.kill(c.child.pid, 'SIGKILL');
+    await sleep(500);
+    try { process.kill(servicePid, 'SIGKILL'); } catch { /* it ended with the app */ }
+    await c.finish();
+    const diskDrafts = await readFile(join(dir, 'c', 'inline-drafts.json'), 'utf8');
+    assert.ok(diskDrafts.includes(lastWords), 'the app kept the text in its own file: ' + diskDrafts.slice(0, 300));
+    const d = await launch('c', { again: true });
+    const openedD = await d.settled('the book to open again');
+    await d.request({ cmd: 'sidebar', op: 'select', sheet: openedD.book.ids.indexOf('coast') });
+    await d.settled('the coast sheet');
+    const stored = await d.request({ cmd: 'eval', script: `localStorage.getItem('imageflow.inline-text-drafts') ?? ''` });
+    assert.ok(stored.result.includes(lastWords), 'the new editor page holds the text before any field opens: ' + stored.result.slice(0, 300));
+    const coastD = await d.until('the coast inspector', () => d.inspector('state'),
+      (state) => state.contents?.some((item) => item.kind === 'text' && item.label === 'Heading') && !state.busy);
+    await d.inspector('selectContent', { id: coastD.contents.find((item) => item.kind === 'text' && item.label === 'Heading').id });
+    // The editor (not its frame, which only draws the field) is part of the page, and so is the offer it makes.
+    const offered = await d.until('the editor to offer the text', () => d.request({ cmd: 'eval',
+      script: `document.querySelector('.inline-text-restore')?.textContent ?? ''` }), (value) => value.result.includes(lastWords), 30_000);
+    note('6. text typed before the whole app was killed: kept in the app\'s file, put into the next run\'s page, and the editor offered it: '
+      + JSON.stringify(offered.result.slice(0, 120)));
+    assert.deepEqual(await d.quit(), [], 'quitting leaves no process behind');
 
+  }
   console.log('\nservice-restart: all ' + results.length + ' checks passed');
 } catch (error) {
   for (const app of launched) console.error('--- app ' + app.label + ' log (tail) ---\n' + app.log().slice(-3000));
