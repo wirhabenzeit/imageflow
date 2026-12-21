@@ -1,0 +1,180 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+/// The pictures the editor draws from, kept on disk between launches: the asset strip's thumbnails and the screen
+/// previews, made by ImageIO. The folder, file names, keys and sizes are those of desktop/photos.ts and
+/// desktop/rendition-cache.ts (`<userData>/Cache/renditions/<key>-thumb.jpg`), so a strip that was shown once by either
+/// app is there at once. Print renditions (`-export`) are not made here; see mac/README.md.
+final class PictureRenditions: @unchecked Sendable {
+    static let maximumBytes = 512 * 1024 * 1024
+    private static let quality = 0.86
+
+    enum Kind: String, Sendable {
+        case thumb, preview
+        var edge: Int { self == .thumb ? 240 : PicturePreview.edge }
+    }
+
+    /// How a photo box turns its picture: mirrored first, then turned clockwise.
+    struct Turn: Hashable, Sendable {
+        var rotation = 0
+        var mirror = false
+        var isUpright: Bool { rotation == 0 && !mirror }
+        fileprivate var suffix: String { isUpright ? "" : "-t\(rotation)" + (mirror ? "m" : "") }
+    }
+
+    /// The file a rendition is made from, and the key that names what is made. The key moves with the file.
+    struct Source: Hashable, Sendable {
+        let file: URL
+        let key: String
+        fileprivate let stamp: String
+
+        /// A stored preview, standing in for a picture without a file or a missing original.
+        init?(preview digest: String, in store: PicturePreviewStore) {
+            guard let file = store.path(digest), let info = FileStamp(file) else { return nil }
+            // Not its times: they say when it was last used.
+            let identity = "\(info.inode):\(info.size)"
+            self.file = file; stamp = identity
+            key = PictureHash.sha256("\(digest):proxy-v1:\(identity)")
+        }
+
+        /// A file on this Mac, by its real path.
+        init?(original: URL) {
+            guard let file = original.realPath, let info = FileStamp(file), info.isFile else { return nil }
+            self.file = file; stamp = info.text
+            key = PictureHash.sha256([file.path, info.text, "rendition-3"].joined(separator: ":"))
+        }
+
+        /// The book's own copy of an original, by the digest it is stored under: it never changes.
+        init?(stored digest: String, at file: URL) {
+            guard let info = FileStamp(file), info.isFile else { return nil }
+            self.file = file; stamp = info.text
+            key = PictureHash.sha256(digest + ":rendition-3")
+        }
+
+        fileprivate var isUnchanged: Bool {
+            guard let now = FileStamp(file) else { return false }
+            return now.text == stamp || "\(now.inode):\(now.size)" == stamp
+        }
+    }
+
+    struct Failure: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
+
+    let folder: URL
+    let atOnce: Int
+    private let work: PictureWorkQueue
+    private let lock = NSLock()
+    private var making: [String: (job: UInt64, task: Task<URL, Error>)] = [:]
+
+    static func folder(userData: URL) -> URL { userData.appendingPathComponent("Cache/renditions", isDirectory: true) }
+
+    /// Eight at once took 0.6 of the time of four on 12 cores (mac/README.md); two cores stay free for the page.
+    init(folder: URL, atOnce: Int = min(8, max(2, ProcessInfo.processInfo.activeProcessorCount - 2))) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        self.folder = folder.realPath ?? folder
+        self.atOnce = max(1, atOnce)
+        work = PictureWorkQueue(atOnce: self.atOnce)
+    }
+
+    /// One that was made before, without waiting.
+    func stored(_ source: Source, _ kind: Kind, turn: Turn = Turn()) -> URL? {
+        let name = Self.name(source, kind, turn)
+        for type in ["jpg", "png"] {
+            let file = folder.appendingPathComponent(name + "." + type)
+            guard let info = FileStamp(file), info.isFile else { continue }
+            // `prune` goes by last use. Once a day is enough to tell.
+            if Date().timeIntervalSince1970 - info.used > 24 * 60 * 60 { utimensat(AT_FDCWD, file.path, nil, AT_SYMLINK_NOFOLLOW) }
+            return file
+        }
+        return nil
+    }
+
+    private static func name(_ source: Source, _ kind: Kind, _ turn: Turn) -> String { source.key + "-" + kind.rawValue + turn.suffix }
+
+    /// The rendition's file, made where there is none. What is asked for twice is made once, at the more urgent priority;
+    /// one that waits no longer does not stop it for the other.
+    func rendition(_ source: Source, _ kind: Kind, turn: Turn = Turn(), priority: PictureWorkQueue.Priority = 1) async throws -> URL {
+        if let file = stored(source, kind, turn: turn) { return file }
+        let name = Self.name(source, kind, turn)
+        let task: Task<URL, Error> = lock.withLock {
+            if let own = making[name] { work.raise(own.job, to: priority); return own.task }
+            let job = work.newID()
+            let task = Task { [self] in
+                defer { lock.withLock { _ = making.removeValue(forKey: name) } }
+                return try await work.run(id: job, priority: priority) { try self.make(source, kind, turn, name) }
+            }
+            making[name] = (job, task)
+            return task
+        }
+        return try await task.value
+    }
+
+    /// The strip's thumbnails: those on disk first, then the others as they are made, `atOnce` at a time. Ending the
+    /// stream starts no more.
+    func thumbnails(_ sources: [(id: String, source: Source)], priority: PictureWorkQueue.Priority = 1) -> AsyncStream<(id: String, file: Result<URL, Error>)> {
+        AsyncStream { continuation in
+            let task = Task(priority: .userInitiated) { [self] in
+                var missing: [(id: String, source: Source)] = []
+                for item in sources {
+                    if Task.isCancelled { break }
+                    if let file = stored(item.source, .thumb) { continuation.yield((item.id, .success(file))) } else { missing.append(item) }
+                }
+                await forEachPicture(missing, atOnce: atOnce) { item in
+                    do { continuation.yield((item.id, .success(try await self.rendition(item.source, .thumb, priority: priority)))) }
+                    catch { continuation.yield((item.id, .failure(error))) }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func make(_ source: Source, _ kind: Kind, _ turn: Turn, _ name: String) throws -> URL {
+        guard source.isUnchanged else { throw Failure("The original photo changed. Reload the book.") }
+        guard let image = CGImageSourceCreateWithURL(source.file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetStatus(image) == .statusComplete, let decoded = PicturePreview.decode(image, at: kind.edge) else {
+            throw Failure(source.file.lastPathComponent + " is not a picture macOS can read.")
+        }
+        let transparent = ![.none, .noneSkipFirst, .noneSkipLast].contains(decoded.alphaInfo)
+        let data = try PicturePreview.encode(try Self.drawn(decoded, turn, transparent: transparent), as: transparent ? .png : .jpeg, quality: Self.quality)
+        guard source.isUnchanged else { throw Failure("The original photo changed. Reload the book.") }
+        let staging = folder.appendingPathComponent(".render-" + UUID().uuidString.lowercased() + ".tmp")
+        let file = folder.appendingPathComponent(name + (transparent ? ".png" : ".jpg"))
+        do {
+            try data.write(to: staging, options: .withoutOverwriting)
+            guard rename(staging.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch { unlink(staging.path); throw error }
+        return file
+    }
+
+    /// In sRGB, mirrored and turned; an opaque one on white. As `writeRendition` of desktop/native/photos.mm.
+    private static func drawn(_ image: CGImage, _ turn: Turn, transparent: Bool) throws -> CGImage {
+        let width = image.width, height = image.height, quarter = turn.rotation % 180 != 0
+        let size = CGSize(width: quarter ? height : width, height: quarter ? width : height)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: (transparent ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue) else { throw Failure("Not enough memory to convert the picture.") }
+        if !transparent { context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)); context.fill(CGRect(origin: .zero, size: size)) }
+        context.interpolationQuality = .high
+        switch turn.rotation {
+        case 90: context.translateBy(x: 0, y: CGFloat(width)); context.rotate(by: -.pi / 2)
+        case 180: context.translateBy(x: CGFloat(width), y: CGFloat(height)); context.rotate(by: .pi)
+        case 270: context.translateBy(x: CGFloat(height), y: 0); context.rotate(by: .pi / 2)
+        default: break
+        }
+        if turn.mirror { context.translateBy(x: CGFloat(width), y: 0); context.scaleBy(x: -1, y: 1) }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let made = context.makeImage() else { throw Failure("The picture could not be converted.") }
+        return made
+    }
+
+    private static let names = try! NSRegularExpression(pattern: #"^[a-f0-9]{64}-(?:thumb|preview|export)(?:-\d+)?(?:-t\d+m?)?\.(?:jpg|png)$"#)
+
+    /// When no book is open. Also what a crash left half-written over a day ago.
+    func prune(maximumBytes: Int = PictureRenditions.maximumBytes) {
+        let day = Date().addingTimeInterval(-24 * 60 * 60).timeIntervalSince1970
+        PictureCacheFolder.prune(folder, maximumBytes: maximumBytes, abandoned: { $0.hasPrefix(".render-") && $0.hasSuffix(".tmp") }, before: day) {
+            Self.names.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil
+        }
+    }
+}

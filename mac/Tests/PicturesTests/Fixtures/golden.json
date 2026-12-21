@@ -1,0 +1,234 @@
+{
+ "store": {
+  "landscape": "aa1dd3d6e883e5d5291f773423aea89020375d64bf96ea7dc0056c49650e7db7",
+  "clear": "d762290ff0b18193cdfc7fc1acbbe9c5084fcf9502d348ebbe7785fe1f0a0a9f",
+  "original": "853487a765f98ebc8b8381a16678043a15ac454317e7bedd0313e2c3289723b3"
+ },
+ "stripped": "f3689cc50389e24246b14f944887ad0f126366f67a90138298813d5da1217331",
+ "photos": [
+  {
+   "row": {
+    "width": 4032,
+    "height": 3024
+   },
+   "revisions": {
+    "revision": "none:4032x3024:compressed",
+    "contentRevision": "none:4032x3024:compressed"
+   },
+   "facts": {
+    "width": 4032,
+    "height": 3024,
+    "extra": {}
+   }
+  },
+  {
+   "row": {
+    "width": 6000,
+    "height": 4000,
+    "created": 1718000000123,
+    "offsetMinutes": 120,
+    "adjusted": 1718000500000,
+    "base": "raw",
+    "caption": "Zürich – Überfahrt",
+    "filename": "IMG_1.HEIC",
+    "type": "public.heic",
+    "favorite": true,
+    "keywords": [
+     " sea ",
+     "",
+     "boat"
+    ],
+    "latitude": 47.25,
+    "longitude": 8.5
+   },
+   "revisions": {
+    "revision": "1718000500000:6000x4000:raw:1503b70c7c724ef5",
+    "contentRevision": "1718000500000:6000x4000:raw"
+   },
+   "facts": {
+    "width": 6000,
+    "height": 4000,
+    "captured": {
+     "dateTime": "2024-06-10T08:13:20",
+     "offset": "+02:00"
+    },
+    "location": {
+     "latitude": 47.25,
+     "longitude": 8.5
+    },
+    "provided": {
+     "caption": "Zürich – Überfahrt"
+    },
+    "extra": {
+     "type": "public.heic",
+     "fileName": "IMG_1.HEIC",
+     "favorite": true,
+     "keywords": [
+      "sea",
+      "boat"
+     ]
+    }
+   }
+  },
+  {
+   "row": {
+    "width": 100,
+    "height": 200,
+    "created": -86400000.5,
+    "offsetMinutes": -210,
+    "adjusted": 1718000500123.25,
+    "caption": "  ",
+    "offsetGuessed": true
+   },
+   "revisions": {
+    "revision": "1718000500123.25:100x200:compressed:6c179f21e6f62b62",
+    "contentRevision": "1718000500123.25:100x200:compressed"
+   },
+   "facts": {
+    "width": 100,
+    "height": 200,
+    "captured": {
+     "dateTime": "1969-12-30T20:30:00",
+     "offset": "-03:30"
+    },
+    "extra": {
+     "offsetGuessed": true
+    }
+   }
+  }
+ ],
+ "failures": [
+  {
+   "code": "PHPhotosErrorDomain:3164",
+   "state": "offline",
+   "problem": "Not downloaded from iCloud, and iCloud cannot be reached now."
+  },
+  {
+   "code": "PHPhotosErrorDomain:3114",
+   "state": "offline",
+   "problem": "The Photos library is on a disk that is not connected."
+  },
+  {
+   "code": "PHPhotosErrorDomain:3142",
+   "state": "offline",
+   "problem": "The Photos library was moved or another one was chosen in Photos."
+  },
+  {
+   "code": "PHPhotosErrorDomain:3303",
+   "state": "missing",
+   "problem": "No longer in the Photos library."
+  },
+  {
+   "code": "PHPhotosErrorDomain:3311",
+   "state": "denied",
+   "problem": "ImageFlow may not read the Photos library. Allow it in System Settings → Privacy & Security → Photos."
+  },
+  {
+   "code": "NSCocoaErrorDomain:-1",
+   "state": "unreadable",
+   "problem": "Photos did not answer (Message). Its photos are shown from their previews; quitting and opening ImageFlow again may help."
+  },
+  {
+   "code": "Other:1",
+   "state": "unreadable",
+   "problem": "Original unavailable: Message"
+  }
+ ],
+ "lightroom": [
+  {
+   "row": {
+    "uuid": "6A0D2D52-0D4E-4B1E-9B9B-000000000001",
+    "revision": "r",
+    "width": 6000,
+    "height": 4000
+   },
+   "facts": {
+    "width": 6000,
+    "height": 4000,
+    "extra": {}
+   }
+  },
+  {
+   "row": {
+    "uuid": "6A0D2D52-0D4E-4B1E-9B9B-000000000001",
+    "revision": "r",
+    "width": 6000,
+    "height": 4000,
+    "captured": "2026-06-01T09:30:00+02:00",
+    "orientation": "AB",
+    "fileName": "DSC_1.ARW",
+    "cameraMake": "SONY",
+    "cameraModel": "ILCE-7M3",
+    "title": "A title",
+    "caption": " ",
+    "copyright": "© me",
+    "creator": "someone",
+    "altText": "Alt",
+    "gps": {
+     "latitude": -1.5,
+     "longitude": 2
+    },
+    "rating": 3,
+    "pickStatus": -1,
+    "colorNameForLabel": "red",
+    "label": "To print"
+   },
+   "facts": {
+    "width": 6000,
+    "height": 4000,
+    "captured": {
+     "dateTime": "2026-06-01T09:30:00",
+     "offset": "+02:00"
+    },
+    "location": {
+     "latitude": -1.5,
+     "longitude": 2
+    },
+    "camera": {
+     "make": "SONY",
+     "model": "ILCE-7M3"
+    },
+    "provided": {
+     "title": "A title",
+     "credit": "© me",
+     "altText": "Alt"
+    },
+    "extra": {
+     "orientation": "AB",
+     "fileName": "DSC_1.ARW",
+     "rating": 3,
+     "flag": "reject",
+     "color": "red",
+     "colorLabel": "To print"
+    }
+   }
+  },
+  {
+   "row": {
+    "uuid": "6A0D2D52-0D4E-4B1E-9B9B-000000000001",
+    "revision": "r",
+    "width": 6000,
+    "height": 4000,
+    "captured": "2026-06-01T09:30Z",
+    "creator": "someone",
+    "rating": 0,
+    "pickStatus": 1,
+    "colorNameForLabel": "grey"
+   },
+   "facts": {
+    "width": 6000,
+    "height": 4000,
+    "captured": {
+     "dateTime": "2026-06-01T09:30:00",
+     "offset": "+00:00"
+    },
+    "provided": {
+     "credit": "someone"
+    },
+    "extra": {
+     "flag": "pick"
+    }
+   }
+  }
+ ]
+}
