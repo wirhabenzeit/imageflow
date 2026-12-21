@@ -29,7 +29,9 @@ import ScreenCaptureKit
 ///   {"cmd":"refusals"}  the navigations, popups and downloads CEF has refused (mac/checks/sandbox.mjs)
 ///   {"cmd":"service","op":"state"|"retry"|"close"|"dismiss"|"drafts"}  the document service's pid and restarts, what the
 ///                                       window says about them, and presses the banner's buttons (mac/checks/service-restart.mjs)
-///   {"cmd":"close"}  requests normal application shutdown
+///   {"cmd":"trust","op":"state"|"answer","trust":true|false}  the sheet that asks whether to trust the book's template
+///                                       (its text, buttons and sites), and answers it as a click on one of its buttons
+///   {"cmd":"close"}  requests normal application shutdown (the trust question, if it is up, is answered No first)
 ///   {"cmd":"eval","script":"..."}   evaluates a script in the embedded editor
 ///   {"cmd":"hiddenPages"}  what the latest hidden pages loaded, refused and replied, and the editor's cookie names
 ///   {"cmd":"hiddenPages","op":"probe","files":{url: {headers, body}},"url":…,"script":…,"timeoutMs":…}  runs a
@@ -74,6 +76,10 @@ final class TestControl {
         case "inspector": inspector(command, book)
         case "panels": panels(command, book)
         case "close":
+            // A window with a sheet on it cannot be closed with its close button, as for a user. The question about trusting
+            // the book's template appears by itself when a check edits the template, so a close takes it down first.
+            book.trustQuestion.dismiss()
+            for _ in 0..<50 where book.window.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(20)) }
             reply(["closing": true])
             book.window.performClose(nil)
         case "refusals":
@@ -87,6 +93,7 @@ final class TestControl {
         case "screenshot":
             await screenshot(command, book)
         case "service": serviceState(command, book)
+        case "trust": await trust(command, book)
         case "export": exportJob(command, book)
         case "check": checkJob(command, book)
         case "zoom": zoom(command, book)
@@ -118,6 +125,22 @@ final class TestControl {
             catch { reply(["error": error.localizedDescription]) }
         default: reply(["error": "unknown command " + name])
         }
+    }
+
+    /// `{"cmd":"trust","op":"state"|"answer","trust":Bool}`: whether the question about trusting the book's template is on
+    /// show, what it says and which sites it names. `answer` clicks Trust This Book or Not Now, and waits for the sheet to go.
+    private func trust(_ command: [String: Any], _ book: BookWindowController) async {
+        if command["op"] as? String == "answer" {
+            guard book.trustQuestion.alert != nil else { return reply(["error": "no trust question is on show"]) }
+            book.trustQuestion.choose(trust: command["trust"] as? Bool ?? false)
+            for _ in 0..<50 where book.trustQuestion.alert != nil || book.window.attachedSheet != nil {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        let alert = book.trustQuestion.alert
+        reply(["asking": alert != nil, "sheet": book.window.attachedSheet != nil,
+               "message": alert?.messageText ?? "", "detail": alert?.informativeText ?? "",
+               "buttons": alert?.buttons.map(\.title) ?? [], "origins": book.trustQuestion.origins ?? []])
     }
 
     /// `{"cmd":"service", …}`: the state of the window's document service and its restart, for the restart check.

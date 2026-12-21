@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 5
+    static let version = 6
 }
 
 struct BookHistory: Codable, Equatable {
@@ -444,6 +444,10 @@ struct HiddenPageReply: Codable, Equatable {
 }
 
 struct HiddenPageClosed: Codable, Equatable {
+}
+
+struct BookTrustAnswer: Codable, Equatable {
+    let trusted: Bool
 }
 
 struct PageResource: Codable, Equatable {
@@ -913,6 +917,13 @@ struct CloseHiddenPageRequest: ServiceRequest {
     static let operation = "closeHiddenPage"
     static let concernsBook = false
     let page: String
+}
+
+struct ConfirmBookTrustRequest: ServiceRequest {
+    typealias Reply = BookTrustAnswer
+    static let operation = "confirmBookTrust"
+    static let concernsBook = false
+    let origins: [String]
 }
 
 /// What the service tells the app unasked.

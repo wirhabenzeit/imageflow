@@ -34,8 +34,9 @@ export type SessionEditor = {
   close(): unknown;
 };
 export type SessionHost<Book extends SessionBackend> = {
-  /** `app`: the app's hidden pages, where it hosts them, for the backend to read templates and render in. */
-  openBackend(app?: AppFrames): Promise<Book>;
+  /** `app`: the app's hidden pages, where it hosts them, for the backend to read templates and render in. `trust`: asks
+   *  the app whether the user trusts the book's template with the sites it declares. */
+  openBackend(app?: AppFrames, trust?: (origins: string[]) => Promise<boolean>): Promise<Book>;
   startEditor(backend: Book): Promise<SessionEditor>;
   /** `openBook` failed: the service has nothing left to do once that reply is written. */
   openFailed?(): void;
@@ -208,7 +209,8 @@ export function createSession<Book extends SessionBackend>(write: (line: string)
   const notice = ({ message }: { message?: string }) => (message ? { message } : {});
 
   async function start(): Promise<ServiceResult<'openBook'>> {
-    backend = await host.openBackend(hostsPages ? appFrames : undefined);
+    backend = await host.openBackend(hostsPages ? appFrames : undefined,
+      async (origins) => (await channel.request('confirmBookTrust', { origins })).trusted);
     forwardBackendEvents(backend);
     const current = await ask<{ id: string; sheets?: string[]; project: { cover?: unknown; spreads: { id: string }[] } }>('currentProject');
     if (!current) throw new Error('Could not read the opened book.');

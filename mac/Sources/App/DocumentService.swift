@@ -10,6 +10,10 @@ final class DocumentService {
         didSet { channel.onEvent = { [weak self] event in self?.onEvent?(event) } }
     }
 
+    /// The service asks whether the user trusts the book's template with the sites it declares; true if they do. Without
+    /// a window to ask on, the answer is no.
+    var onTrustQuestion: (@MainActor ([String]) async -> Bool)?
+
     private let process = Process()
     private let input = Pipe()
     private let channel: ServiceChannel
@@ -31,6 +35,9 @@ final class DocumentService {
         channel = ServiceChannel(write: { try writer.write(contentsOf: $0) })
         // Test only: of the direction from the service to the app.
         channel.answer(PingRequest.self) { PingResult(message: $0.message) }
+        channel.answer(ConfirmBookTrustRequest.self) { [weak self] request in
+            BookTrustAnswer(trusted: await self?.onTrustQuestion?(request.origins) ?? false)
+        }
         answerHiddenPages()
     }
 
