@@ -14,15 +14,18 @@ final class CEFPreviewRenderer: PreviewRenderer {
     private let window: NSWindow
     /// The page in use, with what it was opened with: another origin list or display needs another page.
     private var page: (id: String, view: HiddenView, network: [String], scale: Double)?
-    /// Set by close(); checked by png() so a closed renderer stops retrying instead of spinning.
+    /// Set by close(); checked by sheet() so a closed renderer stops retrying instead of spinning.
     private var closed = false
 
-    // Serializes concurrent png() calls; the page is reused.
+    // Serializes concurrent calls; the page is reused.
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     /// How long one sheet or batch may take.
     private static let budget: TimeInterval = 60
+    /// How long a sheet may take whose pictures are waited for: each has a minute of its own (src/render-budget.ts), and
+    /// a sheet draws two at a time.
+    private static let picturesBudget: TimeInterval = 150
     /// How long beyond a script's own limit the app waits for the page to answer before it gives the page up.
     private static let grace = 5000
 
@@ -32,7 +35,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
         self.window = window
     }
 
-    func png(url: String, pixelWidth: Int) async throws -> Data {
+    func sheet(url: String, pixelWidth: Int, waitForPictures: Bool) async throws -> SheetPreview {
         await acquire()
         defer { release() }
         try requireOpen()
@@ -44,13 +47,18 @@ final class CEFPreviewRenderer: PreviewRenderer {
         let shown = try await show(url, side: minSide, scale: scale)
         let view = shown.view
 
-        let deadline = ProcessInfo.processInfo.systemUptime + Self.budget
+        let started = ProcessInfo.processInfo.systemUptime
+        let deadline = started + (waitForPictures ? Self.picturesBudget : Self.budget)
+        // The last look is left to picture the sheet without them.
+        let picturesDeadline = waitForPictures ? deadline - Self.budget / 2 : started
         var problem = "the renderer did not respond"
         while ProcessInfo.processInfo.systemUptime < deadline {
             try requireOpen()
-            let remaining = max(500, Int((deadline - ProcessInfo.processInfo.systemUptime) * 1000))
+            let now = ProcessInfo.processInfo.systemUptime
+            let remaining = max(500, Int((deadline - now) * 1000))
             let timeoutMs = min(remaining, 30000)
-            let reply = await view.evaluate(Self.readyScript(url: shown.url, timeoutMs: timeoutMs),
+            let picturesMs = min(max(0, Int((picturesDeadline - now) * 1000)), timeoutMs / 2)
+            let reply = await view.evaluate(Self.readyScript(url: shown.url, timeoutMs: timeoutMs, picturesMs: picturesMs),
                                             timeout: .milliseconds(timeoutMs + Self.grace))
             if let failure = reply.failure {
                 try requirePage(view, failure, reply.message)
@@ -64,16 +72,26 @@ final class CEFPreviewRenderer: PreviewRenderer {
                           let height = (object["height"] as? NSNumber)?.doubleValue, width >= 1, height >= 1 else {
                         throw EditorError("The renderer reported invalid sheet bounds.")
                     }
-                    if Self.grow(view, toFitWidth: x + width, height: y + height) {
+                    let pictures = (object["pictures"] as? String).flatMap(SheetPreview.Pictures.init) ?? .drawn
+                    if pictures == .drawing, ProcessInfo.processInfo.systemUptime < picturesDeadline {
+                        problem = "its pictures are still being drawn"
+                        continue
+                    }
+                    // The sheet is fitted to the viewport's width by its rounded layout width, so it can come out a
+                    // fraction of a pixel wider. Growing for that widens the sheet too, without end: the fraction is
+                    // left out of the picture instead.
+                    let shownWidth = width - max(0, x + width - view.viewport.width)
+                    let fits = width - shownWidth <= 1
+                    if Self.grow(view, toFitWidth: fits ? view.viewport.width : x + width, height: y + height) {
                         // A portrait (or oversized) sheet exceeded the viewport; let the resize
                         // settle, then re-measure before capturing.
                         try await Task.sleep(for: .milliseconds(50))
                         continue
                     }
                     do {
-                        let png = try await view.capture(CGRect(x: x, y: y, width: width, height: height),
-                                                         scale: Double(pixelWidth) / (width * scale), timeout: .seconds(30))
-                        return try await Self.resized(png, pixelWidth: pixelWidth)
+                        let png = try await view.capture(CGRect(x: x, y: y, width: shownWidth, height: height),
+                                                         scale: Double(pixelWidth) / (shownWidth * scale), timeout: .seconds(30))
+                        return SheetPreview(png: try await Self.resized(png, pixelWidth: pixelWidth), pictures: pictures)
                     } catch let failure as HiddenPageFailure {
                         try requirePage(view, failure.reply.failure, failure.reply.message)
                         problem = failure.localizedDescription
@@ -91,7 +109,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
 
     /// Captures the tiles of one batch layout page (`?view=layouts&spread=…`), each a PNG
     /// `tilePixelWidth` wide keyed by the choice it renders: the layout's ID, or `"__blank__"` for the
-    /// blank page a full facing sheet can split off. The hidden page is reused like png()'s; the render
+    /// blank page a full facing sheet can split off. The hidden page is reused like sheet()'s; the render
     /// draws its tiles in a four-column grid sized by the viewport, so the viewport only ever grows.
     func pngBatch(url: String, tilePixelWidth: Int) async throws -> PreviewBatchResult {
         await acquire()
@@ -160,7 +178,7 @@ final class CEFPreviewRenderer: PreviewRenderer {
     }
 
     func close() async {
-        // Without the mutex: an in-flight png() hears from the closed page at once and stops, so close() never
+        // Without the mutex: an in-flight sheet() hears from the closed page at once and stops, so close() never
         // waits for a render that should be abandoned anyway.
         closed = true
         discard()
@@ -255,8 +273,9 @@ final class CEFPreviewRenderer: PreviewRenderer {
         }
     }
 
-    /// Waits until the page shows `url`'s sheet with fonts and images decoded, and returns its bounds.
-    private static func readyScript(url: String, timeoutMs: Int) -> String {
+    /// Waits until the page shows `url`'s sheet with fonts and images decoded, and up to `picturesMs` for the pictures its
+    /// template draws, and returns its bounds and what became of those pictures.
+    private static func readyScript(url: String, timeoutMs: Int, picturesMs: Int) -> String {
         """
         (async () => {
           const expected = new URL(\(PreviewImage.jsonLiteral(url)));
@@ -282,6 +301,13 @@ final class CEFPreviewRenderer: PreviewRenderer {
           }
           if (!rawStatus) return JSON.stringify({ state: 'error', message: 'Timed out waiting for the renderer.' });
           if (!ready) return JSON.stringify({ state: 'error', message: 'Timed out waiting for the sheet artwork.' });
+          const drawn = window.imageflowSheetPictures;
+          let failures = 0;
+          if (drawn && \(picturesMs) > 0) {
+            let timer;
+            failures = await Promise.race([drawn.settle(), new Promise((resolve) => { timer = setTimeout(() => resolve(0), \(picturesMs)); })]);
+            clearTimeout(timer);
+          }
           await document.fonts.ready;
           const images = [...document.images];
           await Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise((resolve) => {
@@ -298,7 +324,9 @@ final class CEFPreviewRenderer: PreviewRenderer {
           const sheet = visibleSheet();
           if (!sheet) return JSON.stringify({ state: 'error', message: 'The rendered sheet is not visible.' });
           const rect = sheet.getBoundingClientRect();
-          return JSON.stringify({ state: 'ready', x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+          // None of them drawing: settle() answers at once, with the failures.
+          const pictures = !drawn ? 'drawn' : drawn.drawing() ? 'drawing' : (failures || await drawn.settle()) ? 'failed' : 'drawn';
+          return JSON.stringify({ state: 'ready', pictures, x: rect.left, y: rect.top, width: rect.width, height: rect.height });
         })()
         """
     }

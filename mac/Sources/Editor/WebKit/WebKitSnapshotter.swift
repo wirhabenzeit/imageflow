@@ -5,7 +5,7 @@ import WebKit
 //
 // usage:
 //   let snapshotter = SheetSnapshotter()
-//   let png = try await snapshotter.png(url: renderURL, pixelWidth: 2400, aspect: 2400.0 / 1212.0)
+//   let sheet = try await snapshotter.sheet(url: renderURL, pixelWidth: 2400, aspect: 2400.0 / 1212.0)
 //
 // The renderer page (`?view=sheet&spread=...`) fits one sheet to the viewport width and publishes
 // `window.imageflowRenderStatus` as 'ready' or 'error'. The WKWebView is sized so the CSS viewport is
@@ -157,7 +157,7 @@ final class SheetSnapshotter {
     private var activeNavigation: WKNavigation?
     private var navigationOutcome: NavigationOutcome = .pending
 
-    // Serializes concurrent png() calls; the web view and window are reused.
+    // Serializes concurrent sheet() calls; the web view and window are reused.
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
@@ -173,7 +173,7 @@ final class SheetSnapshotter {
     }
 
     /// Releases the web view, its window, its private data store and process pool so the snapshotter's
-    /// WebContent process can exit. The next png() call would recreate them; cookies set before are
+    /// WebContent process can exit. The next sheet() call would recreate them; cookies set before are
     /// kept only if `setCookie` is called again.
     func discard() async {
         await acquire()
@@ -201,8 +201,9 @@ final class SheetSnapshotter {
 
     /// Renders `url` into a PNG of the visible sheet, exactly `pixelWidth` pixels wide with the
     /// height implied by `aspect` (sheet width / sheet height). With `aspect` nil the sheet's own
-    /// layout size decides, and the viewport is resized to it before the snapshot.
-    func png(url: URL, pixelWidth: Int, aspect: Double? = nil) async throws -> Data {
+    /// layout size decides, and the viewport is resized to it before the snapshot. `waitForPictures` waits for the
+    /// pictures the template draws (`<RenderedImage>`), which a sheet is ready before.
+    func sheet(url: URL, pixelWidth: Int, aspect: Double? = nil, waitForPictures: Bool = false) async throws -> SheetPreview {
         guard pixelWidth > 0 else {
             throw SheetSnapshotError.invalidRequest("pixelWidth must be positive.")
         }
@@ -214,7 +215,7 @@ final class SheetSnapshotter {
         defer { release() }
 
         do {
-            return try await render(url: url, pixelWidth: pixelWidth, aspect: aspect)
+            return try await render(url: url, pixelWidth: pixelWidth, aspect: aspect, waitForPictures: waitForPictures)
         } catch is CancellationError {
             // A cancelled render must not keep loading into the reused web view.
             activeNavigation = nil
@@ -362,7 +363,7 @@ final class SheetSnapshotter {
         return PreviewBatchResult(pngs: pngs, targets: targets)
     }
 
-    private func render(url: URL, pixelWidth: Int, aspect: Double?) async throws -> Data {
+    private func render(url: URL, pixelWidth: Int, aspect: Double?, waitForPictures: Bool) async throws -> SheetPreview {
         let (web, window) = await ensureWebView()
         let height = max(1, Int((Double(pixelWidth) / (aspect ?? 2)).rounded()))
         resize(window: window, webView: web, width: pixelWidth, height: height)
@@ -457,6 +458,22 @@ final class SheetSnapshotter {
             }
         }
 
+        // A script waits a part of the time only, so that a cancelled preview ends soon.
+        let picturesDeadline = ContinuousClock.now + .seconds(waitForPictures ? 120 : 0)
+        while ContinuousClock.now < picturesDeadline {
+            let done = try? await web.callAsyncJavaScript("""
+                const drawn = window.imageflowSheetPictures;
+                if (!drawn) return true;
+                let timer;
+                const done = await Promise.race([drawn.settle().then(() => true),
+                  new Promise((resolve) => { timer = setTimeout(() => resolve(false), 2000); })]);
+                clearTimeout(timer);
+                return done;
+                """, arguments: [:], in: nil, contentWorld: .page)
+            if (done as? NSNumber)?.boolValue == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
         // Wait for fonts, image loading and decoding, then one painted frame (two animation frames,
         // with a timer fallback in case the page is hidden after all). Measure the sheet rectangle.
         let paintScript = """
@@ -480,12 +497,15 @@ final class SheetSnapshotter {
               requestAnimationFrame(() => requestAnimationFrame(finish));
             });
             const rect = sheet.getBoundingClientRect();
+            const drawn = window.imageflowSheetPictures;
+            const pictures = !drawn ? 'drawn' : drawn.drawing() ? 'drawing' : await drawn.settle() ? 'failed' : 'drawn';
             return JSON.stringify({
-              ok: true, x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+              ok: true, pictures, x: rect.left, y: rect.top, width: rect.width, height: rect.height,
               visibility: document.visibilityState, devicePixelRatio: window.devicePixelRatio || 1,
             });
             """
         var sheetRect = CGRect.zero
+        var pictures = SheetPreview.Pictures.drawn
         for attempt in 0...3 {
             let prepared: [String: Any]
             do {
@@ -510,6 +530,7 @@ final class SheetSnapshotter {
                 throw SheetSnapshotError.timedOut("The rendered sheet is not visible (\(reason)).")
             }
 
+            pictures = (prepared["pictures"] as? String).flatMap(SheetPreview.Pictures.init) ?? .drawn
             let viewBounds = web.bounds
             sheetRect = CGRect(x: x, y: y, width: width, height: sheetHeight)
             // The renderer places the sheet at the viewport origin; clamp against the view bounds.
@@ -593,7 +614,7 @@ final class SheetSnapshotter {
         guard let png = representation.representation(using: .png, properties: [:]) else {
             throw SheetSnapshotError.snapshotUnavailable
         }
-        return png
+        return SheetPreview(png: png, pictures: pictures)
     }
 
     // MARK: - Navigation callbacks

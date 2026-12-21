@@ -130,17 +130,20 @@ export function renderedImageState() {
 /** Whether a picture is being drawn now; the purity guards allow the declared rendering work meanwhile. */
 export const renderingImages = () => running > 0;
 
+const drawingImages = () => [...pending].filter((task) => {
+  const node = pendingNodes.get(task);
+  return !node || !waiting.has(node) || isActive(node);
+});
+/** Whether settleRenderedImages would wait for a picture now. */
+export const renderedImagesDrawing = () => drawingImages().length > 0;
+
 /**
  * Waits until every picture started so far, and any they start, has finished; returns the failures still on the page.
  * A picture waiting for a spread that is not shown is not waited for: a capture mounts spreads only to flow text into
  * them, and their pictures never draw. One whose spread is shown while this waits is waited for again.
  */
 export async function settleRenderedImages(): Promise<RenderedImageFailure[]> {
-  const drawing = () => [...pending].filter((task) => {
-    const node = pendingNodes.get(task);
-    return !node || !waiting.has(node) || isActive(node);
-  });
-  for (let busy = drawing(); busy.length; busy = drawing()) {
+  for (let busy = drawingImages(); busy.length; busy = drawingImages()) {
     let stop = () => {};
     await Promise.race([Promise.allSettled(busy), new Promise<void>((resolve) => { stop = () => resolve(); watchers.add(stop); })]);
     watchers.delete(stop);

@@ -61,8 +61,11 @@ a render in a hidden page too (`Sources/Editor/CEF/CEFPreviewRenderer.swift`), w
 to its servers or the service's. The app drives the page, because the picture is for the app and stays in its memory;
 the service only says what may be loaded (`preparePreview`, `pageResource`, `releasePreview`), with the network rule of
 the check and export. One page is reused from render to render, navigated to each new address. Its pictures are sRGB,
-whatever the display's colour profile. `checks/previews.mjs` drives it. The WebKit build still renders previews in
-web views of its own, which load from the render server with the editor's session.
+whatever the display's colour profile. `checks/previews.mjs` drives it. A sheet is ready before the pictures its
+template draws itself (`<RenderedImage>`, a map from network tiles, say): its preview shows without them at first, and
+is rendered again, waiting for them, once every sheet has one. Only a preview with all its pictures is kept for the
+next launch. `checks/late-pictures.mjs` holds that. The WebKit build still renders previews in web views of its own,
+which load from the render server with the editor's session.
 
 The app's own browsers run the template too, in the live editor and in the WebKit build's previews:
 
