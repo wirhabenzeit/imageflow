@@ -55,7 +55,8 @@ class BookTestCase: XCTestCase {
     private var local: URL!
     var locations: BookLocations {
         BookLocations(books: local.appendingPathComponent("books"), electronState: local.appendingPathComponent("persistence"),
-                      electronApprovals: local.appendingPathComponent("source-access"))
+                      electronApprovals: local.appendingPathComponent("source-access"),
+                      electronSources: local.appendingPathComponent("source-cache/books"))
     }
 
     override func setUpWithError() throws {
@@ -132,6 +133,58 @@ class BookTestCase: XCTestCase {
 
     func home(_ id: String = BookTestCase.id) throws -> BookHome? { try StateFolder(existing: BookClaim.url(id, locations)).flatMap(BookHome.read) }
     func pending(_ id: String = BookTestCase.id) throws -> PendingSave? { try StateFolder(existing: BookClaim.url(id, locations)).flatMap(PendingSave.find) }
+
+    func id(_ folder: URL) throws -> String? { BookFormat.id(of: try Data(contentsOf: folder.appendingPathComponent("project.json"))) }
+
+    struct Visit { let id: String, notices: [BookNotice], question: BookQuestion? }
+
+    /// Opens and closes a book.
+    @discardableResult
+    func visit(_ folder: URL, answer: BookAnswer? = nil) async throws -> Visit {
+        let session = try await open(folder)
+        let question = await session.question
+        if let answer { try await session.answer(answer) }
+        let id = await session.bookID
+        await session.close()
+        return Visit(id: try XCTUnwrap(id), notices: session.openNotices, question: question)
+    }
+
+    /// Edits and saves a book, which gives it its id.
+    func change(_ folder: URL, _ text: String) async throws {
+        let session = try await open(folder)
+        try await edit(session, ["texts/intro.md": text])
+        try await session.save()
+        await session.close()
+    }
+
+    func copy(_ folder: URL, _ name: String) throws -> URL {
+        let copy = work.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: folder, to: copy)
+        return copy
+    }
+
+    /// A mark in a state folder, to see where the state goes.
+    func mark(_ id: String, _ text: String) throws { try write(text, try stateFolder(id), "mark") }
+    func mark(_ id: String) -> String? { text(BookClaim.url(id, locations), "mark") }
+
+    /// The folders of state.
+    func names() throws -> [String] { try BookFiles.names(in: locations.books.path).filter { !["claims.lock", "taken-over"].contains($0) }.sorted() }
+
+    /// False on exFAT and FAT, which cannot say where a folder is by its number.
+    func findsFolders() throws -> Bool {
+        var info = statfs()
+        guard statfs(work.path, &info) == 0 else { throw BookFiles.failure("Reading", work.path) }
+        let type = withUnsafePointer(to: &info.f_fstypename) { $0.withMemoryRebound(to: CChar.self, capacity: 16) { String(cString: $0) } }
+        return !["exfat", "msdos"].contains(type)
+    }
+
+    /// Makes the home of a state folder one on a disk that is not connected.
+    func disconnect(_ id: String, volume: String? = "00000000-1111-2222-3333-444444444444") throws {
+        var home = try XCTUnwrap(try home(id))
+        home.folder = FolderIdentity(volume: volume, inode: home.folder.inode, birth: home.folder.birth)
+        try home.write(try stateFolder(id).path)
+    }
 
     /// Electron's state folder of a book, made.
     func electronFolder(_ folder: URL) throws -> URL {

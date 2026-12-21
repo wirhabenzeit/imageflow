@@ -23,7 +23,7 @@ struct PendingSave: Sendable {
     /// The line Electron adds to the book's history with this save (journal version 3).
     var checkpoint: String?
 
-    private static let name = "pending-save.json"
+    static let name = "pending-save.json"
     private static let maximumBytes = 256 << 20
 
     // MARK: - Writing
@@ -33,6 +33,7 @@ struct PendingSave: Sendable {
         let value: [String: Any] = ["version": 1, "transaction": transaction, "files": changes.map { change -> [String: Any] in
             var file: [String: Any] = ["path": change.path]
             file["before"] = change.before.map(BookFiles.digest)
+            if change.after == change.before { file["keep"] = true; return file }
             file["after"] = change.after?.base64EncodedString()
             file["slot"] = slots[change.path].map { ($0 as NSString).lastPathComponent }
             return file
@@ -59,11 +60,11 @@ struct PendingSave: Sendable {
         try BookFiles.syncDirectory((path as NSString).deletingLastPathComponent)
     }
 
-    /// Keeps a record that no longer applies, for whoever wants to look.
-    func setAside() throws -> URL {
-        let aside = (path as NSString).deletingLastPathComponent + "/set-aside-save-\(transaction).json"
-        guard rename(path, aside) == 0 else { throw BookFiles.failure("Setting aside", path) }
-        return URL(fileURLWithPath: aside)
+    /// Keeps a record that no longer applies, for whoever wants to look. Returns where it is once its folder is at `place`.
+    func setAside(for place: String? = nil) throws -> URL {
+        let folder = (path as NSString).deletingLastPathComponent, name = "/set-aside-save-\(transaction).json"
+        guard rename(path, folder + name) == 0 else { throw BookFiles.failure("Setting aside", path) }
+        return URL(fileURLWithPath: (place ?? folder) + name)
     }
 
     /// Records that a crash cut short, which hold a copy of the book's text.
@@ -93,6 +94,10 @@ struct PendingSave: Sendable {
         var files: [File] = []
         for entry in entries {
             guard let name = entry["path"] as? String, BookPath.isDocument(name) else { return nil }
+            if entry["keep"] as? Bool == true {
+                files.append(File(path: name, before: entry["before"] as? String, after: entry["before"] as? String, content: .keep))
+                continue
+            }
             var after: Data?
             if let text = entry["after"] as? String {
                 guard let data = Data(base64Encoded: text) else { return nil }

@@ -1,33 +1,11 @@
 import XCTest
 @testable import ImageFlowBook
 
-/// Which folder a book's state on this Mac belongs to: copies, moves, backups, and what Electron left.
+/// Which folder a book's state on this Mac belongs to: copies, moves, ids that come and go.
 final class BookHomeTests: BookTestCase {
-    private func id(_ folder: URL) throws -> String? { BookFormat.id(of: try Data(contentsOf: folder.appendingPathComponent("project.json"))) }
+    // MARK: - Copies
 
-    /// Opens and closes a book, and returns what was reported.
-    @discardableResult
-    private func visit(_ folder: URL) async throws -> [BookNotice] {
-        let session = try await open(folder)
-        await session.close()
-        return session.openNotices
-    }
-
-    private func copy(_ folder: URL, _ name: String) throws -> URL {
-        let copy = work.appendingPathComponent(name, isDirectory: true)
-        try FileManager.default.copyItem(at: folder, to: copy)
-        return copy
-    }
-
-    /// A mark in a state folder, to see where the state goes.
-    private func mark(_ id: String, _ text: String) throws { try write(text, try stateFolder(id), "mark") }
-    private func mark(_ id: String) -> String? { text(BookClaim.url(id, locations), "mark") }
-
-    private func names() throws -> [String] { try BookFiles.names(in: locations.books.path).filter { $0 != "claims.lock" }.sorted() }
-
-    // MARK: - One folder after another
-
-    func testAFinderCopyGetsItsOwnID() async throws {
+    func testAFinderCopyGetsItsOwnIDWithItsFirstSave() async throws {
         let folder = try makeBook()
         let first = Self.id
         let session = try await open(folder)
@@ -37,26 +15,139 @@ final class BookHomeTests: BookTestCase {
 
         // Also while the original is open.
         let other = try await open(duplicate)
-        XCTAssertEqual(other.openNotices, [.newID(previous: first, original: .at(folder))])
-        let second = try XCTUnwrap(try id(duplicate))
+        XCTAssertEqual(other.openNotices, [.newID(previous: first, original: folder)])
+        let (given, place) = (await other.bookID, await other.stateFolder)
+        let second = try XCTUnwrap(given)
         XCTAssertNotEqual(second, first)
         XCTAssertNil(mark(second))
-        XCTAssertEqual(other.stateFolder, BookClaim.url(second, locations))
-        // No edit, so nothing to undo and nothing to save.
-        let state = await other.current
+        XCTAssertEqual(place, BookClaim.url(second, locations))
+        var state = await other.current
         XCTAssertNil(state.history.undo)
         XCTAssertFalse(state.hasUnsavedEdits)
-        XCTAssertEqual(text(duplicate, "project.json"), Self.project("Before", id: second), "only the id changed")
+        try await other.save()
+        XCTAssertEqual(try contents(duplicate), before, "a book that is only looked at was written")
         await other.close()
+
+        // The next opening knows it, and says nothing again.
+        let visit = try await visit(duplicate)
+        XCTAssertEqual(visit.id, second)
+        XCTAssertEqual(visit.notices, [])
+
+        let again = try await open(duplicate)
+        try await edit(again, ["texts/intro.md": "Mine"])
+        _ = try await again.undo()
+        state = await again.current
+        XCTAssertFalse(state.hasUnsavedEdits, "the id is no edit")
+        _ = try await again.redo()
+        try await again.save()
+        XCTAssertEqual(text(duplicate, "project.json"), Self.project("Before", id: second), "only the id changed")
+        XCTAssertEqual(text(duplicate, "texts/intro.md"), "Mine")
+        await again.close()
         await session.close()
         XCTAssertEqual(try contents(folder), before)
-
         for (folder, expected) in [(duplicate, second), (folder, first)] {
-            let notices = try await visit(folder)
-            XCTAssertEqual(notices, [])
-            XCTAssertEqual(try id(folder), expected)
+            let visit = try await self.visit(folder)
+            XCTAssertEqual(visit.notices, [])
+            XCTAssertEqual(visit.id, expected)
         }
     }
+
+    /// A checkout or a restore brings the older `project.json` of a copy back, with the id of the original.
+    func testACopyWhoseFileGoesBackToTheOriginalsIDKeepsItsOwn() async throws {
+        let folder = try makeBook()
+        let first = Self.id
+        try await visit(folder)
+        let duplicate = try copy(folder, "Copy.imageflow")
+        let second = try await visit(duplicate).id
+        try await change(duplicate, "Mine")
+        try mark(second, "second")
+        for _ in 1...2 {
+            try write(Self.project("Older", id: first), duplicate, "project.json")
+            let visit = try await visit(duplicate)
+            XCTAssertEqual(visit.id, second)
+            XCTAssertEqual(mark(second), "second")
+            XCTAssertEqual(try names(), [first, second].sorted())
+        }
+        try await change(duplicate, "Mine again")
+        XCTAssertEqual(try id(duplicate), second)
+
+        // Of a third book, which it never came from: that is said once.
+        let third = try makeBook("Third.imageflow")
+        try await visit(third)
+        try write(Self.project("Older"), duplicate, "project.json")
+        for notices in [[BookNotice.idKept(second, found: Self.id)], []] {
+            let visit = try await visit(duplicate)
+            XCTAssertEqual(visit.id, second)
+            XCTAssertEqual(visit.notices, notices)
+        }
+        // And a copy of the copy does not take its place while its file has the wrong id.
+        try write(Self.project("Mine", id: second), try copy(duplicate, "Copy 2.imageflow"), "project.json")
+        let visit = try await visit(work.appendingPathComponent("Copy 2.imageflow"))
+        XCTAssertNotEqual(visit.id, second)
+        XCTAssertEqual(visit.notices, [.newID(previous: second, original: duplicate)])
+    }
+
+    /// A Finder copy of a duplicate that was never opened.
+    func testACopyOfACopyDoesNotTakeItsState() async throws {
+        let folder = try makeBook()
+        let session = try await open(folder)
+        try write("{\"photo:one\":{}}", try stateFolder(), "approvals.json")
+        let duplicate = work.appendingPathComponent("Duplicate.imageflow", isDirectory: true)
+        try await session.copy(to: duplicate)
+        await session.close()
+        let given = try XCTUnwrap(try id(duplicate))
+        let finder = try copy(duplicate, "Finder.imageflow")
+        let visit = try await visit(finder)
+        XCTAssertEqual(visit.notices, [.newID(previous: given, original: duplicate)])
+        let own = try await self.visit(duplicate)
+        XCTAssertEqual(own.id, given)
+        XCTAssertNil(own.question)
+        XCTAssertNotNil(text(try stateFolder(given), "approvals.json"))
+    }
+
+    /// Killed while `copy(to:)` was at work, or just after the copy had its name.
+    func testACopyThatWasCutShortIsRemoved() async throws {
+        let folder = try makeBook()
+        let session = try await open(folder)
+        let id = BookFiles.newName(), target = work.path + "/Copy.imageflow", staged = work.path + "/" + BookCopy.prefix + BookFiles.newName()
+        try FileManager.default.copyItem(atPath: folder.path, toPath: staged)
+        do {
+            let (_, lock) = try BookClaim.begin(id, at: target, in: staged, approvals: nil, locations)
+            // While it is at work nobody touches it.
+            try await visit(try makeBook("Other.imageflow"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: staged + "/project.json"))
+            withExtendedLifetime(lock) {}
+        }
+        try await visit(try makeBook("Third.imageflow"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged))
+        XCTAssertFalse(try names().contains(id))
+
+        try FileManager.default.copyItem(atPath: folder.path, toPath: staged)
+        _ = try BookClaim.begin(id, at: target, in: staged, approvals: nil, locations)
+        rename(staged, target)
+        try await visit(try makeBook("Fourth.imageflow"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: target))
+        XCTAssertNil(try XCTUnwrap(try home(id)).creating)
+        await session.close()
+    }
+
+    /// Two folders with one id cannot both find it free.
+    func testOpeningWaitsForAnotherOpening() async throws {
+        let folder = try makeBook()
+        try FileManager.default.createDirectory(at: locations.books, withIntermediateDirectories: true)
+        var turn: FileLock? = try FileLock(locations.books.path + "/claims.lock")
+        let done = Box(false)
+        let opening = Task { let session = try await self.open(folder); done.value = true; await session.close() }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertFalse(done.value)
+        XCTAssertEqual(try names(), [])
+        withExtendedLifetime(turn) {}
+        turn = nil
+        try await opening.value
+        XCTAssertEqual(try names(), [Self.id])
+    }
+
+    // MARK: - Moves
 
     func testARenamedBookKeepsItsState() async throws {
         let folder = try makeBook()
@@ -67,28 +158,30 @@ final class BookHomeTests: BookTestCase {
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         let moved = parent.appendingPathComponent("Renamed.imageflow", isDirectory: true)
         try FileManager.default.moveItem(at: folder, to: moved)
-        // A copy that is opened before the renamed original does not take its place where the volume can find a folder by
-        // its number. exFAT cannot; there the two change roles, and still share nothing.
-        if try fileSystem() != "exfat" {
-            let duplicate = try copy(moved, "Copy.imageflow")
-            let notices = try await visit(duplicate)
-            XCTAssertEqual(notices, [.newID(previous: first, original: .at(moved))])
+        // An older version of it that is opened before does not take its place.
+        let backup = try copy(moved, "Backup.imageflow")
+        try write(Self.project("Older"), backup, "project.json")
+        let other = try await visit(backup)
+        XCTAssertNotEqual(other.id, first)
+        if try findsFolders() {
+            XCTAssertEqual(other.notices, [.newID(previous: first, original: moved)])
+        } else {
+            XCTAssertEqual(other.question?.kind, .moved(lastSeen: folder, diskConnected: true))
         }
-        let notices = try await visit(moved)
-        XCTAssertEqual(notices, [])
-        XCTAssertEqual(try id(moved), first)
+        let visit = try await visit(moved)
+        XCTAssertEqual(visit.notices, [])
+        XCTAssertEqual(visit.id, first)
         XCTAssertEqual(mark(first), "first")
         XCTAssertEqual(try home(first)?.path, moved.path)
-    }
-
-    private func fileSystem() throws -> String {
-        var info = statfs()
-        guard statfs(work.path, &info) == 0 else { throw BookFiles.failure("Reading", work.path) }
-        return withUnsafePointer(to: &info.f_fstypename) { $0.withMemoryRebound(to: CChar.self, capacity: 16) { String(cString: $0) } }
+        // Now it is known where the original is, and there is nothing left to ask.
+        let again = try await self.visit(backup)
+        XCTAssertNil(again.question)
+        XCTAssertEqual(again.id, other.id)
     }
 
     /// Finder moves to another disk by copying and deleting: another folder with the same content, and the first is gone.
     func testABookMovedToAnotherDiskKeepsItsState() async throws {
+        guard try findsFolders() else { throw XCTSkip("the volume cannot say that a folder is gone") }
         let folder = try makeBook()
         let first = Self.id
         let session = try await open(folder)
@@ -100,75 +193,30 @@ final class BookHomeTests: BookTestCase {
         // The session was not closed in time, and holds the state.
         await assertThrows(.alreadyOpen) { try await self.open(moved) }
         await session.close()
-        let notices = try await visit(moved)
-        XCTAssertEqual(notices, [])
+        let visit = try await visit(moved)
+        XCTAssertEqual(visit.notices, [])
+        XCTAssertEqual(visit.question?.kind, .unseen, "nothing new to ask")
         XCTAssertEqual(mark(first), "first")
         XCTAssertEqual(try home(first)?.path, moved.path)
         XCTAssertEqual(try home(first)?.folder, try FolderIdentity(moved.path))
     }
 
-    /// The first is gone and this is another version: the same book, but its sync and history are of a later one.
-    func testABackupKeepsTheIDAndStartsWithNewState() async throws {
-        for change in ["project.json", "template/index.tsx"] {
-            let folder = try makeBook()
-            let first = Self.id
-            let backup = try copy(folder, "Backup.imageflow")
-            try write(change == "project.json" ? Self.project("Newer") : "export default 2;", folder, change)
-            try await visit(folder)
-            try mark(first, "first")
-            try FileManager.default.removeItem(at: folder)
-            // Restored to the same place, too.
-            try FileManager.default.moveItem(at: backup, to: folder)
-            let notices = try await visit(folder)
-            guard case .stateSetAside(let aside)? = notices.first, notices.count == 1 else { return XCTFail("\(notices)") }
-            XCTAssertEqual(text(aside, "mark"), "first", "the old state is kept")
-            XCTAssertNil(mark(first))
-            XCTAssertEqual(try id(folder), first)
-            let again = try await visit(folder)
-            XCTAssertEqual(again, [])
-            try FileManager.default.removeItem(at: folder)
-        }
+    /// The home follows a session that is told of a move to another disk, so that the old folder does not count when it returns.
+    func testTheStateBelongsToTheFolderTheSessionMovedTo() async throws {
+        let folder = try makeBook()
+        let session = try await open(folder)
+        let moved = try copy(folder, "Moved.imageflow")
+        let hidden = try copy(folder, "Hidden.imageflow")
+        try FileManager.default.removeItem(at: folder)
+        try await session.moved(to: moved, confirmed: try !findsFolders())
+        XCTAssertEqual(try home()?.folder, try FolderIdentity(moved.path))
+        await session.close()
+        XCTAssertEqual(try home()?.folder, try FolderIdentity(moved.path))
+        let visit = try await visit(hidden)
+        XCTAssertEqual(visit.notices, [.newID(previous: Self.id, original: moved)])
     }
 
-    /// Its disk is not connected. Whether this is that book, moved, cannot be known, so it is a copy.
-    func testACopyOfABookThatIsOfflineGetsItsOwnID() async throws {
-        let folder = try makeBook()
-        let first = Self.id
-        try await visit(folder)
-        try mark(first, "first")
-        let duplicate = try copy(folder, "Copy.imageflow")
-        var away = try XCTUnwrap(try home(first))
-        let here = away.folder
-        let hidden = work.appendingPathComponent("Offline.imageflow")
-        try FileManager.default.moveItem(at: folder, to: hidden)
-        for volume in ["00000000-1111-2222-3333-444444444444", nil] {
-            away.folder = FolderIdentity(volume: volume, inode: here.inode, birth: here.birth)
-            try away.write(try stateFolder(first).path)
-            try write(Self.project("Before", id: first), duplicate, "project.json")
-            let notices = try await visit(duplicate)
-            XCTAssertEqual(notices, [.newID(previous: first, original: .offline(folder))])
-            XCTAssertNotEqual(try id(duplicate), first)
-        }
-        // The disk is back: the original is what it was.
-        away.folder = here
-        try away.write(try stateFolder(first).path)
-        try FileManager.default.moveItem(at: hidden, to: folder)
-        let notices = try await visit(folder)
-        XCTAssertEqual(notices, [])
-        XCTAssertEqual(mark(first), "first")
-    }
-
-    /// The first time a `bookId` is seen on a Mac, as for a book that sync or a person brought: it keeps it.
-    func testAReceivedBookKeepsItsIDAndClaimsNothing() async throws {
-        let folder = try makeBook()
-        let approvals = try XCTUnwrap(locations.electronApprovals)
-        try FileManager.default.createDirectory(at: approvals, withIntermediateDirectories: true)
-        try write("{\"trust:book\":{\"path\":\"trusted\"}}", approvals, "volume-00000000-1111-2222-3333-444444444444-5-6.json")
-        let notices = try await visit(folder)
-        XCTAssertEqual(notices, [])
-        XCTAssertEqual(try id(folder), Self.id)
-        XCTAssertNil(text(try stateFolder(), "approvals.json"))
-    }
+    // MARK: - Ids
 
     /// The home folder has become another book, so the id is free again.
     func testAnIDWhoseFolderBecameAnotherBookIsFree() async throws {
@@ -179,25 +227,28 @@ final class BookHomeTests: BookTestCase {
         let other = UUID().uuidString.lowercased()
         try write(Self.project("Another", id: other), folder, "project.json")
         try await visit(folder)
-        XCTAssertEqual(try id(folder), other)
-        let notices = try await visit(moved)
-        XCTAssertEqual(notices, [])
-        XCTAssertEqual(try id(moved), first)
+        let visit = try await visit(moved)
+        XCTAssertEqual(visit.notices, [])
+        XCTAssertEqual(visit.id, first)
     }
 
-    // MARK: - Books without an id
-
-    func testAnOlderBookGetsAnIDThatUndoDoesNotTake() async throws {
+    func testAnOlderBookGetsAnIDWithItsFirstSaveThatUndoDoesNotTake() async throws {
         let folder = try makeBook()
         try write(Self.project("Before", id: nil), folder, "project.json")
-        let reader = try await open(folder, access: .readOnly)
-        await reader.close()
-        XCTAssertNil(try id(folder))
+        let before = try contents(folder)
+        for _ in 1...2 { try await visit(folder) }
+        XCTAssertEqual(try contents(folder), before, "a book that is only looked at was written")
+        XCTAssertEqual(try names().count, 1)
         let session = try await open(folder)
-        let given = try XCTUnwrap(try id(folder))
-        XCTAssertEqual(session.openNotices, [])
+        let own = await session.bookID
+        let given = try XCTUnwrap(own)
+        XCTAssertEqual(try names(), [given])
+        // Also with an edit that does not touch the file.
+        try await edit(session, ["texts/intro.md": "Edited"])
+        try await session.save()
         XCTAssertEqual(text(folder, "project.json"), Self.project("Before", id: given))
         try await edit(session, ["project.json": Self.project("After", id: nil)])
+        _ = try await session.undo()
         _ = try await session.undo()
         let nothing = try await session.undo()
         XCTAssertNil(nothing)
@@ -208,9 +259,40 @@ final class BookHomeTests: BookTestCase {
         // Taken away while the book is closed, as by an older version from git: it is still that book.
         try mark(given, "given")
         try write(Self.project("Older", id: nil), folder, "project.json")
-        try await visit(folder)
-        XCTAssertEqual(try id(folder), given)
+        let visit = try await visit(folder)
+        XCTAssertEqual(visit.id, given)
         XCTAssertEqual(mark(given), "given")
+    }
+
+    /// In a synced folder another Mac was first to save the book, and gave it an id. Both then have that one.
+    func testAnIDFromAnotherMacIsTakenBeforeTheFirstSave() async throws {
+        for open in [false, true] {
+            let folder = try makeBook("Open \(open).imageflow")
+            try write(Self.project("Before", id: nil), folder, "project.json")
+            let theirs = Self.id
+            let first = try await visit(folder).id
+            try mark(first, "state")
+            if open {
+                let session = try await self.open(folder)
+                try await edit(session, ["project.json": Self.project("Mine", id: nil)])
+                try write(Self.project("Before", id: theirs), folder, "project.json")
+                await session.checkOutside()
+                let (id, state) = (await session.bookID, await session.current)
+                XCTAssertEqual(id, theirs)
+                XCTAssertNil(state.outsideChange, "an id is no conflict")
+                XCTAssertTrue(state.hasUnsavedEdits)
+                try await session.save()
+                XCTAssertEqual(text(folder, "project.json"), Self.project("Mine", id: theirs))
+                await session.close()
+            } else {
+                try write(Self.project("Before", id: theirs), folder, "project.json")
+            }
+            let visit = try await visit(folder)
+            XCTAssertEqual(visit.id, theirs)
+            XCTAssertNil(visit.question)
+            XCTAssertEqual(mark(theirs), "state")
+            XCTAssertFalse(try names().contains(first))
+        }
     }
 
     func testAnIDThatIsNoneIsRefused() async throws {
@@ -223,135 +305,65 @@ final class BookHomeTests: BookTestCase {
         // The same id, however it is written.
         try write(Self.project("Before", id: Self.id.uppercased()), folder, "project.json")
         try await visit(folder)
+        try await change(folder, "Edited")
         XCTAssertEqual(text(folder, "project.json"), Self.project("Before", id: Self.id.uppercased()))
         XCTAssertEqual(try names(), [Self.id])
     }
 
-    // MARK: - What Electron left
+    // MARK: - Folders that cannot be written
 
-    private let line = "{\"version\":1,\"checkpoint\":\"one\"}\n"
-
-    /// History, a sync record with its companions, approvals, and what is not taken over.
-    private func leaveState(_ folder: URL, syncedAs id: String?, approvals: String = "{\"photo:one\":{\"path\":\"/x/one.jpg\"},\"trust:book\":{\"path\":\"trusted\"}}") throws -> URL {
-        let state = try electronFolder(folder)
-        for name in ["history", "sync/staged"] { try FileManager.default.createDirectory(at: state.appendingPathComponent(name), withIntermediateDirectories: true) }
-        try write(line, state, "history/ledger.jsonl")
-        let synced = id.map { ",\"lastSynced\":{\"commitId\":\"c\",\"bookId\":\"\($0)\"}" } ?? ""
-        try write("{\"version\":1, \"remoteId\":\"r\"\(synced)}\n", state, "sync/sync.json")
-        try write("{\"version\":1,\"record\":\"digest\"}\n", state, "sync/sync-marks.json")
-        try write("{\"version\":1}\n", state, "sync/sync-cover.json")
-        try write("x", state, "sync/staged/blob")
-        try write("{}", state, "writer.lock")
-        let access = try XCTUnwrap(locations.electronApprovals)
-        try FileManager.default.createDirectory(at: access, withIntermediateDirectories: true)
-        try write(approvals, access, try FolderIdentity.electronKey(of: folder.path) + ".json")
-        return state
-    }
-
-    private static let taken = ["history/ledger.jsonl", "sync/sync.json", "sync/sync-marks.json", "sync/sync-cover.json"]
-
-    func testElectronsStateIsTakenOverOnce() async throws {
-        let folder = try makeBook()
-        let old = try leaveState(folder, syncedAs: Self.id)
-        let (before, access) = (try contents(old), try contents(locations.electronApprovals!))
-        for round in 1...2 {
-            try await visit(folder)
-            let state = try stateFolder()
-            for name in Self.taken where round == 1 || name != Self.taken[0] { XCTAssertEqual(text(state, name), text(old, name), name) }
-            XCTAssertEqual(try contents(state).keys.sorted(), (Self.taken + ["approvals.json", "home.json", "writer.lock"]).sorted())
-            XCTAssertEqual(text(state, "approvals.json"), text(locations.electronApprovals!, try FolderIdentity.electronKey(of: folder.path) + ".json"))
-            // The second opening does not bring the old state back over the new.
-            try write(line + line, state, Self.taken[0])
+    func testABookThatCannotBeWrittenSaysSoAndOpensReadOnly() async throws {
+        guard try keepsPermissions() else { throw XCTSkip("the volume keeps no permissions") }
+        let original = try makeBook()
+        try await visit(original)
+        let copied = try copy(original, "Copy.imageflow")
+        let old = try makeBook("Old.imageflow")
+        try write(Self.project("Before", id: nil), old, "project.json")
+        let known = try names()
+        for folder in [original, copied, old] {
+            chmod(folder.path, 0o555)
+            defer { chmod(folder.path, 0o755) }
+            await assertThrows(.notWritable(folder.lastPathComponent)) { try await self.open(folder) }
+            XCTAssertEqual(try names(), known, "a failed opening left state")
+            let session = try await open(folder, access: .readOnly)
+            let project = await session.current.snapshot.project
+            XCTAssertFalse(project.isEmpty)
+            await session.close()
         }
-        XCTAssertEqual(text(try stateFolder(), Self.taken[0]), line + line)
-        XCTAssertEqual(try contents(old), before, "Electron's folder was changed")
-        XCTAssertEqual(try contents(locations.electronApprovals!), access)
+        // Locked in Finder, and a folder of texts that is not the user's.
+        chflags(original.path + "/project.json", UInt32(UF_IMMUTABLE))
+        await assertThrows(.notWritable("project.json")) { try await self.open(original) }
+        chflags(original.path + "/project.json", 0)
+        chmod(original.path + "/texts", 0o555)
+        await assertThrows(.notWritable("texts")) { try await self.open(original) }
+        chmod(original.path + "/texts", 0o755)
+        // While it is open.
+        let session = try await open(original)
+        try await edit(session, ["project.json": Self.project("Edited")])
+        chmod(original.path, 0o555)
+        await assertThrows(.notWritable(original.lastPathComponent)) { try await session.save() }
+        chmod(original.path, 0o755)
+        try await session.save()
+        await session.close()
     }
 
-    /// Stopped anywhere, the next opening ends the same way: one state folder, complete, under the id the book has.
-    func testTakingOverCanBeInterruptedAnywhere() async throws {
-        enum Kind: CaseIterable { case same, noID, copy }
-        for kind in Kind.allCases {
-            var stops = 0
-            for stop in 0... {
-                try? FileManager.default.removeItem(at: locations.books)
-                let folder = try makeBook("\(kind)-\(stop).imageflow")
-                let first = Self.id
-                var book = folder
-                if kind == .noID { try write(Self.project("Before", id: nil), folder, "project.json") }
-                if kind == .copy {
-                    try await visit(folder)
-                    book = try copy(folder, "\(kind)-\(stop)-copy.imageflow")
-                }
-                _ = try leaveState(book, syncedAs: kind == .noID ? nil : first)
-                let count = Box(0)
-                var claim = BookClaim(book.path, locations) { _ in
-                    defer { count.value += 1 }
-                    if count.value == stop { throw Injected() }
-                }
-                var stopped = false
-                // An error at the write of the project undoes it. A crash does not, which the copy of the store's folder shows.
-                do { _ = try claim.settle() } catch is Injected { stopped = true }
-                if stopped {
-                    let session = try await open(book)
-                    await session.close()
-                }
-                let id = try XCTUnwrap(try id(book)), state = try stateFolder(id)
-                XCTAssertEqual(id == first, kind == .same, "\(kind) \(stop)")
-                XCTAssertEqual(text(state, "history/ledger.jsonl"), line)
-                XCTAssertNotNil(text(state, "approvals.json"))
-                XCTAssertEqual(text(state, "sync/sync.json") != nil, kind != .copy, "a copy does not go on with the sync of the original")
-                XCTAssertEqual(try home(id)?.folder, try FolderIdentity(book.path))
-                XCTAssertEqual(try names(), kind == .copy ? [first, id].sorted() : [id], "\(kind) \(stop)")
-                XCTAssertEqual(try contents(book).keys.filter { $0.contains(".tmp") }, [])
-                if !stopped { stops = stop; break }
-            }
-            XCTAssertGreaterThanOrEqual(stops, kind == .same ? 3 : 7)
+    // MARK: - Clones
+
+    /// A disk that was restored or cloned has the folder with the same numbers, in an older version.
+    func testAnOlderVersionInTheSameFolderIsReported() async throws {
+        let folder = try makeBook()
+        try await visit(folder)
+        var home = try XCTUnwrap(try home())
+        (home.content, home.changed) = ("later", home.changed + 1_000_000_000)
+        try home.write(try stateFolder().path)
+        for notices in [[BookNotice.olderBook], []] {
+            let visit = try await visit(folder)
+            XCTAssertEqual(visit.notices, notices)
+            XCTAssertEqual(visit.id, Self.id)
         }
-    }
-
-    /// Killed after the book has its new id, before its state has its name.
-    func testStateThatWaitsForItsNameIsUsed() async throws {
-        let folder = try makeBook()
-        try await visit(folder)
-        try mark(Self.id, "first")
-        try write("half", try stateFolder("new-" + UUID().uuidString.lowercased()), "mark")
-        rename(try stateFolder().path, locations.books.path + "/new-" + Self.id)
-        try await visit(folder)
-        XCTAssertEqual(mark(Self.id), "first")
-        XCTAssertEqual(try names(), [Self.id], "what was never complete is removed")
-    }
-
-    /// In Electron a copy and its original each had state of their own under one id. The one that syncs under it keeps it,
-    /// also when the copy is opened first.
-    func testACopyOpenedFirstDoesNotTakeTheIDOfTheSyncedBook() async throws {
-        guard try fileSystem() != "exfat" else { throw XCTSkip("exFAT cannot say whether the other folder exists") }
-        let folder = try makeBook()
-        let first = Self.id
-        _ = try leaveState(folder, syncedAs: first)
-        let duplicate = try copy(folder, "Copy.imageflow")
-        let notices = try await visit(duplicate)
-        XCTAssertEqual(notices, [.newID(previous: first, original: .at(folder))])
-        XCTAssertNotEqual(try id(duplicate), first)
-        let own = try await visit(folder)
-        XCTAssertEqual(own, [])
-        XCTAssertEqual(try id(folder), first)
-        XCTAssertNotNil(text(try stateFolder(first), "sync/sync.json"))
-    }
-
-    /// Before the volume's UUID, Electron used the device number, which changes with a restart. Entries that contradict
-    /// each other allow nothing.
-    func testOlderApprovalsAreMerged() async throws {
-        let folder = try makeBook()
-        guard FolderIdentity.volume(folder.path) != nil else { throw XCTSkip("a volume without a UUID") }
-        let access = try XCTUnwrap(locations.electronApprovals), identity = try FolderIdentity(folder.path)
-        try FileManager.default.createDirectory(at: access, withIntermediateDirectories: true)
-        let end = "-\(identity.inode)-\(identity.birth).json"
-        try write("{\"photo:a\":{\"path\":\"/a\"},\"photo:b\":{\"path\":\"/b\"}}", access, "16777234" + end)
-        try write("{\"photo:b\":{\"path\":\"/other\"},\"photo:c\":{\"path\":\"/c\"}}", access, "16777235" + end)
-        try write("{\"photo:d\":{\"path\":\"/d\"}}", access, "16777234-\(identity.inode)-1.json")
-        try write("damaged", access, "16777236" + end)
-        try await visit(folder)
-        XCTAssertEqual(text(try stateFolder(), "approvals.json"), "{\"photo:a\":{\"path\":\"/a\"},\"photo:c\":{\"path\":\"/c\"}}")
+        // A change while the book was closed is nothing special.
+        try write(Self.project("Changed"), folder, "project.json")
+        let visit = try await visit(folder)
+        XCTAssertEqual(visit.notices, [])
     }
 }
