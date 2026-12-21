@@ -90,7 +90,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
     /// The book's format from the Book settings' Format selector (Electron's changeFormat): queued like any other
     /// edit, so the live editor finishes first; a choice that could not run shows the format the book still has.
     private func commitFormat(_ format: String) {
-        guard !busy, !book.inspector.busy, !book.coordinator.isClosing, let state,
+        guard book.acceptsEdits, !busy, !book.inspector.busy, let state,
               state.ids.indices.contains(book.requested) else {
             list.bookSettings.revert()
             NSSound.beep()
@@ -106,7 +106,7 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
     /// A book setting from the sidebar's Book settings section: the inspector's own parameter edit, whose scope
     /// is the document, so it saves as one undoable step exactly as the inspector's does.
     private func commitBookSetting(_ key: String, _ value: ParameterValue) {
-        guard !busy, !book.inspector.busy, !book.coordinator.isClosing, book.inspector.inspectorSheet != nil else {
+        guard book.acceptsEdits, !busy, !book.inspector.busy, book.inspector.inspectorSheet != nil else {
             // A commit that could not run must not keep showing the value nothing took.
             list.bookSettings.revert()
             NSSound.beep()
@@ -332,11 +332,21 @@ final class SidebarController: NSObject, NSSplitViewDelegate, NSMenuItemValidati
     }
 
     func perform(_ op: String, sheet: Int, target: Int? = nil) {
-        guard !busy, let state, state.ids.indices.contains(sheet), state.ids.indices.contains(target ?? sheet) else { return }
+        guard book.acceptsEdits, !busy, let state, state.ids.indices.contains(sheet), state.ids.indices.contains(target ?? sheet) else { return }
         edit = Edit(op: op, sheet: sheet, target: target ?? sheet, spread: state.ids[sheet])
         book.cancelSettling()
         sync()
         book.advance()
+    }
+
+    /// An edit of the sidebar that has not been sent, as the window tells of it when the service ends; one the service
+    /// holds (`sending` is a sidebar command) is told with that request instead.
+    func waitingLoss(sending operation: DocumentCoordinator.Operation?) -> LostRequest<ParameterValue>? {
+        guard let edit, DocumentCoordinator.Operation.heldBack(by: [.sidebar], whileSending: operation) else { return nil }
+        let names = ["move": "Move Spread", "swap": "Swap Pages", "undo": "Undo", "redo": "Redo", "add": "Add Spread",
+                     "duplicate": "Duplicate Spread", "delete": "Delete Spread", "start": "Move Spread to Start",
+                     "end": "Move Spread to End", "format": "The format change"]
+        return .notSent((names[edit.op] ?? "Your last change to the spreads") + " was not applied")
     }
 
     func sendEdit() {

@@ -15,7 +15,7 @@
 import { z } from 'zod';
 
 /** Raise it when a message changes in a way the other side of an older build would not understand. */
-export const protocolVersion = 4;
+export const protocolVersion = 5;
 
 /** The types that have a name of their own, which the generated code gives them too. */
 const types = z.registry<{ id: string }>();
@@ -252,6 +252,8 @@ const bookInfo = named('BookInfo', z.object({
   hasCover: boolean,
   /** The service edits the user's book where it is, not a disposable copy. */
   editsInPlace: boolean.optional(),
+  /** What the editor page keys its text backups by (`summary.viewKey`): it stays with the book when the folder moves. */
+  draftKey: string.optional(),
   formatLabel: string.optional(),
   sheetWidthMM: number.optional(),
   sheetHeightMM: number.optional(),

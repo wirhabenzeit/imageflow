@@ -3,7 +3,7 @@
 import Foundation
 
 enum ServiceProtocol {
-    static let version = 4
+    static let version = 5
 }
 
 struct BookHistory: Codable, Equatable {
@@ -260,6 +260,7 @@ struct BookInfo: Codable, Equatable {
     let title: String
     let hasCover: Bool
     var editsInPlace: Bool? = nil
+    var draftKey: String? = nil
     var formatLabel: String? = nil
     var sheetWidthMM: Double? = nil
     var sheetHeightMM: Double? = nil

@@ -56,11 +56,13 @@ struct EditBarState: Codable, Equatable {
     var attached: [String]
     /// Text: the formatting buttons.
     var buttons: [EditBarButton]
+    /// Text: what is typed in the field so far, which the app keeps if the document service ends before the page saves it.
+    var draft: EditBarDraft?
 
     init(kind: Kind = .none, version: Int = 0, label: String = "", zoom: Double = 1, minZoom: Double = 1, maxZoom: Double = 1,
          ppi: Int? = nil, resolutionStatus: ResolutionStatus = .ok, canReset: Bool = false, canTurn: Bool = false,
          canRemove: Bool = false, frame: EditBarRect? = nil, spread: String? = nil, page: String? = nil, box: String? = nil,
-         attached: [String] = [], buttons: [EditBarButton] = []) {
+         attached: [String] = [], buttons: [EditBarButton] = [], draft: EditBarDraft? = nil) {
         self.kind = kind
         self.version = version
         self.label = label
@@ -78,6 +80,7 @@ struct EditBarState: Codable, Equatable {
         self.box = box
         self.attached = attached
         self.buttons = buttons
+        self.draft = draft
     }
 
     /// Only `kind` is always present; each editor sends the fields it has.
@@ -100,6 +103,8 @@ struct EditBarState: Codable, Equatable {
         box = try container.decodeIfPresent(String.self, forKey: .box)
         attached = try container.decodeIfPresent([String].self, forKey: .attached) ?? []
         buttons = try container.decodeIfPresent([EditBarButton].self, forKey: .buttons) ?? []
+        // A draft the app cannot read is no draft: the bar still shows.
+        draft = try? container.decodeIfPresent(EditBarDraft.self, forKey: .draft)
     }
 
     /// No editor is open: the bar is hidden.
@@ -125,6 +130,15 @@ struct EditBarState: Codable, Equatable {
         copy.version = version
         return self == copy
     }
+}
+
+/// The text typed into an open inline editor, as the page backs it up (src/inline-draft.ts): the field it belongs to
+/// (the page's backup key), the editor session that typed it, the text and the text the field had when it opened.
+struct EditBarDraft: Codable, Equatable {
+    var field: String
+    var session: String
+    var text: String
+    var before: String
 }
 
 /// One formatting button of the text bar (Bold, Italic, Strikethrough).

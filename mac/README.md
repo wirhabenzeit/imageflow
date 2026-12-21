@@ -105,6 +105,7 @@ node mac/checks/import.mjs
 node mac/checks/sidebar.mjs
 node mac/checks/previews.mjs
 node mac/checks/broken-template.mjs
+node mac/checks/service-restart.mjs
 ```
 
 CEF uses off-screen rendering for the live editor by default. Add `IMAGEFLOW_OSR_SOFTWARE=1` to
@@ -201,6 +202,67 @@ book are watched where they are; photos of Apple Photos and Lightroom Classic ar
   IDs.
 - A sheet edit chosen before the manifests changed outside is refused ("The book changed…"), since its sheet index
   may name another sheet now. Undo and Redo start over, as in Electron.
+
+## When the document service stops
+
+A document service that ends by itself (a crash, a memory kill, a signal) no longer ends the window. The window starts a
+new service, opens the same book in it and carries on, in the same window and on the same sheet:
+
+```
+running ──service ends──▶ reconnecting ──book open again──▶ running   (a notice says what the crash cost)
+   ▲                         │  ▲ the service ends again, or the book cannot be opened
+   └──── Try Again ──── stopped ◀┘   (3 deaths within a minute, or the reopen is refused)
+```
+
+- **While it reconnects** a banner over the canvas says so and nothing takes an edit: the Inspector, sidebar, import,
+  repair, export and Undo/Redo refuse (`acceptsEdits`), and every request that was waiting on the dead service has
+  failed, so no control stays busy. The sidebar, previews and canvas stay as they were.
+- **The book** comes back through a normal open: a save the dead service had begun is recovered from its journal, and
+  its writer lock is taken over. A book edited in place keeps what was saved; a disposable copy (no `--edit`) starts over
+  from the starter book, and the notice says so.
+- **Text in an open inline editor** is read from the editor's page before it is taken down. If the field still holds what
+  the text started from, the text is saved as an ordinary change of that field; if the service saved it first, nothing is
+  done; otherwise (the field changed, is gone, or is a caption) it is kept and the field offers it through its own
+  recovery (`src/inline-draft.ts`). A temporary copy cannot offer it again, so there the notice shows the text itself.
+  **What was entered into a field** of the Inspector, the book settings or the selected photo and not yet committed (a
+  text being typed, a number, a colour waiting for its pause) is read before the focus moves (which would commit it into a
+  window that takes no edit) and treated like a request in flight; a selected photo's field is named, not applied. An
+  open **crop editor** is named in the notice: what was changed in it is not saved. A save that was out when the service
+  ended is mentioned only when the page cannot say whether anything was open in it.
+- **The request in flight, and edits waiting behind it,** are never sent again blindly. A parameter set from the Inspector
+  (in flight, waiting behind the live editor's save, or typed) is sent again only if the reopened book still holds the old
+  value, and only if the book and the sheet are still as they were when that was read; if the service refuses it, the
+  notice gives the service's own reason. A text that went into no field is never lost: the whole is kept as a draft where
+  the field's editor can offer it, and the notice shows it shortened with a **Copy Text** button for the whole. Anything else the service may have carried out (a save, an import, a structural edit) is told as "may not have been
+  applied". An edit the window held back (Duplicate Spread, an import or repair waiting behind the save, a layout switch) was
+  never sent, and the notice says it "was not applied". A request for a change that comes while the window reconnects says
+  so in the status bar instead of doing nothing.
+- **Undo and Redo** start over, as after a change from outside: the history lived in the service.
+- **Stopped.** After three deaths within a minute, or when the book cannot be opened again (a writer lock that is stuck,
+  say, whose message is shown), the window stops with the reason and two buttons: "Try Again" and "Close Book".
+- **Quit and close** work in every state, also while reconnecting, and leave no process behind.
+
+The editor page's backup of typed text lives in `localStorage` of a loopback origin with a random port, in a CEF cache that
+is new for each app run (it is not made persistent), so neither a new service nor a relaunch ever found it. The app now
+mirrors the page's copy into a file of its own while a text editor is open, after each save (also while the window closes,
+so a saved text's backup goes) and when the editor is taken down, and puts it into each new editor page before the editor
+is shown, so the page's own recovery offers it. There is one file per book,
+`~/Library/Application Support/<bundle id>/inline-drafts/<hash of the page's key for the book>.json` (the key is the one the
+page files the book's drafts under, which the service reports as `BookInfo.draftKey`, so a renamed or moved book keeps its
+drafts), written whole and moved into place (mode 0600), so two running apps never overwrite each other's; only the open
+book's backups go into its page. The file goes with its last draft, and files nothing was saved to for 30 days are removed
+when a book opens. A temporary copy keeps its file in its work folder. A run
+under the test control (`IMAGEFLOW_TEST_CONTROL=1`) keeps the folder under its `--work` folder instead
+(`IMAGEFLOW_DRAFT_STORE` names another). Electron is unchanged: only the native shell reads the bar's `draft` field.
+
+`ServiceRestart.swift` holds the decisions (restart or stop, the request in flight, the rescued text, the draft store),
+`BookWindowController+Restart.swift` carries them out, and `ServiceRestartTests` in `mac/Tests/DocumentTests` runs them without a
+window. `checks/service-restart.mjs` ends the service of its own app run by pid (or through the test control, in the same
+turn as an edit that waits behind the save): idle, with text typed into the Heading editor or an Inspector field, with a
+change, a Duplicate Spread or an import waiting, with a crop editor open, twice in a row while the book opens, three
+times in a minute, and while reconnecting, and holds that the book is usable again, the text saved or offered, the notice
+names what was not applied, the next change is saved, Undo is off, and no process is left. It also ends the whole
+app with text typed and holds that the next run's editor offers it. It is not in the PR checks.
 
 ## How the pieces work together
 

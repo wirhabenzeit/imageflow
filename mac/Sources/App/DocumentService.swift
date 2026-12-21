@@ -18,6 +18,10 @@ final class DocumentService {
     /// browser of its own.
     let pages: HiddenPageHost?
     var hostsHiddenPages: Bool { pages != nil }
+    /// The process is still there (a service whose output ended may not be gone yet).
+    var isRunning: Bool { process.isRunning }
+    /// The service's process ID, for the window checks that end it.
+    var processID: Int32 { process.processIdentifier }
 
     init(node: URL, script: URL, directory: URL, pages: HiddenPageHost?) {
         self.pages = pages
@@ -100,7 +104,7 @@ final class DocumentService {
             }
             // No reply can come any more: whatever still waits for one hears that, before the window does.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.pages?.closeAll() } }
-            let message = "The document service stopped."
+            let message = ServiceFailure.stoppedMessage
             let failed = channel.fail(waiting: message)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -122,6 +126,17 @@ final class DocumentService {
 
     func cancel(_ id: Int) {
         channel.cancel(id)
+    }
+
+    /// Waits until the process is gone, for at most `timeout`; one that is not by then is ended. A new service starts
+    /// only after the old one has released the book's writer lock, which its exit does.
+    func waitForExit(timeout: Duration = .seconds(3)) async {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while process.isRunning, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(25)) }
+        guard process.isRunning else { return }
+        process.terminate()
+        for _ in 0..<40 where process.isRunning { try? await Task.sleep(for: .milliseconds(25)) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
     }
 
     /// Closing stdin ends the service, which releases a book it edits in place or deletes its disposable copy. A worker that ignores that is

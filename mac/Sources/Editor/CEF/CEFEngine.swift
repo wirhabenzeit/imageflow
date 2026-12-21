@@ -19,6 +19,11 @@ final class CEFEngine: EditorEngine {
         return IFCreateBrowser(frame, url) { rule.allows($0, isMainFrame: $1) }
     }
 
+    func closeEditorView(_ view: NSView) {
+        IFCloseBrowser(view)
+        view.removeFromSuperview()
+    }
+
     func click(_ view: NSView, at point: CGPoint) {
         // Replaying a click from a preview bypasses NSView.mouseDown. Give the
         // surface keyboard focus as well as sending the click to Chromium.

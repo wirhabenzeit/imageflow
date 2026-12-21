@@ -68,6 +68,10 @@ struct DocumentCoordinator {
     private(set) var ready = false
     /// The document service stopped unexpectedly (or while draining an unexpected failure).
     private(set) var failed = false
+    /// The service ended unexpectedly and the window is starting another and opening the book again: no sheet opens and
+    /// no edit goes out until `resumeAfterReconnect`. Selections still only update `requested`, which the reopened book
+    /// is shown at.
+    private(set) var reconnecting = false
     /// The window is closing: finish active edits and drain queued edits, but never open another sheet.
     private(set) var closing = false
     /// The coordinator has drained edits and emitted `.stopService`.
@@ -90,6 +94,9 @@ struct DocumentCoordinator {
 
     var isClosing: Bool { closing }
     var isFailed: Bool { failed }
+    /// The window takes an edit now: the service is up with the book open, and nothing is closing or starting over.
+    /// Everything that begins an edit asks this first, so none is accepted that no service can answer.
+    var acceptsEdits: Bool { ready && !failed && !closing && !reconnecting }
     var isDrained: Bool { closeServiceRequested }
 
     /// The value the window exposes as `pending` so previews, clicks and tests wait during a capture too.
@@ -122,7 +129,7 @@ struct DocumentCoordinator {
     /// reply calls this again.
     mutating func advance(sidebarBusy: Bool, layoutBusy: Bool = false) -> [Effect] {
         if closing { return closingEffects(sidebarBusy: sidebarBusy, layoutBusy: layoutBusy) }
-        guard ready, !failed, pending == nil, !capturing else { return [] }
+        guard ready, !failed, pending == nil, !capturing, !reconnecting else { return [] }
         // After a failed open wait for a new selection; after a failed finish only a new selection or a new
         // edit (sidebar or layout switch) retries the save.
         if awaitingSelection && !sidebarBusy && !layoutBusy && !bookChangeQueued { return [] }
@@ -279,15 +286,20 @@ struct DocumentCoordinator {
         return advance(sidebarBusy: sidebarBusy, layoutBusy: layoutBusy)
     }
 
-    /// The document service stopped. Before closing this is a fatal error for the window; during an expected
-    /// orderly stop (after `.stopService`) it is silent.
-    mutating func serviceStopped(message: String, sidebarBusy: Bool, layoutBusy: Bool = false) -> [Effect] {
+    /// The document service stopped. Before closing this is a fatal error for the window unless `restarting`: the window
+    /// then waits for a new service (`reconnecting`) and the selection stays; during an expected orderly stop (after
+    /// `.stopService`) it is silent.
+    mutating func serviceStopped(message: String, sidebarBusy: Bool, layoutBusy: Bool = false,
+                                 restarting: Bool = false) -> [Effect] {
         let expectedStop = closing && closeServiceRequested
         failed = true
         ready = false
         pending = nil
         capturing = false
         active = nil
+        bookChangeQueued = false
+        bookLoading = false
+        reconnecting = restarting && !closing
         if expectedStop { return [] }
         var effects: [Effect] = [.report(message)]
         if sidebarBusy { effects.append(.failSidebar(message)) }
@@ -296,6 +308,28 @@ struct DocumentCoordinator {
             effects += advance(sidebarBusy: false)
         }
         return effects
+    }
+
+    /// The book is open again after a restart and the window is rebuilt from it: sheets open and edits go out again,
+    /// starting with the sheet the user had selected.
+    mutating func resumeAfterReconnect(sidebarBusy: Bool, layoutBusy: Bool = false) -> [Effect] {
+        reconnecting = false
+        awaitingSelection = false
+        return advance(sidebarBusy: sidebarBusy, layoutBusy: layoutBusy)
+    }
+
+    /// The window gives up on a new service: it stays as it is, with the service failed, until it is told to try again.
+    mutating func reconnectAbandoned() {
+        reconnecting = false
+        ready = false
+        failed = true
+    }
+
+    /// "Try Again": the window waits for another new service.
+    mutating func reconnectResumed() {
+        reconnecting = true
+        ready = false
+        failed = true
     }
 
     /// Starts an orderly close: finish the live editor, drain a queued edit (sidebar or layout switch), then

@@ -8,7 +8,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .target(name: "ImageFlowCanvas", path: "Sources", sources: ["Protocol", "Canvas", "Sidebar", "Assets", "Inspector"]),
-        .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["DocumentCoordinator.swift"]),
+        .target(name: "ImageFlowDocument", path: "Sources/App", sources: ["DocumentCoordinator.swift", "ServiceRestart.swift"]),
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowCanvas"], path: "Tests/CanvasTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),

@@ -18,7 +18,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { assetTypes, containedPath, importIntoProject, importProvidedPhotos, loadProject, projectSummary, renderData } from '../../desktop/project';
 import type { OpenProject } from '../../desktop/project';
@@ -2168,6 +2168,8 @@ async function openBook(host: BookHost, { dist = join(root, 'dist'), book: copie
       title: book.project.title || basename(book.folder),
       hasCover: !!book.project.cover,
       editsInPlace: workspace?.mode === 'persistent',
+      // As `projectSummary` names the book to the editor page, whose text backups are kept under it.
+      draftKey: book.viewKey ?? createHash('sha256').update(book.folder).digest('hex'),
     };
     try {
       const { info: template } = await loadTemplateInfo(book);

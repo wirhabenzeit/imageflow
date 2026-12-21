@@ -111,6 +111,8 @@ final class BookJobs {
         switch result {
         case .success(let value): reply = value
         case .failure(let failure):
+            // A service that ended under the export: the restarted window says so in its notice.
+            if failure.isServiceStop { book.noteForRestart("The PDF export was interrupted. Export again when the book is open.") }
             finish("Export failed: \(failure.message)", alert: failure.message)
             return
         }
