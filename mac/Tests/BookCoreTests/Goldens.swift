@@ -25,18 +25,19 @@ struct Golden {
         try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.path < $1.path }
     }
 
-    /// The edits of every book: a folder with `book.json`, which all its cases start from, and a file of cases per command.
-    static func edits() throws -> [EditGoldens] {
+    /// The edits or the merges of every book.
+    static func books(_ kind: BookGoldens.Kind) throws -> [BookGoldens] {
         try folders.flatMap { folder in
-            let edits = folder.appendingPathComponent("edits")
-            return FileManager.default.fileExists(atPath: edits.path) ? try contents(edits).map { try self.edits($0, isPrivate: folder != fixtures) } : []
+            let books = folder.appendingPathComponent(kind.rawValue)
+            return FileManager.default.fileExists(atPath: books.path) ? try contents(books).map { try book($0, isPrivate: folder != fixtures) } : []
         }
     }
-    static func edits(of book: String) throws -> EditGoldens { try edits(fixtures.appendingPathComponent("edits").appendingPathComponent(book), isPrivate: false) }
-    private static func edits(_ folder: URL, isPrivate: Bool) throws -> EditGoldens {
+    static func edits(of book: String) throws -> BookGoldens { try self.book(fixtures.appendingPathComponent("edits").appendingPathComponent(book), isPrivate: false) }
+    static func merges(of book: String) throws -> BookGoldens { try self.book(fixtures.appendingPathComponent("merge").appendingPathComponent(book), isPrivate: false) }
+    private static func book(_ folder: URL, isPrivate: Bool) throws -> BookGoldens {
         let files = try contents(folder).filter { $0.pathExtension == "json" }.map { try Golden($0, isPrivate: isPrivate) }
         let start = try XCTUnwrap(files.first { $0.name == "book" }, folder.lastPathComponent)
-        return EditGoldens(book: folder.lastPathComponent, start: start, files: files.filter { $0.name != "book" })
+        return BookGoldens(book: folder.lastPathComponent, start: start, files: files.filter { $0.name != "book" })
     }
     init(name: String, content: JObject, isPrivate: Bool) { self.name = name; self.content = content; self.isPrivate = isPrivate }
     private init(_ file: URL, isPrivate: Bool) throws {
@@ -66,7 +67,9 @@ struct Golden {
     }
 }
 
-struct EditGoldens {
+/// A folder with `book.json`, the book all its cases start from, and a file of cases for each command or kind of merge.
+struct BookGoldens {
+    enum Kind: String { case edits, merges = "merge" }
     let book: String, start: Golden, files: [Golden]
     var cases: [JObject] { files.flatMap(\.cases) }
     func open(id: String? = nil) throws -> LiveBook {

@@ -106,9 +106,11 @@ public struct Template: Sendable {
     public let parameters: OrderedMap<Parameter>
     public let layouts: OrderedMap<Layout>
     /// The format of the book this was read for.
-    public let format: PrintFormat
-    public let formatID: String
-    private let formats: Set<ExactString>
+    public private(set) var format: PrintFormat
+    public private(set) var formatID: String
+    /// The formats a book can choose from, by their labels; none when the template has only one.
+    private let formats: OrderedMap<String>
+    private let structures: OrderedMap<PrintFormat.Structure>
     private let coverFormats: Set<ExactString>
     private let coverLayouts: OrderedMap<Layout>
 
@@ -118,13 +120,25 @@ public struct Template: Sendable {
         layouts = try declarations(info["spreads"], Layout.init)
         format = try PrintFormat(info["format"])
         formatID = info.string("formatId") ?? "default"
-        formats = Set((info.object("formats")?.keys ?? []).map(ExactString.init))
+        formats = try declarations(info["formats"]) { $0.string ?? "" }
+        structures = try declarations(info["structures"], PrintFormat.Structure.init)
         coverFormats = Set((info.object("coverFormats")?.keys ?? []).map(ExactString.init))
         coverLayouts = try declarations(info["coverLayouts"], Layout.init)
     }
     public init(json bytes: [UInt8]) throws {
         do { try self.init(JSONParser.parse(bytes)) } catch let error as JSONError { throw TemplateError(problem: error.localizedDescription) }
     }
+
+    /// These declarations for a book in another of the template's formats (`chooseFormat`); the same ones for a format the
+    /// template does not know.
+    func choosing(format id: String) -> Template {
+        guard let label = formats[id], !sameBytes(id, formatID) else { return self }
+        var template = self
+        template.format = PrintFormat(label: label, structure: structures[id] ?? format.structure)
+        template.formatID = id
+        return template
+    }
+    func knows(format id: String) -> Bool { formats.has(id) }
 
     /// `coverLayoutsFor`: the layouts of the exterior cover in a format; none when the format has no such cover.
     func coverLayouts(in format: String) -> OrderedMap<Layout> {
@@ -134,7 +148,7 @@ public struct Template: Sendable {
     /// `coverLayoutsOffered`: those of the format a book names; none for a format the template does not know.
     func coverLayouts(chosen format: String?) -> OrderedMap<Layout> {
         guard let format, !formats.isEmpty else { return coverLayouts(in: formatID) }
-        return formats.contains(ExactString(format)) ? coverLayouts(in: format) : OrderedMap()
+        return knows(format: format) ? coverLayouts(in: format) : OrderedMap()
     }
 }
 

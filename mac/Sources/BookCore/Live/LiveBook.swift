@@ -10,16 +10,20 @@ public struct LiveBook: Sendable {
     public var id: ExactString?
     public internal(set) var photos: PhotoTable
     var params: Section
-    private(set) var texts: Section, files: Section
-    private let title: Section
-    /// importMode, template and format.
-    private let settings: [Section]
+    var texts: Section, files: Section
+    private var titleSection: Section
+    /// Those of `settingKeys` the book has, in that order.
+    private var settings: [Section]
+    private static let settingKeys: [ExactString] = ["importMode", "template", "format"]
     /// Keys of a newer version. Those that look like numbers come first in a JavaScript object.
     private let unknownFirst: [Section], unknownLast: [Section]
-    let context: LiveContext
+    private(set) var context: LiveContext
 
     /// Reads and checks the two files. `id` is for a caller that keeps the book's ID itself: the book then has it from
     /// the start, so that no edit adds one.
+    ///
+    /// The book's own choice of a format counts, whichever `template` was read for. A book that chose none, or one the
+    /// template does not have, gets the one it was read for: that has to be the template's default format.
     public init(project: [UInt8], photos: [UInt8], template: Template, id: String? = nil) throws {
         let manifests = try BookSchema.load(project: project, photos: photos)
         try self.init(manifests, template: template)
@@ -32,12 +36,14 @@ public struct LiveBook: Sendable {
             return Section(ExactString(key), Value(value))
         }
         context = LiveContext(template: template, format: project.string("format"))
-        spreads = try (project.array("spreads")?.items ?? []).compactMap(\.object).map { try Sheet(spread: Record($0), template) }
+        // From here on in the book's own format.
+        let declared = context.template
+        spreads = try (project.array("spreads")?.items ?? []).compactMap(\.object).map { try Sheet(spread: Record($0), declared) }
         cover = project.object("cover").map { Sheet(cover: Record($0)) }
         id = project.string("bookId").map(ExactString.init)
         photos = PhotoTable(manifests.photos)
-        (title, params, texts, files) = (try section("title"), try section("params"), try section("texts"), try section("files"))
-        settings = try ["importMode", "template", "format"].filter(project.has).map(section)
+        (titleSection, params, texts, files) = (try section("title"), try section("params"), try section("texts"), try section("files"))
+        settings = try Self.settingKeys.map(\.text).filter(project.has).map(section)
         let known: Set<ExactString> = ["schemaVersion", "title", "bookId", "importMode", "template", "format", "params", "texts", "files", "cover", "spreads"]
         let unknown = project.keys.filter { !known.contains(ExactString($0)) }
         unknownFirst = try unknown.filter { integerKey($0) != nil }.map(section)
@@ -62,6 +68,23 @@ public struct LiveBook: Sendable {
         }
         return files
     }
+    public var title: ExactString { titleSection.value.text ?? "" }
+    /// The print format the book chose (`format`); nil while it has the template's default.
+    public var chosenFormat: ExactString? { settings.first { $0.key == "format" }?.value.text }
+    /// The title, the settings and the keys of a newer version: the members of project.json that are a value of their own.
+    var fields: [Section] { [titleSection] + settings + unknownFirst + unknownLast }
+
+    mutating func set(title: ExactString) { titleSection = Section("title", .text(title)) }
+    /// Saves one of `settingKeys`, or takes it away.
+    mutating func set(_ key: ExactString, _ value: Value?) {
+        let others = settings.filter { $0.key != key } + (value.map { [Section(key, $0)] } ?? [])
+        settings = Self.settingKeys.compactMap { key in others.first { $0.key == key } }
+    }
+    /// Chooses one of the template's formats: from now on positions, page numbers and the cover are those of this format.
+    mutating func choose(format id: String) {
+        context = LiveContext(template: context.template, format: id)
+        if chosenFormat != ExactString(id) { set("format", .text(ExactString(id))) }
+    }
     /// The values of the document-wide parameters.
     public var parameters: Record { params.value.record ?? Record() }
     public func position(of id: ExactString) -> Int? { spreads.firstIndex { $0.id == id } }
@@ -74,12 +97,11 @@ public struct LiveBook: Sendable {
             && (cover === other.cover || cover?.record == other.cover?.record)
             && spreads.count == other.spreads.count && zip(spreads, other.spreads).allSatisfy { $0.isSame(as: $1) }
     }
-    /// What no command changes yet. Two states of a book can still differ here: Undo may go back past a change from outside.
     private func hasSameSettings(as other: LiveBook) -> Bool {
         func same(_ mine: [Section], _ others: [Section]) -> Bool {
             mine.count == others.count && zip(mine, others).allSatisfy { $0 === $1 || ($0.key == $1.key && $0.value == $1.value) }
         }
-        return title.isSame(as: other.title) && same(settings, other.settings) && same(unknownFirst, other.unknownFirst) && same(unknownLast, other.unknownLast)
+        return titleSection.isSame(as: other.titleSection) && same(settings, other.settings) && same(unknownFirst, other.unknownFirst) && same(unknownLast, other.unknownLast)
     }
 
     /// photos.json
@@ -88,7 +110,7 @@ public struct LiveBook: Sendable {
     public func projectFile() -> [UInt8] {
         var members: [[UInt8]] = unknownFirst.map(\.json)
         members.append(Array("\"schemaVersion\": \(format)".utf8))
-        members.append(title.json)
+        members.append(titleSection.json)
         if let id { members.append(Section("bookId", .text(id)).json) }
         members += settings.map(\.json)
         members += [params.json, texts.json, files.json]
@@ -132,20 +154,24 @@ public struct LiveBook: Sendable {
     // MARK: Going back
 
     /// This earlier (or later) state in a book that is at `now`, as `ProjectSession.undo` of desktop/project-session.ts
-    /// puts it together. The book's ID and where its sources are do not go back, and sources added since stay listed.
-    public func restored(over now: LiveBook) throws -> LiveBook {
+    /// puts it together. The book's ID and where its sources are do not go back, and sources added since stay listed, but
+    /// for those of the step's own `membership`: it added or removed them, so they are listed if they were in this state.
+    /// A photo that comes back is listed after those there are now, a text or file where it was.
+    public func restored(over now: LiveBook, membership: SourceMembership = SourceMembership()) throws -> LiveBook {
         var book = self
         if let id = now.id { book.id = id }
-        book.photos = try photos.restored(over: now.photos)
+        book.photos = try photos.restored(over: now.photos, membership: membership.photos)
         if texts !== now.texts {
             let (then, today) = (texts.value.record?.object ?? JObject(), now.texts.value.record?.object ?? JObject())
             let merged = then.shallowCopy()
             for (id, reference) in today.entries { merged[id] = then[id].map { withDialect(of: $0, reference) } ?? reference }
+            for id in membership.texts where !then.has(id.text) { merged[id.text] = nil }
             book.texts = section(try BookSchema.parseTexts(merged), like: [texts, now.texts])
         }
         if files !== now.files {
-            let merged = files.value.record?.object ?? JObject()
+            let then = files.value.record?.object ?? JObject(), merged = then.shallowCopy()
             for (id, reference) in now.files.value.record?.object.entries ?? [] { merged[id] = reference }
+            for id in membership.files where !then.has(id.text) { merged[id.text] = nil }
             book.files = section(try BookSchema.parseFiles(merged), like: [files, now.files])
         }
         return book
@@ -157,8 +183,35 @@ public struct LiveBook: Sendable {
     }
 }
 
+/// The photos, texts and files that a step added to the book or took out of it (`membership` of desktop/project-session.ts).
+public struct SourceMembership: Equatable, Sendable {
+    let photos: [ExactString], texts: [ExactString], files: [ExactString]
+    public init() { photos = []; texts = []; files = [] }
+    /// Those listed in only one of the two states.
+    public init(between a: LiveBook, and b: LiveBook) {
+        func changed(_ a: Record?, _ b: Record?) -> [ExactString] {
+            let (before, after) = ((a?.entries ?? []).map(\.key), (b?.entries ?? []).map(\.key))
+            return Array(Set(before).symmetricDifference(after))
+        }
+        photos = a.photos === b.photos ? [] : changed(a.photos.record, b.photos.record)
+        texts = a.texts === b.texts ? [] : changed(a.texts.value.record, b.texts.value.record)
+        files = a.files === b.files ? [] : changed(a.files.value.record, b.files.value.record)
+    }
+    /// Those that `a` lists and `b` does not.
+    public init(removedBetween a: LiveBook, and b: LiveBook) {
+        func gone(_ a: Record?, _ b: Record?) -> [ExactString] {
+            let left = Set((b?.entries ?? []).map(\.key))
+            return (a?.entries ?? []).map(\.key).filter { !left.contains($0) }
+        }
+        photos = gone(a.photos.record, b.photos.record)
+        texts = gone(a.texts.value.record, b.texts.value.record)
+        files = gone(a.files.value.record, b.files.value.record)
+    }
+    init(photos: [ExactString], texts: [ExactString], files: [ExactString]) { self.photos = photos; self.texts = texts; self.files = files }
+}
+
 /// `withTextDialect`: where a text is now, in the Markdown dialect it was in then.
-private func withDialect(of then: JSON, _ now: JSON) -> JSON {
+func withDialect(of then: JSON, _ now: JSON) -> JSON {
     let dialect = then.object?.string("dialect").flatMap { $0.isEmpty ? nil : JSON.string($0) }
     guard let reference = now.object else { return dialect.map { .record([("path", now), ("dialect", $0)]) } ?? now }
     let rest = reference.shallowCopy()
@@ -167,7 +220,8 @@ private func withDialect(of then: JSON, _ now: JSON) -> JSON {
     return .object(rest)
 }
 
-/// What stays while a book is open: the template's declarations, and what the commands derive from them.
+/// The template's declarations for the book's format, and what the commands derive from them. All states of a book in one
+/// format share it.
 struct LiveContext: Sendable {
     let template: Template
     /// The cover layouts the book's format offers; none when it has no exterior cover.
@@ -175,8 +229,9 @@ struct LiveContext: Sendable {
     /// The cover a book has that saved none.
     let defaultCover: Sheet?
 
+    /// `format`: the one the book names, if any.
     init(template: Template, format: String?) {
-        self.template = template
+        self.template = format.map(template.choosing) ?? template
         coverLayouts = template.coverLayouts(chosen: format)
         defaultCover = coverLayouts.keys.first.map(Self.emptyCover)
     }

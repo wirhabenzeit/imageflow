@@ -12,14 +12,9 @@ protocol BookCommand {
     func run(in run: inout CommandRun) throws
 }
 
-/// The commands there are. A new one is added here.
-let bookCommands: [any BookCommand.Type] = [
-    DragContent.self,
-    MoveSpread.self,
-    SetParameter.self,
-    SwapContent.self,
-    SwitchLayout.self,
-]
+/// The commands there are, in four groups that can grow side by side (mac/CORE-COMMANDS.md). A new one is added to the
+/// list of its group, in the file the list is in.
+let bookCommands: [any BookCommand.Type] = spreadCommands + valueCommands + boxCommands + sourceCommands
 
 /// The operations of `projectOperationSchema` in its order, which is how its message lists them.
 private let operationNames = [
@@ -29,13 +24,16 @@ private let operationNames = [
     "remove_set_item", "move_set_item", "set_photo_metadata"]
 
 /// Checks a whole batch and reads its operations (`projectOperationsSchema`). An operation of the TypeScript rules that
-/// has no Swift command is refused as `UNSUPPORTED_OPERATION`.
-func readOperations(_ operations: JSON) throws -> [any BookCommand] {
+/// has none among `known`, the Swift commands, is refused as `UNSUPPORTED_OPERATION`.
+func readOperations(_ operations: JSON, limit: Int?, known: [any BookCommand.Type] = bookCommands) throws -> [any BookCommand] {
     guard let items = operations.array?.items else { throw CommandError(invalid: Check.expected("array", operations)) }
-    let commands = try items.enumerated().map { index, item -> any BookCommand in
+    // Before the operations themselves are looked at, as zod does.
+    if let limit, items.count > limit { throw CommandError(invalid: "Too big: expected array to have <=\(limit) items") }
+    if items.isEmpty { throw CommandError(invalid: "Too small: expected array to have >=1 items") }
+    return try items.enumerated().map { index, item -> any BookCommand in
         guard let object = item.object else { throw CommandError(invalid: Check.expected("object", item), operationIndex: index) }
         let name = object.string("op") ?? ""
-        guard let command = bookCommands.first(where: { sameBytes($0.name, name) }) else {
+        guard let command = known.first(where: { sameBytes($0.name, name) }) else {
             if operationNames.contains(where: { sameBytes($0, name) }) {
                 throw CommandError("UNSUPPORTED_OPERATION", "The operation " + name + " is not available here yet.", operationIndex: index)
             }
@@ -45,7 +43,4 @@ func readOperations(_ operations: JSON) throws -> [any BookCommand] {
         if let problem = shape.check.problem(item) { throw CommandError(invalid: problem, operationIndex: index) }
         return try command.init(OperationFields(object))
     }
-    if commands.isEmpty { throw CommandError(invalid: "Too small: expected array to have >=1 items") }
-    if commands.count > 100 { throw CommandError(invalid: "Too big: expected array to have <=100 items") }
-    return commands
 }

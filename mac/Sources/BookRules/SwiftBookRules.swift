@@ -15,10 +15,13 @@ public actor SwiftBookRules: BookRules {
     private static let maximumStates = 101
     private var template: Template
 
-    /// `template`: what the book's template declares, as `templateInfo` of src/template.tsx gives it, in JSON.
+    /// `template`: what the book's template declares in its default format, as `templateInfo(chooseFormat(template))` of
+    /// src/template.tsx gives it, in JSON. It has to be the default format, whatever the book chose: the declarations do not
+    /// say which one that is, and a book that chose none opens in the one they were read for.
     public init(template: Data) throws { self.template = try Template(json: Array(template)) }
 
-    /// The template was edited, or the book chose another format.
+    /// The template was edited; `template` is as in `init`. That the book has another of its formats needs no call: a state
+    /// goes by its own choice, and one without a choice by the default format.
     public func use(template: Data) throws {
         self.template = try Template(json: Array(template))
         states = []
@@ -41,8 +44,10 @@ public actor SwiftBookRules: BookRules {
     public func validate(_ book: BookSnapshot) throws { _ = try self.book(book) }
 
     /// `commands` is `{ "operations": [...], "label": "..." }`, with the operations of `apply_book_changes`; the label is
-    /// optional. The reply is `{ "messages", "affectedSpreads", "affectedCover", "reflow", "renumbered", "change" }`, the
-    /// last one a `LiveChange` with the new data of the changed spreads.
+    /// optional. The reply is `{ "messages", "unchanged", "affectedSpreads", "affectedCover", "reflow", "renumbered",
+    /// "created", "references", "change" }`: `created` lists the new spreads and `references` those that got a name in the
+    /// batch, and `change` is a `LiveChange` with the new data of the changed spreads. What is empty is left out, but for
+    /// the first of the lists and `affectedSpreads`.
     public func apply(_ commands: Data, to snapshot: BookSnapshot, context: RulesContext) throws -> BookChange {
         let request = try JSONParser.parse(commands).object, before = try book(snapshot)
         let edit = try before.applying(request?["operations"] ?? .null)
@@ -51,8 +56,9 @@ public actor SwiftBookRules: BookRules {
     }
 
     /// The files of a step whose book moved on since, as `ProjectSession.undo` of desktop/project-session.ts puts them
-    /// together: photos, texts and files listed since stay listed, and all are where they are now. Files are only written
-    /// where the book lists a text (`textEdits`).
+    /// together: photos, texts and files listed since stay listed, and all are where they are now. What the step itself took
+    /// out of the book goes again when it is repeated. (What it added stays when it is taken back, as the store wants it;
+    /// `ProjectSession.undo` takes it out.) Files are only written where the book lists a text (`textEdits`).
     public func replay(_ step: BookStep, _ direction: BookStep.Direction, on snapshot: BookSnapshot, context: RulesContext) throws -> BookChange {
         let wanted = direction == .undo ? step.undo : step.redo
         func bytes(_ path: String, otherwise current: Data) -> Data {
@@ -61,7 +67,12 @@ public actor SwiftBookRules: BookRules {
         }
         let now = try book(snapshot)
         let then = try book(project: bytes("project.json", otherwise: snapshot.project), photos: bytes("photos.json", otherwise: snapshot.photos))
-        let next = try then.restored(over: now), change = LiveChange(from: now, to: next)
+        var removed = SourceMembership()
+        if direction == .redo {
+            func before(_ path: String, _ current: Data) -> Data { if case .write(let data)? = step.undo[path] { data } else { current } }
+            removed = SourceMembership(removedBetween: try book(project: before("project.json", snapshot.project), photos: before("photos.json", snapshot.photos)), and: then)
+        }
+        let next = try then.restored(over: now, membership: removed), change = LiveChange(from: now, to: next)
         var edits = files(of: next, change, snapshot)
         for (path, edit) in textEdits(of: step, direction, then: then, next: next, snapshot) { edits[path] = edit }
         return BookChange(edits: edits, label: step.label, reply: encoded(record(of: change, next)))
@@ -127,10 +138,13 @@ public actor SwiftBookRules: BookRules {
     private func reply(_ edit: LiveEdit) -> Data {
         var reply = Record()
         reply.set("messages", .list(edit.messages.map { .text(ExactString($0)) }))
+        if !edit.unchanged.isEmpty { reply.set("unchanged", .list(edit.unchanged.map { .text(ExactString($0)) })) }
         reply.set("affectedSpreads", .list(edit.affectedSpreads.map { .text($0) }))
         reply.set("affectedCover", .bool(edit.affectsCover))
         reply.set("reflow", .bool(edit.reflow))
         if let renumbered = edit.renumbered { reply.set("renumbered", .text(ExactString(renumbered))) }
+        if !edit.created.isEmpty { reply.set("created", .list(edit.created.map { .text($0) })) }
+        if !edit.references.isEmpty { reply.set("references", .record(edit.references)) }
         reply.set("change", .record(edit.change.record(with: edit.book)))
         return encoded(reply)
     }

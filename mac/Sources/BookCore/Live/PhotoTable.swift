@@ -20,11 +20,11 @@ public final class PhotoTable: Sendable {
     public subscript(id: ExactString) -> Record? { index[id].flatMap { record.entries[$0].value.record } }
 
     /// The photos of an earlier state in a book that has `now` today, as `ProjectSession.undo` puts them together: photos
-    /// added since stay, and every photo is where it is now.
+    /// added since stay, and every photo is where it is now. Of `membership`, only those of the earlier state stay.
     ///
     /// Where a photo is gets written anew, so this can differ from the earlier state even if no photo changed since: the
     /// app drops `linked: false`, and orders the keys of a Lightroom or Photos entry its way.
-    func restored(over now: PhotoTable) throws -> PhotoTable {
+    func restored(over now: PhotoTable, membership: [ExactString] = []) throws -> PhotoTable {
         if self === now && isInAppForm { return self }
         let merged = now.record.object
         for (id, photo) in record.object.entries { merged[id] = photo }
@@ -33,6 +33,7 @@ public final class PhotoTable: Sendable {
             guard let locator = SourceLocator(photo) else { throw DocumentError("This photo names no source this version of ImageFlow can read.", at: ["photos.json", id]) }
             merged[id] = .object(locator.relocating(then))
         }
+        for id in membership where self[id] == nil { merged[id.text] = nil }
         let photos = Record(try BookSchema.parsePhotos(.object(merged)))
         return photos == record ? self : photos == now.record ? now : PhotoTable(photos.object)
     }

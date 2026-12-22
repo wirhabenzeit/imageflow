@@ -65,6 +65,27 @@ final class SwiftBookRulesTests: XCTestCase {
         await session.close()
     }
 
+    /// New spreads are named in the reply, for the page to select. They and another format go back and come again.
+    func testNewSpreadsAndAnotherFormat() async throws {
+        let session = try await open(makeBook()), start = await session.current.snapshot
+        let edit = try await apply(session, #"{"op":"select_format","format":"landscape"},{"op":"insert_spread","definition":"panorama","after":"every","ref":"new"},{"op":"insert_spread","definition":"panorama","after":"$new"}"#)
+        let answer = try reply(edit.reply), created = answer.array("created")?.strings ?? []
+        XCTAssertEqual(created.count, 2)
+        XCTAssertEqual(answer.object("references")?.string("new"), created.first)
+        XCTAssertEqual(answer.object("change")?.object("fields")?.string("format"), "landscape")
+        let spreads = try JSONParser.parse(edit.snapshot.project).object?.array("spreads")?.items.compactMap { $0.object?.string("id") } ?? []
+        XCTAssertEqual(spreads.drop { $0 != "every" }.dropFirst().prefix(2).map { $0 }, created)
+        // The next edit is judged by the new format, which has no cover.
+        do {
+            _ = try await apply(session, #"{"op":"switch_layout","cover":true,"definition":"cover"}"#)
+            XCTFail("a cover in a format without one")
+        } catch { XCTAssertTrue("\(error) \(error.localizedDescription)".contains("The active format has no exterior cover."), "\(error)") }
+        let back = try await session.undo(), again = try await session.redo()
+        XCTAssertEqual(back?.snapshot.documents, start.documents)
+        XCTAssertEqual(again?.snapshot.documents, edit.snapshot.documents)
+        await session.close()
+    }
+
     func testARefusedCommandSaysWhyAndLeavesTheBook() async throws {
         let session = try await open(makeBook()), before = await session.current
         do {
@@ -113,6 +134,34 @@ final class SwiftBookRulesTests: XCTestCase {
         XCTAssertEqual(spreads.first { $0.string("id") == "every" }?.object("params")?.number("count"), 5)
         await session.close()
     }
+    /// A photo that a step took out goes again when the step is repeated, although the book moved on; one added since stays.
+    func testARemovalThatIsRepeatedOnABookThatMovedOn() async throws {
+        let session = try await open(Listing(rules: try makeBook())), start = await session.current.snapshot
+        func send(_ command: String) async throws { _ = try await session.apply(Data(command.utf8), basedOn: await session.current.snapshot.revision) }
+        func listed(_ snapshot: BookSnapshot?) throws -> [String] { try XCTUnwrap(JSONParser.parse(XCTUnwrap(snapshot).photos).object).keys.sorted() }
+        let photos = try listed(start), photo = try XCTUnwrap(photos.first)
+        try await send("remove " + photo)
+        try await send("add since")
+        let back = try await session.undo(), again = try await session.redo(), last = try await session.undo()
+        XCTAssertEqual(try listed(back?.snapshot), (photos + ["since"]).sorted())
+        XCTAssertEqual(try listed(again?.snapshot), (photos.dropFirst() + ["since"]).sorted())
+        XCTAssertEqual(try listed(last?.snapshot), (photos + ["since"]).sorted())
+        await session.close()
+    }
+    /// The core's rules with what changes the list of photos: `remove <id>`, and `add <id>`, which is no step.
+    private struct Listing: BookRules {
+        let rules: SwiftBookRules
+        func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            let words = String(decoding: commands, as: UTF8.self).split(separator: " ").map { String($0) }, photos = try XCTUnwrap(JSONParser.parse(book.photos).object)
+            photos[words[1]] = words[0] == "add" ? .record([("path", .string("photos/" + words[1] + ".jpg"))]) : nil
+            return BookChange(edits: ["photos.json": .write(Data(JSONText.file(photos)))], label: "Photos", undoable: words[0] == "remove")
+        }
+        func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            try await rules.replay(step, direction, on: book, context: context)
+        }
+    }
+
     /// A text that moved since a step wrote it: the step's content goes to where the text is now, and the old place, which the
     /// book no longer lists, stays empty.
     func testAStepOnATextThatMovedSince() async throws {

@@ -45,9 +45,13 @@ public final class Sheet: Sendable {
     private static func isTurned(_ box: Record) -> Bool { box["rotation"] != nil || box["mirror"] != nil }
     private static func hasTurnedBox(_ state: Record) -> Bool { (state["boxes"]?.record?.entries ?? []).contains { $0.value.record.map(isTurned) ?? false } }
 
-    /// The same sheet with one parameter's value changed: nothing else that is derived from the sheet depends on those.
-    func settingParameter(at path: [ExactString], _ value: Value) -> Sheet {
-        Sheet(id: id, record: record.setting(path, value), traits: traits, footprint: footprint, indent: indent)
+    /// The same sheet with one parameter's value changed, or without it: nothing else that is derived from the sheet depends
+    /// on those. An element without parameters has no entry.
+    func settingParameter(_ address: ParameterAddress, _ value: Value?) -> Sheet {
+        let path = address.path
+        var record = value.map { self.record.setting(path, $0) } ?? self.record.removing(path)
+        if value == nil, case .element = address.owner, record.value(at: path.dropLast())?.record?.isEmpty == true { record = record.removing(path.dropLast(2)) }
+        return Sheet(id: id, record: record, traits: traits, footprint: footprint, indent: indent)
     }
 
     /// Shown as two pages, each with a layout of its own.

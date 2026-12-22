@@ -6,22 +6,25 @@ import { blankPageCases, jsonCases, restoreCases, schemaCases } from './document
 import { editFiles } from './edits';
 import { editFixtures } from './edits/cases';
 import type { Amounts } from './edits/cases';
-import { mergeCases } from './merge-books';
-import { mergeRuleCases } from './merge-rules';
+import { mergeFamilies } from './merge';
+import { mergeFixtures } from './merge/cases';
+import { mergeRuleFixtures } from './merge-rules';
 import { readBook } from './shared';
-import type { Book, Json } from './shared';
+import type { Book, Fixture } from './shared';
 
 const args = process.argv.slice(2), option = (name: string) => { const at = args.indexOf('--' + name); return at < 0 ? undefined : args[at + 1]; };
 const root = resolve(import.meta.dirname, '../..'), sample = (name: string) => readBook(name, join(root, 'sample', name));
 const base = option('large') ?? option('out') ?? join(root, 'mac/Tests/BookCoreTests/Fixtures');
 let total = 0;
-async function write(folder: string, name: string, { text, report }: { text: string; report: Json }) {
+async function write(folder: string, name: string, { text, report }: Omit<Fixture, 'name'>) {
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, name + '.json'), text);
   total += Buffer.byteLength(text);
   console.log(relative(resolve(base), join(folder, name)), JSON.stringify({ ...report, bytes: Buffer.byteLength(text) }));
 }
-async function writeEdits(folder: string, book: Book, amounts: Amounts) { for (const { name, ...made } of editFixtures(book, amounts, editFiles)) await write(join(folder, 'edits', book.name), name, made); }
+async function writeAll(folder: string, files: Fixture[]) { for (const { name, ...made } of files) await write(folder, name, made); }
+const writeEdits = (folder: string, book: Book, amounts: Amounts) => writeAll(join(folder, 'edits', book.name), editFixtures(book, amounts, editFiles));
+const writeMerges = (folder: string, book: Book, mixed: number) => writeAll(join(folder, 'merge', book.name), mergeFixtures(book, mixed, mergeFamilies));
 
 if (option('large')) {
   const folder = resolve(option('large')!);
@@ -33,7 +36,7 @@ if (option('large')) {
   await writeEdits(folder, book, { parameters: 120, refused: 60, switches: 80, sequences: 60, swaps: 20, drags: 20 });
   await write(folder, 'schema-' + name, schemaCases(book, 1500));
   await write(folder, 'restore-' + name, restoreCases(book, 100));
-  await write(folder, 'merge-' + name, mergeCases(book, 60));
+  await writeMerges(folder, book, 60);
 } else {
   const fixtures = join(root, 'mac/Tests/BookCoreTests/Fixtures'), starter = await sample('starter'), calendar = await sample('calendar'), all = everything(starter);
   for (const file of await readdir(fixtures)) await rm(join(fixtures, file), { recursive: true });
@@ -45,8 +48,8 @@ if (option('large')) {
   for (const book of [all, quirks(starter)]) await write(fixtures, 'schema-' + book.name, schemaCases(book, 700));
   for (const book of [all, quirks(starter)]) await write(fixtures, 'restore-' + book.name, restoreCases(book, 40));
   await write(fixtures, 'json', jsonCases());
-  await write(fixtures, 'merge-rules', mergeRuleCases());
-  await write(fixtures, 'merge-starter', mergeCases(starter, 24));
+  await writeAll(join(fixtures, 'merge-rules'), mergeRuleFixtures());
+  await writeMerges(fixtures, starter, 24);
 }
 console.log('bytes written:', total);
 process.exit(0);

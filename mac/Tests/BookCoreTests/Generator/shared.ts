@@ -24,6 +24,11 @@ export class Random {
   some = <T,>(items: readonly T[], n: number) => this.shuffle(items).slice(0, n);
 }
 
+/** Where the random sequence of a file starts: a number of its name. */
+export const seedOf = (name: string) => [...name].reduce((hash, c) => (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0, 7);
+/** A file of cases, and what to say about it. */
+export type Fixture = { name: string; text: string; report: Json };
+
 /** A manifest as the app writes it. */
 export const pretty = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 export const clone = <T,>(value: T): T => structuredClone(value);
@@ -70,6 +75,11 @@ export function loadFiles(project: string, photos: string): ProjectFiles {
   return { project: withBookFormat(parseDocument(projectSchema, value, 'project.json'), photoIndex), photoIndex };
 }
 
+/** What a template declares when another of its formats is chosen: `templateInfo(chooseFormat(…))`, from the declarations
+ * alone. One it does not have leaves the default, which `template` has to be read for. */
+export const inFormat = (template: Json, id: string | undefined): Json => id === undefined || id === template.formatId || !Object.hasOwn(template.formats, id) ? template
+  : { ...template, formatId: id, format: { ...template.printFormats[id], structure: template.structures[id] } };
+
 /** `templateInfo` of a template folder, in the format the book chose. The template is compiled in a copy. */
 export async function readTemplate(folder: string, format: string | undefined): Promise<Json> {
   const scratch = await realpath(await mkdtemp(join(tmpdir(), 'book-core-goldens-')));
@@ -79,7 +89,10 @@ export async function readTemplate(folder: string, format: string | undefined): 
     await writeFile(compiled, (await bundleTemplate(scratch)).files.get('template.js')!);
     Object.assign(globalThis, { ImageFlowRuntime: { ...runtime, capabilities: capabilitiesFor({ without: ['picker-components'] }) }, ImageFlowReact: React, ImageFlowJSX: jsxRuntime });
     const loaded = await import(pathToFileURL(compiled).href);
-    return JSON.parse(JSON.stringify(templateInfo(chooseFormat(templateSchema.parse(normalizeTemplate(loaded.default)), format))));
+    const declared = templateSchema.parse(normalizeTemplate(loaded.default)), choose = (id?: string): Json => JSON.parse(JSON.stringify(templateInfo(chooseFormat(declared, id))));
+    const template = choose(format);
+    for (const id of Object.keys(template.formats)) if (pretty(inFormat(template, id)) !== pretty(choose(id))) throw new Error('Format ' + id + ' is not derived as the template does it.');
+    return template;
   } finally { await rm(scratch, { recursive: true, force: true }); }
 }
 export async function readBook(name: string, folder: string): Promise<Book> {
@@ -94,7 +107,7 @@ export const byLine = (value: Json, lists: string[]) => '{\n' + Object.entries(v
 /** Makes up the bytes the rules take from `crypto` for new IDs and item keys. */
 export function repeatable(byte: () => number) {
   const fill = (bytes: Uint8Array) => { for (let i = 0; i < bytes.length; i++) bytes[i] = byte(); return bytes; };
-  const uuid = () => { const h = Array.from(fill(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); return [h.slice(0, 8), h.slice(8, 12), '4' + h.slice(13, 16), '8' + h.slice(17, 20), h.slice(20)].join('-'); };
+  const uuid = () => { const h = Array.from(fill(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); return [h.slice(0, 8), h.slice(8, 12), '4' + h.slice(13, 16), ((parseInt(h[16], 16) & 3) | 8).toString(16) + h.slice(17, 20), h.slice(20)].join('-'); };
   Object.defineProperty(globalThis.crypto, 'getRandomValues', { value: fill, configurable: true });
   Object.defineProperty(globalThis.crypto, 'randomUUID', { value: uuid, configurable: true });
 }

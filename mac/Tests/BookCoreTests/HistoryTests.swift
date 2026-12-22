@@ -18,9 +18,15 @@ final class HistoryTests: XCTestCase {
             try session.apply(parameter("theme", name.ends(with: "quirks") ? "light" : "dark"))
             try session.undo()
             var states = [Files(session.book)]
-            for item in try Golden.edits(of: name).cases {
+            // A case of each file in turn, so that all commands come up before the history is full.
+            let files = try Golden.edits(of: name).files.map(\.cases), rounds = 0..<(files.map(\.count).max() ?? 0)
+            for item in rounds.flatMap({ n in files.compactMap { n < $0.count ? $0[n] : nil } }) {
                 for step in item.array("steps")?.items.compactMap(\.object) ?? [] {
-                    guard step.string("do") == nil, let operations = step["do"], states.count < 100, let edit = try? session.apply(operations, random: countedBytes(from: states.count * 40)), !edit.change.isEmpty else { continue }
+                    guard step.string("do") == nil, let operations = step["do"], states.count < 100 else { continue }
+                    let random = states.count * 40
+                    // One that takes nearly everything out would leave the ones after it nothing to do.
+                    guard let edit = try? session.book.applying(operations, random: countedBytes(from: random)), !edit.change.isEmpty, edit.book.spreads.count > 6 else { continue }
+                    try session.apply(operations, random: countedBytes(from: random))
                     states.append(Files(session.book))
                 }
             }
@@ -98,6 +104,17 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(moved.spreads.isEmpty)
     }
 
+    /// A parameter of a spread that the same batch removes is not named: it did not go back to its default.
+    func testAParameterOfARemovedSpread() throws {
+        var session = try open()
+        func set(_ value: Double) -> JSON { .record([("op", .string("set_parameter")), ("scope", .string("box")), ("spread", .string("every")), ("owner", .string("hero")), ("key", .string("ratio")), ("value", .number(value))]) }
+        let edit = try session.apply(.list([set(0.5), .record([("op", .string("remove_spread")), ("spread", .string("every"))])]))
+        XCTAssertEqual(shown(.object(edit.change.record().object)), #"{"replaced":{"start":6,"count":1,"ids":[]},"files":["project.json"]}"#)
+        XCTAssertEqual(edit.affectedSpreads, ["every"], "the answer still names the spread, as the TypeScript rules do")
+        let back = try XCTUnwrap(session.undo())
+        XCTAssertEqual(back.parameters.map(\.value), [.number(1)])
+    }
+
     /// All of a batch or nothing of it, and an error that says which operation it was.
     func testARefusedBatchChangesNothing() throws {
         var session = try open()
@@ -109,9 +126,119 @@ final class HistoryTests: XCTestCase {
         }
         XCTAssertTrue(Files(session.book) == before)
         XCTAssertFalse(session.canUndo)
-        // An operation of the TypeScript rules that has no command here yet says so, and does not pass for a mistake.
-        XCTAssertThrowsError(try session.apply(.list([.record([("op", .string("set_title")), ("title", .string("x"))])]))) { XCTAssertEqual(($0 as? CommandError)?.code, "UNSUPPORTED_OPERATION") }
     }
+    /// An operation of the TypeScript rules that has no command here says so, and does not pass for a mistake.
+    func testAnOperationWithoutACommand() throws {
+        func problem(_ name: String, known: [any BookCommand.Type]) -> CommandError? {
+            do { _ = try readOperations(.list([.record([("op", .string(name)), ("title", .string("New"))])]), limit: nil, known: known); return nil } catch { return error as? CommandError }
+        }
+        XCTAssertNil(problem("set_title", known: [SetTitle.self]))
+        XCTAssertEqual(problem("set_title", known: []), CommandError("UNSUPPORTED_OPERATION", "The operation set_title is not available here yet.", operationIndex: 0))
+        XCTAssertEqual(problem("nope", known: [])?.code, "INVALID_OPERATION")
+    }
+    /// More operations than an agent may send, as the editor needs for a drop of many photos: one step of the history.
+    func testTheEditorsOwnBatchHasNoLimit() throws {
+        var session = try open()
+        let start = Files(session.book), every = session.book.spreads.map(\.id)
+        func numbered(_ count: Int) -> JSON { .list((1...count).map { n in .record([("op", .string("set_title")), ("title", .string("Title \(n)"))]) }) }
+        XCTAssertThrowsError(try session.apply(numbered(101))) { XCTAssertEqual($0 as? CommandError, CommandError(invalid: "Too big: expected array to have <=100 items")) }
+        XCTAssertTrue(Files(session.book) == start)
+        let edit = try session.apply(numbered(250), limit: nil)
+        XCTAssertEqual(edit.messages.count, 250)
+        XCTAssertEqual(edit.affectedSpreads, every)
+        XCTAssertEqual(session.book.title, "Title 250")
+        // The same as in batches an agent may send.
+        var parts = try open()
+        for part in 0..<3 {
+            let some = numbered(250).array?.items.dropFirst(part * 100).prefix(100) ?? []
+            try parts.apply(.list(Array(some)))
+        }
+        XCTAssertTrue(Files(parts.book) == Files(session.book))
+        try session.undo()
+        XCTAssertTrue(Files(session.book) == start)
+        XCTAssertThrowsError(try session.apply(.list([]), limit: nil)) { XCTAssertEqual(($0 as? CommandError)?.code, "INVALID_OPERATION") }
+    }
+
+    /// What the editor selects after a batch: the new spreads in the order they were made, not that of the book.
+    func testABatchSaysWhichSpreadsItMade() throws {
+        var session = try open()
+        func insert(_ after: String, _ ref: String) -> JSON { .record([("op", .string("insert_spread")), ("definition", .string("panorama")), ("after", .string(after)), ("ref", .string(ref))]) }
+        let edit = try session.apply(.list([insert("days", "z"), insert("every", "gone"), insert("days", "b"), .record([("op", .string("remove_spread")), ("spread", .string("$gone"))])]))
+        XCTAssertEqual(edit.created, ["z", "b"].compactMap { edit.references[$0]?.text })
+        let place = try XCTUnwrap(session.book.position(of: "days"))
+        XCTAssertEqual(session.book.spreads[place + 1...place + 2].map(\.id), edit.created.reversed())
+        XCTAssertEqual(edit.references.entries.map(\.key), ["z", "gone", "b"])
+        for id in edit.references.entries.compactMap(\.value.text) { XCTAssertNotNil(id.text.range(of: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", options: .regularExpression), id.text) }
+    }
+
+    /// What the page is told of a title, a format and an import.
+    func testTheRecordOfTheBooksOwnFields() throws {
+        var session = try open()
+        func operation(_ name: String, _ key: String, _ value: String) -> JSON { .list([.record([("op", .string(name)), (key, .string(value))])]) }
+        XCTAssertEqual(shown(.object(try session.apply(operation("set_title", "title", "New")).change.record().object)), #"{"fields":{"title":"New"},"files":["project.json"]}"#)
+        XCTAssertEqual(shown(.object(try session.apply(operation("select_format", "format", "landscape")).change.record().object)), #"{"fields":{"format":"landscape"},"files":["project.json"]}"#)
+        XCTAssertEqual(session.book.context.template.formatID, "landscape")
+        XCTAssertNil(session.book.sheet(coverID).flatMap { _ in session.book.context.defaultCover }, "this format has no cover")
+        let back = try XCTUnwrap(session.undo())
+        XCTAssertEqual(shown(.object(back.record().object)), #"{"fields":{"format":null},"files":["project.json"]}"#)
+        XCTAssertNotNil(session.book.context.defaultCover)
+
+        let photos = session.book.photos.record.object, first = try XCTUnwrap(photos.keys.first)
+        photos["new_photo"] = .record([("path", .string("photos/new.jpg"))])
+        photos[first] = nil
+        let next = try LiveBook(project: session.book.projectFile(), photos: JSONText.file(Record(photos)), template: session.book.context.template)
+        let change = try XCTUnwrap(session.record(next, label: "Import", changesSources: true))
+        XCTAssertEqual(shown(.object(change.record().object)), #"{"sources":{"photos":{"new_photo":{"path":"photos/new.jpg"},""# + first + #"":null}},"files":["photos.json"]}"#)
+        XCTAssertEqual(session.undoLabel, "Import")
+        XCTAssertNil(session.record(next), "nothing changed")
+    }
+
+    /// What the commands about sources will use, which come later: a list put back changed, and that the step knows by itself which are gone.
+    func testACommandThatTakesSourcesOut() throws {
+        struct RemoveSources: BookCommand {
+            static let name = "test", shape = OperationShape([])
+            let photo: String, text: String, file: String
+            init(photo: String, text: String, file: String) { self.photo = photo; self.text = text; self.file = file }
+            init(_ fields: OperationFields) throws { self.init(photo: "", text: "", file: "") }
+            func run(in run: inout CommandRun) throws {
+                func without(_ id: String, _ record: Record?) -> JObject { let list = (record?.object ?? JObject()).shallowCopy(); list[id] = nil; return list }
+                try run.save(photos: without(photo, run.book.photos.record))
+                try run.save(texts: without(text, run.book.texts.value.record))
+                try run.save(files: without(file, run.book.files.value.record))
+                run.changed("Removed", [])
+                run.leftUnchanged("As it was")
+            }
+        }
+        let book = try open().book
+        let photo = try XCTUnwrap(book.photos.record.entries.first?.key), text = try XCTUnwrap(book.texts.value.record?.entries.first?.key), file = try XCTUnwrap(book.files.value.record?.entries.first?.key)
+        let edit = try book.applying([RemoveSources(photo: photo.text, text: text.text, file: file.text)], random: .system, makeID: { "id" })
+        XCTAssertTrue(edit.removesSources)
+        XCTAssertEqual(edit.unchanged, ["As it was"])
+        XCTAssertEqual(edit.change.sources.map(\.id), [photo, text, file])
+        XCTAssertTrue(edit.change.sources.allSatisfy { $0.entry == nil })
+        // A photo comes back after those there are, a text and a file where they were (as in `ProjectSession.undo`).
+        var direct = LiveSession(book: book)
+        direct.record(edit.book, changesSources: edit.removesSources)
+        try direct.undo()
+        let photoIDs = book.photos.record.entries.map(\.key)
+        XCTAssertEqual(direct.book.photos.record.entries.map(\.key), Array(photoIDs.dropFirst()) + [photo])
+        XCTAssertEqual(direct.book.texts.value.record?.entries.map(\.key), book.texts.value.record?.entries.map(\.key))
+        XCTAssertEqual(direct.book.files.value.record?.entries.map(\.key), book.files.value.record?.entries.map(\.key))
+        // Going back brings them, going forth again takes them out, and only them: another photo came between.
+        var session = LiveSession(book: book)
+        session.record(edit.book, changesSources: edit.removesSources)
+        XCTAssertNotNil(try session.undo())
+        XCTAssertNotNil(session.book.photos[photo])
+        let photos = session.book.photos.record.object
+        photos["between"] = .record([("path", .string("photos/between.jpg"))])
+        session.record(try LiveBook(project: session.book.projectFile(), photos: JSONText.file(Record(photos)), template: book.context.template), isUndoable: false)
+        try session.redo()
+        XCTAssertNil(session.book.photos[photo])
+        XCTAssertNotNil(session.book.photos["between"])
+        XCTAssertNil(session.book.texts.value.record?[text])
+        XCTAssertNil(session.book.files.value.record?[file])
+    }
+
     func testEveryCommandHasItsOwnName() {
         XCTAssertEqual(Set(bookCommands.map { ExactString($0.name) }).count, bookCommands.count)
     }

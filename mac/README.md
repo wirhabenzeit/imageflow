@@ -671,7 +671,7 @@ decided. **The app does not use it yet.** It imports Foundation and nothing else
 | `Schema` | Checks `project.json` and `photos.json` as `src/project.ts` does. A refusal is a `DocumentError` with the place in the file. |
 | `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
 | `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
-| `Commands` | `set_parameter`, `move_spread`, `switch_layout`, `swap_content` and `drag_content` (the editor's drop, which `apply_book_changes` does not have). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
+| `Commands` | Operations of `apply_book_changes`, and `drag_content`, the editor's drop ([which ones are ported, and what the others need](CORE-COMMANDS.md)). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
 | `Merge` | The three-way merge of `src/sync-merge.ts`. |
 | `YAML` | The part of the `yaml` package that merging a text's front matter needs. |
 
@@ -721,7 +721,8 @@ is right is for the owner to decide, as it means changing the TypeScript.
 
 The TypeScript in `src/` is the reference until the app has moved over. The Swift tests replay golden cases it produced
 and compare every answer, refusal and written file byte for byte. After changing a rule in `src/`, or `yaml`, regenerate them and make the
-Swift tests pass again:
+Swift tests pass again. The generator keeps the history of an open book by itself (`Generator/session.ts`), as `ProjectSession` needs a
+book folder; `tests/book-core-session.test.ts` fails when the two part:
 
 ```sh
 npm ci
@@ -747,29 +748,43 @@ Of a book given with `--book` the tests report only how many cases differ, never
 ### Adding a command
 
 1. Write `Sources/BookCore/Commands/<Name>.swift` with a `BookCommand`: its name, its fields (`OperationShape`) and `run`.
-   `run` finds and changes things only through `CommandRun`, which checks each changed sheet. Something several commands need goes there.
-2. Add its line to `bookCommands` in `BookCommand.swift`, in alphabetical order.
+   `run` finds and changes things only through `CommandRun`, which checks each changed sheet. What several commands of one group need goes into a file of that group, as an extension of `CommandRun`.
+2. Add its line to the list of its group (`SpreadCommands.swift`, `ValueCommands.swift`, `BoxCommands.swift` or
+   `SourceCommands.swift`), in alphabetical order.
 3. Write its cases, accepted and refused ones, in `Tests/BookCoreTests/Generator/edits/<name>.ts`, add its line to
-   `edits/index.ts`, and regenerate the fixtures. A test fails for a command that has no cases on some book.
+   `edits/index.ts`, and regenerate the fixtures. A test fails for a command that changes nothing in any case of some book. Where the
+   template leaves it nothing to do, the file says so with `cases.refusedHere = '<why>'`, and every case has to be refused or change nothing.
 
 Each file there has its own random sequence and becomes one fixture per book, `Fixtures/edits/<book>/<name>.json`; cases
 are numbered per name. So a new command, or a new case, changes the fixtures of that command only, and several people can
 add commands at once. (`Fixtures/edits/<book>/book.json` is the book its cases start from; `histories` and `batches` mix the
-commands there are, and grow only when someone adds to them. A change of `Generator/books.ts` changes everything.)
+commands there are, `sources` holds steps no command makes, and these grow only when someone adds to them. A change of `Generator/books.ts` changes everything.)
 Fixtures are never merged by hand: after a conflict, regenerate them.
 
-**Do these first, once, for all.** They are shared, and each is needed before `set_title`, `select_format`, `insert_spread` and most
-others:
+The cases of the merge are split in the same way: `Fixtures/merge/<book>/<family>.json` from `Generator/merge/<family>.ts`, and
+`Fixtures/merge-rules/<topic>.json` from `Generator/merge-rules/<topic>.ts`. `mixed` has edits of its own, not those of the
+other families.
 
-- `LiveBook` lets a command change spreads, the cover, parameters and the ID. The title, the format, the texts, files and photos, and a
-  spread added or removed, need a way in, and `LiveChange` has to name them.
-- `CommandRun` has to find and check those too, and to work out positions and page numbers after a spread came or went.
-- References inside a batch (`$name`, for what an earlier operation made) are refused today.
+**What the commands can rely on:**
 
-**Undo of removing or importing sources is not ported.** `ProjectSession.undo` keeps a step's `membership` (the photos,
-texts and files it added or removed) and takes exactly those off the lists again. `LiveBook.restored` only ever keeps what is listed.
-The copy of the session in `Generator/session.ts` leaves `membership` out as well, so **no fixture will fail** when those commands
-arrive: port it in both places with the first of them.
+- *The whole book can change.* `CommandRun` sets the title, the format, spreads that come or go, and the lists of photos,
+  texts and files, the import mode and all parameters of the document. `setParameter` with nil resets one. `LiveChange` names each. After another format the rest of the batch goes by that one. A `LiveBook` holds the declarations of all
+  formats and goes by the one its `project.json` names, also after Undo.
+- *Names in a batch.* A new spread can have a `ref`; later operations write `$name` wherever a spread is named. The edit
+  says which IDs the names stand for, and which spreads were `created`.
+- *All or nothing.* A batch with a refused operation leaves the book and its history as they were. An agent's batch has at most
+  100 operations. The editor passes `limit: nil`, since deleting 150 selected spreads is one step. (`SwiftBookRules` keeps the limit until
+  it can tell the two apart.)
+- *Sources that come and go.* A step knows by itself which photos, texts and files its batch took out
+  (`SourceMembership`), and Undo and Redo change exactly those: what was added later stays listed. A photo that Undo
+  brings back is listed after all others; a text or file returns to its old place. The app's imports go
+  through `LiveSession.record`. The `sources` fixtures replay both.
+- *Originals of photos.* `run.originals` has the size and own caption of those the caller knows (`applying(_:originals:)`,
+  `LiveSession.apply`). In the generator they are `originals` of an `apply` step or of `History.apply`.
+
+**One difference to settle before imports move over.** Undo of an import takes the photos off the list again in
+`ProjectSession` and in `LiveSession`. The book store asks for the opposite ("what an import put into the book stays listed"), so
+`SwiftBookRules` keeps them.
 
 ### Measuring
 

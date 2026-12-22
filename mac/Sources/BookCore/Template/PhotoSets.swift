@@ -59,5 +59,13 @@ enum PhotoSetEdit {
 public struct RandomBytes: Sendable {
     let next: @Sendable (Int) -> [UInt8]
     public init(next: @escaping @Sendable (Int) -> [UInt8]) { self.next = next }
+    /// A new ID of a spread, `crypto.randomUUID()`: version 4, in lower case.
+    func uuid() -> String {
+        var bytes = next(16)
+        bytes[6] = bytes[6] & 0x0F | 0x40
+        bytes[8] = bytes[8] & 0x3F | 0x80
+        let hex = bytes.map { byte in (byte < 16 ? "0" : "") + String(byte, radix: 16) }
+        return [hex[0..<4], hex[4..<6], hex[6..<8], hex[8..<10], hex[10..<16]].map { $0.joined() }.joined(separator: "-")
+    }
     public static let system = RandomBytes { count in (0..<count).map { _ in UInt8.random(in: 0...255) } }
 }

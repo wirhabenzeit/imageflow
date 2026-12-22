@@ -337,7 +337,7 @@ struct LayoutPlanner {
 }
 
 /// `storedBoxes`: every box a spread stores, in all its states and set aside.
-private func storedBoxes(_ spread: JObject) -> [(location: StateLocation, box: String, state: JObject)] {
+func storedBoxes(_ spread: JObject) -> [(location: StateLocation, box: String, state: JObject)] {
     let locations: [StateLocation] = [.spread] + PageSide.allCases.map { .page($0) }
     let inStates = locations.flatMap { location in
         (location.state(in: spread)?.object("boxes")?.entries ?? []).compactMap { id, box in box.object.map { (location, id, $0) } }
