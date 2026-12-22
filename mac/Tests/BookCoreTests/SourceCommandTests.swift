@@ -33,46 +33,58 @@ final class SourceCommandTests: XCTestCase {
         XCTAssertNotNil(known["rotation"])
     }
 
-    /// A long history with removals in it. Undo lists a removed photo after the others, as the desktop app does, so from
-    /// then on photos.json has the entries it had in another order; until then, and in project.json always, the same bytes.
-    func testAHistoryWithRemovedPhotosComesBackButForTheirOrder() throws {
-        for name in ["quirks", "single-pages"] {
-            var session = LiveSession(book: try Golden.edits(of: name).open(id: "11111111-2222-4333-8444-555555555555"))
-            // As in `HistoryTests`: the first Undo writes where the photos are the app's way.
-            try session.apply(.list([set("theme", name == "quirks" ? "light" : "dark")]))
-            try session.undo()
-            var states = [session.book], removals = 0
-            let files = try Golden.edits(of: name).files.map(\.cases), rounds = 0..<(files.map(\.count).max() ?? 0)
-            for item in rounds.flatMap({ n in files.compactMap { n < $0.count ? $0[n] : nil } }) {
-                for step in item.array("steps")?.items.compactMap(\.object) ?? [] {
-                    guard step.string("do") == nil, let operations = step["do"], states.count < 100 else { continue }
-                    let random = states.count * 40
-                    guard let edit = try? session.book.applying(operations, random: countedBytes(from: random)), !edit.change.isEmpty, edit.book.spreads.count > 6 else { continue }
-                    try session.apply(operations, random: countedBytes(from: random))
-                    if edit.book.photos.record.entries.count < states[states.count - 1].photos.record.entries.count { removals += 1 }
-                    states.append(session.book)
+    /// The photo table changes, takes out and restores entries without checking the others. That has to give what checking
+    /// everything gives, for any two tables: photos that moved to another kind of source, came, went or have numbers as IDs.
+    func testAPhotoTableChangesOnlyWhatDiffers() throws {
+        var state: UInt64 = 625
+        func random(_ below: Int) -> Int { state = state &* 6364136223846793005 &+ 1442695040888963407; return Int((state >> 33) % UInt64(below)) }
+        let ids = ["10", "2", "b", "a", "7", "long-id", "z"]
+        func entry(isWrittenByTheApp: Bool) -> JObject {
+            let photo = JObject()
+            if random(2) == 0 { photo["title"] = .string("Title \(random(2))") }
+            switch random(isWrittenByTheApp ? 4 : 5) {
+            case 0: photo["path"] = .string("photos/\(random(2)).jpg")
+            case 1: photo["path"] = .string("/linked/\(random(2)).jpg"); photo["linked"] = .bool(true)
+            case 2: photo["lightroom"] = .record([("catalog", .string("catalog-1")), ("uuid", .string("photo-uuid-\(random(2))"))])
+            case 3: photo["photos"] = .record([("cloud", .string("cloud-id-\(random(2))")), ("name", .string("a.jpg"))])
+            default: photo["path"] = .string("photos/old.jpg"); photo["linked"] = .bool(false)
+            }
+            if random(3) == 0 { photo["future"] = .number(1) }
+            return photo
+        }
+        func checked(_ photos: JObject) throws -> PhotoTable { PhotoTable(try BookSchema.parsePhotos(.object(photos))) }
+        func assertSame(_ a: PhotoTable, _ b: PhotoTable, _ what: String) {
+            XCTAssertEqual(String(decoding: a.file, as: UTF8.self), String(decoding: b.file, as: UTF8.self), what)
+            XCTAssertEqual(a.namesOtherSources, b.namesOtherSources, what)
+            for id in ids { XCTAssertEqual(a[ExactString(id)], b[ExactString(id)], what) }
+        }
+        for round in 0..<3000 {
+            let isWrittenByTheApp = round % 4 > 0
+            func table() throws -> PhotoTable {
+                let photos = JObject()
+                for _ in 0..<random(9) { photos[ids[random(ids.count)]] = .object(entry(isWrittenByTheApp: isWrittenByTheApp)) }
+                return try checked(photos)
+            }
+            let then = try table()
+            var now = random(3) == 0 ? try table() : then
+            for _ in 0..<random(4) {
+                let id = ids[random(ids.count)], photos = now.record.object
+                if random(3) == 0 {
+                    photos[id] = nil
+                    let next = now.removing([ExactString(id)])
+                    assertSame(next, try checked(photos), "removing \(id), round \(round)")
+                    now = next
+                } else if photos.has(id) {
+                    let photo = entry(isWrittenByTheApp: isWrittenByTheApp)
+                    photos[id] = .object(photo)
+                    let next = try now.setting(ExactString(id), to: photo)
+                    assertSame(next, try checked(photos), "setting \(id), round \(round)")
+                    now = next
                 }
             }
-            XCTAssertGreaterThan(removals, 0, name)
-            var isReordered = false
-            func check(_ expected: LiveBook, _ what: String) {
-                XCTAssertTrue(session.book.projectFile() == expected.projectFile(), "\(name): \(what) gives another project.json")
-                let (now, then) = (session.book.photos.record.entries, expected.photos.record.entries)
-                XCTAssertEqual(Dictionary(uniqueKeysWithValues: now.map { ($0.key, $0.value) }), Dictionary(uniqueKeysWithValues: then.map { ($0.key, $0.value) }), "\(name): \(what)")
-                if !isReordered { XCTAssertTrue(session.book.photosFile() == expected.photosFile(), "\(name): \(what) gives another photos.json") }
-            }
-            for _ in 1...2 {
-                for expected in states.dropLast().reversed() {
-                    let count = session.book.photos.record.entries.count
-                    XCTAssertNotNil(try session.undo())
-                    if session.book.photos.record.entries.count > count { isReordered = true }
-                    check(expected, "undo")
-                }
-                for expected in states.dropFirst() {
-                    XCTAssertNotNil(try session.redo())
-                    check(expected, "redo")
-                }
-            }
+            let membership = ids.filter { _ in random(3) == 0 }.map(ExactString.init)
+            assertSame(try then.restored(over: now, membership: membership), try then.restoredWhole(over: now, membership: membership), "undo, round \(round)")
+            assertSame(try now.restored(over: then, membership: membership), try now.restoredWhole(over: then, membership: membership), "redo, round \(round)")
         }
     }
 }

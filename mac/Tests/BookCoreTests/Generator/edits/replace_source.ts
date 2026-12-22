@@ -1,7 +1,7 @@
 import { History } from './cases';
 import type { MakeCases, Originals, Step } from './cases';
 import type { Op } from './operations';
-import { coverUses, hidden, isThorough } from './uses';
+import { coverUses, hidden, isSecond, isThorough } from './uses';
 
 // 3030 : 2000 is a hundredth off 3:2 as closely as the numbers can say it, and 3031 : 2000 more than that.
 const landscape = { width: 6000, height: 4000 }, smaller = { width: 3000, height: 2000 }, portrait = { width: 4000, height: 6000 }, near = { width: 3030, height: 2000 }, off = { width: 3031, height: 2000 };
@@ -10,7 +10,7 @@ export const replace_source: MakeCases = (cases) => {
   const op = 'replace_source', { random } = cases, { project, photoIndex } = cases.open().book, all = isThorough(cases), photos = Object.keys(photoIndex), held = JSON.stringify([project.spreads, project.cover]), used = photos.filter((id) => held.includes('"photo":"' + id + '"')).slice(0, 9), unused = photos.filter((id) => !used.includes(id));
   const replace = (source: unknown, by: unknown): Op => ({ op, source, with: by }), caption = (photo: string, caption: string | null): Op => ({ op: 'set_photo_metadata', photo, values: { caption } });
   const [a, b, c] = used, add = (name: string, originals: Originals | undefined, ...steps: (Op[] | 'undo' | 'redo')[]) => cases.addSteps(name, steps.map((step, n): Step => typeof step === 'string' ? step : { apply: step, random: n * 40, ...(originals ? { originals } : {}) }));
-  if (all) for (const operation of [{ op }, { op, source: a }, { op, with: a }, replace(5, a), replace(a, null), replace('a b', a), { ...replace(a, b), extra: 1 }]) cases.add('malformed', [operation]);
+  if (all || isSecond(cases)) for (const operation of [{ op }, { op, source: a }, { op, with: a }, replace(5, a), replace(a, null), replace('a b', a), { ...replace(a, b), extra: 1 }]) cases.add('malformed', [operation]);
   for (const [source, by] of [['none', a], [a, 'none'], ['none', 'nor_this'], [a, 'toString']]) cases.add('refused', [replace(source, by)]);
   cases.add('refused', [replace(a, b), replace(b, 'none')]);
   cases.add('itself', [replace(a, a)]);
@@ -39,7 +39,7 @@ export const replace_source: MakeCases = (cases) => {
   const without = [caption(b, null)];
   add('caption', undefined, without, [replace(a, b)], 'undo', 'redo');
   add('caption', { [a]: landscape, [b]: smaller }, [...without, replace(a, b)], 'undo');
-  if (all) {
+  if (all || isSecond(cases)) {
     add('caption', { [b]: { ...landscape, caption: 'Of its own' } }, without, [replace(a, b)], 'undo');
     add('caption', { [b]: { ...landscape, caption: '' } }, without, [replace(a, b)], 'undo');
     add('caption', undefined, [caption(b, '')], [replace(a, b)]);
@@ -56,6 +56,14 @@ export const replace_source: MakeCases = (cases) => {
     if (all) for (const format of Object.keys(cases.book.template.formats)) if (!Object.hasOwn(cases.book.template.coverFormats, format)) cases.add('cover of another format', ops, [{ op: 'select_format', format }, replace(photo, by)], 'undo');
   }
   for (const hide of hidden(cases, all ? 2 : 1)) add('set aside', known, [hide], [replace(a, b), replace(b, c)], 'undo', 'redo');
+
+  // The calendar has no crops, nor anything set aside.
+  if (cases.book.name === 'calendar') for (const by of [near, portrait]) {
+    const own = new History(cases.open()), crops = { photo: { centerX: .4, centerY: .6, zoom: 1.5 } };
+    own.record({}, ({ project: { spreads } }) => { Object.assign(spreads[1].boxes.hero, { crops }); spreads[2].displaced = [{ from: 'spread', box: 'old', state: { params: {}, photo: a, crops, rotation: 90 } }]; });
+    own.apply([replace(a, b)], { [a]: smaller, [b]: by }); own.undo(); own.redo();
+    cases.addSteps('crops and set aside', own.steps);
+  }
 
   const history = new History(cases.open());
   for (let i = 0; i < (all ? 10 : 5); i++) if (i % 5 === 4) history.undo(); else if (i % 6 === 5) history.redo(); else { const [from, to] = random.some(photos, 2); history.apply([replace(from, to)], { [from]: landscape, [to]: random.pick([smaller, portrait, near]) }); }

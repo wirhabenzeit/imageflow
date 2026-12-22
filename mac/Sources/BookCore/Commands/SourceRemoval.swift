@@ -16,7 +16,7 @@ extension CommandRun {
             copy["displaced"] = nil
             try save(copy, asSpreadAt: position)
         }
-        if content == .photo { try save(photos: book.photos.record.without(sources)) } else { try save(texts: (book.texts.value.record ?? Record()).without(sources)) }
+        if content == .photo { save(photos: book.photos.removing(sources)) } else { try save(texts: (book.texts.value.record ?? Record()).without(sources)) }
     }
 
     private static func clear(_ content: Content, _ sources: Set<ExactString>, in sheet: JObject) {

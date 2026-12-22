@@ -176,6 +176,8 @@ struct CommandRun {
     /// Puts back the list of photos, texts or files, once it is checked. Undo and Redo know by themselves which entries a
     /// batch took out.
     mutating func save(photos: JObject) throws { book.photos = PhotoTable(try BookSchema.parsePhotos(.object(photos))) }
+    /// The same for a table made of the book's own, whose new entries are checked already.
+    mutating func save(photos: PhotoTable) { book.photos = photos }
     mutating func save(texts: JObject) throws { book.texts = Section(book.texts.key, .record(Record(try BookSchema.parseTexts(texts)))) }
     mutating func save(files: JObject) throws { book.files = Section(book.files.key, .record(Record(try BookSchema.parseFiles(files)))) }
 

@@ -793,7 +793,9 @@ IMAGEFLOW_BOOK_CORE_MEASURE=1 swift test --package-path mac -c release -Xswiftc 
 ```
 
 times opening, the commands, Undo and a merge on a generated book of 400 spreads and 10,000 photos. It is skipped otherwise.
-On the development Mac opening took 39 ms, each command under 0.3 ms, its Undo under 0.05 ms and a merge 77 ms.
+On the development Mac (medians, December 2026) opening took 35 ms and a merge 73 ms. Most commands took 0.6 ms and their Undo
+under 0.05 ms. Those that change the list of photos took longer: `replace_source` 1.5 ms, `set_photo_metadata` 2.2 ms (Undo
+1.6 ms) and `remove_sources` for one photo 3.6 ms (Undo 2.4 ms).
 
 ## How the pieces work together
 

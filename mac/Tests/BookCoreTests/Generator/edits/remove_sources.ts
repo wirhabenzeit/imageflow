@@ -3,12 +3,12 @@ import type { Json } from '../shared';
 import { History } from './cases';
 import type { MakeCases } from './cases';
 import type { Op } from './operations';
-import { coverUses, hidden, isThorough, valueUses } from './uses';
+import { coverUses, hidden, isSecond, isThorough, valueUses } from './uses';
 
 export const remove_sources: MakeCases = (cases) => {
-  const op = 'remove_sources', { random, book: { name } } = cases, start = cases.open().book, all = isThorough(cases), photos = Object.keys(start.photoIndex), texts = Object.keys(start.project.texts), files = Object.keys(start.project.files), spreads = start.project.spreads.map(({ id }) => id);
+  const op = 'remove_sources', { random, book: { name } } = cases, start = cases.open().book, all = isThorough(cases), second = all || isSecond(cases), photos = Object.keys(start.photoIndex), texts = Object.keys(start.project.texts), files = Object.keys(start.project.files), spreads = start.project.spreads.map(({ id }) => id);
   const remove = (kind: unknown, ...sources: unknown[]): Op => ({ op, kind, sources }), title = { op: 'set_title', title: 'Another title' };
-  if (all) for (const operation of [{ op }, { op, kind: 'photo' }, { op, sources: photos }, remove('markdown', photos[0]), remove('photo'), remove('photo', 5), remove('text', 'a b', 5), remove('file', '__proto__'), { op, kind: 'photo', sources: photos[0] }, { ...remove('photo', photos[0]), extra: 1 }]) cases.add('malformed', [operation]);
+  if (second) for (const operation of [{ op }, { op, kind: 'photo' }, { op, sources: photos }, remove('markdown', photos[0]), remove('photo'), remove('photo', 5), remove('text', 'a b', 5), remove('file', '__proto__'), { op, kind: 'photo', sources: photos[0] }, { ...remove('photo', photos[0]), extra: 1 }]) cases.add('malformed', [operation]);
   if (name === 'calendar') for (const more of [[], ['a b']]) cases.add('too many', [remove('text', ...Array.from({ length: 1001 - more.length }, () => 'a'), ...more)]);
   for (const kind of ['photo', 'text', 'file']) for (const source of all ? ['none', 'toString'] : ['none']) cases.add('refused', [remove(kind, source)]);
   cases.add('refused', [remove('photo', photos[0], 'none', 'nor_this')]);
@@ -47,10 +47,19 @@ export const remove_sources: MakeCases = (cases) => {
   const make = (name: string, build: (history: History) => void) => { const history = new History(cases.open()); build(history); cases.addSteps(name, history.steps); };
   // An empty list of what is set aside goes from any spread, also one that is not named.
   const emptied = (files: ProjectFiles) => { (files.project.spreads.at(-1) as Json).displaced = []; };
-  if (all) for (const operation of [remove('photo', photos[0]), ...(texts.length ? [remove('text', texts[0])] : []), ...(files.length ? [remove('file', files[0])] : [])]) make('nothing set aside', (h) => { h.record({}, emptied); h.apply([operation]); h.undo(); h.redo(); });
+  if (second) for (const operation of [remove('photo', photos[0]), ...(texts.length ? [remove('text', texts[0])] : []), ...(files.length ? [remove('file', files[0])] : [])]) make('nothing set aside', (h) => { h.record({}, emptied); h.apply([operation]); h.undo(); h.redo(); });
   // With an import before and between.
-  if (all) make('and an import', (h) => { const add = (id: string) => (files: ProjectFiles) => { files.photoIndex[id] = { path: 'photos/' + id + '.jpg' }; };
+  if (second) make('and an import', (h) => { const add = (id: string) => (files: ProjectFiles) => { files.photoIndex[id] = { path: 'photos/' + id + '.jpg' }; };
     h.record({ changesSources: true }, add('new_photo')); h.apply([title, remove('photo', 'new_photo', photos[0])]); h.undo(); h.record({ undoable: false }, add('later')); h.redo(); h.undo(); h.undo(); h.redo(); h.redo(); });
+  // The calendar lists no texts and files, and has nothing set aside.
+  if (name === 'calendar') make('of an import', (h) => {
+    h.record({ changesSources: true }, ({ project }) => {
+      Object.assign(project.texts, { words: 'texts/words.md', more: 'texts/more.md' }); Object.assign(project.files, { track: 'files/track.gpx' });
+      project.spreads[1].displaced = [{ from: 'spread', box: 'old', state: { params: {}, photo: photos[0] } }, { from: 'spread', box: 'text', state: { params: {}, text: 'words' } }]; project.spreads[0].params.title = 'track';
+    });
+    for (const operation of [remove('text', 'words'), remove('photo', photos[0]), remove('file', 'track')]) { h.apply([operation]); h.undo(); h.redo(); }
+    h.undo(); h.undo(); h.undo(); h.undo(); h.redo();
+  });
   cases.add('with other operations', [title, remove('photo', photos[0]), { op: 'move_spread', spread: spreads[1], after: spreads[2] }, { op: 'remove_spread', spread: spreads[1] }], 'undo', 'redo');
 
   make('history', (h) => {

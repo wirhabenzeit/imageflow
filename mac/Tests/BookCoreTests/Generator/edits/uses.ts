@@ -11,6 +11,8 @@ import type { Op } from './operations';
 /** The book in which every case is made. The others differ from it in what the format and the cover allow, so they get
  * the cases that depend on it, which keeps the fixtures small. */
 export const isThorough = (cases: Cases) => cases.book.name === 'everything';
+/** A second book for what does not depend on the book: this one has numbers as IDs and photos of catalogs. */
+export const isSecond = (cases: Cases) => cases.book.name === 'quirks';
 
 /** The files after the operations, or nothing if they are refused. */
 export function after(cases: Cases, operations: Op[], files: ProjectFiles = cases.open().book): ProjectFiles | undefined {
