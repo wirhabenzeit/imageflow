@@ -1,4 +1,5 @@
-import { parseDocument, stringify } from 'yaml';
+import { isAlias, isCollection, isScalar, Pair, parseDocument, stringify, visit, YAMLMap } from 'yaml';
+import type { Document } from 'yaml';
 import { parameterValues } from './asset-usage';
 import { canonicalJson } from './canonical-json';
 import { photoIndexSchema, projectSchema, storedBoxes, withBookFormat } from './project';
@@ -529,6 +530,8 @@ type ParsedMarkdown = {
   rawHeader?: string;
   /** Parsed YAML mapping when `rawHeader` is a valid mapping, `invalid` when malformed YAML, `undefined` when absent. */
   meta?: Record<string, unknown> | 'invalid';
+  /** What `meta` calls the keys that are no plain values in the YAML (see `collectionKeys`). */
+  collectionKeys?: readonly string[];
   body: string;
   newline: '\r\n' | '\n';
 };
@@ -550,7 +553,31 @@ function parseMarkdownForMerge(source: string): ParsedMarkdown {
   try { value = document.toJS({ maxAliasCount: 50 }); } catch { return { rawHeader, meta: 'invalid', body, newline }; }
   if (value == null) return { rawHeader, meta: {}, body, newline };
   if (!isPlainObject(value)) return intended ? { rawHeader, meta: 'invalid', body, newline } : { body: source, newline };
-  return { rawHeader, meta: value, body, newline };
+  return { rawHeader, meta: value, collectionKeys: collectionKeys(document), body, newline };
+}
+
+/**
+ * The names JavaScript gives the keys of a front matter that are collections (or tagged objects): `created: {{date}}` is
+ * YAML for a mapping with the mapping `{date}` as its key, read as `{ created: { '{ date }': null } }`. Written back,
+ * such a key would be a string.
+ */
+function collectionKeys(document: Document): string[] {
+  const names: string[] = [];
+  visit(document, { Pair(_, pair) {
+    const key = isAlias(pair.key) ? pair.key.resolve(document) : pair.key;
+    if (!isCollection(key) && !(isScalar(key) && key.value && typeof key.value === 'object')) return;
+    const only = new YAMLMap();
+    only.items.push(new Pair(pair.key, null));
+    names.push(...Object.keys(only.toJS(document)));
+  } });
+  return names;
+}
+
+/** Whether a mapping anywhere in `value` has one of these keys. */
+function hasKeyIn(value: unknown, names: readonly string[]): boolean {
+  if (!value || typeof value !== 'object') return false;
+  return (!Array.isArray(value) && names.some((name) => has(value as Record<string, unknown>, name))) ||
+    Object.values(value).some((item) => hasKeyIn(item, names));
 }
 
 /**
@@ -601,6 +628,10 @@ function mergePlainRecord(
   return result;
 }
 
+/** A header that ended its file has no line break after `---`; a body the other side added starts on the next line. */
+const withBody = (header: string, body: string) =>
+  header + (header && !header.endsWith('\n') && body ? (header.includes('\r\n') ? '\r\n' : '\n') : '') + body;
+
 /**
  * 3-way merge of a Markdown document: merges valid YAML frontmatter key by key and the Markdown body line by line.
  * Preserves the exact raw frontmatter when only one side changed it, avoiding unnecessary YAML reformatting.
@@ -622,13 +653,25 @@ export function mergeMarkdown(
   const b = parseMarkdownForMerge(base);
   const l = parseMarkdownForMerge(local);
   const r = parseMarkdownForMerge(remote);
+  const byLine = () => {
+    const side = pick(undefined);
+    const merged = mergeTextLines(base, local, remote, side);
+    // Lines that merge cleanly can still make a header nobody can read, such as one with a field twice. If both sides
+    // were readable, one side's header is taken whole, as a conflict that covers the body's conflicts too.
+    if (l.meta !== 'invalid' && r.meta !== 'invalid') {
+      const { meta } = parseMarkdownForMerge(merged.text);
+      if (meta === 'invalid' || (!meta && l.meta && r.meta)) {
+        const body = mergeTextLines(b.body, l.body, r.body, side).text;
+        return { text: withBody((side === 'local' ? l : r).rawHeader ?? '', body), conflicts: [{ winner: side }] };
+      }
+    }
+    return { text: merged.text, conflicts: merged.conflicted ? [{ winner: side }] : [] };
+  };
   // Only headers that would be compared count: one that a single side has is taken as it is, whatever it holds.
   const opaque = (x: ParsedMarkdown, y: ParsedMarkdown) => !!x.meta && !!y.meta && !(plainMeta(x.meta) && plainMeta(y.meta));
   if (b.meta === 'invalid' || l.meta === 'invalid' || r.meta === 'invalid' ||
     opaque(l, r) || (!sameMeta(l.meta, r.meta) && (opaque(l, b) || opaque(r, b))) || (!b.rawHeader && !l.rawHeader && !r.rawHeader)) {
-    const bodySide = pick(undefined);
-    const merged = mergeTextLines(base, local, remote, bodySide);
-    return { text: merged.text, conflicts: merged.conflicted ? [{ winner: bodySide }] : [] };
+    return byLine();
   }
   const conflicts: { field?: string; local?: unknown; remote?: unknown; winner: MergeSide }[] = [];
   let header = '';
@@ -647,6 +690,11 @@ export function mergeMarkdown(
     conflicts.push({ field: 'frontmatter', local: lMeta ? 'Edited' : 'Removed', remote: rMeta ? 'Edited' : 'Removed', winner });
     header = (winner === 'local' ? l.rawHeader : r.rawHeader) ?? '';
   } else {
+    // A collection as a key cannot be written back. Whether the merged header has one is asked for both sides of every
+    // conflict, so that a choice made in one never turns it into another conflict.
+    const names = [...l.collectionKeys ?? [], ...r.collectionKeys ?? []];
+    if (names.length && (['local', 'remote'] as const).some((side) =>
+      hasKeyIn(mergePlainRecord(bMeta, lMeta, rMeta, () => side, () => {}), names))) return byLine();
     const mergedMeta = mergePlainRecord(bMeta, lMeta, rMeta, (keyPath) => pick(keyPath.join('.')), (keyPath, lv, rv, winner) => {
       conflicts.push({ field: keyPath.join('.'), local: lv, remote: rv, winner });
     });
@@ -658,9 +706,7 @@ export function mergeMarkdown(
   const bodySide = pick(undefined);
   const bodyMerged = mergeTextLines(b.body, l.body, r.body, bodySide);
   if (bodyMerged.conflicted) conflicts.push({ winner: bodySide });
-  // A header that ended its file has no line break after `---`; a body the other side added starts on the next line.
-  if (header && !header.endsWith('\n') && bodyMerged.text) header += header.includes('\r\n') ? '\r\n' : '\n';
-  return { text: header + bodyMerged.text, conflicts };
+  return { text: withBody(header, bodyMerged.text), conflicts };
 }
 
 // --- Structured project.json & photos.json 3-way merge ---
