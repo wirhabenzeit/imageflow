@@ -90,6 +90,33 @@ final class PictureMailbox: @unchecked Sendable {
     }
 }
 
+/// The time a book's pauses are measured with; a test has its own.
+struct PictureClock: Sendable {
+    var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    var sleep: @Sendable (_ until: ContinuousClock.Instant) async throws -> Void = { try await Task.sleep(until: $0, clock: .continuous) }
+}
+
+/// The pictures the libraries reported and nobody looked at yet. A report is here before the library's call returns.
+private final class PictureReports: @unchecked Sendable {
+    private struct Waiting { var ids: Set<String>; let since: ContinuousClock.Instant; var last: ContinuousClock.Instant }
+    private let lock = NSLock()
+    private var waiting: [PictureProviderKind: Waiting] = [:]
+
+    func add(_ ids: Set<String>, of kind: PictureProviderKind, at time: ContinuousClock.Instant) {
+        lock.withLock {
+            var own = waiting[kind] ?? Waiting(ids: [], since: time, last: time)
+            own.ids.formUnion(ids)
+            own.last = max(own.last, time)
+            waiting[kind] = own
+        }
+    }
+    /// When to look at those of a library, or nil without any.
+    func due(_ kind: PictureProviderKind, _ pace: BookPictures.Pace) -> ContinuousClock.Instant? {
+        lock.withLock { waiting[kind].map { min($0.last + pace.quiet, $0.since + pace.most) } }
+    }
+    func take(_ kind: PictureProviderKind) -> Set<String> { lock.withLock { waiting.removeValue(forKey: kind)?.ids ?? [] } }
+}
+
 /// The provider pictures of one open book: their states, the previews on their way, and what changes in their libraries.
 /// The book's session makes one, gives it the pictures of photos.json with `open`, and follows `events`. Loading never
 /// waits for a preview: what is stored is shown at once and the rest comes in the background.
@@ -107,6 +134,7 @@ actor BookPictures {
     private let facts: PictureFactStore
     private let fetch: PictureFetch
     private let pace: Pace
+    private let clock: PictureClock
     private let mailbox = PictureMailbox()
 
     private var pictures: [String: PictureReference] = [:]
@@ -122,21 +150,24 @@ actor BookPictures {
     private var workers: [PictureProviderKind: Task<Void, Never>] = [:]
     private var progress: [PictureProviderKind: PictureProgress] = [:]
 
-    private var reported: [PictureProviderKind: Set<String>] = [:]
-    private var reportedSince: [PictureProviderKind: ContinuousClock.Instant] = [:]
+    private let reports = PictureReports()
     private var looks: [PictureProviderKind: Task<Void, Never>] = [:]
 
+    /// The file of each picture's preview when it was last told as redrawn: a look may find a new one before the fetch that
+    /// stored it is heard, and it is told once.
+    private var redrawn: [String: UInt64] = [:]
     private var changes = PictureChanges()
     private var isEditing = false
     private var flush: Task<Void, Never>?
     private var lastFlush: ContinuousClock.Instant?
     private var progressFlush: Task<Void, Never>?
 
-    init(providers: [any PictureProvider], store: PicturePreviewStore, facts: PictureFactStore, staging: URL, pace: Pace = Pace()) {
+    init(providers: [any PictureProvider], store: PicturePreviewStore, facts: PictureFactStore, staging: URL, pace: Pace = Pace(), clock: PictureClock = PictureClock()) {
         self.providers = Dictionary(providers.map { ($0.kind, $0) }, uniquingKeysWith: { $1 })
         self.facts = facts
         self.fetch = PictureFetch(store: store, facts: facts, staging: staging)
         self.pace = pace
+        self.clock = clock
     }
 
     /// What happens, coalesced. For one consumer.
@@ -152,6 +183,7 @@ actor BookPictures {
         pictures = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         states = states.filter { pictures[$0.key] != nil }
         asked = asked.filter { pictures[$0.key] != nil }
+        redrawn = redrawn.filter { pictures[$0.key] != nil }
         for kind in queued.keys { queued[kind] = queued[kind]?.filter { pictures[$0.key] != nil } }
         // Watched before it is looked at: a change in between is reported.
         watch()
@@ -186,9 +218,15 @@ actor BookPictures {
         for task in running { await task.value }
     }
 
-    /// Returns when no preview is on its way and no change waits to be looked at.
+    /// Returns when no preview is on its way and no change waits to be looked at, those included that a library reported
+    /// just before this call. `states` and the facts are up to date then. `events` are not: what changed last is told up to
+    /// `Pace.events` later, or once the user is done editing.
     func settle() async {
-        while let task = looks.values.first ?? workers.values.first { await task.value }
+        while true {
+            for kind in providers.keys { startLook(kind) }
+            guard let task = looks.values.first ?? workers.values.first else { return }
+            await task.value
+        }
     }
 
     // MARK: Looking
@@ -249,8 +287,12 @@ actor BookPictures {
         states[id] = state
         guard tell else { return }
         let change = PictureChanges.of(id, from: before, to: state, provider: kind)
+        if !change.redrawn.isEmpty { redrawn[id] = previewFile(id) }
         if !change.isEmpty { changes.add(change); scheduleFlush() }
     }
+
+    /// The file of the preview recorded now. Every preview stored is a file of its own, also under a digest it had.
+    private func previewFile(_ id: String) -> UInt64? { facts.fact(id).flatMap { fetch.store.path($0.digest) }.flatMap { FileStamp($0)?.inode } }
 
     // MARK: Previews
 
@@ -292,7 +334,14 @@ actor BookPictures {
     private func finished(_ id: String, _ state: PictureState, key: String?, _ kind: PictureProviderKind) {
         guard !isClosed else { return }
         // Its file is another one now, whatever becomes of the state below.
-        if case .shown(let shown) = state, shown.isRedrawn, pictures[id] != nil { changes.add(PictureChanges(pictures: [id], redrawn: [id])); scheduleFlush() }
+        if case .shown(let shown) = state, shown.isRedrawn, pictures[id] != nil {
+            let file = previewFile(id)
+            if file == nil || redrawn[id] != file {
+                redrawn[id] = file
+                changes.add(PictureChanges(pictures: [id], redrawn: [id]))
+                scheduleFlush()
+            }
+        }
         guard queued[kind]?[id] == nil else { return }
         if let own = asked[id] {
             // Asked for again meanwhile, for other content: that one's answer counts.
@@ -312,7 +361,8 @@ actor BookPictures {
             let own = Set(pictures.values.filter { $0.locator.provider == kind })
             if watches[kind]?.pictures == own { continue }
             watches[kind]?.watch.cancel()
-            watches[kind] = own.isEmpty ? nil : (own, provider.watch(own.sorted { $0.id < $1.id }) { [weak self] event in
+            watches[kind] = own.isEmpty ? nil : (own, provider.watch(own.sorted { $0.id < $1.id }) { [weak self, reports, clock] event in
+                if case .changed(let ids) = event { reports.add(ids, of: kind, at: clock.now()) }
                 Task { await self?.heard(event, kind) }
             })
         }
@@ -322,22 +372,19 @@ actor BookPictures {
         guard !isClosed else { return }
         switch event {
         case .status: mailbox.put(.status(kind, providers[kind]!.status))
-        case .changed(let ids):
-            reported[kind, default: []].formUnion(ids)
-            if reportedSince[kind] == nil { reportedSince[kind] = .now }
-            quietUntil[kind] = .now + pace.quiet
-            guard looks[kind] == nil else { return }
-            looks[kind] = Task { await self.lookWhenQuiet(kind) }
+        case .changed: startLook(kind)
         }
     }
-    private var quietUntil: [PictureProviderKind: ContinuousClock.Instant] = [:]
+
+    private func startLook(_ kind: PictureProviderKind) {
+        guard !isClosed, looks[kind] == nil, reports.due(kind, pace) != nil else { return }
+        looks[kind] = Task { await self.lookWhenQuiet(kind) }
+    }
 
     private func lookWhenQuiet(_ kind: PictureProviderKind) async {
-        while !isClosed, let since = reportedSince[kind], let quiet = quietUntil[kind] {
-            let until = min(quiet, since + pace.most)
-            if until > .now { try? await Task.sleep(until: until, clock: .continuous); if Task.isCancelled { break }; continue }
-            let ids = reported.removeValue(forKey: kind) ?? []
-            reportedSince[kind] = nil
+        while !isClosed, let until = reports.due(kind, pace) {
+            if until > clock.now() { try? await clock.sleep(until); if Task.isCancelled { break }; continue }
+            let ids = reports.take(kind)
             for id in ids where asked[id]?.problem != nil { asked[id] = nil }
             await look(ids)
         }
@@ -347,10 +394,10 @@ actor BookPictures {
     private func scheduleFlush() {
         guard flush == nil, !isEditing, !isClosed, !changes.isEmpty else { return }
         flush = Task {
-            if let last = self.lastFlush, last + self.pace.events > .now { try? await Task.sleep(until: last + self.pace.events, clock: .continuous) }
+            if let last = self.lastFlush, last + self.pace.events > self.clock.now() { try? await self.clock.sleep(last + self.pace.events) }
             self.flush = nil
             guard !Task.isCancelled, !self.isEditing, !self.changes.isEmpty else { return }
-            self.lastFlush = .now
+            self.lastFlush = self.clock.now()
             let told = self.changes
             self.changes = PictureChanges()
             self.mailbox.put(.changed(told))
@@ -361,7 +408,7 @@ actor BookPictures {
         if !now {
             guard progressFlush == nil else { return }
             progressFlush = Task {
-                try? await Task.sleep(for: self.pace.events)
+                try? await self.clock.sleep(self.clock.now() + self.pace.events)
                 if !Task.isCancelled { self.progressFlush = nil; self.tellProgress(now: true) }
             }
             return

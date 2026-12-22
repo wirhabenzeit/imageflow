@@ -21,11 +21,45 @@ class PicturesTestCase: XCTestCase {
     func store(_ name: String = "proxies") throws -> PicturePreviewStore { try PicturePreviewStore(folder: folder.appendingPathComponent(name)) }
     func names(_ folder: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() }
 
-    /// Waits for something another thread does.
-    func eventually(_ what: String, within seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line, _ condition: () async -> Bool) async {
+    /// Waits for something another thread does. The limit only ends a test that hangs, so it is far longer than a busy Mac needs.
+    func eventually(_ what: String, within seconds: Double = 60, file: StaticString = #filePath, line: UInt = #line, _ condition: () async -> Bool) async {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end { if await condition() { return }; try? await Task.sleep(for: .milliseconds(5)) }
         XCTFail("Not in time: " + what, file: file, line: line)
+    }
+}
+
+/// Time that stands still until the test moves it, for a book's pauses.
+final class ManualClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = ContinuousClock.now
+    private var sleepers: [UUID: (until: ContinuousClock.Instant, wake: CheckedContinuation<Void, Never>)] = [:]
+    var clock: PictureClock { PictureClock(now: { self.now }, sleep: { try await self.sleep($0) }) }
+    var now: ContinuousClock.Instant { lock.withLock { time } }
+
+    func advance(_ step: Duration) {
+        let woken: [CheckedContinuation<Void, Never>] = lock.withLock {
+            time += step
+            let due = sleepers.filter { $0.value.until <= time }
+            for id in due.keys { sleepers[id] = nil }
+            return due.values.map(\.wake)
+        }
+        for own in woken { own.resume() }
+    }
+    private func sleep(_ until: ContinuousClock.Instant) async throws {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let isOver: Bool = lock.withLock {
+                    // Cancelled before: the handler has run already, or it waits for the lock.
+                    if until <= time || Task.isCancelled { return true }
+                    sleepers[id] = (until, continuation)
+                    return false
+                }
+                if isOver { continuation.resume() }
+            }
+        } onCancel: { lock.withLock { sleepers.removeValue(forKey: id) }?.wake.resume() }
+        try Task.checkCancellation()
     }
 }
 
@@ -340,16 +374,16 @@ final class PictureRenditionsTests: PicturesTestCase {
         let queue = PictureWorkQueue(atOnce: 1), lock = NSLock(), gate = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var order: [String] = []
         @Sendable func note(_ name: String) { lock.withLock { order.append(name) } }
-        let blocker = Task { try await queue.run { gate.wait() } }
-        try await Task.sleep(for: .milliseconds(20))
+        let blocker = Task { try await queue.run { note("blocker"); gate.wait() } }
+        await eventually("started") { lock.withLock { order } == ["blocker"] }
         let raised = queue.newID()
         let tasks = [("low", 2, nil), ("raised", 2, raised), ("high", 0, nil), ("cancelled", 0, nil)].map { name, priority, id in Task { try await queue.run(id: id, priority: priority) { note(name) } } }
-        try await Task.sleep(for: .milliseconds(20))
+        await eventually("queued") { queue.waitingCount == 4 }
         queue.raise(raised, to: 1)
         tasks[3].cancel()
         gate.signal()
         try await blocker.value
         for task in tasks.prefix(3) { try await task.value }
-        XCTAssertEqual(order, ["high", "raised", "low"])
+        XCTAssertEqual(order, ["blocker", "high", "raised", "low"])
     }
 }

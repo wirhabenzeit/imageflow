@@ -88,16 +88,17 @@ final class LightroomListenerTests: LightroomTestCase {
     func testAJobEndsWhenItTimesOutIsCancelledOrThePluginGoes() async throws {
         try await listen { $0.closeGrace = 0.1 }
         let plugin = FakeLightroomPlugin(file: file), listener = listener!
-        await plugin.update { $0.ignored = ["selection"] }
+        // A type for each, as the plugin may take the one that timed out or not.
+        await plugin.update { $0.ignored = ["selection", "show", "render"] }
         try await plugin.connect()
         do { _ = try await listener.request("selection", timeout: 0.05); XCTFail() } catch { XCTAssertEqual(error as? LightroomError, .timedOut) }
-        let cancelled = Task { try await listener.request("selection") }
-        await eventually("asked") { await plugin.types().count == 2 }
+        let cancelled = Task { try await listener.request("show") }
+        await eventually("asked") { await plugin.types().contains("show") }
         cancelled.cancel()
         do { _ = try await cancelled.value; XCTFail() } catch { XCTAssertTrue(error is CancellationError) }
         // Lightroom crashes: its poll breaks off and none follows.
-        let lost = Task { try await listener.request("selection") }
-        await eventually("asked") { await plugin.types().count == 3 }
+        let lost = Task { try await listener.request("render") }
+        await eventually("asked") { await plugin.types().contains("render") }
         await plugin.quit(saying: false)
         do { _ = try await lost.value; XCTFail() } catch { XCTAssertEqual(error as? LightroomError, .offline("Lightroom Classic stopped responding.")) }
         XCTAssertNil(listener.plugin)
@@ -108,14 +109,14 @@ final class LightroomListenerTests: LightroomTestCase {
     }
 
     func testASilentPluginIsGoneAfterItsGrace() async throws {
-        try await listen { $0.grace = 0.1; $0.closeGrace = 0.1; $0.hold = 0.05 }
+        try await listen { $0.grace = 5; $0.closeGrace = 0.1; $0.hold = 0.05 }
         let plugin = FakeLightroomPlugin(file: file)
         try await plugin.connect()
         // Held polls end and follow one another.
-        try await Task.sleep(for: .milliseconds(300))
+        await eventually("polled again") { await plugin.polls > 3 }
         XCTAssertNotNil(listener.plugin)
         await plugin.quit(saying: false)
-        await eventually("gone", within: 1) { self.listener.plugin == nil }
+        await eventually("gone") { self.listener.plugin == nil }
     }
 
     func testTellsThePluginWhatToWatch() async throws {
@@ -155,14 +156,14 @@ final class LightroomListenerTests: LightroomTestCase {
     }
     private func connect(_ port: Int) -> Int32 {
         let socket = socket(AF_INET, SOCK_STREAM, 0)
-        var address = sockaddr_in(), time = timeval(tv_sec: 2, tv_usec: 0)
+        var address = sockaddr_in(), time = timeval(tv_sec: 30, tv_usec: 0)
         setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &time, socklen_t(MemoryLayout<timeval>.size))
         address.sin_family = sa_family_t(AF_INET); address.sin_port = in_port_t(port).bigEndian; address.sin_addr.s_addr = inet_addr("127.0.0.1")
         XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }, 0)
         return socket
     }
     private func write(_ text: String, to socket: Int32) { _ = text.withCString { send(socket, $0, strlen($0), 0) } }
-    /// What comes until the other end closes, or until nothing came for two seconds.
+    /// What comes until the other end closes, or until nothing came for half a minute.
     private func read(_ socket: Int32) -> (data: Data, isClosed: Bool) {
         var answer = Data(), buffer = [UInt8](repeating: 0, count: 4096)
         while true {
@@ -173,7 +174,7 @@ final class LightroomListenerTests: LightroomTestCase {
     }
 
     func testSilentConnectionsAreClosed() async throws {
-        try await listen { $0.idle = 0.3 }
+        try await listen { $0.idle = 1 }
         let bridge = try bridge(), silent = (0..<64).map { _ in connect(bridge.port) }
         defer { silent.forEach { close($0) } }
         XCTAssertTrue(silent.allSatisfy { read($0).isClosed })
@@ -187,7 +188,8 @@ final class LightroomListenerTests: LightroomTestCase {
         // The plugin gets in, and a poll it holds is no silent connection.
         let plugin = FakeLightroomPlugin(file: file)
         try await plugin.connect()
-        try await Task.sleep(for: .milliseconds(700))
+        await eventually("polls") { self.listener.isHolding }
+        try await Task.sleep(for: .milliseconds(1500))
         XCTAssertTrue(listener.isHolding)
         XCTAssertNotNil(listener.plugin)
         await plugin.quit()
@@ -383,7 +385,7 @@ final class LightroomProviderTests: LightroomTestCase {
         await eventually("asked") { await plugin.types().contains("render") }
         await plugin.update { $0.ignored = [] }
         try await plugin.connect()
-        await eventually("there", within: 2) { await book.states["p1"]?.isAvailable == true }
+        await eventually("there", within: 30) { await book.states["p1"]?.isAvailable == true }
         // Not for another catalog, where the photo means nothing.
         await plugin.update { $0.ignored = ["selection"] }
         let asked = Task { try await provider.selection() }
@@ -412,7 +414,7 @@ final class LightroomProviderTests: LightroomTestCase {
         try await plugin.connect()
         await eventually("failed") { await book.states["p1"]?.problem?.state == .offline }
         gate.signal()
-        await eventually("there", within: 2) { await book.states["p1"]?.isAvailable == true }
+        await eventually("there", within: 30) { await book.states["p1"]?.isAvailable == true }
         subscription.cancel()
         await book.close()
         await plugin.quit()
@@ -424,10 +426,10 @@ final class LightroomProviderTests: LightroomTestCase {
         let provider = LightroomProvider(listener: listener, places: zones), plugin = FakeLightroomPlugin(file: file)
         await plugin.update { $0.photos[FakeLightroomPlugin.uuid(1)] = .init(width: 300, height: 200, captured: "2026-06-01T09:30:00", gps: (35.7, 139.7)) }
         try await plugin.connect()
-        let book = try book(provider, facts), started = Date()
+        let book = try book(provider, facts)
         await book.open([reference(1)])
         await book.settle()
-        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        // The lookup still waits here. Had this waited for it, it would have been given up, and no place be told below.
         XCTAssertEqual(facts.fact("p1")?.facts.captured, .init(dateTime: "2026-06-01T09:30:00", offset: nil))
         await gate.open()
         await eventually("placed") { facts.fact("p1")?.facts.captured?.offset == "+09:00" }

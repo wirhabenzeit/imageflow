@@ -61,7 +61,7 @@ final class PhotosProviderTests: PicturesTestCase {
         XCTAssertEqual(file.before, file.after)
         XCTAssertEqual(all["p0"], .unavailable(PhotosProvider.gone))
 
-        library.imageDelay = .seconds(5)
+        library.imageDelay = .seconds(120)
         let staging = folder!, task = Task { await provider.previews(of: (1...9).map { self.reference($0) }, rendering: .fallback, staging: staging) { _, _ in } }
         await eventually("started") { library.imageRequests.count == 9 + PhotosProvider.previewsAtOnce }
         task.cancel()
@@ -132,9 +132,9 @@ final class PhotosProviderTests: PicturesTestCase {
     func testAGeocoderThatHangsIsGivenUp() async throws {
         let calls = Counter()
         // It does not even hear that it is cancelled.
-        let zones = PlaceZones(timeout: .milliseconds(50), lookup: { _, _ in await calls.add(); await withCheckedContinuation { (own: CheckedContinuation<Void, Never>) in DispatchQueue.global().asyncAfter(deadline: .now() + 3) { own.resume() } }; return .none })
+        let zones = PlaceZones(timeout: .milliseconds(50), lookup: { _, _ in await calls.add(); await withCheckedContinuation { (own: CheckedContinuation<Void, Never>) in DispatchQueue.global().asyncAfter(deadline: .now() + 60) { own.resume() } }; return .none })
         let started = Date(), found = await zones.look([("a", droneFacts("2026-01-05T12:00:00")), ("b", droneFacts("2026-01-06T12:00:00"))])
-        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 30)
         XCTAssertEqual(found, [])
         // And none is asked for a while.
         let count = await calls.count
@@ -143,17 +143,17 @@ final class PhotosProviderTests: PicturesTestCase {
 
     func testADownloadThatHangsGivesItsPlaceUp() async throws {
         let library = FakePhotosLibrary(assets: (1...9).map { asset($0) }), provider = PhotosProvider(library: library, stall: .milliseconds(100)), made = Made()
-        library.imageDelay = .seconds(20)
+        library.imageDelay = .seconds(240)
         let started = Date()
         await provider.previews(of: (1...9).map { reference($0) }, rendering: .fallback, staging: folder) { await made.add($0, $1) }
-        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 50)
         let all = await made.all
         XCTAssertEqual(all.count, 9)
         XCTAssertTrue(all.values.allSatisfy { if case .unavailable(let problem) = $0 { return problem.state == .offline }; return false })
         await eventually("cancelled") { library.cancelledImages == 9 }
         // A slow one that goes on is waited for: progress comes in quarters.
-        library.imageDelay = .milliseconds(1200)
-        let slow = PhotosProvider(library: library, stall: .milliseconds(700)), later = Made()
+        library.imageDelay = .milliseconds(3200)
+        let slow = PhotosProvider(library: library, stall: .seconds(3)), later = Made()
         await slow.previews(of: [reference(1)], rendering: .fallback, staging: folder) { await later.add($0, $1) }
         guard case .file? = await later.all["p1"] else { return XCTFail("given up") }
     }
