@@ -206,8 +206,12 @@ struct PictureFetch: Sendable {
             let want = Wanted(reported: reported, isHeld: isHeld, rendering: again ? .always : isHeld && own.revisions.contentRevision != nil ? .never : .fallback,
                               digest: again || isHeld ? nil : kept, again: again)
             wanted.append(want)
-            // A refresh the user asked for changes nothing until the new preview is there.
-            if again, isHeld, let previous, kept != nil { states[id] = .shown(.init(fact: previous, previous: previous, change: .none)) }
+            // A refresh the user asked for leaves the preview as it is until the new one is there. The titles are recorded now:
+            // the new preview may never come.
+            if again, isHeld, let previous, kept != nil {
+                let fact = record(id, previous.digest, own.facts, own.revisions)
+                states[id] = .shown(.init(fact: fact, previous: previous, change: previous.revisions?.revision == own.revisions.revision ? .none : .metadata))
+            }
             else { states[id] = isHeld ? previous.flatMap { outOfDate($0, reported) } ?? .pending(want.provisional) : .pending(want.provisional) }
         }
         return (states, wanted)

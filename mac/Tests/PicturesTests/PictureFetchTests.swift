@@ -13,6 +13,8 @@ final class FakeLibrary: PictureProvider, @unchecked Sendable {
     private var reports: [UUID: @Sendable (PictureProviderEvent) -> Void] = [:]
     /// Called for each picture to make, before its revision is read.
     var starting: (@Sendable (String, PreviewRendering) async -> Void)?
+    /// Why a picture cannot be made now, asked after `starting`.
+    var refusal: (@Sendable () -> PictureProblem?)?
     /// Called once the pictures were read, before the answer.
     var observing: (@Sendable () async -> Void)?
     /// Called for each picture made, before its revision is read again.
@@ -48,6 +50,7 @@ final class FakeLibrary: PictureProvider, @unchecked Sendable {
         await forEachPicture(pictures, atOnce: 4) { [self] picture in
             lock.withLock { _made.append((picture.id, rendering)) }
             await starting?(picture.id, rendering)
+            if let problem = refusal?() { return await deliver(picture.id, .unavailable(problem)) }
             guard case .success(let before) = observe(picture.id), let photo = photos[picture.id] else { return await deliver(picture.id, .unavailable(.init(state: .missing, text: "Gone."))) }
             if rendering == .never, photo.kept == nil { return await deliver(picture.id, .deferred) }
             let kept = rendering == .always ? nil : photo.kept
@@ -600,6 +603,96 @@ final class BookPicturesTests: LibraryTestCase {
         XCTAssertEqual(state?.fact, facts.fact("a"))
         await book.close()
         return library.made[before...].map(\.1)
+    }
+
+    private static let unreadable = PictureProblem(state: .unreadable, text: "It took too long.")
+
+    /// The look that a refresh overtook is left out, so the refresh keeps the title both found, though no preview comes.
+    func testARefreshThatFailsKeepsTheTitleItFound() async throws {
+        library.photos["a"] = .init()
+        let library = library, book = book(), gate = Gate(), first = Flag()
+        await book.open([FakeLibrary.reference("a")])
+        await book.settle()
+        library.observing = {
+            if await first.isSet { return }
+            await first.set()
+            await gate.wait()
+        }
+        library.refusal = { Self.unreadable }
+        library.edit("a") { $0.title = "T" }
+        library.emit(.changed(["a"]))
+        await eventually("held back") { await first.isSet }
+        await book.refresh(["a"])
+        await gate.open()
+        await book.settle()
+        try await assertTitled(book)
+        await book.close()
+    }
+
+    /// The first refresh records the title from before, while a second one waits that fails.
+    func testARefreshBehindAnotherKeepsTheTitleFoundMeanwhile() async throws {
+        library.photos["a"] = .init()
+        let library = library, book = book(), gate = Gate()
+        await book.open([FakeLibrary.reference("a")])
+        await book.settle()
+        let before = library.made.count
+        library.starting = { _, _ in await gate.wait() }
+        library.refusal = { library.made.count > before + 1 ? Self.unreadable : nil }
+        await book.refresh(["a"])
+        await eventually("begun") { library.made.count == before + 1 }
+        library.edit("a") { $0.title = "T" }
+        library.emit(.changed(["a"]))
+        await eventually("seen") { await self.title("a", book) == "T" }
+        await book.refresh(["a"])
+        await gate.open()
+        await book.settle()
+        XCTAssertEqual(library.made.count, before + 2)
+        try await assertTitled(book)
+        await book.close()
+    }
+
+    /// Shown by its older preview, with the title and the revision of the library, in the book and in its facts.
+    private func assertTitled(_ book: BookPictures, line: UInt = #line) async throws {
+        let state = try shown(await book.states["a"], line: line)
+        XCTAssertEqual(state.problem, Self.unreadable.text, line: line)
+        XCTAssertEqual(state.fact.facts.provided["title"], "T", line: line)
+        XCTAssertEqual(state.fact.revisions?.revision, "r0T", line: line)
+        XCTAssertEqual(facts.fact("a"), state.fact, line: line)
+    }
+
+    /// A later look that could not read a picture does not hide an earlier one that did.
+    func testAPassingFailureDoesNotHideAnEarlierAnswer() async throws {
+        let isAvailable = try await failLater(Self.unreadable)
+        XCTAssertTrue(isAvailable)
+    }
+    /// One that found the library away does.
+    func testALibraryThatWentAwayHidesAnEarlierAnswer() async throws {
+        let isAvailable = try await failLater(PictureProblem(state: .offline, text: "Away."))
+        XCTAssertFalse(isAvailable)
+    }
+
+    /// Holds back a look that reads the picture until a later one has failed; returns whether the picture is there then.
+    private func failLater(_ problem: PictureProblem) async throws -> Bool {
+        library.photos["a"] = .init()
+        let library = library, book = book(), gate = Gate(), first = Flag()
+        await book.open([FakeLibrary.reference("a")])
+        await book.settle()
+        library.observing = {
+            if await first.isSet { return }
+            await first.set()
+            await gate.wait()
+        }
+        let early = Task { await book.retry() }
+        await eventually("held back") { await first.isSet }
+        library.edit("a") { $0.problem = problem }
+        library.emit(.changed(["a"]))
+        await eventually("failed") { await book.states["a"]?.problem == problem }
+        await gate.open()
+        await early.value
+        await book.settle()
+        let isAvailable = await book.states["a"]?.isAvailable == true
+        await book.close()
+        return isAvailable
     }
 
     /// Facts that stop the fetch once it has recorded a preview, before the book hears of it.

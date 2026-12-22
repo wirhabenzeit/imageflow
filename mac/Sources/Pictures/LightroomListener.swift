@@ -78,6 +78,8 @@ final class LightroomListener: @unchecked Sendable {
         var restart: TimeInterval = 1
         var maximumBody = 4 * 1024 * 1024
         var tick: TimeInterval = 1
+        /// The time the plugin's grace is measured with; a test has its own.
+        var now: @Sendable () -> Date = { Date() }
     }
 
     private struct Job { let id: String; let type: String; let payload: [String: PictureJSON]; var session: String?; let done: (Result<PictureJSON, Error>) -> Void }
@@ -311,7 +313,7 @@ final class LightroomListener: @unchecked Sendable {
     }
 
     private func checkAlive() {
-        if current != nil, Date() > deadline { disconnect(.offline("Lightroom Classic stopped responding.")) }
+        if current != nil, options.now() > deadline { disconnect(.offline("Lightroom Classic stopped responding.")) }
         // A request that stalls is cut off.
         for connection in connections.values { connection.checkStalled(idle: options.idle, limit: options.hold + 30) }
     }
@@ -326,7 +328,7 @@ final class LightroomListener: @unchecked Sendable {
             // Nobody waits for this one's answer, so it is not kept for it.
             if job.type == "watch" { taken[job.id] = nil }
         }
-        deadline = Date().addingTimeInterval(options.grace)
+        deadline = options.now().addingTimeInterval(options.grace)
         answerPoll(jobs.map { job in .object(job.payload.merging(["id": .string(job.id), "type": .string(job.type)]) { $1 }) })
     }
 
@@ -342,7 +344,7 @@ final class LightroomListener: @unchecked Sendable {
             guard let self, let handler else { return }
             connections[ObjectIdentifier(handler)] = nil
             // The poll broke off: Lightroom quit, or it is about to poll again.
-            if poll?.connection === handler { poll = nil; deadline = Date().addingTimeInterval(options.closeGrace) }
+            if poll?.connection === handler { poll = nil; deadline = options.now().addingTimeInterval(options.closeGrace) }
         }
         handler.start()
     }
@@ -371,7 +373,7 @@ final class LightroomListener: @unchecked Sendable {
         let named = head.method == "GET" ? url?.queryItems?.first { $0.name == "session" }?.value : body["session"]?.string
         guard let session, named == session else { return refuse(409, "Say hello first.") }
         // A request says that the plugin is there, whatever becomes of it.
-        deadline = max(deadline, Date().addingTimeInterval(options.grace))
+        deadline = max(deadline, options.now().addingTimeInterval(options.grace))
         switch route {
         case "GET /lightroom/jobs": hold(connection)
         case "POST /lightroom/results":
@@ -423,7 +425,7 @@ final class LightroomListener: @unchecked Sendable {
         let session = UUID().uuidString.lowercased()
         self.session = session
         current = LightroomPlugin(catalog: catalog, catalogName: Self.short(body["catalog"]?["name"], 255), version: version, lightroom: Self.short(body["lightroom"], 80))
-        deadline = Date().addingTimeInterval(options.grace)
+        deadline = options.now().addingTimeInterval(options.grace)
         connection.answer(200, .object(["session": .string(session), "hold": .number(options.hold.rounded()), "watch": .array(watched.map(PictureJSON.string)), "imageflow": .string(options.version)]))
         if before?.catalog != catalog || before?.version != version { emit(.connection) }
     }
@@ -436,7 +438,7 @@ final class LightroomListener: @unchecked Sendable {
         deadline = .distantFuture
         queue.asyncAfter(deadline: .now() + options.hold) { [weak self] in
             guard let self, poll?.id == id else { return }
-            deadline = Date().addingTimeInterval(options.grace)
+            deadline = options.now().addingTimeInterval(options.grace)
             answerPoll()
         }
         deliverJobs()

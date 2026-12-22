@@ -32,10 +32,13 @@ class PicturesTestCase: XCTestCase {
 /// Time that stands still until the test moves it, for a book's pauses.
 final class ManualClock: @unchecked Sendable {
     private let lock = NSLock()
-    private var time = ContinuousClock.now
+    private let start = ContinuousClock.now
+    private lazy var time = start
     private var sleepers: [UUID: (until: ContinuousClock.Instant, wake: CheckedContinuation<Void, Never>)] = [:]
     var clock: PictureClock { PictureClock(now: { self.now }, sleep: { try await self.sleep($0) }) }
     var now: ContinuousClock.Instant { lock.withLock { time } }
+    /// The same time for what counts in dates.
+    var date: Date { Date(timeIntervalSinceReferenceDate: Double(start.duration(to: now).components.seconds)) }
 
     func advance(_ step: Duration) {
         let woken: [CheckedContinuation<Void, Never>] = lock.withLock {

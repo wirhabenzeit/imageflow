@@ -230,8 +230,9 @@ actor BookPictures {
     }
 
     /// Returns when no preview is on its way and no look is under way or due: neither one that `open`, `retry` or `refresh`
-    /// began, nor one for a change that a library reported before this call. `states` and the facts are up to date then. `events` are not: what changed last is told up to
-    /// `Pace.events` later, or once the user is done editing.
+    /// began, nor one for a change that a library reported before this call. `states` and the facts hold what the libraries
+    /// answered last; a picture that cannot be had keeps the fact recorded before. `events` may still come: what changed
+    /// last is told up to `Pace.events` later, or once the user is done editing.
     func settle() async {
         while true {
             for kind in providers.keys { startLook(kind) }
@@ -273,8 +274,13 @@ actor BookPictures {
             let still = present.filter { answeredBy[$0.0.id, default: 0] < number }
             overtaken.formUnion(present.map(\.0.id).filter { answeredBy[$0, default: 0] > number })
             for (picture, result) in still {
+                guard case .success(let found) = result, found.facts.isUsable else {
+                    // One that could not be read just now, as by a job that timed out, says nothing against an earlier look
+                    // that read it and answers later. One that is gone or out of reach does.
+                    if case .failure(let problem) = result, problem.state != .unreadable { answeredBy[picture.id] = number }
+                    continue
+                }
                 answeredBy[picture.id] = number
-                guard case .success(let found) = result, found.facts.isUsable else { continue }
                 if workers[kind] != nil { seen[picture.id] = found }
                 // One that waits for its turn has the latest, too. Of other content it is replaced below.
                 if let want = queued[kind]?[picture.id], want.contentKey == found.revisions.contentKey { queued[kind]?[picture.id] = want.observed(found) }
@@ -377,23 +383,25 @@ actor BookPictures {
                 scheduleFlush()
             }
         }
+        // Before anything returns: this corrects what the fetch recorded, also where another fetch answers for the state.
+        let current = updated(id, state, key: key)
         guard queued[kind]?[id] == nil else { return }
         if let own = asked[id] {
             // Asked for again meanwhile, for other content: that one's answer counts.
             guard own.key == key else { return }
         } else {
             // A look found this fetch's first preview already; a larger one that replaced it counts still.
-            guard case .shown(let shown) = state, shown.fact == facts.fact(id) else { return }
+            guard case .shown(let shown) = current, shown.fact == facts.fact(id) else { return }
         }
-        let state = updated(id, state, key: key)
-        if let problem = state.problem, problem.state != .offline { asked[id]?.problem = problem } else { asked[id] = nil }
-        set(id, state, kind)
+        if let problem = current.problem, problem.state != .offline { asked[id]?.problem = problem } else { asked[id] = nil }
+        set(id, current, kind)
     }
 
     /// What a fetch made of a picture, with the facts a look found meanwhile: such a look did not ask for the preview again,
-    /// as its content is the same, and the fetch recorded older facts after it.
+    /// as its content is the same, and the fetch recorded older facts after it. Facts recorded since the fetch's stay. The
+    /// `previous` and `change` of the result tell of this correction, not of the fetch.
     private func updated(_ id: String, _ state: PictureState, key: String?) -> PictureState {
-        guard case .shown(let shown) = state, let found = seen[id], let picture = pictures[id],
+        guard case .shown(let shown) = state, shown.fact == facts.fact(id), let found = seen[id], let picture = pictures[id],
               found.revisions.contentKey == (shown.isOutOfDate ? key : shown.fact.revisions?.contentKey) else { return state }
         let result = fetch.look([picture], [.success(found)])
         guard let next = result.states[id] else { return state }
