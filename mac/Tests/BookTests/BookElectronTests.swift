@@ -269,14 +269,15 @@ final class BookElectronTests: BookTestCase {
             }
             guard bound == 0, Darwin.listen(listener, 8) == 0 else { throw Injected() }
             guard answers else { return }
-            let (listener, token) = (listener, token)
+            // Other names than the properties: Swift 6.3 reads `listener` further up as this later constant.
+            let (listening, secret) = (listener, token)
             Thread.detachNewThread {
                 while true {
-                    let client = accept(listener, nil, nil)
+                    let client = accept(listening, nil, nil)
                     guard client >= 0 else { return }
                     var buffer = [UInt8](repeating: 0, count: 128)
                     let count = recv(client, &buffer, 128, 0)
-                    let proof = HMAC<SHA256>.authenticationCode(for: Data(buffer[..<max(count - 1, 0)]), using: SymmetricKey(data: Data(token.utf8)))
+                    let proof = HMAC<SHA256>.authenticationCode(for: Data(buffer[..<max(count - 1, 0)]), using: SymmetricKey(data: Data(secret.utf8)))
                     let answer = Array((proof.map { String(format: "%02x", $0) }.joined() + "\n").utf8)
                     send(client, answer, answer.count, 0)
                     Darwin.close(client)
