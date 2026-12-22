@@ -128,11 +128,26 @@ enum BookFiles {
         guard fsync(file) == 0 else { throw failure("Writing", path) }
     }
 
+    /// Tests see here which folders are flushed, and when.
+    @TaskLocal static var flushed: (@Sendable (String) -> Void)?
+
     static func syncDirectory(_ path: String) throws {
+        flushed?(path)
         let folder = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard folder >= 0 else { throw failure("Opening", path) }
         defer { Darwin.close(folder) }
         try sync(folder, path)
+    }
+
+    /// Throws when a save of the book in `folder` could not write. A file's own permissions do not matter, as it is replaced.
+    static func checkWritable(_ folder: String) throws {
+        for name in ["", BookPath.project, BookPath.photos, BookPath.texts] {
+            let path = name.isEmpty ? folder : folder + "/" + name
+            guard let info = try infoIfPresent(path) else { continue }
+            if info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND) != 0 || isDirectory(info) && access(path, W_OK) != 0 {
+                throw BookError.notWritable((path as NSString).lastPathComponent)
+            }
+        }
     }
 
     static func digest(_ bytes: Data) -> String {

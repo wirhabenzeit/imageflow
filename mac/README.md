@@ -455,7 +455,8 @@ folder itself (`computeBookStateRevision`), and an agent's `expectedRevision` is
 - A save of several files writes a record (`pending-save.json`) into the state folder first, then exchanges the files one by
   one. Between the first and the last the folder holds some of each: every file is whole and the book opens, but a program
   that reads it at that instant, or after a crash before ImageFlow opens it again, sees the mixture. The next open for
-  editing finishes the save. If files were changed since, they stay as they are, and the record is set aside and reported.
+  editing finishes the save. The record also names the manifest that the save did not change. If any of these files was changed
+  since, all stay as they are, and the record is set aside and reported.
 - An error during a save takes the exchanged files back. If that fails, or a file cannot be read to tell what it holds,
   `save` throws `saveInterrupted` and removes nothing it is unsure of. The next `save` reads the folder and goes on from what is there.
 - The exchange (`RENAME_SWAP`) hands back the displaced file. If it is not what the session last read, another program wrote it
@@ -470,36 +471,69 @@ task is cancelled or the book closes. Until then a save waits for its turn behin
 ### State of this Mac
 
 State is outside the book, in `<books>/<bookId>/`; the caller names the folders (`BookLocations`). `home.json` in it names the one book
-folder that may use it: path, volume UUID, inode, birth time, and a digest of the manifests, texts and template as last
-seen. In doubt a folder is a copy, because two books' sync and history cannot be taken apart again once mixed.
+folder that may use it: path, volume UUID, inode, birth time, and a digest of what the book held when last seen (the bytes of the
+manifests, texts and template, and names and sizes of pictures and files). In doubt a folder is a copy, because two books' sync and
+history cannot be taken apart again once mixed. `session.bookID` is the id the state is kept under.
+
+**Opening writes nothing into the book**, except to finish an interrupted save. A book without an id (before ADR 0010) and a copy
+get theirs with the first save that writes something, as in 1.0; so a disk that cannot be written, a shared folder and a book that is only
+looked at stay as they are. Until then the id is reserved: the state folder already has its name, and is found by the book's
+folder. If another Mac saves such a book first and its id arrives, that one is taken instead, so both agree. If both save before they see
+each other's file, the ids differ, and the user is asked (`otherID`). While a book is open its id is the store's: edits, Undo and other programs do not
+change it. Because `project.json` may still have another id, whoever tells books apart (sync, an agent) must ask `bookID`.
 
 | The folder that is opened | Its `bookId` | Its state |
 |---|---|---|
 | is the home, also renamed or moved on its disk | stays | the same |
+| is the home, and `project.json` went back to the id of the book it was copied from | its own | the same |
+| is the home, and has the id of another book on this Mac | its own | the same (`idKept` notice) |
 | another one, the home exists | a new one | new (`newID` notice) |
-| another one, the home's disk is not connected | a new one | new (`newID`, offline). It may be the book itself, moved: that cannot be known |
 | another one, the home is gone or in the Trash, same content | stays | the same: it was moved to another disk |
-| another one, the home is gone, other content (a backup) | stays | new; the old is set aside (`stateSetAside`) |
-| the id was never seen here (sync, a gift, a second Mac) | stays | new; nothing is allowed yet |
-| has no id (books before ADR 0010) | a new one | from 1.0, if any |
+| has no id | a new one | from 1.0, if any |
 
-A new id is written when the book is opened, before any edit, so that no step of Undo lacks it. While a book is open its id is
-the store's: edits, Undo and other programs do not change it. Opening read-only writes nothing.
+**What only the user can say** is in `session.question`. Until the app calls `answer(_:)` the store does what cannot mix two books, and asks
+again each time the book is opened. State that an answer replaces is kept beside, as `<bookId>-replaced-…`.
 
-**What 1.0 left** is found under its key, `<volume UUID>-<inode>-<birth time>`, and only read. The first opening for editing takes over:
+| `question.kind` | Until answered | `.same` | `.separate` |
+|---|---|---|---|
+| `moved`: the original's disk is not connected, or is exFAT or FAT, which cannot say where a folder went | new id, new state | takes the original's id and state. The original, if it returns, is the copy | stays as it is |
+| `restored`: the original is gone and this is another version, such as a backup. `unfinishedSave` says that a save never ended in it | same id, new state | takes the old state back; an unfinished save in it is set aside, not finished | a new id |
+| `displaced`: this folder came back, as from the Trash, after another took its id | new id, with its own history and approvals, no sync | takes id and state back; the other folder is asked when it is opened | stays as it is |
+| `otherID`: the home of a book has an id that was never seen here | the new id, new state | takes the known id and state back, also when the other id arrives again | stays as it is |
+| `unseen`: the id was never seen here. The app asks its sync store, and answers `.same` itself if that does not know it | same id, new state | stays as it is | a new id |
+
+`answer` refuses with `stillThere` when the original has turned up, and with `alreadyOpen` when it is open. The approvals of an old
+state replace those given since the question was asked.
+
+**A book that cannot be written** (permission, a read-only disk, locked in Finder) is refused for editing with `notWritable`, and leaves no
+state. The app then opens it read-only. Read-only writes nothing anywhere; `session.approvals` has what the user allowed, also from 1.0.
+
+**A disk that is disconnected** while the book is open: the session reports `missing` and looks every two seconds until the folder is back
+(`found`). `rescue(to:)` writes the manifests and texts, with unsaved edits, elsewhere as a book of its own; template and
+pictures are not in memory, and it returns which are lacking.
+
+**What 1.0 left** is found under its key, `<volume UUID>-<inode>-<birth time>`, and only read. The first opening for editing takes over,
+once: `<books>/taken-over/<key>` notes it, so that nothing old comes back when state is lost here.
 
 | 1.0 | |
 |---|---|
 | `persistence/<key>/pending-save.json`, or in the book's `.imageflow/persistence/` | finished first, then removed (the one thing changed there) |
-| `…/history/ledger.jsonl` | copied |
-| `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest), unless the folder gets a new id or the record is of another `bookId` |
+| `…/writer.lock`, `writer-lock-acquire/`, or in the book's `.imageflow/` | if its owner is alive (it answers on its socket, as 1.0 checks), the book is refused: `alreadyOpen`. A dead owner's lock is ignored. It is only looked at when opening, and 1.0 does not see the store's own lock: **a 1.0 started later can open the same book** |
+| `…/history/ledger.jsonl`, or in the book's `.imageflow/history/` | copied |
+| `…/sync/sync.json`, `sync-marks.json`, `sync-cover.json` | copied byte for byte (the marks name `sync.json` by its digest) if it is of the id the folder keeps. A folder that gets a new id keeps only `enabled: false`, `startWith` (if it never synced) and `copiedFrom` |
 | `…/sync/sync.json` with an unfinished pull | the book is refused: nothing in Swift can finish it yet |
 | `source-access/<key>.json` (linked originals, folders, sites, trust), or the older files by device number | copied to `approvals.json`. It is found by the folder itself, so a book cannot claim another's by its `bookId` |
-| `…/sync/staged/`, `import-*.json`, `save-*/`, `writer*` | left. A copy that an import was killed over stays in `photos/` |
-| `source-cache/books/<key>.json` | left: a cache |
+| `source-cache/books/<key>.json` | copied to `sources.json`: how a picture's preview is found while its original's disk is offline. The previews stay in `source-cache/`, so that must not be deleted |
+| the arrangement of the photos and a hidden cover, in Electron's `localStorage` under a hash of the key | not copied. `formerViewKey` is that hash, for what the native app stored under it |
+| `…/sync/staged/`, `import-*.json`, `save-*/`, `writer-*` | left. A copy that an import was killed over stays in `photos/` |
 
-The state is built beside its place and renamed when complete, so it can be interrupted and repeated. When a copy and its original both
-have the id and 1.0 synced only the other one under it, the other keeps it even if the copy is opened first.
+When several folders had one id in 1.0, the book is the one that syncs, whichever is opened first; then one that synced and was stopped, as by
+"Sync This Copy Instead". A record of a sync from before records named the book counts for the id in its folder's `project.json`; if that folder's
+disk is not connected, it cannot be known and does not count.
+
+Limits: a clone of a whole disk has the same volume UUID, inodes and birth times, so its books count as the same folders. Only a
+clone or restore with an *older* version is noticed, and reported (`olderBook`); it uses the state all the same. A copy that was cut short by a crash is removed when the next
+book is opened. A copy made by `copy(to:)` does not yet note where its originals are in the sync store (1.0's `copiedFrom`).
 
 ### Changes from outside, and Undo
 
@@ -540,7 +574,8 @@ for the other until the store gives up after 30 s.
 What cannot be made right:
 
 - A book on another disk is another folder. `moved(to:)` keeps the state, lock and unsaved edits if the old folder is gone and the new one
-  holds what the session last read or wrote. Between the two the session reports `missing`. A book that Finder "moves" to
+  holds what the session last read or wrote. If the old disk is only disconnected, or is exFAT or FAT, it throws `mayReturn`: the app asks,
+  and calls `moved(to:confirmed:)`. Between the two the session reports `missing`. A book that Finder "moves" to
   another disk while it is open is missing until someone tells the session where it went.
 - File coordination is voluntary. Another program that reads the folder without it can see a save of several files half done.
 - **Versions.** With them, AppKit keeps the whole package at each version. A copy of a real book (7.6 MB, 240 files) took 60–150 ms per
@@ -552,7 +587,8 @@ What cannot be made right:
 
 `BookTests` (`swift test --package-path mac --filter BookTests`) stops a save at each step and opens what is on disk then. With
 `IMAGEFLOW_REAL_BOOK=<book>` it also times a copy of that book. `IMAGEFLOW_BOOK_TEST_FOLDER=<folder>` puts the books
-elsewhere, to run it on another kind of volume (exFAT, HFS+, case-sensitive APFS); the state stays on the startup disk.
+elsewhere, to run it on another kind of volume (exFAT, FAT32, HFS+, case-sensitive APFS); the state stays on the startup disk. Two tests make a
+small disk image with `hdiutil`, and are skipped where that fails.
 
 ## How the pieces work together
 

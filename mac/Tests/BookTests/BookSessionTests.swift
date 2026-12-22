@@ -8,11 +8,6 @@ final class BookSessionTests: BookTestCase {
         for name in ["starter", "calendar", "typography"] {
             let folder = work.appendingPathComponent(name + ".imageflow")
             try FileManager.default.copyItem(at: repository.appendingPathComponent("tests/compat/books/" + name), to: folder)
-            // Older books get an id when they are opened first. Nothing else of them changes.
-            let original = try String(contentsOf: folder.appendingPathComponent("project.json"), encoding: .utf8)
-            try await open(folder).close()
-            let withID = try String(contentsOf: folder.appendingPathComponent("project.json"), encoding: .utf8)
-            XCTAssertEqual(withID.replacingOccurrences(of: "\n  \"bookId\": \"[0-9a-f-]{36}\",", with: "", options: .regularExpression), original)
             let before = try contents(folder)
             let session = try await open(folder)
             let snapshot = await session.current.snapshot
@@ -27,12 +22,17 @@ final class BookSessionTests: BookTestCase {
             try await edit(session, ["project.json": edited])
             try await session.save()
             var expected = before
-            expected["project.json"] = BookFiles.digest(Data(edited.utf8))
+            // These older books get an id with it. Nothing else of them changes.
+            let id = await session.bookID
+            func withID(_ project: String) -> String { BookFiles.digest(BookFormat.with(id: id!, Data(project.utf8))) }
+            XCTAssertNotEqual(withID(edited), BookFiles.digest(Data(edited.utf8)))
+            expected["project.json"] = withID(edited)
             XCTAssertEqual(try contents(folder), expected)
 
             _ = try await session.undo()
             try await session.save()
-            XCTAssertEqual(try contents(folder), before)
+            expected["project.json"] = withID(project)
+            XCTAssertEqual(try contents(folder), expected)
             await session.close()
         }
     }
@@ -146,8 +146,10 @@ final class BookSessionTests: BookTestCase {
             await session.checkOutside()
             let state = await session.current
             XCTAssertNil(state.outsideChange)
-            XCTAssertTrue(state.hasUnsavedEdits, "the id is to be written back")
+            XCTAssertFalse(state.hasUnsavedEdits, "the id is no edit")
             XCTAssertEqual(BookFormat.id(of: state.snapshot.project), id)
+            // The next save writes it back, whatever else it saves.
+            try await edit(session, ["texts/intro.md": "Edited \(other ?? "")"])
             try await session.save()
             XCTAssertEqual(BookFormat.id(of: try Data(contentsOf: folder.appendingPathComponent("project.json"))), id)
         }

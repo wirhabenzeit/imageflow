@@ -88,9 +88,15 @@ final class BookDocumentTests: BookTestCase {
         await assertThrows(.missing) { try await session.save() }
 
         try write(Self.project("Another"), moved, "project.json")
-        await assertThrows(.changedOutside(["project.json"])) { try await session.moved(to: moved) }
+        await assertThrows(.changedOutside(["project.json"])) { try await session.moved(to: moved, confirmed: true) }
+        // Not yet copied whole.
         try write(Self.project("Before"), moved, "project.json")
-        try await session.moved(to: moved)
+        try write("not really", moved, "photos/one.jpg")
+        await assertThrows(.changedOutside(["photos/one.jpg"])) { try await session.moved(to: moved, confirmed: true) }
+        try write("not really a photo", moved, "photos/one.jpg")
+        try write(Self.project("Before"), moved, "project.json")
+        if try !findsFolders() { await assertThrows(.mayReturn(folder)) { try await session.moved(to: moved) } }
+        try await session.moved(to: moved, confirmed: try !findsFolders())
         let place = try await event(session) { if case .moved(let url) = $0 { return url } else { return nil } }
         XCTAssertEqual(place.path, moved.path)
         await assertThrows(.alreadyOpen) { try await self.open(moved) }
@@ -106,7 +112,8 @@ final class BookDocumentTests: BookTestCase {
 
         let again = try await open(moved)
         XCTAssertEqual(again.openNotices, [])
-        XCTAssertEqual(again.stateFolder, BookClaim.url(id, locations))
+        let place2 = await again.stateFolder
+        XCTAssertEqual(place2, BookClaim.url(id, locations))
         await again.close()
     }
 

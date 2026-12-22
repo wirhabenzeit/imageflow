@@ -14,7 +14,11 @@ public enum BookError: Error, Equatable {
     case unfinishedSync
     /// Another session on this Mac edits the book.
     case alreadyOpen
+    /// The session was opened for reading.
     case readOnly
+    /// The folder, a manifest or `texts/` cannot be written: a disk or folder without permission, or locked in Finder. The
+    /// app opens the book read-only instead.
+    case notWritable(String)
     /// The edit was computed against a revision that is no longer the current one.
     case staleRevision
     /// The rules returned something the store does not write.
@@ -27,6 +31,11 @@ public enum BookError: Error, Equatable {
     case missing
     /// The session was told that the book had moved, but its folder is still here.
     case stillThere(URL)
+    /// The session was told that the book had moved, but its disk is only not connected, or cannot tell where the folder
+    /// went. The app asks the user, and then calls `moved(to:confirmed:)`.
+    case mayReturn(URL)
+    /// There is no question to answer, or not any more.
+    case nothingToAnswer
     /// The document rules did not answer in time, or the call was given up because the book closes.
     case rulesSilent
     /// The save failed half-way and could not be taken back. The next save looks at what is on disk and goes on from there.
@@ -50,6 +59,7 @@ extension BookError: LocalizedError {
             return "A sync of this book was interrupted and is only half done. It has to be finished before the book can be opened."
         case .alreadyOpen: return "This book is already open for editing in another ImageFlow session."
         case .readOnly: return "This book is open for reading only."
+        case .notWritable(let name): return "\(name) cannot be changed. You may not have permission, or it is locked."
         case .staleRevision: return "The book changed. Try again using the current book."
         case .invalidChange(let reason): return "The edit was not applied. " + reason
         case .changedOutside(let paths): return "The book changed on disk (\(paths.joined(separator: ", "))). Nothing was saved."
@@ -58,6 +68,8 @@ extension BookError: LocalizedError {
         case .missing: return "The book is no longer where it was. It may have been deleted, or its disk disconnected."
         case .saveInterrupted(let reason): return "The save was interrupted. Your changes are still here; save again to finish it. " + reason
         case .stillThere(let url): return "The book is still at \(url.path)."
+        case .mayReturn(let url): return "The book was at \(url.path), and may still be there when its disk is connected."
+        case .nothingToAnswer: return "This was already decided."
         case .rulesSilent: return "ImageFlow could not work out this change in time. The book was not changed."
         case .busy: return "Another program is using this book. Try again in a moment."
         case .closed: return "The book is closed."

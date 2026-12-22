@@ -40,9 +40,11 @@ public struct BookLocations: Sendable {
     public var electronState: URL?
     /// Electron's `source-access` folder: which linked originals, folders and sites the user allowed each book.
     public var electronApprovals: URL?
+    /// Electron's `source-cache/books` folder: where its previews of each book's linked pictures are.
+    public var electronSources: URL?
 
-    public init(books: URL, electronState: URL? = nil, electronApprovals: URL? = nil) {
-        (self.books, self.electronState, self.electronApprovals) = (books, electronState, electronApprovals)
+    public init(books: URL, electronState: URL? = nil, electronApprovals: URL? = nil, electronSources: URL? = nil) {
+        (self.books, self.electronState, self.electronApprovals, self.electronSources) = (books, electronState, electronApprovals, electronSources)
     }
 }
 
@@ -50,6 +52,7 @@ public struct BookLocations: Sendable {
 struct StateFolder: Sendable, Equatable {
     let url: URL
     var path: String { url.path }
+    var name: String { url.lastPathComponent }
 
     /// nil when there is none.
     init?(existing url: URL) throws {
@@ -60,25 +63,6 @@ struct StateFolder: Sendable, Equatable {
 
     func bytes(_ name: String) throws -> Data? {
         do { return try BookFiles.read(path + "/" + name, maximum: 256 << 20) } catch where BookFiles.isMissing(error) { return nil }
-    }
-
-    /// Electron's record of the book's sync (`sync/sync.json`, desktop/sync-pull.ts).
-    struct Sync {
-        /// A pull was begun and not finished: the book on disk is half one version and half another.
-        let unfinished: Bool
-        /// The book synced before, and as which `bookId`, if the record says.
-        let synced: Bool
-        let id: String?
-    }
-
-    func sync() throws -> Sync? {
-        guard let bytes = try bytes("sync/sync.json") else { return nil }
-        // Electron does not open a book whose record it cannot read either.
-        guard let record = JSONObject(bytes) else {
-            throw BookError.unreadable(file: "sync.json", reason: "This book’s sync record is damaged.")
-        }
-        return Sync(unfinished: record.has("pull"), synced: record.has("lastSynced"),
-                    id: record.object("lastSynced")?.string("bookId")?.lowercased())
     }
 }
 

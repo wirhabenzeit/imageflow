@@ -1,6 +1,7 @@
 import Foundation
 
-/// A document's bytes on disk before and after a save; nil where there is no file. Equal when the save only relies on it.
+/// A document's bytes on disk before and after a save; nil where there is no file. Equal when the save only relies on it:
+/// if another program changes that file before an interrupted save is finished, it is not finished.
 struct FileChange: Equatable, Sendable {
     let path: String
     let before: Data?
@@ -67,7 +68,7 @@ struct BookSaver: Sendable {
             }
             if recording && files.count > 1 {
                 guard let state else { throw BookError.readOnly }
-                record = try PendingSave.publish(files.map(\.change), slots: Dictionary(uniqueKeysWithValues: files.map { ($0.change.path, $0.slot) }), state: state)
+                record = try PendingSave.publish(changes, slots: Dictionary(uniqueKeysWithValues: files.map { ($0.change.path, $0.slot) }), state: state)
                 try probe(.recorded)
             }
             for index in files.indices {
