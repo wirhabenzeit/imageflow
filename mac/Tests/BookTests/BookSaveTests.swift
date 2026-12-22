@@ -23,11 +23,12 @@ final class BookSaveTests: BookTestCase {
     /// as the next launch would.
     func testACrashAtAnyStepLeavesTheOldBookOrTheNewOne() async throws {
         var number = 0
-        for index in Self.edits.indices {
+        for (index, way) in Self.edits.indices.flatMap({ index in BookSaver.Way.allCases.map { (index, $0) } }) where try way != .exchange || exchanges() {
             let name = Self.edits[index].name
-            let folder = try makeBook(name + ".imageflow")
+            let folder = try makeBook("\(name) \(way).imageflow")
             let (files, id) = (Self.edits[index].files, Self.id)
             let session = try await open(folder)
+            await session.setWay(way)
             let old = await session.current.snapshot.documents
             let new = expected(files, from: old)
             let crashes = Box<[(SaveStep, URL, BookLocations)]>([])
@@ -39,24 +40,28 @@ final class BookSaveTests: BookTestCase {
             try await edit(session, files)
             try await session.save()
             await session.close()
-            XCTAssertGreaterThanOrEqual(crashes.value.count, 6)
+            XCTAssertGreaterThanOrEqual(crashes.value.count, 8)
             number += crashes.value.count
 
             var sawMixture = false
             for (step, copy, places) in crashes.value {
-                let there = "\(name), \(step)"
+                let there = "\(name), \(way), \(step)"
                 // Also a program that knows nothing of the record finds whole files of a readable book.
                 let raw = try BookDisk.read(copy).documents
-                XCTAssertNoThrow(try BookFormat.check(raw), there)
+                var isGap = false
+                if way == .aside, case .looked(let path) = step { isGap = raw[path] == nil && new[path] != nil }
+                if !isGap { XCTAssertNoThrow(try BookFormat.check(raw), there) }
                 for (path, bytes) in raw { XCTAssertTrue(bytes == old[path] || bytes == new[path], "\(there): \(path)") }
-                sawMixture = sawMixture || (raw != old && raw != new)
+                sawMixture = sawMixture || (!isGap && raw != old && raw != new)
 
                 let reopened = try await BookSession.open(copy, locations: places, rules: TestRules())
                 let documents = await reopened.current.snapshot.documents
                 XCTAssertEqual(reopened.openNotices, [], there)
                 await reopened.close()
                 switch step {
-                case .checked, .staged: XCTAssertEqual(documents, old, there)
+                case .checked, .staged, .recording: XCTAssertEqual(documents, old, there)
+                // One file has no record, and is not replaced yet.
+                case .looked where files.count == 1 && way != .aside: XCTAssertEqual(documents, old, there)
                 default: XCTAssertEqual(documents, new, there)
                 }
                 XCTAssertEqual(try contents(copy).keys.filter { $0.contains(".tmp") }, [], there)
@@ -82,7 +87,7 @@ final class BookSaveTests: BookTestCase {
                     defer { count.value += 1 }
                     if count.value == stop && step != .forgotten { steps.value.append(step); throw Injected() }
                 }
-                do { try await session.save(); break } catch { XCTAssertTrue(error is Injected, "\(error)") }
+                do { try await session.save(); break } catch { XCTAssertEqual(error as? BookError, .saveFailed("Injected.")) }
                 XCTAssertEqual(try contents(folder), before, "\(name), \(steps.value.last!)")
                 XCTAssertNil(try pending())
                 let unsaved = await session.current.hasUnsavedEdits
@@ -98,16 +103,17 @@ final class BookSaveTests: BookTestCase {
     /// version of a file is lost, and the next save tells the truth, also when another program wrote meanwhile.
     func testASaveThatCannotTellWhatIsOnDiskSaysSo() async throws {
         let theirs = Box("")
-        for swaps in try exchanges() ? [true, false] : [false] {
+        for way in BookSaver.Way.allCases where try way != .exchange || exchanges() {
+            let swaps = way == .exchange
             for writes in [nil, "project.json", "texts/intro.md"] as [String?] {
                 for (index, stop) in [(0, SaveStep.exchanged("project.json")), (1, .exchanged("photos.json")), (1, .exchanged("project.json")),
                                       (2, .exchanged("texts/new.md")), (2, .exchanged("texts/old.md"))] {
-                    let there = "\(index), \(stop), \(writes ?? "nobody") writes, \(swaps ? "exchange" : "rename")"
+                    let there = "\(index), \(stop), \(writes ?? "nobody") writes, \(way)"
                     let folder = try makeBook("\(UUID().uuidString).imageflow")
                     let (files, state) = (Self.edits[index].files, Self.id)
                     theirs.value = writes == "project.json" ? Self.project("Theirs") : "Theirs"
                     let session = try await open(folder)
-                    await session.setSwaps(swaps)
+                    await session.setWay(way)
                     try await edit(session, files)
                     let broken = Box(false)
                     await session.setProbe { step in
@@ -150,7 +156,7 @@ final class BookSaveTests: BookTestCase {
     /// Whether the volume can exchange two files.
     private func exchanges() throws -> Bool {
         for name in ["a", "b"] { try write(name, work, name) }
-        return renamex_np(work.path + "/a", work.path + "/b", UInt32(RENAME_SWAP)) == 0
+        return try BookSaver.exchange(work.path + "/a", work.path + "/b") == 0
     }
 
     /// As if another program had written the file just before it was exchanged: its version is in the staging file.
@@ -174,7 +180,7 @@ final class BookSaveTests: BookTestCase {
                 try Data(newest.utf8).write(to: folder.appendingPathComponent("project.json"), options: .atomic)
                 throw Injected()
             }
-            do { try await session.save(); XCTFail("saved") } catch { XCTAssertTrue(error is Injected, "\(error)") }
+            do { try await session.save(); XCTFail("saved") } catch { XCTAssertEqual(error as? BookError, .saveFailed("Injected.")) }
             XCTAssertEqual(text(folder, "project.json"), newest)
             XCTAssertEqual(text(folder, "photos.json"), Self.photos)
             await session.setProbe { _ in }
@@ -344,24 +350,26 @@ final class BookSaveTests: BookTestCase {
 
     /// The way of volumes that cannot exchange two files.
     func testSavingWithoutExchange() throws {
-        let folder = try makeBook()
-        let state = try XCTUnwrap(try StateFolder(existing: try stateFolder()))
-        let old = try BookDisk.read(folder).documents
-        let new = expected(Self.edits[2].files, from: old)
-        let changes = Self.edits[2].files.keys.map { FileChange(path: $0, before: old[$0], after: new[$0]) }
-        let before = try contents(folder)
-        for step in [SaveStep.recorded, .replaced("texts/new.md"), .replaced("photos.json"), .replaced("texts/old.md"), .synced] {
-            XCTAssertThrowsError(try BookSaver(folder: folder.path, state: state, swaps: false, probe: { if $0 == step { throw Injected() } }).save(changes))
-            XCTAssertEqual(try contents(folder), before, "\(step)")
+        for way in [BookSaver.Way.aside, .replace] {
+            let folder = try makeBook("\(way).imageflow")
+            let state = try XCTUnwrap(try StateFolder(existing: try stateFolder()))
+            let old = try BookDisk.read(folder).documents
+            let new = expected(Self.edits[2].files, from: old)
+            let changes = Self.edits[2].files.keys.map { FileChange(path: $0, before: old[$0], after: new[$0]) }
+            let before = try contents(folder)
+            for step in [SaveStep.recorded, .replaced("texts/new.md"), .replaced("photos.json"), .replaced("texts/old.md"), .synced] {
+                XCTAssertThrowsError(try BookSaver(folder: folder.path, state: state, way: way, probe: { if $0 == step { throw Injected() } }).save(changes))
+                XCTAssertEqual(try contents(folder), before, "\(step)")
+            }
+            try write("Theirs", folder, "texts/new.md")
+            XCTAssertThrowsError(try BookSaver(folder: folder.path, state: state, way: way).save(changes)) {
+                XCTAssertEqual($0 as? BookError, .changedOutside(["texts/new.md"]))
+            }
+            try FileManager.default.removeItem(at: folder.appendingPathComponent("texts/new.md"))
+            try BookSaver(folder: folder.path, state: state, way: way).save(changes)
+            XCTAssertEqual(try BookDisk.read(folder).documents, new)
+            XCTAssertEqual(try contents(folder).keys.filter { $0.contains(".tmp") }, [])
         }
-        try write("Theirs", folder, "texts/new.md")
-        XCTAssertThrowsError(try BookSaver(folder: folder.path, state: state, swaps: false).save(changes)) {
-            XCTAssertEqual($0 as? BookError, .changedOutside(["texts/new.md"]))
-        }
-        try FileManager.default.removeItem(at: folder.appendingPathComponent("texts/new.md"))
-        try BookSaver(folder: folder.path, state: state, swaps: false).save(changes)
-        XCTAssertEqual(try BookDisk.read(folder).documents, new)
-        XCTAssertEqual(try contents(folder).keys.filter { $0.contains(".tmp") }, [])
     }
 
     /// A record whose files were changed since never overwrites them. The user is told, and nothing of it is thrown away.
@@ -534,6 +542,15 @@ final class BookInterruptedTests: BookTestCase {
         XCTAssertEqual(order.value.last, "state", "\(order.value)")
     }
 
+    /// A folder that was made for a text is on the disk before the save counts as done, and so is its name in the one above it.
+    func testNewFoldersAreFlushed() async throws {
+        let folder = try makeBook(), flushed = Box<[String]>([])
+        try BookFiles.$flushed.withValue({ flushed.value.append($0) }) {
+            try BookSaver(folder: folder.path, state: nil).save([FileChange(path: "texts/a/b/new.md", before: nil, after: Data("New".utf8))])
+        }
+        XCTAssertEqual(Set(flushed.value), Set(["", "/texts", "/texts/a", "/texts/a/b"].map { folder.path + $0 }))
+    }
+
     /// Stops a save so that it can neither end nor be taken back.
     private func interrupt(_ session: BookSession, _ files: [String: String?] = ["photos.json": "{}", "texts/intro.md": "Edited"]) async throws {
         await session.setProbe { step in
@@ -584,10 +601,11 @@ final class BookInterruptedTests: BookTestCase {
         await session.close()
     }
 
-    /// A save of one file leaves no record.
+    /// A save of one file leaves no record, unless the file has to go aside.
     func testAnInterruptedSaveOfOneFileComesBeforeAnAnswer() async throws {
         let folder = try makeBook()
         let session = try await open(folder)
+        if try work.resourceValues(forKeys: [.volumeSupportsSwapRenamingKey]).volumeSupportsSwapRenaming != true { await session.setWay(.replace) }
         try await interrupt(session, ["texts/intro.md": "Edited"])
         XCTAssertNil(try pending())
         let answering = await error { try await session.answer(.same) }

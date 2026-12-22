@@ -35,15 +35,19 @@ struct FolderIdentity: Codable, Equatable, Sendable {
     enum Place: Equatable { case at(String), gone, unknown(connected: Bool) }
 
     /// Where the folder is now, last seen at `path`. One in the Trash is gone. `unknown` when its volume is not connected, or
-    /// is and cannot find a folder by its number.
-    func place(lastSeen path: String?) -> Place {
-        if let path, (try? FolderIdentity(path)) == self { return Self.inTrash(path) ? .gone : .at(path) }
+    /// is and cannot find a folder by its number. Throws when the system could not say, which is not `gone`.
+    func place(lastSeen path: String?) throws -> Place {
+        func isHere(_ path: String) throws -> Bool { try BookFiles.answer { try FolderIdentity(path) } == self }
+        if let path, try isHere(path) { return Self.inTrash(path) ? .gone : .at(path) }
         guard let volume else {
             // Without a UUID a volume cannot be told from another. Its place taken by something else says it is gone.
-            return path.map { FileManager.default.fileExists(atPath: $0) } == true ? .gone : .unknown(connected: false)
+            let isTaken = try path.map { path in try BookFiles.answer { try BookFiles.info(path, following: true) } != nil } == true
+            return isTaken ? .gone : .unknown(connected: false)
         }
         var mounts: UnsafeMutablePointer<statfs>?
-        let count = getmntinfo_r_np(&mounts, MNT_NOWAIT)
+        var count: Int32 = 0
+        let isListed = BookFiles.call(.look, "/") { count = getmntinfo_r_np(&mounts, MNT_NOWAIT); return count > 0 }
+        if !isListed && BookFiles.isTransient(errno) { throw BookFiles.failure("Reading", "/") }
         defer { free(mounts) }
         var connected = false, searched = false
         for index in 0..<Int(max(count, 0)) {
@@ -56,11 +60,11 @@ struct FolderIdentity: Codable, Equatable, Sendable {
             guard Self.volume(point) == volume else { continue }
             connected = true
             var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            if fsgetpath(&buffer, buffer.count, &mount.f_fsid, inode) >= 0 {
+            if BookFiles.call(.look, point, { fsgetpath(&buffer, buffer.count, &mount.f_fsid, inode) >= 0 }) {
                 let found = String(cString: buffer)
-                if (try? FolderIdentity(found)) == self { return Self.inTrash(found) ? .gone : .at(found) }
+                if try isHere(found) { return Self.inTrash(found) ? .gone : .at(found) }
                 searched = true
-            } else if errno == ENOENT { searched = true }
+            } else if errno == ENOENT { searched = true } else if BookFiles.isTransient(errno) { throw BookFiles.failure("Finding", point) }
         }
         guard connected else { return .unknown(connected: false) }
         if searched { return .gone }
@@ -68,7 +72,7 @@ struct FolderIdentity: Codable, Equatable, Sendable {
         // one that was deleted.
         if let path {
             let parent = (path as NSString).deletingLastPathComponent
-            for name in (try? BookFiles.names(in: parent)) ?? [] where (try? FolderIdentity(parent + "/" + name)) == self { return .at(parent + "/" + name) }
+            for name in try BookFiles.answer({ try BookFiles.names(in: parent) }) ?? [] where try isHere(parent + "/" + name) { return .at(parent + "/" + name) }
         }
         return .unknown(connected: true)
     }

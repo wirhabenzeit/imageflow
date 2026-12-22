@@ -281,37 +281,9 @@ final class BookQuestionTests: BookTestCase {
 
     // MARK: - A disk that is disconnected while the book is open
 
-    /// A disk image, connected and removed again.
-    private final class Disk {
-        private let place = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-book-disk-" + UUID().uuidString)
-        private var image: String { place.path + "/disk.dmg" }
-        var mount: String { place.path + "/mount" }
-
-        init(_ kind: String) throws {
-            try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: true)
-            try run("create", "-size", "20m", "-fs", kind, "-volname", "BOOKTEST", image)
-            try connect()
-        }
-        func connect() throws { try run("attach", "-nobrowse", "-mountpoint", mount, image) }
-        func disconnect() throws { try run("detach", "-force", mount) }
-        deinit {
-            try? disconnect()
-            try? FileManager.default.removeItem(at: place)
-        }
-
-        private func run(_ arguments: String...) throws {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-            process.arguments = arguments + ["-quiet"]
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { throw XCTSkip("no disk image here (\(arguments[0]))") }
-        }
-    }
-
     /// exFAT cannot say where a folder went: a book that was moved to another folder must not count as gone.
     func testAMovedBookOnExFATKeepsItsStateFromABackup() async throws {
-        let disk = try Disk("ExFAT")
+        let disk = try TestDisk("ExFAT")
         let source = try makeBook(), first = Self.id
         let root = URL(fileURLWithPath: try BookFiles.realPath(disk.mount), isDirectory: true)
         let folder = root.appendingPathComponent("Book.imageflow", isDirectory: true), moved = root.appendingPathComponent("Books/Book.imageflow", isDirectory: true)
@@ -329,7 +301,7 @@ final class BookQuestionTests: BookTestCase {
     }
 
     func testADiskThatIsDisconnectedAndComesBack() async throws {
-        let disk = try Disk("HFS+")
+        let disk = try TestDisk("HFS+")
         let source = try makeBook(), folder = URL(fileURLWithPath: try BookFiles.realPath(disk.mount) + "/Book.imageflow", isDirectory: true)
         try FileManager.default.copyItem(at: source, to: folder)
         let session = try await open(folder)

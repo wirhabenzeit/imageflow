@@ -28,7 +28,8 @@ struct PendingSave: Sendable {
 
     // MARK: - Writing
 
-    static func publish(_ changes: [FileChange], slots: [String: String], state: StateFolder) throws -> PendingSave {
+    static func publish(_ changes: [FileChange], slots: [String: String], state: StateFolder,
+                        probe: (SaveStep) throws -> Void = { _ in }) throws -> PendingSave {
         let transaction = BookFiles.newName()
         let value: [String: Any] = ["version": 1, "transaction": transaction, "files": changes.map { change -> [String: Any] in
             var file: [String: Any] = ["path": change.path]
@@ -41,36 +42,47 @@ struct PendingSave: Sendable {
         let path = state.path + "/" + name
         let staged = state.path + "/pending-save-\(transaction).tmp"
         try BookFiles.writeDurably(try JSONSerialization.data(withJSONObject: value) + Data("\n".utf8), to: staged)
-        // Never over another record.
-        guard renamex_np(staged, path, UInt32(RENAME_EXCL)) == 0 else {
-            let error = BookFiles.failure("Recording", path)
-            unlink(staged)
+        do { try probe(.recording) } catch {
+            BookFiles.remove(staged)
             throw error
+        }
+        // Never over another record.
+        let code: Int32
+        do { code = try BookFiles.move(staged, path, UInt32(RENAME_EXCL)) } catch {
+            BookFiles.remove(staged)
+            // It may be there, and would do later what is given up now.
+            guard BookFiles.remove(path) else { throw BookError.saveInterrupted(error.localizedDescription) }
+            throw error
+        }
+        guard code == 0 else {
+            BookFiles.remove(staged)
+            throw BookFiles.failure("Recording", path, code)
         }
         do { try BookFiles.syncDirectory(state.path) } catch {
             // Nothing was replaced yet, but a record that stays would do so later.
-            guard unlink(path) == 0 || errno == ENOENT else { throw BookError.saveInterrupted(error.localizedDescription) }
+            guard BookFiles.remove(path) else { throw BookError.saveInterrupted(error.localizedDescription) }
             throw error
         }
         return PendingSave(path: path, files: [], transaction: transaction)
     }
 
     func forget() throws {
-        guard unlink(path) == 0 || errno == ENOENT else { throw BookFiles.failure("Removing", path) }
+        guard BookFiles.remove(path) else { throw BookFiles.failure("Removing", path) }
         try BookFiles.syncDirectory((path as NSString).deletingLastPathComponent)
     }
 
     /// Keeps a record that no longer applies, for whoever wants to look. Returns where it is once its folder is at `place`.
     func setAside(for place: String? = nil) throws -> URL {
         let folder = (path as NSString).deletingLastPathComponent, name = "/set-aside-save-\(transaction).json"
-        guard rename(path, folder + name) == 0 else { throw BookFiles.failure("Setting aside", path) }
+        let code = try BookFiles.move(path, folder + name)
+        guard code == 0 else { throw BookFiles.failure("Setting aside", path, code) }
         return URL(fileURLWithPath: (place ?? folder) + name)
     }
 
     /// Records that a crash cut short, which hold a copy of the book's text.
     static func sweep(_ state: StateFolder) throws {
         for name in try BookFiles.names(in: state.path) where name.hasSuffix(".tmp") && (name.hasPrefix("pending-save-") || name.hasPrefix(BookHome.name)) {
-            unlink(state.path + "/" + name)
+            BookFiles.remove(state.path + "/" + name)
         }
     }
 
@@ -130,11 +142,13 @@ struct PendingSave: Sendable {
     /// Finishes what Electron left, as Electron would, with the history line it promised.
     static func finishElectron(folder: String, state: StateFolder?, probe: @escaping @Sendable (SaveStep) throws -> Void) throws {
         while let pending = try findElectron(folder: folder, state: state) {
-            let foreign = try BookSaver(folder: folder, state: nil, probe: probe).bring(pending)
+            let saver = BookSaver(folder: folder, state: nil, probe: probe)
+            let foreign = try saver.bring(pending)
             guard foreign.isEmpty else {
                 throw BookError.interruptedSave("\(foreign.joined(separator: " and ")) changed outside ImageFlow during an interrupted save. "
                     + "Preserve \(pending.path) and restore the file to its recorded original or saved bytes before reopening.")
             }
+            try saver.flush(pending.files.map(\.path))
             if let checkpoint = pending.checkpoint, let state {
                 try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append(checkpoint, transaction: pending.transaction)
             }
@@ -184,26 +198,24 @@ struct SaveLedger {
 
     func append(_ line: String, transaction: String) throws {
         let folder = state.path + "/history"
-        if mkdir(folder, 0o700) != 0 && errno != EEXIST { throw BookFiles.failure("Creating", folder) }
+        try BookFiles.makeFolder(folder, mode: 0o700)
         guard BookFiles.isDirectory(try BookFiles.info(folder)) else { throw BookFiles.failure("Opening", folder, ENOTDIR) }
         let path = folder + "/ledger.jsonl"
-        let file = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard file >= 0 else { throw BookFiles.failure("Opening", path) }
+        let file = try BookFiles.opened(path, O_RDWR | O_CREAT | O_NOFOLLOW, mode: 0o600)
         defer { Darwin.close(file) }
-        var info = stat()
-        guard fstat(file, &info) == 0, BookFiles.isRegular(info) else { throw BookFiles.failure("Reading", path, EFTYPE) }
+        let info = try BookFiles.info(of: file, path)
+        guard BookFiles.isRegular(info) else { throw BookFiles.failure("Reading", path, EFTYPE) }
 
         let record = Data((line + "\n").utf8)
         var addition = record
         var end = info.st_size
         if end == 0 {
             // The first line here would hide the history an older release kept inside the book.
-            if let legacy = try? BookFiles.read(legacyFolder + "/ledger.jsonl", maximum: 4 << 20), legacy.last == 0x0a { addition = legacy + record }
+            if let legacy = try BookFiles.answer({ try BookFiles.read(legacyFolder + "/ledger.jsonl", maximum: 4 << 20) }), legacy.last == 0x0a { addition = legacy + record }
         } else {
             var tail = Data(count: Int(min(end, 256 << 10)))
             let start = end - off_t(tail.count)
-            let read = tail.withUnsafeMutableBytes { pread(file, $0.baseAddress!, $0.count, start) }
-            guard read == tail.count else { throw BookFiles.failure("Reading", path) }
+            guard try BookFiles.fill(&tail, from: file, at: start, path) == tail.count else { throw BookFiles.failure("Reading", path, EAGAIN) }
             if tail.last == 0x0a {
                 let last = tail.dropLast().split(separator: 0x0a).last.map { Data($0) }
                 if let last, Self.checkpoint(of: last) == transaction { return }
@@ -213,7 +225,7 @@ struct SaveLedger {
                 if record.starts(with: fragment) { end -= off_t(fragment.count) } else { addition = Data("\n".utf8) + record }
             }
         }
-        guard ftruncate(file, end) == 0, lseek(file, end, SEEK_SET) == end else { throw BookFiles.failure("Writing", path) }
+        guard BookFiles.call(.write, path, { ftruncate(file, end) == 0 && lseek(file, end, SEEK_SET) == end }) else { throw BookFiles.failure("Writing", path) }
         try BookFiles.write(addition, to: file, path)
         try BookFiles.sync(file, path)
         try BookFiles.syncDirectory(folder)

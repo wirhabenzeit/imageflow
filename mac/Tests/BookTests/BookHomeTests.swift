@@ -192,7 +192,7 @@ final class BookHomeTests: BookTestCase {
         try FileManager.default.removeItem(at: folder)
         // The session was not closed in time, and holds the state.
         await assertThrows(.alreadyOpen) { try await self.open(moved) }
-        await session.close()
+        await session.abandon()
         let visit = try await visit(moved)
         XCTAssertEqual(visit.notices, [])
         XCTAssertEqual(visit.question?.kind, .unseen, "nothing new to ask")

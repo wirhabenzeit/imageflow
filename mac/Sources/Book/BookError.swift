@@ -40,6 +40,12 @@ public enum BookError: Error, Equatable {
     case rulesSilent
     /// The save failed half-way and could not be taken back. The next save looks at what is on disk and goes on from there.
     case saveInterrupted(String)
+    /// There is no room for a save. The book on disk is the one before.
+    case diskFull
+    /// A save failed for another reason, and was taken back: the book on disk is the one before.
+    case saveFailed(String)
+    /// The save has not ended in the time the caller gave it. It goes on, and may still succeed.
+    case stillSaving
     /// Another program held the book's files for too long.
     case busy
     case closed
@@ -71,8 +77,29 @@ extension BookError: LocalizedError {
         case .mayReturn(let url): return "The book was at \(url.path), and may still be there when its disk is connected."
         case .nothingToAnswer: return "This was already decided."
         case .rulesSilent: return "ImageFlow could not work out this change in time. The book was not changed."
+        case .diskFull: return "There is not enough space on the disk to save the book. Your changes are still here."
+        case .saveFailed(let reason): return "The book could not be saved. Your changes are still here. " + reason
+        case .stillSaving: return "The book is still being saved. Its disk may be slow or not answering."
         case .busy: return "Another program is using this book. Try again in a moment."
         case .closed: return "The book is closed."
         }
     }
+}
+
+extension BookError {
+    /// Why a save failed, whatever the system said.
+    static func saving(_ error: Error, _ name: String) -> BookError {
+        if let error = error as? BookError { return error }
+        let error = error as NSError
+        switch (error.domain, Int32(truncatingIfNeeded: error.code)) {
+        case (NSPOSIXErrorDomain, ENOSPC), (NSPOSIXErrorDomain, EDQUOT): return .diskFull
+        case (NSPOSIXErrorDomain, EACCES), (NSPOSIXErrorDomain, EPERM), (NSPOSIXErrorDomain, EROFS): return .notWritable(name)
+        case (NSCocoaErrorDomain, Int32(NSFileWriteOutOfSpaceError)): return .diskFull
+        case (NSCocoaErrorDomain, Int32(NSFileWriteNoPermissionError)), (NSCocoaErrorDomain, Int32(NSFileWriteVolumeReadOnlyError)): return .notWritable(name)
+        default: return .saveFailed(error.localizedDescription)
+        }
+    }
+
+    /// The case without its details, in which names of temporary files differ from one attempt to the next.
+    var kind: Substring { String(describing: self).prefix { $0 != "(" } }
 }

@@ -434,7 +434,8 @@ app with text typed and holds that the next run's editor offers it. It is not in
 `Sources/Book` (`ImageFlowBook`) owns an open book in Swift: it opens a book folder, holds its state and Undo, saves it and
 notices changes from outside (#612). **The app does not use it yet**; the document service still owns the book. What a
 command does to a book is not in it: that is asked of `BookRules`, a protocol of three functions that take and return
-whole files as bytes. `BookSession` is the entry point.
+whole files as bytes. Rules that keep the book in memory return their state with a change (`BookChange.rulesState`) and get it back
+with every snapshot that has the same documents, also after Undo. `BookSession` is the entry point.
 
 The native app replaces ImageFlow 1.0 on every Mac. The store reads and finishes what 1.0 left; 1.0 cannot read what the
 store leaves on this Mac. The book folder itself stays in the format both know.
@@ -449,26 +450,90 @@ knows which files there are and their stamps.
 back, and `NavigationRule` and `HiddenPageRules` require their shape. The preview cache is keyed by content, sync hashes the
 folder itself (`computeBookStateRevision`), and an agent's `expectedRevision` is 1.0's own hash of the files.
 
-### Saving
+### What is shown and what is safe
 
-`apply` changes the book in memory and `save` writes it, in the caller's time.
+An edit is answered when it is committed in memory. It never waits for the disk (ADR 0018). The session saves by itself:
+0.3 s after the last edit, and at most 2 s after the first that is not saved (`BookSaving`; `.onRequest` leaves it to the caller).
+Saves follow one another and write the latest state, so revisions in between may never reach the disk.
 
-- A save of one file is one atomic exchange. The old book or the new one is on disk at every instant.
+`current.durability` and the stream `durability` say how things stand:
+
+| | |
+|---|---|
+| `current` | the revision that is shown |
+| `durable` | the newest revision of which every document is on disk: flushed by the store, or read from there as another program left it. nil when none is known to be: another program changed a document beside unsaved edits or broke a manifest, or the folder is `missing` |
+| `writing` | the revision a save is writing, or could not end writing |
+| `pending` | the documents whose present contents are not known to be on disk |
+| `hasUnsavedEdits` | what the document's "edited" mark shows. Also true while a save runs whose edits were undone since: it puts them on disk; and without an edit when the book in memory may be the only good one, because its manifests on disk cannot be shown or the folder is `missing` |
+| `problem` | why the book cannot be saved now, with or without edits |
+
+A save takes the snapshot it finds when it begins and vouches for that one only. What is edited while it runs stays unsaved and gets a save
+of its own. `save()` includes the edits asked for before it, returns when they are safe, and names the revision: call it before another
+process reads the book. With `within:` it throws `stillSaving` after that time, and the save goes on.
+
+**What a crash loses**: the edits made after `durable`. An edit is on disk at the latest 2 s after it was made, plus the save it was made
+during and its own (15–25 ms each on a real book), and plus any wait for another program that holds the folder. While saves fail, or a conflict
+waits, it is everything since the last good save. The Undo history is only in memory,
+as before: after a crash, or after closing, there is none. The next opening finds the durable revision, or the one that was being written, whole.
+
+**When a save fails** the edits stay and more are taken. `events` says why once (`saveFailed`: `diskFull`, `notWritable`, `busy`, `saveInterrupted` or
+`saveFailed` with the system's words), and again only for another reason or after a success. What `save` or `close` has told its caller is not repeated there; a failure after the caller gave
+up is. The session tries again after 2, 5, 15 and then every 60 s,
+and at once when `save()` is called. A folder that is gone (`missing`) is saved to when it is back; a conflict waits for `resolve`.
+
+**Closing.** `close(within:)` refuses further edits, saves, and gives the book free: `.closed`. If the edits cannot be saved, or not in time (10 s), it
+answers `.notSaved` with the reason; the book is then still open and locked, takes edits again and goes on trying. The app asks the user: try again,
+save a copy, decide the conflict, or drop the edits with `abandon()`. A save that has begun is never cut short, and until it ends the book stays locked.
+A book without edits is also refused if its manifests on disk are broken or its folder is gone. Otherwise it closes at once, whatever another program or the rules
+hold up. The limit is for the whole call. If someone calls `abandon()` meanwhile and edits are dropped, the answer is `.abandoned`.
+
+**Letting go of a session** without closing it loses no edits: it keeps itself until they are saved, also while saves fail or a conflict waits, and the book stays
+locked until then. With `.onRequest` nobody would save them; that is a mistake of the caller, and stops a debug build.
+
+**Another program changes the book while a save is planned or under way:**
+
+| It changes | What happens |
+|---|---|
+| a file with unsaved edits, before the save replaces it | what the save replaced already is taken back. Theirs is on disk, ours in memory: `conflict`. Nothing is saved until `resolve` |
+| a file that this save has replaced, or replaced earlier | ours was saved, theirs is newer. It is taken in (`reloaded`), and Undo forgets the steps of that file. With newer edits of the file: `conflict` |
+| another file | both stay. It is taken in at the next look, and Undo keeps the steps of the other files |
+
+The first is found by the save itself. The others show in `durability` once the session has looked at the folder, as the system reports the change.
+The questions of `session.question` are about which book a folder is; none was needed for these.
+
+### How a save writes
+
+- A save of one file is one atomic exchange. The old book or the new one is on disk at every instant (but see HFS+ below).
 - A save of several files writes a record (`pending-save.json`) into the state folder first, then exchanges the files one by
   one. Between the first and the last the folder holds some of each: every file is whole and the book opens, but a program
   that reads it at that instant, or after a crash before ImageFlow opens it again, sees the mixture. The next open for
   editing finishes the save. The record also names the manifest that the save did not change. If any of these files was changed
   since, all stay as they are, and the record is set aside and reported.
 - An error during a save takes the exchanged files back. If that fails, or a file cannot be read to tell what it holds,
-  `save` throws `saveInterrupted` and removes nothing it is unsure of. The next `save` reads the folder and goes on from what is there.
+  `save` throws `saveInterrupted` and removes nothing it is unsure of. The next `save` reads the folder and goes on from what is there. What the
+  interrupted save has put in place is the session's own, not a change from outside. It is flushed before it counts as safe, and before the record goes.
 - The exchange (`RENAME_SWAP`) hands back the displaced file. If it is not what the session last read, another program wrote it
   meanwhile: it goes back in place, and the save ends as a conflict. If it cannot go back, it is kept in the book folder as
-  `.imageflow-write-kept-….tmp`, which nothing reads or sweeps, and reported. Volumes without the exchange (exFAT,
-  HFS+, some network shares) have a moment between looking and replacing in which such a write is lost.
+  `.imageflow-write-kept-….tmp`, which nothing reads or sweeps, and reported.
+- A program that had the file open may write into the displaced one. It is read again when all files are in place (a change takes the whole save back) and
+  once more just before it is deleted (a change takes back that file). What such a program writes after that instant is lost; nothing can tell.
+- HFS+ has no such exchange, but can give a file a name only if the name is free. There the old file is moved aside
+  (`.imageflow-write-old-….tmp`, always the same name for the same file) and the new one takes its place, unless another program was quicker: a conflict. In between
+  the file is missing for an instant for whoever reads it. So a save of one file has a record there, too, and the next opening brings the file back. A missing manifest
+  is brought back on any Mac; a text only where the record is, elsewhere it stays under the other name.
+- exFAT, FAT and some network shares have neither. There the old file is kept open, so that writes into it are found as above. A file that *takes its
+  place* between the last look (its inode, right before) and the rename is lost.
+- `exchangedata`, which HFS+ also has, must not be used: with another program replacing the file at the same time it hung in the system (macOS 27.3).
+  The process could not be killed, and no disk image could be made or ejected any more.
+- A call of the system that is interrupted (`EINTR`) or finds the file busy (`EAGAIN`) is made again, up to ten times within a quarter of a second
+  (`BookFiles.call`). The store itself says `EAGAIN` when a file was written to or replaced while it was read, and reads it again. If that does not
+  help, the file cannot be read *now*: that is never taken for "it is gone", for its contents or for the end of a folder. The save fails, is taken back and is
+  made again after 2 s. A rename that was made although the system says it was interrupted is not made twice. A flush is never replaced by a weaker one for this.
 - Files and folders are flushed with `F_FULLFSYNC`. A power loss is covered as far as the disk honours it; tests cover killed processes only.
 
 The rules may run in an engine that hangs. A call that has not answered after 30 s (`rulesPatience`) is given up, at once when its
-task is cancelled or the book closes. Until then a save waits for its turn behind it.
+task is cancelled or the book closes. Until then `save()` waits behind it, as it includes that edit. A save of the session's own does not,
+unless a change from outside is being taken in.
 
 ### State of this Mac
 
@@ -559,15 +624,16 @@ window (macOS 27.3); `BookDocumentTests` holds the store's side, with a plain fi
 |---|---|
 | opening | open the `BookSession` first (it is asynchronous), then make the document with it and call `setPresenter(BookPresenter(document))`. `read(from:ofType:)` does nothing then |
 | `autosavesInPlace` | true; `preservesVersions` false (below) |
-| `save(to:ofType:for:completionHandler:)` | for `.saveOperation` and `.autosaveInPlaceOperation`: inside `performAsynchronousFileAccess`, `session.save()`, then `updateChangeCount(withToken:for:)` and `fileModificationDate`; not `super`. For Save As: `session.copy(to:)` |
+| `save(to:ofType:for:completionHandler:)` | for `.saveOperation` and `.autosaveInPlaceOperation`: inside `performAsynchronousFileAccess`, `session.save()`, then `updateChangeCount(withToken:for:)` and `fileModificationDate`; not `super`. The session also saves by itself, so `fileModificationDate` must follow the stream `durability` too (not tried with a real document yet). For Save As: `session.copy(to:)` |
 | `writeSafely(to:ofType:for:)` | is not reached. It could call the store too, but would block the main thread while it does |
 | `move(to:)`, and Rename and Move To in the title bar | `super`, then `session.moved(to:)` when it is done |
 | `presentedItemDidMove(to:)` | `super`, then `session.moved(to:)` |
 | `presentedItemDidChange`, `presentedSubitemDidChange(at:)` | `session.checkOutside()`, not `super`, which may revert or warn by itself |
 | `duplicate()` | not `super`, which copies the book to `~/Library/Autosave Information` on the startup disk: `session.copy(to:)` to a place beside the book, then open that |
 | `revertToSaved(_:)`, `revert(toContentsOf:ofType:)` | `session.revert(to: .saved)`, or `.opened` |
-| `undoManager`, `updateChangeCount` | the session's history is the Undo; the document only mirrors `hasUnsavedEdits` |
-| `close()` | `session.save()`, then `session.close()` |
+| `undoManager`, `updateChangeCount` | the session's history is the Undo; the document only mirrors `hasUnsavedEdits` from the stream `durability` |
+| `canClose(withDelegate:…)`, and `applicationShouldTerminate` with `.terminateLater` | `session.close(within:)`. On `.notSaved(reason)` the window stays and the app asks; "Don't Save" is `session.abandon()` |
+| `close()` | only after that |
 
 `setPresenter` matters. The document is a file presenter, which the system asks to save when someone else writes the
 folder. If the store wrote as someone else, the document would ask the store to save while it saves, and each would wait
@@ -587,10 +653,12 @@ What cannot be made right:
 
 ### Tests
 
-`BookTests` (`swift test --package-path mac --filter BookTests`) stops a save at each step and opens what is on disk then. With
+`BookTests` (`swift test --package-path mac --filter BookTests`) stops a save at each step and opens what is on disk then. The tests of the
+session's own saves move the time themselves (`ManualClock`) and hold a save at any step (`Gate`). `BookFiles.fault` fails single calls of the system. With
 `IMAGEFLOW_REAL_BOOK=<book>` it also times a copy of that book. `IMAGEFLOW_BOOK_TEST_FOLDER=<folder>` puts the books
-elsewhere, to run it on another kind of volume (exFAT, FAT32, HFS+, case-sensitive APFS); the state stays on the startup disk. Two tests make a
-small disk image with `hdiutil`, and are skipped where that fails.
+elsewhere, to run it on another kind of volume (exFAT, FAT32, HFS+, case-sensitive APFS); the state stays on the startup disk. Some tests make a
+small disk image with `hdiutil`, and are skipped where that fails or hangs. `IMAGEFLOW_BOOK_STRESS=<number>` is how many times another program writes a file beside constant
+saves (200 by default). Everything a run makes is in one folder `imageflow-book-tests-…`; a small process beside it removes that, and the images in it, however the run ends.
 
 ## The document core
 
