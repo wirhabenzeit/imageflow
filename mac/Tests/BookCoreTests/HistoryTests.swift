@@ -17,7 +17,7 @@ final class HistoryTests: XCTestCase {
             // The first Undo of a book writes where its photos are the way the app does (`PhotoTable.restored`), once.
             try session.apply(parameter("theme", name.ends(with: "quirks") ? "light" : "dark"))
             try session.undo()
-            var states = [Files(session.book)]
+            var states = [session.book]
             // A case of each file in turn, so that all commands come up before the history is full.
             let files = try Golden.edits(of: name).files.map(\.cases), rounds = 0..<(files.map(\.count).max() ?? 0)
             for item in rounds.flatMap({ n in files.compactMap { n < $0.count ? $0[n] : nil } }) {
@@ -27,21 +27,29 @@ final class HistoryTests: XCTestCase {
                     // One that takes nearly everything out would leave the ones after it nothing to do.
                     guard let edit = try? session.book.applying(operations, random: countedBytes(from: random)), !edit.change.isEmpty, edit.book.spreads.count > 6 else { continue }
                     try session.apply(operations, random: countedBytes(from: random))
-                    states.append(Files(session.book))
+                    states.append(session.book)
                 }
             }
             XCTAssertEqual(states.count, 100, name)
+            // Undo lists a photo that was removed after those there are (pinned in `testACommandThatTakesSourcesOut`), so from
+            // then on photos.json has the same entries in another order. Everything else still has the same bytes.
+            var isReordered = false
+            func isBack(_ expected: LiveBook, after before: LiveBook, undone: Bool) -> Bool {
+                func entries(_ book: LiveBook) -> [ExactString: Value] { Dictionary(uniqueKeysWithValues: book.photos.record.entries.map { ($0.key, $0.value) }) }
+                if undone && session.book.photos.record.entries.contains(where: { before.photos[$0.key] == nil }) { isReordered = true }
+                return isReordered ? session.book.projectFile() == expected.projectFile() && entries(session.book) == entries(expected) : Files(session.book) == Files(expected)
+            }
             for round in 1...2 {
                 for expected in states.dropLast().reversed() {
                     let before = session.book, change = try XCTUnwrap(session.undo())
-                    XCTAssertTrue(Files(session.book) == expected, "\(name), round \(round): undo gives other bytes")
+                    XCTAssertTrue(isBack(expected, after: before, undone: true), "\(name), round \(round): undo gives other bytes")
                     XCTAssertNil(ChangeCheck.problem(change, before, session.book), name)
                 }
                 XCTAssertNil(try session.undo())
                 XCTAssertFalse(session.canUndo)
                 for expected in states.dropFirst() {
                     let before = session.book, change = try XCTUnwrap(session.redo())
-                    XCTAssertTrue(Files(session.book) == expected, "\(name), round \(round): redo gives other bytes")
+                    XCTAssertTrue(isBack(expected, after: before, undone: false), "\(name), round \(round): redo gives other bytes")
                     XCTAssertNil(ChangeCheck.problem(change, before, session.book), name)
                 }
                 XCTAssertNil(try session.redo())
