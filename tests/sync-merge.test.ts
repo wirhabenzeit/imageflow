@@ -358,6 +358,47 @@ test('a front matter with .inf and .nan merges', () => {
     [{ field: 'low', local: Infinity, remote: NaN, winner: 'remote' }]);
 });
 
+test('a front matter with tagged YAML values is merged by line and keeps its bytes', () => {
+  const header = '---\ntitle: Harbour\nd: !!timestamp 2026-01-01\nb: !!binary aGk=\ns: !!set {x, y}\n---\n';
+  const base = header + 'One.\nTwo.\nThree.\n';
+  assert.deepEqual(mergeMarkdown(base, base.replace('One.', 'First.'), base.replace('Three.', 'Third.')),
+    { text: header + 'First.\nTwo.\nThird.\n', conflicts: [] });
+  // One side changes another line of the header.
+  assert.deepEqual(mergeMarkdown(base, base.replace('Harbour', 'Dawn'), base.replace('Three.', 'Third.')),
+    { text: header.replace('Harbour', 'Dawn') + 'One.\nTwo.\nThird.\n', conflicts: [] });
+  // A header only one side has is not compared, so it is still taken apart from the body.
+  assert.deepEqual(mergeMarkdown('One.\nTwo.\n', header + 'One.\nTwo.\n', 'First.\nTwo.\n'), { text: header + 'First.\nTwo.\n', conflicts: [] });
+});
+
+test('a front matter that refers to itself is merged by line', () => {
+  const header = '---\nd: &x\n  y: *x\n---\n';
+  const base = header + 'One.\nTwo.\nThree.\n';
+  assert.deepEqual(mergeMarkdown(base, base.replace('One.', 'First.'), base.replace('Three.', 'Third.')),
+    { text: header + 'First.\nTwo.\nThird.\n', conflicts: [] });
+  // An anchor used twice is no cycle: both headers are merged by key.
+  const shared = '---\na: &x {n: 1}\nb: *x\nt: 1\nu: 1\n---\n';
+  assert.deepEqual(mergeMarkdown(shared, shared.replace('t: 1', 't: 2'), shared.replace('u: 1', 'u: 2')).conflicts, []);
+});
+
+test('a body is added after a front matter that one side removed, or that only one side has', () => {
+  const base = '---\nt: 1\n---';
+  assert.deepEqual(mergeMarkdown(base, 'Body.\n', '---\nt: 2\n---'),
+    { text: '---\nt: 2\n---\nBody.\n', conflicts: [{ field: 'frontmatter', local: 'Removed', remote: 'Edited', winner: 'remote' }] });
+  // The other side left the fields as they were, so the removal stands.
+  assert.deepEqual(mergeMarkdown(base, 'Body.\n', '---\nt: 1 # one\n---'), { text: 'Body.\n', conflicts: [] });
+  // The winning body comes from the side without the header.
+  assert.deepEqual(mergeMarkdown('Body', '---\nt: 1\n---', 'Body2\n'), { text: '---\nt: 1\n---\nBody2\n', conflicts: [{ winner: 'remote' }] });
+});
+
+test('a body added after a front matter keeps its blank line, its BOM and its line endings', () => {
+  const base = '---\nt: 1\n---', titled = '---\nt: 2\n---';
+  assert.deepEqual(mergeMarkdown(base, '---\nt: 1\n---\n\nBody.\n', titled), { text: '---\nt: 2\n---\n\nBody.\n', conflicts: [] });
+  assert.deepEqual(mergeMarkdown('\uFEFF' + base, '\uFEFF---\nt: 1\n---\nBody.\n', '\uFEFF' + titled), { text: '\uFEFF---\nt: 2\n---\nBody.\n', conflicts: [] });
+  const crlf = (text: string) => text.replace(/\n/g, '\r\n');
+  assert.deepEqual(mergeMarkdown(crlf(base), '---\nt: 1\n---\nBody.\n', crlf(titled)), { text: '---\r\nt: 2\r\n---\r\nBody.\n', conflicts: [] });
+  assert.deepEqual(mergeMarkdown(base, crlf('---\nt: 1\n---\nBody.\n'), titled), { text: '---\nt: 2\n---\nBody.\r\n', conflicts: [] });
+});
+
 test('a conflict over a source without a path in the book says that it is linked, not None', () => {
   const base = baseState();
   const local = structuredClone(base);

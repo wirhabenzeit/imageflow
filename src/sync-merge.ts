@@ -553,6 +553,16 @@ function parseMarkdownForMerge(source: string): ParsedMarkdown {
   return { rawHeader, meta: value, body, newline };
 }
 
+/**
+ * Whether front matter holds only what a merge by key can compare and write back: no tagged values (`!!timestamp`,
+ * `!!binary`, `!!set`), which YAML reads as other objects, and nothing that contains itself through an alias.
+ */
+function plainMeta(value: unknown, parents: readonly unknown[] = []): boolean {
+  if (!value || typeof value !== 'object') return true;
+  if (parents.includes(value) || !(Array.isArray(value) || isPlainObject(value))) return false;
+  return Object.values(value).every((item) => plainMeta(item, [...parents, value]));
+}
+
 /** `same` for front matter, whose numbers may be `.inf` and `.nan`: canonical JSON refuses those. */
 function sameMeta(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => sameMeta(item, b[i]));
@@ -612,7 +622,10 @@ export function mergeMarkdown(
   const b = parseMarkdownForMerge(base);
   const l = parseMarkdownForMerge(local);
   const r = parseMarkdownForMerge(remote);
-  if (b.meta === 'invalid' || l.meta === 'invalid' || r.meta === 'invalid' || (!b.rawHeader && !l.rawHeader && !r.rawHeader)) {
+  // Only headers that would be compared count: one that a single side has is taken as it is, whatever it holds.
+  const opaque = (x: ParsedMarkdown, y: ParsedMarkdown) => !!x.meta && !!y.meta && !(plainMeta(x.meta) && plainMeta(y.meta));
+  if (b.meta === 'invalid' || l.meta === 'invalid' || r.meta === 'invalid' ||
+    opaque(l, r) || (!sameMeta(l.meta, r.meta) && (opaque(l, b) || opaque(r, b))) || (!b.rawHeader && !l.rawHeader && !r.rawHeader)) {
     const bodySide = pick(undefined);
     const merged = mergeTextLines(base, local, remote, bodySide);
     return { text: merged.text, conflicts: merged.conflicted ? [{ winner: bodySide }] : [] };
