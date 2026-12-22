@@ -1,0 +1,154 @@
+// The Markdown merge of src/sync-merge.ts: the front matter by key, the body by line. It works on UTF-8 bytes, because a
+// Swift string takes "\r\n" for one character and compares by canonical equivalence.
+
+private let returnByte = UInt8(ascii: "\r"), lineByte = UInt8(ascii: "\n")
+
+/// `same`: equal content whatever the order of the keys; `nil` is `undefined`. A front matter can hold `.inf` and `.nan`,
+/// and two `.nan` count as the same (`sameMeta`).
+func same(_ a: JSON?, _ b: JSON?) -> Bool { JSON.equal(a, b) }
+func same(_ a: JObject?, _ b: JObject?) -> Bool { JSON.equal(a.map { .object($0) }, b.map { .object($0) }) }
+
+/// The keys of the records in the order they are first met. As in the TypeScript this is no object, so keys that look
+/// like numbers do not go first.
+func unionKeys(_ records: JObject?...) -> [String] { unique(records.flatMap { $0?.keys ?? [] }.map(ExactString.init)).map(\.text) }
+
+/// `mergePlainRecord`: merges two records key by key, records inside them too, anything else as a whole. `choose` says
+/// which side wins at a path both changed, `onConflict` hears of it.
+func mergeRecords(_ base: JObject?, _ local: JObject?, _ remote: JObject?, at prefix: [String] = [], choose: ([String]) -> MergeSide,
+                  onConflict: ([String], JSON?, JSON?, MergeSide) -> Void) -> JObject {
+    let result = JObject()
+    for key in unionKeys(base, local, remote) {
+        let b = base?[key], l = local?[key], r = remote?[key]
+        if same(l, r) || same(r, b) { result[key] = l; continue }
+        if same(l, b) { result[key] = r; continue }
+        let path = prefix + [key]
+        if let l = l?.object, let r = r?.object {
+            result[key] = .object(mergeRecords(b?.object, l, r, at: path, choose: choose, onConflict: onConflict))
+            continue
+        }
+        let winner = choose(path)
+        onConflict(path, l, r, winner)
+        result[key] = winner == .local ? l : r
+    }
+    return result
+}
+
+struct TextConflict {
+    /// The key of the front matter, "frontmatter" for the whole of it, or nil for the body.
+    var field: String?
+    var local: JSON?, remote: JSON?
+    let winner: MergeSide
+}
+
+/// `mergeMarkdown`. A front matter only one side changed is kept as it was written; one that both changed is written anew.
+/// `choose` gets a field (see `TextConflict`) and the side that wins otherwise.
+func mergeMarkdown(_ base: String, _ local: String, _ remote: String, prefer: MergeSide = .remote,
+                   choose: (String?, MergeSide) -> MergeSide = { $1 }) -> (text: String, conflicts: [TextConflict]) {
+    if sameBytes(local, remote) || sameBytes(remote, base) { return (local, []) }
+    if sameBytes(local, base) { return (remote, []) }
+    let b = Markdown(base), l = Markdown(local), r = Markdown(remote)
+    let side = choose(nil, prefer)
+    guard let header = mergeHeaders(b, l, r, prefer: prefer, choose: choose) else {
+        let merged = mergeTextLines(Array(base.utf8)[...], Array(local.utf8)[...], Array(remote.utf8)[...], prefer: side)
+        return (String(decoding: merged.text, as: UTF8.self), merged.conflicted ? [TextConflict(winner: side)] : [])
+    }
+    var text = header.text
+    let body = mergeTextLines(b.body, l.body, r.body, prefer: side)
+    // A header that ended its file has no line break after `---`; a body the other side added starts on the next line.
+    if let last = text.last, last != lineByte, !body.text.isEmpty { text += (zip(text, text.dropFirst()).contains { $0 == (returnByte, lineByte) } ? "\r\n" : "\n").utf8 }
+    return (String(decoding: text + body.text, as: UTF8.self), header.conflicts + (body.conflicted ? [TextConflict(winner: side)] : []))
+}
+
+/// The merged front matter with its fences; nil if there is none, or none that can be merged by key.
+private func mergeHeaders(_ b: Markdown, _ l: Markdown, _ r: Markdown, prefer: MergeSide, choose: (String?, MergeSide) -> MergeSide) -> (text: [UInt8], conflicts: [TextConflict])? {
+    if [b, l, r].contains(where: \.meta.isInvalid) || [b, l, r].allSatisfy({ $0.header == nil }) { return nil }
+    // Only headers that would be compared count: one that a single side has is taken as it is, whatever it holds.
+    func cannotCompare(_ x: Markdown, _ y: Markdown) -> Bool { x.header != nil && y.header != nil && (x.meta.isOpaque || y.meta.isOpaque) }
+    if cannotCompare(l, r) { return nil }
+    let (bMeta, lMeta, rMeta) = (b.meta.record, l.meta.record, r.meta.record)
+    let isSame = l.header == nil && r.header == nil || !l.meta.isOpaque && !r.meta.isOpaque && same(lMeta, rMeta)
+    if !isSame && (cannotCompare(l, b) || cannotCompare(r, b)) { return nil }
+
+    if isSame { return (Array((prefer == .local ? l.header : r.header) ?? l.header ?? r.header ?? []), []) }
+    if l.isSameHeader(as: b) { return (Array(r.header ?? []), []) }
+    if r.isSameHeader(as: b) { return (Array(l.header ?? []), []) }
+    if l.header == nil || r.header == nil {
+        // One side removed the front matter that the other edited.
+        let winner = choose("frontmatter", l.header != nil ? .local : .remote)
+        func state(_ side: Markdown) -> JSON { .string(side.header != nil ? "Edited" : "Removed") }
+        return (Array((winner == .local ? l.header : r.header) ?? []), [TextConflict(field: "frontmatter", local: state(l), remote: state(r), winner: winner)])
+    }
+    var conflicts: [TextConflict] = []
+    let merged = mergeRecords(bMeta, lMeta, rMeta, choose: { choose($0.joined(separator: "."), prefer) }) { path, local, remote, winner in
+        conflicts.append(TextConflict(field: path.joined(separator: "."), local: local, remote: remote, winner: winner))
+    }
+    let newLine = prefer == .local ? l.newLine : r.newLine
+    let yaml = merged.isEmpty ? "" : YAMLWriter.text(for: .object(merged))
+    var text = Array(("---" + newLine).utf8)
+    for byte in yaml.utf8 { if byte == lineByte { text += newLine.utf8 } else { text.append(byte) } }
+    return (text + ("---" + newLine).utf8, conflicts)
+}
+
+/// A Markdown file in its two parts (`parseMarkdownForMerge`).
+private struct Markdown {
+    enum Meta {
+        /// It is meant as YAML and is none, or no mapping.
+        case invalid
+        case record(JObject)
+        /// YAML beyond what JSON can hold, which can be neither compared nor written back.
+        case opaque
+        case absent
+
+        var isInvalid: Bool { if case .invalid = self { return true }; return false }
+        var isOpaque: Bool { if case .opaque = self { return true }; return false }
+        var record: JObject? { if case .record(let record) = self { return record }; return nil }
+    }
+    /// The front matter as it is written, with its fences.
+    private(set) var header: ArraySlice<UInt8>?
+    private(set) var meta = Meta.absent
+    private(set) var body: ArraySlice<UInt8>
+    /// "\r\n" if any line ends so.
+    let newLine: String
+
+    init(_ text: String) {
+        let source = Array(text.utf8)
+        body = source[...]
+        newLine = zip(source, source.dropFirst()).contains { $0 == (returnByte, lineByte) } ? "\r\n" : "\n"
+        let lines = source.split(separator: lineByte, omittingEmptySubsequences: false).map { $0.last == returnByte ? $0.dropLast() : $0 }
+        guard let first = lines.first, Self.isFence(first, closing: false),
+              let close = lines.indices.dropFirst().first(where: { Self.isFence(lines[$0], closing: true) }) else { return }
+        let yaml = lines[1..<close].map { String(decoding: $0, as: UTF8.self) }
+        let isMeantAsYAML = yaml.first { !trimmed($0).isEmpty }.map(Self.looksLikeYAML) ?? true
+        switch YAMLReader.read(yaml.joined(separator: "\n")) {
+        case .malformed: if !isMeantAsYAML { return }; meta = .invalid
+        case .unreadable: meta = .invalid
+        case .unsupported: meta = .opaque
+        case .value(.null): meta = .record(JObject())
+        case .value(.object(let record)): meta = .record(record)
+        case .value: if !isMeantAsYAML { return }; meta = .invalid
+        }
+        let end = source[lines[close].endIndex...].firstIndex(of: lineByte).map { $0 + 1 } ?? source.count
+        header = source[..<end]
+        body = source[end...]
+    }
+
+    func isSameHeader(as other: Markdown) -> Bool {
+        if header == nil || other.header == nil { return header == nil && other.header == nil }
+        return same(meta.record, other.meta.record)
+    }
+
+    /// `/^(?:\uFEFF)?---[ \t]*$/` and `/^(?:---|\.\.\.)[ \t]*$/`
+    private static func isFence(_ line: ArraySlice<UInt8>, closing: Bool) -> Bool {
+        let line = !closing && line.starts(with: "\u{FEFF}".utf8) ? line.dropFirst(3) : line
+        guard line.starts(with: "---".utf8) || closing && line.starts(with: "...".utf8) else { return false }
+        return line.dropFirst(3).allSatisfy { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") }
+    }
+    /// `/^\s*(?:[A-Za-z0-9_"'][^:\n]*:(?:\s|$)|-\s)/`
+    private static func looksLikeYAML(_ line: String) -> Bool {
+        let text = line.unicodeScalars.drop { jsSpaces.contains($0.value) }
+        guard let first = text.first, first.isASCII, let mark = first == "-" ? text.startIndex : text.firstIndex(of: ":") else { return false }
+        if first != "-" && !isLetterOrDigit(UInt8(ascii: first)) && !["_", "\"", "'"].contains(first) { return false }
+        let next = text.index(after: mark)
+        return next == text.endIndex ? first != "-" : jsSpaces.contains(text[next].value)
+    }
+}

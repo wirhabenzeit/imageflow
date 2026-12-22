@@ -1,0 +1,22 @@
+{
+"cases": [
+{"name":"malformed 1","steps":[{"do":[{"op":"switch_layout"}],"refused":"INVALID_OPERATION","message":"Invalid input: expected string, received undefined","at":0}]},
+{"name":"malformed 2","steps":[{"do":[{"op":"switch_layout","definition":"photo"}],"refused":"INVALID_OPERATION","message":"Choose a spread (with an optional page) or cover: true.","at":0}]},
+{"name":"malformed 3","steps":[{"do":[{"op":"switch_layout","spread":"a","definition":"photo","cover":true}],"refused":"INVALID_OPERATION","message":"Choose a spread (with an optional page) or cover: true.","at":0}]},
+{"name":"malformed 4","steps":[{"do":[{"op":"switch_layout","cover":true,"definition":"photo","page":"left"}],"refused":"INVALID_OPERATION","message":"Choose a spread (with an optional page) or cover: true.","at":0}]},
+{"name":"malformed 5","steps":[{"do":[{"op":"switch_layout","spread":"a","definition":"photo","page":"middle"}],"refused":"INVALID_OPERATION","message":"Invalid option: expected one of \"left\"|\"right\"","at":0}]},
+{"name":"malformed 6","steps":[{"do":[{"op":"switch_layout","spread":"a","definition":5}],"refused":"INVALID_OPERATION","message":"Invalid input: expected string, received number","at":0}]},
+{"name":"malformed 7","steps":[{"do":[{"op":"switch_layout","spread":"a","definition":"photo","cover":false}],"refused":"INVALID_OPERATION","message":"Invalid input: expected true","at":0}]},
+{"name":"malformed 8","steps":[{"do":[{"op":"switch_layout","spread":"a","definition":""}],"refused":"INVALID_OPERATION","message":"Use letters, digits, underscores, or hyphens.","at":0}]},
+{"name":"switch 1","steps":[{"do":[{"op":"switch_layout","spread":"sep","definition":"cover"}],"changes":["Changed layout of sep. "],"spreads":["sep"],"project":[[0,3],"  \"bookId\": \"00000000-0000-4000-8000-000000000001\",",[3,123],"      \"definition\": \"cover\",",[31,10],[137,38]]},{"do":"undo","project":[[0,3],"  \"bookId\": \"00000000-0000-4000-8000-000000000001\",",[3,172]]}]},
+{"name":"switch 2","steps":[{"do":[{"op":"switch_layout","spread":"dec","definition":"month"}],"changes":[],"spreads":[]},{"do":"undo"}]},
+{"name":"refused 1","steps":[{"do":[{"op":"switch_layout","spread":"feb","page":"left","definition":"month"}],"refused":"INCOMPATIBLE_LAYOUT","message":"Page layout changes require a full facing sheet. Omit page at book ends or in non-facing formats.","at":0},{"do":"undo"}]},
+{"name":"refused 2","steps":[{"do":[{"op":"switch_layout","spread":"dec","page":"right","definition":"month"}],"refused":"INCOMPATIBLE_LAYOUT","message":"Page layout changes require a full facing sheet. Omit page at book ends or in non-facing formats.","at":0},{"do":"undo"}]},
+{"name":"switch 3","steps":[{"do":[{"op":"switch_layout","spread":"may","definition":"month"}],"changes":[],"spreads":[]},{"do":"undo"}]},
+{"name":"switch 4","steps":[{"do":[{"op":"switch_layout","spread":"dec","definition":"cover"}],"changes":["Changed layout of dec. "],"spreads":["dec"],"project":[[0,3],"  \"bookId\": \"00000000-0000-4000-8000-000000000001\",",[3,159],"      \"definition\": \"cover\",",[79,8],[171,4]]},{"do":"undo","project":[[0,3],"  \"bookId\": \"00000000-0000-4000-8000-000000000001\",",[3,172]]}]},
+{"name":"refused 3","steps":[{"do":[{"op":"switch_layout","spread":"cover","definition":"no_such_layout"}],"refused":"LAYOUT_NOT_FOUND","message":"The template has no layout no_such_layout. Layouts are listed in the template declarations (get_authoring_context).","at":0},{"do":"undo"}]},
+{"name":"refused 4","steps":[{"do":[{"op":"switch_layout","spread":"cover","definition":"covez"}],"refused":"LAYOUT_NOT_FOUND","message":"The template has no layout covez. Did you mean cover (Cover)?","at":0},{"do":"undo"}]},
+{"name":"refused 5","steps":[{"do":[{"op":"switch_layout","cover":true,"definition":"no_such_cover"}],"refused":"COVER_UNAVAILABLE","message":"The active format has no exterior cover.","at":0},{"do":"undo"}]},
+{"name":"refused 6","steps":[{"do":[{"op":"switch_layout","spread":"no_such_spread","definition":"cover"}],"refused":"SPREAD_NOT_FOUND","message":"Spread no_such_spread does not exist.","at":0},{"do":"undo"}]}
+]
+}

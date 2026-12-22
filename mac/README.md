@@ -191,7 +191,9 @@ menu, that pointer shapes reset at the sheet edge and that switching windows dis
 | `service` | The document service: `worker.mjs` (starts the service and connects it to the app), `channel.ts` and `session.ts` (the messages of `src/service-protocol.ts` and what each operation does), `context.ts` (what the process holds once: state folders, source providers, the Lightroom bridge, the photo-decode turn and, for a host without pages, the browsers), `backend.ts` (one book, through `desktop/project.ts` and `desktop/project-session.ts`), `template-reader.ts`, `pages.ts` (the pages template code runs in), `app-frames.ts` (the app's) and `chromium.ts` (Playwright's, for hosts without pages), `editor-server.mjs` and `editor-bridge.js` (the editor on two loopback origins), `live-editor.mjs` (the editor reduced to one live sheet). |
 | `checks` | `service.mjs` checks the document service and `editors.mjs` the editors opened by name, in Playwright's Chromium; `open-in-place.mjs` checks the writer lock across processes; `outside-changes.mjs` the reload after a change from outside; `hidden-pages.mjs` and `sidebar.mjs` drive the app window; `one-browser.mjs` runs it with no other browser to be found; `sandbox.mjs` tries to get out of the CEF one. |
 | `Sources/Book` | `ImageFlowBook`: the book store in Swift, not used by the app yet (see [The book store](#the-book-store)). |
-| `Tests` | Swift unit tests of the canvas, caches, navigation rule and book store (`swift test --package-path mac`). |
+| `Sources/BookCore` | `ImageFlowBookCore`: the document rules in Swift, not used by the app yet (see [The document core](#the-document-core)). |
+| `Sources/BookRules` | `ImageFlowBookRules`: `SwiftBookRules`, the document core as the `BookRules` of the book store. |
+| `Tests` | Swift unit tests of the canvas, caches, navigation rule, book store and document core (`swift test --package-path mac`). |
 
 ## Editing a book in place
 
@@ -589,6 +591,126 @@ What cannot be made right:
 `IMAGEFLOW_REAL_BOOK=<book>` it also times a copy of that book. `IMAGEFLOW_BOOK_TEST_FOLDER=<folder>` puts the books
 elsewhere, to run it on another kind of volume (exFAT, FAT32, HFS+, case-sensitive APFS); the state stays on the startup disk. Two tests make a
 small disk image with `hdiutil`, and are skipped where that fails.
+
+## The document core
+
+`Sources/BookCore` (`ImageFlowBookCore`) holds the rules of a book in Swift, as [ADR 0018](../docs/decisions/0018-native-app-swift-session.md)
+decided. **The app does not use it yet.** It imports Foundation and nothing else, so it can be built for other Apple systems.
+
+| Folder | What it does |
+| --- | --- |
+| `JSON` | Reads and writes JSON as JavaScript does: key order, numbers, and strings that are equal only byte for byte (`ExactString`). |
+| `Schema` | Checks `project.json` and `photos.json` as `src/project.ts` does. A refusal is a `DocumentError` with the place in the file. |
+| `Template` | What the template declares (the JSON of `templateInfo`): layouts, parameters, print formats, boxes. |
+| `Live` | `LiveBook`, the open book as a value whose states share what did not change; `LiveChange`, what lies between two states; `LiveSession`, a book with Undo and Redo. |
+| `Commands` | `set_parameter`, `move_spread`, `switch_layout`, `swap_content` and `drag_content` (the editor's drop, which `apply_book_changes` does not have). A refusal is a `CommandError` with the code and message of the TypeScript rules. |
+| `Merge` | The three-way merge of `src/sync-merge.ts`. |
+| `YAML` | The part of the `yaml` package that merging a text's front matter needs. |
+
+It does not read or write files, take locks, notice changes from outside or render: the first three are the book store's.
+Every other operation of `src/project-commands.ts` is refused as `UNSUPPORTED_OPERATION`. The template still has to be run
+in JavaScript to learn what it declares.
+
+`Sources/BookRules` puts the core behind the book store: `SwiftBookRules` finds the `LiveBook` of a state by its bytes and
+hands back the changed files. Its reply to a command contains the `LiveChange` as JSON.
+
+### Known differences from TypeScript
+
+Swift does what the TypeScript does, down to the byte, except for these. `KnownDifferenceTests` pins them.
+
+**Books Electron opens and Swift refuses**, with this error:
+
+| In `project.json` or `photos.json` | What the user would see |
+| --- | --- |
+| A text with half a character, such as `"\ud83d"` | `project.json: A text holds half a character` |
+| Bytes that are not UTF-8 | `project.json: A text is not UTF-8` |
+| Values nested more than 256 levels deep, which only an unknown key can hold | `project.json: The values are nested too deeply` |
+
+A Swift string can hold neither of the first two, so a save would change bytes that nobody edited. (Electron shows bytes that are not UTF-8 as
+U+FFFD and writes them that way.) ImageFlow itself writes neither. The third keeps a damaged file from exhausting the
+stack; Electron's own limit is between 3,000 and 4,000 levels.
+
+**Drops the editor carries out and `drag_content` refuses**, on purpose, since `swap_content` refuses them too:
+
+- onto or from a photo box that holds a text (`BOX_TYPE_MISMATCH`);
+- of a photo that `photos.json` does not list (`SOURCE_NOT_FOUND`).
+
+**Front matter in rare YAML** is merged by line, where TypeScript merges it key by key: directives, `!!binary` and
+similar tags, and lists or maps as keys, which includes an unquoted `{{placeholder}}`. The smallest case:
+
+```yaml
+# base                 # local                # remote (preferred)
+created: {{date}}      created: {{date}}      created: {{date}}
+title: A               title: B               title: C
+place: P               place: Q               place: P
+```
+
+Swift gives `created: {{date}}`, `title: C`, `place: P` and one conflict, "overlapping edits", with the local `place: Q` in it.
+TypeScript gives `title: C` and `place: Q`, but turns the first line into `created:` and `"{ date }": null` below it. Which
+is right is for the owner to decide, as it means changing the TypeScript.
+
+### The rules are written twice
+
+The TypeScript in `src/` is the reference until the app has moved over. The Swift tests replay golden cases it produced
+and compare every answer, refusal and written file byte for byte. After changing a rule in `src/`, or `yaml`, regenerate them and make the
+Swift tests pass again:
+
+```sh
+npm ci
+node mac/Tests/BookCoreTests/Generator/generate.mjs          # writes Tests/BookCoreTests/Fixtures, about 5 s
+swift test --package-path mac --filter 'BookCoreTests|BookRulesTests'
+```
+
+The same sources give the same fixtures, so `git diff` shows what a rule change did. The tests themselves need neither Node
+nor network. The fixtures hold only the sample books and books made up in `Generator/books.ts`. **Never commit cases of a
+real book.** Two kinds stay outside the repository:
+
+```sh
+node mac/Tests/BookCoreTests/Generator/generate.mjs --large /tmp/large                             # 400 spreads, 10,000 photos
+node mac/Tests/BookCoreTests/Generator/generate.mjs --book <book folder> --name real --out /tmp/real   # work on a copy
+IMAGEFLOW_BOOK_GOLDENS=/tmp/large:/tmp/real swift test --package-path mac --filter BookCoreTests
+```
+
+Of a book given with `--book` the tests report only how many cases differ, never its content.
+
+`PortabilityTests` fails on any import other than Foundation, and type-checks the core for the iOS Simulator where Xcode has that SDK
+(skipped elsewhere). That is not a build for iOS.
+
+### Adding a command
+
+1. Write `Sources/BookCore/Commands/<Name>.swift` with a `BookCommand`: its name, its fields (`OperationShape`) and `run`.
+   `run` finds and changes things only through `CommandRun`, which checks each changed sheet. Something several commands need goes there.
+2. Add its line to `bookCommands` in `BookCommand.swift`, in alphabetical order.
+3. Write its cases, accepted and refused ones, in `Tests/BookCoreTests/Generator/edits/<name>.ts`, add its line to
+   `edits/index.ts`, and regenerate the fixtures. A test fails for a command that has no cases on some book.
+
+Each file there has its own random sequence and becomes one fixture per book, `Fixtures/edits/<book>/<name>.json`; cases
+are numbered per name. So a new command, or a new case, changes the fixtures of that command only, and several people can
+add commands at once. (`Fixtures/edits/<book>/book.json` is the book its cases start from; `histories` and `batches` mix the
+commands there are, and grow only when someone adds to them. A change of `Generator/books.ts` changes everything.)
+Fixtures are never merged by hand: after a conflict, regenerate them.
+
+**Do these first, once, for all.** They are shared, and each is needed before `set_title`, `select_format`, `insert_spread` and most
+others:
+
+- `LiveBook` lets a command change spreads, the cover, parameters and the ID. The title, the format, the texts, files and photos, and a
+  spread added or removed, need a way in, and `LiveChange` has to name them.
+- `CommandRun` has to find and check those too, and to work out positions and page numbers after a spread came or went.
+- References inside a batch (`$name`, for what an earlier operation made) are refused today.
+
+**Undo of removing or importing sources is not ported.** `ProjectSession.undo` keeps a step's `membership` (the photos,
+texts and files it added or removed) and takes exactly those off the lists again. `LiveBook.restored` only ever keeps what is listed.
+The copy of the session in `Generator/session.ts` leaves `membership` out as well, so **no fixture will fail** when those commands
+arrive: port it in both places with the first of them.
+
+### Measuring
+
+```sh
+IMAGEFLOW_BOOK_CORE_MEASURE=1 swift test --package-path mac -c release -Xswiftc -enable-testing --filter BookCoreMeasurements
+```
+
+times opening, the commands, Undo and a merge on a generated book of 400 spreads and 10,000 photos. It is skipped otherwise.
+On the development Mac opening took 39 ms, each command under 0.3 ms, its Undo under 0.05 ms and a merge 77 ms.
 
 ## How the pieces work together
 

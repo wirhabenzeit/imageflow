@@ -1,0 +1,52 @@
+// The files of this folder are a Swift port of parts of the `yaml` package, version 2.9.1 (https://eemeli.org/yaml), which
+// the TypeScript rules read and write front matter with. Its licence:
+//
+// Copyright Eemeli Aro <eemeli@gmail.com>
+//
+// Permission to use, copy, modify, and/or distribute this software for any purpose
+// with or without fee is hereby granted, provided that the above copyright notice
+// and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+// REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+// FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+// INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+// OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+// TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+// THIS SOFTWARE.
+
+typealias UTF16Text = [UInt16]
+@inline(__always) func unit(_ c: Unicode.Scalar) -> UInt16 { UInt16(truncatingIfNeeded: c.value) }
+func units(_ s: String) -> UTF16Text { Array(s.utf16) }
+/// The text, unless it has half a character, which an escape in quotes can write.
+func string(_ units: UTF16Text) throws -> String {
+    let text = String(decoding: units, as: UTF16.self)
+    guard text.utf16.elementsEqual(units) else { throw YAMLUnsupported() }
+    return text
+}
+let lineFeed: UInt16 = 10, carriageReturn: UInt16 = 13, space: UInt16 = 32, tab: UInt16 = 9
+
+/// YAML that this port does not read, or whose value JSON cannot hold: directives, `!!binary`, `!!timestamp` and other
+/// tags for objects, collections as keys, a value that contains itself, very deep nesting.
+struct YAMLUnsupported: Error {}
+
+/// `parseDocument(text, { schema: 'core', version: '1.2', uniqueKeys: true })` and then `toJS({ maxAliasCount: 50 })`. The port
+/// keeps the structure and the names of the original, so that a text it refuses is refused here, and one it accepts gives
+/// the same value.
+enum YAMLReader {
+    enum Result {
+        /// The text has errors.
+        case malformed
+        /// An alias without its anchor, or too many aliases.
+        case unreadable
+        case unsupported
+        case value(JSON)
+    }
+    static func read(_ text: String) -> Result {
+        do {
+            let composer = YAMLComposer()
+            let root = try composer.compose(try YAMLTokenParser.parse(units(text)))
+            return composer.errors > 0 ? .malformed : .value(try YAMLValues().value(root))
+        } catch is YAMLValues.TooManyAliases { return .unreadable } catch { return .unsupported }
+    }
+}

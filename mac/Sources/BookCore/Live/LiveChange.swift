@@ -1,0 +1,147 @@
+/// Where a parameter's value is saved.
+public struct ParameterAddress: Hashable, Sendable {
+    public enum Owner: Hashable, Sendable { case layout, box(ExactString), element(ExactString) }
+    /// The spread or the cover (`coverID`); nil for a parameter of the whole document.
+    public let sheet: ExactString?
+    public let page: PageSide?
+    public let owner: Owner
+    public let key: ExactString
+
+    public init(sheet: ExactString?, page: PageSide? = nil, owner: Owner = .layout, key: ExactString) { self.sheet = sheet; self.page = page; self.owner = owner; self.key = key }
+
+    /// The way to the value inside the record of its sheet.
+    var path: [ExactString] {
+        let state: [ExactString] = page.map { ["pages", ExactString($0.rawValue)] } ?? []
+        switch owner {
+        case .layout: return state + ["params", key]
+        case .box(let id): return state + ["boxes", id, "params", key]
+        case .element(let id): return state + ["elements", id, "params", key]
+        }
+    }
+}
+
+/// What lies between two states of a book, small enough to send for every step of a slider: which spreads to draw again,
+/// where a spread went, which parameters have a new value.
+public struct LiveChange: Equatable, Sendable {
+    public struct Place: Equatable, Sendable { public let index: Int; public let id: ExactString }
+    public enum Order: Equatable, Sendable {
+        case same
+        case moved(id: ExactString, from: Int, to: Int)
+        /// In place of `count` spreads from `start` on, the spreads `ids`.
+        case replaced(start: Int, count: Int, ids: [ExactString])
+    }
+    public struct WrittenParameter: Equatable, Sendable {
+        public let address: ParameterAddress
+        /// nil when it went back to the template's default.
+        public let value: Value?
+    }
+    /// The spreads that are new or whose data is, at their place in the new book. A moved spread is not among them.
+    public private(set) var spreads: [Place] = []
+    public private(set) var order = Order.same
+    public private(set) var parameters: [WrittenParameter] = []
+    /// A parameter of the whole document changed, which any spread may read.
+    public private(set) var isDocumentWide = false
+    public private(set) var cover = false
+    /// Texts or files are listed differently, or are elsewhere.
+    public private(set) var sources = false
+    /// project.json and photos.json have new contents.
+    public private(set) var project = false, photos = false
+
+    public var isEmpty: Bool { !project && !photos }
+
+    /// `written` names the parameters the commands wrote. Without it, those of the document are found by comparing.
+    public init(from old: LiveBook, to new: LiveBook, written: [ParameterAddress] = []) {
+        compareSpreads(old.spreads, new.spreads)
+        isDocumentWide = !old.params.isSame(as: new.params)
+        cover = old.cover !== new.cover && old.cover?.record != new.cover?.record
+        sources = !old.texts.isSame(as: new.texts) || !old.files.isSame(as: new.files)
+        photos = old.photos !== new.photos && old.photos.record != new.photos.record
+        project = !old.hasSameProject(as: new)
+
+        var addresses = written
+        if isDocumentWide && written.isEmpty {
+            addresses = unique((old.parameters.entries + new.parameters.entries).map(\.key)).filter { old.parameters[$0] != new.parameters[$0] }.map { ParameterAddress(sheet: nil, key: $0) }
+        }
+        parameters = addresses.map { address in
+            WrittenParameter(address: address, value: address.sheet.map { new.sheet($0)?.record.value(at: address.path) } ?? new.parameters[address.key])
+        }
+    }
+
+    private mutating func compareSpreads(_ old: [Sheet], _ new: [Sheet]) {
+        // Outside one window the spreads are the same ones in the same order.
+        let start = zip(old, new).prefix { $0.id == $1.id }.count
+        let end = zip(old[start...].reversed(), new[start...].reversed()).prefix { $0.id == $1.id }.count
+        let was = old[start..<old.count - end], now = new[start..<new.count - end]
+        let former = Dictionary(was.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (index, sheet) in new.enumerated() {
+            let before = index < start ? old[index] : index >= now.endIndex ? old[index - new.count + old.count] : former[sheet.id]
+            if before.map({ !$0.isSame(as: sheet) }) ?? true { spreads.append(Place(index: index, id: sheet.id)) }
+        }
+
+        let (before, after) = (was.map(\.id), now.map(\.id))
+        guard let first = before.first, let last = before.last, before.count == after.count else {
+            if !before.isEmpty || !after.isEmpty { order = .replaced(start: start, count: before.count, ids: after) }
+            return
+        }
+        var forwards = Array(before.dropFirst()), backwards = [last]
+        forwards.append(first)
+        backwards += before.dropLast()
+        if forwards == after { order = .moved(id: first, from: start, to: start + after.count - 1) }
+        else if backwards == after { order = .moved(id: last, from: start + after.count - 1, to: start) }
+        else { order = .replaced(start: start, count: before.count, ids: after) }
+    }
+
+    /// The change for a page that shows the book. With the `book` it leads to, it holds the new data of the changed sheets.
+    public func record(with book: LiveBook? = nil) -> Record {
+        var change = Record()
+        if !spreads.isEmpty {
+            change.set("spreads", .list(spreads.map { place in
+                var spread = Record()
+                spread.set("index", .number(Double(place.index)))
+                spread.set("id", .text(place.id))
+                if let book { spread.set("state", .record(book.spreads[place.index].record)) }
+                return .record(spread)
+            }))
+        }
+        switch order {
+        case .same: break
+        case .moved(let id, let from, let to):
+            var moved = Record()
+            moved.set("id", .text(id))
+            moved.set("from", .number(Double(from)))
+            moved.set("to", .number(Double(to)))
+            change.set("moved", .record(moved))
+        case .replaced(let start, let count, let ids):
+            var replaced = Record()
+            replaced.set("start", .number(Double(start)))
+            replaced.set("count", .number(Double(count)))
+            replaced.set("ids", .list(ids.map { .text($0) }))
+            change.set("replaced", .record(replaced))
+        }
+        if !parameters.isEmpty { change.set("parameters", .list(parameters.map { .record($0.record) })) }
+        if isDocumentWide { change.set("documentWide", .bool(true)) }
+        if cover { change.set("cover", book?.sheet(coverID).map { .record($0.record) } ?? .bool(true)) }
+        if sources { change.set("sources", .bool(true)) }
+        var files: [Value] = []
+        if project { files.append(.text("project.json")) }
+        if photos { files.append(.text("photos.json")) }
+        change.set("files", .list(files))
+        return change
+    }
+}
+
+extension LiveChange.WrittenParameter {
+    fileprivate var record: Record {
+        var fields = Record()
+        if let sheet = address.sheet { fields.set("sheet", .text(sheet)) }
+        if let page = address.page { fields.set("page", .text(ExactString(page.rawValue))) }
+        switch address.owner {
+        case .layout: break
+        case .box(let id): fields.set("box", .text(id))
+        case .element(let id): fields.set("element", .text(id))
+        }
+        fields.set("key", .text(address.key))
+        if let value { fields.set("value", value) }
+        return fields
+    }
+}
