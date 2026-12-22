@@ -20,7 +20,14 @@ import { set_parameter } from './set_parameter';
 import { set_title } from './set_title';
 import { update_list_item } from './update_list_item';
 // Boxes
+import { add_set_items } from './add_set_items';
+import { assign_source } from './assign_source';
+import { box_histories } from './boxes';
+import { clear_box } from './clear_box';
 import { drag_content } from './drag_content';
+import { move_set_item } from './move_set_item';
+import { remove_set_item } from './remove_set_item';
+import { set_crop } from './set_crop';
 import { swap_content } from './swap_content';
 // Sources
 import { remove_sources } from './remove_sources';
@@ -44,7 +51,14 @@ export const editFiles: Record<string, MakeCases> = {
   set_title,
   update_list_item,
 
+  add_set_items,
+  assign_source,
+  box_histories,
+  clear_box,
   drag_content,
+  move_set_item,
+  remove_set_item,
+  set_crop,
   swap_content,
 
   remove_sources,

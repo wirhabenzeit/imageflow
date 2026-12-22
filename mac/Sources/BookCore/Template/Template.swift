@@ -112,7 +112,8 @@ public struct Template: Sendable {
     private let formats: OrderedMap<String>
     private let structures: OrderedMap<PrintFormat.Structure>
     private let coverFormats: Set<ExactString>
-    private let coverLayouts: OrderedMap<Layout>
+    /// Those of all formats.
+    let coverLayouts: OrderedMap<Layout>
 
     public init(_ json: JSON) throws {
         guard let info = json.object else { throw TemplateError(problem: "they are no object") }
