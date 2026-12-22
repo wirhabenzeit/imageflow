@@ -145,6 +145,12 @@ enum BookFiles {
         do { return try info(path, following: following) } catch where isMissing(error) { return nil }
     }
 
+    /// When a file or folder was modified, as `FileManager` says it.
+    static func modified(_ path: String) throws -> Date {
+        let time = try info(path, following: true).st_mtimespec
+        return Date(timeIntervalSinceReferenceDate: Double(time.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate + 1.0e-9 * Double(time.tv_nsec))
+    }
+
     static func isRegular(_ info: stat) -> Bool { info.st_mode & S_IFMT == S_IFREG }
     static func isDirectory(_ info: stat) -> Bool { info.st_mode & S_IFMT == S_IFDIR }
 
@@ -162,7 +168,14 @@ enum BookFiles {
         try whole(path) {
             let file = try opened(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
             defer { Darwin.close(file) }
-            if exactName, let actual = try place(of: file, path), (actual as NSString).lastPathComponent != (path as NSString).lastPathComponent { throw failure("Opening", path, ENOENT) }
+            if exactName, let actual = try place(of: file, path) {
+                let (its, asked) = ((actual as NSString).lastPathComponent, (path as NSString).lastPathComponent)
+                if its != asked {
+                    if BookPath.folded(its) == BookPath.folded(asked) { throw failure("Opening", path, ENOENT) }
+                    // It was renamed since it was opened, as by a program that makes a backup, and what has its name now is read. Or it has two names.
+                    guard try infoIfPresent(path)?.st_ino == info(of: file, path).st_ino else { return nil }
+                }
+            }
             return try readOnce(file, path, maximum: maximum)
         }
     }

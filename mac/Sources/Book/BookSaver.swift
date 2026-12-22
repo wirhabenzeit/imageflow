@@ -50,6 +50,15 @@ struct BookSaver: Sendable {
         return values?.volumeSupportsExclusiveRenaming == true ? .aside : .replace
     }
     var probe: @Sendable (SaveStep) throws -> Void = { _ in }
+    /// What the user should know, also of a save that fails.
+    var found = Found()
+
+    final class Found: @unchecked Sendable {
+        private let lock = NSLock()
+        private var notices: [BookNotice] = []
+        var all: [BookNotice] { lock.withLock { notices } }
+        func add(_ notice: BookNotice) { lock.withLock { notices.append(notice) } }
+    }
 
     private func at(_ name: String) -> String { folder + "/" + name }
 
@@ -251,7 +260,7 @@ struct BookSaver: Sendable {
     private func giveWay(_ file: inout Exchange, _ before: Data) throws {
         let (path, target, aside) = (file.change.path, at(file.change.path), at(BookPath.aside(file.change.path)))
         let known = [BookFiles.digest(before)]
-        _ = try endAside(path, unless: known)
+        try endAside(path, unless: known)
         guard try exclusiveRename(target, aside) else { throw BookError.changedOutside([path]) }
         do {
             try probe(.looked(path))
@@ -262,7 +271,7 @@ struct BookSaver: Sendable {
                 guard (try? BookFiles.infoIfPresent(target)) != nil else { throw BookError.saveInterrupted(error.localizedDescription) }
                 // If it cannot be kept it stays aside, and the next save or opening sees to it.
                 do {
-                    _ = try keep(aside, as: path, unless: known)
+                    if let place = try keep(aside, as: path, unless: known) { found.add(.kept(path: path, at: place)) }
                     BookFiles.remove(aside)
                 } catch {}
             }
@@ -271,14 +280,34 @@ struct BookSaver: Sendable {
         (file.moved, file.slot) = (true, aside)
     }
 
-    /// Ends what `giveWay` left undone when the process ended. Returns where a version is that only this file had.
-    private func endAside(_ path: String, unless known: [String?]) throws -> URL? {
+    /// Ends what `giveWay` left undone when the process ended, or says that nothing is. `isCut`: no record says so, so it is news to the user.
+    private func endAside(_ path: String, unless known: [String?], isCut: Bool = false) throws {
         let aside = at(BookPath.aside(path))
-        guard try BookFiles.infoIfPresent(aside) != nil else { return nil }
-        if try exclusiveRename(aside, at(path)) { return nil }
-        let place = try keep(aside, as: path, unless: known)
+        guard try BookFiles.infoIfPresent(aside) != nil else { return }
+        if try exclusiveRename(aside, at(path)) {
+            if isCut { found.add(.broughtBack(path: path)) }
+            return
+        }
+        if let place = try keep(aside, as: path, unless: known) { found.add(.kept(path: path, at: place)) }
         BookFiles.remove(aside)
-        return place
+    }
+
+    /// Ends every other save that was cut off with a file aside, of which no record here says anything: it ran on another Mac, or the record is
+    /// lost. A file that is missing is brought back. If it was deleted after such a save, that brings it back too, which loses nothing.
+    /// If there is one, it is not known which is newer: the one that is aside is kept.
+    func endAsides() throws {
+        let project = try read(at(BookPath.project), as: BookPath.project)
+        var paths: [String] = []
+        for (name, path) in try BookDisk.asides(folder, project) {
+            guard let path else {
+                if let place = try keep(at(name), as: BookPath.project, unless: []) { found.add(.kept(path: BookPath.texts, at: place)) }
+                continue
+            }
+            try makeParent(of: path)
+            try endAside(path, unless: [try read(at(path), as: path).map(BookFiles.digest)], isCut: true)
+            paths.append(path)
+        }
+        if !paths.isEmpty { try flush(paths) }
     }
 
     /// Whether a manifest is missing only because a save was cut off, perhaps on another Mac.
@@ -331,8 +360,33 @@ struct BookSaver: Sendable {
     /// The staging file may hold the only copy of what another program wrote: gives it a name that is never swept.
     private func lost(_ file: Exchange, _ error: Error) -> BookError {
         let known = [file.change.before, file.change.after].map { $0.map(BookFiles.digest) }
-        let place = try? keep(file.slot, as: file.change.path, unless: known)
+        var place: URL?
+        do { place = try keep(file.slot, as: file.change.path, unless: known) } catch { doubt(file, known) }
         return .saveInterrupted(error.localizedDescription + (place.map { " \(file.change.path) as it was found is kept in \($0.lastPathComponent)." } ?? ""))
+    }
+
+    // MARK: - Files in doubt
+
+    private static let doubtPrefix = "doubt-"
+
+    /// The staging file could not get a name that is never swept. The state folder notes that it must get one first.
+    private func doubt(_ file: Exchange, _ known: [String?]) {
+        guard let state else { return }
+        let lines = known.map { $0 ?? "" } + [file.change.path]
+        try? BookFiles.writeDurably(Data(lines.joined(separator: "\n").utf8), to: state.path + "/" + Self.doubtPrefix + (file.slot as NSString).lastPathComponent)
+    }
+
+    /// Before staging files are swept. Throws when one still cannot be kept: then none is swept.
+    private func settleDoubts(_ state: StateFolder) throws {
+        for name in try BookFiles.names(in: state.path) where name.hasPrefix(Self.doubtPrefix) {
+            let slot = String(name.dropFirst(Self.doubtPrefix.count))
+            let note = try state.bytes(name).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            let lines = note.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            if lines.count == 3, BookPath.isStaging(slot), let place = try keep(at(slot), as: lines[2], unless: [lines[0], lines[1]]) {
+                found.add(.kept(path: lines[2], at: place))
+            }
+            BookFiles.remove(state.path + "/" + name)
+        }
     }
 
     /// Returns where it is kept; nil when nothing is there, or only what is known. Throws when that is not certain and it could not be
@@ -401,15 +455,15 @@ struct BookSaver: Sendable {
     // MARK: - After a crash
 
     /// Finishes the save this store left unfinished, then removes the staging files of dead saves. Only by the writer.
+    @discardableResult
     func recover() throws -> [BookNotice] {
         guard let state else { return [] }
-        var notices: [BookNotice] = []
         while let pending = try PendingSave.find(state: state) {
             for file in pending.files {
-                if let place = try endAside(file.path, unless: [file.before, file.after]) { notices.append(.kept(path: file.path, at: place)) }
+                try endAside(file.path, unless: [file.before, file.after])
                 // The save died between an exchange and the look at what came out.
                 if let slot = file.slot, let place = try keep(at(slot), as: file.path, unless: [file.before, file.after]) {
-                    notices.append(.kept(path: file.path, at: place))
+                    found.add(.kept(path: file.path, at: place))
                 }
             }
             let foreign = try bring(pending)
@@ -417,11 +471,12 @@ struct BookSaver: Sendable {
             if foreign.isEmpty {
                 try flush(pending.files.map(\.path))
                 try pending.forget()
-            } else { notices.append(.saveSetAside(paths: foreign, record: try pending.setAside())) }
+            } else { found.add(.saveSetAside(paths: foreign, record: try pending.setAside())) }
         }
         try PendingSave.sweep(state)
+        try settleDoubts(state)
         try sweep()
-        return notices
+        return found.all
     }
 
     /// Has the disk take what is at `paths` now, also where nothing is: a save that ended half-way may have put it there without.

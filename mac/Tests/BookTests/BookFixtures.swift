@@ -19,10 +19,12 @@ struct TestRules: BookRules {
     var replayed: @Sendable (BookStep.Direction) -> Void = { _ in }
     /// Whether `validate` hangs now.
     var silent: @Sendable () -> Bool = { false }
+    /// A call that never answers was made.
+    var hanging: @Sendable () -> Void = {}
 
-    static func hang() async { await withCheckedContinuation { hanging.value.append($0) } }
+    static func hang() async { await withCheckedContinuation { unanswered.value.append($0) } }
     /// Kept, since a continuation that is dropped is reported as a mistake.
-    private static let hanging = Box<[CheckedContinuation<Void, Never>]>([])
+    private static let unanswered = Box<[CheckedContinuation<Void, Never>]>([])
 
     func validate(_ book: BookSnapshot) async throws {
         if silent() { await Self.hang() }
@@ -32,7 +34,7 @@ struct TestRules: BookRules {
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
         XCTAssertFalse(Thread.isMainThread)
         let command = try JSONDecoder().decode(Command.self, from: commands)
-        if command.hangs { await Self.hang() }
+        if command.hangs { hanging(); await Self.hang() }
         try await Task.sleep(nanoseconds: command.delay)
         var edits = command.files.mapValues { text in text.map { FileEdit.write(Data($0.utf8)) } ?? .remove }
         for (path, text) in command.append { edits[path] = .write(book.documents[path]! + Data(text.utf8)) }
@@ -52,6 +54,8 @@ let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().del
 class BookTestCase: XCTestCase {
     /// The sessions `open` made. One that a test left open, by design or because it failed, is ended after it.
     private let sessions = Box<[BookSession]>([])
+    /// What each of them has said since it was opened: `event` takes from there.
+    private let said = Box<[ObjectIdentifier: AsyncStream<BookEvent>]>([:])
     /// Where the books are: `IMAGEFLOW_BOOK_TEST_FOLDER`, to run the tests on another kind of volume, or a temporary folder.
     var work: URL!
     private var local: URL!
@@ -74,7 +78,7 @@ class BookTestCase: XCTestCase {
 
     override func tearDown() async throws {
         for session in sessions.value { try? await RulesCall<Void>.answer(within: 5) { await session.abandon() } }
-        sessions.value = []
+        (sessions.value, said.value) = ([], [:])
         // What refuses to go is `TestFolder`'s.
         for folder in [work, local] { if let folder { try? FileManager.default.removeItem(at: folder) } }
     }
@@ -117,6 +121,7 @@ class BookTestCase: XCTestCase {
               saving: BookSaving = .onRequest) async throws -> BookSession {
         let session = try await BookSession.open(folder, locations: locations, rules: rules, access: access, rulesPatience: patience, saving: saving)
         sessions.value.append(session)
+        said.value[ObjectIdentifier(session)] = session.events
         return session
     }
 
@@ -255,10 +260,22 @@ class BookTestCase: XCTestCase {
         do { _ = try await body(); return nil } catch { return error as? BookError }
     }
 
-    /// The first event that `matching` accepts; fails after `seconds`.
-    func event<T: Sendable>(_ session: BookSession, within seconds: Double = 10, file: StaticString = #filePath, line: UInt = #line,
+    /// What a session made by `open` says from its opening on, for one reader.
+    func events(_ session: BookSession) -> AsyncStream<BookEvent> { said.value[ObjectIdentifier(session)]! }
+
+    /// Lets others run until something is so.
+    func until(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
+        let end = ContinuousClock.now + .seconds(60)
+        while try await !condition() {
+            if ContinuousClock.now > end { return try XCTUnwrap(nil as Void?, "never: \(what)", file: file, line: line) }
+            await Task.yield()
+        }
+    }
+
+    /// The first event that `matching` accepts, of those since the last one it returned. The limit only ends a test that has failed.
+    func event<T: Sendable>(_ session: BookSession, within seconds: Double = 60, file: StaticString = #filePath, line: UInt = #line,
                   _ matching: @escaping @Sendable (BookEvent) -> T?) async throws -> T {
-        let events = session.events
+        let events = self.events(session)
         let found = await withTaskGroup(of: T?.self) { group in
             group.addTask { for await event in events { if let value = matching(event) { return value } }; return nil }
             group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); return nil }

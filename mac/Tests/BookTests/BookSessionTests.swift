@@ -211,56 +211,84 @@ final class BookSessionTests: BookTestCase {
 
     // MARK: - Rules that do not answer
 
-    func testRulesThatNeverAnswerDoNotHoldTheBook() async throws {
-        let folder = try makeBook()
-        let session = try await open(folder, patience: 0.5)
+    /// No test here waits for time to pass; where one would hang if the store is wrong, it fails after a minute.
+    private func soon<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await RulesCall<T>.answer(within: 60, body)
+    }
+
+    func testRulesThatNeverAnswerAreGivenUpInTime() async throws {
+        let folder = try makeBook(), clock = ManualClock(), asked = Box(0)
+        let session = try await open(folder, rules: TestRules(hanging: { asked.value += 1 }), patience: 7, saving: clock.savingAndRules)
         try await edit(session, ["project.json": Self.project("Committed")])
         let hanging = try command([:], hangs: true)
         let revision = await session.current.snapshot.revision
-        // Given up by the time limit, after which what was committed can be saved.
-        let asked = Date()
-        async let given: BookError? = error { try await session.apply(hanging, basedOn: revision) }
-        try await Task.sleep(nanoseconds: 50_000_000)
-        try await session.save()
-        let late = await given
-        XCTAssertLessThan(Date().timeIntervalSince(asked), 5, "the time limit is not kept")
+        let given = Task { await self.error { try await session.apply(hanging, basedOn: revision) } }
+        try await until("the rules are asked") { asked.value == 1 }
+        // Waits behind the edit, which it would include. After the limit what was committed is saved.
+        let save = Task { try await session.save() }
+        try await until("the save waits") { await session.waiting.edits == 1 }
+        try await clock.sleeper(for: 7)
+        clock.advance(6.9)
+        try await clock.only(0.1)
+        XCTAssertEqual(text(folder, "project.json"), Self.project("Before"), "given up too soon")
+        clock.advance(0.1)
+        let late = try await soon { await given.value }
         XCTAssertEqual(late, .rulesSilent)
+        _ = try await soon { try await save.value }
         XCTAssertEqual(text(folder, "project.json"), Self.project("Committed"))
         await session.close()
+    }
 
-        // By cancelling the edit, and by closing the book, at once.
-        let patient = try await open(folder)
-        let start = Date()
+    /// By cancelling the edit, and by closing the book, at once: the time stands still.
+    func testRulesThatNeverAnswerAreGivenUpWhenNobodyWaits() async throws {
+        let folder = try makeBook(), asked = Box(0)
+        let patient = try await open(folder, rules: TestRules(hanging: { asked.value += 1 }), saving: ManualClock().savingAndRules)
+        let hanging = try command([:], hangs: true)
         let current = await patient.current.snapshot.revision
         let edit = Task { try await patient.apply(hanging, basedOn: current) }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await until("the rules are asked") { asked.value == 1 }
         edit.cancel()
-        do { _ = try await edit.value; XCTFail("applied") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        // Else the next edit would wait behind it for ever.
+        do { _ = try await soon { try await edit.value }; return XCTFail("applied") } catch {
+            guard error is CancellationError else { return XCTFail("\(error)") }
+        }
         try await self.edit(patient, ["project.json": Self.project("Last")])
         let last = await patient.current.snapshot.revision
         let (first, second) = (Task { try await patient.apply(hanging, basedOn: last) }, Task { try await patient.apply(hanging, basedOn: last) })
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await until("the rules are asked and an edit waits") {
+            guard asked.value == 2 else { return false }
+            return await patient.waiting.edits == 1
+        }
         let save = Task { try await patient.save() }
-        try await Task.sleep(nanoseconds: 50_000_000)
-        await patient.close()
-        _ = try await save.value
+        try await until("the save waits") { await patient.waiting.edits == 2 }
+        let result = try await closes(patient)
+        XCTAssertEqual(result, .closed)
+        _ = try await soon { try await save.value }
         XCTAssertEqual(text(folder, "project.json"), Self.project("Last"), "a save asked for before the close was dropped")
-        for task in [first, second] { await assertThrows(.closed) { try await task.value } }
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        for task in [first, second] { await assertThrows(.closed) { try await self.soon { try await task.value } } }
     }
 
     func testRulesThatDoNotAnswerWhetherABookIsGood() async throws {
-        let folder = try makeBook()
-        let silent = Box(true)
-        let asked = Date()
-        await assertThrows(.rulesSilent) { try await self.open(folder, rules: TestRules(silent: { silent.value }), patience: 0.2) }
-        XCTAssertLessThan(Date().timeIntervalSince(asked), 5, "the time limit is not kept")
+        let folder = try makeBook(), locations = self.locations, clock = ManualClock()
+        let silent = Box(true), asked = Box(0)
+        let rules = TestRules(silent: { asked.value += 1; return silent.value })
+        let refused = Task { await self.error { try await BookSession.open(folder, locations: locations, rules: rules, rulesPatience: 7, saving: clock.savingAndRules) } }
+        try await until("the rules are asked") { asked.value == 1 }
+        try await clock.sleeper(for: 7)
+        clock.advance(7)
+        let reason = try await soon { await refused.value }
+        XCTAssertEqual(reason, .rulesSilent)
         silent.value = false
-        let session = try await open(folder, rules: TestRules(silent: { silent.value }), patience: 0.2)
+        let session = try await open(folder, rules: rules, patience: 7, saving: clock.savingAndRules)
         try await edit(session, ["texts/intro.md": "Mine"])
         silent.value = true
+        asked.value = 0
         try write(Self.project("Theirs"), folder, "project.json")
-        await session.checkOutside()
+        let look = Task { await session.checkOutside() }
+        try await until("the rules are asked") { asked.value == 1 }
+        try await clock.sleeper(for: 7)
+        clock.advance(7)
+        try await soon { await look.value }
         var state = await session.current
         XCTAssertNil(state.outsideChange, "silence is no fault of the book")
         XCTAssertEqual(state.snapshot.project, Data(Self.project("Before").utf8))

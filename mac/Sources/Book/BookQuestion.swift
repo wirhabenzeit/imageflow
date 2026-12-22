@@ -14,8 +14,13 @@ public enum BookNotice: Equatable, Sendable {
     /// A save that was interrupted could not be finished, because these files were changed since. They stay as they are,
     /// and what the save would have written is kept at the URL.
     case saveSetAside(paths: [String], record: URL)
-    /// Another program wrote a file while a save replaced it, and its version could not be put back: it is kept there.
+    /// Another program wrote a file while a save replaced it, and its version could not be put back: it is kept there. Also a version that a
+    /// save which was cut off, perhaps on another Mac, had moved aside, when the file has other contents now. `path` is `texts` when it is not
+    /// known which text it was.
     case kept(path: String, at: URL)
+    /// A save that was cut off, perhaps on another Mac, had moved this file aside and not yet put the new one in its place. It is back, as it
+    /// was before that save.
+    case broughtBack(path: String)
 }
 
 /// Whether this folder is a book that this Mac knows cannot be told from the disk, so the user is asked. Until they

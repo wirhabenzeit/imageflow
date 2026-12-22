@@ -23,7 +23,7 @@ final class BookSaveTests: BookTestCase {
     /// as the next launch would.
     func testACrashAtAnyStepLeavesTheOldBookOrTheNewOne() async throws {
         var number = 0
-        for (index, way) in Self.edits.indices.flatMap({ index in BookSaver.Way.allCases.map { (index, $0) } }) where try way != .exchange || exchanges() {
+        for (index, way) in Self.edits.indices.flatMap({ index in BookSaver.Way.allCases.map { (index, $0) } }) where try way != .exchange || exchanges(work) {
             let name = Self.edits[index].name
             let folder = try makeBook("\(name) \(way).imageflow")
             let (files, id) = (Self.edits[index].files, Self.id)
@@ -103,7 +103,7 @@ final class BookSaveTests: BookTestCase {
     /// version of a file is lost, and the next save tells the truth, also when another program wrote meanwhile.
     func testASaveThatCannotTellWhatIsOnDiskSaysSo() async throws {
         let theirs = Box("")
-        for way in BookSaver.Way.allCases where try way != .exchange || exchanges() {
+        for way in BookSaver.Way.allCases where try way != .exchange || exchanges(work) {
             let swaps = way == .exchange
             for writes in [nil, "project.json", "texts/intro.md"] as [String?] {
                 for (index, stop) in [(0, SaveStep.exchanged("project.json")), (1, .exchanged("photos.json")), (1, .exchanged("project.json")),
@@ -153,12 +153,6 @@ final class BookSaveTests: BookTestCase {
         }
     }
 
-    /// Whether the volume can exchange two files.
-    private func exchanges() throws -> Bool {
-        for name in ["a", "b"] { try write(name, work, name) }
-        return try BookSaver.exchange(work.path + "/a", work.path + "/b") == 0
-    }
-
     /// As if another program had written the file just before it was exchanged: its version is in the staging file.
     private func displacedBecomes(_ text: String, in folder: URL, _ path: String) throws {
         let old = path == "project.json" ? Self.project("Before") : "Hello\n"
@@ -191,7 +185,7 @@ final class BookSaveTests: BookTestCase {
 
     /// What another program displaced by a crash wrote is in the staging file only. It is kept, and reported.
     func testACrashBeforeTheLookKeepsWhatWasDisplaced() async throws {
-        try XCTSkipUnless(exchanges(), "without an exchange nothing unknown is displaced")
+        try XCTSkipUnless(exchanges(work), "without an exchange nothing unknown is displaced")
         let folder = try makeBook()
         let (id, files) = (Self.id, Self.edits[1].files)
         let session = try await open(folder)

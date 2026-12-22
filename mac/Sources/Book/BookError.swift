@@ -87,6 +87,32 @@ extension BookError: LocalizedError {
 }
 
 extension BookError {
+    /// What the user can do about it, for the alert. nil where the description says all there is, or the user has done nothing that could be
+    /// done otherwise. The buttons are the app's.
+    public var recoverySuggestion: String? {
+        switch self {
+        case .notABook: return "Choose a folder that ImageFlow made. It contains project.json and photos.json."
+        case .newerFormat: return "Choose ImageFlow > Check for Updates."
+        case .unreadable: return "Bring the file back from a backup or an older version, or repair it, then try again."
+        case .interruptedSave: return "Open the book for editing on the Mac that saved it last. If that does not help, keep the files it names and contact support."
+        case .unfinishedSync: return "Open the book in the version of ImageFlow that synced it, wait for the sync to end, then open it here."
+        case .alreadyOpen: return "Go to the window that shows it, or quit the other ImageFlow and try again."
+        case .readOnly: return "To change it, make a copy, or allow writing to the folder in the Finder and open it again."
+        case .notWritable: return "Check Sharing & Permissions and Locked in the Finder’s Get Info window. You can also save a copy elsewhere."
+        case .unresolvedConflict: return "Your version is still here, and the other one is on the disk. Nothing is saved until you have chosen."
+        case .missing: return "Connect the disk again, or bring the folder back from the Trash. You can also save the texts and the layout as a book elsewhere."
+        case .stillThere: return "Open the other folder as a book of its own, or move this one to the Trash first."
+        case .mayReturn: return "If you moved the book, go on with the new place. If this is a copy, open it as a book of its own."
+        case .diskFull: return "Make room on the disk. ImageFlow tries again by itself. You can also save a copy on another disk."
+        case .saveFailed, .saveInterrupted: return "ImageFlow tries again by itself. If it goes on, save a copy on another disk."
+        case .stillSaving: return "Wait a little and try again. If you close without saving, your last changes may be lost."
+        case .busy: return "Close the book in the other program, or wait until it is done."
+        case .rulesSilent: return "Try again. If it goes on, save the book and open it again."
+        case .changedOutside: return "Look at the book as it is now, and try again."
+        case .staleRevision, .invalidChange, .nothingToAnswer, .closed: return nil
+        }
+    }
+
     /// Why a save failed, whatever the system said.
     static func saving(_ error: Error, _ name: String) -> BookError {
         if let error = error as? BookError { return error }

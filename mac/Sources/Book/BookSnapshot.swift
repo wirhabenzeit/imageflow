@@ -86,7 +86,23 @@ enum BookPath {
     static func kept() -> String { stagingPrefix + "kept-" + UUID().uuidString.lowercased() + ".tmp" }
     /// Where the file at `path` is for the instant between its going and its successor's coming, on volumes that cannot exchange the two.
     /// Always the same, so that it is found after a crash, also on another Mac. Never swept.
-    static func aside(_ path: String) -> String { stagingPrefix + "old-" + String(BookFiles.digest(Data(path.utf8)).prefix(32)) + ".tmp" }
+    /// The path is in it, in Base64, unless that would be too long for a name.
+    static func aside(_ path: String) -> String {
+        let name = asidePrefix + String(BookFiles.digest(Data(path.utf8)).prefix(32))
+        let code = Data(path.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+        return name + (code.utf8.count <= 180 ? "-" + code : "") + ".tmp"
+    }
+    private static let asidePrefix = stagingPrefix + "old-"
+    static func isAside(_ name: String) -> Bool { name.hasPrefix(asidePrefix) && name.hasSuffix(".tmp") }
+    /// Which file has this name while it is aside. Of a name without the path it must be one of `known`. nil when that cannot be told.
+    static func path(ofAside name: String, known: [String]) -> String? {
+        let parts = name.dropFirst(asidePrefix.count).dropLast(4)
+        let code = parts.dropFirst(33).replacingOccurrences(of: "_", with: "/").replacingOccurrences(of: "-", with: "+")
+        let path = Data(base64Encoded: code).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        // The digest in it says that it is right.
+        if isDocument(path) && aside(path) == name { return path }
+        return known.first { isDocument($0) && aside($0) == name }
+    }
     static func isStaging(_ name: String) -> Bool {
         name.range(of: #"^\.imageflow-write-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$"#, options: .regularExpression) != nil
     }
@@ -132,6 +148,12 @@ enum BookFormat {
     static func with(id: String, _ project: Data) -> Data {
         guard Self.id(of: project) != id, let object = JSONObject(project) else { return project }
         return object.setting("bookId", to: id, after: "title")
+    }
+
+    /// The texts the book lists, by their paths.
+    static func texts(_ project: Data?) -> [String] {
+        guard let texts = project.flatMap(JSONObject.init)?.object("texts") else { return [] }
+        return texts.members.compactMap { texts.string($0.key) }
     }
 
     /// The photos and files the book lists.

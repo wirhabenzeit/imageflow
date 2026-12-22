@@ -3,26 +3,6 @@ import XCTest
 
 /// What the session says is safe is, what it cannot save it says, and what another program writes is not lost.
 final class BookSafetyTests: BookTestCase {
-    private struct Open { let session: BookSession, clock: ManualClock, states: Listener<BookDurability>, events: Listener<BookEvent> }
-    private func opened(_ folder: URL, rules: any BookRules = TestRules()) async throws -> Open {
-        let clock = ManualClock(), session = try await open(folder, rules: rules, saving: clock.saving)
-        return Open(session: session, clock: clock, states: Listener(session.durability), events: Listener(session.events))
-    }
-
-    /// Lets others run until something is so.
-    private func until(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ condition: () async -> Bool) async throws {
-        let end = ContinuousClock.now + .seconds(20)
-        while await !condition() {
-            if ContinuousClock.now > end { return try XCTUnwrap(nil as Void?, "never: \(what)", file: file, line: line) }
-            await Task.yield()
-        }
-    }
-
-    /// Closes a book, which is not to wait for the clock: it stands still.
-    private func closes(_ session: BookSession) async throws -> BookCloseResult {
-        try await RulesCall<BookCloseResult>.answer(within: 20) { await session.close() }
-    }
-
     // MARK: - Failures that nobody hears
 
     /// The caller is gone when the save fails, and so is the one that asked to close.
@@ -68,7 +48,7 @@ final class BookSafetyTests: BookTestCase {
     // MARK: - A save that ended half-way
 
     /// Replaces project.json and can then neither go on nor back.
-    private func interrupt(_ book: Open, _ folder: URL, _ files: [String: String?]) async throws {
+    private func interrupt(_ book: OpenBook, _ folder: URL, _ files: [String: String?]) async throws {
         await book.session.setProbe { step in
             guard step == .replaced("project.json") else { return }
             chmod(folder.path, 0o555)
@@ -117,7 +97,7 @@ final class BookSafetyTests: BookTestCase {
             chmod(folder.path, 0o755)
             let flushed = Box<[String]>([])
             let saved = try await BookFiles.$flushed.withValue({ flushed.value.append($0) }) { try await session.save() }
-            XCTAssertEqual(saved, before.current)
+            XCTAssertEqual(saved.revision, before.current)
             for path in ["/project.json", ""] { XCTAssertTrue(flushed.value.contains(folder.path + path), "\(flushed.value)") }
         }
     }
@@ -329,12 +309,6 @@ final class BookSafetyTests: BookTestCase {
 
     // MARK: - Another program in the last instant
 
-    private func exchanges(_ folder: URL) throws -> Bool {
-        for name in ["a", "b"] { try write(name, folder, name) }
-        defer { for name in ["a", "b"] { unlink(folder.path + "/" + name) } }
-        return try BookSaver.exchange(folder.path + "/a", folder.path + "/b") == 0
-    }
-
     /// A program that has the file open writes into it when the save has looked at it already, up to the instant before it is deleted.
     func testAWriteIntoTheDisplacedFileIsAConflict() async throws {
         let theirs = Self.project("Theirs", id: "0f8fad5b-d9cb-469f-a165-70867728950e")
@@ -471,7 +445,7 @@ final class BookSafetyTests: BookTestCase {
                     failed.value = [:]
                     await session.checkOutside()
                     let state = await session.current
-                    XCTAssertNotEqual(state.snapshot.revision, saved)
+                    XCTAssertNotEqual(state.snapshot.revision, saved.revision)
                     XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Theirs".utf8))
                     XCTAssertEqual(try BookDisk.read(folder).documents, state.snapshot.documents)
                     XCTAssertEqual(book.events.all.filter { Self.isBad($0) }, [])

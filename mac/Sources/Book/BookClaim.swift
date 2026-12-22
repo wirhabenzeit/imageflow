@@ -298,6 +298,8 @@ struct BookClaim: Sendable {
 
     /// Reads the book as it is now and notes where it is.
     private func result(_ state: StateFolder, _ lock: FileLock, _ found: BookHome) throws -> Result {
+        let saver = BookSaver(folder: folder, state: state)
+        try saver.endAsides()
         let disk = try BookDisk.read(URL(fileURLWithPath: folder, isDirectory: true))
         try BookFormat.check(disk.documents)
         var home = found
@@ -305,7 +307,7 @@ struct BookClaim: Sendable {
         try home.note(disk, in: folder, id: state.name, template: try BookHome.template(of: disk, in: folder))
         let older = found.folder == home.folder && !found.content.isEmpty && found.content != home.content && home.changed < found.changed
         if home != found { try home.write(state.path) }
-        return Result(state: state, lock: lock, home: home, disk: disk, notices: notices + (older ? [.olderBook] : []))
+        return Result(state: state, lock: lock, home: home, disk: disk, notices: notices + saver.found.all + (older ? [.olderBook] : []))
     }
 
     // MARK: - Copies that are being made

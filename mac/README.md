@@ -487,8 +487,20 @@ save a copy, decide the conflict, or drop the edits with `abandon()`. A save tha
 A book without edits is also refused if its manifests on disk are broken or its folder is gone. Otherwise it closes at once, whatever another program or the rules
 hold up. The limit is for the whole call. If someone calls `abandon()` meanwhile and edits are dropped, the answer is `.abandoned`.
 
-**Letting go of a session** without closing it loses no edits: it keeps itself until they are saved, also while saves fail or a conflict waits, and the book stays
-locked until then. With `.onRequest` nobody would save them; that is a mistake of the caller, and stops a debug build.
+`close` has two halves. `prepareToClose(within:)` refuses edits and saves, and keeps the book open and locked; then `finish()` closes it, or `resume()` takes edits
+again. `finish()` drops nothing: if the book in memory has become the only good one in between, it answers `notSaved`.
+
+**Letting go of a session** without closing it loses nothing: it keeps itself while `hasUnsavedEdits`, so also without an edit when it has the only good version, and
+the book stays locked until then. That can last until the app quits: saves go on failing, a conflict waits, the folder never comes back. The app finds
+such a session with `BookSession.session(at:)`, before it opens a book or when that throws `alreadyOpen`, and goes on with it instead of a new one. With `.onRequest` nobody
+would save the edits; that is a mistake of the caller, and stops a debug build.
+
+**Quitting.** `BookSession.live` are all sessions that have a book open for editing. `closeAll(within:)` closes all of them or none, and returns those that cannot be saved, with
+the reason. The app asks, and calls it again or `abandonAll(within:)`. Both end in a bounded time. While something is unsaved the session holds off sudden termination
+(`ProcessInfo.disableSuddenTermination`), from before an edit is answered until it is safe, so an app that supports it need not do anything itself.
+
+**Listening.** Each call of `events` and `durability` is a listener of its own. `durability` begins with the present state, `events` with what is wrong now (a conflict, a missing
+or unreadable folder, a failed save). Notices that came before anybody listened go to the first listener. `BookError.recoverySuggestion` says what the user can do.
 
 **Another program changes the book while a save is planned or under way:**
 
@@ -514,13 +526,17 @@ The questions of `session.question` are about which book a folder is; none was n
   interrupted save has put in place is the session's own, not a change from outside. It is flushed before it counts as safe, and before the record goes.
 - The exchange (`RENAME_SWAP`) hands back the displaced file. If it is not what the session last read, another program wrote it
   meanwhile: it goes back in place, and the save ends as a conflict. If it cannot go back, it is kept in the book folder as
-  `.imageflow-write-kept-….tmp`, which nothing reads or sweeps, and reported.
+  `.imageflow-write-kept-….tmp`, which nothing reads or sweeps, and reported. If even that name cannot be given, the state folder notes the file (`doubt-…`), and no staging
+  file is swept before it has one. (If that note cannot be written either, the file is swept.)
 - A program that had the file open may write into the displaced one. It is read again when all files are in place (a change takes the whole save back) and
   once more just before it is deleted (a change takes back that file). What such a program writes after that instant is lost; nothing can tell.
 - HFS+ has no such exchange, but can give a file a name only if the name is free. There the old file is moved aside
   (`.imageflow-write-old-….tmp`, always the same name for the same file) and the new one takes its place, unless another program was quicker: a conflict. In between
-  the file is missing for an instant for whoever reads it. So a save of one file has a record there, too, and the next opening brings the file back. A missing manifest
-  is brought back on any Mac; a text only where the record is, elsewhere it stays under the other name.
+  the file is missing for an instant for whoever reads it. So a save of one file has a record there, too, and the next opening brings the file back. Where the record
+  is not, on another Mac, the name itself says which file it is (the path in Base64; a path too long for that must be listed in `project.json`). Opening the book, or a look
+  while it is open, puts a missing file back and says so (`broughtBack`). If the file is there, nobody knows which version is newer: the one that is aside is kept and
+  reported (`kept`). If the text was deleted after such a crash, it comes back. Read-only, the file is read where it is. A missing manifest is refused read-only as long as opening for
+  editing can put it back.
 - exFAT, FAT and some network shares have neither. There the old file is kept open, so that writes into it are found as above. A file that *takes its
   place* between the last look (its inode, right before) and the rename is lost.
 - `exchangedata`, which HFS+ also has, must not be used: with another program replacing the file at the same time it hung in the system (macOS 27.3).
@@ -624,7 +640,7 @@ window (macOS 27.3); `BookDocumentTests` holds the store's side, with a plain fi
 |---|---|
 | opening | open the `BookSession` first (it is asynchronous), then make the document with it and call `setPresenter(BookPresenter(document))`. `read(from:ofType:)` does nothing then |
 | `autosavesInPlace` | true; `preservesVersions` false (below) |
-| `save(to:ofType:for:completionHandler:)` | for `.saveOperation` and `.autosaveInPlaceOperation`: inside `performAsynchronousFileAccess`, `session.save()`, then `updateChangeCount(withToken:for:)` and `fileModificationDate`; not `super`. The session also saves by itself, so `fileModificationDate` must follow the stream `durability` too (not tried with a real document yet). For Save As: `session.copy(to:)` |
+| `save(to:ofType:for:completionHandler:)` | for `.saveOperation` and `.autosaveInPlaceOperation`: inside `performAsynchronousFileAccess`, `session.save()`, then `updateChangeCount(withToken:for:)` and `fileModificationDate` from what it returns (`BookSaved.folderModified`); not `super`. The session also saves by itself, so at each value of the stream `durability` and each `reloaded` take `current.folderModified` (not tried with a real document yet). For Save As: `session.copy(to:)` |
 | `writeSafely(to:ofType:for:)` | is not reached. It could call the store too, but would block the main thread while it does |
 | `move(to:)`, and Rename and Move To in the title bar | `super`, then `session.moved(to:)` when it is done |
 | `presentedItemDidMove(to:)` | `super`, then `session.moved(to:)` |
@@ -632,7 +648,8 @@ window (macOS 27.3); `BookDocumentTests` holds the store's side, with a plain fi
 | `duplicate()` | not `super`, which copies the book to `~/Library/Autosave Information` on the startup disk: `session.copy(to:)` to a place beside the book, then open that |
 | `revertToSaved(_:)`, `revert(toContentsOf:ofType:)` | `session.revert(to: .saved)`, or `.opened` |
 | `undoManager`, `updateChangeCount` | the session's history is the Undo; the document only mirrors `hasUnsavedEdits` from the stream `durability` |
-| `canClose(withDelegate:…)`, and `applicationShouldTerminate` with `.terminateLater` | `session.close(within:)`. On `.notSaved(reason)` the window stays and the app asks; "Don't Save" is `session.abandon()` |
+| `applicationShouldTerminate` with `.terminateLater` | `BookSession.closeAll(within:)`, which also has the sessions without a document |
+| `canClose(withDelegate:…)` | `session.close(within:)`. On `.notSaved(reason)` the window stays and the app asks; "Don't Save" is `session.abandon()` |
 | `close()` | only after that |
 
 `setPresenter` matters. The document is a file presenter, which the system asks to save when someone else writes the

@@ -193,7 +193,7 @@ final class BookBackgroundTests: BookTestCase {
                 await session.abandon()
                 XCTAssertEqual(text(folder, "project.json"), Self.project("Theirs"))
             } else {
-                _ = try await race.states.first { !$0.hasUnsavedEdits }
+                _ = try await race.states.first(from: 1) { !$0.hasUnsavedEdits }
                 await session.checkOutside()
                 let state = await session.current
                 XCTAssertNil(state.outsideChange)
@@ -230,7 +230,7 @@ final class BookBackgroundTests: BookTestCase {
                 try write("Theirs", folder, "texts/intro.md")
                 gate.open()
             }
-            _ = try await race.states.first { !$0.hasUnsavedEdits && $0.durable != nil }
+            _ = try await race.states.first(from: 1) { !$0.hasUnsavedEdits && $0.durable != nil }
             await session.checkOutside()
             let state = await session.current
             XCTAssertEqual(state.durability.durable, state.snapshot.revision, there)
@@ -255,7 +255,7 @@ final class BookBackgroundTests: BookTestCase {
         try write("Hello\n", folder, "texts/intro.md")
         await session.checkOutside()
         try await rest(race)
-        _ = try await race.states.first { !$0.hasUnsavedEdits }
+        _ = try await race.states.first(from: 1) { !$0.hasUnsavedEdits }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
         await session.close()
         let said = await race.events.rest()

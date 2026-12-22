@@ -33,14 +33,18 @@ final class BookOutsideTests: BookTestCase {
             try await session.save()
         }
         let revision = await session.current.snapshot.revision
-        // Longer than the system takes to report them.
-        try await Task.sleep(nanoseconds: 1_000_000_000)
         await session.checkOutside()
-        let state = await session.current
+        var state = await session.current
         XCTAssertEqual(state.snapshot.revision, revision)
         XCTAssertEqual(state.history.undo, "Edit")
+        // The system reports in order: when it has told of this change, it has told of the saves before.
+        try write("x", folder, "template/last.txt")
+        let first = try await event(session) { $0 }
+        state = await session.current
+        XCTAssertEqual(first, .reloaded(state.snapshot.revision, paths: ["template/last.txt"]))
+        XCTAssertEqual(state.history.undo, "Edit")
         await session.close()
-        for await event in session.events { XCTFail("\(event)") }
+        for await event in events(session) { XCTFail("\(event)") }
     }
 
     func testAChangeOfAFileWithUnsavedEditsIsAConflict() async throws {
