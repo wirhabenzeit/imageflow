@@ -4,17 +4,17 @@ import XCTest
 /// The merge of two versions of a book as src/sync-merge.ts does it: the files byte for byte, and every word it shows.
 final class MergeTests: XCTestCase {
     func testMergesAsTypeScript() throws {
-        for golden in try Golden.all("merge") where golden.name != "merge-rules" {
-            let merges = try MergeReplay(golden)
-            golden.replay("merged books", golden.items("cases"), run: merges.problem)
-            print("GOLDEN \(golden.name) | \(merges.runs) merges, \(merges.conflicts) conflicts")
+        for book in try Golden.books(.merges) {
+            let merges = try MergeReplay(book.start)
+            for family in book.files { family.replay("merged books", family.items("cases"), of: "merge " + book.book, run: merges.problem) }
+            print("GOLDEN merge \(book.book) | \(book.cases.count) merged books, \(merges.runs) merges, \(merges.conflicts) conflicts")
         }
     }
 
     /// The merge changes neither what it is given nor, by that, a second merge.
     func testTheVersionsStayAsTheyWere() throws {
-        let golden = try Golden.named("merge-starter"), merges = try MergeReplay(golden)
-        for item in golden.cases.filter({ $0.string("family") == "mixed" || $0.string("family") == "photo" }).prefix(20) {
+        let goldens = try Golden.merges(of: "starter"), merges = try MergeReplay(goldens.start)
+        for item in goldens.files.filter({ ["mixed", "photo"].contains($0.name) }).flatMap({ $0.cases.prefix(12) }) {
             let versions = try ["base", "local", "remote"].map { try merges.version(item, $0) }
             func bytes() -> [[UInt8]] { versions.flatMap { [JSONText.file($0.project), JSONText.file($0.photos), JSONText.file($0.content)] } }
             let before = bytes(), merged = try mergeBooks(base: versions[0], local: versions[1], remote: versions[2], texts: merges.texts(item))
@@ -25,11 +25,11 @@ final class MergeTests: XCTestCase {
     }
 
     func testReplayNoticesAMistake() throws {
-        let golden = try Golden.named("merge-starter")
+        let goldens = try Golden.merges(of: "starter"), merges = try MergeReplay(goldens.start)
         // The two sides exchanged: only cases that are the same both ways may pass.
-        let content = golden.content.clone(), merges = try MergeReplay(golden)
-        for case let item? in content.array("cases")?.items.map(\.object) ?? [] { for run in item.array("runs")?.items ?? [] { run.object?["choices"] = .record([("defaultSide", .string("local"))]) } }
-        let differ = (content.array("cases")?.items ?? []).filter { (try? merges.problem($0)) != nil }.count
+        let cases = goldens.cases.map { $0.clone() }
+        for item in cases { for run in item.array("runs")?.items ?? [] { run.object?["choices"] = .record([("defaultSide", .string("local"))]) } }
+        let differ = cases.filter { (try? merges.problem(.object($0))) != nil }.count
         XCTAssertGreaterThan(differ, 100, "the preferred side makes no difference")
     }
 }

@@ -4,17 +4,17 @@ import XCTest
 /// Every batch, Undo and Redo of the edit goldens on an open book, with the answers and the bytes of the TypeScript rules.
 final class EditReplayTests: XCTestCase {
     func testEditsAsTypeScript() throws {
-        let books = try Golden.edits()
+        let books = try Golden.books(.edits)
         XCTAssertGreaterThanOrEqual(books.count, 7)
         for book in books {
             let replay = try EditReplay(book.start, book.book)
             for file in book.files { file.replay("cases", file.items("cases"), of: book.book, run: replay.problem) }
-            print("GOLDEN \(book.book) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone")
+            print("GOLDEN \(book.book) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone, \(replay.recorded) recorded without a command")
         }
     }
     /// A command without cases would pass every other test here.
     func testEveryCommandHasCasesOnEveryBook() throws {
-        for book in try Golden.edits() where !book.start.isPrivate {
+        for book in try Golden.books(.edits) where !book.start.isPrivate {
             for command in bookCommands {
                 let file = try XCTUnwrap(book.files.first { $0.name == command.name }, "\(book.book): \(command.name)")
                 let isApplied = file.cases.contains { item in
@@ -57,7 +57,7 @@ final class EditReplayTests: XCTestCase {
 final class EditReplay {
     private let start: LiveBook, bookID: String
     private let project: LineBase, photos: LineBase
-    private(set) var applied = 0, refused = 0, undone = 0, redone = 0
+    private(set) var applied = 0, refused = 0, undone = 0, redone = 0, recorded = 0
 
     init(_ golden: Golden, _ book: String) throws {
         start = try LiveBook(project: Array(golden.text("project").utf8), photos: Array(golden.text("photos").utf8), template: golden.template())
@@ -82,6 +82,11 @@ final class EditReplay {
         switch step.string("do") {
         case "undo": change = try session.undo(); undone += 1
         case "redo": change = try session.redo(); redone += 1
+        case "record":
+            // The files the app hands over are those it wrote.
+            let next = try LiveBook(project: step.has("project") ? project.apply(step["project"]) : before.projectFile(), photos: step.has("photos") ? photos.apply(step["photos"]) : before.photosFile(), template: start.context.template)
+            change = session.record(next, changesSources: step["changesSources"]?.bool ?? false, isUndoable: step["undoable"]?.bool ?? true)
+            recorded += 1
         default:
             let random = step.number("random").map { countedBytes(from: Int($0)) } ?? .system
             do {
@@ -90,6 +95,9 @@ final class EditReplay {
                 applied += 1
                 change = edit.change
                 if edit.messages.map(ExactString.init) != texts(step["changes"]) { return "the messages are \(edit.messages)" }
+                if edit.unchanged.map(ExactString.init) != texts(step["unchanged"]) { return "unchanged: \(edit.unchanged)" }
+                if shown(.object(edit.references.object)) != shown(step["references"] ?? .record()) { return "the references are \(shown(.object(edit.references.object)))" }
+                if Set(edit.created) != Set(edit.book.spreads.map(\.id)).subtracting(before.spreads.map(\.id)) { return "created: \(edit.created)" }
                 if edit.affectedSpreads != texts(step["spreads"]) { return "the affected spreads are \(edit.affectedSpreads)" }
                 if edit.affectsCover != (step["cover"]?.bool ?? false) { return "the cover is\(edit.affectsCover ? "" : " not") affected" }
                 if edit.reflow != (step["reflow"]?.bool ?? false) { return "the texts are\(edit.reflow ? "" : " not") laid out again" }
@@ -105,9 +113,11 @@ final class EditReplay {
         }
         if let problem = wrongFile("project.json", session.book.projectFile(), project, step, "project", written: change?.project) { return problem }
         if let problem = wrongFile("photos.json", session.book.photosFile(), photos, step, "photos", written: change?.photos) { return problem }
-        // Reading the file it writes gives the book again, format and all.
-        let reread = try LiveBook(project: session.book.projectFile(), photos: session.book.photosFile(), template: session.book.context.template)
+        // Reading the file it writes gives the book again, with its print format and the cover that one brings.
+        let reread = try LiveBook(project: session.book.projectFile(), photos: session.book.photosFile(), template: start.context.template)
         if reread.projectFile() != session.book.projectFile() { return "the file does not give the same book when it is read" }
+        if reread.context.template.formatID != session.book.context.template.formatID { return "the format is \(session.book.context.template.formatID), not \(reread.context.template.formatID)" }
+        if reread.sheet(coverID)?.record != session.book.sheet(coverID)?.record { return "the cover is not that of the format" }
         return change.flatMap { ChangeCheck.problem($0, before, session.book) }
     }
     private func wrongFile(_ name: String, _ made: [UInt8], _ base: LineBase, _ step: JObject, _ key: String, written: Bool?) -> String? {
@@ -116,7 +126,7 @@ final class EditReplay {
         guard let expected = try? base.apply(step[key]) else { return "the case cannot be read" }
         return made == expected ? nil : "\(name) differs at \(difference(made, expected))"
     }
-    private func isUntouched(_ a: LiveBook, _ b: LiveBook) -> Bool { a.spreads.elementsEqual(b.spreads, by: ===) && a.cover === b.cover && a.params === b.params && a.photos === b.photos && a.id == b.id }
+    private func isUntouched(_ a: LiveBook, _ b: LiveBook) -> Bool { a.spreads.elementsEqual(b.spreads, by: ===) && a.cover === b.cover && a.params === b.params && a.photos === b.photos && a.id == b.id && a.hasSameProject(as: b) }
 }
 
 /// Whether a description of a change, applied to the old state, names everything that is new in the new one.
@@ -138,11 +148,34 @@ enum ChangeCheck {
             if let place = named[sheet.id], place != index { return "the change gives a wrong place" }
         }
         if change.isDocumentWide != (old.parameters != new.parameters) { return "the parameters of the document" }
+        if let problem = self.problem(change.fields, old, new) ?? self.problem(change.sources, old, new) { return problem }
         if change.cover != (old.cover?.record != new.cover?.record) { return "the cover" }
         for parameter in change.parameters {
             let value = parameter.address.sheet.map { new.sheet($0)?.record.value(at: parameter.address.path) } ?? new.parameters[parameter.address.key]
             if parameter.value != value { return "the value of a parameter" }
         }
         return nil
+    }
+    /// The fields, put into the old file, give those of the new one.
+    private static func problem(_ fields: [LiveChange.Field], _ old: LiveBook, _ new: LiveBook) -> String? {
+        func members(_ book: LiveBook) -> [ExactString: Value] { Dictionary(uniqueKeysWithValues: book.fields.map { ($0.key, $0.value) }) }
+        var made = members(old)
+        for field in fields {
+            if made[field.key] == field.value { return "the change names a field that is the same" }
+            made[field.key] = field.value
+        }
+        return made == members(new) ? nil : "the title or the settings"
+    }
+    private static func problem(_ sources: [LiveChange.Source], _ old: LiveBook, _ new: LiveBook) -> String? {
+        func lists(_ book: LiveBook) -> [LiveChange.SourceKind: [ExactString: Value]] {
+            let records: [(LiveChange.SourceKind, Record)] = [(.photos, book.photos.record), (.texts, book.texts.value.record ?? Record()), (.files, book.files.value.record ?? Record())]
+            return Dictionary(uniqueKeysWithValues: records.map { kind, record in (kind, Dictionary(uniqueKeysWithValues: record.entries.map { ($0.key, $0.value) })) })
+        }
+        var made = lists(old)
+        for source in sources {
+            if made[source.kind]?[source.id] == source.entry { return "the change names a source that is the same" }
+            made[source.kind]?[source.id] = source.entry
+        }
+        return made == lists(new) ? nil : "the photos, texts or files"
     }
 }

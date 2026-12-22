@@ -9,7 +9,9 @@ struct CommandRun {
     let random: RandomBytes
 
     private var messages: [String] = [], affected: [ExactString] = []
-    private var affectsAllSpreads = false, reflow = false
+    private var unchanged: [String] = [], created: [ExactString] = []
+    private var references = Record()
+    private var reflow = false, removesSources = false
     private var written: [ParameterAddress] = []
 
     init(_ book: LiveBook, random: RandomBytes) {
@@ -19,15 +21,22 @@ struct CommandRun {
     }
 
     var template: Template { book.context.template }
+    /// The book's format as the batch has changed it so far.
     var format: PrintFormat { template.format }
 
     // MARK: Finding
 
-    /// Where a spread is. No command there is gives a batch reference, so a `$reference` is always unknown.
+    /// Where a spread is, by its ID or as `$name` by the name an earlier operation of the batch gave it (`findSpread`).
     func position(of spread: String) throws -> Int {
-        if spread.begins(with: "$") { throw CommandError("REFERENCE_NOT_FOUND", "Unknown batch reference " + spread + ".") }
-        guard let position = book.position(of: ExactString(spread)) else { throw CommandError("SPREAD_NOT_FOUND", "Spread " + spread + " does not exist.") }
+        let id = try resolved(spread)
+        guard let position = book.position(of: id) else { throw CommandError("SPREAD_NOT_FOUND", "Spread " + id.text + " does not exist.") }
         return position
+    }
+    /// `resolveReference`
+    private func resolved(_ spread: String) throws -> ExactString {
+        if !spread.begins(with: "$") { return ExactString(spread) }
+        guard let id = references[ExactString(spread.withoutFirstByte)]?.text else { throw CommandError("REFERENCE_NOT_FOUND", "Unknown batch reference " + spread + ".") }
+        return id
     }
 
     /// A state of the book with the sheet it is part of.
@@ -80,14 +89,20 @@ struct CommandRun {
 
     /// `findBox`: what the layout of a state declares for a box that holds content.
     func box(_ id: String, in located: Located) throws -> Box {
-        let layout = try self.layout(of: located), sets = PhotoSets(of: located.state)
+        try box(id, of: self.layout(of: located), located.definition, PhotoSets(of: located.state))
+    }
+    func box(_ id: String, of layout: Layout, _ definition: String, _ sets: PhotoSets = PhotoSets(of: Record())) throws -> Box {
         if layout.boxes[id]?.kind == .photoSet {
             throw CommandError("BOX_TYPE_MISMATCH", "Box " + id + " is a photo set. Add photos to it with add_set_items, and address one of its items by its key (inspect_book photoSets).")
         }
         if let box = sets.declaration(of: id, in: layout, beyondMax: true) { return box }
         // The keys of items are random, so easily mistyped.
         let close = closestIDs(to: id, among: sets.allItems)
-        throw CommandError("BOX_NOT_FOUND", "Layout " + located.definition + " has no box " + id + "." + (close.isEmpty ? "" : " Did you mean " + close.joined(separator: ", ") + "?"))
+        throw CommandError("BOX_NOT_FOUND", "Layout " + definition + " has no box " + id + "." + (close.isEmpty ? "" : " Did you mean " + close.joined(separator: ", ") + "?"))
+    }
+    /// `requireBoxKind`
+    func require(_ box: Box, _ id: String, toAccept content: Content) throws {
+        if box.kind != content.boxKind { throw CommandError("BOX_TYPE_MISMATCH", "Box " + id + " does not accept " + (content == .photo ? "photo" : "text") + " content.") }
     }
     /// `requireSource`
     func requireSource(_ content: Content, _ id: String) throws {
@@ -117,22 +132,51 @@ struct CommandRun {
     private mutating func replace(_ located: Located, with sheet: Sheet) {
         if let position = located.position { book.spreads[position] = sheet } else { cover = sheet }
     }
+    mutating func set(title: ExactString) { book.set(title: title) }
+    /// The cover then is what the new format makes of it: an empty one if it offers one and the book had none, and in its
+    /// first cover layout if it lacks the one there was.
+    mutating func choose(format: String) {
+        book.choose(format: format)
+        cover = book.context.completed(cover)
+    }
+
+    /// `registerSpread` and `insertAfter`: puts a new spread into the book. `state` is all of it but the ID, which it gets
+    /// here; `name` is what later operations of the batch can call it by.
+    mutating func insertSpread(_ state: JObject, at position: Int, named name: String?) throws -> ExactString {
+        let name = name.map(ExactString.init)
+        if let name, references[name] != nil { throw CommandError("DUPLICATE_REFERENCE", "Batch reference $" + name.text + " already exists.") }
+        let id = ExactString(random.uuid())
+        if book.position(of: id) != nil { throw CommandError("INVALID_SPREAD_ID", "The generated spread ID must be valid and unique.") }
+        if let name { references.set(name, .text(id)) }
+        let spread = state.shallowCopy()
+        spread["id"] = .string(id.text)
+        book.spreads.insert(try Sheet(spread: Record(try BookSchema.parseSpread(spread)), template), at: position)
+        created.append(id)
+        return id
+    }
+    mutating func removeSpread(at position: Int) -> Sheet { book.spreads.remove(at: position) }
+
+    /// Puts back the list of photos, texts or files, once it is checked. Whoever takes an entry out reports it with
+    /// `removedSources`.
+    mutating func save(photos: JObject) throws { book.photos = PhotoTable(try BookSchema.parsePhotos(.object(photos))) }
+    mutating func save(texts: JObject) throws { book.texts = Section(book.texts.key, .record(Record(try BookSchema.parseTexts(texts)))) }
+    mutating func save(files: JObject) throws { book.files = Section(book.files.key, .record(Record(try BookSchema.parseFiles(files)))) }
+
     mutating func moveSpread(from: Int, to: Int) { book.spreads.insert(book.spreads.remove(at: from), at: to) }
 
     // MARK: Reporting
 
-    /// Something changed on these spreads (or the cover); `reflow` when texts may run differently.
+    /// Something changed on these spreads (or the cover), or on none in particular; `reflow` when texts may run differently.
     mutating func changed(_ message: String, _ sheets: [ExactString], reflow: Bool = false) {
         messages.append(message)
         affected += sheets
-        self.reflow = self.reflow || reflow && sheets.contains { $0 != coverID }
+        self.reflow = self.reflow || reflow && (sheets.isEmpty || sheets.contains { $0 != coverID })
     }
-    /// Something changed that every spread may show.
-    mutating func changedEverywhere(_ message: String) {
-        messages.append(message)
-        affectsAllSpreads = true
-        reflow = true
-    }
+    /// Something changed that every spread there is now may show.
+    mutating func changedEverywhere(_ message: String, reflow: Bool) { changed(message, book.spreads.map(\.id), reflow: reflow) }
+    /// The book was that way already, which the answer says.
+    mutating func leftUnchanged(_ message: String) { unchanged.append(message) }
+    mutating func removedSources() { removesSources = true }
 
     // MARK: The end
 
@@ -142,26 +186,44 @@ struct CommandRun {
         for (position, sheet) in book.spreads.enumerated() {
             if let old = former[sheet.id], old !== sheet, old.record == sheet.record { book.spreads[position] = old }
         }
-        // `storedCover`: a cover that is still as the book model completed it is not saved.
-        if cover !== startCover, !JSON.equal((cover?.record.object).map { .object($0) }, (startCover?.record.object).map { .object($0) }) { book.cover = cover }
+        // `storedCover`: a cover that is as the saved one is completed, in the format there was or in the new one, is not saved.
+        func isSame(_ a: Sheet?, _ b: Sheet?) -> Bool { a === b || JSON.equal((a?.record.object).map { .object($0) }, (b?.record.object).map { .object($0) }) }
+        if !isSame(cover, startCover) && !isSame(cover, book.context.completed(start.cover)) { book.cover = cover }
     }
     mutating func finished(makeID: () -> String) -> LiveEdit {
         settle()
         if book.id == nil && !book.hasSameProject(as: start) { book.id = ExactString(makeID()) }
         let change = LiveChange(from: start, to: book, written: written)
         let spreads = Set(affected)
-        return LiveEdit(book: change.isEmpty ? start : book, change: change, messages: messages,
-                        affectedSpreads: book.spreads.map(\.id).filter { affectsAllSpreads || spreads.contains($0) },
-                        affectsCover: spreads.contains(coverID), reflow: reflow, renumbered: affectsAllSpreads ? nil : renumbered(except: spreads), written: written)
+        return LiveEdit(book: change.isEmpty ? start : book, change: change, messages: messages, unchanged: unchanged,
+                        affectedSpreads: inBookOrder(unique(affected.filter { $0 != coverID })),
+                        affectsCover: spreads.contains(coverID), reflow: reflow, renumbered: renumbered(except: spreads),
+                        created: created.filter { book.position(of: $0) != nil }, references: references, removesSources: removesSources, written: written)
+    }
+
+    /// `inBookOrder`: a spread that was removed follows the nearest one before it that is still in the book, and removed
+    /// neighbours keep their order; one that the batch both made and removed comes last.
+    private func inBookOrder(_ ids: [ExactString]) -> [ExactString] {
+        func positions(_ sheets: [Sheet]) -> [ExactString: Int] { Dictionary(sheets.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first }) }
+        let now = positions(book.spreads), before = positions(start.spreads)
+        /// The place in the book, then the former one among those that were removed behind it.
+        func place(_ id: ExactString) -> (Int, Int) {
+            if let position = now[id] { return (position, -1) }
+            guard let former = before[id] else { return (.max, 0) }
+            let kept = start.spreads[..<former].reversed().lazy.compactMap { now[$0.id] }.first
+            return (kept ?? -1, former)
+        }
+        let places = ids.enumerated().map { (id: $0.element, place: place($0.element), order: $0.offset) }
+        return places.sorted { a, b in a.place != b.place ? a.place < b.place : a.order < b.order }.map(\.id)
     }
 
     /// `renumberedSpreads`: the spreads that no operation was about but whose page numbers are others now.
     private func renumbered(except affected: Set<ExactString>) -> String? {
-        let isSameSequence = start.spreads.count == book.spreads.count
+        let isSameSequence = start.context.template.format.structure == format.structure && start.spreads.count == book.spreads.count
             && zip(start.spreads, book.spreads).allSatisfy { $0 === $1 || $0.id == $1.id && $0.footprint == $1.footprint }
         if isSameSequence { return nil }
-        let before = Dictionary(zip(start.spreads.map(\.id), pageNumbers(start.spreads)), uniquingKeysWith: { first, _ in first })
-        let moved = zip(book.spreads, pageNumbers(book.spreads)).filter { sheet, pages in !affected.contains(sheet.id) && before[sheet.id].map { $0 != pages } ?? false }.map(\.1)
+        let before = Dictionary(zip(start.spreads.map(\.id), start.context.template.format.pageNumbers(start.spreads)), uniquingKeysWith: { first, _ in first })
+        let moved = zip(book.spreads, format.pageNumbers(book.spreads)).filter { sheet, pages in !affected.contains(sheet.id) && before[sheet.id].map { $0 != pages } ?? false }.map(\.1)
         if moved.isEmpty { return nil }
         // Runs of consecutive pages, so that spreads between two moved ones that kept their numbers are not counted in.
         let numbers = Set(moved.joined()).sorted()
@@ -172,12 +234,15 @@ struct CommandRun {
         let shown = runs.prefix(4).map { $0.count == 1 ? "\($0.lowerBound)" : "\($0.lowerBound)–\($0.upperBound)" } + (runs.count > 4 ? ["…"] : [])
         return "\(moved.count)" + (moved.count == 1 ? " spread" : " spreads") + ", now " + (numbers.count == 1 ? "page " : "pages ") + shown.joined(separator: ", ")
     }
+}
+
+extension PrintFormat {
     /// `pageSequence`: the page numbers of each spread.
-    private func pageNumbers(_ sheets: [Sheet]) -> [[Int]] {
+    fileprivate func pageNumbers(_ sheets: [Sheet]) -> [[Int]] {
         var count = 0
         return sheets.enumerated().map { index, sheet in
-            let side = sheet.footprint.span == .page ? format.position(index, of: sheets.count).side : nil
-            let pages = format.hasFacingPages && side == nil ? 2 : 1
+            let side = sheet.footprint.span == .page ? position(index, of: sheets.count).side : nil
+            let pages = hasFacingPages && side == nil ? 2 : 1
             count += pages
             return Array(count - pages + 1...count)
         }

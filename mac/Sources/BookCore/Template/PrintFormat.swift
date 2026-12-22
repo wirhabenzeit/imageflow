@@ -1,16 +1,23 @@
 /// A print format, as far as it decides what may stand where (src/format.ts).
 public struct PrintFormat: Sendable {
     public let label: String
+    let structure: Structure
     /// Whether two pages face each other in a sheet.
-    public let hasFacingPages: Bool
+    public var hasFacingPages: Bool { structure.hasFacingPages }
     /// The book opens on a single right page and closes on a single left one.
-    public let hasSingleEnds: Bool
+    public var hasSingleEnds: Bool { structure.hasSingleEnds }
 
+    struct Structure: Equatable, Sendable {
+        let hasFacingPages: Bool, hasSingleEnds: Bool
+        init(_ json: JSON?) throws {
+            guard let structure = json?.object else { throw TemplateError(problem: "a print format has no structure") }
+            hasFacingPages = structure["facingPages"]?.bool != false
+            hasSingleEnds = hasFacingPages && structure.string("delivery") == "pages" && structure.string("ends") == "single-pages"
+        }
+    }
+    init(label: String, structure: Structure) { self.label = label; self.structure = structure }
     init(_ json: JSON?) throws {
-        guard let format = json?.object, let structure = format.object("structure") else { throw TemplateError(problem: "the print format has no structure") }
-        label = format.string("label") ?? ""
-        hasFacingPages = structure["facingPages"]?.bool != false
-        hasSingleEnds = hasFacingPages && structure.string("delivery") == "pages" && structure.string("ends") == "single-pages"
+        self.init(label: json?.object?.string("label") ?? "", structure: try Structure(json?.object?["structure"]))
     }
 }
 

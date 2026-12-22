@@ -13,36 +13,14 @@ struct SetParameter: BookCommand {
 
     func run(in run: inout CommandRun) throws {
         let (parameter, located) = try target.find(in: run)
-        try check(value, against: parameter, target.key, run)
+        try run.check(value, against: parameter, target.key)
         try BookSchema.checkReservedKeys(value, at: ["project.json", target.path])
 
         let address = ParameterAddress(sheet: located?.sheet.id, page: located?.address.page, owner: target.owner, key: ExactString(target.key))
         let new = Value(value), old = located.map { $0.sheet.record.value(at: address.path) } ?? run.book.parameters[address.key]
         if old == new { return }
         run.setParameter(address, in: located, to: new)
-        if let located { run.changed("Updated " + target.path, [located.sheet.id], reflow: true) } else { run.changedEverywhere("Updated " + target.path) }
-    }
-
-    /// `validateValue`
-    private func check(_ value: JSON, against parameter: Parameter, _ name: String, _ run: CommandRun) throws {
-        func reject(_ why: String = "") -> CommandError { CommandError("INVALID_PARAMETER_VALUE", "Parameter " + name + " rejects this value" + why + ".") }
-        switch parameter.kind {
-        case .list(let fields, _, _):
-            let problems = parameter.listProblems(in: value)
-            if !problems.isEmpty { throw reject(": it " + problems.prefix(3).joined(separator: "; ")) }
-            for item in (value.array?.items ?? []).compactMap(\.object) {
-                for (key, field) in fields.entries {
-                    if let value = item[key] { try check(value, against: field, name + " item " + (item.string("id") ?? "") + " field " + key, run) }
-                }
-            }
-        case .file(let accepted):
-            if !parameter.accepts(value) { throw reject() }
-            guard let id = value.string, !id.isEmpty else { return }
-            guard let reference = run.book.files.value.record?[ExactString(id)] else { throw CommandError("SOURCE_NOT_FOUND", "Unknown file source " + id + ".") }
-            let path = (reference.text ?? reference.record?["path"]?.text)?.text.lowercased() ?? ""
-            if !accepted.contains(where: path.ends) { throw CommandError("INVALID_PARAMETER_VALUE", "File " + id + " has an unsupported extension for " + name + ".") }
-        default: if !parameter.accepts(value) { throw reject() }
-        }
+        if let located { run.changed("Updated " + target.path, [located.sheet.id], reflow: true) } else { run.changedEverywhere("Updated " + target.path, reflow: true) }
     }
 }
 

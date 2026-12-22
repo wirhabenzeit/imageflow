@@ -21,7 +21,8 @@ public struct ParameterAddress: Hashable, Sendable {
 }
 
 /// What lies between two states of a book, small enough to send for every step of a slider: which spreads to draw again,
-/// where a spread went, which parameters have a new value.
+/// which came, went or moved, which parameters have a new value, whether the title or the format is another, and which
+/// sources are listed differently.
 public struct LiveChange: Equatable, Sendable {
     public struct Place: Equatable, Sendable { public let index: Int; public let id: ExactString }
     public enum Order: Equatable, Sendable {
@@ -35,6 +36,21 @@ public struct LiveChange: Equatable, Sendable {
         /// nil when it went back to the template's default.
         public let value: Value?
     }
+    /// A member of project.json that is a value of its own: `title`, `format`, `importMode`, `template`, or a key of a
+    /// newer version.
+    public struct Field: Equatable, Sendable {
+        public let key: ExactString
+        /// nil when the book no longer has it.
+        public let value: Value?
+    }
+    public enum SourceKind: String, Sendable, CaseIterable { case photos, texts, files }
+    /// A photo, text or file that is new, gone, elsewhere or described differently.
+    public struct Source: Equatable, Sendable {
+        public let kind: SourceKind
+        public let id: ExactString
+        /// Its entry in the book's lists; nil when it was taken out.
+        public let entry: Value?
+    }
     /// The spreads that are new or whose data is, at their place in the new book. A moved spread is not among them.
     public private(set) var spreads: [Place] = []
     public private(set) var order = Order.same
@@ -42,8 +58,8 @@ public struct LiveChange: Equatable, Sendable {
     /// A parameter of the whole document changed, which any spread may read.
     public private(set) var isDocumentWide = false
     public private(set) var cover = false
-    /// Texts or files are listed differently, or are elsewhere.
-    public private(set) var sources = false
+    public private(set) var fields: [Field] = []
+    public private(set) var sources: [Source] = []
     /// project.json and photos.json have new contents.
     public private(set) var project = false, photos = false
 
@@ -54,8 +70,11 @@ public struct LiveChange: Equatable, Sendable {
         compareSpreads(old.spreads, new.spreads)
         isDocumentWide = !old.params.isSame(as: new.params)
         cover = old.cover !== new.cover && old.cover?.record != new.cover?.record
-        sources = !old.texts.isSame(as: new.texts) || !old.files.isSame(as: new.files)
         photos = old.photos !== new.photos && old.photos.record != new.photos.record
+        compareFields(old.fields, new.fields)
+        if photos { compareSources(.photos, old.photos.record, new.photos.record) }
+        if !old.texts.isSame(as: new.texts) { compareSources(.texts, old.texts.value.record, new.texts.value.record) }
+        if !old.files.isSame(as: new.files) { compareSources(.files, old.files.value.record, new.files.value.record) }
         project = !old.hasSameProject(as: new)
 
         var addresses = written
@@ -65,6 +84,22 @@ public struct LiveChange: Equatable, Sendable {
         parameters = addresses.map { address in
             WrittenParameter(address: address, value: address.sheet.map { new.sheet($0)?.record.value(at: address.path) } ?? new.parameters[address.key])
         }
+    }
+
+    private mutating func compareFields(_ old: [Section], _ new: [Section]) {
+        for section in new {
+            let before = old.first { $0.key == section.key }
+            if before.map({ !$0.isSame(as: section) }) ?? true { fields.append(Field(key: section.key, value: section.value)) }
+        }
+        for section in old where !new.contains(where: { $0.key == section.key }) { fields.append(Field(key: section.key, value: nil)) }
+    }
+    private mutating func compareSources(_ kind: SourceKind, _ old: Record?, _ new: Record?) {
+        func byID(_ record: Record?) -> [ExactString: Value] {
+            Dictionary((record?.entries ?? []).map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
+        }
+        let before = byID(old), after = byID(new)
+        for entry in new?.entries ?? [] where before[entry.key] != entry.value { sources.append(Source(kind: kind, id: entry.key, entry: entry.value)) }
+        for entry in old?.entries ?? [] where after[entry.key] == nil { sources.append(Source(kind: kind, id: entry.key, entry: nil)) }
     }
 
     private mutating func compareSpreads(_ old: [Sheet], _ new: [Sheet]) {
@@ -121,7 +156,20 @@ public struct LiveChange: Equatable, Sendable {
         if !parameters.isEmpty { change.set("parameters", .list(parameters.map { .record($0.record) })) }
         if isDocumentWide { change.set("documentWide", .bool(true)) }
         if cover { change.set("cover", book?.sheet(coverID).map { .record($0.record) } ?? .bool(true)) }
-        if sources { change.set("sources", .bool(true)) }
+        if !fields.isEmpty {
+            var record = Record()
+            for field in fields { record.set(field.key, field.value ?? .null) }
+            change.set("fields", .record(record))
+        }
+        if !sources.isEmpty {
+            var record = Record()
+            for kind in SourceKind.allCases {
+                // An import can bring thousands: `JObject` adds each without looking through the others.
+                let entries = JObject(sources.filter { $0.kind == kind }.map { ($0.id.text, $0.entry?.json ?? .null) })
+                if !entries.isEmpty { record.set(ExactString(kind.rawValue), .record(Record(entries))) }
+            }
+            change.set("sources", .record(record))
+        }
         var files: [Value] = []
         if project { files.append(.text("project.json")) }
         if photos { files.append(.text("photos.json")) }

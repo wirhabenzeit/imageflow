@@ -7,23 +7,41 @@ public struct LiveEdit: Sendable {
     public let change: LiveChange
     /// One message for each operation that changed something, as `apply_book_changes` answers.
     public let messages: [String]
-    /// The spreads the operations were about, in book order; all of them for a parameter of the whole document.
+    /// What operations asked for that the book had already, such as assigning a photo to the box that holds it.
+    public let unchanged: [String]
+    /// The spreads the operations were about, in book order; all of them for a parameter of the whole document. One that
+    /// was removed stands where it was.
     public let affectedSpreads: [ExactString]
     public let affectsCover: Bool
     /// The texts have to be laid out again.
     public let reflow: Bool
     /// The other spreads whose page numbers changed: "3 spreads, now pages 12–17".
     public let renumbered: String?
+    /// The spreads the operations made, in the order they were made, which the editor selects. One that a later operation
+    /// of the batch removed is not among them.
+    public let created: [ExactString]
+    /// The IDs of new spreads by the names the operations gave them (`ref`), in the order of a JavaScript object.
+    public let references: Record
+    /// Photos, texts or files were taken out of the book, which Undo has to bring back (`LiveSession.record`).
+    public let removesSources: Bool
     let written: [ParameterAddress]
 }
 
 extension LiveBook {
+    /// The most operations a batch of an agent may have, as the TypeScript schema says.
+    public static let agentBatchLimit = 100
+
     /// `applyProjectCommands`: carries out one batch, all of it or, when this throws, nothing. `makeID` names a book that
     /// has no ID yet, which its first change gives it.
     ///
+    /// The TypeScript rules refuse a batch of more than `agentBatchLimit` operations. The editor's own edits have no such
+    /// limit, since they are one operation for each selected spread or placed photo: they pass nil for `limit`.
+    ///
     /// Throws a `CommandError`, or a `DocumentError` if the book would no longer be valid.
-    public func applying(_ operations: JSON, random: RandomBytes = .system, makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
-        let commands = try readOperations(operations)
+    public func applying(_ operations: JSON, limit: Int? = agentBatchLimit, random: RandomBytes = .system, makeID: () -> String = { UUID().uuidString.lowercased() }) throws -> LiveEdit {
+        try applying(readOperations(operations, limit: limit), random: random, makeID: makeID)
+    }
+    func applying(_ commands: [any BookCommand], random: RandomBytes, makeID: () -> String) throws -> LiveEdit {
         var run = CommandRun(self, random: random)
         for (index, command) in commands.enumerated() {
             do { try command.run(in: &run) } catch var error as CommandError {

@@ -12,14 +12,9 @@ protocol BookCommand {
     func run(in run: inout CommandRun) throws
 }
 
-/// The commands there are. A new one is added here.
-let bookCommands: [any BookCommand.Type] = [
-    DragContent.self,
-    MoveSpread.self,
-    SetParameter.self,
-    SwapContent.self,
-    SwitchLayout.self,
-]
+/// The commands there are, in four groups that can grow side by side (mac/CORE-COMMANDS.md). A new one is added to the
+/// list of its group, in the file the list is in.
+let bookCommands: [any BookCommand.Type] = spreadCommands + valueCommands + boxCommands + sourceCommands
 
 /// The operations of `projectOperationSchema` in its order, which is how its message lists them.
 private let operationNames = [
@@ -30,7 +25,7 @@ private let operationNames = [
 
 /// Checks a whole batch and reads its operations (`projectOperationsSchema`). An operation of the TypeScript rules that
 /// has no Swift command is refused as `UNSUPPORTED_OPERATION`.
-func readOperations(_ operations: JSON) throws -> [any BookCommand] {
+func readOperations(_ operations: JSON, limit: Int?) throws -> [any BookCommand] {
     guard let items = operations.array?.items else { throw CommandError(invalid: Check.expected("array", operations)) }
     let commands = try items.enumerated().map { index, item -> any BookCommand in
         guard let object = item.object else { throw CommandError(invalid: Check.expected("object", item), operationIndex: index) }
@@ -46,6 +41,6 @@ func readOperations(_ operations: JSON) throws -> [any BookCommand] {
         return try command.init(OperationFields(object))
     }
     if commands.isEmpty { throw CommandError(invalid: "Too small: expected array to have >=1 items") }
-    if commands.count > 100 { throw CommandError(invalid: "Too big: expected array to have <=100 items") }
+    if let limit, commands.count > limit { throw CommandError(invalid: "Too big: expected array to have <=\(limit) items") }
     return commands
 }

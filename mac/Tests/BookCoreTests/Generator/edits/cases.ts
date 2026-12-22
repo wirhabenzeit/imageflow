@@ -6,14 +6,15 @@ import { scopeState } from '../../../../../src/project';
 import type { ProjectFiles } from '../../../../../src/project';
 import { applyProjectCommands, ProjectCommandError } from '../../../../../src/project-commands';
 import { bookID, Session } from '../session';
-import type { Written } from '../session';
-import { byLine, clone, LineBase, loadFiles, pretty, Random, repeatable } from '../shared';
-import type { Book, Json } from '../shared';
+import type { Recording, Written } from '../session';
+import { byLine, clone, LineBase, loadFiles, pretty, Random, repeatable, seedOf } from '../shared';
+import type { Book, Fixture, Json } from '../shared';
 import { Operations } from './operations';
 import type { Drag, Op } from './operations';
 
-/** `random` is where the bytes for new item keys count up from. */
-export type Step = { apply: unknown; random: number } | { drag: Drag; random: number } | 'undo' | 'redo';
+/** `random` is where the bytes for new IDs and item keys count up from. `record`: the app changes the book without a command,
+ * by `edit`, which has to do the same each time. */
+export type Step = { apply: unknown; random: number } | { drag: Drag; random: number } | { record: Recording; edit: (files: ProjectFiles) => void } | 'undo' | 'redo';
 type Case = { name: string; steps: Step[] };
 /** How many cases to make of what is picked at random. */
 export type Amounts = { parameters: number; refused: number; switches: number; sequences: number; swaps: number; drags: number };
@@ -26,7 +27,7 @@ export class Cases {
   readonly pick: Operations;
   /** Every file has a random sequence of its own, so what is added to one leaves the others as they are. */
   constructor(readonly book: Book, file: string) {
-    this.random = new Random([...file].reduce((hash, c) => (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0, 7));
+    this.random = new Random(seedOf(file));
     this.pick = new Operations(book.template, this.random);
   }
   open = () => new Session(this.book.project, this.book.photos, this.book.template);
@@ -52,24 +53,27 @@ export class History {
   }
   apply(operations: Op[]) { if (operations.length) this.go({ apply: operations, random: this.steps.length * 40 }); }
   drag(drag: Drag | undefined) { if (drag) this.go({ drag, random: this.steps.length * 40 }); }
+  record(record: Recording, edit: (files: ProjectFiles) => void) { this.go({ record, edit }); }
   undo() { this.go('undo'); }
   redo() { this.go('redo'); }
 }
 
-type Answer = { changes: string[]; affectedSpreads: string[]; affectedCover?: true; reflow: boolean; renumbered?: string };
+type Answer = { changes: string[]; unchanged?: string[]; references?: Record<string, string>; affectedSpreads: string[]; affectedCover?: true; reflow: boolean; renumbered?: string };
 
-/** The bytes for new keys count up from `start`; says whether any were taken. */
+/** The bytes for new keys count up from `start`. `drew` says whether any were taken since, by a batch that was refused as well. */
+let drew = () => false;
 function countBytes(start: number) {
   let at = start;
   repeatable(() => (Math.imul(at++, 0x9e3779b1) >>> 16) & 255);
-  return () => at > start;
+  drew = () => at > start;
 }
-export function run(session: Session, step: Step): { answer?: Answer; written: Written; drew?: boolean } {
+export function run(session: Session, step: Step): { answer?: Answer; written: Written } {
   if (typeof step === 'string') return { written: session.step(step) };
-  const drew = countBytes(step.random);
-  if ('drag' in step) return { ...drop(session, step.drag), drew: drew() };
+  if ('record' in step) { const files = clone({ project: session.book.project, photoIndex: session.book.photoIndex }); step.edit(files); return { written: session.record(files, step.record) }; }
+  countBytes(step.random);
+  if ('drag' in step) return drop(session, step.drag);
   const { planned, written } = session.apply(step.apply);
-  return { answer: planned, written, drew: drew() };
+  return { answer: planned, written };
 }
 
 /** The body of `moveDrop` and `moveOntoSet` of src/App.tsx. */
@@ -108,7 +112,7 @@ function dropAnswer(before: ProjectFiles, after: ProjectFiles, template: Json, {
 }
 
 /** The book all files of cases start from, and the files. */
-export function editFixtures(book: Book, amounts: Amounts, files: Record<string, MakeCases>): { name: string; text: string; report: Json }[] {
+export function editFixtures(book: Book, amounts: Amounts, files: Record<string, MakeCases>): Fixture[] {
   // What a save of the untouched book writes; everything written is stored as a change of it.
   const start = loadFiles(book.project, book.photos), bases = { project: new LineBase(pretty(start.project)), photos: new LineBase(pretty(start.photoIndex)) };
   const common = byLine({ book: book.name, bookID, template: book.template, project: book.project, photos: book.photos, savedProject: bases.project.text === book.project ? null : bases.project.text, savedPhotos: bases.photos.text === book.photos ? null : bases.photos.text }, []);
@@ -120,15 +124,20 @@ export function editFixtures(book: Book, amounts: Amounts, files: Record<string,
       const session = cases.open();
       return { name, steps: steps.map((step) => {
         if (typeof step === 'string') { count(step); return { do: step, ...changes(run(session, step).written) }; }
+        if ('record' in step) {
+          count('recorded');
+          const { changesSources, undoable } = step.record;
+          return { do: 'record', ...(changesSources ? { changesSources } : {}), ...(undoable === false ? { undoable } : {}), ...changes(run(session, step).written) };
+        }
         const asked = { do: 'drag' in step ? [{ op: 'drag_content', ...step.drag }] : step.apply };
         try {
-          const { answer, written, drew } = run(session, step), { changes: messages, affectedSpreads, affectedCover, reflow, renumbered } = answer!;
+          const { answer, written } = run(session, step), { changes: messages, unchanged, references, affectedSpreads, affectedCover, reflow, renumbered } = answer!;
           count('applied');
-          return { ...asked, ...(drew ? { random: step.random } : {}), changes: messages, spreads: affectedSpreads, ...(affectedCover ? { cover: true } : {}), ...(reflow ? { reflow: true } : {}), ...(renumbered ? { renumbered } : {}), ...changes(written) };
+          return { ...asked, ...(drew() ? { random: step.random } : {}), changes: messages, ...(unchanged ? { unchanged } : {}), ...(Object.keys(references ?? {}).length ? { references } : {}), spreads: affectedSpreads, ...(affectedCover ? { cover: true } : {}), ...(reflow ? { reflow: true } : {}), ...(renumbered ? { renumbered } : {}), ...changes(written) };
         } catch (error) {
           if (!(error instanceof ProjectCommandError)) throw error;
           count(error.code);
-          return { ...asked, refused: error.code, ...(error.message ? { message: error.message } : {}), ...(error.operationIndex !== undefined ? { at: error.operationIndex } : {}) };
+          return { ...asked, ...(drew() ? { random: step.random } : {}), refused: error.code, ...(error.message ? { message: error.message } : {}), ...(error.operationIndex !== undefined ? { at: error.operationIndex } : {}) };
         }
       }) };
     });

@@ -20,6 +20,30 @@ struct Check {
         if BookSchema.isInheritedName(text) { return "This identifier is reserved." }
         return text.utf16.count > 256 ? "Identifiers must be at most 256 characters." : nil
     }
+    /// The title of a book: a text that is more than white space.
+    static let title = Check { value in
+        guard let text = value?.string else { return expected("string", value) }
+        return trimmed(text).isEmpty ? "Too small: expected string to have >=1 characters" : nil
+    }
+    static func number(_ range: ClosedRange<Double>) -> Check {
+        Check { value in
+            guard let number = value?.number else { return expected("number", value) }
+            if number < range.lowerBound { return "Too small: expected number to be >=" + JSONText.number(range.lowerBound) }
+            return number > range.upperBound ? "Too big: expected number to be <=" + JSONText.number(range.upperBound) : nil
+        }
+    }
+    /// Values by ID, `z.record(id, …)`.
+    static func records(of item: Check) -> Check {
+        Check { value in
+            guard let object = value?.object else { return expected("record", value) }
+            for (key, value) in object.entries where !sameBytes(key, droppedKey) {
+                if id.problem(.string(key)) != nil { return "Invalid key in record" }
+                if let problem = item.problem(value) { return problem }
+            }
+            return nil
+        }
+    }
+    static let parameterValues = records(of: parameterValue)
     /// A spread's ID, or "$" and the name an earlier operation of the batch gave a new spread.
     static let spread = Check { value in
         if id.problem(value) == nil { return nil }
@@ -41,7 +65,7 @@ struct Check {
         return isScalar(value) || isList ? nil : "Invalid input"
     }
     /// zod leaves this key out of a record it reads, whatever its value.
-    private static let droppedKey = "__proto__"
+    static let droppedKey = "__proto__"
     /// The value as the TypeScript rules get it from the schema.
     static func readParameterValue(_ value: JSON) -> JSON {
         guard let items = value.array?.items else { return value }
@@ -89,6 +113,10 @@ struct OperationShape {
         }
     }
 
+    /// What part of a photo a box shows.
+    static let centreFields = [required("centerX", .number(0...1)), required("centerY", .number(0...1))]
+    static let placementFields = centreFields + [required("zoom", .number(1...20))]
+
     // MARK: Addresses
 
     /// `spread` with an optional `page`, or `cover: true`.
@@ -112,6 +140,14 @@ struct OperationFields {
     func text(_ key: String) throws -> String { try found(object.string(key), key) }
     func optionalText(_ key: String) -> String? { object.string(key) }
     func fields(_ key: String) throws -> OperationFields { OperationFields(try found(object.object(key), key)) }
+    /// The records under `key` as the TypeScript rules get them from the schema, each read by `read`; none if it was left out.
+    func records(_ key: String, _ read: (JObject) -> JObject) -> JObject { entries(key) { value in value.object.map { .object(read($0)) } ?? value } }
+    /// Values by the ID of their parameter.
+    func parameterValues(_ key: String) -> JObject { entries(key, Check.readParameterValue) }
+    private func entries(_ key: String, _ read: (JSON) -> JSON) -> JObject {
+        let given = object.object(key)?.entries ?? []
+        return JObject(given.filter { !sameBytes($0.key, Check.droppedKey) }.map { ($0.key, read($0.value)) })
+    }
     /// The state these fields address.
     func state() throws -> StateAddress {
         object.has("cover") ? .cover : .spread(try text("spread"), page: object.string("page").flatMap(PageSide.init))

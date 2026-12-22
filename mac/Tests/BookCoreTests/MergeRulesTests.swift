@@ -3,7 +3,7 @@ import XCTest
 
 /// The parts of the merge on their own, and front matter as the `yaml` package reads and writes it.
 final class MergeRulesTests: XCTestCase {
-    /// `plainJson` of Generator/merge-rules.ts: a value with what JSON cannot hold spelled out.
+    /// `plainJson` of Generator/merge-rules/values.ts: a value with what JSON cannot hold spelled out.
     private func plain(_ value: JSON) -> JSON {
         switch value {
         case .number(let n) where !n.isFinite: return .string("§" + (n.isNaN ? "NaN" : n < 0 ? "-Infinity" : "Infinity"))
@@ -13,6 +13,7 @@ final class MergeRulesTests: XCTestCase {
         default: return value
         }
     }
+    private func rules(_ topic: String) throws -> Golden { try Golden.named("merge-rules/" + topic) }
     private func side(_ value: JSON?) throws -> MergeSide { try XCTUnwrap(value?.string.flatMap(MergeSide.init)) }
     private func mergeLines(_ item: JObject) throws -> (text: [UInt8], conflicted: Bool) {
         mergeTextLines(ArraySlice((item.string("base") ?? "").utf8), ArraySlice((item.string("local") ?? "").utf8), ArraySlice((item.string("remote") ?? "").utf8), prefer: try side(item["prefer"]))
@@ -20,9 +21,9 @@ final class MergeRulesTests: XCTestCase {
 
     /// What the reader leaves alone it has to say it does not support, and the merge then goes by lines. Those texts are counted here so that a change does not go unseen.
     func testYAMLAsTheYAMLPackage() throws {
-        let golden = try Golden.named("merge-rules")
+        let golden = try rules("yaml"), writing = try rules("written")
         var unsupported: [String] = []
-        golden.replay("YAML texts read", golden.items("yaml")) { item in
+        golden.replay("YAML texts read", golden.items("cases")) { item in
             let item = try XCTUnwrap(item.object), text = item.string("text") ?? "", expected = item.string("result") ?? "", what = shown(.string(text))
             switch YAMLReader.read(text) {
             case .malformed: return expected == "errors" ? nil : "\(what): errors, not \(expected)"
@@ -38,20 +39,20 @@ final class MergeRulesTests: XCTestCase {
         }
         print("GOLDEN \(golden.name) | YAML texts not supported: \(unsupported.count)")
         XCTAssertLessThanOrEqual(unsupported.count, 30, unsupported.joined(separator: "\n"))
-        golden.replay("YAML texts written", golden.items("written")) { item in
+        writing.replay("YAML texts written", writing.items("cases")) { item in
             let made = YAMLWriter.text(for: item.object?["value"] ?? .null), expected = item.object?.string("text") ?? ""
             return sameBytes(made, expected) ? nil : "\(shown(.string(made))), not \(shown(.string(expected)))"
         }
     }
 
     func testTextsAsTypeScript() throws {
-        let golden = try Golden.named("merge-rules")
-        golden.replay("line merges", golden.items("lines")) { item in
+        let golden = try rules("texts"), lines = try rules("lines")
+        lines.replay("line merges", lines.items("cases")) { item in
             let item = try XCTUnwrap(item.object), merged = try mergeLines(item), expected = item.object("result")
             return merged.text == Array((expected?.string("text") ?? "").utf8) && merged.conflicted == expected?["conflicted"]?.bool ? nil : shown(.object(item))
         }
         var byLine = 0, half = 0
-        golden.replay("Markdown merges", golden.items("texts")) { item in
+        golden.replay("Markdown merges", golden.items("cases")) { item in
             let item = try XCTUnwrap(item.object), choose = item.object("choose"), expected = try XCTUnwrap(item.object("result"))
             if expected.has("halfCharacter") { half += 1; return nil }
             let versions = ["base", "local", "remote"].map { item.string($0) ?? "" }
@@ -77,13 +78,13 @@ final class MergeRulesTests: XCTestCase {
     }
 
     func testOrdersAndAncestorsAsTypeScript() throws {
-        let golden = try Golden.named("merge-rules")
-        golden.replay("orders", golden.items("sequences")) { item in
+        let sequences = try rules("sequences"), ancestors = try rules("ancestors")
+        sequences.replay("orders", sequences.items("cases")) { item in
             let fields = item.array?.strings ?? [], ids = fields.map { $0.split(separator: " ").map(String.init) }
             let merged = mergeIDSequence(ids[0], ids[1], ids[2], prefer: try XCTUnwrap(MergeSide(rawValue: fields[4]))) { ids[3].contains($0) }
             return merged.ids == ids[5] && merged.movedConflicts == ids[6] && merged.conflicted == !ids[6].isEmpty ? nil : "\(merged.ids) for \(fields)"
         }
-        golden.replay("histories", golden.items("ancestors")) { item in
+        ancestors.replay("histories", ancestors.items("cases")) { item in
             let item = try XCTUnwrap(item.object), a = ExactString(item.string("a") ?? ""), b = ExactString(item.string("b") ?? "")
             let commits = (item.array("commits")?.items ?? []).compactMap(\.array?.items).map { Commit(id: ExactString($0[0].string ?? ""), parents: texts($0[1]), createdAt: $0[2].string ?? "") }
             let history = CommitHistory(commits)
