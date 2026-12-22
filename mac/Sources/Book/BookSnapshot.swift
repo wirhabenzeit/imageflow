@@ -84,6 +84,9 @@ enum BookPath {
     static func staging() -> String { stagingPrefix + UUID().uuidString.lowercased() + ".tmp" }
     /// For a staging file that may hold what another program wrote: also ignored everywhere, but never removed.
     static func kept() -> String { stagingPrefix + "kept-" + UUID().uuidString.lowercased() + ".tmp" }
+    /// Where the file at `path` is for the instant between its going and its successor's coming, on volumes that cannot exchange the two.
+    /// Always the same, so that it is found after a crash, also on another Mac. Never swept.
+    static func aside(_ path: String) -> String { stagingPrefix + "old-" + String(BookFiles.digest(Data(path.utf8)).prefix(32)) + ".tmp" }
     static func isStaging(_ name: String) -> Bool {
         name.range(of: #"^\.imageflow-write-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$"#, options: .regularExpression) != nil
     }

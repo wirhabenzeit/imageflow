@@ -53,6 +53,11 @@ enum BookFiles {
             if fcntl(file, F_GETPATH, &buffer) == 0,
                (String(cString: buffer) as NSString).lastPathComponent != (path as NSString).lastPathComponent { throw failure("Opening", path, ENOENT) }
         }
+        return try read(file, path, maximum: maximum)
+    }
+
+    /// The same of an open file.
+    static func read(_ file: Int32, _ path: String, maximum: Int) throws -> Data {
         var before = stat()
         guard fstat(file, &before) == 0 else { throw failure("Reading", path) }
         guard isRegular(before) else { throw failure("Reading", path, EFTYPE) }
@@ -119,7 +124,16 @@ enum BookFiles {
         guard fsync(file) == 0 else { throw failure("Writing", path) }
     }
 
-    /// Tests see here which folders are flushed, and when.
+    /// Has the disk take a file that somebody wrote.
+    static func syncFile(_ path: String) throws {
+        flushed?(path)
+        let file = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else { throw failure("Opening", path) }
+        defer { Darwin.close(file) }
+        try sync(file, path)
+    }
+
+    /// Tests see here which folders are flushed, and when, and which files after they were written.
     @TaskLocal static var flushed: (@Sendable (String) -> Void)?
 
     static func syncDirectory(_ path: String) throws {
@@ -156,8 +170,11 @@ enum BookFiles {
 
 /// Runs blocking file work away from the main thread and from Swift's own small pool of threads.
 func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-    try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result(catching: work)) }
+    let flushed = BookFiles.flushed
+    return try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+            continuation.resume(with: Result { try BookFiles.$flushed.withValue(flushed) { try work() } })
+        }
     }
 }
 
@@ -173,12 +190,39 @@ public struct BookPresenter: @unchecked Sendable {
 struct Coordinated: Sendable {
     var presenter: BookPresenter?
     var patience: TimeInterval = 30
+    let waits = Waits()
+
+    /// Who waits for other programs now. A book that closes does not: `end` gives up each wait, and any that comes later. What
+    /// already runs is not touched.
+    final class Waits: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: [ObjectIdentifier: NSFileCoordinator] = [:]
+        private var ended = false
+
+        fileprivate func begin(_ coordinator: NSFileCoordinator) -> Bool {
+            lock.withLock {
+                if !ended { waiting[ObjectIdentifier(coordinator)] = coordinator }
+                return !ended
+            }
+        }
+        fileprivate func leave(_ coordinator: NSFileCoordinator) { lock.withLock { waiting[ObjectIdentifier(coordinator)] = nil } }
+        var isAnyone: Bool { lock.withLock { !waiting.isEmpty } }
+        func end() {
+            let given = lock.withLock { () -> [NSFileCoordinator] in
+                ended = true
+                return Array(waiting.values)
+            }
+            for coordinator in given { coordinator.cancel() }
+        }
+    }
 
     func read<T>(_ folder: URL, _ body: (URL) throws -> T) throws -> T { try run(folder, writing: false, body) }
     func write<T>(_ folder: URL, _ body: (URL) throws -> T) throws -> T { try run(folder, writing: true, body) }
 
     private func run<T>(_ folder: URL, writing: Bool, _ body: (URL) throws -> T) throws -> T {
         let coordinator = NSFileCoordinator(filePresenter: presenter?.presenter)
+        guard waits.begin(coordinator) else { throw BookError.closed }
+        defer { waits.leave(coordinator) }
         // Only ends the wait for other programs: `cancel` does nothing to a body that already runs.
         let giveUp = DispatchWorkItem { coordinator.cancel() }
         DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: giveUp)
@@ -186,9 +230,15 @@ struct Coordinated: Sendable {
         var problem: NSError?
         var result: Result<T, Error>?
         if writing {
-            coordinator.coordinate(writingItemAt: folder, options: .forMerging, error: &problem) { url in result = Result { try body(url) } }
+            coordinator.coordinate(writingItemAt: folder, options: .forMerging, error: &problem) { url in
+                waits.leave(coordinator)
+                result = Result { try body(url) }
+            }
         } else {
-            coordinator.coordinate(readingItemAt: folder, options: .withoutChanges, error: &problem) { url in result = Result { try body(url) } }
+            coordinator.coordinate(readingItemAt: folder, options: .withoutChanges, error: &problem) { url in
+                waits.leave(coordinator)
+                result = Result { try body(url) }
+            }
         }
         if let result { return try result.get() }
         if let problem, problem.domain != NSCocoaErrorDomain || problem.code != NSUserCancelledError { throw problem }

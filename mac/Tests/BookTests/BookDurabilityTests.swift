@@ -91,6 +91,8 @@ final class BookDurabilityTests: BookTestCase {
             let folder = try makeBook("\(seed).imageflow")
             let session = try await open(folder, saving: ManualClock().timed(.onRequest))
             let gate = Gate()
+            // Half of the books are on a volume that cannot exchange two files.
+            if seed % 2 == 0 { await session.setWay(.aside) }
             await session.setProbe(gate.probe)
             var held = [await session.current.snapshot.revision: await session.current.snapshot.documents]
             var order = [await session.current.snapshot.revision]
@@ -139,7 +141,9 @@ final class BookDurabilityTests: BookTestCase {
                 let safe = try now.durable.map { try XCTUnwrap(held[$0], there) }
                 if let writing = try now.writing.map({ try XCTUnwrap(held[$0], there) }) {
                     XCTAssertTrue(now.hasUnsavedEdits, there)
-                    if let safe { for path in Set(raw.keys).union(safe.keys).union(writing.keys) { XCTAssertTrue(raw[path] == safe[path] || raw[path] == writing[path], "\(there): \(path)") } }
+                    // For an instant a file can be aside.
+                    func isAside(_ path: String) -> Bool { FileManager.default.fileExists(atPath: folder.path + "/" + BookPath.aside(path)) }
+                    if let safe { for path in Set(raw.keys).union(safe.keys).union(writing.keys) where raw[path] != nil || !isAside(path) { XCTAssertTrue(raw[path] == safe[path] || raw[path] == writing[path], "\(there): \(path)") } }
                 } else if let safe {
                     XCTAssertEqual(raw, safe, "\(there): the durable revision is not on disk")
                     XCTAssertEqual(now.hasUnsavedEdits, raw != state.snapshot.documents, there)

@@ -51,6 +51,8 @@ final class BookBackgroundTests: BookTestCase {
                 let isBefore: Bool
                 switch step {
                 case .checked, .staged, .recording: isBefore = true
+                // The first save is of these files and one more, so it has a record, as the second has.
+                case .looked: isBefore = false
                 default: isBefore = false
                 }
                 XCTAssertEqual(state.snapshot.documents, whole[isBefore ? save - 1 : save], there)

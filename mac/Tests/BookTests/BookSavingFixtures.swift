@@ -176,11 +176,13 @@ let noSpace = BookFiles.failure("Writing", "x", ENOSPC)
 
 /// A disk image, connected and removed again.
 final class TestDisk {
-    private let place = FileManager.default.temporaryDirectory.appendingPathComponent("imageflow-book-disk-" + UUID().uuidString)
+    private static let isStuck = Box(false)
+    private let place: URL
     private var image: String { place.path + "/disk.dmg" }
     var mount: String { place.path + "/mount" }
 
     init(_ kind: String) throws {
+        place = try TestFolder.of(FileManager.default.temporaryDirectory).appendingPathComponent("disk-" + UUID().uuidString)
         try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: true)
         try run("create", "-size", "20m", "-fs", kind, "-volname", "BOOKTEST", image)
         try connect()
@@ -196,8 +198,16 @@ final class TestDisk {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
         process.arguments = arguments + ["-quiet"]
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
+        guard !Self.isStuck.value else { throw XCTSkip("no disk images: hdiutil does not answer") }
         try process.run()
-        process.waitUntilExit()
+        // When one volume hangs in the system, so does each `hdiutil` until a restart.
+        if ended.wait(timeout: .now() + 60) == .timedOut {
+            Self.isStuck.value = true
+            process.terminate()
+            throw XCTSkip("no disk images: hdiutil does not answer")
+        }
         guard process.terminationStatus == 0 else { throw XCTSkip("no disk image here (\(arguments[0]))") }
     }
 }

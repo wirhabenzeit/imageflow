@@ -50,6 +50,8 @@ let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().del
     .deletingLastPathComponent().deletingLastPathComponent()
 
 class BookTestCase: XCTestCase {
+    /// The sessions `open` made. One that a test left open, by design or because it failed, is ended after it.
+    private let sessions = Box<[BookSession]>([])
     /// Where the books are: `IMAGEFLOW_BOOK_TEST_FOLDER`, to run the tests on another kind of volume, or a temporary folder.
     var work: URL!
     private var local: URL!
@@ -65,13 +67,16 @@ class BookTestCase: XCTestCase {
     }
 
     private func folder(in parent: URL) throws -> URL {
-        let folder = parent.appendingPathComponent("imageflow-book-" + UUID().uuidString)
+        let folder = try TestFolder.of(parent).appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return URL(fileURLWithPath: try BookFiles.realPath(folder.path), isDirectory: true)
     }
 
-    override func tearDownWithError() throws {
-        for folder in [work!, local!] { try FileManager.default.removeItem(at: folder) }
+    override func tearDown() async throws {
+        for session in sessions.value { try? await RulesCall<Void>.answer(within: 5) { await session.abandon() } }
+        sessions.value = []
+        // What refuses to go is `TestFolder`'s.
+        for folder in [work, local] { if let folder { try? FileManager.default.removeItem(at: folder) } }
     }
 
     // MARK: - Books
@@ -110,7 +115,9 @@ class BookTestCase: XCTestCase {
 
     func open(_ folder: URL, access: BookAccess = .edit, rules: any BookRules = TestRules(), patience: TimeInterval = 30,
               saving: BookSaving = .onRequest) async throws -> BookSession {
-        try await BookSession.open(folder, locations: locations, rules: rules, access: access, rulesPatience: patience, saving: saving)
+        let session = try await BookSession.open(folder, locations: locations, rules: rules, access: access, rulesPatience: patience, saving: saving)
+        sessions.value.append(session)
+        return session
     }
 
     @discardableResult
@@ -259,6 +266,40 @@ class BookTestCase: XCTestCase {
             return await group.next()!
         }
         return try XCTUnwrap(found, "no such event", file: file, line: line)
+    }
+}
+
+/// One folder for everything the tests of this process make in a place. A small process beside them waits for their end, however they
+/// end, disconnects the disk images in it and removes it.
+enum TestFolder {
+    private static let made = Box<[String: URL]>([:])
+    private static let lives = Box<[FileHandle]>([])
+
+    static func of(_ parent: URL) throws -> URL {
+        if let there = made.value[parent.path] { return there }
+        let folder = parent.appendingPathComponent("imageflow-book-tests-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let process = Process(), life = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Reads until this process is gone and the pipe with it.
+        process.arguments = ["-c", """
+            trap '' HUP INT TERM
+            read -r _
+            for disk in "$0"/*/mount; do
+                [ -d "$disk" ] || continue
+                hdiutil detach -force -quiet "$disk" & job=$!
+                (sleep 20; kill -9 $job) & limit=$!
+                wait $job; kill $limit
+            done
+            chmod -R u+rwX "$0"
+            rm -rf "$0"
+            """, folder.path]
+        process.standardInput = life
+        (process.standardOutput, process.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+        try process.run()
+        lives.value.append(life.fileHandleForWriting)
+        made.value[parent.path] = folder
+        return folder
     }
 }
 

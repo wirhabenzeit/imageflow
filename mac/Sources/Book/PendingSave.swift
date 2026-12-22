@@ -135,11 +135,13 @@ struct PendingSave: Sendable {
     /// Finishes what Electron left, as Electron would, with the history line it promised.
     static func finishElectron(folder: String, state: StateFolder?, probe: @escaping @Sendable (SaveStep) throws -> Void) throws {
         while let pending = try findElectron(folder: folder, state: state) {
-            let foreign = try BookSaver(folder: folder, state: nil, probe: probe).bring(pending)
+            let saver = BookSaver(folder: folder, state: nil, probe: probe)
+            let foreign = try saver.bring(pending)
             guard foreign.isEmpty else {
                 throw BookError.interruptedSave("\(foreign.joined(separator: " and ")) changed outside ImageFlow during an interrupted save. "
                     + "Preserve \(pending.path) and restore the file to its recorded original or saved bytes before reopening.")
             }
+            try saver.flush(pending.files.map(\.path))
             if let checkpoint = pending.checkpoint, let state {
                 try SaveLedger(state: state, legacyFolder: folder + "/.imageflow/history").append(checkpoint, transaction: pending.transaction)
             }
