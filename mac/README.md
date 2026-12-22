@@ -496,7 +496,7 @@ such a session with `BookSession.session(at:)`, before it opens a book or when t
 would save the edits; that is a mistake of the caller, and stops a debug build.
 
 **Quitting.** `BookSession.live` are all sessions that have a book open for editing. `closeAll(within:)` closes all of them or none, and returns those that cannot be saved, with
-the reason. The app asks, and calls it again or `abandonAll(within:)`. Both end in a bounded time. While something is unsaved the session holds off sudden termination
+the reason. (Except when a book breaks on the disk while others still save: then only that one is returned and goes on, and the others are closed.) The app asks, and calls it again or `abandonAll(within:)`. Both end in a bounded time. While something is unsaved the session holds off sudden termination
 (`ProcessInfo.disableSuddenTermination`), from before an edit is answered until it is safe, so an app that supports it need not do anything itself.
 
 **Listening.** Each call of `events` and `durability` is a listener of its own. `durability` begins with the present state, `events` with what is wrong now (a conflict, a missing

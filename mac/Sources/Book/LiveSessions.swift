@@ -36,12 +36,17 @@ extension BookSession {
         return nil
     }
 
-    /// Closes every book, or none: for quitting. All save at the same time. If some cannot, or not within `limit` seconds, they are returned and
-    /// every book goes on as before; the app asks the user, and then calls this again or `abandonAll`. Empty when all are closed. It takes at
+    /// Closes every book: for quitting. All save at the same time. If some cannot, or not within `limit` seconds, they are returned and no book is
+    /// closed; all go on as before. The app asks the user, and then calls this again or `abandonAll`. Empty when all are closed. It takes at
     /// most twice `limit`. Books that are opened meanwhile are not included.
+    ///
+    /// Except when a book breaks on the disk, or its disk goes, while others still save: that is found out last. It is returned and goes on, but
+    /// the others are closed by then.
     public static func closeAll(within limit: TimeInterval = 10) async -> [Unsaved] {
         let sessions = live
-        var (unsaved, prepared): ([Unsaved], [BookSession]) = ([], [])
+        var unsaved: [Unsaved] = []
+        // Not those that somebody else has prepared, who also sees to them.
+        var prepared: [ObjectIdentifier: BookSession] = [:]
         await withTaskGroup(of: (BookSession, BookError?, Bool).self) { group in
             for session in sessions {
                 group.addTask {
@@ -50,14 +55,14 @@ extension BookSession {
                 }
             }
             for await (session, problem, was) in group {
-                if let problem { unsaved.append(Unsaved(session: session, reason: problem)) } else if !was { prepared.append(session) }
+                if let problem { unsaved.append(Unsaved(session: session, reason: problem)) } else if !was { prepared[ObjectIdentifier(session)] = session }
             }
         }
         guard unsaved.isEmpty else {
-            for session in prepared { await session.resume() }
+            for session in prepared.values { await session.resume() }
             return unsaved
         }
-        return await withTaskGroup(of: Unsaved?.self) { group in
+        unsaved = await withTaskGroup(of: Unsaved?.self) { group in
             for session in sessions {
                 group.addTask {
                     guard case .notSaved(let reason) = await session.finish(within: limit) else { return nil }
@@ -68,6 +73,8 @@ extension BookSession {
             for await one in group { if let one { left.append(one) } }
             return left
         }
+        for one in unsaved { await prepared[ObjectIdentifier(one.session)]?.resume() }
+        return unsaved
     }
 
     /// Closes every book without saving, and waits at most `limit` seconds for saves that have begun: when the user quits all the same.

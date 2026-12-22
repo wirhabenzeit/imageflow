@@ -306,6 +306,33 @@ final class BookRecoveryTests: BookTestCase {
         }
     }
 
+    /// A book with nothing to save breaks on the disk while another one is still saving. It is not closed, and goes on.
+    func testABookThatBreaksWhileAllCloseGoesOn() async throws {
+        let (one, two) = (try await opened(try makeBook("One.imageflow")), try await opened(try makeBook("Two.imageflow")))
+        let session = one.session, folder = await session.current.snapshot.folder, good = try XCTUnwrap(text(folder, "project.json"))
+        let gate = Gate { $0 == .checked }
+        await two.session.setProbe(gate.probe)
+        try await edit(two.session, ["texts/intro.md": "Mine"])
+        let quitting = Task { await BookSession.closeAll() }
+        _ = try await gate.next()
+        try await until("it is prepared") { await session.isPrepared }
+        try write("{ broken", folder, "project.json")
+        await session.checkOutside()
+        gate.open()
+        let left = await quitting.value
+        XCTAssertEqual(left.count, 1)
+        XCTAssertTrue(left.first?.session === session)
+        XCTAssertTrue(BookSession.live.allSatisfy { $0 === session }, "the other one is closed")
+        try write(good, folder, "project.json")
+        await session.checkOutside()
+        try await edit(session, ["texts/intro.md": "Later"])
+        // It also saves by itself again.
+        try await one.clock.sleeper(for: 0.3)
+        one.clock.advance(0.3)
+        _ = try await one.states.first(from: 1) { !$0.hasUnsavedEdits && $0.durable == $0.current && $0.problem == nil && $0.pending == [] && self.text(folder, "texts/intro.md") == "Later" }
+        await session.close()
+    }
+
     /// Quitting all the same: what cannot be saved is dropped, and a save that hangs is not waited for longer than was said.
     func testAbandoningAllBooks() async throws {
         let (one, two) = (try await opened(try makeBook("One.imageflow")), try await opened(try makeBook("Two.imageflow")))
