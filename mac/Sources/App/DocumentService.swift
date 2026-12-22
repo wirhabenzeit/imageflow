@@ -104,13 +104,18 @@ final class DocumentService {
         let channel = channel
         let thread = Thread { [weak self] in
             var buffer = LineBuffer()
-            while true {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }
-                for line in buffer.append(chunk) {
-                    guard let deliver = channel.receive(line) else { continue }
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated { if self?.stopped == false { deliver() } }
+            var open = true
+            while open {
+                // `availableData` hands out autoreleased data, and this thread has no pool of its own: without one
+                // here, everything the service ever sent would stay in memory until the service ends.
+                autoreleasepool {
+                    let chunk = handle.availableData
+                    if chunk.isEmpty { open = false; return }
+                    for line in buffer.append(chunk) {
+                        guard let deliver = channel.receive(line) else { continue }
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated { if self?.stopped == false { deliver() } }
+                        }
                     }
                 }
             }
