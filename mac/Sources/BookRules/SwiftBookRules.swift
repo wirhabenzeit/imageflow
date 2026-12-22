@@ -15,10 +15,13 @@ public actor SwiftBookRules: BookRules {
     private static let maximumStates = 101
     private var template: Template
 
-    /// `template`: what the book's template declares, as `templateInfo` of src/template.tsx gives it, in JSON.
+    /// `template`: what the book's template declares in its default format, as `templateInfo(chooseFormat(template))` of
+    /// src/template.tsx gives it, in JSON. It has to be the default format, whatever the book chose: the declarations do not
+    /// say which one that is, and a book that chose none opens in the one they were read for.
     public init(template: Data) throws { self.template = try Template(json: Array(template)) }
 
-    /// The template was edited. That the book has another of its formats needs no call: every state goes by its own choice.
+    /// The template was edited; `template` is as in `init`. That the book has another of its formats needs no call: a state
+    /// goes by its own choice, and one without a choice by the default format.
     public func use(template: Data) throws {
         self.template = try Template(json: Array(template))
         states = []

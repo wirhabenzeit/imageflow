@@ -653,7 +653,8 @@ is right is for the owner to decide, as it means changing the TypeScript.
 
 The TypeScript in `src/` is the reference until the app has moved over. The Swift tests replay golden cases it produced
 and compare every answer, refusal and written file byte for byte. After changing a rule in `src/`, or `yaml`, regenerate them and make the
-Swift tests pass again:
+Swift tests pass again. The generator keeps the history of an open book by itself (`Generator/session.ts`), as `ProjectSession` needs a
+book folder; `tests/book-core-session.test.ts` fails when the two part:
 
 ```sh
 npm ci
@@ -707,7 +708,8 @@ other families.
   100 operations. The editor passes `limit: nil`, since deleting 150 selected spreads is one step. (`SwiftBookRules` keeps the limit until
   it can tell the two apart.)
 - *Sources that come and go.* A step knows by itself which photos, texts and files its batch took out
-  (`SourceMembership`), and Undo and Redo change exactly those: what was added later stays listed. The app's imports go
+  (`SourceMembership`), and Undo and Redo change exactly those: what was added later stays listed. A photo that Undo
+  brings back is listed after all others; a text or file returns to its old place. The app's imports go
   through `LiveSession.record`. The `sources` fixtures replay both.
 - *Originals of photos.* `run.originals` has the size and own caption of those the caller knows (`applying(_:originals:)`,
   `LiveSession.apply`). In the generator they are `originals` of an `apply` step or of `History.apply`.

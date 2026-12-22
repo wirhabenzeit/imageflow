@@ -22,8 +22,8 @@ public struct LiveBook: Sendable {
     /// Reads and checks the two files. `id` is for a caller that keeps the book's ID itself: the book then has it from
     /// the start, so that no edit adds one.
     ///
-    /// `template` may have been read for another of its formats: the book's own choice counts. For a book that chose
-    /// none, it has to be read for the template's default format.
+    /// The book's own choice of a format counts, whichever `template` was read for. A book that chose none, or one the
+    /// template does not have, gets the one it was read for: that has to be the template's default format.
     public init(project: [UInt8], photos: [UInt8], template: Template, id: String? = nil) throws {
         let manifests = try BookSchema.load(project: project, photos: photos)
         try self.init(manifests, template: template)
@@ -36,8 +36,9 @@ public struct LiveBook: Sendable {
             return Section(ExactString(key), Value(value))
         }
         context = LiveContext(template: template, format: project.string("format"))
-        let template = context.template
-        spreads = try (project.array("spreads")?.items ?? []).compactMap(\.object).map { try Sheet(spread: Record($0), template) }
+        // From here on in the book's own format.
+        let declared = context.template
+        spreads = try (project.array("spreads")?.items ?? []).compactMap(\.object).map { try Sheet(spread: Record($0), declared) }
         cover = project.object("cover").map { Sheet(cover: Record($0)) }
         id = project.string("bookId").map(ExactString.init)
         photos = PhotoTable(manifests.photos)
@@ -155,6 +156,7 @@ public struct LiveBook: Sendable {
     /// This earlier (or later) state in a book that is at `now`, as `ProjectSession.undo` of desktop/project-session.ts
     /// puts it together. The book's ID and where its sources are do not go back, and sources added since stay listed, but
     /// for those of the step's own `membership`: it added or removed them, so they are listed if they were in this state.
+    /// A photo that comes back is listed after those there are now, a text or file where it was.
     public func restored(over now: LiveBook, membership: SourceMembership = SourceMembership()) throws -> LiveBook {
         var book = self
         if let id = now.id { book.id = id }

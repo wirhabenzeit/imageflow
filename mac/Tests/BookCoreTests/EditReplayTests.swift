@@ -9,7 +9,7 @@ final class EditReplayTests: XCTestCase {
         for book in books {
             let replay = try EditReplay(book.start, book.book)
             for file in book.files { file.replay("cases", file.items("cases"), of: book.book, run: replay.problem) }
-            print("GOLDEN \(book.book) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone, \(replay.recorded) recorded without a command")
+            print("GOLDEN \(book.book) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone, \(replay.recorded) recorded without a command; without effect: \(replay.idle) applied, \(replay.idleHistory) undone or redone")
         }
     }
     /// A command without cases, or with none that changes anything, would pass every other test here. A file of cases says
@@ -62,7 +62,9 @@ final class EditReplayTests: XCTestCase {
 final class EditReplay {
     private let start: LiveBook, bookID: String
     private let project: LineBase, photos: LineBase
-    private(set) var applied = 0, refused = 0, undone = 0, redone = 0, recorded = 0
+    /// Steps by what they did. The last two wrote nothing: a batch that found the book as it wanted it, and Undo or Redo
+    /// with nothing left to take back or repeat, which the others do not count.
+    private(set) var applied = 0, refused = 0, undone = 0, redone = 0, recorded = 0, idle = 0, idleHistory = 0
 
     init(_ golden: Golden, _ book: String) throws {
         start = try LiveBook(project: Array(golden.text("project").utf8), photos: Array(golden.text("photos").utf8), template: golden.template())
@@ -85,8 +87,12 @@ final class EditReplay {
     private func problem(_ step: JObject, _ session: inout LiveSession) throws -> String? {
         let before = session.book, change: LiveChange?
         switch step.string("do") {
-        case "undo": change = try session.undo(); undone += 1
-        case "redo": change = try session.redo(); redone += 1
+        case "undo":
+            change = try session.undo()
+            if change?.isEmpty ?? true { idleHistory += 1 } else { undone += 1 }
+        case "redo":
+            change = try session.redo()
+            if change?.isEmpty ?? true { idleHistory += 1 } else { redone += 1 }
         case "record":
             // The files the app hands over are those it wrote.
             let next = try LiveBook(project: step.has("project") ? project.apply(step["project"]) : before.projectFile(), photos: step.has("photos") ? photos.apply(step["photos"]) : before.photosFile(), template: start.context.template)
@@ -101,7 +107,7 @@ final class EditReplay {
             do {
                 let edit = try session.apply(step["do"] ?? .null, random: random, originals: originals, makeID: { bookID })
                 if let code = step.string("refused") { return "it is not refused with \(code)" }
-                applied += 1
+                if edit.change.isEmpty { idle += 1 } else { applied += 1 }
                 change = edit.change
                 if edit.messages.map(ExactString.init) != texts(step["changes"]) { return "the messages are \(edit.messages)" }
                 if edit.unchanged.map(ExactString.init) != texts(step["unchanged"]) { return "unchanged: \(edit.unchanged)" }
@@ -160,6 +166,7 @@ enum ChangeCheck {
         if let problem = self.problem(change.fields, old, new) ?? self.problem(change.sources, old, new) { return problem }
         if change.cover != (old.cover?.record != new.cover?.record) { return "the cover" }
         for parameter in change.parameters {
+            if let id = parameter.address.sheet, new.sheet(id) == nil { return "the change names a parameter of a spread that is gone" }
             let value = parameter.address.sheet.map { new.sheet($0)?.record.value(at: parameter.address.path) } ?? new.parameters[parameter.address.key]
             if parameter.value != value { return "the value of a parameter" }
         }

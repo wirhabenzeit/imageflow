@@ -104,6 +104,17 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(moved.spreads.isEmpty)
     }
 
+    /// A parameter of a spread that the same batch removes is not named: it did not go back to its default.
+    func testAParameterOfARemovedSpread() throws {
+        var session = try open()
+        func set(_ value: Double) -> JSON { .record([("op", .string("set_parameter")), ("scope", .string("box")), ("spread", .string("every")), ("owner", .string("hero")), ("key", .string("ratio")), ("value", .number(value))]) }
+        let edit = try session.apply(.list([set(0.5), .record([("op", .string("remove_spread")), ("spread", .string("every"))])]))
+        XCTAssertEqual(shown(.object(edit.change.record().object)), #"{"replaced":{"start":6,"count":1,"ids":[]},"files":["project.json"]}"#)
+        XCTAssertEqual(edit.affectedSpreads, ["every"], "the answer still names the spread, as the TypeScript rules do")
+        let back = try XCTUnwrap(session.undo())
+        XCTAssertEqual(back.parameters.map(\.value), [.number(1)])
+    }
+
     /// All of a batch or nothing of it, and an error that says which operation it was.
     func testARefusedBatchChangesNothing() throws {
         var session = try open()
@@ -205,6 +216,14 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(edit.unchanged, ["As it was"])
         XCTAssertEqual(edit.change.sources.map(\.id), [photo, text, file])
         XCTAssertTrue(edit.change.sources.allSatisfy { $0.entry == nil })
+        // A photo comes back after those there are, a text and a file where they were (as in `ProjectSession.undo`).
+        var direct = LiveSession(book: book)
+        direct.record(edit.book, changesSources: edit.removesSources)
+        try direct.undo()
+        let photoIDs = book.photos.record.entries.map(\.key)
+        XCTAssertEqual(direct.book.photos.record.entries.map(\.key), Array(photoIDs.dropFirst()) + [photo])
+        XCTAssertEqual(direct.book.texts.value.record?.entries.map(\.key), book.texts.value.record?.entries.map(\.key))
+        XCTAssertEqual(direct.book.files.value.record?.entries.map(\.key), book.files.value.record?.entries.map(\.key))
         // Going back brings them, going forth again takes them out, and only them: another photo came between.
         var session = LiveSession(book: book)
         session.record(edit.book, changesSources: edit.removesSources)

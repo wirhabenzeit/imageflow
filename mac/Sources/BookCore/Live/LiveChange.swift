@@ -65,7 +65,8 @@ public struct LiveChange: Equatable, Sendable {
 
     public var isEmpty: Bool { !project && !photos }
 
-    /// `written` names the parameters the commands wrote. Without it, those of the document are found by comparing.
+    /// `written` names the parameters the commands wrote; those of a spread that is no longer in the book are left out.
+    /// Without it, those of the document are found by comparing.
     public init(from old: LiveBook, to new: LiveBook, written: [ParameterAddress] = []) {
         compareSpreads(old.spreads, new.spreads)
         isDocumentWide = !old.params.isSame(as: new.params)
@@ -81,8 +82,9 @@ public struct LiveChange: Equatable, Sendable {
         if isDocumentWide && written.isEmpty {
             addresses = unique((old.parameters.entries + new.parameters.entries).map(\.key)).filter { old.parameters[$0] != new.parameters[$0] }.map { ParameterAddress(sheet: nil, key: $0) }
         }
-        parameters = addresses.map { address in
-            WrittenParameter(address: address, value: address.sheet.map { new.sheet($0)?.record.value(at: address.path) } ?? new.parameters[address.key])
+        parameters = addresses.compactMap { address in
+            guard let id = address.sheet else { return WrittenParameter(address: address, value: new.parameters[address.key]) }
+            return new.sheet(id).map { WrittenParameter(address: address, value: $0.record.value(at: address.path)) }
         }
     }
 
