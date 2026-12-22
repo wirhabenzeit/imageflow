@@ -21,9 +21,9 @@ final class RulesCall<Answer: Sendable>: @unchecked Sendable {
     private func wait(_ continuation: CheckedContinuation<Answer, Error>) {
         mutex.lock()
         if result == nil { waiting = continuation }
-        let result = self.result
+        let given = result
         mutex.unlock()
-        if let result { continuation.resume(with: result) }
+        if let given { continuation.resume(with: given) }
     }
 
     /// Ends with `rulesSilent` after `patience` seconds, and at once when the asking task is cancelled.

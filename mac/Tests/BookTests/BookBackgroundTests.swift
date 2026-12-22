@@ -13,7 +13,7 @@ final class BookBackgroundTests: BookTestCase {
             let session = try await open(folder, saving: clock.saving)
             let states = Listener(session.durability)
             let crashes = Box<[(save: Int, step: SaveStep, URL, BookLocations)]>([]), saves = Box(0)
-            func crash(_ step: SaveStep) throws {
+            @Sendable func crash(_ step: SaveStep) throws {
                 let (copy, places) = try afterACrash(of: folder, id: id, number: index * 1000 + crashes.value.count)
                 crashes.value.append((saves.value, step, copy, places))
             }
@@ -28,15 +28,15 @@ final class BookBackgroundTests: BookTestCase {
             whole.append(try await edit(session, BookSaveTests.edits[index].files).snapshot.documents)
             // With edits that no save has begun to write.
             try crash(.noted)
-            await clock.sleeper(for: 0.3)
+            try await clock.sleeper(for: 0.3)
             clock.advance(0.3)
-            _ = await gate.next()
+            _ = try await gate.next()
             // The next edits come while the first save is half done.
             whole.append(try await edit(session, ["project.json": Self.project("Second"), "photos.json": "{ \"three\": {} }", "texts/late.md": "Late"]).snapshot.documents)
             gate.open()
             let firstSafe = try await states.first { $0.durable != nil && $0.writing == nil && saves.value == 1 && $0.current != $0.durable && $0.pending.contains("texts/late.md") && !$0.pending.contains("texts/other.md") }
             XCTAssertTrue(firstSafe.hasUnsavedEdits)
-            await clock.sleeper(for: 0.3)
+            try await clock.sleeper(for: 0.3)
             clock.advance(0.3)
             _ = try await states.first { $0.pending == [] && $0.durable == $0.current && saves.value == 2 }
             await session.close()
@@ -104,11 +104,11 @@ final class BookBackgroundTests: BookTestCase {
         let clock = ManualClock(), session = try await open(folder, saving: clock.saving)
         return Race(session: session, clock: clock, states: Listener(session.durability), events: Listener(session.events))
     }
-    private func rest(_ race: Race) async {
-        await race.clock.sleeper(for: 0.3)
+    private func rest(_ race: Race) async throws {
+        try await race.clock.sleeper(for: 0.3)
         race.clock.advance(0.3)
     }
-    private static func conflict(_ event: BookEvent) -> Bool { if case .conflict = event { return true } else { return false } }
+    @Sendable private static func conflict(_ event: BookEvent) -> Bool { if case .conflict = event { return true } else { return false } }
 
     /// The other program changes a file with edits, before the save, or at a step of it up to the exchange of that file. Its version stays
     /// on disk, the session's in memory, and nothing more is saved until the user has decided.
@@ -122,9 +122,9 @@ final class BookBackgroundTests: BookTestCase {
                 let gate = Gate { $0 == step }
                 var newest = mine
                 if step == nil { try write(Self.project("Theirs"), folder, "project.json") } else { await session.setProbe(gate.probe) }
-                await rest(race)
+                try await rest(race)
                 if step != nil {
-                    _ = await gate.next()
+                    _ = try await gate.next()
                     try write(Self.project("Theirs"), folder, "project.json")
                     // And an edit that the save knows nothing of.
                     newest = Self.project("Mine, later")
@@ -141,14 +141,14 @@ final class BookBackgroundTests: BookTestCase {
                 XCTAssertNil(try pending(), there)
                 // More edits are taken, and none is saved.
                 try await edit(session, ["texts/intro.md": "More"])
-                await race.clock.only()
+                try await race.clock.only()
                 var state = await session.current
                 XCTAssertEqual(state.snapshot.project, Data(newest.utf8), there)
                 let change = try XCTUnwrap(state.outsideChange)
                 XCTAssertNil(change.problem)
 
                 _ = try await session.resolve(change.id, keeping: side)
-                await rest(race)
+                try await rest(race)
                 _ = try await race.states.first(from: race.states.all.count - 1) { !$0.hasUnsavedEdits }
                 XCTAssertEqual(text(folder, "project.json"), side == .mine ? newest : Self.project("Theirs"), there)
                 XCTAssertEqual(text(folder, "texts/intro.md"), "More", there)
@@ -174,15 +174,15 @@ final class BookBackgroundTests: BookTestCase {
             let gate = Gate { $0 == .replaced("project.json") }
             await session.setProbe(gate.probe)
             try await edit(session, ["project.json": Self.project("Mine"), "texts/intro.md": "Mine"])
-            await rest(race)
-            _ = await gate.next()
+            try await rest(race)
+            _ = try await gate.next()
             try write(Self.project("Theirs"), folder, "project.json")
             if later { try await edit(session, ["project.json": Self.project("Mine, later")]) }
             gate.open()
             if later {
                 // The next save finds it, or the look that the system asks for; here it is the save.
                 _ = try await race.states.first { $0.writing == nil && $0.pending == ["project.json"] }
-                await rest(race)
+                try await rest(race)
                 _ = try await race.events.first(where: Self.conflict)
                 XCTAssertEqual(text(folder, "project.json"), Self.project("Theirs"))
                 let state = await session.current
@@ -222,9 +222,9 @@ final class BookBackgroundTests: BookTestCase {
                 XCTAssertEqual(state.durability.pending, ["photos.json", "project.json"])
                 XCTAssertNotEqual(state.snapshot.revision, edited.snapshot.revision)
             } else { await session.setProbe(gate.probe) }
-            await rest(race)
+            try await rest(race)
             if step != nil {
-                _ = await gate.next()
+                _ = try await gate.next()
                 try write("Theirs", folder, "texts/intro.md")
                 gate.open()
             }
@@ -244,15 +244,15 @@ final class BookBackgroundTests: BookTestCase {
     func testAConflictHoldsBackTheSaveThatWasPlanned() async throws {
         let folder = try makeBook(), race = try await race(folder), session = race.session
         try await edit(session, ["texts/intro.md": "Mine"])
-        await race.clock.only(0.3, 2)
+        try await race.clock.only(0.3, 2)
         try write("Theirs", folder, "texts/intro.md")
         await session.checkOutside()
-        await race.clock.only()
+        try await race.clock.only()
         XCTAssertEqual(text(folder, "texts/intro.md"), "Theirs")
         // The other program takes its change back.
         try write("Hello\n", folder, "texts/intro.md")
         await session.checkOutside()
-        await rest(race)
+        try await rest(race)
         _ = try await race.states.first { !$0.hasUnsavedEdits }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
         await session.close()
@@ -261,37 +261,42 @@ final class BookBackgroundTests: BookTestCase {
         XCTAssertEqual(said.last, .conflictEnded)
     }
 
-    /// An edit is computed on the book it was made for, although a change from outside is taken in meanwhile.
+    /// An edit is computed on the book it was made for, although a change from outside is found meanwhile.
     func testAnEditBeingComputedIsNotMixedWithAnOutsideChange() async throws {
-        let folder = try makeBook(), race = try await race(folder), session = race.session
+        let folder = try makeBook(), rules = HeldRules()
+        let session = try await open(folder, rules: rules, saving: ManualClock().timed(.onRequest))
         let opened = await session.current.snapshot
-        let computing = Gate()
-        let rules = HeldRules(gate: computing)
-        await session.close()
-        let held = try await open(folder, rules: rules, saving: race.clock.saving)
-        let revision = await held.current.snapshot.revision
-        let edit = Task { try await held.apply(self.command([:], append: ["texts/intro.md": "Mine"]), basedOn: revision) }
-        _ = await computing.next()
-        try write("Theirs", folder, "texts/old.md")
-        let look = Task { await held.checkOutside() }
-        computing.open()
+        let edit = Task { try await session.apply(self.command([:], append: ["texts/intro.md": "Mine"]), basedOn: opened.revision) }
+        _ = try await rules.computing.next()
+        try write(Self.project("Theirs"), folder, "project.json")
+        let look = Task { await session.checkOutside() }
+        // The change is read and found good. It has every chance to be taken in too early.
+        _ = try await rules.validated.first { $0.documents["project.json"] == Data(Self.project("Theirs").utf8) }
+        for _ in 1...200 { _ = await session.current; await Task.yield() }
+        rules.computing.open()
         let commit = try await edit.value
-        XCTAssertEqual(commit.before.revision, revision)
-        XCTAssertEqual(commit.before.documents, opened.documents)
+        XCTAssertEqual(commit.before.revision, opened.revision)
+        XCTAssertEqual(commit.snapshot.project, opened.project)
         await look.value
-        let documents = await held.current.snapshot.documents
+        let documents = await session.current.snapshot.documents
         XCTAssertEqual(documents["texts/intro.md"], Data("Hello\nMine".utf8))
-        XCTAssertEqual(documents["texts/old.md"], Data("Theirs".utf8))
-        await held.close()
+        XCTAssertEqual(documents["project.json"], Data(Self.project("Theirs").utf8))
+        await session.close()
     }
 }
 
-/// `TestRules` that stop before they answer.
+/// `TestRules` that stop before they answer to an edit.
 private struct HeldRules: BookRules {
-    let gate: Gate
-    func validate(_ book: BookSnapshot) async throws {}
+    let computing = Gate()
+    let validated: Listener<BookSnapshot>
+    private let report: AsyncStream<BookSnapshot>.Continuation
+    init() {
+        let (stream, report) = AsyncStream<BookSnapshot>.makeStream()
+        (validated, self.report) = (Listener(stream), report)
+    }
+    func validate(_ book: BookSnapshot) async throws { report.yield(book) }
     func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
-        try await offMain { try gate.probe(.checked) }
+        try await offMain { try computing.probe(.checked) }
         return try await TestRules().apply(commands, to: book, context: context)
     }
     func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {

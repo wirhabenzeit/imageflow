@@ -1,13 +1,23 @@
 import XCTest
 @testable import ImageFlowBook
 
+/// Waits for `call`, which a test that is right ends soon; one that is wrong fails instead of hanging.
+private func patiently<Value: Sendable>(_ call: RulesCall<Value>, _ what: @autoclosure () -> String, _ file: StaticString, _ line: UInt) async throws -> Value {
+    let limit = Task { try await Task.sleep(nanoseconds: 20_000_000_000); call.end(.failure(BookError.rulesSilent)) }
+    defer { limit.cancel() }
+    do { return try await call.answer() } catch {
+        XCTFail(what(), file: file, line: line)
+        throw error
+    }
+}
+
 /// Time that passes when a test says so.
 final class ManualClock: @unchecked Sendable {
     private let lock = NSLock()
     private var now: TimeInterval = 0
     /// Until when each timer runs, and who waits for it, which may be later than its start.
     private var timers: [UUID: (until: TimeInterval, wake: CheckedContinuation<Void, Error>?)] = [:]
-    private var watchers: [(fits: ([TimeInterval]) -> Bool, seen: CheckedContinuation<Void, Never>)] = []
+    private var watchers: [(fits: ([TimeInterval]) -> Bool, seen: RulesCall<Void>)] = []
 
     var saving: BookSaving { timed(BookSaving()) }
     func timed(_ saving: BookSaving) -> BookSaving {
@@ -41,30 +51,34 @@ final class ManualClock: @unchecked Sendable {
     }
 
     private func change(_ body: () -> Void) {
-        let seen = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+        let seen = lock.withLock { () -> [RulesCall<Void>] in
             body()
             let left = remaining
             defer { watchers.removeAll { $0.fits(left) } }
             return watchers.filter { $0.fits(left) }.map(\.seen)
         }
-        for one in seen { one.resume() }
+        for one in seen { one.end(.success(())) }
     }
     private var remaining: [TimeInterval] { timers.values.map { (($0.until - now) * 1000).rounded() / 1000 }.sorted() }
 
-    private func wait(_ fits: @escaping ([TimeInterval]) -> Bool) async {
-        await withCheckedContinuation { continuation in
-            let there = lock.withLock { () -> Bool in
-                if fits(remaining) { return true }
-                watchers.append((fits, continuation))
-                return false
-            }
-            if there { continuation.resume() }
+    private func wait(_ what: String, _ file: StaticString, _ line: UInt, _ fits: @escaping ([TimeInterval]) -> Bool) async throws {
+        let call = RulesCall<Void>()
+        let there = lock.withLock { () -> Bool in
+            if fits(remaining) { return true }
+            watchers.append((fits, call))
+            return false
         }
+        if there { return }
+        try await patiently(call, "no timer \(what); there are \(lock.withLock { remaining })", file, line)
     }
     /// Returns once a timer ends in `seconds` from now.
-    func sleeper(for seconds: TimeInterval) async { await wait { $0.contains(seconds) } }
+    func sleeper(for seconds: TimeInterval, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await wait("for \(seconds)", file, line) { $0.contains(seconds) }
+    }
     /// Returns once these are all the timers.
-    func only(_ seconds: TimeInterval...) async { await wait { $0 == seconds.sorted() } }
+    func only(_ seconds: TimeInterval..., file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await wait("only for \(seconds)", file, line) { $0 == seconds.sorted() }
+    }
 
     func advance(_ seconds: TimeInterval) {
         var due: [CheckedContinuation<Void, Error>] = []
@@ -106,8 +120,8 @@ final class Listener<Value: Sendable>: @unchecked Sendable {
     /// Everything there was, once the stream has ended.
     func rest() async -> [Value] { await task?.value; return all }
 
-    /// The first value from the `start`th on that fits. The time limit only ends a test that fails.
-    func first(from start: Int = 0, within seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line, where fits: @escaping @Sendable (Value) -> Bool) async throws -> Value {
+    /// The first value from the `start`th on that fits.
+    func first(from start: Int = 0, file: StaticString = #filePath, line: UInt = #line, where fits: @escaping @Sendable (Value) -> Bool) async throws -> Value {
         let call = RulesCall<Value>()
         lock.withLock {
             let check = { [unowned self] () -> Bool in
@@ -117,26 +131,23 @@ final class Listener<Value: Sendable>: @unchecked Sendable {
             }
             if !check() { watchers.append(check) }
         }
-        let limit = Task { try await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); call.end(.failure(BookError.rulesSilent)) }
-        defer { limit.cancel() }
-        do { return try await call.answer() } catch {
-            XCTFail("no such value; there were \(all.suffix(6))", file: file, line: line)
-            throw error
-        }
+        return try await patiently(call, "no such value; there were \(all.suffix(6))", file, line)
     }
 }
 
 /// Holds the thread of a save at the steps a test names, until the test lets it go on.
 final class Gate: @unchecked Sendable {
     enum Arrival: Equatable, Sendable { case at(SaveStep), ended }
-    private let arrivals: AsyncStream<Arrival>
+    private let arrivals: Listener<Arrival>
+    private let seen = Box(0)
     private let report: AsyncStream<Arrival>.Continuation
     private let go = DispatchSemaphore(value: 0)
     private let verdict = Box<Error?>(nil)
     private let holds = Box<@Sendable (SaveStep) -> Bool>({ _ in true })
 
     init(_ holds: @escaping @Sendable (SaveStep) -> Bool = { _ in true }) {
-        (arrivals, report) = AsyncStream.makeStream()
+        let (stream, report) = AsyncStream<Arrival>.makeStream()
+        (arrivals, self.report) = (Listener(stream), report)
         self.holds.value = holds
     }
 
@@ -150,9 +161,9 @@ final class Gate: @unchecked Sendable {
     }
 
     /// Where the save stands next, or that one has ended (`end`).
-    func next() async -> Arrival {
-        for await arrival in arrivals { return arrival }
-        return .ended
+    func next(file: StaticString = #filePath, line: UInt = #line) async throws -> Arrival {
+        defer { seen.value += 1 }
+        return try await arrivals.first(from: seen.value, file: file, line: line) { _ in true }
     }
     func end() { report.yield(.ended) }
     /// Lets the save go on, or fail.

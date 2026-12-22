@@ -408,10 +408,14 @@ public actor BookSession {
         let byName = Dictionary(grouping: files, by: BookPath.folded)
         let folders = Dictionary(grouping: Set((files + Array(snapshot.documents.keys)).flatMap(BookPath.folders)), by: BookPath.folded)
         for path in added {
-            let parents = BookPath.folders(of: path)
-            if let other = byName[BookPath.folded(path)]?.first(where: { $0 != path }) ?? folders[BookPath.folded(path)]?.first
-                ?? parents.lazy.compactMap({ byName[BookPath.folded($0)]?.first }).first
-                ?? parents.lazy.compactMap({ parent in folders[BookPath.folded(parent)]?.first { $0 != parent } }).first {
+            let folded = BookPath.folded(path)
+            var other: String? = byName[folded]?.first { $0 != path }
+            if other == nil { other = folders[folded]?.first }
+            for parent in BookPath.folders(of: path) where other == nil {
+                let name = BookPath.folded(parent)
+                other = byName[name]?.first ?? folders[name]?.first { $0 != parent }
+            }
+            if let other {
                 throw BookError.invalidChange("The book cannot have both \(path) and \(other).")
             }
         }

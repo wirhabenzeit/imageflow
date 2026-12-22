@@ -21,9 +21,9 @@ final class BookDurabilityTests: BookTestCase {
         XCTAssertEqual(now, BookDurability(current: first.snapshot.revision, durable: opened.revision, writing: nil, pending: ["photos.json", "project.json"],
                                            hasUnsavedEdits: true, problem: nil))
         XCTAssertEqual(try documents(folder), opened.documents, "written at once")
-        await clock.sleeper(for: 0.3)
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
-        let stop = await gate.next()
+        let stop = try await gate.next()
         XCTAssertEqual(stop, .at(.recorded))
 
         // The disk does not answer. Edits, Undo and Redo do.
@@ -40,7 +40,7 @@ final class BookDurabilityTests: BookTestCase {
         XCTAssertEqual(after, BookDurability(current: third!.snapshot.revision, durable: first.snapshot.revision, writing: nil, pending: ["texts/intro.md"],
                                              hasUnsavedEdits: true, problem: nil), "the end of an earlier save spoke for a later edit")
         XCTAssertNil(text(folder, "texts/intro.md").flatMap { $0 == "Second" ? $0 : nil })
-        await clock.sleeper(for: 0.3)
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
         _ = try await states.first { $0.durable == third!.snapshot.revision && !$0.hasUnsavedEdits }
         XCTAssertEqual(try documents(folder), third?.snapshot.documents)
@@ -55,9 +55,9 @@ final class BookDurabilityTests: BookTestCase {
         let states = Listener(session.durability), gate = Gate { $0 == .checked }
         await session.setProbe(gate.probe)
         let edited = try await edit(session, ["texts/intro.md": "Edited"])
-        await clock.sleeper(for: 0.3)
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
-        _ = await gate.next()
+        _ = try await gate.next()
         let undone = try await session.undo()
         let now = await session.current.durability
         XCTAssertTrue(now.hasUnsavedEdits, "the save under way will put the edit on disk")
@@ -65,7 +65,7 @@ final class BookDurabilityTests: BookTestCase {
         XCTAssertEqual(now.pending, ["texts/intro.md"])
         gate.open()
         _ = try await states.first { $0.durable == edited.snapshot.revision }
-        await clock.sleeper(for: 0.3)
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
         _ = try await states.first { $0.durable == undone?.snapshot.revision }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
@@ -103,8 +103,8 @@ final class BookDurabilityTests: BookTestCase {
                     held[snapshot.revision] = snapshot.documents
                     order.append(snapshot.revision)
                 }
-                func arrive() async {
-                    if await gate.next() == .ended { isSaving = false; await session.setProbe(gate.probe) }
+                func arrive() async throws {
+                    if try await gate.next() == .ended { isSaving = false; await session.setProbe(gate.probe) }
                 }
                 switch Int.random(in: 0..<12, using: &dice) {
                 case 0...2:
@@ -119,16 +119,16 @@ final class BookDurabilityTests: BookTestCase {
                     guard !isSaving else { continue }
                     (isSaving, broken) = (true, false)
                     Task { do { try await session.save() } catch {}; gate.end() }
-                    await arrive()
+                    try await arrive()
                 case 7 where isSaving && Int.random(in: 0..<3, using: &dice) == 0:
                     // From here on nothing works for this save, or only this once.
                     broken = Bool.random(using: &dice)
                     gate.release(failing: noSpace)
-                    await arrive()
+                    try await arrive()
                 default:
                     guard isSaving else { continue }
                     gate.release(failing: broken ? noSpace : nil)
-                    await arrive()
+                    try await arrive()
                 }
 
                 let state = await session.current
@@ -136,8 +136,8 @@ final class BookDurabilityTests: BookTestCase {
                 XCTAssertEqual(now.current, state.snapshot.revision, there)
                 XCTAssertEqual(state.snapshot.documents, held[now.current], there)
                 for (path, bytes) in state.snapshot.documents where !now.pending.contains(path) { XCTAssertEqual(raw[path], bytes, "\(there): \(path) is said to be saved") }
-                let safe = now.durable.map { held[$0]! }
-                if let writing = now.writing.map({ held[$0]! }) {
+                let safe = try now.durable.map { try XCTUnwrap(held[$0], there) }
+                if let writing = try now.writing.map({ try XCTUnwrap(held[$0], there) }) {
                     XCTAssertTrue(now.hasUnsavedEdits, there)
                     if let safe { for path in Set(raw.keys).union(safe.keys).union(writing.keys) { XCTAssertTrue(raw[path] == safe[path] || raw[path] == writing[path], "\(there): \(path)") } }
                 } else if let safe {
@@ -148,13 +148,13 @@ final class BookDurabilityTests: BookTestCase {
                 if !isSaving { if now.writing != nil { interrupted += 1 } else if now.problem != nil { failed += 1 } else if !now.hasUnsavedEdits { saved += 1 } }
             }
             await session.setProbe { _ in }
-            while isSaving { gate.release(); if await gate.next() == .ended { isSaving = false } }
+            while isSaving { gate.release(); if try await gate.next() == .ended { isSaving = false } }
             let end = try await session.save()
             XCTAssertEqual(try documents(folder), held[end])
             XCTAssertNil(try pending())
             await session.close()
             let states = Listener(session.durability)
-            let indices = await states.rest().compactMap(\.durable).map { order.firstIndex(of: $0)! }
+            let indices = await states.rest().compactMap(\.durable).map { order.firstIndex(of: $0) ?? -1 }
             XCTAssertEqual(indices, indices.sorted(), "seed \(seed): an earlier save's end took the place of a later one's")
         }
         // The moves reached what they are for.
@@ -171,7 +171,7 @@ final class BookDurabilityTests: BookTestCase {
         await session.setProbe { if $0 == .checked { saves.value += 1 } }
         for number in 1...5 {
             try await edit(session, ["project.json": Self.project("\(number)")])
-            await clock.sleeper(for: 0.3)
+            try await clock.sleeper(for: 0.3)
             clock.advance(0.2)
         }
         XCTAssertEqual(saves.value, 0)
@@ -180,13 +180,13 @@ final class BookDurabilityTests: BookTestCase {
         XCTAssertEqual(saves.value, 1)
         XCTAssertEqual(text(folder, "project.json"), Self.project("5"))
         // No save of nothing is planned.
-        await clock.only()
+        try await clock.only()
 
         // Edits that never pause are saved all the same.
         let seen = states.all.count
         for number in 1...10 {
             try await edit(session, ["project.json": Self.project("more \(number)")])
-            await clock.sleeper(for: 0.3)
+            try await clock.sleeper(for: 0.3)
             clock.advance(0.2)
         }
         _ = try await states.first(from: seen) { !$0.hasUnsavedEdits }
@@ -211,11 +211,11 @@ final class BookDurabilityTests: BookTestCase {
         let edited = try await edit(session, ["texts/intro.md": "Edited"])
         async let one = session.save()
         async let other = session.save()
-        _ = await gate.next()
+        _ = try await gate.next()
         let newer = try await edit(session, ["texts/old.md": "Newer"])
         // The first save is of the edit that was there when it began. The second is of both.
         gate.release()
-        _ = await gate.next()
+        _ = try await gate.next()
         gate.release()
         let revisions = try await [one, other]
         XCTAssertEqual(Set(revisions), [edited.snapshot.revision, newer.snapshot.revision])
@@ -242,10 +242,10 @@ final class BookDurabilityTests: BookTestCase {
             }
             let opened = await session.current.snapshot.revision
             try await edit(session, ["project.json": Self.project("First"), "texts/intro.md": "First"])
-            await clock.sleeper(for: 0.3)
+            try await clock.sleeper(for: 0.3)
             clock.advance(0.3)
             for (attempt, wait) in [2, 5, 15, 60, 60].enumerated() {
-                await clock.sleeper(for: TimeInterval(wait))
+                try await clock.sleeper(for: TimeInterval(wait))
                 XCTAssertEqual(attempts.value, attempt + 1)
                 let now = await session.current.durability
                 XCTAssertEqual(now.problem, expected)
@@ -254,15 +254,15 @@ final class BookDurabilityTests: BookTestCase {
                 XCTAssertEqual(try contents(folder), before)
                 // The book can be edited, which does not make it try sooner.
                 try await edit(session, ["texts/old.md": "Edit \(attempt)"])
-                await clock.only(TimeInterval(wait))
+                try await clock.only(TimeInterval(wait))
                 clock.advance(TimeInterval(wait))
             }
-            await clock.sleeper(for: 60)
+            try await clock.sleeper(for: 60)
             // On request at once.
             await assertThrows(expected) { try await session.save() }
             XCTAssertEqual(attempts.value, 7)
             await session.setProbe { _ in }
-            await clock.sleeper(for: 60)
+            try await clock.sleeper(for: 60)
             clock.advance(60)
             let end = try await states.first { !$0.hasUnsavedEdits && $0.durable != opened }
             XCTAssertNil(end.problem)
@@ -271,9 +271,9 @@ final class BookDurabilityTests: BookTestCase {
             // After a success the same trouble is news again.
             await session.setProbe { if $0 == .checked { throw BookFiles.failure("Writing", "x", code) } }
             try await edit(session, ["texts/old.md": "Again"])
-            await clock.sleeper(for: 0.3)
+            try await clock.sleeper(for: 0.3)
             clock.advance(0.3)
-            await clock.sleeper(for: 2)
+            try await clock.sleeper(for: 2)
             await session.setProbe { _ in }
             await session.close()
             let said = await events.rest()
@@ -294,9 +294,9 @@ final class BookDurabilityTests: BookTestCase {
             }
         }
         let edited = try await edit(session, ["photos.json": "{}", "texts/intro.md": "Edited"])
-        await clock.sleeper(for: 0.3)
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
-        await clock.sleeper(for: 2)
+        try await clock.sleeper(for: 2)
         var now = await session.current.durability
         XCTAssertEqual(now.writing, edited.snapshot.revision)
         XCTAssertEqual(now.durable, opened)
@@ -329,13 +329,13 @@ final class BookDurabilityTests: BookTestCase {
         }
         for await _ in inside { break }
         try await edit(session, ["texts/intro.md": "Edited"])
-        await clock.sleeper(for: 0.3)
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
         _ = try await events.first { $0 == .saveFailed(.busy) }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
         holding.signal()
         await session.setCoordinationPatience(30)
-        await clock.sleeper(for: 2)
+        try await clock.sleeper(for: 2)
         clock.advance(2)
         _ = try await states.first { $0.current == $0.durable && !$0.hasUnsavedEdits && $0.problem == nil && $0.pending == [] }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Edited")
@@ -357,12 +357,12 @@ final class BookDurabilityTests: BookTestCase {
         try file.close()
         let large = String(repeating: "x", count: 1 << 20)
         let edited = try await edit(session, ["project.json": Self.project("Full"), "texts/intro.md": large])
-        await clock.sleeper(for: 0.3)
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
         _ = try await events.first { $0 == .saveFailed(.diskFull) }
         XCTAssertEqual(try contents(folder), before)
         try FileManager.default.removeItem(atPath: filler)
-        await clock.sleeper(for: 2)
+        try await clock.sleeper(for: 2)
         clock.advance(2)
         _ = try await states.first { $0.durable == edited.snapshot.revision }
         XCTAssertEqual(text(folder, "texts/intro.md"), large)
@@ -380,9 +380,9 @@ final class BookDurabilityTests: BookTestCase {
             let states = Listener(session.durability), events = Listener(session.events), gate = Gate { $0 == step }
             await session.setProbe(gate.probe)
             let edited = try await edit(session, ["project.json": Self.project("Pulled"), "photos.json": "{}"])
-            await clock.sleeper(for: 0.3)
+            try await clock.sleeper(for: 0.3)
             clock.advance(0.3)
-            _ = await gate.next()
+            _ = try await gate.next()
             try disk.disconnect()
             gate.open()
             _ = try await events.first { $0 == .missing }
@@ -391,10 +391,10 @@ final class BookDurabilityTests: BookTestCase {
             XCTAssertNotEqual(now.durable, edited.snapshot.revision, "\(step)")
             let later = try await edit(session, ["texts/intro.md": "While it was away"])
             try disk.connect()
-            await clock.sleeper(for: 2)
+            try await clock.sleeper(for: 2)
             clock.advance(2)
             _ = try await events.first { if case .found = $0 { return true } else { return false } }
-            await clock.sleeper(for: 0.3)
+            try await clock.sleeper(for: 0.3)
             clock.advance(0.3)
             _ = try await states.first { $0.durable == later.snapshot.revision }
             XCTAssertEqual(try documents(folder), later.snapshot.documents, "\(step)")
@@ -427,7 +427,7 @@ final class BookDurabilityTests: BookTestCase {
         await assertThrows(.alreadyOpen) { try await self.open(folder) }
         // It takes edits, and goes on trying.
         try await edit(session, ["texts/old.md": "Later"])
-        await clock.sleeper(for: 2)
+        try await clock.sleeper(for: 2)
 
         // Another program's change is a reason, too, and is decided as ever.
         await session.setProbe { _ in }
@@ -450,8 +450,8 @@ final class BookDurabilityTests: BookTestCase {
         await session.setProbe(gate.probe)
         let edited = try await edit(session, ["project.json": Self.project("Slow"), "photos.json": "{}"])
         async let closing = session.close(within: 7)
-        _ = await gate.next()
-        await clock.sleeper(for: 7)
+        _ = try await gate.next()
+        try await clock.sleeper(for: 7)
         await assertThrows(.closed) { try await self.edit(session, ["texts/intro.md": "Too late"]) }
         clock.advance(7)
         let late = await closing
@@ -460,7 +460,7 @@ final class BookDurabilityTests: BookTestCase {
         XCTAssertNotEqual(now.durable, edited.snapshot.revision, "said to be safe before it is")
         // The same for one that only waits for the save.
         async let saving = error { try await session.save(within: 3) }
-        await clock.sleeper(for: 3)
+        try await clock.sleeper(for: 3)
         clock.advance(3)
         let slow = await saving
         XCTAssertEqual(slow, .stillSaving)
@@ -478,12 +478,12 @@ final class BookDurabilityTests: BookTestCase {
         let gate = Gate { $0 == .replaced("photos.json") }, states = Listener(session.durability)
         await session.setProbe(gate.probe)
         let edited = try await edit(session, ["project.json": Self.project("Begun"), "photos.json": "{}"])
-        await clock.sleeper(for: 0.3)
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
-        _ = await gate.next()
+        _ = try await gate.next()
         try await edit(session, ["texts/intro.md": "Dropped"])
         async let abandoned: Void = session.abandon(within: 4)
-        await clock.sleeper(for: 4)
+        try await clock.sleeper(for: 4)
         clock.advance(4)
         await abandoned
         let state = try XCTUnwrap(try StateFolder(existing: try stateFolder()))
@@ -507,9 +507,9 @@ final class BookDurabilityTests: BookTestCase {
         let gate = Gate { $0 == .checked }
         await session.setProbe(gate.probe)
         let saving = Task { try await session.save() }
-        _ = await gate.next()
+        _ = try await gate.next()
         async let abandoned: Void = session.abandon(within: 4)
-        await clock.sleeper(for: 4)
+        try await clock.sleeper(for: 4)
         gate.open()
         await abandoned
         await assertThrows(.closed) { try await saving.value }
@@ -525,7 +525,7 @@ final class BookDurabilityTests: BookTestCase {
         await session.setProbe(gate.probe)
         let edited = try await edit(session, ["texts/intro.md": "Edited"])
         let caller = Task { try await session.save(within: 5) }
-        _ = await gate.next()
+        _ = try await gate.next()
         caller.cancel()
         do { _ = try await caller.value; XCTFail("saved") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
         gate.open()
@@ -541,13 +541,13 @@ final class BookDurabilityTests: BookTestCase {
         let states = Listener(session.durability)
         let edited = try await edit(session, ["texts/intro.md": "Committed"])
         let hanging = try command([:], hangs: true)
-        let edit = Task { try await session.apply(hanging, basedOn: edited.snapshot.revision) }
-        await clock.sleeper(for: 0.3)
+        let asking = Task { try await session.apply(hanging, basedOn: edited.snapshot.revision) }
+        try await clock.sleeper(for: 0.3)
         clock.advance(0.3)
         _ = try await states.first { $0.durable == edited.snapshot.revision }
         XCTAssertEqual(text(folder, "texts/intro.md"), "Committed")
-        edit.cancel()
-        _ = try? await edit.value
+        asking.cancel()
+        _ = try? await asking.value
         await session.close()
     }
 }

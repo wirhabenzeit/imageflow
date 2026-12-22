@@ -28,9 +28,28 @@ final class RealBookTests: BookTestCase {
         note("save, one file", try await clock.measure { try await session.save() })
         try await edit(session, ["project.json": String(decoding: project, as: UTF8.self), "photos.json": String(decoding: photos, as: UTF8.self)])
         note("save, both manifests", try await clock.measure { try await session.save() })
+
+        // Edits while one save follows the other, and without any.
+        let stop = Box(false), current = session!
+        for saves in [false, true] {
+            stop.value = false
+            let saving = Task { while saves && !stop.value { try await current.save() } }
+            var times: [Duration] = []
+            for number in 0..<100 {
+                let text = try command(["project.json": String(decoding: number % 2 == 0 ? edited : project, as: UTF8.self)])
+                let revision = await current.current.snapshot.revision
+                times.append(try await clock.measure { _ = try await current.apply(text, basedOn: revision) })
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+            stop.value = true
+            try await saving.value
+            times.sort()
+            note("edit \(saves ? "beside saves" : "alone"), median", times[50])
+            note("edit \(saves ? "beside saves" : "alone"), slowest", times[99])
+        }
+        try await session.save()
         note("look for outside changes", await clock.measure { await session.checkOutside() })
-        _ = try await session.undo()
-        _ = try await session.undo()
+        try await edit(session, ["project.json": String(decoding: project, as: UTF8.self), "photos.json": String(decoding: first.photos, as: UTF8.self)])
         try await session.save()
         XCTAssertTrue(try contents(folder) == before, "the book is not what it was")
         try await edit(session, ["project.json": String(decoding: edited, as: UTF8.self)])
