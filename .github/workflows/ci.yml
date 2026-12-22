@@ -75,6 +75,8 @@ jobs:
           path: mac/.build
           key: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved') }}-${{ github.sha }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-swift-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved') }}-
+      # The hosted Mac's Xcode is older than a developer's: the log says which compiler and SDK judged the code.
+      - run: swift --version && xcrun --show-sdk-version
       - run: swift test --package-path mac
 
   desktop:
