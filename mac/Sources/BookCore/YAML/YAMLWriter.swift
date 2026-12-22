@@ -2,7 +2,7 @@
 // Copyright Eemeli Aro <eemeli@gmail.com>, ISC licence: the notice is in YAMLReader.swift.
 
 /// Where in the text a value is written.
-struct YAMLContext { var indent: UTF16Text = [], implicitKey = false, indentAtStart: Int? }
+struct YAMLContext { var indent: UTF16Text = [], implicitKey = false, inFlow = false, indentAtStart: Int? }
 
 /// `stringify(value)` with its default options for plain data: block collections, 80 columns, plain strings where they can
 /// be plain, and an anchor and aliases for an object that occurs more than once, which happens only where the source had

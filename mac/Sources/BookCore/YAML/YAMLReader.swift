@@ -27,8 +27,11 @@ func string(_ units: UTF16Text) throws -> String {
 let lineFeed: UInt16 = 10, carriageReturn: UInt16 = 13, space: UInt16 = 32, tab: UInt16 = 9
 
 /// YAML that this port does not read, or whose value JSON cannot hold: directives, `!!binary`, `!!timestamp` and other
-/// tags for objects, collections as keys, a value that contains itself, very deep nesting.
+/// tags for objects, a value that contains itself, half a character, very deep nesting, and collections as keys whose
+/// name would have a comment, a blank line, a tag or a number in an unusual form.
 struct YAMLUnsupported: Error {}
+/// YAML without errors that has no value.
+struct YAMLUnreadable: Error {}
 
 /// `parseDocument(text, { schema: 'core', version: '1.2', uniqueKeys: true })` and then `toJS({ maxAliasCount: 50 })`. The port
 /// keeps the structure and the names of the original, so that a text it refuses is refused here, and one it accepts gives
@@ -39,14 +42,18 @@ enum YAMLReader {
         case malformed
         /// An alias without its anchor, or too many aliases.
         case unreadable
+        /// What the package reads and this port does not. (Of very deep nesting that is not known, only assumed.)
         case unsupported
-        case value(JSON)
+        /// The value, and what it calls the keys that are collections (`collectionKeys` in src/sync-merge.ts).
+        case value(JSON, collectionKeys: [String])
     }
     static func read(_ text: String) -> Result {
         do {
             let composer = YAMLComposer()
             let root = try composer.compose(try YAMLTokenParser.parse(units(text)))
-            return composer.errors > 0 ? .malformed : .value(try YAMLValues().value(root))
-        } catch is YAMLValues.TooManyAliases { return .unreadable } catch { return .unsupported }
+            if composer.errors > 0 { return .malformed }
+            let values = YAMLValues(), value = try values.value(root)
+            return composer.isUnsupported || values.isUnsupported ? .unsupported : .value(value, collectionKeys: values.collectionKeys)
+        } catch is YAMLUnreadable { return .unreadable } catch { return .unsupported }
     }
 }

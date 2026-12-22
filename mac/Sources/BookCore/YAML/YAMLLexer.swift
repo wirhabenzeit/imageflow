@@ -14,12 +14,12 @@ struct YAMLLexer {
     var flowKey = false, flowLevel = 0, indentNext = 0, indentValue = 0
 
     init(_ source: UTF16Text) { b = source }
-    static func lex(_ source: UTF16Text) throws -> [UTF16Text] {
+    static func lex(_ source: UTF16Text) -> [UTF16Text] {
         var l = YAMLLexer(source)
         var next = State.stream
         while l.pos + 1 <= l.b.count {
             switch next {
-            case .stream: next = try l.parseStream()
+            case .stream: next = l.parseStream()
             case .lineStart: next = l.parseLineStart()
             case .blockStart: next = l.parseBlockStart()
             case .doc: next = l.parseDocument()
@@ -96,10 +96,19 @@ struct YAMLLexer {
         while !test(at(i)) { i += 1 }
         return pushToIndex(i, false)
     }
-    mutating func parseStream() throws -> State {
+    mutating func parseStream() -> State {
         if charAt(0) == YAMLLexer.byteOrderMark { pushCount(1) }
-        if charAt(0) == unit("%") { throw YAMLUnsupported() }   // a directive: `%YAML`, `%TAG`
         let line = lineEnd() - pos
+        if charAt(0) == unit("%") {
+            // A directive: `%YAML`, `%TAG`. A comment may follow it.
+            func isBlank(_ i: Int) -> Bool { at(i) == space || at(i) == tab }
+            var end = (pos..<(pos + line)).first { b[$0] == unit("#") && isBlank($0 - 1) } ?? pos + line
+            while isBlank(end - 1) { end -= 1 }
+            let n = pushCount(end - pos) + pushSpaces(true)
+            pushCount(line - n)
+            pushNewline()
+            return .stream
+        }
         if atLineEnd() {
             let sp = pushSpaces(true)
             pushCount(line - sp)

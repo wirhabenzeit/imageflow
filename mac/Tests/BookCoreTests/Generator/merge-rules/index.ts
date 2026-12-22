@@ -4,13 +4,14 @@ import { byLine, Random, repeatable, seedOf } from '../shared';
 import type { Fixture, Json } from '../shared';
 import { ancestors } from './ancestors';
 import { lines } from './lines';
+import { placeholders } from './placeholders';
 import { sequences } from './sequences';
 import { texts } from './texts';
 import { written } from './written';
 import { yaml } from './yaml';
 
 export type MakeRules = (random: Random) => { cases: Json[]; report?: Json };
-const topics: Record<string, MakeRules> = { yaml, written, texts, lines, sequences, ancestors };
+const topics: Record<string, MakeRules> = { yaml, written, texts, lines, sequences, ancestors, placeholders };
 
 export const mergeRuleFixtures = (): Fixture[] => Object.entries(topics).map(([name, make]) => {
   const random = new Random(seedOf(name));

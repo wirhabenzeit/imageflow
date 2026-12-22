@@ -1,14 +1,19 @@
-// Ported from `yaml` 2.9.1 (https://eemeli.org/yaml), stringify/stringifyString.js, with no node type and the default options.
+// Ported from `yaml` 2.9.1 (https://eemeli.org/yaml), stringify/stringifyString.js, with the default options.
 // Copyright Eemeli Aro <eemeli@gmail.com>, ISC licence: the notice is in YAMLReader.swift.
 
 private let backslash: UInt16 = 92, doubleQuote: UInt16 = 34, singleQuote: UInt16 = 39
 
 /// Which style a string is written in, and the string in it.
 enum YAMLStringWriter {
-    static func stringify(_ value: UTF16Text, _ ctx: YAMLContext) -> UTF16Text {
+    static func stringify(_ value: UTF16Text, _ ctx: YAMLContext, style: YAMLStyle = .plain) -> UTF16Text {
         // Control characters (a lone surrogate cannot be in a Swift string).
         if value.contains(where: { $0 <= 8 || ($0 >= 0x0B && $0 <= 0x1F) || ($0 >= 0x7F && $0 <= 0x9F) }) { return doubleQuoted(value, ctx) }
-        return plain(value, ctx)
+        switch style {
+        case .plain: return plain(value, ctx)
+        case .singleQuoted: return singleQuoted(value, ctx)
+        case .doubleQuoted: return doubleQuoted(value, ctx)
+        case .block: return ctx.implicitKey || ctx.inFlow ? quoted(value, ctx) : block(value, ctx)
+        }
     }
     static func isBlank(_ c: UInt16) -> Bool { c == space || c == tab }
     /// `/^(%|---|\.\.\.)/m`
@@ -115,15 +120,17 @@ enum YAMLStringWriter {
     static func plain(_ value: UTF16Text, _ ctx: YAMLContext) -> UTF16Text {
         let multiline = value.contains(lineFeed)
         if ctx.implicitKey && multiline { return quoted(value, ctx) }
-        if needsQuotes(value) { return ctx.implicitKey || !multiline ? quoted(value, ctx) : block(value, ctx) }
-        if !ctx.implicitKey && multiline { return block(value, ctx) }
+        if ctx.inFlow && value.contains(where: { YAMLLexer.isFlowIndicator($0) }) { return quoted(value, ctx) }
+        if needsQuotes(value) { return ctx.implicitKey || ctx.inFlow || !multiline ? quoted(value, ctx) : block(value, ctx) }
+        if !ctx.implicitKey && !ctx.inFlow && multiline { return block(value, ctx) }
         if containsDocumentMarker(value) {
             if ctx.indent.isEmpty { return block(value, ctx) }   // only a string on its own, which a front matter never is
             if ctx.implicitKey && ctx.indent.count == 2 { return quoted(value, ctx) }
         }
-        // One line by now, so the original's indentation of continuation lines has nothing to do.
         if YAMLCore.isNotString(value) { return quoted(value, ctx) }
-        return ctx.implicitKey ? value : YAMLFold.fold(value, ctx.indent, .flow, ctx.indentAtStart)
+        // Only in a flow collection it can have several lines by now.
+        let text = multiline ? aroundNewlines(value, after: [lineFeed] + ctx.indent) : value
+        return ctx.implicitKey ? text : YAMLFold.fold(text, ctx.indent, .flow, ctx.indentAtStart)
     }
     static func block(_ source: UTF16Text, _ ctx: YAMLContext) -> UTF16Text {
         var value = source

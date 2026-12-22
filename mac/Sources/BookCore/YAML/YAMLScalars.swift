@@ -6,10 +6,18 @@ final class YAMLNode {
     enum Kind { case scalar(YAMLScalar), alias(String), map([(key: YAMLNode, value: YAMLNode?)]), seq([YAMLNode]) }
     var kind: Kind
     var anchor: String?
+    /// Of a scalar: its text, and how it was written.
+    var source: UTF16Text = [], style = YAMLStyle.plain
+    var hasTag = false, hasComment = false
+    /// Of a key: whether its text has comments or blank lines, or parts with a tag, which its name would show (`YAMLKeyText`).
+    var hasExtras = false
+    /// `!!merge`: the value's own keys go into the mapping.
+    var isMerge = false
     /// Where what belongs to the value ends, comments included (`range[2]`).
     var nodeEnd = 0
     init(_ kind: Kind) { self.kind = kind }
 }
+enum YAMLStyle { case plain, singleQuoted, doubleQuoted, block }
 /// A scalar as the core schema reads it. Two keys of a mapping are the same when these are equal.
 enum YAMLScalar: Hashable { case null, bool(Bool), number(Double), string(UTF16Text) }
 
@@ -52,10 +60,14 @@ enum YAMLCore {
     /// Whether a plain scalar with this text would be read as anything but a string.
     static func isNotString(_ s: UTF16Text) -> Bool { isNull(s) || bool(s) != nil || isOct(s) || isInt(s) || isHex(s) || special(s) != nil || isFloat(s) }
 
-    static func number(_ s: UTF16Text) throws -> Double? {
+    static func number(_ s: UTF16Text) -> Double? {
         if isOct(s) {
-            guard s.count <= 19 else { throw YAMLUnsupported() }
-            return s[2...].reduce(0) { $0 * 8 + Double($1 - 48) }
+            // As hexadecimal, which Swift rounds as JavaScript does, however long it is.
+            var bits: [UInt16] = Array(repeating: 0, count: (s.count - 2) % 4)
+            for digit in s[2...] { bits += [(digit >> 2) & 1, (digit >> 1) & 1, digit & 1] }
+            var digits = "0x"
+            for at in stride(from: 0, to: bits.count, by: 4) { digits += String(bits[at..<(at + 4)].reduce(0) { $0 << 1 | $1 }, radix: 16) }
+            return Double(digits + "p0")
         }
         if isHex(s) { return Double(String(decoding: s, as: UTF16.self) + "p0") }
         if let v = special(s) { return v }
@@ -67,7 +79,6 @@ enum YAMLCore {
         if text.begins(with: ".") { text = "0" + text }
         if let point = text.firstIndex(where: { $0 == "." }), let next = text[point...].dropFirst().first, next == "e" || next == "E" { text.insert("0", at: text.index(after: point)) }
         if text.ends(with: ".") { text += "0" }
-        guard let v = Double(text) else { throw YAMLUnsupported() }
-        return negative ? -v : v
+        return Double(text).map { negative ? -$0 : $0 }
     }
 }
