@@ -15,7 +15,7 @@ export function reservedBook(starter: Book): Book {
     // Its item gets every field with the first change.
     filled: { type: 'list', label: 'Filled', default: [{ id: 'a' }, { id: 'b' }], item: { [name]: string('Reserved') } } };
   const box = { type: 'photo', label: 'Photo', parameters }, element = { label: 'Element', parameters }, layout = { parameters, boxes: { hero: box, [name]: box }, elements: { chart: element, [name]: element } };
-  Object.assign(template, { parameters, spreads: { wide: { label: 'Wide', span: 'spread', ...layout }, page: { label: 'Page', span: 'page', ...layout } }, coverLayouts: { wrap: { label: 'Wrap', ...layout } }, layoutFamilies: {}, openingSpreads: [] });
+  Object.assign(template, { parameters, spreads: { wide: { label: 'Wide', span: 'spread', ...layout }, page: { label: 'Page', span: 'page', ...layout }, [name]: { label: 'Reserved', span: 'spread', ...layout } }, coverLayouts: { wrap: { label: 'Wrap', ...layout }, [name]: { label: 'Reserved', ...layout } }, layoutFamilies: {}, openingSpreads: [] });
   const state = (definition: string) => ({ definition, params: {}, boxes: {}, elements: {} });
   Object.assign(project, { bookId: '33333333-2222-4333-8444-555555555555', params: {}, texts: {}, files: {},
     spreads: [{ id: 'one', ...state('wide') }, { id: 'two', ...state('wide'), split: true, pages: { left: state('page'), right: state('page') } }, { id: 'three', ...state('wide') }] });
@@ -58,6 +58,21 @@ export const reserved_keys: MakeCases = (cases) => {
   cases.add('several', [set(cover, name), set(one, name), set(first, name)]);
   cases.add('several', [set(cover, name), set(one, name)]);
   cases.add('several', [set(cover, 'plain')], [set(one, name), set(cover, name)], 'undo', 'redo');
+  // Of several in one box, the first in the order they were written, until the box is saved: a saved one is in the order of
+  // the schema, with the crops before the parameters.
+  const photos = Object.keys(JSON.parse(cases.book.photos)), box = { scope: 'box', owner: 'hero' };
+  const boxes: [Op, Op][] = [[{ spread: '$new' }, {}], [{ spread: 'one' }, {}], [{ cover: true }, {}], [{ spread: '$new' }, { boxes: { hero: { photo: photos[0] } } }],
+    [{ spread: '$new' }, { boxes: { hero: { photo: photos[0], params: { [name]: 'x' } } } }], [{ spread: '$new' }, { boxes: { hero: { photo: photos[0], crops: { [name]: { centerX: .2, centerY: .3, zoom: 2 } } } } }]];
+  for (const [at, more] of boxes) {
+    const isNew = at.spread === '$new', given = !!more.boxes;
+    // A new spread in the layout of that name; the others change to it first, where they can.
+    const start: Op[] = isNew ? [spread({ ...more, definition: name })] : [{ op: 'switch_layout', ...at, definition: name }];
+    const assign = { op: 'assign_source', ...at, box: 'hero', kind: 'photo', source: photos[0] }, crop = { op: 'set_crop', ...at, box: 'hero', centerX: .2, centerY: .3, zoom: 2 }, value = set({ ...box, ...at }, name);
+    const orders: Op[][] = given ? [[value, crop], [crop, value]] : [[assign, value, crop], [value, assign, crop], [assign, crop, value]];
+    for (const order of orders) cases.add('order in a box', [...start, ...order]);
+    const [first, ...rest] = orders[0];
+    if (!isNew) cases.add('order in a box that was saved', [assign, { ...crop, zoom: 3 }], [...start, ...rest, first === assign ? { ...value, value: 'y' } : first]);
+  }
   // An operation that is refused comes first, wherever it stands.
   cases.add('refused operation', [set(root, name), { op: 'remove_spread', spread: 'no_such_spread' }]);
   // A refused batch is no step.

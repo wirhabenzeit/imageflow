@@ -16,6 +16,8 @@ struct CommandRun {
     private var references = Record()
     private var reflow = false
     private var written: [ParameterAddress] = []
+    /// Sheets that were saved with their keys in the order in which the commands wrote them (`checked`).
+    private var unordered = Set<ExactString>()
 
     init(_ book: LiveBook, random: RandomBytes, originals: [ExactString: PhotoOriginal] = [:]) {
         start = book; self.book = book; self.random = random; self.originals = originals
@@ -138,10 +140,22 @@ struct CommandRun {
     private mutating func noteWritten(_ address: ParameterAddress) { if !written.contains(address) { written.append(address) } }
     /// Puts a changed sheet back in its place, once it is checked.
     mutating func save(_ sheet: JObject, as located: Located) throws {
-        if located.isCover { replace(located, with: Sheet(cover: Record(try BookSchema.parseCover(sheet)))) }
-        else { replace(located, with: try Sheet(spread: Record(try BookSchema.parseSpread(sheet)), template)) }
+        if located.isCover {
+            unordered.insert(coverID)
+            replace(located, with: Sheet(cover: ordered(try BookSchema.parseCover(sheet), as: sheet)))
+        } else { replace(located, with: try checked(sheet)) }
     }
-    mutating func save(_ sheet: JObject, asSpreadAt position: Int) throws { book.spreads[position] = try Sheet(spread: Record(try BookSchema.parseSpread(sheet)), template) }
+    mutating func save(_ sheet: JObject, asSpreadAt position: Int) throws { book.spreads[position] = try checked(sheet) }
+    /// The spread, once it is checked. Until the batch ends its keys stay in the order they were written in, as in
+    /// TypeScript: of several reserved keys the first one is named.
+    private mutating func checked(_ spread: JObject) throws -> Sheet {
+        let sheet = try Sheet(spread: ordered(try BookSchema.parseSpread(spread), as: spread), template)
+        unordered.insert(sheet.id)
+        return sheet
+    }
+    private func ordered(_ parsed: JObject, as written: JObject) -> Record {
+        Record(BookSchema.inWrittenOrder(.object(parsed), .object(written)).object ?? parsed)
+    }
     mutating func save(cover sheet: Sheet) { cover = sheet }
     /// Puts a sheet that is checked already in the place of another.
     mutating func replace(_ located: Located, with sheet: Sheet) {
@@ -167,16 +181,14 @@ struct CommandRun {
         if let name { references.set(name, .text(id)) }
         let spread = state.shallowCopy()
         spread["id"] = .string(id.text)
-        book.spreads.insert(try Sheet(spread: Record(try BookSchema.parseSpread(spread)), template), at: position)
+        book.spreads.insert(try checked(spread), at: position)
         created.append(id)
         return id
     }
     mutating func removeSpread(at position: Int) -> Sheet { book.spreads.remove(at: position) }
 
-    /// Puts back the list of photos, texts or files, once it is checked. Undo and Redo know by themselves which entries a
-    /// batch took out.
-    mutating func save(photos: JObject) throws { book.photos = PhotoTable(try BookSchema.parsePhotos(.object(photos))) }
-    /// The same for a table made of the book's own, whose new entries are checked already.
+    /// Puts back the list of photos, texts or files. Undo and Redo know by themselves which entries a batch took out. Texts
+    /// and files are checked; the table of photos is made of the book's own, and its new entries are checked already.
     mutating func save(photos: PhotoTable) { book.photos = photos }
     mutating func save(texts: JObject) throws { book.texts = Section(book.texts.key, .record(Record(try BookSchema.parseTexts(texts)))) }
     mutating func save(files: JObject) throws { book.files = Section(book.files.key, .record(Record(try BookSchema.parseFiles(files)))) }
@@ -199,12 +211,19 @@ struct CommandRun {
 
     // MARK: The end
 
-    /// The edit as a whole. Sheets that ended as they began are the old ones again.
-    fileprivate mutating func settle() {
+    /// The edit as a whole, with the keys of its sheets in the order of the schema. Sheets that ended as they began are the
+    /// old ones again.
+    fileprivate mutating func settle() throws {
+        if let sheet = book.cover, sheet !== start.cover, unordered.contains(coverID) { book.cover = Sheet(cover: Record(try BookSchema.parseCover(sheet.record.object))) }
+        for (position, sheet) in book.spreads.enumerated() where unordered.contains(sheet.id) {
+            book.spreads[position] = try Sheet(spread: Record(try BookSchema.parseSpread(sheet.record.object)), template)
+        }
         let former = Dictionary(start.spreads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (position, sheet) in book.spreads.enumerated() {
             if let old = former[sheet.id], old !== sheet, old.record == sheet.record { book.spreads[position] = old }
         }
+    }
+    private mutating func settleCover() {
         // `storedCover`: a cover that is as the saved one is completed, in the format there was or in the new one, is not saved.
         func isSame(_ a: Sheet?, _ b: Sheet?) -> Bool { a === b || JSON.equal((a?.record.object).map { .object($0) }, (b?.record.object).map { .object($0) }) }
         if !isSame(cover, startCover) && !isSame(cover, book.context.completed(start.cover)) { book.cover = cover }
@@ -225,8 +244,9 @@ struct CommandRun {
         if start.cover == nil { try checkCover() }
     }
     mutating func finished(makeID: () -> String) throws -> LiveEdit {
-        settle()
+        settleCover()
         try checkReservedKeys()
+        try settle()
         if book.id == nil && !book.hasSameProject(as: start) { book.id = ExactString(makeID()) }
         let change = LiveChange(from: start, to: book, written: written)
         let spreads = Set(affected), removesSources = SourceMembership(removedBetween: start, and: book) != SourceMembership()
