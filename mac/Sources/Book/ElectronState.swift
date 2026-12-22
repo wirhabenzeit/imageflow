@@ -21,10 +21,10 @@ struct ElectronState: Sendable {
     /// Names the 1.0 state that was taken over. Without it, state that is lost here later would come back from 1.0 as it
     /// was then: with an old sync base, and with approvals the user has taken back since.
     private var marker: String { locations.books.path + "/taken-over/" + key }
-    var isTaken: Bool { access(marker, F_OK) == 0 }
+    var isTaken: Bool { get throws { try BookFiles.allows(marker, F_OK) } }
 
     func noteTaken() throws {
-        guard !isTaken else { return }
+        guard try !isTaken else { return }
         try BookClaim.put(Data(), locations.books.path, "taken-over/" + key)
     }
 
@@ -67,8 +67,8 @@ struct ElectronState: Sendable {
         let info = try BookFiles.info(folder, following: true)
         // Before ADR 0010 the lock was in the book.
         let places = [state?.path, folder + "/.imageflow"].compactMap { $0 }.flatMap { [$0 + "/writer.lock", $0 + "/writer-lock-acquire/owner.json"] }
-        return places.contains { path in
-            guard let bytes = try? BookFiles.read(path, maximum: 2048), let owner = JSONObject(bytes), let token = owner.string("token"),
+        return try places.contains { path in
+            guard let bytes = try BookFiles.answer({ try BookFiles.read(path, maximum: 2048) }), let owner = JSONObject(bytes), let token = owner.string("token"),
                   let pid = owner.integer("pid").flatMap(Int32.init(exactly:)), pid > 0 else { return false }
             guard let endpoint = owner.string("endpoint") else { return Self.isRunning(pid, since: path) }
             if let directory = owner.object("directory"),

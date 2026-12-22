@@ -523,6 +523,10 @@ The questions of `session.question` are about which book a folder is; none was n
   place* between the last look (its inode, right before) and the rename is lost.
 - `exchangedata`, which HFS+ also has, must not be used: with another program replacing the file at the same time it hung in the system (macOS 27.3).
   The process could not be killed, and no disk image could be made or ejected any more.
+- A call of the system that is interrupted (`EINTR`) or finds the file busy (`EAGAIN`) is made again, up to ten times within a quarter of a second
+  (`BookFiles.call`). The store itself says `EAGAIN` when a file was written to or replaced while it was read, and reads it again. If that does not
+  help, the file cannot be read *now*: that is never taken for "it is gone", for its contents or for the end of a folder. The save fails, is taken back and is
+  made again after 2 s. A rename that was made although the system says it was interrupted is not made twice. A flush is never replaced by a weaker one for this.
 - Files and folders are flushed with `F_FULLFSYNC`. A power loss is covered as far as the disk honours it; tests cover killed processes only.
 
 The rules may run in an engine that hangs. A call that has not answered after 30 s (`rulesPatience`) is given up, at once when its
@@ -648,7 +652,7 @@ What cannot be made right:
 ### Tests
 
 `BookTests` (`swift test --package-path mac --filter BookTests`) stops a save at each step and opens what is on disk then. The tests of the
-session's own saves move the time themselves (`ManualClock`) and hold a save at any step (`Gate`). With
+session's own saves move the time themselves (`ManualClock`) and hold a save at any step (`Gate`). `BookFiles.fault` fails single calls of the system. With
 `IMAGEFLOW_REAL_BOOK=<book>` it also times a copy of that book. `IMAGEFLOW_BOOK_TEST_FOLDER=<folder>` puts the books
 elsewhere, to run it on another kind of volume (exFAT, FAT32, HFS+, case-sensitive APFS); the state stays on the startup disk. Some tests make a
 small disk image with `hdiutil`, and are skipped where that fails or hangs. `IMAGEFLOW_BOOK_STRESS=<number>` is how many times another program writes a file beside constant

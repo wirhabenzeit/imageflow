@@ -16,7 +16,7 @@ struct BookCopy {
         if let source, (parent + "/").hasPrefix(source + "/") { throw BookError.invalidChange("A book cannot be copied into itself.") }
         guard try BookFiles.infoIfPresent(target) == nil else { throw BookFiles.failure("Creating", target, EEXIST) }
         let id = BookFiles.newName(), staged = parent + "/" + Self.prefix + BookFiles.newName()
-        guard mkdir(staged, 0o755) == 0 else { throw BookFiles.failure("Creating", target) }
+        try BookFiles.makeNewFolder(staged, mode: 0o755)
         var state: StateFolder?
         do {
             let (made, lock) = try BookClaim.begin(id, at: target, in: staged, approvals: approvals, locations)
@@ -45,14 +45,32 @@ struct BookCopy {
         }
     }
 
+    /// A copy that is interrupted begins again, a few times.
+    private func copyFile(_ from: String, _ to: String) throws {
+        var problem: Error?
+        let isCopied = BookFiles.call(.write, to) {
+            do {
+                try FileManager.default.copyItem(atPath: from, toPath: to)
+                return true
+            } catch {
+                problem = error
+                let isTransient = BookFiles.isTransient(error)
+                if isTransient { unlink(to) }
+                errno = isTransient ? EAGAIN : EIO
+                return false
+            }
+        }
+        if !isCopied { throw problem ?? BookFiles.failure("Copying", from) }
+    }
+
     private func copy(_ folder: String, _ target: String) throws {
         for name in try BookFiles.names(in: folder) where !BookPath.ignores(name) {
             let (from, to) = (folder + "/" + name, target + "/" + name)
             if BookFiles.isDirectory(try BookFiles.info(from)) {
-                guard mkdir(to, 0o755) == 0 else { throw BookFiles.failure("Creating", to) }
+                try BookFiles.makeNewFolder(to, mode: 0o755)
                 try copy(from, to)
             } else {
-                try FileManager.default.copyItem(atPath: from, toPath: to)
+                try copyFile(from, to)
             }
         }
     }

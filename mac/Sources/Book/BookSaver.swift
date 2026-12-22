@@ -121,13 +121,13 @@ struct BookSaver: Sendable {
                 if let trouble = trouble as? BookError, case .saveInterrupted = trouble { throw trouble }
                 throw BookError.saveInterrupted(trouble.localizedDescription)
             }
-            for file in files { unlink(file.slot) }
+            for file in files { BookFiles.remove(file.slot) }
             throw error
         }
         // What was moved aside gets a name that is swept, as nothing says any more whose it is once the record is gone.
         for index in files.indices where files[index].slot == at(BookPath.aside(files[index].change.path)) {
             let slot = at(BookPath.staging())
-            if rename(files[index].slot, slot) == 0 { files[index].slot = slot }
+            if BookFiles.move(files[index].slot, slot) == 0 { files[index].slot = slot }
         }
         // The new book is in place. A record that cannot be removed only says so again to the next open.
         try? record?.forget()
@@ -144,7 +144,7 @@ struct BookSaver: Sendable {
                 }
                 try? syncFolders(of: [files[index]])
             }
-            unlink(files[index].slot)
+            BookFiles.remove(files[index].slot)
             if files[index].moved && files[index].change.after == nil { removeEmptyFolders(of: path) }
         }
         if let trouble { throw trouble }
@@ -163,7 +163,7 @@ struct BookSaver: Sendable {
         let bytes = try held.read(maximum: BookPath.maximumSize(change.path))
         guard bytes != before else { return }
         // So that `back` puts their version in place, not the one before it.
-        unlink(file.slot)
+        BookFiles.remove(file.slot)
         file.slot = at(BookPath.staging())
         try BookFiles.writeDurably(bytes, to: file.slot, mode: mode(of: change.path))
         throw BookError.changedOutside([change.path])
@@ -225,14 +225,15 @@ struct BookSaver: Sendable {
             let old = at(BookPath.staging())
             try BookFiles.writeDurably(before, to: old, mode: mode(of: change.path))
             do {
-                file.held = HeldFile(target)
+                file.held = try HeldFile(target)
                 guard try read(target, as: change.path) == before else { throw BookError.changedOutside([change.path]) }
                 try probe(.looked(change.path))
                 // The very last thing: from here to the rename is the time in which a write can be lost.
                 guard try file.held?.isAt(target) != false else { throw BookError.changedOutside([change.path]) }
-                guard rename(file.slot, target) == 0 else { throw BookFiles.failure("Replacing", target) }
+                let code = BookFiles.move(file.slot, target)
+                guard code == 0 else { throw BookFiles.failure("Replacing", target, code) }
             } catch {
-                unlink(old)
+                BookFiles.remove(old)
                 throw error
             }
             (file.moved, file.slot) = (true, old)
@@ -256,8 +257,11 @@ struct BookSaver: Sendable {
             if (try? exclusiveRename(aside, target)) != true {
                 // Without a file at its place the record stays, and the next save or opening brings the old one back.
                 guard (try? BookFiles.infoIfPresent(target)) != nil else { throw BookError.saveInterrupted(error.localizedDescription) }
-                _ = keep(aside, as: path, unless: known)
-                unlink(aside)
+                // If it cannot be kept it stays aside, and the next save or opening sees to it.
+                do {
+                    _ = try keep(aside, as: path, unless: known)
+                    BookFiles.remove(aside)
+                } catch {}
             }
             throw error
         }
@@ -269,8 +273,8 @@ struct BookSaver: Sendable {
         let aside = at(BookPath.aside(path))
         guard try BookFiles.infoIfPresent(aside) != nil else { return nil }
         if try exclusiveRename(aside, at(path)) { return nil }
-        let place = keep(aside, as: path, unless: known)
-        unlink(aside)
+        let place = try keep(aside, as: path, unless: known)
+        BookFiles.remove(aside)
         return place
     }
 
@@ -314,7 +318,8 @@ struct BookSaver: Sendable {
         } else {
             try probe(.returned(change.path))
             if try read(target, as: change.path) == change.after {
-                guard rename(file.slot, target) == 0 else { throw BookFiles.failure("Restoring", target) }
+                let code = BookFiles.move(file.slot, target)
+                guard code == 0 else { throw BookFiles.failure("Restoring", target, code) }
             }
         }
         file.moved = false
@@ -323,15 +328,18 @@ struct BookSaver: Sendable {
     /// The staging file may hold the only copy of what another program wrote: gives it a name that is never swept.
     private func lost(_ file: Exchange, _ error: Error) -> BookError {
         let known = [file.change.before, file.change.after].map { $0.map(BookFiles.digest) }
-        let place = keep(file.slot, as: file.change.path, unless: known)
+        let place = try? keep(file.slot, as: file.change.path, unless: known)
         return .saveInterrupted(error.localizedDescription + (place.map { " \(file.change.path) as it was found is kept in \($0.lastPathComponent)." } ?? ""))
     }
 
-    private func keep(_ slot: String, as path: String, unless known: [String?]) -> URL? {
-        guard (try? BookFiles.info(slot)) != nil else { return nil }
+    /// Returns where it is kept; nil when nothing is there, or only what is known. Throws when that is not certain and it could not be
+    /// kept: then it must stay where it is.
+    private func keep(_ slot: String, as path: String, unless known: [String?]) throws -> URL? {
+        guard try BookFiles.infoIfPresent(slot) != nil else { return nil }
         if let bytes = try? read(slot, as: path), known.contains(BookFiles.digest(bytes)) { return nil }
-        let kept = at(BookPath.kept())
-        return rename(slot, kept) == 0 ? URL(fileURLWithPath: kept) : nil
+        let kept = at(BookPath.kept()), code = BookFiles.move(slot, kept)
+        guard code == 0 else { throw BookFiles.failure("Keeping", slot, code) }
+        return URL(fileURLWithPath: kept)
     }
 
     private static let unsupported = [ENOTSUP, EOPNOTSUPP, EINVAL, ENOSYS]
@@ -339,18 +347,20 @@ struct BookSaver: Sendable {
     /// Exchanges two files at one instant. 0, or the error. Not with `exchangedata` where there is no `RENAME_SWAP`: HFS+ has it, but
     /// when another program replaces the file at the same time it can hang in the system, and the process then cannot even be killed.
     static func exchange(_ one: String, _ other: String) -> Int32 {
-        renamex_np(one, other, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
+        BookFiles.move(one, other, UInt32(RENAME_SWAP))
     }
 
     /// False when `target` exists, or `source` does not.
     func exclusiveRename(_ source: String, _ target: String) throws -> Bool {
         if way != .replace {
-            if renamex_np(source, target, UInt32(RENAME_EXCL)) == 0 { return true }
-            if errno == EEXIST || errno == ENOENT { return false }
-            guard Self.unsupported.contains(errno) else { throw BookFiles.failure("Replacing", target) }
+            let code = BookFiles.move(source, target, UInt32(RENAME_EXCL))
+            if code == 0 { return true }
+            if code == EEXIST || code == ENOENT { return false }
+            guard Self.unsupported.contains(code) else { throw BookFiles.failure("Replacing", target, code) }
         }
         guard try BookFiles.infoIfPresent(target) == nil, try BookFiles.infoIfPresent(source) != nil else { return false }
-        guard rename(source, target) == 0 else { throw BookFiles.failure("Replacing", target) }
+        let code = BookFiles.move(source, target)
+        guard code == 0 else { throw BookFiles.failure("Replacing", target, code) }
         return true
     }
 
@@ -375,7 +385,7 @@ struct BookSaver: Sendable {
         var folder = self.folder
         for name in path.split(separator: "/").dropLast() {
             folder += "/" + name
-            if mkdir(folder, 0o755) != 0 && errno != EEXIST { throw BookFiles.failure("Creating", folder) }
+            try BookFiles.makeFolder(folder, mode: 0o755)
             guard BookFiles.isDirectory(try BookFiles.info(folder)) else { throw BookFiles.failure("Opening", folder, ENOTDIR) }
         }
     }
@@ -395,7 +405,7 @@ struct BookSaver: Sendable {
             for file in pending.files {
                 if let place = try endAside(file.path, unless: [file.before, file.after]) { notices.append(.kept(path: file.path, at: place)) }
                 // The save died between an exchange and the look at what came out.
-                if let slot = file.slot, let place = keep(at(slot), as: file.path, unless: [file.before, file.after]) {
+                if let slot = file.slot, let place = try keep(at(slot), as: file.path, unless: [file.before, file.after]) {
                     notices.append(.kept(path: file.path, at: place))
                 }
             }
@@ -441,7 +451,7 @@ struct BookSaver: Sendable {
 
     func sweep() throws {
         for name in try BookFiles.names(in: folder) where BookPath.isStaging(name) {
-            if let info = try? BookFiles.info(at(name)), !BookFiles.isDirectory(info) { unlink(at(name)) }
+            if let info = try? BookFiles.info(at(name)), !BookFiles.isDirectory(info) { BookFiles.remove(at(name)) }
         }
     }
 }
@@ -451,18 +461,19 @@ final class HeldFile: @unchecked Sendable {
     private let file: Int32
     private let path: String
 
-    /// nil for a link, which is not the file itself.
-    init?(_ path: String) {
+    /// nil for a link, which is not the file itself, and where nothing is. Any other error is one: without the open file, a write
+    /// into the displaced one would go unseen.
+    init?(_ path: String) throws {
         self.path = path
-        file = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        if file < 0 { return nil }
+        do { file = try BookFiles.opened(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) } catch let error as NSError where BookFiles.isMissing(error) || error.code == Int(ELOOP) {
+            return nil
+        }
     }
-    deinit { if file >= 0 { Darwin.close(file) } }
+    deinit { Darwin.close(file) }
 
     /// Whether the name still leads to it.
     func isAt(_ path: String) throws -> Bool {
-        var info = stat()
-        guard fstat(file, &info) == 0 else { throw BookFiles.failure("Reading", path) }
+        let info = try BookFiles.info(of: file, path)
         guard let now = try BookFiles.infoIfPresent(path) else { return false }
         return now.st_ino == info.st_ino
     }

@@ -403,6 +403,253 @@ final class BookSafetyTests: BookTestCase {
         await session.close()
     }
 
+    // MARK: - Calls that did not come through
+
+    /// How often a call is made before its error counts.
+    private static let tries = 10
+    private static let codes = [EINTR, EAGAIN]
+    private func ways() throws -> [BookSaver.Way] { try BookSaver.Way.allCases.filter { try $0 != .exchange || exchanges(work) } }
+    /// Whether an event says that something is wrong with the book.
+    private static func isBad(_ event: BookEvent) -> Bool {
+        switch event {
+        case .saveFailed, .failed, .missing, .conflict: return true
+        default: return false
+        }
+    }
+
+    /// Another program puts a file in place of the one that is being read, which changes the time stamp of the old one.
+    func testAFileThatIsReplacedWhileItIsReadIsReadAgain() async throws {
+        for way in try ways() {
+            let folder = try makeBook("\(way).imageflow"), book = try await opened(folder), session = book.session
+            await session.setWay(way)
+            let next = Box<String?>(nil), file = folder.appendingPathComponent("texts/intro.md")
+            try await BookFiles.$fault.withValue({ call, path in
+                guard call == .read, path == file.path, let text = next.value else { return nil }
+                next.value = nil
+                do { try Data(text.utf8).write(to: file, options: .atomic) } catch { XCTFail("\(error)") }
+                return nil
+            }) {
+                try await edit(session, ["texts/intro.md": "Mine"])
+                next.value = "Hello\n"
+                try await session.save()
+                XCTAssertNil(next.value)
+                XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
+
+                next.value = "Taken in"
+                await session.checkOutside()
+                let state = await session.current
+                XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Taken in".utf8))
+                XCTAssertEqual(book.events.all.filter { Self.isBad($0) }, [])
+
+                try await edit(session, ["texts/intro.md": "Mine again"])
+                next.value = "Theirs"
+                await assertThrows(.unresolvedConflict(["texts/intro.md"])) { try await session.save() }
+                XCTAssertEqual(text(folder, "texts/intro.md"), "Theirs")
+            }
+            await session.abandon()
+        }
+    }
+
+    /// Each call fails twice, for each file, and then does what it should.
+    func testACallThatIsInterruptedIsMadeAgain() async throws {
+        for way in try ways() {
+            for code in Self.codes {
+                let folder = try makeBook("\(way) \(code).imageflow"), failed = Box<[String: Int]>([:]), made = Box<Set<BookFiles.Call>>([])
+                try await BookFiles.$fault.withValue({ call, path in
+                    made.value.insert(call)
+                    let key = "\(call) \(path)", count = failed.value[key] ?? 0
+                    failed.value[key] = count + 1
+                    return count < 2 ? code : nil
+                }) {
+                    let book = try await opened(folder), session = book.session
+                    await session.setWay(way)
+                    try await edit(session, ["texts/intro.md": "Mine"])
+                    try await session.save()
+                    try await edit(session, ["texts/new/one.md": "New", "texts/old.md": nil, "project.json": Self.project("After")])
+                    let saved = try await session.save()
+                    try write("Theirs", folder, "texts/intro.md")
+                    failed.value = [:]
+                    await session.checkOutside()
+                    let state = await session.current
+                    XCTAssertNotEqual(state.snapshot.revision, saved)
+                    XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Theirs".utf8))
+                    XCTAssertEqual(try BookDisk.read(folder).documents, state.snapshot.documents)
+                    XCTAssertEqual(book.events.all.filter { Self.isBad($0) }, [])
+                    let answer = try await closes(session)
+                    XCTAssertEqual(answer, .closed)
+                }
+                XCTAssertEqual(made.value, [.open, .look, .read, .write, .flush, .rename, .remove, .list, .lock])
+                XCTAssertEqual(try contents(folder).keys.filter { $0.contains(".tmp") }, [])
+                XCTAssertNil(text(folder, "texts/old.md"))
+                XCTAssertEqual(text(folder, "texts/new/one.md"), "New")
+            }
+        }
+    }
+
+    /// The system says that a rename was interrupted, and has made it. Made again, an exchange would bring the old file back.
+    func testARenameThatWasMadeAllTheSameIsNotMadeAgain() async throws {
+        for way in try ways() where way != .replace {
+            let folder = try makeBook("\(way).imageflow"), session = try await open(folder), made = Box(0)
+            await session.setWay(way)
+            try await edit(session, ["texts/intro.md": "Mine"])
+            let file = folder.path + "/texts/intro.md", aside = folder.path + "/" + BookPath.aside("texts/intro.md")
+            try await BookFiles.$fault.withValue({ call, path in
+                guard call == .rename, made.value == 0, path == (way == .aside ? aside : file) else { return nil }
+                made.value += 1
+                if way == .aside {
+                    XCTAssertEqual(rename(file, aside), 0)
+                } else {
+                    let staged = (try? BookFiles.names(in: folder.path).filter(BookPath.isStaging)) ?? []
+                    XCTAssertEqual(staged.count, 1)
+                    XCTAssertEqual(renamex_np(folder.path + "/" + (staged.first ?? ""), file, UInt32(RENAME_SWAP)), 0)
+                }
+                return EINTR
+            }) { _ = try await session.save() }
+            XCTAssertEqual(made.value, 1)
+            XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
+            XCTAssertEqual(try contents(folder).keys.filter { $0.contains(".tmp") }, [])
+            await session.close()
+        }
+    }
+
+    /// A file that cannot be read for longer is not gone, not changed and not empty. The save fails and is made again later.
+    func testAFileThatCannotBeReadNowIsSavedLater() async throws {
+        for code in Self.codes {
+            let folder = try makeBook("\(code).imageflow"), book = try await opened(folder), session = book.session
+            let isBusy = Box(false)
+            try await BookFiles.$fault.withValue({ call, path in isBusy.value && call == .read && path.hasSuffix("/texts/intro.md") ? code : nil }) {
+                try await edit(session, ["texts/intro.md": "Mine"])
+                isBusy.value = true
+                book.clock.advance(0.3)
+                let event = try await book.events.first { Self.isBad($0) }
+                guard case .saveFailed(.saveFailed) = event else { return XCTFail("\(event)") }
+                var state = await session.current
+                XCTAssertTrue(state.durability.hasUnsavedEdits)
+                XCTAssertNil(state.outsideChange)
+                XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
+                XCTAssertEqual(try contents(folder).keys.filter { $0.contains(".tmp") }, [])
+
+                isBusy.value = false
+                try await book.clock.sleeper(for: 2)
+                book.clock.advance(2)
+                let saved = state.snapshot.revision
+                _ = try await book.states.first { $0.durable == saved && !$0.hasUnsavedEdits }
+                XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
+
+                // The same of a look: the book stays as it is, and the next look finds what there is.
+                try write("Theirs", folder, "texts/intro.md")
+                isBusy.value = true
+                await session.checkOutside()
+                state = await session.current
+                XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Mine".utf8))
+                isBusy.value = false
+                await session.checkOutside()
+                state = await session.current
+                XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Theirs".utf8))
+                XCTAssertEqual(book.events.all.filter { if case .missing = $0 { return true } else { return false } }, [])
+            }
+            let answer = try await closes(session)
+            XCTAssertEqual(answer, .closed)
+        }
+    }
+
+    /// Nothing can be asked for a while, as of a disk that is about to go or come. The book is not `missing` by that.
+    func testABookThatCannotBeLookedAtNowIsNotMissing() async throws {
+        let folder = try makeBook(), book = try await opened(folder), session = book.session, isBusy = Box(false)
+        try await BookFiles.$fault.withValue({ _, path in isBusy.value && (path == "the book" || path.hasPrefix(folder.path)) ? EAGAIN : nil }) {
+            try await edit(session, ["texts/intro.md": "Mine"])
+            isBusy.value = true
+            guard case .saveFailed? = await error({ try await session.save() }) else { return XCTFail("not a failed save") }
+            await session.checkOutside()
+            do {
+                _ = try await session.rescue(to: work.appendingPathComponent("Rescue.imageflow"))
+                XCTFail("rescued as if it were gone")
+            } catch { XCTAssertTrue(BookFiles.isTransient(error), "\(error)") }
+            XCTAssertNil(text(work, "Rescue.imageflow/project.json"))
+            isBusy.value = false
+            try await session.save()
+        }
+        XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
+        XCTAssertEqual(book.events.all.filter { if case .missing = $0 { return true } else { return false } }, [])
+        let answer = try await closes(session)
+        XCTAssertEqual(answer, .closed)
+    }
+
+    /// The only copy of what another program wrote stays where it is until it can be given a name of its own.
+    func testAVersionThatCannotBeKeptNowIsNotRemoved() async throws {
+        let folder = try makeBook()
+        try await change(folder, "Mine")
+        let state = try XCTUnwrap(try StateFolder(existing: BookClaim.url(Self.id, locations)))
+        let aside = BookPath.aside("texts/intro.md")
+        try write("Theirs", folder, aside)
+        let change = FileChange(path: "texts/intro.md", before: Data("Mine".utf8), after: Data("Newer".utf8))
+        _ = try PendingSave.publish([change], slots: [:], state: state)
+        let saver = BookSaver(folder: folder.path, state: state)
+        try BookFiles.$fault.withValue({ call, path in call == .rename && path.contains("-kept-") ? EINTR : nil }) {
+            XCTAssertThrowsError(try saver.recover())
+        }
+        XCTAssertEqual(text(folder, aside), "Theirs")
+        let notices = try saver.recover()
+        guard case .kept(path: "texts/intro.md", at: let place)? = notices.first else { return XCTFail("\(notices)") }
+        XCTAssertEqual(try Data(contentsOf: place), Data("Theirs".utf8))
+        XCTAssertEqual(text(folder, "texts/intro.md"), "Newer")
+    }
+
+    /// Nothing that asks whether something is there takes such an error for a no.
+    func testAnErrorThatSaysNothingIsNoAnswer() async throws {
+        let folder = try makeBook(), handle = try FolderHandle(folder), identity = try FolderIdentity(folder.path)
+        let electron = try ElectronState(folder.path, locations)
+        for code in Self.codes {
+            func fails(_ calls: Set<BookFiles.Call>, _ what: String, _ body: () throws -> Void) throws {
+                try BookFiles.$fault.withValue({ call, _ in calls.contains(call) ? code : nil }) {
+                    XCTAssertThrowsError(try body(), what) { XCTAssertTrue(BookFiles.isTransient($0), "\(what): \($0)") }
+                }
+            }
+            try fails([.look], "a file") { _ = try BookFiles.infoIfPresent(folder.path + "/project.json") }
+            try fails([.look], "permission") { try BookFiles.checkWritable(folder.path) }
+            try fails([.look], "the open folder") { _ = try handle.currentURL() }
+            try fails([.look], "a folder seen before") { _ = try identity.place(lastSeen: folder.path) }
+            try fails([.look], "what was taken over") { _ = try electron.isTaken }
+            try fails([.list], "names") { _ = try BookFiles.names(in: folder.path + "/texts") }
+            try fails([.open], "names of a folder") { _ = try BookFiles.names(in: folder.path + "/texts") }
+            try fails([.open], "a file to hold") { _ = try HeldFile(folder.path + "/project.json") }
+            try fails([.lock], "a lock") { _ = try FileLock(folder.path + "/lock") }
+            try BookFiles.$fault.withValue({ call, _ in call == .list ? code : nil }) {
+                XCTAssertThrowsError(try BookDisk.read(folder)) { error in
+                    guard case .unreadable? = error as? BookError else { return XCTFail("\(error)") }
+                }
+            }
+        }
+        // The lock of 1.0 may be one that is held.
+        let lock = folder.path + "/.imageflow/writer.lock"
+        try FileManager.default.createDirectory(atPath: folder.path + "/.imageflow", withIntermediateDirectories: true)
+        try write("{}", folder, ".imageflow/writer.lock")
+        try BookFiles.$fault.withValue({ call, path in call == .read && path == lock ? EAGAIN : nil }) {
+            XCTAssertThrowsError(try electron.isOpen(folder.path))
+        }
+    }
+
+    /// An error that lasts longer than the tries, just where less would do: a flush that does not reach the disk, a displaced file that is not watched.
+    func testNothingLessIsDoneInstead() async throws {
+        for (way, call, name, passes) in [(nil, BookFiles.Call.flush, ".tmp", 0), (BookSaver.Way.replace, .open, "/texts/intro.md", 1)] {
+            let folder = try makeBook("\(call).imageflow"), session = try await open(folder), count = Box(0)
+            await session.setWay(way)
+            try await edit(session, ["texts/intro.md": "Mine"])
+            await BookFiles.$fault.withValue({ made, path in
+                guard made == call, path.hasSuffix(name) else { return nil }
+                count.value += 1
+                return count.value > passes && count.value <= passes + Self.tries ? EINTR : nil
+            }) {
+                guard case .saveFailed? = await error({ try await session.save() }) else { return XCTFail("\(call): saved") }
+            }
+            XCTAssertEqual(count.value, passes + Self.tries, "\(call)")
+            XCTAssertEqual(text(folder, "texts/intro.md"), "Hello\n")
+            try await session.save()
+            XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
+            await session.close()
+        }
+    }
+
     /// Another program replaces a file again and again while it is saved without a pause. Each of its versions is seen by a save, or still there.
     /// `IMAGEFLOW_BOOK_STRESS` is how many it writes.
     func testNoOutsideWriteIsLostBesideConstantSaves() throws {
@@ -421,7 +668,7 @@ final class BookSafetyTests: BookTestCase {
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("texts"), withIntermediateDirectories: true)
         try write("start", folder, "texts/a.md")
         let seen = Box<Set<String>>([]), rounds = Box(0), stop = Box(false), problem = Box<Error?>(nil)
-        let ended = DispatchSemaphore(value: 0)
+        let ended = DispatchSemaphore(value: 0), unread = Box(0)
         Thread.detachNewThread {
             let saver = BookSaver(folder: folder.path, state: nil, way: way)
             while !stop.value {
@@ -429,7 +676,11 @@ final class BookSafetyTests: BookTestCase {
                     let before = try Data(contentsOf: URL(fileURLWithPath: path))
                     seen.value.insert(String(decoding: before, as: UTF8.self))
                     try saver.save([FileChange(path: "texts/a.md", before: before, after: Data("mine \(rounds.value)".utf8))])
-                } catch BookError.changedOutside {} catch {
+                } catch BookError.changedOutside {} catch where BookFiles.isTransient(error) {
+                    // Nothing was read, by this reader or by the save. Such a save is made again; it is no round in which theirs could be found.
+                    unread.value += 1
+                    continue
+                } catch {
                     problem.value = error
                     break
                 }
@@ -444,13 +695,17 @@ final class BookSafetyTests: BookTestCase {
             let theirs = "theirs \(number)"
             try write(theirs, folder, "texts/a.md")
             // The round that runs now may have read the file before; the next one has to find it.
-            let round = rounds.value
-            while !seen.value.contains(theirs) && rounds.value < round + 3 && problem.value == nil { usleep(100) }
+            let round = rounds.value, end = Date().addingTimeInterval(20)
+            while !seen.value.contains(theirs) && rounds.value < round + 3 && problem.value == nil {
+                usleep(100)
+                if Date() > end { problem.value = BookError.stillSaving }
+            }
             if !seen.value.contains(theirs) { lost.append(theirs) }
         }
         stop.value = true
         ended.wait()
         if let problem = problem.value { throw problem }
+        if unread.value > 0 { print("Saves that could not read the file and were made again: \(unread.value)") }
         return lost
     }
 }

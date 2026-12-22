@@ -88,7 +88,7 @@ struct BookClaim: Sendable {
                 // The book had none yet and another Mac gave it this one. Two Macs then agree.
                 let lock = try FileLock.writer(state)
                 let place = Self.url(found, locations)
-                guard renamex_np(state.path, place.path, UInt32(RENAME_EXCL)) == 0 else { throw BookFiles.failure("Renaming", state.path) }
+                try Self.move(state.path, place.path, RENAME_EXCL, "Renaming")
                 state = try StateFolder(existing: place)!
                 return try stay(state, home, lock)
             case .none, .gone: previous = known
@@ -163,7 +163,7 @@ struct BookClaim: Sendable {
     private func owner(of id: String, _ identity: FolderIdentity, _ electron: ElectronState) throws -> Owner {
         guard let state = try state(id) else { return try electronOwner(of: id, identity, electron) }
         guard let home = try BookHome.read(state) else { return .gone(state, nil) }
-        switch home.folder.place(lastSeen: home.path) {
+        switch try home.folder.place(lastSeen: home.path) {
         case .at(let path) where home.folder != identity && Self.isBook(path, id, home): return .at(URL(fileURLWithPath: path, isDirectory: true))
         case .at, .gone: return .gone(state, home)
         case .unknown(let connected): return .unfound(URL(fileURLWithPath: home.path, isDirectory: true), connected: connected, electronKey: nil)
@@ -184,12 +184,12 @@ struct BookClaim: Sendable {
         if let sync = try own.state?.sync(), sync.id ?? id == id { mine = sync.claim }
         var best: (claim: Int, owner: Owner) = (mine, .none)
         for name in try BookFiles.names(in: root.path).sorted() {
-            guard let other = FolderIdentity(electronKey: name), other != identity, let theirs = try? ElectronState(key: name, locations), !theirs.isTaken,
-                  let sync = try? theirs.state?.sync(), sync.claim > best.claim, sync.id == nil || sync.id == id else { continue }
-            switch other.place(lastSeen: nil) {
+            guard let other = FolderIdentity(electronKey: name), other != identity, let theirs = try BookFiles.answer({ try ElectronState(key: name, locations) }), try !theirs.isTaken,
+                  let sync = try BookFiles.answer({ try theirs.state?.sync() }) ?? nil, sync.claim > best.claim, sync.id == nil || sync.id == id else { continue }
+            switch try other.place(lastSeen: nil) {
             case .at(let path):
                 // Without an id in the record it is of the book that is there.
-                let there = BookFormat.id(of: try? BookDisk.manifest(BookPath.project, in: path))
+                let there = BookFormat.id(of: try BookFiles.answer { try BookDisk.manifest(BookPath.project, in: path) } ?? nil)
                 if there == id || there == nil && sync.id == id { best = (sync.claim, .at(URL(fileURLWithPath: path, isDirectory: true))) }
             case .unknown(let connected) where sync.id == id: best = (sync.claim, .unfound(nil, connected: connected, electronKey: name))
             case .unknown, .gone: continue
@@ -199,6 +199,11 @@ struct BookClaim: Sendable {
     }
 
     // MARK: - State folders
+
+    private static func move(_ source: String, _ target: String, _ flag: Int32, _ what: String) throws {
+        let code = BookFiles.move(source, target, UInt32(flag))
+        guard code == 0 else { throw BookFiles.failure(what, source, code) }
+    }
 
     /// Folders with this in their name are kept for the user's answer, or for the book folder they belong to.
     private static let aside = "-set-aside-"
@@ -212,7 +217,7 @@ struct BookClaim: Sendable {
     /// `reason` other than `aside`: what an answer of the user replaced. It is kept, and not offered again.
     private func putAside(_ state: StateFolder, _ reason: String = aside) throws -> String {
         let name = state.name.prefix(36) + reason + BookFiles.newName()
-        guard renamex_np(state.path, books + "/" + name, UInt32(RENAME_EXCL)) == 0 else { throw BookFiles.failure("Setting aside", state.path) }
+        try Self.move(state.path, books + "/" + name, RENAME_EXCL, "Setting aside")
         try BookFiles.syncDirectory(books)
         return String(name)
     }
@@ -221,7 +226,7 @@ struct BookClaim: Sendable {
     /// The folder has come back and nobody else has its id.
     private mutating func reclaim(_ own: StateFolder, _ id: String) throws -> Result {
         let home = try BookHome.read(own)!
-        guard renamex_np(own.path, books + "/" + id, UInt32(RENAME_EXCL)) == 0 else { throw BookFiles.failure("Renaming", own.path) }
+        try Self.move(own.path, books + "/" + id, RENAME_EXCL, "Renaming")
         return try stay(try state(id)!, home)
     }
 
@@ -236,7 +241,7 @@ struct BookClaim: Sendable {
             return home
         }
         try probe(.recorded)
-        if !electron.isTaken { try electron.noteTaken() }
+        if try !electron.isTaken { try electron.noteTaken() }
         let state = try state(id)!
         return try result(state, try FileLock.writer(state), try BookHome.read(state)!)
     }
@@ -244,12 +249,12 @@ struct BookClaim: Sendable {
     private func build(_ id: String, _ fill: (String) throws -> BookHome) throws {
         let staged = books + "/" + Self.building + id
         try? FileManager.default.removeItem(atPath: staged)
-        guard mkdir(staged, 0o700) == 0 else { throw BookFiles.failure("Creating", staged) }
+        try BookFiles.makeNewFolder(staged, mode: 0o700)
         do {
             // Its home last: without it the folder is nobody's.
             try fill(staged).write(staged)
             try BookFiles.syncDirectory(staged)
-            guard renamex_np(staged, books + "/" + id, UInt32(RENAME_EXCL)) == 0 else { throw BookFiles.failure("Creating", staged) }
+            try Self.move(staged, books + "/" + id, RENAME_EXCL, "Creating")
             try BookFiles.syncDirectory(books)
         } catch {
             try? FileManager.default.removeItem(atPath: staged)
@@ -261,7 +266,7 @@ struct BookClaim: Sendable {
     private func fill(_ staged: String, _ id: String, _ home: inout BookHome, from electron: ElectronState, own: StateFolder?) throws {
         home.electronKey = electron.key
         var files: [String: Data?] = [:]
-        if !electron.isTaken {
+        if try !electron.isTaken {
             files[Self.approvals] = try electron.approvals()
             files[Self.sources] = try electron.sources()
             files[Self.ledger] = try electron.ledger(of: folder)
@@ -286,7 +291,7 @@ struct BookClaim: Sendable {
 
     static func put(_ bytes: Data, _ folder: String, _ name: String) throws {
         let parent = ((folder + "/" + name) as NSString).deletingLastPathComponent
-        if mkdir(parent, 0o700) != 0 && errno != EEXIST { throw BookFiles.failure("Creating", parent) }
+        try BookFiles.makeFolder(parent, mode: 0o700)
         try BookFiles.writeDurably(bytes, to: folder + "/" + name)
         try BookFiles.syncDirectory(parent)
     }
@@ -327,13 +332,16 @@ struct BookClaim: Sendable {
             guard UUID(uuidString: name) != nil, let state = try? state(name), var home = try? BookHome.read(state), let staged = home.creating,
                   let lock = try? FileLock.writer(state) else { continue }
             defer { withExtendedLifetime(lock) {} }
-            if (try? FolderIdentity(staged)) == home.folder {
+            let there: FolderIdentity?
+            // Not known now; the next opening looks again.
+            do { there = try BookFiles.answer { try FolderIdentity(staged) } } catch { continue }
+            if there == home.folder {
                 guard (staged as NSString).lastPathComponent.hasPrefix(BookCopy.prefix) else { continue }
                 try? FileManager.default.removeItem(atPath: staged)
-                if access(staged, F_OK) != 0 { try FileManager.default.removeItem(atPath: state.path) }
+                if try BookFiles.infoIfPresent(staged) == nil { try FileManager.default.removeItem(atPath: state.path) }
                 continue
             }
-            switch home.folder.place(lastSeen: home.path) {
+            switch try home.folder.place(lastSeen: home.path) {
             case .at:
                 home.creating = nil
                 try home.write(state.path)
@@ -363,7 +371,7 @@ struct BookClaim: Sendable {
             home.assigned = false
             // The home first: under its old name it is still this folder's.
             try home.write(current.path)
-            guard renamex_np(current.path, books + "/" + id, UInt32(RENAME_EXCL)) == 0 else { throw BookFiles.failure("Renaming", current.path) }
+            try Self.move(current.path, books + "/" + id, RENAME_EXCL, "Renaming")
             try BookFiles.syncDirectory(books)
             return (try state(id)!, nil, home, [])
         case (.same, .moved), (.same, .restored), (.same, .displaced), (.same, .otherID): return try adopt(question, current, home)
@@ -377,7 +385,7 @@ struct BookClaim: Sendable {
         if try old.sync()?.unfinished == true { throw BookError.unfinishedSync }
         var home = try BookHome.read(old) ?? mine
         // Its disk may have been connected since the question was asked.
-        if case .moved = question.kind, case .at(let path) = home.folder.place(lastSeen: home.path), home.folder != mine.folder, Self.isBook(path, question.id, home) {
+        if case .moved = question.kind, case .at(let path) = try home.folder.place(lastSeen: home.path), home.folder != mine.folder, Self.isBook(path, question.id, home) {
             throw BookError.stillThere(URL(fileURLWithPath: path, isDirectory: true))
         }
         // The other folder that has the place now, unless it is this one.
@@ -397,7 +405,7 @@ struct BookClaim: Sendable {
         try home.write(old.path)
         if other != nil {
             // At one stroke, so that a crash leaves one of the two in place.
-            guard renamex_np(old.path, place, UInt32(RENAME_SWAP)) == 0 else { throw BookFiles.failure("Replacing", place) }
+            try Self.move(old.path, place, RENAME_SWAP, "Replacing")
         }
         if let replaced = other?.path == current.path ? try state(old.name) : current { _ = try putAside(replaced, Self.replaced) }
         try BookFiles.syncDirectory(books)
@@ -406,8 +414,8 @@ struct BookClaim: Sendable {
 
     /// The state of a book whose disk is not connected, and that was never open in this app.
     private func importState(_ id: String, _ electron: ElectronState) throws {
-        guard !electron.isTaken, let identity = FolderIdentity(electronKey: electron.key) else { throw BookError.nothingToAnswer }
-        if case .at(let path) = identity.place(lastSeen: nil) { throw BookError.stillThere(URL(fileURLWithPath: path, isDirectory: true)) }
+        guard try !electron.isTaken, let identity = FolderIdentity(electronKey: electron.key) else { throw BookError.nothingToAnswer }
+        if case .at(let path) = try identity.place(lastSeen: nil) { throw BookError.stillThere(URL(fileURLWithPath: path, isDirectory: true)) }
         try build(id) { staged in
             var home = BookHome(path: folder, folder: try FolderIdentity(folder))
             try fill(staged, id, &home, from: electron, own: nil)

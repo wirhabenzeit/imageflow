@@ -10,7 +10,7 @@ struct BookDisk: Sendable {
         for attempt in 1... {
             do { return try readOnce(folder.path) } catch {
                 let posix = error as NSError
-                let moving = posix.domain == NSPOSIXErrorDomain && [ENOENT, ENOTDIR, EAGAIN].contains(Int32(posix.code))
+                let moving = posix.domain == NSPOSIXErrorDomain && [ENOENT, ENOTDIR, EINTR, EAGAIN].contains(Int32(posix.code))
                 guard moving, attempt < 5 else {
                     if let error = error as? BookError { throw error }
                     throw BookError.unreadable(file: folder.lastPathComponent, reason: posix.localizedDescription)
@@ -26,7 +26,7 @@ struct BookDisk: Sendable {
         let before = try manifestStamps(root)
         for name in BookPath.manifests { disk.documents[name] = try manifest(name, in: root) }
         try walk(root, BookPath.texts) { path, info in
-            if BookFiles.isRegular(info) && info.st_size <= BookPath.maximumSize(path) && access(root + "/" + path, R_OK) == 0 {
+            if try BookFiles.isRegular(info) && info.st_size <= BookPath.maximumSize(path) && BookFiles.allows(root + "/" + path, R_OK) {
                 disk.documents[path] = try BookFiles.read(root + "/" + path, maximum: BookPath.maximumSize(path))
             } else {
                 disk.resources[path] = FileStamp(info)
@@ -34,7 +34,7 @@ struct BookDisk: Sendable {
         }
         for folder in BookPath.resourceFolders {
             try walk(root, folder) { path, info in
-                disk.resources[path] = FileStamp((try? BookFiles.info(root + "/" + path, following: true)) ?? info)
+                disk.resources[path] = FileStamp(try BookFiles.answer { try BookFiles.info(root + "/" + path, following: true) } ?? info)
             }
         }
         // The two manifests are of one moment.
@@ -63,13 +63,7 @@ struct BookDisk: Sendable {
     /// Every file under `folder`, without following links to folders.
     private static func walk(_ root: String, _ folder: String, _ found: (String, stat) throws -> Void) throws {
         guard let info = try BookFiles.infoIfPresent(root + "/" + folder), BookFiles.isDirectory(info) else { return }
-        guard let names = opendir(root + "/" + folder) else { throw BookFiles.failure("Reading", folder) }
-        defer { closedir(names) }
-        while let entry = readdir(names) {
-            let name = withUnsafePointer(to: &entry.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
-            }
-            if name == "." || name == ".." || BookPath.ignores(name) { continue }
+        for name in try BookFiles.entries(of: root + "/" + folder) where !BookPath.ignores(name) {
             let path = folder + "/" + name
             let info = try BookFiles.info(root + "/" + path)
             if BookFiles.isDirectory(info) { try walk(root, path, found) } else { try found(path, info) }

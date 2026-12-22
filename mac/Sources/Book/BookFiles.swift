@@ -22,9 +22,100 @@ enum BookFiles {
         return error.domain == NSPOSIXErrorDomain && (error.code == Int(ENOENT) || error.code == Int(ENOTDIR))
     }
 
+    // MARK: - Calls that did not come through
+
+    enum Call: Sendable { case open, look, read, write, flush, rename, remove, list, lock }
+
+    /// Tests fail a call here: what is returned is its error, and the system is not asked.
+    @TaskLocal static var fault: (@Sendable (Call, String) -> Int32?)?
+
+    /// Errors that say nothing of the file: neither that it is gone nor what it holds. Whoever takes an error for an answer asks this first.
+    static func isTransient(_ code: Int32) -> Bool { code == EINTR || code == EAGAIN }
+    static func isTransient(_ error: Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSPOSIXErrorDomain { return isTransient(Int32(truncatingIfNeeded: error.code)) }
+        return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map { isTransient($0) } ?? false
+    }
+
+    /// nil for an error, but not for one that says nothing.
+    static func answer<T>(_ body: () throws -> T) throws -> T? {
+        do { return try body() } catch where isTransient(error) { throw error } catch { return nil }
+    }
+
+    /// The waits between tries double from half a millisecond: a quarter of a second in all. What takes longer is for the next save.
+    private static let tries = 10
+    private static func wait(after attempt: Int) { usleep(500 << useconds_t(attempt)) }
+
+    /// Makes a call of the system, again while it is interrupted or the file is busy. When false, `errno` says why. `isDone` finds
+    /// that a call which may not be made twice was carried out all the same.
+    static func call(_ kind: Call, _ path: String, _ body: () -> Bool, isDone: () -> Bool = { false }) -> Bool {
+        var attempt = 0
+        while true {
+            var code: Int32 = 0
+            if let given = fault?(kind, path) { code = given } else {
+                if body() { return true }
+                code = errno
+            }
+            if isTransient(code) {
+                if isDone() { return true }
+                if attempt + 1 < tries {
+                    wait(after: attempt)
+                    attempt += 1
+                    continue
+                }
+            }
+            errno = code
+            return false
+        }
+    }
+
+    /// 0, or the error. `flags` as for `renamex_np`.
+    static func move(_ source: String, _ target: String, _ flags: UInt32 = 0) -> Int32 {
+        let file = (try? info(source))?.st_ino
+        // Made twice, an exchange would undo itself, and another rename would not find its file.
+        let isDone = { file != nil && (try? info(target))?.st_ino == file }
+        let isMoved = call(.rename, target, { (flags == 0 ? rename(source, target) : renamex_np(source, target, flags)) == 0 }, isDone: isDone)
+        return isMoved ? 0 : errno
+    }
+
+    /// True also when nothing was there.
+    @discardableResult
+    static func remove(_ path: String) -> Bool { call(.remove, path) { unlink(path) == 0 } || errno == ENOENT }
+
+    static func opened(_ path: String, _ flags: Int32, mode: mode_t = 0, _ what: String = "Opening") throws -> Int32 {
+        var file: Int32 = -1
+        guard call(.open, path, { file = open(path, flags | O_CLOEXEC, mode); return file >= 0 }) else { throw failure(what, path) }
+        return file
+    }
+
+    /// Makes a folder, unless there is one.
+    static func makeFolder(_ path: String, mode: mode_t) throws {
+        guard call(.write, path, { mkdir(path, mode) == 0 }) || errno == EEXIST else { throw failure("Creating", path) }
+    }
+
+    /// Makes a folder where nothing is.
+    static func makeNewFolder(_ path: String, mode: mode_t) throws {
+        guard call(.write, path, { mkdir(path, mode) == 0 }) else { throw failure("Creating", path) }
+    }
+
+    static func info(of file: Int32, _ path: String) throws -> stat {
+        var info = stat()
+        guard call(.look, path, { fstat(file, &info) == 0 }) else { throw failure("Reading", path) }
+        return info
+    }
+
+    /// Whether this process may do so with what is at `path`.
+    static func allows(_ path: String, _ mode: Int32) throws -> Bool {
+        if call(.look, path, { access(path, mode) == 0 }) { return true }
+        if isTransient(errno) { throw failure("Reading", path) }
+        return false
+    }
+
+    // MARK: - Looking
+
     static func info(_ path: String, following: Bool = false) throws -> stat {
         var info = stat()
-        guard (following ? stat(path, &info) : lstat(path, &info)) == 0 else { throw failure("Reading", path) }
+        guard call(.look, path, { (following ? stat(path, &info) : lstat(path, &info)) == 0 }) else { throw failure("Reading", path) }
         return info
     }
 
@@ -37,57 +128,83 @@ enum BookFiles {
     static func isDirectory(_ info: stat) -> Bool { info.st_mode & S_IFMT == S_IFDIR }
 
     static func realPath(_ path: String) throws -> String {
-        guard let resolved = realpath(path, nil) else { throw failure("Finding", path) }
+        var found: UnsafeMutablePointer<CChar>?
+        guard call(.look, path, { found = realpath(path, nil); return found != nil }), let resolved = found else { throw failure("Finding", path) }
         defer { free(resolved) }
         return String(cString: resolved)
     }
 
-    /// A regular file's bytes, never through a link, at most `maximum`, and only if nobody wrote to it meanwhile.
+    /// A regular file's bytes, never through a link, at most `maximum`, and only if nobody wrote to it meanwhile. One that was replaced or
+    /// written to while it was read is read again, a few times; then the error is EAGAIN.
     /// `exactName`: a file whose name differs in case is not this one, also where the volume finds it.
     static func read(_ path: String, maximum: Int, exactName: Bool = false) throws -> Data {
-        let file = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard file >= 0 else { throw failure("Opening", path) }
-        defer { Darwin.close(file) }
-        if exactName {
-            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            if fcntl(file, F_GETPATH, &buffer) == 0,
-               (String(cString: buffer) as NSString).lastPathComponent != (path as NSString).lastPathComponent { throw failure("Opening", path, ENOENT) }
+        try whole(path) {
+            let file = try opened(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            defer { Darwin.close(file) }
+            if exactName, let actual = try place(of: file, path), (actual as NSString).lastPathComponent != (path as NSString).lastPathComponent { throw failure("Opening", path, ENOENT) }
+            return try readOnce(file, path, maximum: maximum)
         }
-        return try read(file, path, maximum: maximum)
     }
 
     /// The same of an open file.
     static func read(_ file: Int32, _ path: String, maximum: Int) throws -> Data {
-        var before = stat()
-        guard fstat(file, &before) == 0 else { throw failure("Reading", path) }
+        try whole(path) { try readOnce(file, path, maximum: maximum) }
+    }
+
+    /// `body` returns nil when the file changed under it.
+    private static func whole(_ path: String, _ body: () throws -> Data?) throws -> Data {
+        for attempt in 0..<tries {
+            if attempt > 0 { wait(after: attempt - 1) }
+            if let bytes = try body() { return bytes }
+        }
+        throw failure("Reading", path, EAGAIN)
+    }
+
+    /// Where an open file is now; nil if the volume cannot say.
+    static func place(of file: Int32, _ path: String) throws -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        if call(.look, path, { fcntl(file, F_GETPATH, &buffer) == 0 }) { return String(cString: buffer) }
+        if isTransient(errno) { throw failure("Finding", path) }
+        return nil
+    }
+
+    /// Fills `bytes` from `start` on. Returns how much there was.
+    static func fill(_ bytes: inout Data, from file: Int32, at start: off_t = 0, _ path: String) throws -> Int {
+        var count = 0
+        while count < bytes.count {
+            var got = 0
+            let isRead = call(.read, path) {
+                got = bytes.withUnsafeMutableBytes { pread(file, $0.baseAddress! + count, $0.count - count, start + off_t(count)) }
+                return got >= 0
+            }
+            guard isRead else { throw failure("Reading", path) }
+            if got == 0 { break }
+            count += got
+        }
+        return count
+    }
+
+    /// nil when the file changed meanwhile. That another file took its name is enough, as the system notes that in the file, too.
+    private static func readOnce(_ file: Int32, _ path: String, maximum: Int) throws -> Data? {
+        let before = try info(of: file, path)
         guard isRegular(before) else { throw failure("Reading", path, EFTYPE) }
         guard before.st_size <= maximum else { throw failure("Reading", path, EFBIG) }
         var bytes = Data(count: Int(before.st_size))
-        var count = 0
-        while count < bytes.count {
-            let read = bytes.withUnsafeMutableBytes { pread(file, $0.baseAddress! + count, $0.count - count, off_t(count)) }
-            if read < 0 && errno == EINTR { continue }
-            guard read >= 0 else { throw failure("Reading", path) }
-            if read == 0 { break }
-            count += read
-        }
-        var after = stat()
-        guard fstat(file, &after) == 0 else { throw failure("Reading", path) }
-        guard count == bytes.count, FileStamp(after) == FileStamp(before) else { throw failure("Reading", path, EAGAIN) }
-        return bytes
+        let count = try fill(&bytes, from: file, path)
+        let after = try info(of: file, path)
+        return count == bytes.count && FileStamp(after) == FileStamp(before) ? bytes : nil
     }
 
     /// Writes a new file and waits until the disk has it.
     static func writeDurably(_ bytes: Data, to path: String, mode: mode_t = 0o600) throws {
-        let file = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
-        guard file >= 0 else { throw failure("Creating", path) }
+        let file = try opened(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: mode, "Creating")
         defer { Darwin.close(file) }
         do {
             try write(bytes, to: file, path)
-            guard fchmod(file, mode) == 0 else { throw failure("Writing", path) }
+            guard call(.write, path, { fchmod(file, mode) == 0 }) else { throw failure("Writing", path) }
             try sync(file, path)
         } catch {
-            unlink(path)
+            remove(path)
             throw error
         }
     }
@@ -95,15 +212,15 @@ enum BookFiles {
     /// Replaces a file of the state folder. After a power loss it is the old one or the new one, not necessarily the new.
     static func replace(_ path: String, with bytes: Data) throws {
         let staged = path + "." + newName() + ".tmp"
-        let file = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard file >= 0 else { throw failure("Creating", staged) }
+        let file = try opened(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode: 0o600, "Creating")
         defer { Darwin.close(file) }
         do {
             try write(bytes, to: file, staged)
-            guard fcntl(file, F_BARRIERFSYNC) == 0 || fsync(file) == 0 else { throw failure("Writing", staged) }
-            guard rename(staged, path) == 0 else { throw failure("Replacing", path) }
+            try flush(file, F_BARRIERFSYNC, staged)
+            let code = move(staged, path)
+            guard code == 0 else { throw failure("Replacing", path, code) }
         } catch {
-            unlink(staged)
+            remove(staged)
             throw error
         }
     }
@@ -111,24 +228,29 @@ enum BookFiles {
     static func write(_ bytes: Data, to file: Int32, _ path: String) throws {
         var count = 0
         while count < bytes.count {
-            let written = bytes.withUnsafeBytes { Darwin.write(file, $0.baseAddress! + count, $0.count - count) }
-            if written < 0 && errno == EINTR { continue }
-            guard written > 0 else { throw failure("Writing", path) }
+            var written = 0
+            let isWritten = call(.write, path) {
+                written = bytes.withUnsafeBytes { Darwin.write(file, $0.baseAddress! + count, $0.count - count) }
+                return written > 0
+            }
+            guard isWritten else { throw failure("Writing", path) }
             count += written
         }
     }
 
     /// F_FULLFSYNC reaches the disk itself; volumes without it (some network shares) get what fsync gives.
-    static func sync(_ file: Int32, _ path: String) throws {
-        if fcntl(file, F_FULLFSYNC) == 0 { return }
-        guard fsync(file) == 0 else { throw failure("Writing", path) }
+    static func sync(_ file: Int32, _ path: String) throws { try flush(file, F_FULLFSYNC, path) }
+
+    private static func flush(_ file: Int32, _ command: Int32, _ path: String) throws {
+        if call(.flush, path, { fcntl(file, command) == 0 }) { return }
+        // One that was interrupted is no reason to be content with less.
+        guard !isTransient(errno), call(.flush, path, { fsync(file) == 0 }) else { throw failure("Writing", path) }
     }
 
     /// Has the disk take a file that somebody wrote.
     static func syncFile(_ path: String) throws {
         flushed?(path)
-        let file = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
-        guard file >= 0 else { throw failure("Opening", path) }
+        let file = try opened(path, O_RDONLY | O_NONBLOCK)
         defer { Darwin.close(file) }
         try sync(file, path)
     }
@@ -138,8 +260,7 @@ enum BookFiles {
 
     static func syncDirectory(_ path: String) throws {
         flushed?(path)
-        let folder = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard folder >= 0 else { throw failure("Opening", path) }
+        let folder = try opened(path, O_RDONLY | O_DIRECTORY)
         defer { Darwin.close(folder) }
         try sync(folder, path)
     }
@@ -149,7 +270,8 @@ enum BookFiles {
         for name in ["", BookPath.project, BookPath.photos, BookPath.texts] {
             let path = name.isEmpty ? folder : folder + "/" + name
             guard let info = try infoIfPresent(path) else { continue }
-            if info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND) != 0 || isDirectory(info) && access(path, W_OK) != 0 {
+            let isLocked = info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND) != 0
+            if try isLocked || isDirectory(info) && !allows(path, W_OK) {
                 throw BookError.notWritable((path as NSString).lastPathComponent)
             }
         }
@@ -162,7 +284,29 @@ enum BookFiles {
     /// Empty for a folder that is not there.
     static func names(in folder: String) throws -> [String] {
         guard try infoIfPresent(folder, following: true) != nil else { return [] }
-        return try FileManager.default.contentsOfDirectory(atPath: folder)
+        return try entries(of: folder)
+    }
+
+    /// The names in a folder, in no order. An error in the middle is not its end: what comes after would count as gone.
+    static func entries(of folder: String) throws -> [String] {
+        var list: UnsafeMutablePointer<DIR>?
+        guard call(.open, folder, { list = opendir(folder); return list != nil }), let stream = list else { throw failure("Reading", folder) }
+        defer { closedir(stream) }
+        var found: [String] = []
+        while true {
+            var entry: UnsafeMutablePointer<dirent>?
+            let isRead = call(.list, folder) {
+                errno = 0
+                entry = readdir(stream)
+                return entry != nil || errno == 0
+            }
+            guard isRead else { throw failure("Reading", folder) }
+            guard let item = entry else { return found }
+            let name = withUnsafePointer(to: &item.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(item.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            if name != "." && name != ".." { found.append(name) }
+        }
     }
 
     static func newName() -> String { UUID().uuidString.lowercased() }
@@ -170,10 +314,12 @@ enum BookFiles {
 
 /// Runs blocking file work away from the main thread and from Swift's own small pool of threads.
 func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-    let flushed = BookFiles.flushed
+    let (flushed, fault) = (BookFiles.flushed, BookFiles.fault)
     return try await withCheckedThrowingContinuation { continuation in
         DispatchQueue.global(qos: .userInitiated).async {
-            continuation.resume(with: Result { try BookFiles.$flushed.withValue(flushed) { try work() } })
+            continuation.resume(with: Result {
+                try BookFiles.$flushed.withValue(flushed) { try BookFiles.$fault.withValue(fault) { try work() } }
+            })
         }
     }
 }

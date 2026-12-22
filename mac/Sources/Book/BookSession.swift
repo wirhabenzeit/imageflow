@@ -179,7 +179,7 @@ public actor BookSession {
         var bookID: String? { home == nil ? nil : state?.name }
 
         init(_ given: URL, _ locations: BookLocations, _ access: BookAccess) throws {
-            guard let path = try? BookFiles.realPath(given.path), let info = try? BookFiles.info(path) else {
+            guard let path = try BookFiles.answer({ try BookFiles.realPath(given.path) }), let info = try BookFiles.answer({ try BookFiles.info(path) }) else {
                 throw BookError.notABook("There is nothing at \(given.path).")
             }
             guard BookFiles.isDirectory(info) else { throw BookError.notABook("\(given.lastPathComponent) is not a folder.") }
@@ -205,7 +205,7 @@ public actor BookSession {
                 let (mine, electron) = (try BookClaim.existing(path, locations), try ElectronState(path, locations))
                 let theirs = electron.state
                 (state, home, lock, notices) = (mine?.0, nil, nil, [])
-                approvals = try mine.map { try $0.0.bytes(BookClaim.approvals) } ?? (electron.isTaken ? nil : electron.approvals())
+                approvals = try mine.map { try $0.0.bytes(BookClaim.approvals) } ?? (try electron.isTaken ? nil : electron.approvals())
                 for state in [state, theirs] where try state?.sync()?.unfinished == true { throw BookError.unfinishedSync }
                 if let pending = try PendingSave.findElectron(folder: path, state: theirs) ?? state.flatMap(PendingSave.find) {
                     throw BookError.interruptedSave("This book has an interrupted save. Open it for editing once to finish \(pending.path).")
@@ -597,7 +597,7 @@ public actor BookSession {
         } catch {
             var failure = BookError.saving(error, snapshot.folder.lastPathComponent)
             let handle = self.handle
-            if (try? await offMain { try handle.currentURL() }) == nil { failure = .missing }
+            do { _ = try await offMain { try handle.currentURL() } } catch BookError.missing { failure = .missing } catch {}
             if closed { failure = .closed }
             switch failure {
             case .unresolvedConflict, .closed: break
@@ -744,9 +744,9 @@ public actor BookSession {
         let answer = try? await RulesCall<Bool>.answer(within: 1) {
             try await offMain {
                 do { _ = try handle.currentURL() } catch BookError.missing {
-                    if case .at = identity.place(lastSeen: last) { return false }
+                    if case .at = try identity.place(lastSeen: last) { return false }
                     return true
-                } catch {}
+                }
                 return false
             }
         }
@@ -801,14 +801,14 @@ public actor BookSession {
 
     private func follow(to url: URL, _ confirmed: Bool) async throws {
         let place = try await offMain { URL(fileURLWithPath: try BookFiles.realPath(url.path), isDirectory: true) }
-        if let folder = try? await locate() {
+        if let folder = try await locateIfThere() {
             guard folder.path == place.path else { throw BookError.stillThere(folder) }
             return
         }
         guard interrupted == nil else { throw BookError.saveInterrupted("The book cannot be moved to another disk before that.") }
         let (coordination, old, last) = (self.coordination, identity, snapshot.folder)
         let (handle, identity, found) = try await offMain {
-            if !confirmed, case .unknown = old.place(lastSeen: last.path) { throw BookError.mayReturn(last) }
+            if !confirmed, case .unknown = try old.place(lastSeen: last.path) { throw BookError.mayReturn(last) }
             return (try FolderHandle(place), try FolderIdentity(place.path), try coordination.read(place) { try BookDisk.read($0) })
         }
         let sizes = { (disk: BookDisk) in disk.resources.mapValues(\.size) }
@@ -844,7 +844,7 @@ public actor BookSession {
     public func rescue(to url: URL) async throws -> [String] {
         await editsAskedFor()
         return try await withFiles {
-            if let folder = try? await locate() { throw BookError.stillThere(folder) }
+            if let folder = try await locateIfThere() { throw BookError.stillThere(folder) }
             let (documents, locations, approvals) = (snapshot.documents, self.locations, try await currentApprovals())
             try await offMain { try BookCopy(source: nil, documents: documents).write(to: url, approvals: approvals, locations) }
             return disk.resources.keys.sorted()
@@ -961,7 +961,7 @@ public actor BookSession {
         let (folder, new) = try await offMain { () -> (URL, FolderHandle?) in
             do { return (try handle.currentURL(), nil) } catch BookError.missing {
                 // Its disk was disconnected, and is back.
-                guard case .at(let path) = identity.place(lastSeen: last.path) else { throw BookError.missing }
+                guard case .at(let path) = try identity.place(lastSeen: last.path) else { throw BookError.missing }
                 let folder = URL(fileURLWithPath: path, isDirectory: true)
                 return (folder, try FolderHandle(folder))
             }
@@ -977,6 +977,11 @@ public actor BookSession {
             await noteHome()
         }
         return folder
+    }
+
+    /// nil when it is not there; throws when the system could not say.
+    private func locateIfThere() async throws -> URL? {
+        do { return try await locate() } catch where BookFiles.isTransient(error) { throw error } catch { return nil }
     }
 
     private func readFolder() async throws -> BookDisk {
@@ -1108,7 +1113,7 @@ public actor BookSession {
               let id = BookFormat.id(of: found.documents[BookPath.project]), id != bookID, !home.aliases.contains(id) else { return }
         let place = BookClaim.url(id, locations).path
         // The state folder gets the name when the book is opened next.
-        guard (try? await offMain({ Darwin.access(place, F_OK) != 0 })) == true else { return }
+        guard (try? await offMain({ try !BookFiles.allows(place, F_OK) })) == true else { return }
         self.bookID = id
         renewID()
     }

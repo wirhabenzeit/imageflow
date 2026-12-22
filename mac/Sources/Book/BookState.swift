@@ -9,11 +9,9 @@ final class FolderHandle: @unchecked Sendable {
 
     init(_ folder: URL) throws {
         // O_EVTONLY does not keep the volume from being ejected.
-        file = open(folder.path, O_EVTONLY | O_DIRECTORY | O_CLOEXEC)
-        guard file >= 0 else { throw BookFiles.failure("Opening", folder.path) }
-        var info = stat()
-        guard fstat(file, &info) == 0 else {
-            let error = BookFiles.failure("Opening", folder.path)
+        file = try BookFiles.opened(folder.path, O_EVTONLY | O_DIRECTORY)
+        let info: stat
+        do { info = try BookFiles.info(of: file, folder.path) } catch {
             Darwin.close(file)
             throw error
         }
@@ -22,11 +20,10 @@ final class FolderHandle: @unchecked Sendable {
 
     deinit { Darwin.close(file) }
 
+    /// `missing` only when it is; not when the system could not say.
     func currentURL() throws -> URL {
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard fcntl(file, F_GETPATH, &buffer) == 0 else { throw BookError.missing }
-        let path = String(cString: buffer)
-        guard let info = try? BookFiles.info(path), info.st_dev == device, info.st_ino == inode else { throw BookError.missing }
+        guard let path = try BookFiles.place(of: file, "the book") else { throw BookError.missing }
+        guard let info = try BookFiles.answer({ try BookFiles.info(path) }), info.st_dev == device, info.st_ino == inode else { throw BookError.missing }
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 }
@@ -72,15 +69,21 @@ final class FileLock: @unchecked Sendable {
 
     /// `patience` is how long to wait for another holder.
     init(_ path: String, patience: TimeInterval = 0, otherwise: BookError = .alreadyOpen) throws {
-        file = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard file >= 0 else { throw BookFiles.failure("Opening", path) }
+        file = try BookFiles.opened(path, O_RDWR | O_CREAT | O_NOFOLLOW, mode: 0o600)
         let end = Date().addingTimeInterval(patience)
-        while flock(file, LOCK_EX | LOCK_NB) != 0 {
+        while true {
+            // Here EWOULDBLOCK, which is EAGAIN, is an answer: somebody else has it.
+            var isHeld = false
+            let isAnswered = BookFiles.call(.lock, path) {
+                if flock(file, LOCK_EX | LOCK_NB) == 0 { isHeld = false; return true }
+                isHeld = errno == EWOULDBLOCK
+                return isHeld
+            }
             let code = errno
-            if code == EINTR { continue }
-            if code == EWOULDBLOCK && Date() < end { usleep(20_000); continue }
-            Darwin.close(file)
-            throw code == EWOULDBLOCK ? otherwise : BookFiles.failure("Locking", path, code)
+            if isAnswered && !isHeld { return }
+            if isAnswered && Date() < end { usleep(20_000); continue }
+            // `deinit` closes the file. A second time could close one that another thread has just opened.
+            throw isAnswered ? otherwise : BookFiles.failure("Locking", path, code)
         }
     }
 
