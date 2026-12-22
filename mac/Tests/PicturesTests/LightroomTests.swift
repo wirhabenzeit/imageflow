@@ -109,11 +109,14 @@ final class LightroomListenerTests: LightroomTestCase {
     }
 
     func testASilentPluginIsGoneAfterItsGrace() async throws {
-        try await listen { $0.grace = 5; $0.closeGrace = 0.1; $0.hold = 0.05 }
+        try await listen { $0.grace = 2; $0.closeGrace = 0.1; $0.hold = 0.05 }
         let plugin = FakeLightroomPlugin(file: file)
+        let started = Date()
         try await plugin.connect()
-        // Held polls end and follow one another.
-        await eventually("polled again") { await plugin.polls > 3 }
+        // Held polls end and follow one another, each of them good for another grace.
+        await eventually("twice the grace") { Date().timeIntervalSince(started) > 4.5 }
+        let polls = await plugin.polls
+        await eventually("polled again", within: 10) { await plugin.polls > polls + 1 }
         XCTAssertNotNil(listener.plugin)
         await plugin.quit(saying: false)
         await eventually("gone") { self.listener.plugin == nil }

@@ -11,6 +11,10 @@ final class FakeLibrary: PictureProvider, @unchecked Sendable {
     private var _observed: [Int] = []
     private var _status = PictureProviderStatus.ready
     private var reports: [UUID: @Sendable (PictureProviderEvent) -> Void] = [:]
+    /// Called for each picture to make, before its revision is read.
+    var starting: (@Sendable (String, PreviewRendering) async -> Void)?
+    /// Called once the pictures were read, before the answer.
+    var observing: (@Sendable () async -> Void)?
     /// Called for each picture made, before its revision is read again.
     var during: (@Sendable (String) async -> Void)?
     /// What a render of this content looks like.
@@ -36,11 +40,14 @@ final class FakeLibrary: PictureProvider, @unchecked Sendable {
     }
     func observe(_ pictures: [PictureReference]) async -> [PictureObservation] {
         lock.withLock { _observed.append(pictures.count) }
-        return pictures.map { observe($0.id) }
+        let answer = pictures.map { observe($0.id) }
+        await observing?()
+        return answer
     }
     func previews(of pictures: [PictureReference], rendering: PreviewRendering, staging: URL, deliver: @escaping @Sendable (String, PictureMade) async -> Void) async {
         await forEachPicture(pictures, atOnce: 4) { [self] picture in
             lock.withLock { _made.append((picture.id, rendering)) }
+            await starting?(picture.id, rendering)
             guard case .success(let before) = observe(picture.id), let photo = photos[picture.id] else { return await deliver(picture.id, .unavailable(.init(state: .missing, text: "Gone."))) }
             if rendering == .never, photo.kept == nil { return await deliver(picture.id, .deferred) }
             let kept = rendering == .always ? nil : photo.kept
@@ -312,6 +319,15 @@ final class BookPicturesTests: LibraryTestCase {
         heard.clear()
     }
 
+    /// Waits for `settle`, but not for ever: where a look is never due, a clock that stands still would hold it.
+    private func settle(_ book: BookPictures, file: StaticString = #filePath, line: UInt = #line) async {
+        let isSettled = Flag()
+        Task { await book.settle(); await isSettled.set() }
+        await eventually("settled", file: file, line: line) { await isSettled.isSet }
+    }
+    private actor Flag { private(set) var isSet = false; func set() { isSet = true } }
+    private func title(_ id: String, _ book: BookPictures) async -> String? { await book.states[id]?.fact?.facts.provided["title"] }
+
     func testOpensAtOnceAndFetchesInTheBackground() async throws {
         let ids = (0..<30).map { String(format: "%03d", $0) }
         for id in ids { library.photos[id] = .init(content: Int(id)!) }
@@ -352,7 +368,8 @@ final class BookPicturesTests: LibraryTestCase {
             for _ in 0..<2 {
                 let looks = library.observed.count
                 library.emit(.changed(["a"]))
-                while library.observed.count == looks, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+                let end = Date().addingTimeInterval(60)
+                while library.observed.count == looks, !Task.isCancelled, Date() < end { try? await Task.sleep(for: .milliseconds(5)) }
             }
         }
         let book = book()
@@ -434,7 +451,7 @@ final class BookPicturesTests: LibraryTestCase {
         library.edit("b") { $0.content = 3; $0.width = 2000; $0.kept = testPicture(1440, 1440, (0.9, 0.1, 0.1)) }
         for _ in 0..<20 { library.emit(.changed(["a"])); library.emit(.changed(["b", "c"])) }
         time.advance(.milliseconds(60))
-        await book.settle()
+        await settle(book)
         // Forty reports, one look.
         XCTAssertEqual(library.observed[looks...], [3])
         await eventually("told") { time.advance(.milliseconds(30)); return heard.changed.redrawn.contains("b") }
@@ -456,9 +473,7 @@ final class BookPicturesTests: LibraryTestCase {
             XCTAssertEqual(library.observed.count, looks)
             time.advance(.milliseconds(10))
         }
-        await book.settle()
-        let title = await book.states["a"]?.fact?.facts.provided["title"]
-        XCTAssertEqual(title, "T")
+        await eventually("seen") { await self.title("a", book) == "T" }
         await book.close()
     }
 
@@ -467,14 +482,124 @@ final class BookPicturesTests: LibraryTestCase {
         library.photos["a"] = .init()
         let book = book()
         await book.open([FakeLibrary.reference("a")])
+        await book.settle()
         for round in 0..<5 {
             library.edit("a") { $0.title = "\(round)" }
             library.emit(.changed(["a"]))
             await book.settle()
-            let title = await book.states["a"]?.fact?.facts.provided["title"]
-            XCTAssertEqual(title, "\(round)")
+            let found = await title("a", book)
+            XCTAssertEqual(found, "\(round)")
         }
         await book.close()
+    }
+
+    /// And for a look that another task began.
+    func testSettlingIncludesALookUnderWay() async throws {
+        library.photos["a"] = .init()
+        let book = book(), gate = Gate(), library = library
+        await book.open([FakeLibrary.reference("a")])
+        await book.settle()
+        library.observing = { await gate.wait() }
+        library.edit("a") { $0.title = "T" }
+        let looks = library.observed.count
+        let retry = Task { await book.retry() }
+        await eventually("looking") { library.observed.count > looks }
+        let settling = Task { await book.settle(); return await self.title("a", book) }
+        // Long enough for a `settle` that does not wait: it must not return before the gate opens.
+        try await Task.sleep(for: .milliseconds(50))
+        await gate.open()
+        let found = await settling.value
+        XCTAssertEqual(found, "T")
+        await retry.value
+        await book.close()
+    }
+
+    /// The title changes after the look that asked for the preview, and is looked at before the preview is recorded.
+    func testATitleThatChangesWhileThePreviewIsMadeIsKept() async throws { try await changeTheTitle(during: .fallback) }
+    /// The same while a larger preview is made in place of a small one.
+    func testATitleThatChangesWhileALargerPreviewIsMadeIsKept() async throws { try await changeTheTitle(during: .always) }
+
+    private func changeTheTitle(during held: PreviewRendering, line: UInt = #line) async throws {
+        let library = library, gate = Gate()
+        library.photos["a"] = .init(kept: testPicture(480, 320))
+        library.starting = { _, rendering in if rendering == held { await gate.wait() } }
+        let book = book()
+        await book.open([FakeLibrary.reference("a")])
+        await eventually("begun", line: line) { library.made.last?.1 == held }
+        library.edit("a") { $0.title = "T" }
+        library.emit(.changed(["a"]))
+        await eventually("seen", line: line) { await self.title("a", book) == "T" }
+        await gate.open()
+        await book.settle()
+        let state = await book.states["a"]
+        XCTAssertEqual(state?.isAvailable, true, line: line)
+        XCTAssertEqual(state?.fact?.facts.provided["title"], "T", line: line)
+        XCTAssertEqual(facts.fact("a"), state?.fact, line: line)
+        XCTAssertEqual(library.made.map(\.1), [.fallback, .always], line: line)
+        await book.close()
+    }
+
+    /// As above, for pictures that wait behind another: a first preview, and a refresh.
+    func testATitleThatChangesWhileThePreviewWaitsIsKept() async throws {
+        library.photos = ["a": .init(), "new": .init(), "old": .init()]
+        await refresh(["old"])
+        let library = library, gate = Gate(), before = library.made.count
+        library.starting = { id, _ in if id == "a" { await gate.wait() } }
+        let book = book()
+        await book.open(["a", "old"].map(FakeLibrary.reference))
+        await eventually("busy") { library.made.count == before + 1 }
+        await book.open(["a", "old", "new"].map(FakeLibrary.reference))
+        await book.refresh(["old"])
+        for id in ["old", "new"] { library.edit(id) { $0.title = "T" } }
+        library.emit(.changed(["old", "new"]))
+        for id in ["old", "new"] { await eventually("seen") { await self.title(id, book) == "T" } }
+        await gate.open()
+        await book.settle()
+        for id in ["old", "new"] {
+            let found = await title(id, book)
+            XCTAssertEqual(found, "T", id)
+            XCTAssertEqual(facts.fact(id)?.facts.provided["title"], "T", id)
+        }
+        XCTAssertEqual(library.made[before...].map { "\($0.0) \($0.1)" }.sorted(), ["a fallback", "new fallback", "old always"])
+        await book.close()
+    }
+
+    /// A look whose library answers late says nothing about what a later look found.
+    func testALateObservationDoesNotReplaceANewerOne() async throws {
+        let made = try await answerLate { await $0.retry() }
+        XCTAssertEqual(made, [])
+    }
+    /// And a refresh that was overtaken so is made all the same.
+    func testARefreshThatALaterLookOvertookIsMade() async throws {
+        let made = try await answerLate { await $0.refresh(["a"]) }
+        XCTAssertEqual(made, [.always])
+    }
+
+    /// Holds back what the library answers to `look` while a later look finds a new title; returns the previews made since.
+    private func answerLate(to look: @escaping @Sendable (BookPictures) async -> Void) async throws -> [PreviewRendering] {
+        library.photos["a"] = .init()
+        let library = library, book = book(), gate = Gate(), first = Flag()
+        await book.open([FakeLibrary.reference("a")])
+        await book.settle()
+        library.observing = {
+            if await first.isSet { return }
+            await first.set()
+            await gate.wait()
+        }
+        let before = library.made.count
+        let late = Task { await look(book) }
+        await eventually("held back") { await first.isSet }
+        library.edit("a") { $0.title = "T" }
+        library.emit(.changed(["a"]))
+        await eventually("seen") { await self.title("a", book) == "T" }
+        await gate.open()
+        await late.value
+        await book.settle()
+        let state = await book.states["a"]
+        XCTAssertEqual(state?.fact?.facts.provided["title"], "T")
+        XCTAssertEqual(state?.fact, facts.fact("a"))
+        await book.close()
+        return library.made[before...].map(\.1)
     }
 
     /// Facts that stop the fetch once it has recorded a preview, before the book hears of it.
@@ -521,9 +646,9 @@ final class BookPicturesTests: LibraryTestCase {
             library.edit(id) { $0.title = "T" }
             library.emit(.changed([id]))
             time.advance(.milliseconds(60))
-            await book.settle()
-            let title = await book.states[id]?.fact?.facts.provided["title"]
-            XCTAssertEqual(title, "T")
+            await settle(book)
+            let found = await title(id, book)
+            XCTAssertEqual(found, "T")
         }
         XCTAssertEqual(heard.changes, [])
         await book.setEditing(false)

@@ -125,6 +125,12 @@ struct PictureFetch: Sendable {
             want.again = true; want.rendering = .always; want.digest = nil
             return want
         }
+        /// This, with what a later look found of the same content.
+        func observed(_ own: PictureObserved) -> Wanted {
+            var want = self
+            want.reported.observed = own
+            return want
+        }
         /// Lays the picture out until its preview is there. Its digest names nothing.
         var provisional: PictureFact {
             PictureFact(digest: String(repeating: "0", count: 64), facts: reported.observed.facts, revisions: reported.observed.revisions, verified: "1970-01-01T00:00:00.000Z")

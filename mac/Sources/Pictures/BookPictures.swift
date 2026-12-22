@@ -149,12 +149,21 @@ actor BookPictures {
     private var queued: [PictureProviderKind: [String: PictureFetch.Wanted]] = [:]
     private var workers: [PictureProviderKind: Task<Void, Never>] = [:]
     private var progress: [PictureProviderKind: PictureProgress] = [:]
+    /// What looks found of pictures since the fetch under way took them. The fetch records what was known when they were
+    /// queued, so its answer is brought up to date with this.
+    private var seen: [String: PictureObserved] = [:]
+
+    /// Looks overlap while they wait for a library. Each has a number, and what a later one answered is not answered again.
+    private var lastLook = 0
+    private var answeredBy: [String: Int] = [:]
+    private var looksUnderWay = 0
+    private var waitingForLooks: [CheckedContinuation<Void, Never>] = []
 
     private let reports = PictureReports()
     private var looks: [PictureProviderKind: Task<Void, Never>] = [:]
 
     /// The file of each picture's preview when it was last told as redrawn: a look may find a new one before the fetch that
-    /// stored it is heard, and it is told once.
+    /// stored it is heard, and it is told once. A file is known by its inode, which APFS never uses again.
     private var redrawn: [String: UInt64] = [:]
     private var changes = PictureChanges()
     private var isEditing = false
@@ -184,6 +193,8 @@ actor BookPictures {
         states = states.filter { pictures[$0.key] != nil }
         asked = asked.filter { pictures[$0.key] != nil }
         redrawn = redrawn.filter { pictures[$0.key] != nil }
+        seen = seen.filter { pictures[$0.key] != nil }
+        answeredBy = answeredBy.filter { pictures[$0.key] != nil }
         for kind in queued.keys { queued[kind] = queued[kind]?.filter { pictures[$0.key] != nil } }
         // Watched before it is looked at: a change in between is reported.
         watch()
@@ -218,20 +229,30 @@ actor BookPictures {
         for task in running { await task.value }
     }
 
-    /// Returns when no preview is on its way and no change waits to be looked at, those included that a library reported
-    /// just before this call. `states` and the facts are up to date then. `events` are not: what changed last is told up to
+    /// Returns when no preview is on its way and no look is under way or due: neither one that `open`, `retry` or `refresh`
+    /// began, nor one for a change that a library reported before this call. `states` and the facts are up to date then. `events` are not: what changed last is told up to
     /// `Pace.events` later, or once the user is done editing.
     func settle() async {
         while true {
             for kind in providers.keys { startLook(kind) }
-            guard let task = looks.values.first ?? workers.values.first else { return }
-            await task.value
+            if let task = looks.values.first ?? workers.values.first { await task.value }
+            else if looksUnderWay > 0 { await withCheckedContinuation { waitingForLooks.append($0) } }
+            else { return }
         }
     }
 
     // MARK: Looking
 
     private func look(_ ids: Set<String>, again: Bool = false, tell: Bool = true) async {
+        looksUnderWay += 1
+        defer {
+            looksUnderWay -= 1
+            if looksUnderWay == 0 {
+                for own in waitingForLooks { own.resume() }
+                waitingForLooks = []
+            }
+        }
+        var overtaken: Set<String> = []
         for kind in PictureProviderKind.allCases {
             let own = ids.compactMap { pictures[$0] }.filter { $0.locator.provider == kind }.sorted { $0.id < $1.id }.map { picture in
                 var picture = picture
@@ -243,10 +264,21 @@ actor BookPictures {
                 for picture in own { set(picture.id, .unavailable(PictureProblem(state: .unreadable, text: "This picture’s library is not supported here."), fact: facts.fact(picture.id)), kind, tell: tell) }
                 continue
             }
+            lastLook += 1
+            let number = lastLook
             let observed = await provider.observe(own)
             guard !isClosed else { return }
             // The book may have changed meanwhile.
-            let still = zip(own, observed).filter { pictures[$0.0.id]?.locator == $0.0.locator }
+            let present = zip(own, observed).filter { pictures[$0.0.id]?.locator == $0.0.locator }
+            let still = present.filter { answeredBy[$0.0.id, default: 0] < number }
+            overtaken.formUnion(present.map(\.0.id).filter { answeredBy[$0, default: 0] > number })
+            for (picture, result) in still {
+                answeredBy[picture.id] = number
+                guard case .success(let found) = result, found.facts.isUsable else { continue }
+                if workers[kind] != nil { seen[picture.id] = found }
+                // One that waits for its turn has the latest, too. Of other content it is replaced below.
+                if let want = queued[kind]?[picture.id], want.contentKey == found.revisions.contentKey { queued[kind]?[picture.id] = want.observed(found) }
+            }
             let result = fetch.look(still.map(\.0), still.map(\.1), again: again)
             let wanted = Dictionary(result.wanted.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             for (id, state) in result.states {
@@ -268,6 +300,8 @@ actor BookPictures {
             }
             startWorker(kind)
         }
+        // What the user asked for is not lost to a look that asked for less.
+        if again, !overtaken.isEmpty { await look(overtaken, again: true, tell: tell) }
     }
 
     /// The state of a picture whose preview was asked for in vain: not on its way any more.
@@ -307,6 +341,7 @@ actor BookPictures {
     private func take(_ kind: PictureProviderKind) -> [PictureFetch.Wanted]? {
         guard !isClosed, let next = queued[kind], !next.isEmpty else { workers[kind] = nil; return nil }
         queued[kind] = nil
+        for id in next.keys { seen[id] = nil }
         return next.values.sorted { $0.id < $1.id }
     }
 
@@ -350,8 +385,20 @@ actor BookPictures {
             // A look found this fetch's first preview already; a larger one that replaced it counts still.
             guard case .shown(let shown) = state, shown.fact == facts.fact(id) else { return }
         }
+        let state = updated(id, state, key: key)
         if let problem = state.problem, problem.state != .offline { asked[id]?.problem = problem } else { asked[id] = nil }
         set(id, state, kind)
+    }
+
+    /// What a fetch made of a picture, with the facts a look found meanwhile: such a look did not ask for the preview again,
+    /// as its content is the same, and the fetch recorded older facts after it.
+    private func updated(_ id: String, _ state: PictureState, key: String?) -> PictureState {
+        guard case .shown(let shown) = state, let found = seen[id], let picture = pictures[id],
+              found.revisions.contentKey == (shown.isOutOfDate ? key : shown.fact.revisions?.contentKey) else { return state }
+        let result = fetch.look([picture], [.success(found)])
+        guard let next = result.states[id] else { return state }
+        if let problem = state.problem { return failed(id, next, problem) }
+        return result.wanted.isEmpty ? next : state
     }
 
     // MARK: Changes
