@@ -47,7 +47,13 @@ struct PendingSave: Sendable {
             throw error
         }
         // Never over another record.
-        let code = BookFiles.move(staged, path, UInt32(RENAME_EXCL))
+        let code: Int32
+        do { code = try BookFiles.move(staged, path, UInt32(RENAME_EXCL)) } catch {
+            BookFiles.remove(staged)
+            // It may be there, and would do later what is given up now.
+            guard BookFiles.remove(path) else { throw BookError.saveInterrupted(error.localizedDescription) }
+            throw error
+        }
         guard code == 0 else {
             BookFiles.remove(staged)
             throw BookFiles.failure("Recording", path, code)
@@ -68,7 +74,7 @@ struct PendingSave: Sendable {
     /// Keeps a record that no longer applies, for whoever wants to look. Returns where it is once its folder is at `place`.
     func setAside(for place: String? = nil) throws -> URL {
         let folder = (path as NSString).deletingLastPathComponent, name = "/set-aside-save-\(transaction).json"
-        let code = BookFiles.move(path, folder + name)
+        let code = try BookFiles.move(path, folder + name)
         guard code == 0 else { throw BookFiles.failure("Setting aside", path, code) }
         return URL(fileURLWithPath: (place ?? folder) + name)
     }

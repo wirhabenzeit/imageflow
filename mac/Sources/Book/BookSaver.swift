@@ -96,7 +96,10 @@ struct BookSaver: Sendable {
                 try probe(.recorded)
             }
             for index in files.indices {
-                try forward(&files[index], way)
+                do { try forward(&files[index], way) } catch let error as BookFiles.Unsure {
+                    // The staging file may be ours or theirs.
+                    throw lost(files[index], error)
+                }
                 try probe(.replaced(files[index].change.path))
             }
             try syncFolders(of: files)
@@ -108,7 +111,7 @@ struct BookSaver: Sendable {
             var trouble: Error? = problem
             let moved = files.contains(where: \.moved)
             for index in files.indices.reversed() where files[index].moved {
-                do { try back(&files[index]) } catch { trouble = trouble ?? error }
+                do { try back(&files[index]) } catch { trouble = trouble ?? (error is BookFiles.Unsure ? lost(files[index], error) : error) }
             }
             if trouble == nil {
                 do {
@@ -127,7 +130,7 @@ struct BookSaver: Sendable {
         // What was moved aside gets a name that is swept, as nothing says any more whose it is once the record is gone.
         for index in files.indices where files[index].slot == at(BookPath.aside(files[index].change.path)) {
             let slot = at(BookPath.staging())
-            if BookFiles.move(files[index].slot, slot) == 0 { files[index].slot = slot }
+            if (try? BookFiles.move(files[index].slot, slot)) == 0 { files[index].slot = slot }
         }
         // The new book is in place. A record that cannot be removed only says so again to the next open.
         try? record?.forget()
@@ -212,7 +215,7 @@ struct BookSaver: Sendable {
             }
             if way == .exchange {
                 try probe(.looked(change.path))
-                let code = Self.exchange(file.slot, target)
+                let code = try Self.exchange(file.slot, target)
                 if code == 0 {
                     (file.moved, file.swapped) = (true, true)
                     break
@@ -230,7 +233,7 @@ struct BookSaver: Sendable {
                 try probe(.looked(change.path))
                 // The very last thing: from here to the rename is the time in which a write can be lost.
                 guard try file.held?.isAt(target) != false else { throw BookError.changedOutside([change.path]) }
-                let code = BookFiles.move(file.slot, target)
+                let code = try BookFiles.move(file.slot, target)
                 guard code == 0 else { throw BookFiles.failure("Replacing", target, code) }
             } catch {
                 BookFiles.remove(old)
@@ -296,13 +299,13 @@ struct BookSaver: Sendable {
     private func back(_ file: inout Exchange) throws {
         let (change, target) = (file.change, at(file.change.path))
         if file.swapped {
-            let code = Self.exchange(file.slot, target)
+            let code = try Self.exchange(file.slot, target)
             guard code == 0 else { throw lost(file, BookFiles.failure("Restoring", target, code)) }
             do {
                 try probe(.returned(change.path))
                 // A version newer than ours came out: it is the one to stay.
                 if try read(file.slot, as: change.path) != change.after {
-                    let code = Self.exchange(file.slot, target)
+                    let code = try Self.exchange(file.slot, target)
                     guard code == 0 else { throw BookFiles.failure("Restoring", target, code) }
                 }
             } catch { throw lost(file, error) }
@@ -318,7 +321,7 @@ struct BookSaver: Sendable {
         } else {
             try probe(.returned(change.path))
             if try read(target, as: change.path) == change.after {
-                let code = BookFiles.move(file.slot, target)
+                let code = try BookFiles.move(file.slot, target)
                 guard code == 0 else { throw BookFiles.failure("Restoring", target, code) }
             }
         }
@@ -335,9 +338,9 @@ struct BookSaver: Sendable {
     /// Returns where it is kept; nil when nothing is there, or only what is known. Throws when that is not certain and it could not be
     /// kept: then it must stay where it is.
     private func keep(_ slot: String, as path: String, unless known: [String?]) throws -> URL? {
-        guard try BookFiles.infoIfPresent(slot) != nil else { return nil }
         if let bytes = try? read(slot, as: path), known.contains(BookFiles.digest(bytes)) { return nil }
-        let kept = at(BookPath.kept()), code = BookFiles.move(slot, kept)
+        let kept = at(BookPath.kept()), code = try BookFiles.move(slot, kept)
+        if code == ENOENT { return nil }
         guard code == 0 else { throw BookFiles.failure("Keeping", slot, code) }
         return URL(fileURLWithPath: kept)
     }
@@ -346,20 +349,20 @@ struct BookSaver: Sendable {
 
     /// Exchanges two files at one instant. 0, or the error. Not with `exchangedata` where there is no `RENAME_SWAP`: HFS+ has it, but
     /// when another program replaces the file at the same time it can hang in the system, and the process then cannot even be killed.
-    static func exchange(_ one: String, _ other: String) -> Int32 {
-        BookFiles.move(one, other, UInt32(RENAME_SWAP))
+    static func exchange(_ one: String, _ other: String) throws -> Int32 {
+        try BookFiles.move(one, other, UInt32(RENAME_SWAP))
     }
 
     /// False when `target` exists, or `source` does not.
     func exclusiveRename(_ source: String, _ target: String) throws -> Bool {
         if way != .replace {
-            let code = BookFiles.move(source, target, UInt32(RENAME_EXCL))
+            let code = try BookFiles.move(source, target, UInt32(RENAME_EXCL))
             if code == 0 { return true }
             if code == EEXIST || code == ENOENT { return false }
             guard Self.unsupported.contains(code) else { throw BookFiles.failure("Replacing", target, code) }
         }
         guard try BookFiles.infoIfPresent(target) == nil, try BookFiles.infoIfPresent(source) != nil else { return false }
-        let code = BookFiles.move(source, target)
+        let code = try BookFiles.move(source, target)
         guard code == 0 else { throw BookFiles.failure("Replacing", target, code) }
         return true
     }

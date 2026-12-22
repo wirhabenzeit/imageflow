@@ -156,7 +156,7 @@ final class BookSaveTests: BookTestCase {
     /// Whether the volume can exchange two files.
     private func exchanges() throws -> Bool {
         for name in ["a", "b"] { try write(name, work, name) }
-        return BookSaver.exchange(work.path + "/a", work.path + "/b") == 0
+        return try BookSaver.exchange(work.path + "/a", work.path + "/b") == 0
     }
 
     /// As if another program had written the file just before it was exchanged: its version is in the staging file.

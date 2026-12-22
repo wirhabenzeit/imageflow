@@ -201,7 +201,7 @@ struct BookClaim: Sendable {
     // MARK: - State folders
 
     private static func move(_ source: String, _ target: String, _ flag: Int32, _ what: String) throws {
-        let code = BookFiles.move(source, target, UInt32(flag))
+        let code = try BookFiles.move(source, target, UInt32(flag))
         guard code == 0 else { throw BookFiles.failure(what, source, code) }
     }
 

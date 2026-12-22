@@ -32,6 +32,7 @@ enum BookFiles {
     /// Errors that say nothing of the file: neither that it is gone nor what it holds. Whoever takes an error for an answer asks this first.
     static func isTransient(_ code: Int32) -> Bool { code == EINTR || code == EAGAIN }
     static func isTransient(_ error: Error) -> Bool {
+        if error is Unsure { return true }
         let error = error as NSError
         if error.domain == NSPOSIXErrorDomain { return isTransient(Int32(truncatingIfNeeded: error.code)) }
         return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map { isTransient($0) } ?? false
@@ -69,13 +70,33 @@ enum BookFiles {
         }
     }
 
-    /// 0, or the error. `flags` as for `renamex_np`.
-    static func move(_ source: String, _ target: String, _ flags: UInt32 = 0) -> Int32 {
-        let file = (try? info(source))?.st_ino
+    /// A rename was interrupted, and nothing can be found out about the files: it may have been made or not.
+    struct Unsure: LocalizedError {
+        let cause: Error
+        var errorDescription: String? { cause.localizedDescription }
+    }
+
+    /// 0, or the error, after which nothing was renamed. `flags` as for `renamex_np`; with `RENAME_SWAP` nobody else may touch `source`.
+    /// Throws only `Unsure`.
+    static func move(_ source: String, _ target: String, _ flags: UInt32 = 0) throws -> Int32 {
+        let file = Result { try infoIfPresent(source)?.st_ino }
+        var doubt: Unsure?
         // Made twice, an exchange would undo itself, and another rename would not find its file.
-        let isDone = { file != nil && (try? info(target))?.st_ino == file }
+        let isDone = { () -> Bool in
+            do {
+                let moved = try file.get()
+                if try moved != nil && infoIfPresent(target)?.st_ino == moved { return true }
+                // Another program may have replaced the target since. An exchange also shows in the source, which is the store's own.
+                return try flags & UInt32(RENAME_SWAP) != 0 && infoIfPresent(source)?.st_ino != moved
+            } catch {
+                doubt = Unsure(cause: error)
+                return true
+            }
+        }
         let isMoved = call(.rename, target, { (flags == 0 ? rename(source, target) : renamex_np(source, target, flags)) == 0 }, isDone: isDone)
-        return isMoved ? 0 : errno
+        let code = errno
+        if let doubt { throw doubt }
+        return isMoved ? 0 : code
     }
 
     /// True also when nothing was there.
@@ -217,7 +238,7 @@ enum BookFiles {
         do {
             try write(bytes, to: file, staged)
             try flush(file, F_BARRIERFSYNC, staged)
-            let code = move(staged, path)
+            let code = try move(staged, path)
             guard code == 0 else { throw failure("Replacing", path, code) }
         } catch {
             remove(staged)

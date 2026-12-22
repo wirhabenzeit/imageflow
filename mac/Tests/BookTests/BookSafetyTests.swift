@@ -332,7 +332,7 @@ final class BookSafetyTests: BookTestCase {
     private func exchanges(_ folder: URL) throws -> Bool {
         for name in ["a", "b"] { try write(name, folder, name) }
         defer { for name in ["a", "b"] { unlink(folder.path + "/" + name) } }
-        return BookSaver.exchange(folder.path + "/a", folder.path + "/b") == 0
+        return try BookSaver.exchange(folder.path + "/a", folder.path + "/b") == 0
     }
 
     /// A program that has the file open writes into it when the save has looked at it already, up to the instant before it is deleted.
@@ -496,13 +496,7 @@ final class BookSafetyTests: BookTestCase {
             try await BookFiles.$fault.withValue({ call, path in
                 guard call == .rename, made.value == 0, path == (way == .aside ? aside : file) else { return nil }
                 made.value += 1
-                if way == .aside {
-                    XCTAssertEqual(rename(file, aside), 0)
-                } else {
-                    let staged = (try? BookFiles.names(in: folder.path).filter(BookPath.isStaging)) ?? []
-                    XCTAssertEqual(staged.count, 1)
-                    XCTAssertEqual(renamex_np(folder.path + "/" + (staged.first ?? ""), file, UInt32(RENAME_SWAP)), 0)
-                }
+                if way == .aside { XCTAssertEqual(rename(file, aside), 0) } else { Self.exchangeStaged(folder, file) }
                 return EINTR
             }) { _ = try await session.save() }
             XCTAssertEqual(made.value, 1)
@@ -512,12 +506,107 @@ final class BookSafetyTests: BookTestCase {
         }
     }
 
-    /// A file that cannot be read for longer is not gone, not changed and not empty. The save fails and is made again later.
+    /// The exchange was made although the system says it was interrupted, and before that shows, another program puts its version in place.
+    func testAVersionThatArrivesAfterAnInterruptedExchangeIsNotLost() async throws {
+        guard try exchanges(work) else { throw XCTSkip("no exchange here") }
+        let folder = try makeBook(), session = try await open(folder), made = Box(0), file = folder.path + "/texts/intro.md"
+        try await edit(session, ["texts/intro.md": "Mine"])
+        try await BookFiles.$fault.withValue({ call, path in
+            guard call == .rename, made.value == 0, path == file else { return nil }
+            made.value += 1
+            Self.exchangeStaged(folder, file)
+            do { try Data("Theirs".utf8).write(to: URL(fileURLWithPath: file), options: .atomic) } catch { XCTFail("\(error)") }
+            return EINTR
+        }) { _ = try await session.save() }
+        XCTAssertEqual(made.value, 1)
+        XCTAssertEqual(text(folder, "texts/intro.md"), "Theirs")
+        await session.checkOutside()
+        let state = await session.current
+        XCTAssertEqual(state.snapshot.documents["texts/intro.md"], Data("Theirs".utf8))
+        XCTAssertEqual(try contents(folder).keys.filter { $0.contains(".tmp") }, [])
+        await session.close()
+    }
+
+    /// As above, but nothing can be looked at for a while: nobody knows which file is where, so none is removed.
+    func testAnExchangeOfWhichNothingIsKnownRemovesNothing() async throws {
+        guard try exchanges(work) else { throw XCTSkip("no exchange here") }
+        let folder = try makeBook(), session = try await open(folder), made = Box(0), isBusy = Box(false), file = folder.path + "/texts/intro.md"
+        try await edit(session, ["texts/intro.md": "Mine"])
+        try await BookFiles.$fault.withValue({ call, path in
+            if isBusy.value && (call == .look && path.hasPrefix(folder.path + "/") || call == .rename && path == file) { return EAGAIN }
+            guard call == .rename, made.value == 0, path == file else { return nil }
+            made.value += 1
+            do { try Data("Theirs".utf8).write(to: URL(fileURLWithPath: file), options: .atomic) } catch { XCTFail("\(error)") }
+            Self.exchangeStaged(folder, file)
+            isBusy.value = true
+            return EINTR
+        }) {
+            guard case .saveInterrupted? = await error({ try await session.save() }) else { return XCTFail("not interrupted") }
+            isBusy.value = false
+            try await session.save()
+        }
+        XCTAssertEqual(text(folder, "texts/intro.md"), "Mine")
+        let left = try contents(folder).keys.filter { $0.contains(".tmp") }
+        XCTAssertEqual(left.map { text(folder, $0) }, ["Theirs"])
+        await session.close()
+    }
+
+    private static func exchangeStaged(_ folder: URL, _ file: String) {
+        let staged = (try? BookFiles.names(in: folder.path).filter(BookPath.isStaging)) ?? []
+        XCTAssertEqual(staged.count, 1)
+        XCTAssertEqual(renamex_np(folder.path + "/" + (staged.first ?? ""), file, UInt32(RENAME_SWAP)), 0)
+    }
+
+    /// The number of a refused lock's file is taken by another thread as soon as it is free. It must stay that thread's.
+    func testARefusedLockClosesItsFileOnce() throws {
+        let path = work.path + "/lock", own = Darwin.open(work.path, O_RDONLY | O_CLOEXEC)
+        defer { Darwin.close(own) }
+        var taken = 0, lost = 0
+        for _ in 0..<300 {
+            let number = Box<Int32>(-1), got = Box(false), isOver = Box(false)
+            let ended = DispatchSemaphore(value: 0), ready = DispatchSemaphore(value: 0)
+            try BookFiles.$fault.withValue({ call, _ in
+                guard call == .lock else { return nil }
+                // The lock's own file: the one that is open at `path`.
+                for file in Int32(0)..<256 where (try? BookFiles.info(of: file, "")) != nil && (try? BookFiles.place(of: file, "")) == path { number.value = file }
+                let wanted = number.value
+                Thread.detachNewThread {
+                    ready.signal()
+                    while true {
+                        let last = isOver.value, file = fcntl(own, F_DUPFD_CLOEXEC, wanted)
+                        if file == wanted { got.value = true; break }
+                        Darwin.close(file)
+                        if last { break }
+                    }
+                    ended.signal()
+                }
+                ready.wait()
+                return ENOTSUP
+            }) { XCTAssertThrowsError(try FileLock(path)) }
+            isOver.value = true
+            ended.wait()
+            XCTAssertGreaterThanOrEqual(number.value, 0)
+            guard got.value else { continue }
+            taken += 1
+            if fcntl(number.value, F_GETFD) == -1 { lost += 1 } else { Darwin.close(number.value) }
+        }
+        XCTAssertGreaterThan(taken, 0)
+        XCTAssertEqual(lost, 0)
+    }
+
+    /// A file that cannot be read for longer is not gone, not changed and not empty. The save fails and is made again later. With 0
+    /// the calls succeed, but the file is written anew each time.
     func testAFileThatCannotBeReadNowIsSavedLater() async throws {
-        for code in Self.codes {
+        for code in Self.codes + [0] {
             let folder = try makeBook("\(code).imageflow"), book = try await opened(folder), session = book.session
             let isBusy = Box(false)
-            try await BookFiles.$fault.withValue({ call, path in isBusy.value && call == .read && path.hasSuffix("/texts/intro.md") ? code : nil }) {
+            try await BookFiles.$fault.withValue({ call, path in
+                guard isBusy.value, call == .read, path.hasSuffix("/texts/intro.md") else { return nil }
+                if code != 0 { return code }
+                let file = URL(fileURLWithPath: path)
+                do { try Data(contentsOf: file).write(to: file, options: .atomic) } catch { XCTFail("\(error)") }
+                return nil
+            }) {
                 try await edit(session, ["texts/intro.md": "Mine"])
                 isBusy.value = true
                 book.clock.advance(0.3)
