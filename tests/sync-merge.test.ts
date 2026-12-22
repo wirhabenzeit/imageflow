@@ -380,6 +380,64 @@ test('a front matter that refers to itself is merged by line', () => {
   assert.deepEqual(mergeMarkdown(shared, shared.replace('t: 1', 't: 2'), shared.replace('u: 1', 'u: 2')).conflicts, []);
 });
 
+test('a placeholder in a front matter survives when both sides change the header', () => {
+  const base = '---\ncreated: {{date}}\ntitle: A\nplace: P\n---\nOne.\nTwo.\n';
+  const titled = base.replace('title: A', 'title: B');
+  // Each side changes a line of its own, next to each other: both edits are kept, and every other byte.
+  for (const prefer of ['local', 'remote'] as const) {
+    assert.deepEqual(mergeMarkdown(base, titled, base.replace('place: P', 'place: Q').replace('Two.', 'Second.'), prefer),
+      { text: '---\ncreated: {{date}}\ntitle: B\nplace: Q\n---\nOne.\nSecond.\n', conflicts: [] });
+  }
+  // One edit covers the line the other side changed: the lines of the preferred side, and a conflict over the text.
+  const both = titled.replace('place: P', 'place: Q'), other = base.replace('title: A', 'title: C');
+  assert.deepEqual(mergeMarkdown(base, both, other), { text: other, conflicts: [{ winner: 'remote' }] });
+  assert.deepEqual(mergeMarkdown(base, both, other, 'local'), { text: both, conflicts: [{ winner: 'local' }] });
+});
+
+test('any collection as a key keeps its bytes when both sides change the front matter', () => {
+  const shapes = ['? [a, b]\n: 1', '[a]: 1', '{a: 1}: b', 'deep:\n  - made: {{date:YYYY-MM-DD}}', 'x: &x [a]\nuses:\n  *x : 1', '? !!timestamp 2026-01-01\n: 1'];
+  for (const shape of shapes) {
+    const base = `---\ntitle: A\n${shape}\nplace: P\n---\nBody.\n`;
+    assert.deepEqual(mergeMarkdown(base, base.replace('title: A', 'title: B'), base.replace('place: P', 'place: Q')),
+      { text: `---\ntitle: B\n${shape}\nplace: Q\n---\nBody.\n`, conflicts: [] }, shape);
+  }
+});
+
+test('a front matter is merged by key as before where no collection as a key is written back', () => {
+  const base = '---\ntitle: A\nplace: P\ncreated: {{date}}\n---\nBody.\n';
+  // Without such a key, edits that touch the same lines merge field by field.
+  const plain = base.replace('{{date}}', '2026-01-01');
+  assert.deepEqual(mergeMarkdown(plain, plain.replace('title: A\nplace: P', 'title: B\nplace: Q'), plain.replace('title: A', 'title: C')),
+    { text: '---\ntitle: C\nplace: Q\ncreated: 2026-01-01\n---\nBody.\n', conflicts: [{ field: 'title', local: 'B', remote: 'C', winner: 'remote' }] });
+  // One side filled the placeholder in: the merged header has none to destroy.
+  const filled = base.replace('place: P\ncreated: {{date}}', 'place: Q\ncreated: 2026-01-01');
+  assert.deepEqual(mergeMarkdown(base, filled, base.replace('title: A\nplace: P', 'title: C\nplace: P\nlang: de')),
+    { text: '---\ntitle: C\nplace: Q\ncreated: 2026-01-01\nlang: de\n---\nBody.\n', conflicts: [] });
+  // Only the comment differs, or only one side changed the header: it is taken as it was written.
+  assert.deepEqual(mergeMarkdown(base, base.replace('title: A', 'title: A # one'), base.replace('title: A', 'title: A # two')),
+    { text: base.replace('title: A', 'title: A # two'), conflicts: [] });
+  assert.deepEqual(mergeMarkdown(base, base.replace('title: A', 'title: A # one'), base.replace('title: A', 'title: C')),
+    { text: base.replace('title: A', 'title: C'), conflicts: [] });
+});
+
+test('the choice in a conflict over a placeholder is asked for once, and applied', () => {
+  const text = (created: string, title: string) => `---\ncreated: ${created}\ntitle: ${title}\n---\nBody.\n`;
+  const base = baseState();
+  const path = Object.keys(base.content).find((key) => key.startsWith('texts/'))!;
+  const local = structuredClone(base), remote = structuredClone(base);
+  local.content[path] = 'local';
+  remote.content[path] = 'remote';
+  const input = { base, local, remote, texts: { [path]: { base: text('{{now}}', 'A'), local: text('{{date}}', 'B'), remote: text('2026-01-01', 'C') } } };
+  const asked = mergeBookStates(input);
+  assert.equal(asked.ok, true);
+  if (!asked.ok) return;
+  assert.deepEqual(asked.conflicts.map((c) => [c.id, c.label]), [[`text-content:content/${path}`, `${path} (overlapping edits)`]]);
+  for (const side of ['local', 'remote'] as const) {
+    const merged = mergeBookStates({ ...input, choices: { defaultSide: side === 'local' ? 'remote' : 'local', byId: { [asked.conflicts[0].id]: side } } });
+    assert.equal(merged.ok && merged.content[path].source === 'merged' && merged.content[path].text, input.texts[path][side]);
+  }
+});
+
 test('a body is added after a front matter that one side removed, or that only one side has', () => {
   const base = '---\nt: 1\n---';
   assert.deepEqual(mergeMarkdown(base, 'Body.\n', '---\nt: 2\n---'),
