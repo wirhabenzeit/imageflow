@@ -6,9 +6,13 @@ import { batches } from './batches';
 import { histories } from './histories';
 import { sources } from './sources';
 // Spreads
+import { clear_page } from './clear_page';
+import { duplicate_spread } from './duplicate_spread';
+import { insert_page_pair } from './insert_page_pair';
 import { insert_spread } from './insert_spread';
 import { move_spread } from './move_spread';
 import { remove_spread } from './remove_spread';
+import { swap_pages } from './swap_pages';
 import { switch_layout } from './switch_layout';
 // Values
 import { insert_list_item } from './insert_list_item';
@@ -37,9 +41,13 @@ import { set_photo_metadata } from './set_photo_metadata';
 export const editFiles: Record<string, MakeCases> = {
   batches, histories, sources,
 
+  clear_page,
+  duplicate_spread,
+  insert_page_pair,
   insert_spread,
   move_spread,
   remove_spread,
+  swap_pages,
   switch_layout,
 
   insert_list_item,

@@ -24,10 +24,10 @@ group needs beyond them goes into a file of its own.
 | `move_spread` | yes | spreads | own | |
 | `remove_spread` | yes | spreads | own | |
 | `switch_layout` | yes | spreads, cover | own | |
-| `insert_page_pair` | no | spreads | own | Nothing shared: `InitialContent` for each page, `SpreadInsertion`, `insertSpread` |
-| `duplicate_spread` | no | spreads | own | Nothing shared: `SpreadInsertion` with the original as the default place, `insertSpread` |
-| `clear_page` | no | spreads | own | Nothing shared: `LayoutPlanner` makes a page blank already (`blank-pages.json`) |
-| `swap_pages` | no | spreads | own | `swapPages` of `src/layouts.ts` |
+| `insert_page_pair` | yes | spreads | own | |
+| `duplicate_spread` | yes | spreads | own | |
+| `clear_page` | yes | spreads | own | |
+| `swap_pages` | yes | spreads | own | |
 | `move_spreads` (new) | no | spreads | own | A whole order checked at once, before the `moveSpread`s that make it: single moves can pass through an order the format forbids |
 
 ## Values: `ValueCommands.swift`

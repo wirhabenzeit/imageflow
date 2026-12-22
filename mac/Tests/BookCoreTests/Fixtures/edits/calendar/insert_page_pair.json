@@ -1,0 +1,7 @@
+{
+"refusedHere": "No format of the template has facing pages.",
+"cases": [
+{"name":"place 1","steps":[{"do":[{"op":"insert_page_pair","pages":{"left":{"definition":"cover"},"right":{"definition":"cover"}}}],"refused":"INCOMPATIBLE_LAYOUT","message":"Page pairs need a facing-pages format.","at":0}]},
+{"name":"no facing pages 1","steps":[{"do":[{"op":"insert_page_pair","pages":{"left":{"definition":"no_such_layout"}}}],"refused":"INCOMPATIBLE_LAYOUT","message":"Page pairs need a facing-pages format.","at":0}]}
+]
+}
