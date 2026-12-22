@@ -54,14 +54,13 @@ public struct LiveBook: Sendable {
         if cover != nil { return 3 }
         return traits.contains(.pages) ? 2 : 1
     }
-    /// The files in the book that its texts are.
-    public var textPaths: Set<ExactString> {
-        var paths = Set<ExactString>()
+    /// The file in the book that each of its texts is, by the text's ID. A linked text is somewhere else.
+    public var textFiles: [ExactString: ExactString] {
+        var files: [ExactString: ExactString] = [:]
         for text in texts.value.record?.entries ?? [] {
-            // A linked text is somewhere else.
-            if let path = text.value.text { paths.insert(path) } else if let text = text.value.record, text["linked"]?.isTrue != true, let path = text["path"]?.text { paths.insert(path) }
+            if let path = text.value.text { files[text.key] = path } else if let place = text.value.record, place["linked"]?.isTrue != true { files[text.key] = place["path"]?.text }
         }
-        return paths
+        return files
     }
     /// The values of the document-wide parameters.
     public var parameters: Record { params.value.record ?? Record() }

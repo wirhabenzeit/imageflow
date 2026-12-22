@@ -51,7 +51,8 @@ public actor SwiftBookRules: BookRules {
     }
 
     /// The files of a step whose book moved on since, as `ProjectSession.undo` of desktop/project-session.ts puts them
-    /// together: photos, texts and files listed since stay listed, and all are where they are now.
+    /// together: photos, texts and files listed since stay listed, and all are where they are now. Files are only written
+    /// where the book lists a text (`textEdits`).
     public func replay(_ step: BookStep, _ direction: BookStep.Direction, on snapshot: BookSnapshot, context: RulesContext) throws -> BookChange {
         let wanted = direction == .undo ? step.undo : step.redo
         func bytes(_ path: String, otherwise current: Data) -> Data {
@@ -62,13 +63,42 @@ public actor SwiftBookRules: BookRules {
         let then = try book(project: bytes("project.json", otherwise: snapshot.project), photos: bytes("photos.json", otherwise: snapshot.photos))
         let next = try then.restored(over: now), change = LiveChange(from: now, to: next)
         var edits = files(of: next, change, snapshot)
-        let listed = next.textPaths
-        for (path, edit) in wanted where path != "project.json" && path != "photos.json" {
-            // A text that stays listed keeps its file.
-            if edit == .remove && listed.contains(ExactString(path)) { continue }
-            edits[path] = edit
-        }
+        for (path, edit) in textEdits(of: step, direction, then: then, next: next, snapshot) { edits[path] = edit }
         return BookChange(edits: edits, label: step.label, reply: encoded(record(of: change, next)))
+    }
+
+    /// What a step does to texts. A text may have moved since: its content goes where the text is in `next`, and nowhere if
+    /// that file does not hold what the step left there, or if it is not known which text it was. So no step writes a
+    /// file that the book does not list, or over a file it knows nothing of.
+    private func textEdits(of step: BookStep, _ direction: BookStep.Direction, then: LiveBook, next: LiveBook, _ snapshot: BookSnapshot) -> [String: FileEdit] {
+        let (wanted, left) = direction == .undo ? (step.undo, step.redo) : (step.redo, step.undo)
+        let files = next.textFiles, listed = Set(files.values)
+        func isAsLeft(_ path: String, leftAt origin: String) -> Bool {
+            [origin, path].contains { place in
+                switch left[place] {
+                case .write(let data)?: return snapshot.documents[path] == data
+                case .remove?: return snapshot.documents[path] == nil
+                case nil: return false
+                }
+            }
+        }
+        // Where the text was that is meant: in the state the step leads to, or in the latest that has the file.
+        let earlier = [then] + states.reversed().map(\.book)
+        var edits: [String: FileEdit] = [:]
+        for (path, edit) in wanted where path != "project.json" && path != "photos.json" {
+            guard case .write = edit else {
+                // A text that stays listed keeps its file.
+                if !listed.contains(ExactString(path)) && snapshot.documents[path] != nil { edits[path] = edit }
+                continue
+            }
+            for book in earlier {
+                let places = book.textFiles.filter { $0.value == ExactString(path) }.compactMap { files[$0.key]?.text }.filter { isAsLeft($0, leftAt: path) }
+                if places.isEmpty { continue }
+                for place in places { edits[place] = edit }
+                break
+            }
+        }
+        return edits
     }
 
     private func files(of book: LiveBook, _ change: LiveChange, _ snapshot: BookSnapshot) -> [String: FileEdit] {
