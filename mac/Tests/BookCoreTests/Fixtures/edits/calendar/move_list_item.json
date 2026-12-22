@@ -1,0 +1,11 @@
+{
+"refusedHere": "The template declares no list.",
+"cases": [
+{"name":"target 1","steps":[{"do":[{"op":"move_list_item","scope":"document","key":"k","id":"start","after":null}],"refused":"PARAMETER_NOT_FOUND","message":"The current template has no parameter at this location.","at":0}]},
+{"name":"target 2","steps":[{"do":[{"op":"move_list_item","scope":"spread","key":"k","id":"start","after":null,"spread":"no_such_spread"}],"refused":"SPREAD_NOT_FOUND","message":"Spread no_such_spread does not exist.","at":0}]},
+{"name":"target 3","steps":[{"do":[{"op":"move_list_item","scope":"element","key":"k","id":"start","after":null,"spread":"cover","owner":"no_element"}],"refused":"PARAMETER_NOT_FOUND","message":"The current template has no parameter at this location.","at":0}]},
+{"name":"target 4","steps":[{"do":[{"op":"move_list_item","scope":"cover","key":"k","id":"start","after":null}],"refused":"COVER_UNAVAILABLE","message":"The active format has no exterior cover.","at":0}]},
+{"name":"no list 1","steps":[{"do":[{"op":"move_list_item","scope":"document","key":"strip","id":"start","after":null}],"refused":"NOT_A_LIST","message":"Parameter document.strip is not a list. Use set_parameter.","at":0}]},
+{"name":"no list 2","steps":[{"do":[{"op":"move_list_item","scope":"spread","spread":"jan","key":"showPlace","id":"start","after":null}],"refused":"NOT_A_LIST","message":"Parameter showPlace is not a list. Use set_parameter.","at":0}]}
+]
+}
