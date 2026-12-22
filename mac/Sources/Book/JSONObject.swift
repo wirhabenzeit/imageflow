@@ -43,15 +43,26 @@ struct JSONObject {
         if let value = value(key) { return Data(bytes[..<value.lowerBound] + quoted + bytes[value.upperBound...]) }
         guard let index = members.lastIndex(where: { $0.key == after }) ?? members.indices.first else {
             let open = bytes.firstIndex(of: UInt8(ascii: "{"))! + 1
-            return Data(bytes[..<open] + Array("\"\(key)\":".utf8) + quoted + bytes[open...])
+            var out = [UInt8](bytes[..<open])
+            out += Array("\"\(key)\":".utf8)
+            out += quoted
+            out += bytes[open...]
+            return Data(out)
         }
         let member = members[index]
         var gap = member.start
         while gap > 0, Self.isSpace(bytes[gap - 1]) { gap -= 1 }
         var colon = member.value.lowerBound
         while Self.isSpace(bytes[colon - 1]) { colon -= 1 }
-        return Data(bytes[..<member.value.upperBound] + [UInt8(ascii: ",")] + bytes[gap..<member.start]
-            + Array("\"\(key)\":".utf8) + bytes[colon..<member.value.lowerBound] + quoted + bytes[member.value.upperBound...])
+        // Built in steps: one long sum of slices and arrays is more than the type checker of the Swift on the hosted Macs gets through.
+        var out = [UInt8](bytes[..<member.value.upperBound])
+        out.append(UInt8(ascii: ","))
+        out += bytes[gap..<member.start]
+        out += Array("\"\(key)\":".utf8)
+        out += bytes[colon..<member.value.lowerBound]
+        out += quoted
+        out += bytes[member.value.upperBound...]
+        return Data(out)
     }
 
     // MARK: - Scanning

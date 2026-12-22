@@ -192,9 +192,19 @@ final class CanvasScrollView: NSScrollView {
     }
 
     private func relayout(preserving anchor: SheetDocumentView.ViewportAnchor?, forceRestore: Bool) {
-        let width = contentView.frame.width
+        var width = contentView.frame.width
         guard width >= 1 else { return }
-        let changed = document.layoutSheets(width: width)
+        var changed = document.layoutSheets(width: width)
+        // Scrollbars that are always shown take their width from the viewport as soon as the sheets no longer fit
+        // its height, and give it back when they do. The sheets are then laid out again for the width that is left,
+        // or they would stay wider than the viewport until something else lays them out.
+        for _ in 0..<2 {
+            tile()
+            let left = contentView.frame.width
+            guard left >= 1, abs(left - width) > 0.5 else { break }
+            width = left
+            if document.layoutSheets(width: width) { changed = true }
+        }
         updateZoomCeiling()
         guard let anchor, changed || forceRestore else { return }
         document.restoreViewport(anchor, in: self)

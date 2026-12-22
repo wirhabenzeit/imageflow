@@ -761,7 +761,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             case .some(.success(let found)): identifier = found
             default: identifier = nil
             }
-            guard let cloud = identifier?.archivalStringValue, !cloud.isEmpty else { continue }
+            guard let cloud = identifier?.archivalString, !cloud.isEmpty else { continue }
             locators.append(PhotoLocatorEntry(provider: "photos", cloud: cloud, local: local, name: names[local]))
         }
         guard !locators.isEmpty else {

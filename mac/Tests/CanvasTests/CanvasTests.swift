@@ -2,12 +2,22 @@ import AppKit
 import XCTest
 @testable import ImageFlowCanvas
 
+/// The same tests with scrollbars that are always shown, as on a Mac with a mouse and on the hosted Macs that run
+/// the checks. Those take their width from the viewport, which overlay scrollbars never do.
 @MainActor
-final class CanvasTests: XCTestCase {
+final class CanvasWithShownScrollbarsTests: CanvasTests {
+    override var scrollerStyle: NSScroller.Style { .legacy }
+}
+
+@MainActor
+class CanvasTests: XCTestCase {
+    var scrollerStyle: NSScroller.Style { .overlay }
+
     private func makeCanvas(_ rect: NSRect, sheets count: Int) -> (NSWindow, CanvasScrollView) {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
         let view = CanvasScrollView(frame: rect)
+        view.scrollerStyle = scrollerStyle
         window.contentView = view
         view.document.sheets = (0..<count).map { _ in SheetItem(url: URL(fileURLWithPath: "/missing.png")) }
         view.updateDocumentLayout(preservingViewport: false)

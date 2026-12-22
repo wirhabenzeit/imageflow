@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 // Import the scripts by URL: bundled into this file they would see themselves as the entry point and run their main code.
 const script = <T>(name: string) => import(pathToFileURL(resolve('scripts', name + '.mjs')).href) as Promise<T>;
-const { desktopRelevant } = await script<{ desktopRelevant(files: string[]): boolean }>('ci-changes');
+const { desktopRelevant, swiftRelevant } = await script<{ desktopRelevant(files: string[]): boolean; swiftRelevant(files: string[]): boolean }>('ci-changes');
 const { requirePackagedRun } = await script<{ requirePackagedRun(sha: string, runs: unknown[]): unknown }>('release-packaged');
 const { reloadBook } = await script<{ reloadBook(page: unknown, options?: { timeout?: number }): Promise<unknown> }>('ui-actions');
 const { shardOf, storeReruns } = await script<{ shardOf(names: string[], shard: string): string[]; storeReruns: string[] }>('test-parts');
@@ -50,6 +50,17 @@ test('the desktop job is skipped only when every changed file is one no smoke sc
     assert.equal(desktopRelevant(['site/index.html', file]), true, file);
   }
   assert.equal(desktopRelevant([]), true, 'an empty or unreadable diff runs the job');
+});
+
+test('the Swift tests run on a pull request exactly when the Swift package, or what decides the job, changed', async () => {
+  for (const file of ['mac/Package.swift', 'mac/Package.resolved', 'mac/Sources/Book/BookSession.swift', 'mac/Tests/BookTests/Fixtures/a.json', '.github/workflows/ci.yml', 'scripts/ci-changes.mjs']) {
+    assert.equal(swiftRelevant(['src/App.tsx', file]), true, file);
+  }
+  assert.equal(swiftRelevant(['src/App.tsx', 'mac/README.md', 'mac/build.sh', 'mac/checks/service.mjs', 'mac/service/backend.ts', 'docs/decisions/0018-x.md']), false);
+  assert.equal(swiftRelevant([]), true, 'an empty or unreadable diff runs the job');
+  const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
+  assert.match(workflow, /swift: \$\{\{ steps\.filter\.outputs\.swift \}\}/);
+  assert.match(workflow, /if: needs\.changes\.outputs\.swift == 'true'[^\n]*\n(?:.*\n)*?      - run: swift test --package-path mac\n/);
 });
 
 const run = (over: Record<string, unknown>) => ({ head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success', html_url: 'https://example.invalid/run', ...over });
