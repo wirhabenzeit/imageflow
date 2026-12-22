@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { updateProject } from '../desktop/project';
 import type { OpenProject } from '../desktop/project';
 import { ProjectSession } from '../desktop/project-session';
-import { bookID, Session } from '../mac/Tests/BookCoreTests/Generator/session';
+import { bookID, SaveRefused, Session } from '../mac/Tests/BookCoreTests/Generator/session';
 import type { Written } from '../mac/Tests/BookCoreTests/Generator/session';
 import { clone, loadFiles, pretty } from '../mac/Tests/BookCoreTests/Generator/shared';
 import type { ProjectFiles } from '../src/project';
@@ -20,7 +20,7 @@ import './persistence-root';
 const structure = { facingPages: true, delivery: 'spreads', ends: 'spreads', pageCount: { min: 1, max: 100, step: 1 } };
 const layout = { span: 'spread', parameters: {}, boxes: { hero: { type: 'photo', label: 'Photo', parameters: {} } }, elements: {} };
 const template = {
-  parameters: { track: { type: 'file', label: 'Track', accept: ['gpx'], default: '' } }, spreads: { main: layout }, coverLayouts: {}, coverFormats: {},
+  parameters: { track: { type: 'file', label: 'Track', accept: ['gpx'], default: '' }, prototype: { type: 'string', label: 'A reserved name', default: '' } }, spreads: { main: layout }, coverLayouts: {}, coverFormats: {},
   formatId: 'default', formats: { default: 'Default' }, format: { label: 'Default', structure }, structures: { default: structure },
 } as unknown as Parameters<typeof applyProjectCommands>[1];
 const start = {
@@ -58,6 +58,13 @@ class Both {
     await this.app.save(planned.files, 'Book edit', undefined, undefined, planned.removedSources);
     await this.compare(JSON.stringify(operations), this.copy.apply(operations).written);
   }
+  /** A batch the commands accept and the save refuses: both sessions say the same and stay as they were. */
+  async refuse(message: string, ...operations: object[]) {
+    const planned = applyProjectCommands(this.app.book, template, operations);
+    await assert.rejects(this.app.save(planned.files, 'Book edit', undefined, undefined, planned.removedSources), new Error(message));
+    assert.throws(() => this.copy.apply(operations), (error) => error instanceof SaveRefused && error.message === message);
+    await this.compare('refused ' + JSON.stringify(operations), {});
+  }
   async record(step: string, edit: (files: ProjectFiles) => void, { changesSources = false, undoable = true } = {}) {
     const edited = ({ project, photoIndex }: ProjectFiles) => { const files = clone({ project, photoIndex }); edit(files); return files; };
     this.app.record(await updateProject(this.app.book, edited(this.app.book)), step, undoable, !changesSources);
@@ -81,6 +88,12 @@ test('the session the Swift cases are made with does what ProjectSession does', 
   await both.apply({ op: 'set_title', title: 'Original' });   // Changes nothing, so the book gets no ID and no step.
   await both.apply({ op: 'set_title', title: 'New' });
   await both.go('undo', 'undo', 'redo', 'redo');
+  // A reserved key counts in the book the batch ends with, wherever an operation put it.
+  const reserved = { scope: 'document', key: 'prototype' }, set = { op: 'set_parameter', ...reserved, value: 'x' };
+  await both.refuse('project.json → params → prototype: The key prototype is reserved. Remove it.', { op: 'set_title', title: 'Never seen' }, set);
+  await both.go('undo', 'redo');
+  await both.apply(set, { op: 'reset_parameter', ...reserved }, { op: 'set_title', title: 'New again' });
+  await both.go('undo', 'redo', 'undo');
   // An import, taken back and repeated, with a source that moved in between: where it is does not go back.
   await both.record('import', ({ project, photoIndex }) => {
     photoIndex.third = { path: 'photos/third.jpg' };

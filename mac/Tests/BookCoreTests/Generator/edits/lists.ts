@@ -4,9 +4,9 @@ import type { Project } from '../../../../../src/project';
 import { withDefaultCover } from '../../../../../src/default-cover';
 import { clone, pretty } from '../shared';
 import type { Book, Json, Random } from '../shared';
-import { ProjectCommandError } from '../../../../../src/project-commands';
 import { History, run } from './cases';
 import type { Cases } from './cases';
+import { isRefusal } from '../session';
 import { layoutsOf } from './inserts';
 import { shown } from './operations';
 import type { Op } from './operations';
@@ -115,6 +115,13 @@ export function refusals(cases: Cases, op: string, rest: Op) {
   for (const { id } of project.spreads) if (id.startsWith('broken')) cases.add('saved list not allowed', [{ op, scope: 'spread', spread: id, key: 'stops', ...rest }]);
   // It is possible again once the list is another.
   cases.add('list reset first', [{ op: 'reset_parameter', scope: 'spread', spread: 'broken-long', key: 'stops' }, { op, scope: 'spread', spread: 'broken-long', key: 'stops', ...rest }], 'undo', 'redo');
+  // Pages asked for where there are none, left out where there are, and a blank one; a name no operation gave.
+  const at = (more: Op) => ({ op, scope: 'spread', key: 'stops', ...more, ...rest });
+  for (const more of [{ spread: 'pages' }, { spread: 'empty', page: 'left' }, { spread: 'half', page: 'left' }, { spread: '$none' }]) cases.add('no such state', [at(more)]);
+  // The cover is that of the format the batch chose, and of the one it goes back to.
+  const jacket = { scope: 'cover', key: 'free' };
+  cases.add('cover of another format', [{ op: 'select_format', format: 'blurbJacket' }, { op: 'switch_layout', cover: true, definition: 'jacket' }, { op: 'set_parameter', ...jacket, value: [{ id: 'other' }, { id: 'start' }] }, { op, ...jacket, ...rest }],
+    [{ op: 'select_format', format: 'square' }, { op, scope: 'cover', key: 'stops', ...rest }], 'undo', 'undo', 'redo', 'redo');
 }
 
 /** Undo, and Redo where a list gets every case. */
@@ -149,7 +156,7 @@ export function history(cases: Cases, kinds: string[], steps = ['lists', 'everyt
 export function dropIdleSteps(cases: Cases) {
   for (const { steps } of cases.all) {
     const session = cases.open(), busy = steps.filter((step) => {
-      try { const { written } = run(session, step); return typeof step !== 'string' || !!written.project || !!written.photos; } catch (error) { if (!(error instanceof ProjectCommandError)) throw error; return true; }
+      try { const { written } = run(session, step); return typeof step !== 'string' || !!written.project || !!written.photos; } catch (error) { if (!isRefusal(error)) throw error; return true; }
     });
     steps.splice(0, steps.length, ...busy);
   }

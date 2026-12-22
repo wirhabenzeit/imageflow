@@ -12,7 +12,6 @@ struct SetParameter: BookCommand {
     func run(in run: inout CommandRun) throws {
         let (parameter, located) = try target.find(in: run)
         try run.check(value, against: parameter, target.key)
-        try BookSchema.checkReservedKeys(value, at: ["project.json", target.path])
 
         let new = Value(value)
         if target.saved(in: run, located) == new { return }

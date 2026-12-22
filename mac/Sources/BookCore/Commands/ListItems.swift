@@ -63,7 +63,6 @@ extension ParameterTarget {
 
         let value = JSON.list(items.items.map { .object($0) })
         try run.check(value, against: parameter, key)
-        try BookSchema.checkReservedKeys(value, at: ["project.json", path])
         let new = Value(value)
         if saved == new { return }
         run.setParameter(address(in: located), in: located, to: new)

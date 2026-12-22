@@ -37,8 +37,8 @@ group needs beyond them goes into a file of its own.
 | `set_title` | yes | book | own | |
 | `select_format` | yes | book, cover | own | |
 | `set_parameter` | yes | book, spreads, cover | own | |
-| `reset_parameter` | no | book, spreads, cover | own | The place of a parameter without its declaration (`parameterLocation`), now private to `SetParameter.swift`; `setParameter` with nil does the rest |
-| `insert_list_item`, `update_list_item`, `remove_list_item`, `move_list_item` | no | book, spreads, cover | own, as a whole list | The same; the saved or default list and new item IDs (`newItemId`), for these four |
+| `reset_parameter` | yes | book, spreads, cover | own | |
+| `insert_list_item`, `update_list_item`, `remove_list_item`, `move_list_item` | yes | book, spreads, cover | own, as a whole list | |
 | `set_import_mode` (new) | no | book | own | Nothing shared: `set(importMode:)` |
 
 ## Boxes: `BoxCommands.swift`

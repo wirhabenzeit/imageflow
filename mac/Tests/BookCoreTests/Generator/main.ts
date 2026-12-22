@@ -7,6 +7,7 @@ import { editFiles, listFiles } from './edits';
 import { editFixtures } from './edits/cases';
 import type { Amounts } from './edits/cases';
 import { listBook } from './edits/lists';
+import { reserved_keys, reservedBook } from './edits/reserved_keys';
 import { mergeFamilies } from './merge';
 import { mergeFixtures } from './merge/cases';
 import { mergeRuleFixtures } from './merge-rules';
@@ -46,6 +47,7 @@ if (option('large')) {
     [coverless(starter, 'inside-covers'), some], [coverless(starter, 'single-pages'), some],
     [singleSheets(starter), { parameters: 12, refused: 6, switches: 30, sequences: 5, swaps: 1, drags: 1 }]] as const) await writeEdits(fixtures, book, amounts);
   await writeAll(join(fixtures, 'edits', 'lists'), editFixtures(listBook(starter), some, listFiles));
+  await writeAll(join(fixtures, 'edits', 'reserved'), editFixtures(reservedBook(starter), some, { reserved_keys }));
   await write(fixtures, 'blank-pages', blankPageCases(all));
   for (const book of [all, quirks(starter)]) await write(fixtures, 'schema-' + book.name, schemaCases(book, 700));
   for (const book of [all, quirks(starter)]) await write(fixtures, 'restore-' + book.name, restoreCases(book, 40));

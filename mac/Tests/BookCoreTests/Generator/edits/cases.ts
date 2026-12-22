@@ -1,7 +1,7 @@
 // What a file of cases is made with, and how its cases are run on the TypeScript rules and written down.
 import type { ProjectFiles } from '../../../../../src/project';
-import { applyProjectCommands, ProjectCommandError } from '../../../../../src/project-commands';
-import { bookID, Session } from '../session';
+import { applyProjectCommands } from '../../../../../src/project-commands';
+import { bookID, isRefusal, Session } from '../session';
 import type { Recording, Written } from '../session';
 import { byLine, clone, LineBase, loadFiles, pretty, Random, repeatable, seedOf } from '../shared';
 import type { Book, Fixture, Json } from '../shared';
@@ -54,7 +54,7 @@ export class History {
   constructor(readonly session: Session) {}
   private go(step: Step) {
     this.steps.push(step);
-    try { run(this.session, step); } catch (error) { if (!(error instanceof ProjectCommandError)) throw error; }
+    try { run(this.session, step); } catch (error) { if (!isRefusal(error)) throw error; }
   }
   apply(operations: Op[], originals?: Originals) { if (operations.length) this.go({ apply: operations, random: this.steps.length * 40, ...(originals ? { originals } : {}) }); }
   command(command: EditorCommand | undefined) { if (command) this.go({ command, random: this.steps.length * 40 }); }
@@ -114,7 +114,7 @@ export function editFixtures(book: Book, amounts: Amounts, files: Record<string,
           count('applied');
           return { ...asked, ...(drew() ? { random: step.random } : {}), changes: messages, ...(unchanged ? { unchanged } : {}), ...(Object.keys(references ?? {}).length ? { references } : {}), spreads: affectedSpreads, ...(affectedCover ? { cover: true } : {}), ...(reflow ? { reflow: true } : {}), ...(renumbered ? { renumbered } : {}), ...changes(written) };
         } catch (error) {
-          if (!(error instanceof ProjectCommandError)) throw error;
+          if (!isRefusal(error)) throw error;
           count(error.code);
           return { ...asked, ...(drew() ? { random: step.random } : {}), refused: error.code, ...(error.message ? { message: error.message } : {}), ...(error.operationIndex !== undefined ? { at: error.operationIndex } : {}) };
         }

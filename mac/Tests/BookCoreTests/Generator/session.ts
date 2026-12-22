@@ -3,7 +3,7 @@
 import { textsAt } from '../../../../desktop/project-session';
 import { parseDocument, photoIndexSchema, projectSchema, withBookFormat } from '../../../../src/project';
 import type { ProjectFiles } from '../../../../src/project';
-import { applyProjectCommands } from '../../../../src/project-commands';
+import { applyProjectCommands, ProjectCommandError } from '../../../../src/project-commands';
 import { locatorOf, relocatedEntry } from '../../../../src/source-locator';
 import { clone, inFormat, loadFiles, pretty } from './shared';
 import type { Json } from './shared';
@@ -20,12 +20,20 @@ const changedKeys = (before: object, after: object) => [...new Set([...Object.ke
 const filesOf = (book: ProjectFiles): ProjectFiles => clone({ project: book.project, photoIndex: book.photoIndex });
 const same = (a: ProjectFiles, b: ProjectFiles) => JSON.stringify(a.project) === JSON.stringify(b.project) && JSON.stringify(a.photoIndex) === JSON.stringify(b.photoIndex);
 
+/** A book that `updateProject` does not save, after the commands accepted the batch: it says so in a plain error, without
+ * a code or the number of an operation. */
+export class SaveRefused extends Error { readonly code = 'SAVE_REFUSED'; readonly operationIndex = undefined; }
+export const isRefusal = (error: unknown): error is ProjectCommandError | SaveRefused => error instanceof ProjectCommandError || error instanceof SaveRefused;
+const parsed: typeof parseDocument = (schema, input, label) => {
+  try { return parseDocument(schema, input, label); } catch (error) { throw new SaveRefused((error as Error).message); }
+};
+
 /** `updateProject`: the book after a save, and the files it wrote. */
 export function save(base: ProjectFiles, files: ProjectFiles): { next: ProjectFiles; written: Written } {
-  const photoIndex = parseDocument(photoIndexSchema, files.photoIndex, 'photos.json');
-  let project = withBookFormat(parseDocument(projectSchema, { ...files.project, ...(base.project.bookId ? { bookId: base.project.bookId } : {}) }, 'project.json'), photoIndex);
+  const photoIndex = parsed(photoIndexSchema, files.photoIndex, 'photos.json');
+  let project = withBookFormat(parsed(projectSchema, { ...files.project, ...(base.project.bookId ? { bookId: base.project.bookId } : {}) }, 'project.json'), photoIndex);
   const unchanged = pretty(base.project) === pretty(project);
-  if (!project.bookId && !unchanged) project = withBookFormat(parseDocument(projectSchema, { ...project, bookId: bookID }, 'project.json'), photoIndex);
+  if (!project.bookId && !unchanged) project = withBookFormat(parsed(projectSchema, { ...project, bookId: bookID }, 'project.json'), photoIndex);
   const projectChanged = !unchanged || project.bookId !== base.project.bookId, photosChanged = pretty(base.photoIndex) !== pretty(photoIndex);
   if (!projectChanged && !photosChanged) return { next: base, written: {} };
   return { next: { project, photoIndex }, written: { ...(projectChanged ? { project: pretty(project) } : {}), ...(photosChanged ? { photos: pretty(photoIndex) } : {}) } };
