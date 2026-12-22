@@ -33,9 +33,10 @@ export const set_crop: MakeCases = (cases) => {
   cases.add('cover', [crop({ cover: true, box: 'hero' }, .1, .2, 3)]);
   if (hasCover(cases)) cases.add('cover', [{ op: 'assign_source', cover: true, box: 'hero', kind: 'photo', source: photos[0] }, crop({ cover: true, box: 'hero' }, .1, .2, 3, { rotation: 180 })], [crop({ cover: true, box: 'hero' }, .5, .5, 1, { rotation: 0 })], 'undo', 'redo');
 
-  // From one way to stand to another. The crops of all layouts and the focus follow, and each step rounds.
+  // From one way to stand to another. The crops of all layouts and the focus follow, and each step rounds. What a newer
+  // version saved with the crop of another layout stays.
   const ways = [0, 90, 180, 270].flatMap((rotation) => [false, true].map((mirror) => ({ rotation, mirror }))), turned = whole(cases), box = all.find(({ address }) => address.spread === turned)?.address.box ?? 'hero';
-  const start = (project: any) => { sheet(project, turned).boxes[box] = { photo: photos[0], params: {}, crops: { zebra: { centerX: .123456, centerY: .98765, zoom: 1.23456 }, 7: { centerX: 0, centerY: .00005, zoom: 2 } }, focus: { centerX: .33335, centerY: 1 } }; };
+  const start = (project: any) => { sheet(project, turned).boxes[box] = { photo: photos[0], params: {}, crops: { zebra: { centerX: .123456, centerY: .98765, zoom: 1.23456, newer: 1 }, 7: { centerX: 0, centerY: .00005, zoom: 2 } }, focus: { centerX: .33335, centerY: 1 } }; };
   if (all.some(({ address }) => address.spread === turned)) {
     const path = name === 'starter' ? everyPair(ways) : cases.random.some(ways, 4), turns = path.map((way) => crop({ spread: turned, box }, int(101) / 100, next(), 1 + int(20) / 10, way));
     // Several in a batch: a mistake in one shows in the crops of the other layouts after the last.
@@ -49,6 +50,14 @@ export const set_crop: MakeCases = (cases) => {
       applying(crop({ spread: turned, box }, .25, .5, 2)), applying(crop({ spread: turned, box }, .25, .5, 2)), 'undo']);
   }
 
+  if (name === 'starter') {
+    cases.addSteps('layout gone', [stored((project) => { sheet(project, turned).definition = 'dropped'; }), applying(crop({ spread: turned, box: 'hero' }, .1, .2, 3))]);
+    // Together with commands for the spread itself: each crop is saved for the layout there is at that moment.
+    const ids = project.spreads.map(({ id }) => id), wide = { spread: 'coast', box: 'hero' };
+    cases.add('other layout', [crop(wide, .1, .2, 3), { op: 'switch_layout', spread: 'coast', definition: 'panorama' }, crop(wide, .3, .4, 2, { rotation: 90 })], 'undo', 'redo');
+    cases.add('moved spread', [crop(wide, .1, .2, 3), { op: 'move_spread', spread: 'coast', after: ids[4] }, crop(wide, .3, .4, 2)], 'undo', 'redo');
+    cases.add('new spread', [{ op: 'insert_spread', definition: 'opener', after: ids[0], ref: 'new', boxes: { hero: { photo: photos[0] } } }, crop({ spread: '$new', box: 'hero' }, .1, .2, 3)], 'undo', 'redo');
+  }
   if (name !== 'everything') return;
   const at = (spread: string, box: string, page?: string) => ({ spread, box, ...(page ? { page } : {}) }), over = sheet(project, 'days-over').sets.days;
   for (const [address, more] of [[at('days', sheet(project, 'days').sets.days[2]), { rotation: 90 }], [at('days-over', over[5]), {}], [at('every', 'hero'), { rotation: 0 }], [at('every', 'hero'), { mirror: false }], [at('every', 'hero'), {}], [at('pages', 'hero', 'left'), { mirror: true }],

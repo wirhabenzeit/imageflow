@@ -27,6 +27,7 @@ export const clear_box: MakeCases = (cases) => {
   const { address, step } = withSet(cases, ['days-aaaaaaaa', 'days-bbbbbbbb', 'days-cccccccc']);
   cases.addSteps('kept set', [step, applying(clear({ ...address, box: 'days-bbbbbbbb' })), applying(clear(address)), 'undo', 'redo']);
   if (name === 'starter') {
+    cases.add('removed spread', [clear(photo.address), { op: 'remove_spread', spread: 'coast' }, clear({ spread: 'weather', box: 'hero' }), { op: 'remove_spread', spread: photo.address.spread }], 'undo', 'redo');
     // A set comes before the box of the same ID that the layout shows.
     cases.addSteps('set of the same name', [stored((project) => { const state = sheet(project, id); state.sets = { hero: ['k1'] }; state.boxes.k1 = { photo: photos[0], params: {} }; }), applying(clear({ spread: id, box: 'hero' })), applying(clear({ spread: id, box: 'hero' })), 'undo', 'undo']);
     cases.addSteps('layout gone', [stored((project) => { sheet(project, id).definition = 'dropped'; }), applying(clear({ spread: id, box: 'hero' })), applying(clear({ spread: id, box: 'second' }))]);

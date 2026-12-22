@@ -23,6 +23,10 @@ export const add_set_items: MakeCases = (cases) => {
   cases.addSteps('taken keys', [kept.step, applying(add(address, [photos[0], photos[1]])), applying(add(address, [photos[2]]))]);
   // The layout of the batch itself, and a set that is kept for another one.
   if (sheet(project, spread).definition === 'cover') cases.addSteps('layout', [applying({ op: 'switch_layout', spread, definition: 'dayByDayPage' }, add(address, [photos[0]])), 'undo', 'redo']);
+  if (name === 'starter') {
+    cases.addSteps('layout gone', [withSet(cases, ['days-aaaaaaaa'], 'dropped').step, applying(add(address, [photos[0]]))]);
+    cases.add('new spread', [{ op: 'insert_spread', definition: 'dayByDay', after: spread, ref: 'new' }, add({ spread: '$new', box: 'days' }, [photos[0], photos[1]])], 'undo', 'redo');
+  }
   if (name === 'starter') cases.addSteps('kept set', [withSet(cases, ['days-aaaaaaaa']).step, applying(add(address, [photos[0]]))]);
 
   if (name !== 'everything') return;

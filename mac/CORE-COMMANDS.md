@@ -47,10 +47,10 @@ group needs beyond them goes into a file of its own.
 | --- | --- | --- | --- | --- |
 | `swap_content` | yes | spreads, cover | own | |
 | `drag_content` (not in TypeScript) | yes | spreads | own | |
-| `assign_source` | no | spreads, cover | own | Nothing shared: `require(_:_:toAccept:)`, `requireSource`, `leftUnchanged` |
-| `clear_box` | no | spreads, cover | own | `discardContent` |
-| `set_crop` | no | spreads, cover | own | `reorient` and `setPlacement`: crops and focus follow a turned picture |
-| `add_set_items`, `remove_set_item`, `move_set_item` | no | spreads | own | `findSet`, `findItem` and `setRoom`, for these three; keys come from `PhotoSetEdit.newKey` |
+| `assign_source` | yes | spreads, cover | own | |
+| `clear_box` | yes | spreads, cover | own | |
+| `set_crop` | yes | spreads, cover | own | |
+| `add_set_items`, `remove_set_item`, `move_set_item` | yes | spreads | own | |
 | `place_kept_content`, `discard_kept_content` (new) | no | spreads | own | Nothing shared: `storedBoxes` of `LayoutPlan.swift` finds every box a spread stores, shown or not |
 
 ## Sources: `SourceCommands.swift`

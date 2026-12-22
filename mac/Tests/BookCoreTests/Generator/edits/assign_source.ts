@@ -34,8 +34,13 @@ export const assign_source: MakeCases = (cases) => {
   else cases.add('cover', [put({ cover: true, box: 'hero' }, photos[0])], [put({ cover: true, box: 'hero' }, photos[0])], [put({ cover: true, box: 'hero' }, photos[1])], 'undo', 'undo', 'redo');
   if (hasCover(cases) && hasJacket(cases.book)) cases.add('cover', jacket, [put({ cover: true, box: 'backText' }, texts[0], 'text'), put({ cover: true, box: 'hero' }, photos[0])], 'undo', 'redo');
   // A layout the template dropped.
-  const dropped = whole(cases);
-  if (cases.book.name === 'starter') cases.addSteps('layout gone', [stored((project) => { sheet(project, dropped).definition = 'dropped'; }), applying(put({ spread: dropped, box: 'hero' }, photos[0]))]);
+  const first = whole(cases);
+  if (cases.book.name === 'starter') cases.addSteps('layout gone', [stored((project) => { sheet(project, first).definition = 'dropped'; }), applying(put({ spread: first, box: 'hero' }, photos[0]))]);
+
+  // One of these alone is enough for the same photo to be a change.
+  if (cases.book.name === 'starter') for (const more of [{ focus: { centerX: .25, centerY: .5 } }, { rotation: 90 }, { mirror: true }]) {
+    cases.addSteps('only ' + Object.keys(more)[0], [stored((project) => { sheet(project, first).boxes.hero = { photo: photos[0], params: {}, ...more }; }), applying(put({ spread: first, box: 'hero' }, photos[0])), 'undo', 'redo']);
+  }
 
   if (cases.book.name !== 'everything') return;
   const box = (spread: string, box: string, page?: string) => ({ spread, box, ...(page ? { page } : {}) }), over = sheet(project, 'days-over').sets.days;
