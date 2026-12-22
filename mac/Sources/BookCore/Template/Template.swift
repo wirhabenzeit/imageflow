@@ -140,10 +140,13 @@ public struct Template: Sendable {
     }
     func knows(format id: String) -> Bool { formats.has(id) }
 
-    /// `coverLayoutsFor`: the layouts of the exterior cover in a format; none when the format has no such cover.
+    /// The layouts of the exterior cover in a format; none when the format has no such cover.
     func coverLayouts(in format: String) -> OrderedMap<Layout> {
-        guard coverFormats.contains(ExactString(format)) else { return OrderedMap() }
-        return coverLayouts.filter { layout in layout.formats?.contains { sameBytes($0, format) } ?? true }
+        coverFormats.contains(ExactString(format)) ? coverLayouts(fitting: format) : OrderedMap()
+    }
+    /// `coverLayoutsFor`: those that fit a format, whether or not it has a cover.
+    func coverLayouts(fitting format: String) -> OrderedMap<Layout> {
+        coverLayouts.filter { layout in layout.formats?.contains { sameBytes($0, format) } ?? true }
     }
     /// `coverLayoutsOffered`: those of the format a book names; none for a format the template does not know.
     func coverLayouts(chosen format: String?) -> OrderedMap<Layout> {

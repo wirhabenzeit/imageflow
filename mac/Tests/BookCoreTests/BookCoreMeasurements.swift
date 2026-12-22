@@ -27,6 +27,9 @@ final class BookCoreMeasurements: XCTestCase {
             ("switch_layout", { n in operation([("op", .string("switch_layout")), ("spread", .string("pages-9")), ("page", .string("left")), ("definition", .string(n % 2 == 0 ? "gridPage" : "photo"))]) }),
             ("swap_content", { n in operation([("op", .string("swap_content")), ("from", .record([("spread", .string(page)), ("box", .string("hero"))])), ("to", .record([("spread", .string("aside-\(n % 9 + 1)")), ("box", .string("hero"))]))]) }),
             ("drag_content", { n in operation([("op", .string("drag_content")), ("from", .record([("spread", .string(page)), ("box", .string("hero"))])), ("to", .record([("spread", .string("aside-\(n % 9 + 1)")), ("box", .string("hero"))]))]) }),
+            ("set_photo_metadata", { n in operation([("op", .string("set_photo_metadata")), ("photo", .string("p\(n + 1)")), ("values", .record([("title", .string("Title \(n)"))]))]) }),
+            ("replace_source", { n in operation([("op", .string("replace_source")), ("source", .string("p\(n + 1)")), ("with", .string("p\(n + 2)"))]) }),
+            ("remove_sources", { n in operation([("op", .string("remove_sources")), ("kind", .string("photo")), ("sources", .list([.string("p\(n + 1)")]))]) }),
         ]
         for (name, edit) in edits {
             measure(name, 200) { n in

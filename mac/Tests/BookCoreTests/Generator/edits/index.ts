@@ -23,6 +23,9 @@ import { update_list_item } from './update_list_item';
 import { drag_content } from './drag_content';
 import { swap_content } from './swap_content';
 // Sources
+import { remove_sources } from './remove_sources';
+import { replace_source } from './replace_source';
+import { set_photo_metadata } from './set_photo_metadata';
 
 export const editFiles: Record<string, MakeCases> = {
   batches, histories, sources,
@@ -43,6 +46,10 @@ export const editFiles: Record<string, MakeCases> = {
 
   drag_content,
   swap_content,
+
+  remove_sources,
+  replace_source,
+  set_photo_metadata,
 };
 
 /** The files of the book `lists` (lists.ts), which is for these commands alone. */

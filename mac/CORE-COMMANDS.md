@@ -57,9 +57,9 @@ group needs beyond them goes into a file of its own.
 
 | Command | Ported | Changes | Editor | Still needed |
 | --- | --- | --- | --- | --- |
-| `set_photo_metadata` | no | photos | own | Where a photo is used (`usersOf`) |
-| `replace_source` | no | spreads, cover, photos | – | Where sources are used, shown or set aside (`placesOf`), `listedPlaces`; `run.originals` has the pixel sizes and captions |
-| `remove_sources` | no | spreads, cover, book, photos, texts, files; takes sources out | own, in `desktop/source-actions.ts` | `placesOf`, `removeFromBook`, `assetUsage`; `save(photos:)` and its like and `save(parameters:)` are there |
+| `set_photo_metadata` | yes | photos | own | |
+| `replace_source` | yes | spreads, cover, photos | – | `SwiftBookRules` passes no `originals` yet, so crops are reset there |
+| `remove_sources` | yes | spreads, cover, book, photos, texts, files; takes sources out | own, in `desktop/source-actions.ts` | |
 | `set_text_dialect` (new) | no | texts | own | Nothing shared: `withDialect` of `LiveBook.swift`, `save(texts:)` |
 
 What is still needed is needed inside one group only, so it goes into a file of that group, as an extension of
