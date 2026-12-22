@@ -438,6 +438,105 @@ test('the choice in a conflict over a placeholder is asked for once, and applied
   }
 });
 
+// The header of the cases below, one field per line.
+const placeholderHeader = ['created: {{date}}', 'title: A', 'place: P', 'mood: M', 'end: E'];
+const withHeader = (fields: readonly string[], body = 'One.\nTwo.\nThree.\n') => `---\n${fields.join('\n')}\n---\n${body}`;
+
+test('a line merge that would make the header unreadable takes one side’s header, as a conflict', () => {
+  const [created, title, place, mood, end] = placeholderHeader;
+  const cases: Record<string, [base: string[], local: string[], remote: string[]]> = {
+    'a field added in two places': [placeholderHeader, [created, 'caption: L', title, place, mood, end], [...placeholderHeader, 'caption: R']],
+    'a rename and an added field': [placeholderHeader, [created, title, 'location: P', mood, end], [...placeholderHeader, 'location: X']],
+    'child lines below a changed line': [['title:', place, end], ['title: {{date}}', place, end], ['title:', '  k: 1', end]],
+    'a first line that does not look like YAML': [['[a]: 1', title, place, end], ['[a]: 1', 'caption: L', title, place, end], ['[a]: 1', title, place, end, 'caption: R']],
+    'a tagged value (#621)': [['d: !!timestamp 2026-01-01', title, end], ['d: !!timestamp 2026-01-01', 'caption: L', title, end], ['d: !!timestamp 2026-01-01', title, end, 'caption: R']],
+  };
+  for (const [name, [base, local, remote]] of Object.entries(cases)) {
+    // The body still merges by line.
+    const texts = [withHeader(base), withHeader(local, 'First.\nTwo.\nThree.\n'), withHeader(remote, 'One.\nTwo.\nThird.\n')] as const;
+    assert.deepEqual(mergeMarkdown(...texts), { text: withHeader(remote, 'First.\nTwo.\nThird.\n'), conflicts: [{ winner: 'remote' }] }, name);
+    assert.deepEqual(mergeMarkdown(...texts, 'local'), { text: withHeader(local, 'First.\nTwo.\nThird.\n'), conflicts: [{ winner: 'local' }] }, name);
+    // A conflict in the body is part of the same one, and takes the same side.
+    const both = [withHeader(base), withHeader(local, 'L.\nTwo.\nThree.\n'), withHeader(remote, 'R.\nTwo.\nThree.\n')] as const;
+    assert.deepEqual(mergeMarkdown(...both), { text: both[2], conflicts: [{ winner: 'remote' }] }, name);
+    assert.deepEqual(mergeMarkdown(...both, 'remote', () => 'local'), { text: both[1], conflicts: [{ winner: 'local' }] }, name);
+  }
+  // A header that ends its file stays closed when the other side adds a body.
+  const [base, local, remote] = cases['a field added in two places'];
+  assert.deepEqual(mergeMarkdown(withHeader(base, '').trimEnd(), withHeader(local, 'Body.\n'), withHeader(remote, '').trimEnd()),
+    { text: withHeader(remote, 'Body.\n'), conflicts: [{ winner: 'remote' }] });
+});
+
+test('an unreadable line merge with a side that has no header loses no text', () => {
+  // The base has a field twice, so the texts merge by line. One Mac repairs that, the other deletes the opening fence.
+  const base = '---\na: 1\nb: 2\na: 3\n---\nOne.\n';
+  const local = '--- \na: 1\nb: 2\nc: 3\n---\nOne.\n', remote = 'a: 1\nc: 4\nb: 2\na: 3\n---\nOne.\n';
+  // By line this side's header would have `c` twice. Its own is taken, with the other side's text, which is all body.
+  assert.deepEqual(mergeMarkdown(base, local, remote, 'local'), { text: '--- \na: 1\nb: 2\nc: 3\n---\n' + remote, conflicts: [{ winner: 'local' }] });
+  // Without the fence there is no header to break.
+  assert.deepEqual(mergeMarkdown(base, local, remote), { text: 'a: 1\nc: 4\nb: 2\nc: 3\n---\nOne.\n', conflicts: [{ winner: 'remote' }] });
+});
+
+test('with a placeholder in the header, fields both sides add at its end are one conflict', () => {
+  // By key both would be kept, but the placeholder would be destroyed: this is what keeping it costs.
+  const base = withHeader(placeholderHeader);
+  const local = withHeader([...placeholderHeader, 'caption: L']), remote = withHeader([...placeholderHeader, 'weather: R']);
+  assert.deepEqual(mergeMarkdown(base, local, remote), { text: remote, conflicts: [{ winner: 'remote' }] });
+  assert.deepEqual(mergeMarkdown(base, local, remote, 'local'), { text: local, conflicts: [{ winner: 'local' }] });
+});
+
+test('with a placeholder in the header, a side with other line endings changed every line', () => {
+  const [created, title, place, mood, end] = placeholderHeader;
+  const base = withHeader(placeholderHeader);
+  const local = withHeader([created, 'title: B', place, mood, end]).replace(/\n/g, '\r\n');
+  const remote = withHeader([created, title, place, 'mood: N', end]);
+  assert.deepEqual(mergeMarkdown(base, local, remote), { text: remote, conflicts: [{ winner: 'remote' }] });
+  assert.deepEqual(mergeMarkdown(base, local, remote, 'local'), { text: local, conflicts: [{ winner: 'local' }] });
+});
+
+test('a placeholder only one side has is kept', () => {
+  const [created, title, place, mood, end] = placeholderHeader;
+  const base = withHeader(['created: 2026-01-01', title, place, mood, end]);
+  const placed = withHeader([created, title, place, mood, end]), moody = withHeader(['created: 2026-01-01', title, place, 'mood: N', end]);
+  const expected = { text: withHeader([created, title, place, 'mood: N', end]), conflicts: [] };
+  assert.deepEqual(mergeMarkdown(base, placed, moody), expected);
+  assert.deepEqual(mergeMarkdown(base, moody, placed), expected);
+});
+
+test('with a placeholder in the header, a field one side deletes and the other moves stays where it was moved', () => {
+  // By line the move is a deletion both made and an addition only one made, as for a moved line of the body.
+  const [created, title, place, mood, end] = placeholderHeader;
+  const base = withHeader(placeholderHeader), deleted = withHeader([created, title, place, end]);
+  const moved = withHeader([created, 'title: B', place, end, mood]);
+  for (const prefer of ['local', 'remote'] as const) {
+    assert.deepEqual(mergeMarkdown(base, deleted, moved, prefer), { text: moved, conflicts: [] });
+    assert.deepEqual(mergeMarkdown(base, moved, deleted, prefer), { text: moved, conflicts: [] });
+  }
+  // A change to the line next to the field overlaps the deletion, so that is asked about, and the field stays as well.
+  const beside = withHeader([created, title, 'place: Q', end, mood]);
+  assert.deepEqual(mergeMarkdown(base, deleted, beside), { text: beside, conflicts: [{ winner: 'remote' }] });
+  assert.deepEqual(mergeMarkdown(base, deleted, beside, 'local'), { text: withHeader([created, title, place, end, mood]), conflicts: [{ winner: 'local' }] });
+});
+
+test('a placeholder an older ImageFlow destroyed merges by line with an intact one', () => {
+  const [created, title, place, mood, end] = placeholderHeader;
+  const damaged = ['created:', '  "{ date }": null'];
+  // The damage is an edit like any other: it stays when the other side left the line alone, and so does a repair.
+  assert.deepEqual(mergeMarkdown(withHeader(placeholderHeader), withHeader([...damaged, title, place, mood, 'end: F']), withHeader([created, title, 'place: Q', mood, end])),
+    { text: withHeader([...damaged, title, 'place: Q', mood, 'end: F']), conflicts: [] });
+  assert.deepEqual(mergeMarkdown(withHeader([...damaged, title, place, mood, end]), withHeader([created, title, place, mood, 'end: F']), withHeader([...damaged, title, 'place: Q', mood, end])),
+    { text: withHeader([created, title, 'place: Q', mood, 'end: F']), conflicts: [] });
+});
+
+test('known: a header edit that leaves its values as they were is undone when the other side edits only the body', () => {
+  // Headers are compared by their values, so such an edit counts as none and the preferred side's header is taken. This
+  // is wrong and older than the placeholder rules; when it is fixed, the edited header should be kept here.
+  const rest = placeholderHeader.slice(1), body = 'One.\nTwo.\nThird.\n';
+  const damaged = ['created:', '  "{ date }": null', ...rest];
+  assert.deepEqual(mergeMarkdown(withHeader(damaged), withHeader(placeholderHeader), withHeader(damaged, body)), { text: withHeader(damaged, body), conflicts: [] });
+  assert.deepEqual(mergeMarkdown(withHeader(rest), withHeader(['# Draft', ...rest]), withHeader(rest, body)), { text: withHeader(rest, body), conflicts: [] });
+});
+
 test('a body is added after a front matter that one side removed, or that only one side has', () => {
   const base = '---\nt: 1\n---';
   assert.deepEqual(mergeMarkdown(base, 'Body.\n', '---\nt: 2\n---'),

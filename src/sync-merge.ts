@@ -628,6 +628,10 @@ function mergePlainRecord(
   return result;
 }
 
+/** A header that ended its file has no line break after `---`; a body the other side added starts on the next line. */
+const withBody = (header: string, body: string) =>
+  header + (header && !header.endsWith('\n') && body ? (header.includes('\r\n') ? '\r\n' : '\n') : '') + body;
+
 /**
  * 3-way merge of a Markdown document: merges valid YAML frontmatter key by key and the Markdown body line by line.
  * Preserves the exact raw frontmatter when only one side changed it, avoiding unnecessary YAML reformatting.
@@ -652,6 +656,15 @@ export function mergeMarkdown(
   const byLine = () => {
     const side = pick(undefined);
     const merged = mergeTextLines(base, local, remote, side);
+    // Lines that merge cleanly can still make a header nobody can read, such as one with a field twice. If both sides
+    // were readable, one side's header is taken whole, as a conflict that covers the body's conflicts too.
+    if (l.meta !== 'invalid' && r.meta !== 'invalid') {
+      const { meta } = parseMarkdownForMerge(merged.text);
+      if (meta === 'invalid' || (!meta && l.meta && r.meta)) {
+        const body = mergeTextLines(b.body, l.body, r.body, side).text;
+        return { text: withBody((side === 'local' ? l : r).rawHeader ?? '', body), conflicts: [{ winner: side }] };
+      }
+    }
     return { text: merged.text, conflicts: merged.conflicted ? [{ winner: side }] : [] };
   };
   // Only headers that would be compared count: one that a single side has is taken as it is, whatever it holds.
@@ -693,9 +706,7 @@ export function mergeMarkdown(
   const bodySide = pick(undefined);
   const bodyMerged = mergeTextLines(b.body, l.body, r.body, bodySide);
   if (bodyMerged.conflicted) conflicts.push({ winner: bodySide });
-  // A header that ended its file has no line break after `---`; a body the other side added starts on the next line.
-  if (header && !header.endsWith('\n') && bodyMerged.text) header += header.includes('\r\n') ? '\r\n' : '\n';
-  return { text: header + bodyMerged.text, conflicts };
+  return { text: withBody(header, bodyMerged.text), conflicts };
 }
 
 // --- Structured project.json & photos.json 3-way merge ---
