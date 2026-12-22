@@ -1,0 +1,46 @@
+# 0018: In the native Mac app, Swift owns the book and Chromium draws it
+
+Status: accepted, 2026-12-22 (#612). The target is decided; the switch-over is not, and waits for the checks under [Before switching over](#before-switching-over). Until then the app on `main` still runs every book through the Node document service.
+
+## Context
+
+The native Mac app (`mac/`) was built as an AppKit shell around the Electron app's parts: the editor page in Chromium (CEF), and a Node "document service" that owns each open book, applies and saves every edit, and reaches Apple Photos, Lightroom and the file system for the shell. On a real book of 43 sheets and 1,193 pictures this was slower than Electron in most respects and used about three times its memory (#612, measurements of 21 December). Each edit sent a save request of about 233 KB to the service and got a summary of about 1.3 MB back, and the page remounted one or two sheets.
+
+Three things changed the question since the service was designed:
+
+- The native app replaces the Electron app and ships as its update. No Mac goes back, and no book has to stay editable by both. Sharing the TypeScript command implementation between two apps is therefore no longer a requirement.
+- A future iPad app is wanted. Neither Node nor a JIT-compiled JavaScript engine is available to it.
+- Experiments (#612). Correctness was checked on six books, the real one among them:
+  - The sync merge (`mergeBookStates`) ported to Swift matched the TypeScript on 3,136 of 3,136 cases, and on 5,270 further cases generated from other seeds.
+  - Three commands ported to Swift replayed 927 of 927 recorded cases byte for byte.
+
+  Timings are from the real book alone:
+  - A validated book kept in memory in Swift applies an edit in 7.5–28 µs and describes the change in 65–600 bytes. The best JavaScript host (JavaScriptCore with JIT) took 0.9 ms per edit, Node 2.5 ms, JavaScriptCore without JIT 6.6 ms; about 90 % of that is validating the whole book on every edit, which is a property of the design and not of the language.
+  - With the editor page handing its edits to a Swift session, the median time from input to visible update fell from 735 to 83 ms for a layout switch, from 253 to 84 ms for a drop and from 923 to 82 ms for undo (Electron: 140, 152 and 149 ms), with no sheet remounted and about 350 bytes sent and at most 1,161 returned. Swift's part and both crossings take 1–2 ms; the rest is the page drawing. These timings were taken on a busy machine and are to be repeated on a quiet one.
+
+## Decision
+
+1. **Swift owns the live book.** One session per open book, in the app's process, holds the validated book in memory and is the only writer of its folder. It owns opening, saving, the journal, the lock, recovery, undo history, outside changes, sync and its merge, the picture providers (Apple Photos, Lightroom, files) with their previews and change detection, and permissions. It uses the platform's own tools for these (`NSDocument`, `NSFileCoordinator`, FSEvents, PhotoKit, ImageIO, CloudKit), not a bridge to Node.
+2. **Every committed edit goes through that session**, whether it comes from AppKit (sidebar, inspector, menus), from the editor page or from an agent. A request names the revision it was made against. The session validates what the edit can affect, applies it, registers one undo step, and answers with a description of what changed. An accepted edit advances the revision in memory and can be shown at once; it does not wait for the disk. Saves run in the background and may be combined. The session tracks what is pending and which revision is durable, so a save that completes late cannot mark a newer edit as saved. A request against a revision the session has moved past is refused, and the requester redraws from the current state.
+3. **Chromium owns what a template is.** Sandboxed, it runs template code, computes layout and geometry, renders pages, previews and exports, composes inline text, and shows transient feedback during an interaction (a drag's highlight, a slider's or crop's preview). It commits once per gesture. Swift is the sole authority for committed book state; the page keeps only what is not committed yet, such as text being composed, the selection and a crop's preview. It is updated in place from the session's change descriptions and is not reloaded for an edit.
+4. **The document rules are written in Swift.** The TypeScript rules remain the Electron app's, and are the reference the Swift rules are replayed against until Electron is retired. The comparison of JavaScript hosts for shared rules (Node, JavaScriptCore, V8 in CEF) is closed. Shared rules in JavaScriptCore stay the fallback if porting a rule turns out to be impractical. The Swift document model, commands, validation, undo history and merge logic build and run without AppKit, CEF or macOS-specific document infrastructure. The Mac app joins that core to `NSDocument` and the editor.
+5. **The app is an `NSDocument` app that saves in place.** A book has a `bookId`, written at its first save, and per-book state is kept under that id, not under the folder's path. State written by the native app need not be readable by the Electron app.
+6. **The book format does not change with this decision.** The native app reads every book the Electron app wrote, including an unfinished 1.0 journal.
+
+## Migration
+
+The Node service stays selectable while the Swift session is built, behind a launch flag first. A book has one writer at a time: a window uses either the service or the Swift session for its edits, never both. The service is removed once the Swift path passes the checks below.
+
+## Before switching over
+
+1. **Durability.** The session tracks which revision is visible and which is safely on disk. Tested: a failed save, closing with writes pending, recovery after a crash, and an outside edit racing a background save. A late save completion never marks newer edits as saved.
+2. **Editing.** Every mutation the editor page makes today (the 23 `edit()` sites of `src/App.tsx`) is mapped to a session request, with its undo boundary and its behaviour on a stale revision. Inline drafts, stale replies, refused drops and undo boundaries are verified without reloading the page.
+3. **Compatibility.** The replay against the TypeScript rules and the existing merge tests run against Swift in CI, with independently chosen cases from real editing histories. #617 (a merge that loses a front matter without a conflict) is resolved before its outputs count as expected. A reproducible large-book performance check runs beside the correctness suite. The generated cases stay as fixtures and keep running against Swift after Electron is retired, without the TypeScript implementation that produced them.
+4. **Node removal.** Compiling templates and serving the page and pictures get explicit replacements, and a packaged build without Node passes preview, check and export. Memory is measured again after #619.
+
+## Not part of this decision
+
+- Whether the iPad app can embed the editor page as it is. Only the document core is chosen with it in mind.
+- Where templates are compiled once Node is gone (in Chromium, or ahead of time).
+- The channel between the page and the app (#542) beyond what item 2 requires of it.
+- Document versions in the title-bar menu. In-place saving is decided; Versions are left off for now, because they fail on exFAT volumes and restoring one replaces the book's folder.
