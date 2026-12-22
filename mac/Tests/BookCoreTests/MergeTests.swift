@@ -1,0 +1,112 @@
+import XCTest
+@testable import ImageFlowBookCore
+
+/// The merge of two versions of a book as src/sync-merge.ts does it: the files byte for byte, and every word it shows.
+final class MergeTests: XCTestCase {
+    func testMergesAsTypeScript() throws {
+        for golden in try Golden.all("merge") where golden.name != "merge-rules" {
+            let merges = try MergeReplay(golden)
+            golden.replay("merged books", golden.items("cases"), run: merges.problem)
+            print("GOLDEN \(golden.name) | \(merges.runs) merges, \(merges.conflicts) conflicts")
+        }
+    }
+
+    /// The merge changes neither what it is given nor, by that, a second merge.
+    func testTheVersionsStayAsTheyWere() throws {
+        let golden = try Golden.named("merge-starter"), merges = try MergeReplay(golden)
+        for item in golden.cases.filter({ $0.string("family") == "mixed" || $0.string("family") == "photo" }).prefix(20) {
+            let versions = try ["base", "local", "remote"].map { try merges.version(item, $0) }
+            func bytes() -> [[UInt8]] { versions.flatMap { [JSONText.file($0.project), JSONText.file($0.photos), JSONText.file($0.content)] } }
+            let before = bytes(), merged = try mergeBooks(base: versions[0], local: versions[1], remote: versions[2], texts: merges.texts(item))
+            merged.project["title"] = .string("changed")
+            for id in merged.photos.keys { merged.photos.object(id)?["title"] = .string("changed") }
+            XCTAssertTrue(bytes() == before, item.string("name") ?? "")
+        }
+    }
+
+    func testReplayNoticesAMistake() throws {
+        let golden = try Golden.named("merge-starter")
+        // The two sides exchanged: only cases that are the same both ways may pass.
+        let content = golden.content.clone(), merges = try MergeReplay(golden)
+        for case let item? in content.array("cases")?.items.map(\.object) ?? [] { for run in item.array("runs")?.items ?? [] { run.object?["choices"] = .record([("defaultSide", .string("local"))]) } }
+        let differ = (content.array("cases")?.items ?? []).filter { (try? merges.problem($0)) != nil }.count
+        XCTAssertGreaterThan(differ, 100, "the preferred side makes no difference")
+    }
+}
+
+final class MergeReplay {
+    private let bases: [String: LineBase], content: JObject
+    private(set) var runs = 0, conflicts = 0
+
+    init(_ golden: Golden) throws {
+        bases = try Dictionary(uniqueKeysWithValues: ["projectLocal", "photosLocal", "projectStored", "photosStored", "projectMerged", "photosMerged"].map { ($0, try golden.base($0)) })
+        content = try XCTUnwrap(golden.content.object("content"))
+    }
+    private func file(_ base: String, _ delta: JSON?) throws -> [UInt8] { try XCTUnwrap(bases[base]).apply(delta) }
+
+    func version(_ item: JObject, _ name: String) throws -> BookVersion {
+        let stored = try XCTUnwrap(item.object(name)), form = name == "local" ? "Local" : "Stored", files = content.clone()
+        for (path, digest) in stored.object("content")?.entries ?? [] { files[path] = digest.isNull ? nil : digest }
+        return BookVersion(project: try XCTUnwrap(JSONParser.parse(file("project" + form, stored["project"])).object),
+                           photos: try XCTUnwrap(JSONParser.parse(file("photos" + form, stored["photos"])).object), content: files)
+    }
+    func texts(_ item: JObject) -> [ExactString: TextVersions] {
+        Dictionary(uniqueKeysWithValues: (item.object("texts")?.entries ?? []).map { path, text in
+            (ExactString(path), TextVersions(base: text.object?.string("base"), local: text.object?.string("local") ?? "", remote: text.object?.string("remote") ?? ""))
+        })
+    }
+    private func choices(_ run: JObject) -> MergeChoices {
+        let choices = run.object("choices")
+        return MergeChoices(defaultSide: choices?.string("defaultSide").flatMap(MergeSide.init),
+                            byID: Dictionary(uniqueKeysWithValues: (choices?.object("byId")?.entries ?? []).compactMap { id, side in side.string.flatMap(MergeSide.init).map { (ExactString(id), $0) } }))
+    }
+
+    func problem(_ item: JSON) throws -> String? {
+        let item = try XCTUnwrap(item.object)
+        for (index, run) in (item.array("runs")?.items.compactMap(\.object) ?? []).enumerated() {
+            runs += 1
+            if let problem = try self.problem(item, run) { return "\(item.string("name") ?? ""), \(item.string("order") ?? ""), run \(index + 1): \(problem)" }
+        }
+        return nil
+    }
+    private func problem(_ item: JObject, _ run: JObject) throws -> String? {
+        let base = try version(item, "base"), local = try version(item, "local"), remote = try version(item, "remote")
+        if conflictingTextPaths(base: base.content, local: local.content, remote: remote.content).map(ExactString.init) != texts(item["conflictingTexts"]) { return "other texts are in conflict" }
+        let merged: MergedBook
+        do { merged = try mergeBooks(base: base, local: local, remote: remote, texts: texts(item), choices: choices(run)) } catch let refused as MergeRefused {
+            // What follows the colon is the message of the schema.
+            func head(_ s: String?) -> Substring { s?.prefix { $0 != ":" } ?? "" }
+            return run["ok"]?.bool == false && head(run.string("reason")) == head(refused.reason) ? nil : "refused: \(refused.reason)"
+        }
+        guard run["ok"]?.bool == true else { return "merged, not refused with \(run.string("reason") ?? run.string("throws") ?? "")" }
+        let project = JSONText.file(merged.project), photos = JSONText.file(merged.photos)
+        let (expectedProject, expectedPhotos) = (try file("projectMerged", run["project"]), try file("photosMerged", run["photos"]))
+        if project != expectedProject { return "project.json differs at \(difference(project, expectedProject))" }
+        if photos != expectedPhotos { return "photos.json differs at \(difference(photos, expectedPhotos))" }
+
+        // The content files, but for those that nobody changed.
+        var files: [[ExactString]] = []
+        for (path, entry) in merged.content.entries {
+            func add(_ source: ExactString, _ value: String) { files.append([ExactString(path), source, ExactString(value)]) }
+            switch entry {
+            case .local(let digest): if local.content.string(path) != digest || base.content.string(path) != digest { add("local", digest) }
+            case .remote(let digest): add("remote", digest)
+            case .base(let digest): add("base", digest)
+            case .merged(let text): add("merged", text)
+            }
+        }
+        if files != (run.array("content")?.items ?? []).map({ texts($0) }) { return "the content is \(files)" }
+
+        let expected = run.array("conflicts")?.items.compactMap(\.array?.items) ?? []
+        if merged.conflicts.count != expected.count { return "\(merged.conflicts.count) conflicts, not \(expected.count)" }
+        conflicts += expected.count
+        for (conflict, expected) in zip(merged.conflicts, expected) {
+            let made: JSON = .list([.string(conflict.kind.rawValue), .list(conflict.path.map { .string($0) }), .string(conflict.winner.rawValue), .string(conflict.id),
+                                    .string(conflict.location), .string(conflict.label), .string(conflict.localSummary), .string(conflict.remoteSummary)])
+            if !JSON.equal(made, .list(expected)) { return "the conflict \(shown(made)), not \(shown(.list(expected)))" }
+        }
+        let line = summary(of: merged.conflicts)
+        return sameBytes(line, run.string("summary") ?? "") ? nil : "the summary is \(line)"
+    }
+    private func texts(_ value: JSON?) -> [ExactString] { (value?.array?.strings ?? []).map(ExactString.init) }
+}

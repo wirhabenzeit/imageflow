@@ -12,11 +12,13 @@ let package = Package(
         .target(name: "ImageFlowNavigation", path: "Sources/Navigation"),
         .target(name: "ImageFlowPictures", dependencies: ["ImageFlowCanvas"], path: "Sources/Pictures"),
         .target(name: "ImageFlowBook", path: "Sources/Book"),
+        .target(name: "ImageFlowBookCore", path: "Sources/BookCore"),
         .testTarget(name: "CanvasTests", dependencies: ["ImageFlowCanvas"], path: "Tests/CanvasTests"),
         .testTarget(name: "PhotosTests", dependencies: ["ImageFlowCanvas"], path: "Tests/PhotosTests"),
         .testTarget(name: "DocumentTests", dependencies: ["ImageFlowDocument"], path: "Tests/DocumentTests"),
         .testTarget(name: "NavigationTests", dependencies: ["ImageFlowNavigation"], path: "Tests/NavigationTests"),
         .testTarget(name: "PicturesTests", dependencies: ["ImageFlowPictures", "ImageFlowCanvas"], path: "Tests/PicturesTests", exclude: ["Fixtures"]),
         .testTarget(name: "BookTests", dependencies: ["ImageFlowBook"], path: "Tests/BookTests"),
+        .testTarget(name: "BookCoreTests", dependencies: ["ImageFlowBookCore"], path: "Tests/BookCoreTests", exclude: ["Fixtures", "Generator"]),
     ]
 )

@@ -1,0 +1,85 @@
+import Foundation
+
+// The three-way merge of two versions of a book (ADR 0010), `mergeBookStates` of src/sync-merge.ts, and its result.
+
+public enum MergeSide: String, Sendable { case local, remote }
+
+/// One version of a book: the two portable manifests, and the digest of every content file by its path.
+public struct BookVersion {
+    public let project: JObject, photos: JObject, content: JObject
+    public init(project: JObject, photos: JObject, content: JObject) { self.project = project; self.photos = photos; self.content = content }
+    fileprivate var copy: BookVersion { BookVersion(project: project.clone(), photos: photos.clone(), content: content) }
+}
+
+/// The three versions of a text that both sides changed.
+public struct TextVersions: Sendable {
+    public let base: String?, local: String, remote: String
+    public init(base: String?, local: String, remote: String) { self.base = base; self.local = local; self.remote = remote }
+}
+
+public struct MergeConflict: Sendable {
+    public enum Kind: String, Sendable {
+        case bookField = "book-field", bookParam = "book-param", cover, spreadOrder = "spread-order", spreadDeleteEdit = "spread-delete-edit"
+        case spreadField = "spread-field", spreadParam = "spread-param", box, boxParam = "box-param", elementParam = "element-param", photo
+        case textRef = "text-ref", fileRef = "file-ref", textContent = "text-content", fileContent = "file-content", templateFile = "template-file"
+    }
+    /// Names the conflict in a choice (`MergeChoices.byID`), and stays the same when the merge is repeated.
+    public let id: String
+    public let kind: Kind
+    public let path: [String]
+    /// Where it is, for the reader: "Spread “overview” → map → zoom".
+    public let location: String
+    /// The place and what became of it.
+    public let label: String
+    public let localSummary: String, remoteSummary: String
+    /// The side the merged book has.
+    public let winner: MergeSide
+    /// Whole files or overlapping texts, for which the app suggests keeping a copy.
+    public var isFileConflict: Bool { kind == .templateFile || kind == .fileContent || kind == .textContent }
+}
+
+/// How the user settled conflicts of an earlier merge of the same versions.
+public struct MergeChoices: Sendable {
+    public var defaultSide: MergeSide?, byID: [ExactString: MergeSide]
+    public init(defaultSide: MergeSide? = nil, byID: [ExactString: MergeSide] = [:]) { self.defaultSide = defaultSide; self.byID = byID }
+}
+
+public struct MergedBook {
+    /// Where a content file of the merged book comes from: a version, by the digest there, or the merge of its text.
+    public enum Content: Equatable, Sendable { case local(String), remote(String), base(String), merged(String) }
+    public let project: JObject, photos: JObject
+    public let content: OrderedMap<Content>
+    public let conflicts: [MergeConflict]
+}
+
+/// The two versions cannot be merged; the app then keeps a conflict copy.
+public struct MergeRefused: Error, Equatable, LocalizedError {
+    public let reason: String
+    init(_ reason: String) { self.reason = reason }
+    public var errorDescription: String? { reason }
+}
+
+/// `mergeBookStates`: what each side changed since `base`, together. Where both changed the same value the preferred side
+/// wins, and the conflict is reported.
+public func mergeBooks(base: BookVersion, local: BookVersion, remote: BookVersion, texts: [ExactString: TextVersions] = [:],
+                       prefer: MergeSide = .remote, choices: MergeChoices = MergeChoices()) throws -> MergedBook {
+    let merger = Merger(prefer: choices.defaultSide ?? prefer, byID: choices.byID)
+    // The merge shares records with what it is given and changes them, so it gets copies.
+    return try merger.merge(base.copy, local.copy, remote.copy, texts)
+}
+
+/// `conflictingTextPaths`: the texts both sides changed, which the merge needs in `texts`. The arguments are the
+/// `content` of the versions.
+public func conflictingTextPaths(base: JObject, local: JObject, remote: JObject) -> [String] {
+    unionKeys(local, remote).filter { path in
+        guard path.begins(with: "texts/"), let l = local.string(path), let r = remote.string(path) else { return false }
+        let b = base.string(path)
+        return !sameBytes(l, r) && !(b.map { sameBytes($0, l) || sameBytes($0, r) } ?? false)
+    }.sorted(by: precedes)
+}
+
+/// `formatMergeConflicts`: the first conflicts in one line, for a notice.
+public func summary(of conflicts: [MergeConflict], maxShown: Int = 3) -> String {
+    let shown = conflicts.prefix(maxShown).map(\.label).joined(separator: "; ")
+    return conflicts.count > maxShown ? shown + "; and \(conflicts.count - maxShown) more" : shown
+}

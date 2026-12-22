@@ -1,0 +1,135 @@
+import XCTest
+@testable import ImageFlowBookCore
+
+/// Every batch, Undo and Redo of the edit goldens on an open book, with the answers and the bytes of the TypeScript rules.
+final class EditReplayTests: XCTestCase {
+    func testEditsAsTypeScript() throws {
+        let books = try Golden.all("edits")
+        XCTAssertGreaterThanOrEqual(books.count, 6)
+        for golden in books {
+            let replay = try EditReplay(golden)
+            golden.replay("cases", golden.items("cases"), run: replay.problem)
+            print("GOLDEN \(golden.name) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone")
+        }
+    }
+
+    /// The replay has to notice a mistake: with one declaration or one character of an answer changed it must not pass.
+    func testReplayNoticesAMistake() throws {
+        let golden = try Golden.named("edits-everything")
+        func assertNoticed(_ mistake: String, _ change: (JObject) throws -> Void) throws {
+            let copy = golden.content.clone()
+            try change(copy)
+            let replay = try EditReplay(Golden(name: golden.name, content: copy, isPrivate: true))
+            let isNoticed = (copy.array("cases")?.items ?? []).contains { item in
+                do { return try replay.problem(item) != nil } catch { return true }
+            }
+            XCTAssertTrue(isNoticed, mistake)
+        }
+        func layout(_ content: JObject, _ id: String) -> JObject? { content.object("template")?.object("spreads")?.object(id) }
+        try assertNoticed("another span of a layout") { try XCTUnwrap(layout($0, "photo"))["span"] = .string("spread") }
+        try assertNoticed("another maximum of a photo set") { try XCTUnwrap(layout($0, "dayByDayPage")?.object("boxes")?.object("days"))["max"] = .number(5) }
+        try assertNoticed("another limit of a parameter") { try XCTUnwrap($0.object("template")?.object("parameters")?.object("count"))["max"] = .number(13) }
+        try assertNoticed("another label of a box") { try XCTUnwrap(layout($0, "photo")?.object("boxes")?.object("hero"))["label"] = .string("Photograph") }
+        try assertNoticed("one more space in a file") { content in
+            let steps = (content.array("cases")?.items ?? []).flatMap { $0.object?.array("steps")?.items ?? [] }
+            let delta = try XCTUnwrap(steps.compactMap { $0.object?.array("project") }.first { $0.items.contains { $0.string != nil } })
+            let at = try XCTUnwrap(delta.items.firstIndex { $0.string != nil })
+            delta.items[at] = .string((delta.items[at].string ?? "") + " ")
+        }
+    }
+}
+
+final class EditReplay {
+    private let start: LiveBook, bookID: String
+    private let project: LineBase, photos: LineBase
+    private(set) var applied = 0, refused = 0, undone = 0, redone = 0
+
+    init(_ golden: Golden) throws {
+        start = try LiveBook(project: Array(golden.text("project").utf8), photos: Array(golden.text("photos").utf8), template: golden.template())
+        bookID = try golden.text("bookID")
+        project = try golden.base(golden.content.string("savedProject") == nil ? "project" : "savedProject")
+        photos = try golden.base(golden.content.string("savedPhotos") == nil ? "photos" : "savedPhotos")
+        XCTAssertEqual(start.projectFile(), try project.apply(nil), "\(golden.name): project.json saved as it was read")
+        XCTAssertEqual(start.photosFile(), try photos.apply(nil), "\(golden.name): photos.json saved as it was read")
+    }
+
+    func problem(_ item: JSON) throws -> String? {
+        let item = try XCTUnwrap(item.object), name = item.string("name") ?? ""
+        var session = LiveSession(book: start)
+        for (index, step) in (item.array("steps")?.items.compactMap(\.object) ?? []).enumerated() {
+            if let problem = try self.problem(step, &session) { return "\(name), step \(index + 1): \(problem)\n\(shown(step["do"] ?? .null))" }
+        }
+        return nil
+    }
+
+    private func problem(_ step: JObject, _ session: inout LiveSession) throws -> String? {
+        let before = session.book, change: LiveChange?
+        switch step.string("do") {
+        case "undo": change = try session.undo(); undone += 1
+        case "redo": change = try session.redo(); redone += 1
+        default:
+            let random = step.number("random").map { countedBytes(from: Int($0)) } ?? .system
+            do {
+                let edit = try session.apply(step["do"] ?? .null, random: random, makeID: { bookID })
+                if let code = step.string("refused") { return "it is not refused with \(code)" }
+                applied += 1
+                change = edit.change
+                if step.has("changes") {
+                    if edit.messages.map(ExactString.init) != texts(step["changes"]) { return "the messages are \(edit.messages)" }
+                    if edit.affectedSpreads != texts(step["spreads"]) { return "the affected spreads are \(edit.affectedSpreads)" }
+                    if edit.affectsCover != (step["cover"]?.bool ?? false) { return "the cover is\(edit.affectsCover ? "" : " not") affected" }
+                    if edit.reflow != (step["reflow"]?.bool ?? false) { return "the texts are\(edit.reflow ? "" : " not") laid out again" }
+                    if edit.renumbered != step.string("renumbered") { return "renumbered: \(edit.renumbered ?? "none")" }
+                }
+                if edit.book.projectFile() != session.book.projectFile() { return "the edit and the session have different books" }
+            } catch let error as CommandError {
+                refused += 1
+                guard let code = step.string("refused") else { return "it is refused: \(error)" }
+                if error.code != code || step.string("message").map({ !sameBytes($0, error.message) }) ?? false { return "it is refused with \(error)" }
+                if step.string("message") != nil, error.operationIndex != step.number("at").map({ Int($0) }) { return "operation \(error.operationIndex ?? -1) is named" }
+                return isUntouched(before, session.book) ? nil : "a refused batch changed the book"
+            }
+        }
+        if let problem = wrongFile("project.json", session.book.projectFile(), project, step, "project", written: change?.project) { return problem }
+        if let problem = wrongFile("photos.json", session.book.photosFile(), photos, step, "photos", written: change?.photos) { return problem }
+        // Reading the file it writes gives the book again, format and all.
+        let reread = try LiveBook(project: session.book.projectFile(), photos: session.book.photosFile(), template: session.book.context.template)
+        if reread.projectFile() != session.book.projectFile() { return "the file does not give the same book when it is read" }
+        return change.flatMap { ChangeCheck.problem($0, before, session.book) }
+    }
+    private func wrongFile(_ name: String, _ made: [UInt8], _ base: LineBase, _ step: JObject, _ key: String, written: Bool?) -> String? {
+        if (written ?? false) != step.has(key) { return "\(name) is\(step.has(key) ? " not" : "") written" }
+        guard step.has(key) else { return nil }
+        guard let expected = try? base.apply(step[key]) else { return "the case cannot be read" }
+        return made == expected ? nil : "\(name) differs at \(difference(made, expected))"
+    }
+    private func isUntouched(_ a: LiveBook, _ b: LiveBook) -> Bool { a.spreads.elementsEqual(b.spreads, by: ===) && a.cover === b.cover && a.params === b.params && a.photos === b.photos && a.id == b.id }
+}
+
+/// Whether a description of a change, applied to the old state, names everything that is new in the new one.
+enum ChangeCheck {
+    static func problem(_ change: LiveChange, _ old: LiveBook, _ new: LiveBook) -> String? {
+        var ids = old.spreads.map(\.id)
+        switch change.order {
+        case .same: break
+        case .moved(let id, let from, let to):
+            if ids.remove(at: from) != id { return "the change says another spread moved" }
+            ids.insert(id, at: to)
+        case .replaced(let start, let count, let with): ids.replaceSubrange(start..<start + count, with: with)
+        }
+        if ids != new.spreads.map(\.id) { return "the change does not give the new order" }
+        let named = Dictionary(uniqueKeysWithValues: change.spreads.map { ($0.id, $0.index) })
+        for (index, sheet) in new.spreads.enumerated() {
+            let isNew = old.position(of: sheet.id).map { old.spreads[$0].record != sheet.record } ?? true
+            if (named[sheet.id] != nil) != isNew { return "the change and the content of spread \(index) disagree" }
+            if let place = named[sheet.id], place != index { return "the change gives a wrong place" }
+        }
+        if change.isDocumentWide != (old.parameters != new.parameters) { return "the parameters of the document" }
+        if change.cover != (old.cover?.record != new.cover?.record) { return "the cover" }
+        for parameter in change.parameters {
+            let value = parameter.address.sheet.map { new.sheet($0)?.record.value(at: parameter.address.path) } ?? new.parameters[parameter.address.key]
+            if parameter.value != value { return "the value of a parameter" }
+        }
+        return nil
+    }
+}
