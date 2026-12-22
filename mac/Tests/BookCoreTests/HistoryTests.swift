@@ -3,9 +3,8 @@ import XCTest
 
 /// The history of an open book, and what an edit leaves alone.
 final class HistoryTests: XCTestCase {
-    private func open(_ name: String = "edits-everything", id: String? = nil) throws -> LiveSession {
-        let golden = try Golden.named(name)
-        return LiveSession(book: try LiveBook(project: Array(golden.text("project").utf8), photos: Array(golden.text("photos").utf8), template: golden.template(), id: id))
+    private func open(_ name: String = "everything", id: String? = nil) throws -> LiveSession {
+        LiveSession(book: try Golden.edits(of: name).open(id: id))
     }
     private func title(_ value: String) throws -> JSON { try parameter("plain", value) }
     private func parameter(_ key: String, _ value: String) throws -> JSON { .list([.record([("op", .string("set_parameter")), ("scope", .string("document")), ("key", .string(key)), ("value", .string(value))])]) }
@@ -13,13 +12,13 @@ final class HistoryTests: XCTestCase {
 
     /// All batches of all cases in one session: a long history, taken back and repeated to the same bytes at every step.
     func testUndoAndRedoGiveTheSameBytes() throws {
-        for name in ["edits-everything", "edits-quirks", "edits-single-pages"] {
+        for name in ["everything", "quirks", "single-pages"] {
             var session = try open(name, id: "11111111-2222-4333-8444-555555555555")
             // The first Undo of a book writes where its photos are the way the app does (`PhotoTable.restored`), once.
             try session.apply(parameter("theme", name.ends(with: "quirks") ? "light" : "dark"))
             try session.undo()
             var states = [Files(session.book)]
-            for item in try Golden.named(name).cases {
+            for item in try Golden.edits(of: name).cases {
                 for step in item.array("steps")?.items.compactMap(\.object) ?? [] {
                     guard step.string("do") == nil, let operations = step["do"], states.count < 100, let edit = try? session.apply(operations, random: countedBytes(from: states.count * 40)), !edit.change.isEmpty else { continue }
                     states.append(Files(session.book))
@@ -63,7 +62,7 @@ final class HistoryTests: XCTestCase {
     }
 
     func testABookGetsItsIDWithTheFirstChangeAndKeepsItWhenThatIsUndone() throws {
-        var session = try open("edits-starter")
+        var session = try open("starter")
         XCTAssertNil(session.book.id)
         try session.apply(parameter("theme", "dark"), makeID: { "made-id" })
         XCTAssertEqual(session.book.id, "made-id")

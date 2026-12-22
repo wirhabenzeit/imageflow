@@ -14,13 +14,29 @@ struct Golden {
 
     static func named(_ name: String) throws -> Golden { try Golden(fixtures.appendingPathComponent(name + ".json"), isPrivate: false) }
     static func all(_ prefix: String) throws -> [Golden] {
-        let extra = (ProcessInfo.processInfo.environment["IMAGEFLOW_BOOK_GOLDENS"] ?? "").split(separator: ":").map { URL(fileURLWithPath: String($0)) }
-        var found: [Golden] = []
-        for folder in [fixtures] + extra {
-            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).sorted { $0.path < $1.path }
-            for file in files where file.lastPathComponent.hasPrefix(prefix + "-") && file.pathExtension == "json" { found.append(try Golden(file, isPrivate: folder != fixtures)) }
+        try folders.flatMap { folder in
+            try contents(folder).filter { $0.lastPathComponent.hasPrefix(prefix + "-") && $0.pathExtension == "json" }.map { try Golden($0, isPrivate: folder != fixtures) }
         }
-        return found
+    }
+    private static var folders: [URL] {
+        [fixtures] + (ProcessInfo.processInfo.environment["IMAGEFLOW_BOOK_GOLDENS"] ?? "").split(separator: ":").map { URL(fileURLWithPath: String($0)) }
+    }
+    private static func contents(_ folder: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.path < $1.path }
+    }
+
+    /// The edits of every book: a folder with `book.json`, which all its cases start from, and a file of cases per command.
+    static func edits() throws -> [EditGoldens] {
+        try folders.flatMap { folder in
+            let edits = folder.appendingPathComponent("edits")
+            return FileManager.default.fileExists(atPath: edits.path) ? try contents(edits).map { try self.edits($0, isPrivate: folder != fixtures) } : []
+        }
+    }
+    static func edits(of book: String) throws -> EditGoldens { try edits(fixtures.appendingPathComponent("edits").appendingPathComponent(book), isPrivate: false) }
+    private static func edits(_ folder: URL, isPrivate: Bool) throws -> EditGoldens {
+        let files = try contents(folder).filter { $0.pathExtension == "json" }.map { try Golden($0, isPrivate: isPrivate) }
+        let start = try XCTUnwrap(files.first { $0.name == "book" }, folder.lastPathComponent)
+        return EditGoldens(book: folder.lastPathComponent, start: start, files: files.filter { $0.name != "book" })
     }
     init(name: String, content: JObject, isPrivate: Bool) { self.name = name; self.content = content; self.isPrivate = isPrivate }
     private init(_ file: URL, isPrivate: Bool) throws {
@@ -36,8 +52,9 @@ struct Golden {
     func template() throws -> Template { try Template(XCTUnwrap(content["template"])) }
 
     /// Runs the cases and fails with the first ones that differ; `run` answers what is wrong with one.
-    func replay(_ what: String, _ cases: [JSON], file: StaticString = #filePath, line: UInt = #line, run: (JSON) throws -> String?) {
+    func replay(_ what: String, _ cases: [JSON], of book: String = "", file: StaticString = #filePath, line: UInt = #line, run: (JSON) throws -> String?) {
         var problems: [String] = []
+        let name = book.isEmpty ? self.name : book + "/" + self.name
         for item in cases {
             do { if let problem = try run(item) { problems.append(problem) } } catch { problems.append("threw \(isPrivate ? "\(type(of: error))" : "\(error)") for \(shown(item))") }
         }
@@ -46,6 +63,14 @@ struct Golden {
         if problems.isEmpty { return }
         let first = isPrivate ? "" : ":\n" + problems.prefix(10).map { String($0.prefix(1200)) }.joined(separator: "\n")
         XCTFail("\(name): \(problems.count) of \(cases.count) \(what) differ\(first)", file: file, line: line)
+    }
+}
+
+struct EditGoldens {
+    let book: String, start: Golden, files: [Golden]
+    var cases: [JObject] { files.flatMap(\.cases) }
+    func open(id: String? = nil) throws -> LiveBook {
+        try LiveBook(project: Array(start.text("project").utf8), photos: Array(start.text("photos").utf8), template: start.template(), id: id)
     }
 }
 

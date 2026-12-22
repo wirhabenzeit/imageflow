@@ -17,7 +17,7 @@ final class SwiftBookRulesTests: XCTestCase {
 
     /// The book of the edit goldens, with its texts, as a folder.
     private func makeBook(withID: Bool = true) throws -> SwiftBookRules {
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits-everything.json")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BookCoreTests/Fixtures/edits/everything/book.json")
         let golden = try XCTUnwrap(JSONParser.parse(Data(contentsOf: fixture)).object)
         let project = try XCTUnwrap(JSONParser.parse(golden.string("project") ?? "").object)
         if !withID { project["bookId"] = nil }
@@ -113,6 +113,61 @@ final class SwiftBookRulesTests: XCTestCase {
         XCTAssertEqual(spreads.first { $0.string("id") == "every" }?.object("params")?.number("count"), 5)
         await session.close()
     }
+    /// A text that moved since a step wrote it: the step's content goes to where the text is now, and the old place, which the
+    /// book no longer lists, stays empty.
+    func testAStepOnATextThatMovedSince() async throws {
+        let session = try await open(Texts(rules: try makeBook())), start = await session.current.snapshot
+        let place = try XCTUnwrap(try Self.texts(start).first { $0.path.hasPrefix("texts/") }), old = Data("A text.\n".utf8), new = Data("Edited.\n".utf8)
+        func send(_ command: String) async throws { _ = try await session.apply(Data(command.utf8), basedOn: await session.current.snapshot.revision) }
+        func check(_ snapshot: BookSnapshot?, _ expected: Data, _ what: String) throws {
+            let snapshot = try XCTUnwrap(snapshot, what)
+            XCTAssertEqual(snapshot.documents["texts/moved.md"], expected, what)
+            let listed = Set(try Self.texts(snapshot).map(\.path))
+            XCTAssertEqual(snapshot.documents.keys.filter { $0.hasPrefix("texts/") && !listed.contains($0) }, [], what)
+        }
+        try await send("write " + place.path + " Edited.")
+        try await send("move " + place.id + " texts/moved.md")
+        try check(await session.current.snapshot, new, "moved")
+        try check(try await session.undo()?.snapshot, old, "undone where it is now")
+        try check(try await session.redo()?.snapshot, new, "repeated there")
+        try check(try await session.revert(to: .opened)?.snapshot, old, "as it was opened")
+        try await session.save()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(place.path).path))
+        await session.close()
+    }
+    /// What the place holds now is not what the step left there: it is not written over, and nothing is written elsewhere.
+    func testAStepLeavesATextItDoesNotKnow() async throws {
+        let session = try await open(Texts(rules: try makeBook())), start = await session.current.snapshot
+        let place = try XCTUnwrap(try Self.texts(start).first { $0.path.hasPrefix("texts/") })
+        for command in ["write " + place.path + " Edited.", "move " + place.id + " texts/moved.md", "rewrite texts/moved.md Another."] {
+            _ = try await session.apply(Data(command.utf8), basedOn: await session.current.snapshot.revision)
+        }
+        let before = await session.current.snapshot
+        let back = try await session.undo()
+        XCTAssertEqual(back?.snapshot.documents, before.documents)
+        await session.close()
+    }
+    private static func texts(_ snapshot: BookSnapshot) throws -> [(id: String, path: String)] {
+        (try JSONParser.parse(snapshot.project).object?.object("texts")?.entries ?? []).compactMap { id, text in (text.string ?? text.object?.string("path")).map { (id, $0) } }
+    }
+    /// The core's rules with edits of texts, which the core has no commands for: `write <path> <words>`, and as changes that
+    /// are no steps `rewrite <path> <words>` and `move <id> <path>`.
+    private struct Texts: BookRules {
+        let rules: SwiftBookRules
+        func validate(_ book: BookSnapshot) async throws { try await rules.validate(book) }
+        func apply(_ commands: Data, to book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            let words = String(decoding: commands, as: UTF8.self).split(separator: " ", maxSplits: 2).map { String($0) }
+            guard words[0] == "move" else { return BookChange(edits: [words[1]: .write(Data((words[2] + "\n").utf8))], label: "Text", undoable: words[0] == "write") }
+            let project = try XCTUnwrap(JSONParser.parse(book.project).object), texts = try XCTUnwrap(project.object("texts")), text = try XCTUnwrap(texts[words[1]])
+            let path = try XCTUnwrap(text.string ?? text.object?.string("path"))
+            if let place = text.object { place["path"] = .string(words[2]) } else { texts[words[1]] = .string(words[2]) }
+            return BookChange(edits: ["project.json": .write(Data(JSONText.file(project))), path: .remove, words[2]: .write(try XCTUnwrap(book.documents[path]))], label: "Move", undoable: false)
+        }
+        func replay(_ step: BookStep, _ direction: BookStep.Direction, on book: BookSnapshot, context: RulesContext) async throws -> BookChange {
+            try await rules.replay(step, direction, on: book, context: context)
+        }
+    }
+
     /// The core's rules with an import, which the core has no command for yet: what ends `photos.json`, as text.
     private struct Adding: BookRules {
         let rules: SwiftBookRules

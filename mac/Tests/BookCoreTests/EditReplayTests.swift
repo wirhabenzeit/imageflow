@@ -4,22 +4,37 @@ import XCTest
 /// Every batch, Undo and Redo of the edit goldens on an open book, with the answers and the bytes of the TypeScript rules.
 final class EditReplayTests: XCTestCase {
     func testEditsAsTypeScript() throws {
-        let books = try Golden.all("edits")
-        XCTAssertGreaterThanOrEqual(books.count, 6)
-        for golden in books {
-            let replay = try EditReplay(golden)
-            golden.replay("cases", golden.items("cases"), run: replay.problem)
-            print("GOLDEN \(golden.name) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone")
+        let books = try Golden.edits()
+        XCTAssertGreaterThanOrEqual(books.count, 7)
+        for book in books {
+            let replay = try EditReplay(book.start, book.book)
+            for file in book.files { file.replay("cases", file.items("cases"), of: book.book, run: replay.problem) }
+            print("GOLDEN \(book.book) | steps: \(replay.applied) applied, \(replay.refused) refused, \(replay.undone) undone, \(replay.redone) redone")
+        }
+    }
+    /// A command without cases would pass every other test here.
+    func testEveryCommandHasCasesOnEveryBook() throws {
+        for book in try Golden.edits() where !book.start.isPrivate {
+            for command in bookCommands {
+                let file = try XCTUnwrap(book.files.first { $0.name == command.name }, "\(book.book): \(command.name)")
+                let isApplied = file.cases.contains { item in
+                    (item.array("steps")?.items ?? []).contains { step in
+                        step.object?.has("refused") == false && (step.object?.array("do")?.items ?? []).contains { $0.object?.string("op") == command.name }
+                    }
+                }
+                XCTAssertTrue(isApplied, "\(book.book): \(command.name) is never carried out")
+            }
         }
     }
 
     /// The replay has to notice a mistake: with one declaration or one character of an answer changed it must not pass.
     func testReplayNoticesAMistake() throws {
-        let golden = try Golden.named("edits-everything")
+        let goldens = try Golden.edits(of: "everything"), golden = goldens.start
         func assertNoticed(_ mistake: String, _ change: (JObject) throws -> Void) throws {
             let copy = golden.content.clone()
+            copy["cases"] = .list(goldens.files.flatMap { $0.items("cases") }.map { $0.clone() })
             try change(copy)
-            let replay = try EditReplay(Golden(name: golden.name, content: copy, isPrivate: true))
+            let replay = try EditReplay(Golden(name: golden.name, content: copy, isPrivate: true), goldens.book)
             let isNoticed = (copy.array("cases")?.items ?? []).contains { item in
                 do { return try replay.problem(item) != nil } catch { return true }
             }
@@ -44,13 +59,13 @@ final class EditReplay {
     private let project: LineBase, photos: LineBase
     private(set) var applied = 0, refused = 0, undone = 0, redone = 0
 
-    init(_ golden: Golden) throws {
+    init(_ golden: Golden, _ book: String) throws {
         start = try LiveBook(project: Array(golden.text("project").utf8), photos: Array(golden.text("photos").utf8), template: golden.template())
         bookID = try golden.text("bookID")
         project = try golden.base(golden.content.string("savedProject") == nil ? "project" : "savedProject")
         photos = try golden.base(golden.content.string("savedPhotos") == nil ? "photos" : "savedPhotos")
-        XCTAssertEqual(start.projectFile(), try project.apply(nil), "\(golden.name): project.json saved as it was read")
-        XCTAssertEqual(start.photosFile(), try photos.apply(nil), "\(golden.name): photos.json saved as it was read")
+        XCTAssertEqual(start.projectFile(), try project.apply(nil), "\(book): project.json saved as it was read")
+        XCTAssertEqual(start.photosFile(), try photos.apply(nil), "\(book): photos.json saved as it was read")
     }
 
     func problem(_ item: JSON) throws -> String? {
@@ -74,13 +89,11 @@ final class EditReplay {
                 if let code = step.string("refused") { return "it is not refused with \(code)" }
                 applied += 1
                 change = edit.change
-                if step.has("changes") {
-                    if edit.messages.map(ExactString.init) != texts(step["changes"]) { return "the messages are \(edit.messages)" }
-                    if edit.affectedSpreads != texts(step["spreads"]) { return "the affected spreads are \(edit.affectedSpreads)" }
-                    if edit.affectsCover != (step["cover"]?.bool ?? false) { return "the cover is\(edit.affectsCover ? "" : " not") affected" }
-                    if edit.reflow != (step["reflow"]?.bool ?? false) { return "the texts are\(edit.reflow ? "" : " not") laid out again" }
-                    if edit.renumbered != step.string("renumbered") { return "renumbered: \(edit.renumbered ?? "none")" }
-                }
+                if edit.messages.map(ExactString.init) != texts(step["changes"]) { return "the messages are \(edit.messages)" }
+                if edit.affectedSpreads != texts(step["spreads"]) { return "the affected spreads are \(edit.affectedSpreads)" }
+                if edit.affectsCover != (step["cover"]?.bool ?? false) { return "the cover is\(edit.affectsCover ? "" : " not") affected" }
+                if edit.reflow != (step["reflow"]?.bool ?? false) { return "the texts are\(edit.reflow ? "" : " not") laid out again" }
+                if edit.renumbered != step.string("renumbered") { return "renumbered: \(edit.renumbered ?? "none")" }
                 if edit.book.projectFile() != session.book.projectFile() { return "the edit and the session have different books" }
             } catch let error as CommandError {
                 refused += 1

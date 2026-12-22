@@ -10,7 +10,7 @@ final class BookCoreMeasurements: XCTestCase {
     }
 
     func testALargeBook() throws {
-        let golden = try Golden.named("edits-everything"), template = try golden.template()
+        let golden = try Golden.edits(of: "everything").start, template = try golden.template()
         let (project, photos) = try Self.largeBook(golden)
         let ids = try LiveBook(project: project, photos: photos, template: template).spreads.map(\.id.text)
         print("MEASURE \(ids.count) spreads, 10,000 photos; project.json \(project.count / 1024) KB, photos.json \(photos.count / 1024) KB")

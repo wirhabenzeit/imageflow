@@ -57,12 +57,14 @@ export function everything(starter: Book): Book {
   Object.assign(template.parameters, parameters);
   template.spreads.everything = { label: 'Everything', span: 'page', parameters, elements: { chart: { label: 'Chart', parameters } },
     boxes: { hero: { type: 'photo', label: 'Photo', parameters }, body: { type: 'markdown', label: 'Text', parameters }, strip: { type: 'photoSet', label: 'Strip', max: 3, parameters }, more: { type: 'photoSet', label: 'More', parameters: {} } } };
+  template.spreads.everythingSpread = { ...template.spreads.everything, label: 'Everything wide', span: 'spread' };
   template.spreads.leftOnly = { ...template.spreads.photo, label: 'Left only', sides: ['left'] };
   template.spreads.dayByDayPage.boxes.days.max = 4;
 
   let taken = 0;
   const photo = (more = {}) => ({ photo: photos[taken++ % photos.length], params: {}, ...more });
   const set = (id: string, count: number) => { const keys = Array.from({ length: count }, (_, n) => id + '-' + String(taken + n).padStart(8, 'k')); return { sets: { [id]: keys }, boxes: Object.fromEntries(keys.map((key) => [key, photo()])) }; };
+  const items = (...names: string[]) => { const keys = names.map((name) => 'days-' + name.padEnd(8, 'x')); return { sets: { days: keys }, boxes: Object.fromEntries(keys.map((key) => [key, photo()])) }; };
   const state = (definition: string, more: Json = {}) => ({ definition, params: {}, elements: {}, ...more, boxes: more.boxes ?? {} });
   const page = state('everything', { params: { flag: true, count: 5, caption: 'A *short* one', stops: [{ id: 'a', name: 'Bodø', km: 12.5 }] }, elements: { chart: { params: { ratio: 0.25 } } } });
   const strip = set('strip', 3), crop = { wide: { centerX: .25, centerY: .5, zoom: 1.5 } };
@@ -73,7 +75,11 @@ export function everything(starter: Book): Book {
     { id: 'every', ...page, sets: strip.sets, boxes: { ...strip.boxes, hero: photo({ crops: crop, focus: { centerX: .1, centerY: .9 }, rotation: 90, mirror: true, params: { ratio: 1 } }), body: { text: Object.keys(project.texts)[0], params: { plain: 'x' } } } },
     { id: 'pages', ...state('opener'), boxes: { hero: photo() }, split: true, pages: { left: state('photo', { boxes: { hero: photo({ rotation: 180 }) } }), right: state('dayByDayPage', set('days', 2)) } },
     { id: 'half', ...state('panorama'), split: true, pages: { right: state('everything', { ...set('strip', 1) }) } },
-    { id: 'aside', ...state('photo', { boxes: { hero: photo() } }), displaced: [{ from: 'spread', box: 'third', state: photo({ crops: crop }) }, { from: 'left', box: 'body', state: { text: Object.keys(project.texts)[1], params: {} } }] });
+    { id: 'aside', ...state('photo', { boxes: { hero: photo() } }), displaced: [{ from: 'spread', box: 'third', state: photo({ crops: crop }) }, { from: 'left', box: 'body', state: { text: Object.keys(project.texts)[1], params: {} } }] },
+    // Items of the same keys in all three states, content in boxes of the other kind, and sources the book does not list.
+    { id: 'clash', ...state('dayByDay', items('one', 'two')), pages: { left: state('dayByDayPage', items('two', 'three')), right: state('dayByDayPage', items('one', 'four')) } },
+    { id: 'odd', ...state('everything', { boxes: { hero: { text: Object.keys(project.texts)[0], params: {} }, body: photo() } }) },
+    { id: 'unlisted', ...state('everything', { boxes: { hero: { photo: 'no_photo', params: {} }, body: { text: 'no_text', params: {} } } }) });
   project.cover = { definition: Object.keys(template.coverLayouts)[0], params: {}, boxes: {}, elements: {} };
   const files = { ...project.files, table: 'files/table.csv' };
   return { name: 'everything', project: pretty({ ...project, files, bookId: '11111111-2222-4333-8444-555555555555' }), photos: starter.photos, template };
@@ -89,6 +95,15 @@ export function coverless(starter: Book, ends: 'inside-covers' | 'single-pages')
   template.structures[template.formatId] = template.format.structure;
   if (ends === 'single-pages') Object.assign(project.spreads[0], { definition: 'panorama', boxes: {} });
   return { name: ends, project: pretty(project), photos: starter.photos, template };
+}
+
+/** The starter as a book of single sheets, without facing pages, in a print format its template does not have. So it is
+ * not completed with a cover, although the commands know the cover layouts of the template's own format. */
+export function singleSheets(starter: Book): Book {
+  const project = JSON.parse(starter.project), template = clone(starter.template);
+  template.format.structure = { ...template.format.structure, facingPages: false };
+  template.structures[template.formatId] = template.format.structure;
+  return { name: 'single-sheets', project: pretty({ ...project, format: 'no_such_format' }), photos: starter.photos, template };
 }
 
 /** The starter's middle spreads repeated, each time with photos, texts and IDs of their own; the photo index is filled up with photos no spread shows. */

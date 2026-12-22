@@ -73,7 +73,7 @@ export function mergeCases(book: Book, mixed: number): { text: string; report: J
     const switches = shuffle(ids).slice(0, 14).flatMap((spread) => shuffle(Object.keys(info.spreads)).slice(0, 5).map((definition) => ({ op: 'switch_layout', spread, definition }))).filter((op) => { try { return applyProjectCommands(clone(origin.files), info, [op]).changes.length > 0; } catch { return false; } });
     const coverState = (definition = Object.keys(info.coverLayouts ?? {})[0] ?? 'cover'): Json => ({ definition, params: { tone: 'dark' }, boxes: { hero: { photo: photoIds[0], params: {} } }, elements: { spine: { params: { size: 10 } } } });
 
-    const cases: { family: string; label: string; prepare: Edit[]; a: Edit[]; b: Edit[] }[] = [];
+    const cases: { family: string; label: string; prepare: Edit[]; a: Edit[]; b: Edit[]; manifest?: (project: Json) => void }[] = [];
     const add = (family: string, label: string, a: Edit[], b: Edit[], prepare: Edit[] = []) => cases.push({ family, label, a, b, prepare });
     const two = () => shuffle(ids).slice(0, 2) as [string, string];
 
@@ -164,6 +164,8 @@ export function mergeCases(book: Book, mixed: number): { text: string; report: J
     const aside = (...boxes: string[]): Edit => raw((p) => { const d = boxes.map((b) => ({ from: 'spread', box: b, state: { photo: b === 'x' ? p0 : p1, params: {} } })); if (d.length) p.spreads[0].displaced = d; else delete p.spreads[0].displaced; });
     add('displaced', 'add-on-both', [aside('x', 'y')], [aside('x', 'z')], [aside('x')]); add('displaced', 'remove-and-add', [aside()], [aside('x', 'z', 'z')], [aside('x')]); add('displaced', 'twice', [aside('x', 'x')], [aside('x', 'x', 'x')], [aside('x')]);
 
+    add('displaced', 'one-side-more', [aside('x', 'y')], [], [aside('x')]); add('displaced', 'one-side-none', [aside()], [], [aside('x')]); add('displaced', 'one-side-first', [aside('x')], [param(ids[0], 'merge_a', 1)]); add('displaced', 'both-alike', [aside('x', 'y')], [aside('x', 'y'), param(ids[0], 'merge_a', 1)], [aside('x')]);
+
     // The cover.
     const cover = (change: (c: Json) => void): Edit => raw((p) => { p.cover ??= coverState(); change(p.cover); }), withCover = [cover(() => {})], noCover: Edit = raw((p) => { delete p.cover; });
     add('cover', 'one-side', [cover((c) => { c.params.tone = 'light'; })], [param(ids[0], 'merge_a', 1)], withCover);
@@ -193,6 +195,12 @@ export function mergeCases(book: Book, mixed: number): { text: string; report: J
     add('photo', 'lightroom', [photo('merge_photo', { ...lightroom('0002'), title: 'L' })], [photo('merge_photo', { ...lightroom('0003', { name: 'x.dng' }) })], [added('merge_photo', lightroom('0001'))]); add('photo', 'lightroom-name', [photo('merge_photo', lightroom('0001', { name: 'a.dng' }))], [photo('merge_photo', { title: 'Two' })], [added('merge_photo', lightroom('0001'))]);
     add('photo', 'apple', [photo('merge_photo', { ...apple('2', { local: 'LOCAL-0001/L0' }) })], [photo('merge_photo', { ...apple('3', { name: 'x.heic' }), caption: 'c' })], [added('merge_photo', apple('1'))]); add('photo', 'provider-changed', [added('merge_photo', { ...lightroom('0009'), title: 'Harbour' })], [photo('merge_photo', { title: 'Two', future: 1 })], prepared);
 
+    // A photo that is taken out by a choice, wherever the book shows it: on the cover, set aside, in a parameter.
+    add('photo', 'removed-from-the-cover', [without('merge_photo')], [photo('merge_photo', { title: 'Edited' })], [...prepared, cover((c) => { c.boxes.hero = { photo: 'merge_photo', crops: { wide: { centerX: .5, centerY: .5, zoom: 2 } }, focus: { centerX: .5, centerY: .5 }, rotation: 90, mirror: true, params: { pic: 'merge_photo', kept: 1 } }; c.params.pic = 'merge_photo'; c.elements.spine.params.pic = 'merge_photo'; })]);
+    add('photo', 'removed-and-placed-on-the-cover', [without('merge_photo')], [cover((c) => { c.boxes.hero.photo = 'merge_photo'; })], [...prepared, ...withCover]);
+    // An entry that is a file and names, for a newer version, something in Lightroom: with the sides' halves it is neither.
+    add('photo', 'merged-into-none', [added('merge_photo', { title: 'Harbour', ...lightroom('0002') })], [photo('merge_photo', { lightroom: 6 })], [added('merge_photo', { ...own, lightroom: 5 })]);
+
     // References to texts and files.
     const refs = (section: 'texts' | 'files', id: string, ref: Json): Edit => raw((p) => { if (ref === undefined) delete p[section][id]; else p[section][id] = ref; });
     for (const [section, id, path] of [['texts', 'merge_notes', note], ['files', 'merge_data', data]] as const) {
@@ -202,6 +210,12 @@ export function mergeCases(book: Book, mixed: number): { text: string; report: J
       add('reference', section + '-linked-on-both', [refs(section, id, { path: '/a/b.md', linked: true })], [refs(section, id, { path: '/c/d.md', linked: true })]); add('reference', section + '-linked-and-replaced', [refs(section, id, { path: '/a/b.md', linked: true })], [refs(section, id, path.replace('merge', 'two'))]);
       add('reference', section + '-added-on-both', [refs(section, 'merge_new', path.replace('merge', 'one'))], [refs(section, 'merge_new2', path.replace('merge', 'two'))]);
     }
+    // A text neither side lists any more while the book still names it: it comes back from the base.
+    for (const [section, id] of [['texts', 'merge_notes'], ['files', 'merge_data']] as const) add('reference', section + '-removed-on-both-and-named', [refs(section, id, undefined)], [refs(section, id, undefined), param(ids[1], 'merge_b', 1)], [param(ids[0], 'merge_a', id)]);
+    { const at = { spread: ids[0], box: 'merge_box' }, second = refs('texts', 'merge_second', 'texts/merge-second.md'), third = refs('texts', 'merge_third', 'texts/merge-third.md');
+      add('box', 'another-text-on-both', [assign(at, { text: 'merge_second' })], [assign(at, { text: 'merge_third' })], [second, third, assign(at, { text: 'merge_notes' })]);
+      add('box', 'text-on-both', [assign(at, { text: 'merge_second' })], [assign(at, { text: 'merge_notes' })], [second]);
+      add('box', 'text-replaced-and-cleared', [assign(at, { text: 'merge_second' })], [assign(at, {})], [second, assign(at, { text: 'merge_notes' })]); }
     add('reference', 'dialects', [refs('texts', 'merge_notes', { path: note, dialect: 'one' })], [refs('texts', 'merge_notes', { path: note, dialect: 'two' })]);
     add('reference', 'linked-dialects', [refs('texts', 'merge_notes', { path: '/a/b.md', linked: true, dialect: 'one' })], [refs('texts', 'merge_notes', { path: '/a/c.md', linked: true, dialect: 'two' })], [refs('texts', 'merge_notes', { path: '/a/b.md', linked: true })]);
     const blob = (body: string): Edit => (v) => { v.blobs[data] = body; };
@@ -245,9 +259,13 @@ export function mergeCases(book: Book, mixed: number): { text: string; report: J
     const several = [field('title', 'New'), param(ids[1], 'merge_a', 1), move(ids[0], ids[1]), photo(p0, { title: 'T' }), text('Changed.\n')];
     add('unchanged', 'one-side', several, []); add('unchanged', 'neither', [], []); add('unchanged', 'both-alike', several, several);
 
+    // Versions no build writes, whose merge the schema refuses.
+    cases.push({ family: 'invalid', label: 'project', prepare: [], a: [param(ids[0], 'merge_a', 1)], b: [param(ids[1], 'merge_a', 1)], manifest: (p) => { p.title = '  '; } });
+    cases.push({ family: 'invalid', label: 'spread', prepare: [], a: [param(ids[0], 'merge_a', 1)], b: [], manifest: (p) => { p.spreads[2].split = true; delete p.spreads[2].pages; p.spreads[2].sets = { pics: ['none'] }; } });
+
     // Several edits a side, drawn from all of the above. One that does not apply after the others is left out.
     const attempt = (edits: Edit[]): Edit => (v) => { const next = clone(v); try { for (const edit of edits) edit(next); checked(next); } catch { return; } Object.assign(v, next); };
-    const pool = cases.filter((c) => !c.prepare.length && !['unchanged', 'text', 'front-matter'].includes(c.family) && !c.label.startsWith('template-replaced')).flatMap((c) => [c.a, c.b]);
+    const pool = cases.filter((c) => !c.prepare.length && !['unchanged', 'text', 'front-matter', 'invalid'].includes(c.family) && !c.label.startsWith('template-replaced')).flatMap((c) => [c.a, c.b]);
     for (let i = 0; i < mixed; i++) { const side = () => Array.from({ length: i % 2 ? 2 + int(5) : 8 + int(18) }, () => attempt(pick(pool))); add('mixed', String(i), [...side(), text(pick(bodies)[1])], [...side(), text(pick(bodies)[2])]); }
 
     // --- Run them.
@@ -257,12 +275,13 @@ export function mergeCases(book: Book, mixed: number): { text: string; report: J
     const unchanged = mergeBookStates({ base: clone(baseStored), local: clone(baseSchema), remote: clone(baseStored) }) as Json;
     const mergedBases = { projectMerged: new LineBase(pretty(unchanged.project)), photosMerged: new LineBase(pretty(unchanged.photos)) };
     const recorded: string[] = [], tally: Record<string, number> = {}, kinds: Record<string, number> = {}; let skipped = 0, mergeRuns = 0, refused = 0;
-    for (const { family, label, prepare, a, b } of cases) {
+    for (const { family, label, prepare, a, b, manifest } of cases) {
       let versions: [Version, Version, Version];
       try { const base = run(origin, prepare); versions = [base, run(base, a), run(base, b)]; } catch (error) { if (error instanceof Skip || /^(project|photos)\.json/.test((error as Error).message)) { skipped++; console.error('skipped', family, label, (error as Error).message); continue; } throw error; }
       for (const swapped of [false, true]) {
         const [base, ours, theirs] = [versions[0], versions[swapped ? 2 : 1], versions[swapped ? 1 : 2]];
         const input = { base: manifests(base, true), local: manifests(ours, false), remote: manifests(theirs, true) };
+        if (manifest) for (const version of [input.base, input.local, input.remote]) manifest(version.project);
         const paths = conflictingTextPaths(input.base.content, input.local.content, input.remote.content), texts: Json = {};
         if (!versions.some((v) => (v as Json).noTexts)) for (const path of paths) texts[path] = { ...(base.texts[path] !== undefined ? { base: base.texts[path] } : {}), local: ours.texts[path] ?? '', remote: theirs.texts[path] ?? '' };
         const runs: Json[] = [];

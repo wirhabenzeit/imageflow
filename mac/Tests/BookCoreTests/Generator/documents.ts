@@ -1,6 +1,7 @@
 // The document itself: which files are a book and how they are written (`schemaCases`), what Undo makes of an earlier
 // state in a book whose sources moved since (`restoreCases`), and how JSON text is read and written (`jsonCases`).
-import { byLine, clone, LineBase, loadFiles, pretty, Random } from './shared';
+import { describeLayoutChange, planLayoutChange } from '../../../../src/layouts';
+import { byLine, clone, LineBase, loadFiles, pretty, Random, repeatable } from './shared';
 import type { Book, Json } from './shared';
 import { bookID, restored, save } from './session';
 
@@ -23,18 +24,23 @@ export function schemaCases(book: Book, count: number): { text: string; report: 
   const cases: Json[] = [];
   let accepted = 0;
   const seen = new Set<string>();
-  while (cases.length < count) {
+  // What chance does not find: how a dialect is measured, and the spellings of the UUID of only f.
+  const asked: Json[] = [...[0, 32, 33, 64, 65].flatMap((n) => [{}, { linked: true }].map((linked) => ({ file: 'project', path: ['texts', Object.keys(files.project.texts)[0]], value: { path: 'texts/a.md', ...linked, dialect: '😀'.repeat(n) } }))),
+    ...['F'.repeat(8) + '-FFFF-FFFF-FFFF-' + 'F'.repeat(12), 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-FFFF-ffffffffffff', '00000000-0000-0000-0000-000000000000', '11111111-2222-4333-8444-55555555555A', '11111111-2222-9333-8444-555555555555', '11111111-2222-4333-C444-555555555555'].map((value) => ({ file: 'project', path: ['bookId'], value }))];
+  while (cases.length < count + asked.length) {
+    const wanted = asked[cases.length];
     const file = next() < .8 ? 'project' : 'photos', path = [...pick(all[file])], changed = clone(files), kind = next();
     const target = at(changed[file], path);
     let change: Json;
-    if (kind < .45 && target && typeof target === 'object') change = { file, path: [...path, Array.isArray(target) ? int(target.length + 1) : pick(keys)], value: pick(values) };
+    if (wanted) change = wanted;
+    else if (kind < .45 && target && typeof target === 'object') change = { file, path: [...path, Array.isArray(target) ? int(target.length + 1) : pick(keys)], value: pick(values) };
     else if (!path.length) continue;
     else if (kind < .7) change = { file, path };
     else change = { file, path, value: kind < .8 ? clone(at(files[file], pick(all[file]))) : pick(values) };
     const name = JSON.stringify(change);
     if (seen.has(name) || name.length > 2000) continue;
     seen.add(name);
-    const parent = at(changed[file], change.path.slice(0, -1)), key = change.path.at(-1);
+    const parent = at(changed[change.file], change.path.slice(0, -1)), key = change.path.at(-1);
     // `__proto__` as JSON.parse reads it: a key like any other.
     if ('value' in change) Object.defineProperty(parent, key, { value: change.value, enumerable: true, configurable: true, writable: true }); else if (Array.isArray(parent)) parent.splice(key, 1); else delete parent[key];
     try {
@@ -89,6 +95,17 @@ export function restoreCases(book: Book, count: number): { text: string; report:
     add(checked(other), start);
   });
   return { text: byLine({ book: book.name, template: book.template, savedProject: project.text, savedPhotos: photos.text, cases }, ['cases']), report: { book: book.name, restoreCases: cases.length } };
+}
+
+/** Every page of a book made blank, as `clear_page` will do it. No command here does yet, but the layout planner has to know. */
+export function blankPageCases(book: Book): { text: string; report: Json } {
+  const cases = loadFiles(book.project, book.photos).project.spreads.flatMap((spread) => (['left', 'right'] as const).map((page) => {
+    let at = 0;
+    repeatable(() => (Math.imul(at++, 0x9e3779b1) >>> 16) & 255);
+    const change = planLayoutChange(clone(spread), { page }, book.template.spreads);
+    return { spread, page, result: change.spread, summary: describeLayoutChange(change), reflow: change.reflow };
+  }));
+  return { text: byLine({ template: { spreads: book.template.spreads, format: book.template.format }, cases }, ['cases']), report: { blankPages: cases.length } };
 }
 
 /** `JSON.stringify(JSON.parse(text), null, 2)`, and texts JSON.parse refuses. */

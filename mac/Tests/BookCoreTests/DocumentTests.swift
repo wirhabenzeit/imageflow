@@ -92,6 +92,20 @@ final class BookDocumentRulesTests: XCTestCase {
     }
 
     /// The answers of zod's `z.iso.date()`.
+    /// Every page of a book made blank. No command does that yet, so no edit golden reaches it.
+    func testBlankPagesAsTypeScript() throws {
+        let golden = try Golden.named("blank-pages"), layouts = try golden.template().layouts
+        golden.replay("pages", golden.items("cases")) { item in
+            let item = try XCTUnwrap(item.object), spread = try XCTUnwrap(item.object("spread")), page = try XCTUnwrap(item.string("page").flatMap(PageSide.init))
+            let before = JSONText.compact(Value(.object(spread)))
+            let change = try LayoutPlanner.plan(spread, LayoutTarget(page: page), layouts, random: countedBytes(from: 0))
+            if JSONText.compact(Value(.object(spread))) != before { return "the plan changed the spread" }
+            // The order of the keys inside is that of the file only after the schema.
+            if !JSON.equal(.object(change.spread), item["result"]) { return "\(shown(.object(change.spread)))\nnot \(shown(item["result"] ?? .null))" }
+            if !sameBytes(change.summary, item.string("summary") ?? "") { return change.summary + "\nnot " + (item.string("summary") ?? "") }
+            return change.reflow == item["reflow"]?.bool ? nil : "reflow"
+        }
+    }
     func testDatesOfLeapYears() throws {
         let date = try Parameter(try JSONParser.parse(#"{"type":"date","label":"Day","default":""}"#))
         let expected = ["2000-02-29": true, "1900-02-29": false, "2024-02-29": true, "2023-02-29": false, "2400-02-29": true, "2026-04-31": false, "2026-12-31": true]
@@ -99,7 +113,7 @@ final class BookDocumentRulesTests: XCTestCase {
     }
     /// A build from before turned pictures would show them as imported, on the cover too, so the book has to say it holds some.
     func testATurnedPictureOnTheCoverAloneSetsTheBookFormat() throws {
-        let golden = try Golden.named("edits-starter"), photos = try golden.text("photos"), template = try golden.template()
+        let golden = try Golden.edits(of: "starter").start, photos = try golden.text("photos"), template = try golden.template()
         let project = try XCTUnwrap(try JSONParser.parse(try golden.text("project")).object)
         let photo = try XCTUnwrap(try JSONParser.parse(photos).object?.keys.first)
         func format(_ turn: String) throws -> Int {
@@ -109,6 +123,29 @@ final class BookDocumentRulesTests: XCTestCase {
         XCTAssertEqual(try format(""), 3)
         XCTAssertEqual(try format(#","rotation":90"#), 5)
         XCTAssertEqual(try format(#","mirror":true"#), 5)
+    }
+
+    /// Photo IDs that are numbers come first and in order, whatever order they are added in. That must not take time that
+    /// grows with the square of their number: 20,000 took about 20 s in a debug build when each looked for its place from the start.
+    func testManyNumericKeysLoadInAStraightLine() throws {
+        let count = 20_000
+        func photos(_ ids: some Sequence<String>) -> [UInt8] { Array(("{" + ids.map { "\"" + $0 + #"":{"path":"photos/"# + $0 + #".jpg"}"# }.joined(separator: ",") + "}").utf8) }
+        func seconds(_ body: () throws -> Void) rethrows -> Double {
+            let start = DispatchTime.now().uptimeNanoseconds
+            try body()
+            return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+        }
+        func load(_ photos: [UInt8]) throws -> JObject { try BookSchema.parsePhotos(JSONParser.parse(photos)) }
+        let named = try seconds { XCTAssertEqual(try load(photos((0..<count).map { "p\($0)" })).count, count) }
+        let numbered = try seconds { XCTAssertEqual(try load(photos((0..<count).map { String($0) })).keys.last, String(count - 1)) }
+        // A slow machine is slow at both.
+        XCTAssertLessThan(numbered, named * 4 + 1)
+        // In any order: the keys end up sorted.
+        let mixed = JObject([("name", .null), ("5000", .null)])
+        for n in 0..<2_000 { mixed[String(n * 7_919 % 2_000)] = .null }
+        var sorted: [String] = (0..<2_000).map { String($0) }
+        sorted += ["5000", "name"]
+        XCTAssertEqual(mixed.keys, sorted)
     }
 
     /// "é" and "e\u{301}" are one string to Swift and two to JavaScript, and to a book.
