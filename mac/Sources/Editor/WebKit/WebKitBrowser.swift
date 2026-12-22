@@ -209,11 +209,13 @@ final class WebKitPageTransport: NSObject, PageTransport, WKScriptMessageHandler
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let text = message.body as? String else { return }
         let origin = message.frameInfo.securityOrigin
         let isPage = message.frameInfo.isMainFrame && origin.protocol == page.scheme && origin.host == page.host
             && origin.port == (page.port ?? 0)
-        channel?.received(text, from: isPage ? 1 : 0)
+        // A template frame can send as fast as it likes: what it sends is not even converted.
+        guard isPage else { channel?.received(Data(), length: 0, from: 0); return }
+        guard let text = message.body as? NSString, let bytes = text.data(using: String.Encoding.utf8.rawValue) else { return }
+        channel?.received(bytes, length: text.length, from: 1)
     }
 
     func introduce(nonce: String, then: @escaping @MainActor (String?) -> Void) {

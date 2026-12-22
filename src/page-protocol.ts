@@ -6,7 +6,7 @@
 // The app checks what the page sends against the generated types. The page takes what the app sends as it is: the app
 // is what it trusts. This file is not part of the page (only its types are), so the page carries no schema library.
 import { z } from 'zod';
-import { maxPageMessage, maxPageRequests, pageProtocolVersion } from './page-channel';
+import { maxPageMessage, maxPageRequests, pageProtocolVersion, pageRequestTimeoutMs } from './page-channel';
 
 const types = z.registry<{ id: string }>();
 function named<T extends z.ZodType>(id: string, schema: T): T {
@@ -145,6 +145,8 @@ export const pageErrorCodes = [
   /** Its sender has too many requests in flight. */
   'busy',
   'timeout',
+  /** It came out of its order, so it was not looked at. */
+  'refused',
   /** The other side does not know what is asked. */
   'unknown-kind',
   /** The payload is not what the kind takes, or the answer cannot be read. */
@@ -174,7 +176,7 @@ export function pageProtocolDocument() {
   const asked = { appAsks: requests('App', appAsks), pageAsks: requests('Page', pageAsks) };
   const events = (table: Record<string, z.ZodType>) => Object.entries(table).map(([kind, state]) => ({ kind, state: types.get(state)!.id }));
   const { schemas } = z.toJSONSchema(types, { uri: (id) => id });
-  return { version: pageProtocolVersion, maxMessage: maxPageMessage, maxRequests: maxPageRequests,
+  return { version: pageProtocolVersion, maxMessage: maxPageMessage, maxRequests: maxPageRequests, timeoutMs: pageRequestTimeoutMs,
     types: schemas as Record<string, object>, errors: [...pageErrorCodes],
     ...asked,
     pageEvents: events(pageEvents), appEvents: events(appEvents), reserved: reservedKinds };

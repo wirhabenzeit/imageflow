@@ -472,10 +472,9 @@ final class InspectorController: NSObject, NSMenuItemValidation {
             return
         }
         // On the sheet the page shows, which may be newer than this inspector's state.
-        let book = book
-        page.send(PageAsksOpenEditor(editor: editor.id), timeout: Self.editorPatience) { result in
+        page.send(PageAsksOpenEditor(editor: editor.id), timeout: Self.editorPatience) { [weak self] result in
             if case .success(let reply) = result, reply.opened { return }
-            book.report("\(editor.label) could not be opened on this sheet.")
+            self?.book.report("\(editor.label) could not be opened on this sheet.")
             NSSound.beep()
         }
     }

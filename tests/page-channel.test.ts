@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { pageSwiftFor, pageSwiftPath } from '../scripts/service-protocol-swift.mjs';
-import { createPageChannel, encodePageMessage, maxPageMessage, maxPageRequests, pageProtocolVersion, splitPageMessage,
+import { createPageChannel, encodePageMessage, maxPageMessage, maxPageRequests, pageProtocolVersion, pageRequestTimeoutMs, splitPageMessage,
   type PageChannel, type PageMessageHeader } from '../src/page-channel';
 import { appAsks, pageAsks, pageProtocolDocument, reservedKinds } from '../src/page-protocol';
 
@@ -15,7 +15,7 @@ type Message = PageMessageHeader & { payload: any };
 /** A page's channel with an app that is only its texts. */
 function connect({ welcome = true } = {}) {
   const sent: Message[] = [], logged: string[] = [];
-  let seq = 0;
+  let seq = 0, connection = 0;
   const channel = createPageChannel({
     page: 'p1', log: (message) => logged.push(message),
     post(text) {
@@ -24,8 +24,8 @@ function connect({ welcome = true } = {}) {
     },
   });
   const app = (header: Partial<PageMessageHeader> & { type: PageMessageHeader['type'] }, payload?: unknown) =>
-    channel.receive(encodePageMessage({ page: 'p1', seq: ++seq, ...header }, payload));
-  const greet = () => { seq = 0; channel.receive(encodePageMessage({ type: 'welcome', page: 'p1', version: pageProtocolVersion })); };
+    channel.receive(encodePageMessage({ page: 'p1', connection, seq: ++seq, ...header }, payload));
+  const greet = () => { seq = 0; channel.receive(encodePageMessage({ type: 'welcome', page: 'p1', connection: ++connection, version: pageProtocolVersion })); };
   if (welcome) greet();
   return { channel, sent, logged, app, greet };
 }
@@ -67,7 +67,7 @@ test('the page says it is there, introduces itself with the secret it is handed,
   greet();
   // The state as it is now, then what waited.
   assert.deepEqual(sent.slice(2).map(({ type, seq, payload }) => [type, seq, payload.text]), [['event', 1, 'b'], ['request', 2, 'early']]);
-  channel.receive(encodePageMessage({ type: 'reply', page: 'p1', seq: 1, id: sent[3].id }, { text: 'late' }));
+  channel.receive(encodePageMessage({ type: 'reply', page: 'p1', connection: 1, seq: 1, id: sent[3].id }, { text: 'late' }));
   assert.deepEqual(await answer, { text: 'late' });
 });
 
@@ -98,20 +98,21 @@ test('the page answers each request once: with a reply, or with why there is non
   channel.answer('ping', async ({ text }) => { if (text === 'bad') throw new Error('cannot'); return { text: text + '!' }; });
   app({ type: 'request', id: 1, kind: 'ping' }, { text: 'a' });
   app({ type: 'request', id: 2, kind: 'ping' }, { text: 'bad' });
-  channel.receive('{"type":"request","page":"p1","seq":3,"id":3,"kind":"ping"}\nnot json');
+  channel.receive('{"type":"request","page":"p1","connection":1,"seq":3,"id":3,"kind":"ping"}\nnot json');
   await settled();
   assert.deepEqual(sent.map(({ type, id, payload }) => [type, id, payload.text ?? payload.code]).sort((a, b) => a[1] - b[1]),
     [['reply', 1, 'a!'], ['error', 2, 'failed'], ['error', 3, 'bad-payload']]);
 });
 
-test('events: one of a kind is on its way, a newer one replaces the one that waits, and a request does not overtake them', () => {
+test('events: one of a kind is on its way, a newer one replaces the one that waits, and a request does not overtake them', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { channel, sent, app } = connect();
   for (const text of ['1', '2', '3']) channel.event('note', { text });
   assert.deepEqual(sent.map(({ payload }) => payload.text), ['1']);
   app({ type: 'taken', kind: 'note' });
   assert.deepEqual(sent.map(({ payload }) => payload.text), ['1', '3']);
   channel.event('note', { text: '4' });
-  void channel.request('ping', { text: 'after' });
+  void codeOf(channel.request('ping', { text: 'after' }));
   assert.deepEqual(sent.map(({ type, payload }) => [type, payload.text]).slice(2), [['event', '4'], ['request', 'after']]);
   assert.deepEqual(sent.map(({ seq }) => seq), [1, 2, 3, 4]);
 });
@@ -136,7 +137,9 @@ test('messages for another page, out of order or repeated are dropped', async ()
   app({ type: 'request', id: 4, kind: 'ping', seq: 4 }, { text: '' });
   await settled();
   assert.equal(asked, 1);
-  assert.deepEqual(sent.map(({ id }) => id), [2]);
+  // What came out of its order is not looked at, but its sender hears so.
+  assert.deepEqual(sent.map(({ type, id, payload }) => [type, id, payload.code]).sort((a, b) => Number(a[1]) - Number(b[1])),
+    [['reply', 2, undefined], ['error', 3, 'refused'], ['error', 4, 'refused']]);
 });
 
 test('what is longer than a message may be is not sent: its sender hears of it', async () => {
@@ -152,19 +155,20 @@ test('what is longer than a message may be is not sent: its sender hears of it',
   assert.deepEqual(sent.map(({ type, id, payload }) => [type, id, payload.code]), [['error', 1, 'too-large'], ['reply', 2, undefined]]);
 });
 
-test('at most so many requests are in flight on either side', async () => {
+test('at most so many requests are in flight on either side', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { channel, sent, app } = connect();
-  const waiting = Array.from({ length: maxPageRequests }, () => channel.request('ping', { text: '' }));
+  const waiting = Array.from({ length: maxPageRequests }, () => codeOf(channel.request('ping', { text: '' })));
   assert.equal(await codeOf(channel.request('ping', { text: '' })), 'busy');
   app({ type: 'reply', id: sent[0].id }, { text: '' });
   await waiting[0];
-  const next = channel.request('ping', { text: 'fits' });
+  void codeOf(channel.request('ping', { text: 'fits' }));
   assert.equal(sent.at(-1)!.payload.text, 'fits');
   sent.length = 0;
   channel.answer('ping', () => new Promise(() => {}));
-  for (let id = 1; id <= maxPageRequests + 1; id++) app({ type: 'request', id, kind: 'ping' }, { text: '' });
-  assert.deepEqual(sent.map(({ id, payload }) => [id, payload.code]), [[maxPageRequests + 1, 'busy']]);
-  void next;
+  // The app may be beyond its own limit with what a person did, so the page's is twice that.
+  for (let id = 1; id <= 2 * maxPageRequests + 1; id++) app({ type: 'request', id, kind: 'ping' }, { text: '' });
+  assert.deepEqual(sent.map(({ id, payload }) => [id, payload.code]), [[2 * maxPageRequests + 1, 'busy']]);
 });
 
 test('a request with a timeout gives up, and its late answer is dropped', async () => {
@@ -182,6 +186,27 @@ test('an app that connects anew is told the present states again; what it had be
   greet();
   assert.equal(await asked, 'unavailable');
   assert.deepEqual(sent.map(({ type, seq, payload }) => [type, seq, payload.text]), [['event', 1, 'state']]);
+});
+
+test('a request nobody answers fails after a while without being told to', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { channel } = connect();
+  const asked = codeOf(channel.request('ping', { text: '' })), early = codeOf(connect({ welcome: false }).channel.request('ping', { text: '' }));
+  t.mock.timers.tick(pageRequestTimeoutMs);
+  assert.deepEqual([await asked, await early], ['timeout', 'timeout']);
+});
+
+test('messages of an earlier connection to the same page are dropped, and what it asked is not answered to the next', async () => {
+  const { channel, sent, app, greet } = connect();
+  let finish = () => {};
+  channel.answer('ping', ({ text }) => text === 'slow' ? new Promise((done) => { finish = () => done({ text: 'slow' }); }) : { text });
+  app({ type: 'request', id: 1, kind: 'ping' }, { text: 'slow' });
+  greet();
+  app({ type: 'request', id: 2, kind: 'ping', connection: 1, seq: 40 }, { text: 'old' });
+  app({ type: 'request', id: 1, kind: 'ping', seq: 1 }, { text: 'new' });
+  finish();
+  await settled();
+  assert.deepEqual(sent.map(({ id, connection, payload }) => [id, connection, payload.text]), [[1, 2, 'new']]);
 });
 
 test('where there is no app the channel does nothing and throws nothing', () => {

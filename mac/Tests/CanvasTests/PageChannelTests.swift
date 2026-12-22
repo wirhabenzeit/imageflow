@@ -1,6 +1,10 @@
 import XCTest
 @testable import ImageFlowCanvas
 
+private extension PageChannel {
+    func received(_ text: String, from sender: Int) { received(Data(text.utf8), length: text.utf16.count, from: sender) }
+}
+
 /// The app's end of the message channel to the editor page (Protocol/PageChannel.swift) against a page that is only its
 /// texts. The page's end has the same tests in tests/page-channel.test.ts.
 @MainActor
@@ -17,6 +21,7 @@ final class PageChannelTests: XCTestCase {
         private(set) var sizes: [Int] = []
         weak var channel: PageChannel?
         private var seq = 0
+        private(set) var connection = 0
 
         func introduce(nonce: String, then: @escaping @MainActor (String?) -> Void) {
             nonces.append(nonce)
@@ -30,6 +35,7 @@ final class PageChannelTests: XCTestCase {
             let parts = text.split(separator: "\n", maxSplits: 1).map { Data($0.utf8) }
             let header = (try? JSONSerialization.jsonObject(with: parts[0])) as? [String: Any] ?? [:]
             let body = (try? JSONSerialization.jsonObject(with: parts[1], options: .fragmentsAllowed)) ?? NSNull()
+            if header["type"] as? String == "welcome" { connection = header["connection"] as? Int ?? 0 }
             sent.append((header, body))
             sizes.append(text.utf16.count)
             then(nil)
@@ -42,9 +48,10 @@ final class PageChannelTests: XCTestCase {
         }
 
         /// One message of the page; `header` holds what follows its page and number.
-        func say(_ header: String, _ body: String = "null", page: String? = nil, seq number: Int? = nil, from: Int? = nil) {
+        func say(_ header: String, _ body: String = "null", page: String? = nil, seq number: Int? = nil,
+                 connection other: Int? = nil, from: Int? = nil) {
             seq += 1
-            let first = "{\"page\":\"\(page ?? name ?? "")\",\"seq\":\(number ?? seq),\(header)}"
+            let first = "{\"page\":\"\(page ?? name ?? "")\",\"connection\":\(other ?? connection),\"seq\":\(number ?? seq),\(header)}"
             channel?.received(first + "\n" + body, from: from ?? sender)
         }
 
@@ -124,6 +131,10 @@ final class PageChannelTests: XCTestCase {
         channel.received("{\"type\":\"ready\",\"page\":\"evil\"}\nnull", from: 8)
         XCTAssertEqual(channel.page, "p1")
         XCTAssertEqual(page.nonces.count, 2)
+        // One the engine knows not to be the page is not acted on at all.
+        for _ in 0..<1000 { channel.received("{\"type\":\"ready\",\"page\":\"evil\"}\nnull", from: 0) }
+        XCTAssertEqual(page.nonces.count, 2)
+        XCTAssertEqual(channel.refused, 1000)
     }
 
     func testAPageOfAnotherVersionIsRefused() {
@@ -174,9 +185,13 @@ final class PageChannelTests: XCTestCase {
         let outcomes = Outcomes()
         for _ in 0...PageProtocol.maxRequests { channel.send(PageAsksPing(text: ""), then: outcomes.take) }
         XCTAssertEqual(outcomes.all, ["busy"])
+        channel.send(PageAsksPing(text: "a person's"), mustGo: true, then: outcomes.take)
+        XCTAssertEqual(outcomes.all, ["busy"])
+        XCTAssertEqual(page.text(page.sent.count - 1), "a person's")
         channel.answer(AppAsksPing.self) { _ in try await Task.sleep(for: .seconds(60)); return PagePong(text: "") }
         page.sent = []
-        for id in 1...PageProtocol.maxRequests + 1 { page.say("\"type\":\"request\",\"id\":\(id),\"kind\":\"ping\"", "{\"text\":\"\"}") }
+        // The page may be beyond its own limit with what a person did, so the app's is twice that.
+        for id in 1...2 * PageProtocol.maxRequests + 1 { page.say("\"type\":\"request\",\"id\":\(id),\"kind\":\"ping\"", "{\"text\":\"\"}") }
         await settle()
         XCTAssertEqual(page.sent.count, 1)
         XCTAssertEqual(page.code(0), "busy")
@@ -219,6 +234,48 @@ final class PageChannelTests: XCTestCase {
         page.say("\"type\":\"event\",\"kind\":\"note\"", "{\"text\":\"other\"}", page: "p0", seq: 6)
         XCTAssertEqual(notes, ["5"])
         XCTAssertEqual(channel.refused, 3)
+    }
+
+    func testARequestThatIsRefusedIsAnswered() async {
+        let (channel, page) = connected()
+        var asked = 0
+        channel.answer(AppAsksPing.self) { ping in
+            asked += 1
+            if ping.text == "long" { try await Task.sleep(for: .seconds(60)) }
+            return PagePong(text: ping.text)
+        }
+        page.say("\"type\":\"request\",\"id\":1,\"kind\":\"ping\"", "{\"text\":\"long\"}", seq: 5)
+        await settle()
+        // Out of order; without a kind; and one more under the ID of the one still being answered, whose answer it must not pre-empt.
+        page.say("\"type\":\"request\",\"id\":2,\"kind\":\"ping\"", "{\"text\":\"\"}", seq: 5)
+        page.say("\"type\":\"request\",\"id\":3", seq: 6)
+        page.say("\"type\":\"request\",\"id\":1,\"kind\":\"ping\"", "{\"text\":\"\"}", seq: 4)
+        await settle()
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(page.sent.indices.map { "\(page.id($0)) \(page.code($0) ?? "")" }, ["2 refused", "3 bad-payload"])
+        channel.close()
+    }
+
+    func testTheSameDocumentConnectedAgainStartsAnew() async {
+        let (channel, page) = connected()
+        var notes: [String] = []
+        channel.observe(PageEventNote.self) { notes.append($0.text) }
+        channel.answer(AppAsksPing.self) { PagePong(text: $0.text) }
+        for text in ["1", "2", "3"] { page.say("\"type\":\"event\",\"kind\":\"note\"", "{\"text\":\"\(text)\"}") }
+        let before = page.connection
+        page.name = nil
+        channel.pageMayHaveChanged()
+        page.name = "p1"
+        channel.pageMayHaveChanged()
+        XCTAssertNotEqual(page.connection, before)
+        page.sent = []
+        // Sent before the page heard that it is connected anew, with the numbers of the old connection.
+        page.say("\"type\":\"event\",\"kind\":\"note\"", "{\"text\":\"old\"}", seq: 40, connection: before)
+        page.say("\"type\":\"event\",\"kind\":\"note\"", "{\"text\":\"new\"}", seq: 1)
+        page.say("\"type\":\"request\",\"id\":9,\"kind\":\"ping\"", "{\"text\":\"answered\"}", seq: 2)
+        await settle()
+        XCTAssertEqual(notes, ["1", "2", "3", "new"])
+        XCTAssertEqual(page.text(page.sent.count - 1), "answered")
     }
 
     // MARK: Events
@@ -343,5 +400,65 @@ final class PageChannelTests: XCTestCase {
         await settle()
         XCTAssertEqual(outcomes.all, ["closed", "closed"])
         XCTAssertEqual(page.sent.count, 1)
+    }
+
+    // MARK: The edit bar's actions
+
+    private func actions(_ page: Page) -> [String] {
+        page.sent.map { sent in
+            let action = sent.body as? [String: Any]
+            let payload = action?["payload"] as? [String: Any]
+            let value = (payload?["factor"] ?? payload?["value"]) as? Double
+            return (action?["name"] as? String ?? "?") + (value.map { " " + String(format: "%.3f", $0) } ?? "")
+        }
+    }
+    private func pinch(_ factor: Double, _ x: Double = 0) -> [String: ParameterValue] {
+        ["factor": .number(factor), "x": .number(x), "y": .number(0)]
+    }
+
+    func testNoActionIsLostOnAPageThatIsSlow() {
+        let (channel, page) = connected()
+        let bar = EditBarActions(page: channel, log: { _ in })
+        for _ in 0..<100 { bar.perform("zoomStep", pinch(1.006)) }
+        XCTAssertEqual(actions(page), ["zoomStep 1.006"])
+        for name in ["turn", "format", "done"] { bar.perform(name, nil) }
+        XCTAssertEqual(actions(page), ["zoomStep 1.006", "zoomStep \(String(format: "%.3f", pow(1.006, 99)))", "turn", "format", "done"])
+        for _ in 0..<200 { bar.perform("format", nil) }
+        XCTAssertEqual(page.sent.count, 205)
+    }
+
+    func testZoomsThatWaitGoWhenTheOneBeforeIsAnswered() {
+        let (channel, page) = connected()
+        let bar = EditBarActions(page: channel, log: { _ in })
+        for value in [1.1, 1.2, 1.3] { bar.perform("zoom", ["value": .number(value), "final": .bool(value == 1.3)]) }
+        XCTAssertEqual(actions(page), ["zoom 1.100"])
+        page.say("\"type\":\"reply\",\"id\":\(page.id(0))", "{\"ok\":true}")
+        XCTAssertEqual(actions(page), ["zoom 1.100", "zoom 1.300"])
+        // Another request does not overtake them.
+        bar.perform("zoomStep", pinch(1.5))
+        bar.perform("zoomStep", pinch(0.5))
+        channel.send(PageAsksDragCancel()) { _ in }
+        XCTAssertEqual(actions(page).suffix(3), ["zoomStep 1.500", "zoomStep 0.500", "?"])
+    }
+
+    func testZoomsAboutTwoPointsAreOneAboutAPointBetween() throws {
+        let first = EditBarActions.Zoom.by(1.2, x: 10, y: 0), second = EditBarActions.Zoom.by(1.5, x: 40, y: 8)
+        guard case .by(let factor, let x, let y)? = first.followed(by: second) else { return XCTFail("not one zoom") }
+        // Where a point of the page ends up, by the two and by the one.
+        func moved(_ p: Double, _ factor: Double, _ about: Double) -> Double { about + (p - about) * factor }
+        XCTAssertEqual(moved(moved(3, 1.2, 10), 1.5, 40), moved(3, factor, x), accuracy: 1e-9)
+        XCTAssertEqual(moved(moved(3, 1.2, 0), 1.5, 8), moved(3, factor, y), accuracy: 1e-9)
+        XCTAssertNil(first.followed(by: .by(0.9, x: 10, y: 0)), "the page stops each at its limit")
+    }
+
+    func testZoomsOfAPageThatWentAreNotForTheNext() {
+        let (channel, page) = connected()
+        let bar = EditBarActions(page: channel, log: { _ in })
+        for _ in 0..<3 { bar.perform("zoomStep", pinch(1.1)) }
+        page.name = "p2"
+        page.sent = []
+        channel.pageMayHaveChanged()
+        XCTAssertEqual(page.types, ["welcome"])
+        XCTAssertEqual(bar.waiting, [])
     }
 }

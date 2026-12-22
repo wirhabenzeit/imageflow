@@ -55,14 +55,18 @@ final class PageChannel {
     /// How long a document may take to say who it is before another is asked.
     private let introductionTime: Double
     /// How long a request waits for its answer unless its sender says otherwise. A page can hang.
-    nonisolated static let patience: Duration = .seconds(10)
+    nonisolated static let patience: Duration = .milliseconds(PageProtocol.timeoutMs)
 
     /// The page connected, or the one that was is gone.
     var onChange: ((_ connected: Bool) -> Void)?
+    /// Called before a request goes, for a sender that holds something back which the request must not overtake.
+    var beforeRequest: (() -> Void)?
 
     private struct Header: Codable {
         var type: String
         var page: String? = nil
+        /// Which connection the message belongs to: the same document can be connected twice, and `seq` starts anew.
+        var connection: Int? = nil
         var seq: Int? = nil
         var id: Int? = nil
         var kind: String? = nil
@@ -73,7 +77,8 @@ final class PageChannel {
     private struct Connection {
         let page: String
         let sender: Int
-        /// Numbers the connections, so an answer that took a while knows whether its page is still here.
+        /// Numbers the connections. It is in every message, and an answer that took a while knows by it whether its page is
+        /// still here.
         let number: Int
         var sent = 0
         var taken = 0
@@ -209,7 +214,7 @@ final class PageChannel {
         }
         connections += 1
         connection = Connection(page: page, sender: sender, number: connections)
-        post(Header(type: "welcome", page: page, version: PageProtocol.version), "null", to: sender)
+        post(Header(type: "welcome", page: page, connection: connections, version: PageProtocol.version), "null", to: sender)
         for kind in stateOrder {
             states[kind]?.untaken = 0
             sendState(kind)
@@ -228,15 +233,18 @@ final class PageChannel {
     // MARK: - The app's requests
 
     /// Asks the page. `completion` runs once: with the reply, or with why there is none. A request made while no page is
-    /// connected waits for one, within the same `timeout`.
-    func send<R: PageAsk>(_ request: R, timeout: Duration = PageChannel.patience, then completion: @escaping Completion<R>) {
+    /// connected waits for one, within the same `timeout`. `mustGo` is for what a person did, which is not to be lost
+    /// because the page is slow: it goes also when `maxRequests` are in flight.
+    func send<R: PageAsk>(_ request: R, timeout: Duration = PageChannel.patience, mustGo: Bool = false,
+                          then completion: @escaping Completion<R>) {
+        beforeRequest?()
         let kind = R.operation
         if closed { return completion(.failure(PageFailure(code: .closed, message: "The editor was closed."))) }
         let body: String
         do { body = try Self.encode(request) }
         catch { return completion(.failure(PageFailure(code: .badPayload, message: error.localizedDescription))) }
         guard Self.fits(body) else { return completion(.failure(Self.tooLarge("The request \(kind)", body))) }
-        guard waiting.count < PageProtocol.maxRequests else {
+        guard mustGo || waiting.count < PageProtocol.maxRequests else {
             return completion(.failure(PageFailure(code: .busy, message: "Too many requests are in flight.")))
         }
         lastID += 1
@@ -316,21 +324,31 @@ final class PageChannel {
         observers[E.operation] = { data in handler(try JSONDecoder().decode(E.State.self, from: data)) }
     }
 
-    /// Takes one text. `sender` is who the engine says sent it; 0 is someone it knows not to be the page.
-    func received(_ text: String, from sender: Int) {
+    /// Takes one text: its UTF-8 and how many UTF-16 units it has. `sender` is who the engine says sent it; 0 is someone it
+    /// knows not to be the page. (Not a `String`: one bridged from the engine's `NSString` is read character by character.)
+    func received(_ text: Data, length: Int, from sender: Int) {
         guard !closed else { return }
         guard let connection, connection.sender == sender else { return introduced(text, by: sender) }
         guard let (header, body) = Self.split(text) else { return refuse("what is not a message") }
         // The document in this place may be another one by now (V8 numbers its contexts anew in every process).
         if header.type == "ready" { return pageMayHaveChanged() }
         if header.type == "hello" { return greeted(header, by: sender) }
+        // What another page or connection asked has failed on its side by the time it hears of this one.
         guard header.page == connection.page else { return refuse("a message of another page") }
-        guard let seq = header.seq, seq > connection.taken else { return refuse("a message out of its order") }
+        guard header.connection == connection.number else { return refuse("a message of another connection") }
+        guard let seq = header.seq, seq > connection.taken else {
+            refuse("a message out of its order")
+            if header.type == "request" { decline(header.id, .refused, "The request came out of its order.") }
+            return
+        }
         self.connection?.taken = seq
-        let whole = text.utf16.count <= PageProtocol.maxMessage
+        let whole = length <= PageProtocol.maxMessage
         switch header.type {
         case "request":
-            guard let id = header.id, let kind = header.kind else { return refuse("a request without an ID or a kind") }
+            guard let id = header.id, let kind = header.kind else {
+                refuse("a request without an ID or a kind")
+                return decline(header.id, .badPayload, "The request names no kind.")
+            }
             guard whole else {
                 return fail(id, PageFailure(code: .tooLarge, message: "The request is longer than one message may be."))
             }
@@ -361,8 +379,10 @@ final class PageChannel {
 
     /// A text from someone the channel is not connected to. All it can lead to is that the main frame's document is asked
     /// who it is, so nothing long is even read.
-    private func introduced(_ text: String, by sender: Int) {
-        guard text.utf8.count <= 1024, let (header, _) = Self.split(text) else { return refuse("a text from outside the page") }
+    private func introduced(_ text: Data, by sender: Int) {
+        // The engine knows it is not the page: nothing it says is acted on, however much there is of it.
+        guard sender > 0 else { return refuse("a text from outside the page") }
+        guard text.count <= 1024, let (header, _) = Self.split(text) else { return refuse("a text from outside the page") }
         switch header.type {
         case "ready": pageMayHaveChanged()
         case "hello": greeted(header, by: sender)
@@ -376,11 +396,19 @@ final class PageChannel {
         if refused <= 20 { log("refused \(what)") }
     }
 
+    /// A request that is not looked at gets an error all the same, unless one under its ID is still being answered: the
+    /// sender knows one request of an ID, and would take this for its answer.
+    private func decline(_ id: Int?, _ code: PageErrorCode, _ message: String) {
+        guard let id, connection?.answering.contains(id) == false else { return }
+        fail(id, PageFailure(code: code, message: message))
+    }
+
     private func respond(_ id: Int, _ kind: String, _ body: () -> Data) {
         guard let number = connection?.number, connection?.answering.contains(id) == false else {
             return log("dropped a request under the ID of one still in flight: \(id)")
         }
-        guard (connection?.answering.count ?? 0) < PageProtocol.maxRequests else {
+        // Twice what a side may have in flight, because `mustGo` goes beyond that.
+        guard (connection?.answering.count ?? 0) < 2 * PageProtocol.maxRequests else {
             return fail(id, PageFailure(code: .busy, message: "Too many requests are in flight."))
         }
         guard let answer = answers[kind] else {
@@ -422,6 +450,7 @@ final class PageChannel {
         connection?.sent += 1
         var full = header
         full.page = connection?.page
+        full.connection = connection?.number
         full.seq = connection?.sent
         post(full, body, to: sender, failed: failed)
     }
@@ -438,13 +467,10 @@ final class PageChannel {
 
     /// The header and the payload behind it, which is copied only when it is wanted. JSON has no raw line break, so the
     /// first one ends the header.
-    private static func split(_ text: String) -> (Header, () -> Data)? {
-        var whole = text
-        whole.makeContiguousUTF8()
-        let bytes = whole.utf8
-        guard let end = bytes.firstIndex(of: 10) else { return nil }
-        guard let header = try? JSONDecoder().decode(Header.self, from: Data(bytes[..<end])) else { return nil }
-        return (header, { Data(bytes[bytes.index(after: end)...]) })
+    private static func split(_ text: Data) -> (Header, () -> Data)? {
+        guard let end = text.firstIndex(of: 10) else { return nil }
+        guard let header = try? JSONDecoder().decode(Header.self, from: Data(text[..<end])) else { return nil }
+        return (header, { Data(text[text.index(after: end)...]) })
     }
 
     nonisolated private static func encode(_ value: some Encodable) throws -> String {

@@ -136,7 +136,7 @@ final class TestControl {
     /// How the `hold` request of a check ended: a failure's code, `answered`, or `waiting`.
     private var heldPing = ""
 
-    /// `{"cmd":"page","op":"state"|"ping"|"hold"|"note"|"expose"}`: the channel to the editor page. `ping` asks the page and answers with how
+    /// `{"cmd":"page","op":"state"|"ping"|"hold"|"note"|"expose"|"actions"}`: the channel to the editor page. `ping` asks the page and answers with how
     /// long that took; `length` is how long the page's answer is, `send` how long the request, `waitMs` how long the page
     /// thinks about it. `hold` sends such a request without waiting for it: `state` says how it ended. `note` sends an event that the page sends back, which `state` then shows.
     /// `expose` lets every frame of the page call the app, to see it refuse them.
@@ -163,6 +163,13 @@ final class TestControl {
                 }
             }
             reply(["held": true])
+        case "actions":
+            // What the edit bar and a pinch send, in one turn of the app: each `{name, payload, count}`.
+            for action in command["actions"] as? [[String: Any]] ?? [] {
+                let payload = (action["payload"] as? [String: Any])?.compactMapValues { ParameterValue(jsonObject: $0) }
+                for _ in 0..<(action["count"] as? Int ?? 1) { book.performEditBarAction(action["name"] as? String ?? "", payload) }
+            }
+            reply(["sent": true])
         case "expose":
             if let view = book.browser { book.engine.exposeChannelToFrames(view) }
             reply(["exposed": true])
@@ -832,6 +839,9 @@ final class TestControl {
             book.beginAssetDrag()
             book.assetDragMoved(kind: kind, id: id, screenPoint: onScreen)
             dropped = await book.assetDragEnded(kind: kind, id: id, screenPoint: onScreen)
+        case "peek":
+            // The strip as the app keeps it: nothing is read anew.
+            break
         case "state", nil:
             // Inspection stays cheap but fresh: a fire-and-forget query lands before the next read.
             book.refreshAssets()

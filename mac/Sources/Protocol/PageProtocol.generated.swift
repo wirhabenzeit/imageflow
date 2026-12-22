@@ -8,6 +8,8 @@ enum PageProtocol {
     static let maxMessage = 2097152
     /// The most requests one side may have in flight.
     static let maxRequests = 64
+    /// How long a request waits for its answer unless its sender says otherwise.
+    static let timeoutMs = 10000
     /// Kinds kept for the edit path (docs/decisions/0018): the page may ask the app these, and the app the page.
     static let reservedForApp = ["requestEdit", "readBook"]
     static let reservedForPage = ["applyChange"]
@@ -19,6 +21,7 @@ enum PageErrorCode: String, Codable, Equatable {
     case tooLarge = "too-large"
     case busy
     case timeout
+    case refused
     case unknownKind = "unknown-kind"
     case badPayload = "bad-payload"
     case failed

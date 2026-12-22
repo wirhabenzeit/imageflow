@@ -32,6 +32,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The way to the editor page and back, one for each editor view. The page tells what the edit bar shows and whether
     /// the user is in the middle of something; it is asked only to act (README, "The channel between the page and the app").
     private(set) var page: PageChannel?
+    private var editBarActions: EditBarActions?
     /// The last the connected page said of each.
     private var pageBar: EditBarState?
     private var pageEditing = false
@@ -246,14 +247,15 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// `format`, `done`, `discard`) in the embedded page. The selected-photo inspector's Caption button uses the same
     /// path to raise the page's on-canvas caption editor.
     func performEditBarAction(_ name: String, _ payload: [String: ParameterValue]?) {
-        guard let page, let browser, browser.alphaValue >= 0.5, pending == nil else { return }
+        guard let browser, browser.alphaValue >= 0.5, pending == nil else { return }
         // What it changed comes back as the bar's next state.
-        page.send(PageAsksEditBarAction(name: name, payload: payload)) { _ in }
+        editBarActions?.perform(name, payload)
     }
 
     /// The channel of a new editor view, and what the window does with what its page says.
     private func makePageChannel() -> PageChannel {
         let next = PageChannel()
+        editBarActions = EditBarActions(page: next)
         next.observe(PageEventEditBar.self) { [weak self] report in
             self?.pageBar = EditBarState(report)
             self?.applyEditBar()
@@ -263,8 +265,15 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             self?.applyEditBar()
         }
         next.observe(PageEventSaved.self) { [weak self] _ in self?.pageSaved() }
+        var connectedBefore = false
         next.onChange = { [weak self, weak next] connected in
-            guard let self, let next, self.page === next, !connected else { return }
+            guard let self, let next, self.page === next else { return }
+            if connected {
+                // What the page before this one saved, it may not have lived to say.
+                if connectedBefore || self.awaitedPlacement != nil { self.readAssetsAgain() }
+                connectedBefore = true
+                return
+            }
             // The page is gone with whatever was open in it, and the next one counts its states from the start.
             self.pageBar = nil
             self.pageEditing = false
@@ -284,6 +293,7 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func closePageChannel() {
         page?.close()
         page = nil
+        editBarActions = nil
         pageBar = nil
         pageEditing = false
     }
@@ -1652,9 +1662,27 @@ final class BookWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private func pageSaved() {
         guard let awaited = awaitedPlacement else { return }
         guard ProcessInfo.processInfo.systemUptime < awaited.until else { awaitedPlacement = nil; return }
+        readAwaitedPlacement()
+    }
+
+    private func readAwaitedPlacement() {
         callService(GetAssetsRequest()) { [weak self] _ in
-            guard let self, let now = self.awaitedPlacement, now.kind == awaited.kind, now.id == awaited.id else { return }
+            guard let self, let now = self.awaitedPlacement else { return }
             if Self.placement(kind: now.kind, id: now.id, in: self.assets) != now.before { self.awaitedPlacement = nil }
+        }
+    }
+
+    /// A page that went may have saved without saying so, and the save may still be running: the assets are read now, and,
+    /// while a dropped asset's placement is still to show, a few times more.
+    private func readAssetsAgain() {
+        refreshAssets()
+        guard awaitedPlacement != nil else { return }
+        Task { @MainActor [weak self] in
+            for delay in [300, 450, 700, 1000, 1200, 1200] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard let self, self.awaitedPlacement != nil, !self.coordinator.isClosing, !self.coordinator.isFailed else { return }
+                self.readAwaitedPlacement()
+            }
         }
     }
 

@@ -1129,14 +1129,16 @@ static std::atomic<int> gDevToolsNextMessageID{0};
 }
 
 - (void)handlePageCall:(NSData *)params {
-  void (^message)(NSString *, int) = _box.notices.message;
+  void (^message)(NSData *, NSInteger, int) = _box.notices.message;
   if (_invalidated || !message) return;
   NSDictionary *call = [NSJSONSerialization JSONObjectWithData:params options:0 error:nil];
   if (![call isKindOfClass:[NSDictionary class]] || ![call[@"name"] isEqual:kIFPageFunction]) return;
   NSString *text = call[@"payload"];
   NSNumber *context = call[@"executionContextId"];
   if (![text isKindOfClass:[NSString class]] || ![context isKindOfClass:[NSNumber class]]) return;
-  message(text, context.intValue);
+  NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+  // Nothing for a text with half a surrogate pair, which JSON.stringify never writes.
+  if (bytes) message(bytes, static_cast<NSInteger>(text.length), context.intValue);
 }
 
 - (void)postText:(NSString *)text context:(int)context completion:(void (^)(NSString *))completion {

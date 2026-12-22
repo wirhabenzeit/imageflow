@@ -184,8 +184,8 @@ The editor page and the app send each other messages (#542). Neither asks the ot
 changed when it changes, and the app asks only when it wants something done.
 
 `src/page-protocol.ts` names every message with its shape. TypeScript infers its types from it, and
-`npm run generate:protocol` writes the Swift ones (`Sources/Protocol/PageProtocol.generated.swift`; the build and
-`tests/page-channel.test.ts` fail while that file is out of date). The two ends are `src/page-channel.ts`, installed
+`npm run generate:protocol` writes the Swift ones (`Sources/Protocol/PageProtocol.generated.swift`; `npm run build`,
+`mac/build.sh` and `tests/page-channel.test.ts` fail while that file is out of date). The two ends are `src/page-channel.ts`, installed
 in the page by `service/page-host.ts` before any other script, and `Sources/Protocol/PageChannel.swift`. Electron has
 neither.
 
@@ -196,13 +196,16 @@ neither.
   can take, and nothing that has to arrive one by one may be an event.
 - **Order.** Messages of one direction arrive in the order they were sent, and a request never overtakes an event sent
   before it.
-- **Bounds.** 64 requests in flight for each side (the next fails with `busy`), and 2 Mi characters for one message
-  (`too-large`, before it is sent). A round trip whose answer is 100 KB takes about 2 ms in CEF and one of 1 MB about
-  20 ms; with the payload both ways it is 3 and 33 ms (WebKit: 0.2 and 1 ms). So messages are for what is small. Send
-  what can pass a few hundred KB, a whole book or a picture, as an address the other side fetches from the document
-  service.
-- **Errors**: `page-gone`, `closed`, `too-large`, `busy`, `timeout` (the app waits 10 seconds unless it says otherwise),
-  `unknown-kind`, `bad-payload`, `failed`, `unavailable`.
+- **Bounds.** 64 requests in flight for each side (the next fails with `busy`; what a person did goes all the same,
+  `mustGo`), and 2 Mi characters for one message (`too-large`, before it is sent). A round trip whose answer is 100 KB
+  takes about 1 ms in CEF and one of 1 MB about 10 ms; with the payload both ways it is 2 and 22 ms (WebKit: at most
+  0.2 and 1 ms). So messages are for what is small. Send what can pass a few hundred KB, a whole book or a picture, as
+  an address the other side fetches from the document service.
+- **Errors**: `page-gone`, `closed`, `too-large`, `busy`, `timeout`, `refused` (it came out of its order),
+  `unknown-kind`, `bad-payload`, `failed`, `unavailable`. Every request ends with a reply or one of these, on either
+  side; without another time given, `timeout` comes after 10 seconds.
+- **The edit bar** sends one zoom at a time and joins those that wait into one, so a pinch over a slow page costs one
+  message; any other request sends them first. No action is dropped (`EditBarActions`).
 
 **When the page changes.** Every document has a random name, which every message carries. When the main frame loads a
 document, a document says it is there, or a message cannot be delivered, the app asks the main frame's document who it
@@ -220,15 +223,33 @@ the app does not load the page again by itself, as before. Closing the editor fa
   the app ask the main frame again.
 - The app answers into that one context (`Runtime.callFunctionOn`), so a reply cannot land in another document or frame.
 - In WebKit it is a script message handler, and WebKit names the frame and its origin: only the main frame at the
-  editor's origin is listened to.
+  editor's origin is listened to. Every frame has the handler, so what another one sends is refused before it is read:
+  WebKit ends its connection to a page once 50,000 messages wait for the app, and decoding a flood let them pile up.
 - A frame cannot read the page's `__imageflowChannel`: it is cross-origin.
 - Script of the editor page itself is trusted, as it always was: it holds the session with the document service.
+
+**When a page connects** the messages of that connection are numbered from 1, and every message names the connection:
+the same document can be connected twice, and what was sent under the first is dropped. The app reads the assets again
+when a second page connects, as the first may have saved something it did not live to say.
 
 **For the edit path** ([ADR 0018](../docs/decisions/0018-native-app-swift-session.md), decision 2) three kinds are
 reserved in `reservedKinds` and answered with `unknown-kind`: `requestEdit` (the page asks for an edit against a revision),
 `applyChange` (the app sends what an accepted edit changed) and `readBook`. They are built by moving them into the
 tables of `src/page-protocol.ts` and answering them where the others are: `makePageChannel` in `BookWindowController`
 and `page-host.ts`.
+
+What the channel does not do, and the edit path has to:
+
+- **Requests overlap.** They arrive in order, but the second starts while the first is being answered and can be answered
+  before it. Edits need a queue of their own.
+- **An error does not say whether the work was done.** After `timeout`, `page-gone` or `unavailable` the other side may
+  have done it, may yet do it, or never got it. An edit needs an ID of its own that makes a repetition harmless, or has to
+  be checked against the revision the book is at.
+- **Payloads are checked on arrival only, and only by the app.** `editBar` and `saved` come from untyped code
+  (`live-editor.mjs`, `editor-bridge.js`), and the crop and text editors publish `state: object`: a field renamed there
+  compiles, and the app then drops the event with a line in its log. What the page is sent, it takes as it is. A change
+  description that is dropped leaves the page wrong without a sign, so its sender must be typed from the schema and its
+  reader must check it.
 
 **What still evaluates scripts**: reading the open editor's text out of a page that is being taken down (one script,
 which also works on a page that never connected), the capture of the live sheet, WebKit's wait for a paint, the text

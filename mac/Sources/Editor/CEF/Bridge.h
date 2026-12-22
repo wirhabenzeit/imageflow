@@ -31,10 +31,10 @@ NSString *IFCEFRefusals(void);
 /// What the page of a browser sends the app, and what becomes of that page. Every block is called on the main thread, in
 /// the order things happened and never from inside a CEF callback.
 @interface IFPageNotices : NSObject
-/// A script called `__imageflowToApp(text)`. `context` names the JavaScript context the call came
+/// A script called `__imageflowToApp(text)`: the text as UTF-8, and how many UTF-16 units it has. `context` names the JavaScript context the call came
 /// from, which V8 says and the caller cannot choose. Only the page's own context is given the function, but nothing
 /// here checks that no other has it. Who may be listened to is the receiver's to decide (PageChannel.swift).
-@property(nonatomic, copy) void (^message)(NSString *text, int context);
+@property(nonatomic, copy) void (^message)(NSData *text, NSInteger length, int context);
 /// The main frame shows a document, which has the function above now.
 @property(nonatomic, copy) void (^loaded)(void);
 /// The page's renderer process ended.

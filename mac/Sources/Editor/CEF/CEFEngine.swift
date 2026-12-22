@@ -18,8 +18,8 @@ final class CEFEngine: EditorEngine {
         let rule = NavigationRule(page: url, frames: renderURL)
         let notices = IFPageNotices()
         // The view's browser keeps these blocks, and the channel the transport weakly.
-        notices.message = { [weak channel] text, context in
-            MainActor.assumeIsolated { channel?.received(text, from: Int(context)) }
+        notices.message = { [weak channel] text, length, context in
+            MainActor.assumeIsolated { channel?.received(text, length: length, from: Int(context)) }
         }
         notices.loaded = { [weak channel] in MainActor.assumeIsolated { channel?.pageMayHaveChanged() } }
         notices.ended = { [weak channel] in MainActor.assumeIsolated { channel?.pageEnded() } }

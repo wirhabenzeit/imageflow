@@ -111,7 +111,7 @@ export function swiftFor({ version, types, toService, toApp, events }) {
 }
 
 /** The Swift types of the messages between the app and the editor page. */
-export function pageSwiftFor({ version, maxMessage, maxRequests, types, errors, appAsks, pageAsks, pageEvents, appEvents, reserved }) {
+export function pageSwiftFor({ version, maxMessage, maxRequests, timeoutMs, types, errors, appAsks, pageAsks, pageEvents, appEvents, reserved }) {
   const asks = new Map([...appAsks, ...pageAsks].map((request) => [request.name, request]));
   const camel = (name) => name.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
   const list = (names) => '[' + names.map((name) => JSON.stringify(name)).join(', ') + ']';
@@ -122,6 +122,7 @@ export function pageSwiftFor({ version, maxMessage, maxRequests, types, errors, 
     'enum PageProtocol {\n    static let version = ' + version + '\n'
       + '    /// The most UTF-16 code units one message may have.\n    static let maxMessage = ' + maxMessage + '\n'
       + '    /// The most requests one side may have in flight.\n    static let maxRequests = ' + maxRequests + '\n'
+      + '    /// How long a request waits for its answer unless its sender says otherwise.\n    static let timeoutMs = ' + timeoutMs + '\n'
       + '    /// Kinds kept for the edit path (docs/decisions/0018): the page may ask the app these, and the app the page.\n'
       + '    static let reservedForApp = ' + list(reserved.app) + '\n'
       + '    static let reservedForPage = ' + list(reserved.page) + '\n}',

@@ -1,6 +1,7 @@
 // The message channel between the editor page and the app (README, "The channel between the page and the app"), in the
-// real app on a disposable starter book: the edit bar follows a selection made in the page, a request in flight when
-// the page reloads or its renderer ends gets its error, and what template code sends from its frame is refused.
+// real app on a disposable starter book: the edit bar follows a selection made in the page, nothing done to a stuck page
+// is lost, a drop shows in the strip although the page goes before it can say so, a request in flight when the page
+// reloads or its renderer ends gets its error, and what template code sends from its frame is refused.
 // Usage: npm run build && bash mac/build.sh && node mac/checks/page-channel.mjs [--webkit] [--measure]
 // (opens a window; the Mac must be unlocked). --measure also prints round-trip times and the edit bar's delay.
 import assert from 'node:assert/strict';
@@ -106,6 +107,43 @@ async function checkEditBar(ids) {
   await bar('crop');
   await evaluate(closeEditor);
   await bar('none');
+}
+
+const heroZoom = async id => Math.max(1, ...Object.values(JSON.parse(await evaluate(`window.imageflow.currentProject().then(({ value }) =>
+  JSON.stringify(value.project.spreads.find(s => s.id === ${JSON.stringify(id)}).boxes.hero.crops ?? {}))`))).map(crop => crop.zoom));
+
+/** What the user does while the page is stuck is done when it goes on: every step of a zoom, and the Done behind them. */
+async function checkSlowPage() {
+  const before = await heroZoom('headlands');
+  await evaluate(heroClick);
+  await bar('crop');
+  await evaluate(`(setTimeout(() => { const end = Date.now() + 1500; while (Date.now() < end) { /* stuck */ } }, 0), true)`);
+  await page('actions', { actions: [{ name: 'zoomStep', payload: { factor: 1.006, x: 400, y: 300 }, count: 100 }, { name: 'done' }] });
+  await until('Done closing the crop editor', () => page('state'), state => state.bar === 'none', 10000);
+  const wanted = before * 1.006 ** 100;
+  const zoom = await until('The zoom being saved', () => heroZoom('headlands'), value => value > before, 10000);
+  assert.ok(Math.abs(zoom - wanted) < 0.01, `zoomed to ${zoom} instead of ${wanted}`);
+  // The page takes nothing else while it takes in its own save, and says "Crop updated" for a moment after.
+  await sleep(1500);
+}
+
+/** A page that goes between saving a drop and saying so: the strip shows the new place all the same. */
+async function checkDropBeforeReload() {
+  const { sheet, photoPlaces } = await request({ cmd: 'assets', op: 'peek' });
+  const id = Object.keys(photoPlaces).find(photo => !photoPlaces[photo].includes(sheet));
+  const { page: old } = await page('state');
+  await evaluate(`(() => { const channel = window.__imageflowChannel, event = channel.event;
+    channel.event = (kind, state) => { if (kind === 'saved') location.reload(); else event(kind, state); }; return true; })()`);
+  const { dropped } = await request({ cmd: 'assets', op: 'drop', kind: 'photo', id, x: 0.5, y: 0.5 });
+  assert.equal(dropped, true, 'the editor refused the drop');
+  await until('The new page connecting', () => page('state'), state => state.connected && state.page !== old);
+  // `peek` reads nothing anew, unlike `state`.
+  await until('The strip showing where the photo is now', async () => (await request({ cmd: 'assets', op: 'peek' })).photoPlaces[id],
+    places => places.includes(sheet), 9000).catch(async error => {
+    const { photoPlaces: read } = await request({ cmd: 'assets', op: 'state' }).then(() => sleep(1000)).then(() => request({ cmd: 'assets', op: 'peek' }));
+    throw new Error(`${error.message}; ${id} on ${sheet}; read anew: ${read[id]}`);
+  });
+  await settled();
 }
 
 /** Template code that sends whatever the check hands it, from its own frame. */
@@ -218,10 +256,13 @@ async function measure(ids) {
     for (let i = 0; i < count; i++) times.push((await page('ping', options)).ms);
     console.log(JSON.stringify({ roundTrip: name, ms: stats(times), load: load() }));
   }
-  const sheet = ids.indexOf('headlands');
-  await sidebar('select', { sheet });
-  await settled(state => state.selection === sheet);
-  await live('headlands');
+  // The reload before this left the page on its first sheet and the sidebar on another: selecting that one is no change.
+  for (const spread of ['title', 'headlands']) {
+    const sheet = ids.indexOf(spread);
+    await sidebar('select', { sheet });
+    await settled(state => state.selection === sheet);
+    await live(spread);
+  }
   await evaluate(`(() => { const bar = window.__imageflowEditBar, publish = bar.publish;
     bar.publish = (...all) => { window.__published ??= performance.timeOrigin + performance.now(); return publish(...all); }; return true; })()`);
   const delays = [];
@@ -250,6 +291,8 @@ try {
   const ids = await open();
   await checkRequests();
   await checkEditBar(ids);
+  await checkSlowPage();
+  await checkDropBeforeReload();
   if (process.argv.includes('--measure')) await measure(ids);
   await checkTemplateFrame();
   await checkReload();
