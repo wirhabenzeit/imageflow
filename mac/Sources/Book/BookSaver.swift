@@ -9,9 +9,9 @@ struct FileChange: Equatable, Sendable {
 }
 
 /// The points between two changes to the disk. Tests stop a save at each of them; `exchanged` and `returned` are where the
-/// look at a displaced file can fail.
+/// look at a displaced file can fail. After `synced` a save has succeeded, and an error at a later point is ignored.
 enum SaveStep: Equatable, Sendable {
-    case checked, staged(String), recorded, exchanged(String), replaced(String), synced, returned(String), forgotten
+    case checked, staged(String), recording, recorded, exchanged(String), replaced(String), synced, returned(String), forgotten, cleaned, noted
 }
 
 /// Replaces files of a book folder so that a reader finds the old book or the new one.
@@ -68,7 +68,7 @@ struct BookSaver: Sendable {
             }
             if recording && files.count > 1 {
                 guard let state else { throw BookError.readOnly }
-                record = try PendingSave.publish(changes, slots: Dictionary(uniqueKeysWithValues: files.map { ($0.change.path, $0.slot) }), state: state)
+                record = try PendingSave.publish(changes, slots: Dictionary(uniqueKeysWithValues: files.map { ($0.change.path, $0.slot) }), state: state, probe: probe)
                 try probe(.recorded)
             }
             for index in files.indices {
@@ -106,10 +106,14 @@ struct BookSaver: Sendable {
             unlink(file.slot)
             if file.change.after == nil { removeEmptyFolders(of: file.change.path) }
         }
+        try? probe(.cleaned)
     }
 
     private func syncFolders(of files: [Exchange]) throws {
-        for parent in Set(files.map { (at($0.change.path) as NSString).deletingLastPathComponent }).union([folder]) { try BookFiles.syncDirectory(parent) }
+        // Of a new file also the folders above its own, which may be as new.
+        let parents = files.flatMap { file in BookPath.folders(of: file.change.path).suffix(file.change.before == nil ? .max : 1) }
+        for parent in Set(parents) { try BookFiles.syncDirectory(at(parent)) }
+        try BookFiles.syncDirectory(folder)
     }
 
     /// Texts first, then photos before the project that places them, then what goes: also a reader that knows nothing of

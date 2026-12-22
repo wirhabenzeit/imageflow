@@ -28,7 +28,8 @@ struct PendingSave: Sendable {
 
     // MARK: - Writing
 
-    static func publish(_ changes: [FileChange], slots: [String: String], state: StateFolder) throws -> PendingSave {
+    static func publish(_ changes: [FileChange], slots: [String: String], state: StateFolder,
+                        probe: (SaveStep) throws -> Void = { _ in }) throws -> PendingSave {
         let transaction = BookFiles.newName()
         let value: [String: Any] = ["version": 1, "transaction": transaction, "files": changes.map { change -> [String: Any] in
             var file: [String: Any] = ["path": change.path]
@@ -41,6 +42,10 @@ struct PendingSave: Sendable {
         let path = state.path + "/" + name
         let staged = state.path + "/pending-save-\(transaction).tmp"
         try BookFiles.writeDurably(try JSONSerialization.data(withJSONObject: value) + Data("\n".utf8), to: staged)
+        do { try probe(.recording) } catch {
+            unlink(staged)
+            throw error
+        }
         // Never over another record.
         guard renamex_np(staged, path, UInt32(RENAME_EXCL)) == 0 else {
             let error = BookFiles.failure("Recording", path)

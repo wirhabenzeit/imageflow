@@ -108,8 +108,9 @@ class BookTestCase: XCTestCase {
         return folder
     }
 
-    func open(_ folder: URL, access: BookAccess = .edit, rules: TestRules = TestRules(), patience: TimeInterval = 30) async throws -> BookSession {
-        try await BookSession.open(folder, locations: locations, rules: rules, access: access, rulesPatience: patience)
+    func open(_ folder: URL, access: BookAccess = .edit, rules: any BookRules = TestRules(), patience: TimeInterval = 30,
+              saving: BookSaving = .onRequest) async throws -> BookSession {
+        try await BookSession.open(folder, locations: locations, rules: rules, access: access, rulesPatience: patience, saving: saving)
     }
 
     @discardableResult
@@ -272,4 +273,4 @@ final class Box<Value>: @unchecked Sendable {
     }
 }
 
-struct Injected: Error {}
+struct Injected: LocalizedError { var errorDescription: String? { "Injected." } }

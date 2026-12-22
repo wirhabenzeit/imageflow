@@ -1,18 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// A file as last seen, to tell whether it changed. Not its device number, which macOS may change after a restart.
-public struct FileStamp: Hashable, Sendable {
-    public let inode: UInt64
-    public let size: Int64
-    public let modified: Int64
-    let changed: Int64
-
+extension FileStamp {
     init(_ info: stat) {
-        inode = info.st_ino
-        size = info.st_size
-        modified = nanoseconds(info.st_mtimespec)
-        changed = nanoseconds(info.st_ctimespec)
+        self.init(inode: info.st_ino, size: info.st_size, modified: nanoseconds(info.st_mtimespec), changed: nanoseconds(info.st_ctimespec))
     }
 }
 

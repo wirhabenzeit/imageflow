@@ -109,6 +109,24 @@ final class BookSessionTests: BookTestCase {
         await session.close()
     }
 
+    /// The first edit of a book without an id gives it one, which Undo keeps. The step is still the store's own to repeat.
+    func testRedoOfTheFirstEditOfABookWithoutAnID() async throws {
+        let folder = try makeBook()
+        try write(Self.project("Before", id: nil), folder, "project.json")
+        let replays = Box<[BookStep.Direction]>([])
+        let session = try await open(folder, rules: TestRules(replayed: { replays.value.append($0) }))
+        let id = await session.bookID
+        try await edit(session, ["project.json": Self.project("First", id: nil)])
+        for _ in 1...2 {
+            let undone = try await session.undo()
+            XCTAssertEqual(undone?.snapshot.project, Data(Self.project("Before", id: id).utf8))
+            let redone = try await session.redo()
+            XCTAssertEqual(redone?.snapshot.project, Data(Self.project("First", id: id).utf8))
+        }
+        XCTAssertEqual(replays.value, [], "the rules were asked to repeat a step that nothing touched")
+        await session.close()
+    }
+
     /// The copy of the photo stays in the book folder, so the book keeps listing it, as Electron does.
     func testUndoOfAnImportKeepsThePhotoListed() async throws {
         let replays = Box<[BookStep.Direction]>([])
@@ -225,7 +243,7 @@ final class BookSessionTests: BookTestCase {
         let save = Task { try await patient.save() }
         try await Task.sleep(nanoseconds: 50_000_000)
         await patient.close()
-        try await save.value
+        _ = try await save.value
         XCTAssertEqual(text(folder, "project.json"), Self.project("Last"), "a save asked for before the close was dropped")
         for task in [first, second] { await assertThrows(.closed) { try await task.value } }
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
@@ -284,7 +302,7 @@ final class BookSessionTests: BookTestCase {
         XCTAssertEqual(text(folder, "texts/Sub"), "a")
 
         // Another program gets there first, where the volume takes one name for the other.
-        if try work.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == true { return await session.close() }
+        if try work.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == true { await session.close(); return }
         for side in [BookSession.Side.mine, .outside] {
             try await edit(session, ["texts/note.md": "Mine"])
             try write("Theirs", folder, "texts/Note.md")

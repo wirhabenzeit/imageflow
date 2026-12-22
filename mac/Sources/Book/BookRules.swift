@@ -12,7 +12,8 @@ import Foundation
 /// The `bookId` is the store's: it puts its own back into a `project.json` that lacks it or has another.
 public protocol BookRules: Sendable {
     /// Whether the app can show this book: the whole of `projectSchema` and `photoIndexSchema`. The store asks when it
-    /// opens a book and before it takes in manifests changed outside. Throws what to tell the user.
+    /// opens a book and before it takes in manifests changed outside. Throws what to tell the user. When a book is opened, this is
+    /// the snapshot, with the revision, that the session begins with; for a change from outside the revision is one nobody sees.
     func validate(_ book: BookSnapshot) async throws
 
     /// Carries out `commands`, whose form only the caller and the rules know.
@@ -50,11 +51,17 @@ public struct BookChange: Sendable {
     public var undoable: Bool
     /// What the rules answer the caller besides the book, passed through.
     public var reply: Data?
+    /// The book after the change as the rules hold it, so that they need not read the bytes again. The session looks not into
+    /// it. It comes back as `BookSnapshot.rulesState` whenever the documents are byte for byte those of this change, also after
+    /// Undo and Redo, and is kept as long as the step (`BookHistory.maximumSteps`). It is dropped when the session had to put
+    /// the `bookId` into `project.json` itself; rules that write `BookSnapshot.bookID` avoid that.
+    public var rulesState: (any Sendable)?
 
-    public init(edits: [String: FileEdit], label: String, undoable: Bool = true, reply: Data? = nil) {
+    public init(edits: [String: FileEdit], label: String, undoable: Bool = true, reply: Data? = nil, rulesState: (any Sendable)? = nil) {
         self.edits = edits
         self.label = label
         self.undoable = undoable
         self.reply = reply
+        self.rulesState = rulesState
     }
 }

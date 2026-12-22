@@ -39,7 +39,7 @@ final class BookSaveTests: BookTestCase {
             try await edit(session, files)
             try await session.save()
             await session.close()
-            XCTAssertGreaterThanOrEqual(crashes.value.count, 6)
+            XCTAssertGreaterThanOrEqual(crashes.value.count, 8)
             number += crashes.value.count
 
             var sawMixture = false
@@ -56,7 +56,7 @@ final class BookSaveTests: BookTestCase {
                 XCTAssertEqual(reopened.openNotices, [], there)
                 await reopened.close()
                 switch step {
-                case .checked, .staged: XCTAssertEqual(documents, old, there)
+                case .checked, .staged, .recording: XCTAssertEqual(documents, old, there)
                 default: XCTAssertEqual(documents, new, there)
                 }
                 XCTAssertEqual(try contents(copy).keys.filter { $0.contains(".tmp") }, [], there)
@@ -82,7 +82,7 @@ final class BookSaveTests: BookTestCase {
                     defer { count.value += 1 }
                     if count.value == stop && step != .forgotten { steps.value.append(step); throw Injected() }
                 }
-                do { try await session.save(); break } catch { XCTAssertTrue(error is Injected, "\(error)") }
+                do { try await session.save(); break } catch { XCTAssertEqual(error as? BookError, .saveFailed("Injected.")) }
                 XCTAssertEqual(try contents(folder), before, "\(name), \(steps.value.last!)")
                 XCTAssertNil(try pending())
                 let unsaved = await session.current.hasUnsavedEdits
@@ -174,7 +174,7 @@ final class BookSaveTests: BookTestCase {
                 try Data(newest.utf8).write(to: folder.appendingPathComponent("project.json"), options: .atomic)
                 throw Injected()
             }
-            do { try await session.save(); XCTFail("saved") } catch { XCTAssertTrue(error is Injected, "\(error)") }
+            do { try await session.save(); XCTFail("saved") } catch { XCTAssertEqual(error as? BookError, .saveFailed("Injected.")) }
             XCTAssertEqual(text(folder, "project.json"), newest)
             XCTAssertEqual(text(folder, "photos.json"), Self.photos)
             await session.setProbe { _ in }
@@ -532,6 +532,15 @@ final class BookInterruptedTests: BookTestCase {
         }
         XCTAssertEqual(order.value.prefix(2), ["state", "recorded"])
         XCTAssertEqual(order.value.last, "state", "\(order.value)")
+    }
+
+    /// A folder that was made for a text is on the disk before the save counts as done, and so is its name in the one above it.
+    func testNewFoldersAreFlushed() async throws {
+        let folder = try makeBook(), flushed = Box<[String]>([])
+        try BookFiles.$flushed.withValue({ flushed.value.append($0) }) {
+            try BookSaver(folder: folder.path, state: nil).save([FileChange(path: "texts/a/b/new.md", before: nil, after: Data("New".utf8))])
+        }
+        XCTAssertEqual(Set(flushed.value), Set(["", "/texts", "/texts/a", "/texts/a/b"].map { folder.path + $0 }))
     }
 
     /// Stops a save so that it can neither end nor be taken back.

@@ -9,8 +9,26 @@ public struct BookStep: Sendable {
     public let undo: [String: FileEdit]
     /// What puts them as the step left them.
     public let redo: [String: FileEdit]
+    /// The rules' own states on both sides of the step, for the snapshot that Undo or Redo returns to.
+    var before: RulesState?
+    var after: RulesState?
 
-    func edits(_ direction: Direction) -> [String: FileEdit] { direction == .undo ? undo : redo }
+    public init(label: String, undo: [String: FileEdit], redo: [String: FileEdit]) { (self.label, self.undo, self.redo) = (label, undo, redo) }
+
+    /// What taking the step in `direction` does to the files.
+    public func edits(_ direction: Direction) -> [String: FileEdit] { direction == .undo ? undo : redo }
+    func state(_ direction: Direction) -> RulesState? { direction == .undo ? before : after }
+}
+
+/// What the rules returned with a book, and the documents it stands for: it is no use with others.
+struct RulesState: Sendable {
+    let value: any Sendable
+    let documents: [String: Data]
+
+    init?(_ snapshot: BookSnapshot) {
+        guard let value = snapshot.rulesState else { return nil }
+        (self.value, documents) = (value, snapshot.documents)
+    }
 }
 
 /// What Undo and Redo offer.
@@ -19,6 +37,8 @@ public struct BookHistoryState: Equatable, Sendable {
     public let redo: String?
     /// Steps were given up because the files they changed were changed outside the app, and nothing was recorded since.
     public let shortened: Bool
+
+    public init(undo: String?, redo: String?, shortened: Bool = false) { (self.undo, self.redo, self.shortened) = (undo, redo, shortened) }
 }
 
 struct BookHistory: Sendable {
