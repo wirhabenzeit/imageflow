@@ -2545,6 +2545,7 @@ export function App() {
   useEffect(() => {
     if (!embeddedMode) return;
     (window as unknown as { __imageflowEditing?: string }).__imageflowEditing = userEditing;
+    window.__imageflowChannel?.event('editing', { active: !!userEditing });
   }, [userEditing]);
   // An agent's save beside an open editor leaves the toolbar as it was: Undo, Redo, Export and Book settings wait for
   // it (agentSettled), so they need not grey out and back with every save (F-042). The menus still refuse meanwhile.

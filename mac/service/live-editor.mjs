@@ -610,14 +610,16 @@ function ensureGeometryRefresh() {
 }
 
 /**
- * The state of the crop or text editor currently open, for the native edit bar (JSON only, so a host can poll it):
+ * The state of the crop or text editor currently open, for the native edit bar. Every change is told to the app over the
+ * message channel (event `editBar`, src/page-protocol.ts); `getState` answers a check, and an app that has to take the
+ * page down in one read:
  *   getState() -> { version, kind: 'none' }
  *              | { version, kind: 'crop', label, zoom, minZoom, maxZoom, ppi | null, resolutionStatus: 'ok' | 'low' | 'warn',
  *                  canReset, canTurn, canRemove, spread, box, page?, attached: [edit path, …] }
  *              | { version, kind: 'text', label, buttons: [{ id, label, symbol?, active, disabled? }] }
  *   action(name, payload?) -> { ok }, with name one of
  *     'zoom' {value, final?}, 'reset', 'turn' {by: 90 | -90}, 'remove', 'caption', 'format' {id}, 'done', 'discard'.
- * `version` only ever increases and changes whenever the state does, so a host never misses an update.
+ * `version` only ever increases and changes whenever the state does.
  * The editors publish through publish()/retract(); nothing in the standalone app calls this.
  */
 function installEditBar() {
@@ -625,11 +627,24 @@ function installEditBar() {
   let version = 0;
   const sources = new Map();
   const current = () => sources.get('text') ?? sources.get('crop');
+  const getState = () => {
+    const source = current();
+    return { version, ...(source ? source.state : { kind: 'none' }) };
+  };
+  let telling = false;
+  const tell = () => {
+    version++;
+    if (telling) return;
+    telling = true;
+    // An editor that changes its state retracts the old one and publishes the new one in one go (a React effect): the app
+    // hears of the two together, or its bar would go and come back with every keystroke.
+    queueMicrotask(() => {
+      telling = false;
+      window.__imageflowChannel?.event('editBar', getState());
+    });
+  };
   window.__imageflowEditBar = {
-    getState() {
-      const source = current();
-      return { version, ...(source ? source.state : { kind: 'none' }) };
-    },
+    getState,
     action(name, payload) {
       const source = current();
       if (!source) return { ok: false };
@@ -644,12 +659,12 @@ function installEditBar() {
       const before = sources.get(kind);
       if (before && before.run === run && JSON.stringify(before.state) === JSON.stringify(state)) return;
       sources.set(kind, { state, run });
-      version++;
+      tell();
     },
     retract(kind, run) {
       if (sources.get(kind)?.run !== run) return;
       sources.delete(kind);
-      version++;
+      tell();
     },
   };
 }

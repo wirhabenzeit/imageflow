@@ -30,7 +30,6 @@ final class StatusBarView: NSView {
     private var popover: NSPopover?
     /// The book the poll re-reads; set when the bar is pinned into its window.
     private weak var book: BookWindowController?
-    private var pollTimer: Timer?
     /// The text of the last report, shown whenever no task is.
     private var reported = "Starting the editor…"
     private var taskText: String?
@@ -137,8 +136,7 @@ final class StatusBarView: NSView {
         cancelButton.isHidden = true
     }
 
-    /// Pins the bar across the window's bottom edge, below the split view's own bottom, and starts the
-    /// bar's quarter-second poll of the book.
+    /// Pins the bar across the window's bottom edge, below the split view's own bottom.
     func pin(to content: NSView, of book: BookWindowController) {
         self.book = book
         content.addSubview(self)
@@ -147,8 +145,7 @@ final class StatusBarView: NSView {
             trailingAnchor.constraint(equalTo: content.trailingAnchor),
             bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
-        pollTimer = Timer.scheduledTimer(timeInterval: 0.25, target: self, selector: #selector(tick),
-                                         userInfo: nil, repeats: true)
+        book.chromeChanged()
     }
 
     /// Sets the status text; the window controller's `report` calls this.
@@ -301,12 +298,5 @@ final class StatusBarView: NSView {
         view.cacheDisplay(in: view.bounds, to: bitmap)
         guard let data = bitmap.representation(using: .png, properties: [:]) else { return false }
         return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
-    }
-
-    /// The poll, one look every quarter second: the book re-read into the bar and the toolbar alike.
-    @objc private func tick() {
-        guard let book else { return }
-        book.jobs.tick()
-        book.refreshChrome()
     }
 }

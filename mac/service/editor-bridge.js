@@ -76,7 +76,13 @@
     // when no warm revision data is supplied. In-place updates clear flowed text
     // before awaiting image decoding, which flashes the facing page on crop saves.
     renderData: async () => null,
-    saveProject: (id, files, label) => bridgeCall('saveProject', [id, files, typeof label === 'string' ? label : undefined]),
+    saveProject: async (id, files, label) => {
+      const saved = await bridgeCall('saveProject', [id, files, typeof label === 'string' ? label : undefined]);
+      // The app catches up with the save (a photo dropped from its asset strip shows as placed). In the editor's own
+      // reply, not the service's: the page may have been replaced meanwhile.
+      if (typeof saved?.value?.id === 'string') window.__imageflowChannel?.event('saved', { revision: saved.value.id });
+      return saved;
+    },
     history: (id, direction) => bridgeCall('history', [id, direction]),
     editorNetwork: (id, origins) => bridgeCall('editorNetwork', [id, Array.isArray(origins) ? origins.filter((origin) => typeof origin === 'string') : []]),
     requestBookStatus: (project) => bridgeCall('requestBookStatus', [typeof project === 'string' ? project : null]),

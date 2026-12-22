@@ -2,5 +2,5 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true },
-  "include": ["session.ts", "../../src/vite-env.d.ts", "../../src/text-flow.d.ts"]
+  "include": ["session.ts", "page-host.ts", "../../src/vite-env.d.ts", "../../src/text-flow.d.ts"]
 }

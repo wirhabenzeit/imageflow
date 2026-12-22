@@ -2,13 +2,15 @@ import AppKit
 
 /// The live surface shares the sheet's document coordinates. AppKit handles
 /// scrolling and zoom. Only a resolution change requires a new Chromium paint.
-struct EditorPresentation {
-    @MainActor func handlePopupWheel(_ view: NSView, _ event: NSEvent) -> Bool {
+@MainActor
+final class EditorPresentation {
+    func handlePopupWheel(_ view: NSView, _ event: NSEvent) -> Bool {
         IFSurfaceHandleWheel(view, event)
     }
-    @MainActor func dismissPopup(_ view: NSView) { IFDismissPopup(view) }
+    func dismissPopup(_ view: NSView) { IFDismissPopup(view) }
     let usesDocumentSurface = true
     let isRevealing = false
+    var onRevealed: (() -> Void)?
 }
 
 extension BookWindowController {

@@ -126,7 +126,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     private(set) var savedWidth: CGFloat = InspectorController.defaultWidth
     /// How the pane shows: expanded (picker, contents and parameters), the compact rail (the picker's previews
     /// in one column with the contents' icons below) or hidden.
-    private(set) var mode: PanelMode = .expanded
+    private(set) var mode: PanelMode = .expanded { didSet { book.chromeChanged() } }
     /// The mode the toolbar toggle and ⌃⌘I bring a hidden pane back to.
     private var lastVisibleMode: PanelMode = .expanded
     private static let templateCollapsedKey = "inspector.pageTemplateCollapsed"
@@ -167,7 +167,7 @@ final class InspectorController: NSObject, NSMenuItemValidation {
         let spread: String
         let page: String?
     }
-    private var edit: Edit?
+    private var edit: Edit? { didSet { book.chromeChanged() } }
     var busy: Bool { edit != nil }
 
     init(_ book: BookWindowController) {
@@ -448,57 +448,35 @@ final class InspectorController: NSObject, NSMenuItemValidation {
     // MARK: - Selecting on the canvas
 
     /// A click on an On-this-spread row: the live editor selects that element, opening the same editor a
-    /// click on the box itself would. The bridge (editor-bridge.js `__imageflowSelect`) asks the live frame
+    /// click on the box itself would. The page (editor-bridge.js `__imageflowSelect`) asks the live frame
     /// where the element is drawn, replays a real click at a point nothing above it covers, and the React
     /// editor's own stage handling opens the crop, text or element editor for it.
     func selectContent(_ item: SpreadContentItem) {
-        guard !busy, !book.coordinator.isClosing, let browser = book.browser, browser.alphaValue >= 0.5,
+        guard !busy, !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
               book.pending == nil else { return }
-        let owner: [String: Any]
-        if item.isText, let edits = item.edits {
-            owner = [
-                "type": "field",
-                "id": item.id,
-                "edits": edits,
-                "occurrence": item.occurrence ?? 0,
-                "page": item.page ?? NSNull(),
-            ]
-        } else {
-            owner = [
-                "type": item.kind,
-                "id": item.id,
-                "page": item.page ?? NSNull(),
-            ]
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: owner),
-              let arguments = String(data: data, encoding: .utf8) else { return }
-        let script = "window.__imageflowSelect ? window.__imageflowSelect(\(arguments)) : { opened: false }"
-        let session = book
-        Task { @MainActor in
-            _ = try? await session.engine.evaluate(browser, script)
-        }
+        let text = item.isText ? item.edits : nil
+        let owner = PageAsksSelectOwner(type: text == nil ? item.kind : "field", id: item.id, edits: text,
+                                        occurrence: text == nil ? nil : item.occurrence ?? 0, page: item.page)
+        page.send(owner, timeout: Self.editorPatience) { _ in }
     }
+
+    /// The page opens an editor in its turn, behind the sheet it may still be opening or saving.
+    private static let editorPatience = Duration.seconds(60)
 
     /// A document editor's row in Book settings: the page opens that editor's dialog itself, on the sheet it shows,
     /// so no marked node has to be drawn (editor-bridge.js `__imageflowOpenEditor`).
     func openDocumentEditor(_ editor: DocumentEditorEntry) {
-        // No page: the embedded page chooses on the sheet it shows, which may be newer than this inspector state.
-        let target: [String: Any] = ["editor": editor.id]
-        guard !busy, !book.coordinator.isClosing, let browser = book.browser, browser.alphaValue >= 0.5,
-              book.pending == nil,
-              let data = try? JSONSerialization.data(withJSONObject: target),
-              let arguments = String(data: data, encoding: .utf8) else {
+        guard !busy, !book.coordinator.isClosing, let page = book.page, let browser = book.browser, browser.alphaValue >= 0.5,
+              book.pending == nil else {
             NSSound.beep()
             return
         }
-        let script = "window.__imageflowOpenEditor(\(arguments)).then((reply) => String(reply.opened))"
-        let session = book
-        Task { @MainActor in
-            let reply = try? await session.engine.evaluate(browser, script)
-            if reply?.contains("true") != true {
-                session.report("\(editor.label) could not be opened on this sheet.")
-                NSSound.beep()
-            }
+        // On the sheet the page shows, which may be newer than this inspector's state.
+        let book = book
+        page.send(PageAsksOpenEditor(editor: editor.id), timeout: Self.editorPatience) { result in
+            if case .success(let reply) = result, reply.opened { return }
+            book.report("\(editor.label) could not be opened on this sheet.")
+            NSSound.beep()
         }
     }
 

@@ -14,9 +14,18 @@ final class CEFEngine: EditorEngine {
         if let problem = IFStartCEF() { throw EditorError(problem) }
     }
 
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?) -> NSView? {
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, channel: PageChannel) -> NSView? {
         let rule = NavigationRule(page: url, frames: renderURL)
-        return IFCreateBrowser(frame, url) { rule.allows($0, isMainFrame: $1) }
+        let notices = IFPageNotices()
+        // The view's browser keeps these blocks, and the channel the transport weakly.
+        notices.message = { [weak channel] text, context in
+            MainActor.assumeIsolated { channel?.received(text, from: Int(context)) }
+        }
+        notices.loaded = { [weak channel] in MainActor.assumeIsolated { channel?.pageMayHaveChanged() } }
+        notices.ended = { [weak channel] in MainActor.assumeIsolated { channel?.pageEnded() } }
+        guard let view = IFCreateBrowser(frame, url, { rule.allows($0, isMainFrame: $1) }, notices) else { return nil }
+        channel.attach(CEFPageTransport(view: view))
+        return view
     }
 
     func closeEditorView(_ view: NSView) {
@@ -30,6 +39,8 @@ final class CEFEngine: EditorEngine {
         view.window?.makeFirstResponder(view)
         IFClickBrowser(view, Int32(point.x), Int32(point.y))
     }
+
+    func exposeChannelToFrames(_ view: NSView) { IFCEFInstallPageFunction(view) }
 
     func evaluate(_ view: NSView, _ expression: String) async throws -> String? {
         try await withCheckedThrowingContinuation { continuation in
@@ -72,4 +83,28 @@ final class CEFEngine: EditorEngine {
     func removeSessionCookie(base: URL, name: String) { IFDeleteSessionCookie(base.absoluteString, name) }
 
     func stop() { IFStopCEF() }
+}
+
+/// Reaches the page through the DevTools protocol, which names JavaScript contexts: a text goes to the one that
+/// introduced itself, not to whatever the main frame shows by then.
+@MainActor
+private final class CEFPageTransport: PageTransport {
+    private weak var view: NSView?
+    init(view: NSView) { self.view = view }
+
+    func introduce(nonce: String, then: @escaping @MainActor (String?) -> Void) {
+        guard let view else { return then(nil) }
+        // Evaluated in the main frame, so no other frame sees the nonce.
+        IFCEFEvaluateJavaScript(view, "window.__imageflowChannel?.connect('\(nonce)')") { page, _ in
+            // Behind the introduction itself, which comes through the main queue.
+            DispatchQueue.main.async { then(page) }
+        }
+    }
+
+    func post(_ text: String, to sender: Int, then: @escaping @MainActor (String?) -> Void) {
+        guard let view else { return then("The editor is closed.") }
+        IFCEFPostToPage(view, text, Int32(sender)) { problem in
+            DispatchQueue.main.async { then(problem) }
+        }
+    }
 }

@@ -47,9 +47,9 @@ final class WebKitRuntime {
         return true
     }
 
-    func createBrowser(frame: NSRect, initialURL: URL, rule: NavigationRule) -> NSView? {
+    func createBrowser(frame: NSRect, initialURL: URL, rule: NavigationRule, channel: PageChannel) -> NSView? {
         guard started, !stopped else { return nil }
-        let container = WebKitBrowserView(frame: frame, rule: rule)
+        let container = WebKitBrowserView(frame: frame, page: initialURL, rule: rule, channel: channel)
         browsers.add(container)
         ensureRuleList { [weak container] list in
             guard let container, !container.isStopped else { return }
@@ -138,8 +138,16 @@ final class WebKitRuntime {
 @MainActor
 final class WebKitNavigationDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let rule: NavigationRule
+    private weak var channel: PageChannel?
 
-    init(rule: NavigationRule) { self.rule = rule }
+    init(rule: NavigationRule, channel: PageChannel) {
+        self.rule = rule
+        self.channel = channel
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { channel?.pageMayHaveChanged() }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { channel?.pageEnded() }
 
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
@@ -181,6 +189,57 @@ final class WebKitNavigationDelegate: NSObject, WKNavigationDelegate, WKUIDelega
     }
 }
 
+// MARK: - Messages
+
+/// The way to the page's end of the channel and back. WebKit says which frame a script message comes from, and only the
+/// main frame's at the editor's own origin are passed on: every sender the channel hears of is that frame, so they all
+/// have one number and the page's name alone tells one document from the next.
+@MainActor
+final class WebKitPageTransport: NSObject, PageTransport, WKScriptMessageHandler {
+    static let handlerName = "imageflow"
+
+    private weak var webView: WKWebView?
+    private weak var channel: PageChannel?
+    private let page: URL
+
+    init(webView: WKWebView, page: URL, channel: PageChannel) {
+        self.webView = webView
+        self.page = page
+        self.channel = channel
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let text = message.body as? String else { return }
+        let origin = message.frameInfo.securityOrigin
+        let isPage = message.frameInfo.isMainFrame && origin.protocol == page.scheme && origin.host == page.host
+            && origin.port == (page.port ?? 0)
+        channel?.received(text, from: isPage ? 1 : 0)
+    }
+
+    func introduce(nonce: String, then: @escaping @MainActor (String?) -> Void) {
+        call("return window.__imageflowChannel?.connect(nonce)", ["nonce": nonce]) { result in
+            then((try? result.get()) as? String)
+        }
+    }
+
+    func post(_ text: String, to sender: Int, then: @escaping @MainActor (String?) -> Void) {
+        call("window.__imageflowChannel.receive(text)", ["text": text]) { result in
+            switch result {
+            case .success: then(nil)
+            case .failure(let error): then(error.localizedDescription)
+            }
+        }
+    }
+
+    private func call(_ body: String, _ arguments: [String: Any],
+                      then: @escaping @MainActor (Result<Any?, Error>) -> Void) {
+        guard let webView else { return then(.failure(WebKitError.browserNotFound)) }
+        webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { result in
+            then(result.map { $0 as Any? })
+        }
+    }
+}
+
 // MARK: - View
 
 @MainActor
@@ -189,7 +248,7 @@ final class WebKitBrowserView: NSView {
     private let navigationDelegate: WebKitNavigationDelegate
     private(set) var isStopped = false
 
-    init(frame frameRect: NSRect, rule: NavigationRule) {
+    init(frame frameRect: NSRect, page: URL, rule: NavigationRule, channel: PageChannel) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore.nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -200,7 +259,7 @@ final class WebKitBrowserView: NSView {
         pagePreferences.allowsContentJavaScript = true
         configuration.defaultWebpagePreferences = pagePreferences
         let web = WKWebView(frame: .zero, configuration: configuration)
-        let delegate = WebKitNavigationDelegate(rule: rule)
+        let delegate = WebKitNavigationDelegate(rule: rule, channel: channel)
         self.webView = web
         self.navigationDelegate = delegate
         super.init(frame: frameRect)
@@ -215,6 +274,9 @@ final class WebKitBrowserView: NSView {
         web.allowsMagnification = false
         web.allowsBackForwardNavigationGestures = false
         addSubview(web)
+        let transport = WebKitPageTransport(webView: web, page: page, channel: channel)
+        web.configuration.userContentController.add(transport, name: WebKitPageTransport.handlerName)
+        channel.attach(transport)
     }
 
     @available(*, unavailable)
@@ -262,6 +324,7 @@ final class WebKitBrowserView: NSView {
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.configuration.userContentController.removeAllContentRuleLists()
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: WebKitPageTransport.handlerName)
         webView.removeFromSuperview()
     }
 }

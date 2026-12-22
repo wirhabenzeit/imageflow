@@ -34,6 +34,7 @@
 #include "include/capi/cef_download_handler_capi.h"
 #include "include/capi/cef_frame_capi.h"
 #include "include/capi/cef_life_span_handler_capi.h"
+#include "include/capi/cef_load_handler_capi.h"
 #include "include/capi/cef_menu_model_capi.h"
 #include "include/capi/cef_parser_capi.h"
 #include "include/capi/cef_request_handler_capi.h"
@@ -87,6 +88,7 @@ struct IFClient {
   cef_keyboard_handler_t *keyboard;
   cef_request_handler_t *request;
   cef_download_handler_t *download;
+  cef_load_handler_t *load;
 };
 
 struct IFLifeSpanHandler {
@@ -129,6 +131,7 @@ int CEF_CALLBACK IFClientRelease(cef_base_ref_counted_t *base) {
     if (client->keyboard) client->keyboard->base.release(&client->keyboard->base);
     if (client->request) client->request->base.release(&client->request->base);
     if (client->download) client->download->base.release(&client->download->base);
+    if (client->load) client->load->base.release(&client->load->base);
     delete client;
     return 1;
   }
@@ -234,6 +237,7 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @property(nonatomic, strong) NSView *container;
 @property(nonatomic, assign) cef_browser_t *browser;
 @property(nonatomic, copy) IFNavigationRule rule;
+@property(nonatomic, strong) IFPageNotices *notices;
 @property(nonatomic, assign) BOOL closeRequested;
 @property(nonatomic, assign) BOOL closed;
 // Lazily attached DevTools observer for evaluations and snapshot captures.
@@ -243,9 +247,13 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 @implementation IFCefBrowserBox
 @end
 
+@implementation IFPageNotices
+@end
+
 @interface IFCefDevToolsPending : NSObject
 @property(nonatomic, copy) void (^scriptCompletion)(NSString *, NSString *);
 @property(nonatomic, copy) void (^captureCompletion)(NSData *, NSString *);
+@property(nonatomic, copy) void (^doneCompletion)(NSString *);
 @end
 
 @implementation IFCefDevToolsPending
@@ -261,7 +269,10 @@ int CEF_CALLBACK IFAppHasAtLeastOneRef(cef_base_ref_counted_t *base) {
 - (instancetype)initWithBox:(IFCefBrowserBox *)box;
 - (void)evaluateJavaScript:(NSString *)expression completion:(void (^)(NSString *, NSString *))completion;
 - (void)captureX:(double)x y:(double)y width:(double)width height:(double)height scale:(double)scale completion:(void (^)(NSData *, NSString *))completion;
+- (void)installPageFunction;
+- (void)postText:(NSString *)text context:(int)context completion:(void (^)(NSString *))completion;
 - (void)handleResult:(int)messageID success:(BOOL)success data:(NSData *)data;
+- (void)handlePageCall:(NSData *)params;
 - (void)invalidateWithError:(NSString *)error;
 @end
 
@@ -692,7 +703,7 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
   };
   windowInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
 
-  client->request = IFMakeRequestHandler(box.rule);
+  client->request = IFMakeRequestHandler(box.rule, box.notices);
   client->client.get_request_handler = [](cef_client_t *self) {
     auto *request = reinterpret_cast<IFClient *>(self)->request;
     request->base.add_ref(&request->base);
@@ -703,6 +714,18 @@ bool IFStartBrowserCreation(IFCefBrowserBox *box, NSString *urlString) {
     auto *download = reinterpret_cast<IFClient *>(self)->download;
     download->base.add_ref(&download->base);
     return download;
+  };
+  __weak IFCefBrowserBox *loadedBox = box;
+  client->load = IFMakeLoadHandler(^{
+    IFCefBrowserBox *box = loadedBox;
+    if (!box || box.closed || box.closeRequested || !box.browser) return;
+    if (!box.devTools) box.devTools = [[IFCefDevToolsState alloc] initWithBox:box];
+    [box.devTools installPageFunction];
+  });
+  client->client.get_load_handler = [](cef_client_t *self) {
+    auto *load = reinterpret_cast<IFClient *>(self)->load;
+    load->base.add_ref(&load->base);
+    return load;
   };
 
   cef_browser_settings_t browserSettings{};
@@ -751,6 +774,12 @@ void IFRequestCloseForBox(IFCefBrowserBox *box) {
 }
 
 // --- DevTools protocol observer --------------------------------------------
+
+// The function a script of the page calls to send the app a text (mac/service/page-host.ts).
+NSString *const kIFPageFunction = @"__imageflowToApp";
+// Six bytes for each of the 2 Mi characters of the longest message (`maxPageMessage`, src/page-channel.ts), and the rest
+// of the event.
+const size_t kIFMaxPageCall = 6 * 2 * 1024 * 1024 + 4096;
 
 struct IFDevToolsObserver {
   cef_dev_tools_message_observer_t handler;
@@ -828,14 +857,21 @@ void CEF_CALLBACK IFDevToolsObserverOnEvent(
     const cef_string_t *method,
     const void *params,
     size_t params_size) {
-  (void)self;
-  (void)method;
-  (void)params;
-  (void)params_size;
+  auto *observer = reinterpret_cast<IFDevToolsObserver *>(self);
   // We own |browser| for the scope of the callback.
   if (browser) {
     browser->base.release(&browser->base);
   }
+  if (!observer || !observer->owner || !method || !params) return;
+  static const char16_t bindingCalled[] = u"Runtime.bindingCalled";
+  const size_t length = sizeof(bindingCalled) / sizeof(char16_t) - 1;
+  if (method->length != length || memcmp(method->str, bindingCalled, length * sizeof(char16_t)) != 0) return;
+  // Any script of the page's process can call the function with a text of any length: one that no message of ours can
+  // have (each of its characters takes at most six as JSON) is dropped here, before it is copied.
+  if (params_size > kIFMaxPageCall) return;
+  IFCefDevToolsState *state = (__bridge IFCefDevToolsState *)observer->owner;
+  NSData *data = [NSData dataWithBytes:params length:params_size];
+  dispatch_async(dispatch_get_main_queue(), ^{ [state handlePageCall:data]; });
 }
 
 void CEF_CALLBACK IFDevToolsObserverOnAgentAttached(
@@ -1068,6 +1104,76 @@ static std::atomic<int> gDevToolsNextMessageID{0};
   }
 }
 
+/// Called for every document of the main frame, as it starts to load. The protocol's Runtime domain is not enabled, so the
+/// function goes into the JavaScript contexts there are at this moment and into none that comes later: the new document
+/// has it, the frames it opens (the template's among them) do not. Should one have it after all, the app does not listen
+/// to it (PageChannel.swift).
+- (void)installPageFunction {
+  __weak IFCefDevToolsState *weakSelf = self;
+  IFCefDevToolsPending *pending = [[IFCefDevToolsPending alloc] init];
+  pending.doneCompletion = ^(NSString *error) {
+    if (error) {
+      fprintf(stderr, "ImageFlow: the editor page cannot send messages: %s\n", error.UTF8String);
+      return;
+    }
+    // The page's scripts may have run before it had the function.
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf pageLoaded]; });
+  };
+  NSString *error = [self sendMethod:@"Runtime.addBinding" params:@{@"name": kIFPageFunction} pending:pending];
+  if (error) pending.doneCompletion(error);
+}
+
+- (void)pageLoaded {
+  if (_invalidated || !_box.notices.loaded) return;
+  _box.notices.loaded();
+}
+
+- (void)handlePageCall:(NSData *)params {
+  void (^message)(NSString *, int) = _box.notices.message;
+  if (_invalidated || !message) return;
+  NSDictionary *call = [NSJSONSerialization JSONObjectWithData:params options:0 error:nil];
+  if (![call isKindOfClass:[NSDictionary class]] || ![call[@"name"] isEqual:kIFPageFunction]) return;
+  NSString *text = call[@"payload"];
+  NSNumber *context = call[@"executionContextId"];
+  if (![text isKindOfClass:[NSString class]] || ![context isKindOfClass:[NSNumber class]]) return;
+  message(text, context.intValue);
+}
+
+- (void)postText:(NSString *)text context:(int)context completion:(void (^)(NSString *))completion {
+  NSString *error = [self attachObserverIfNeeded];
+  if (error || !_box.browser) {
+    completion(error ?: @"The embedded browser is not ready.");
+    return;
+  }
+  const int messageID = gDevToolsNextMessageID.fetch_add(1, std::memory_order_relaxed) + 1;
+  // Sent as the JSON it is: execute_dev_tools_method would have the parameters parsed and written out once more.
+  NSData *json = [NSJSONSerialization dataWithJSONObject:@{
+    @"id": @(messageID),
+    @"method": @"Runtime.callFunctionOn",
+    @"params": @{
+      @"functionDeclaration": @"function (text) { globalThis.__imageflowChannel.receive(text); }",
+      @"executionContextId": @(context),
+      @"arguments": @[@{@"value": text}],
+      @"returnByValue": @YES,
+    },
+  } options:NSJSONWritingWithoutEscapingSlashes error:nil];
+  cef_browser_host_t *host = json ? _box.browser->get_host(_box.browser) : nullptr;
+  if (!host) {
+    completion(@"The message could not be sent.");
+    return;
+  }
+  IFCefDevToolsPending *pending = [[IFCefDevToolsPending alloc] init];
+  pending.doneCompletion = completion;
+  _pending[@(messageID)] = pending;
+  const int sent = host->send_dev_tools_message(host, json.bytes, json.length);
+  host->base.release(&host->base);
+  // The result may have come from inside the call.
+  if (!sent && _pending[@(messageID)]) {
+    [_pending removeObjectForKey:@(messageID)];
+    completion(@"The message could not be sent.");
+  }
+}
+
 - (void)captureX:(double)x
                y:(double)y
            width:(double)width
@@ -1159,6 +1265,11 @@ static std::atomic<int> gDevToolsNextMessageID{0};
     completion(text, nil);
     return;
   }
+  if (pending.doneCompletion) {
+    const bool failed = !success || object[@"exceptionDetails"];
+    pending.doneCompletion(failed ? IFDevToolsErrorText(object, @"The DevTools method failed.") : nil);
+    return;
+  }
   if (pending.captureCompletion) {
     void (^completion)(NSData *, NSString *) = pending.captureCompletion;
     if (!success) {
@@ -1201,6 +1312,9 @@ static std::atomic<int> gDevToolsNextMessageID{0};
     }
     if (item.captureCompletion) {
       item.captureCompletion(nil, message);
+    }
+    if (item.doneCompletion) {
+      item.doneCompletion(message);
     }
   }
 }
@@ -1399,7 +1513,7 @@ NSString *IFStartCEF(void) {
   }
 }
 
-NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule) {
+NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule, IFPageNotices *notices) {
   if (![NSThread isMainThread] || !gCEFInitialized || gCEFStopping) {
     return nil;
   }
@@ -1408,6 +1522,7 @@ NSView *IFCreateBrowser(NSRect frame, const char *url, IFNavigationRule rule) {
     IFCefBrowserBox *box = [[IFCefBrowserBox alloc] init];
     box.container = container;
     box.rule = rule;
+    box.notices = notices;
 
     IFRegisterBox(box);
     objc_setAssociatedObject(container, &kIFBoxAssociationKey, box,
@@ -1552,6 +1667,20 @@ void IFCEFEvaluateJavaScript(NSView *view, const char *expression,
     return;
   }
   [box.devTools evaluateJavaScript:script completion:completion];
+}
+
+void IFCEFInstallPageFunction(NSView *view) {
+  IFCefBrowserBox *box = IFBoxForView(view);
+  if (box && !box.closed && !box.closeRequested) [box.devTools installPageFunction];
+}
+
+void IFCEFPostToPage(NSView *view, NSString *text, int context, void (^completion)(NSString *)) {
+  IFCefBrowserBox *box = gCEFInitialized && !gCEFStopping ? IFBoxForView(view) : nil;
+  if (!box || box.closed || !box.devTools) {
+    completion(@"The embedded browser is not available.");
+    return;
+  }
+  [box.devTools postText:text context:context completion:completion];
 }
 
 void IFCEFCapturePNG(NSView *view, double x, double y, double width,

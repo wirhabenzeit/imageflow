@@ -1,0 +1,181 @@
+// Every message between the editor page and the native Mac app that shows it, as one schema (#542). The app's Swift
+// types are generated from this file (`npm run generate:protocol`) and TypeScript infers its types from it, so a shape is
+// written here and nowhere else. How messages travel is src/page-channel.ts on the page's side and
+// mac/Sources/Protocol/PageChannel.swift on the app's; mac/README.md describes both.
+//
+// The app checks what the page sends against the generated types. The page takes what the app sends as it is: the app
+// is what it trusts. This file is not part of the page (only its types are), so the page carries no schema library.
+import { z } from 'zod';
+import { maxPageMessage, maxPageRequests, pageProtocolVersion } from './page-channel';
+
+const types = z.registry<{ id: string }>();
+function named<T extends z.ZodType>(id: string, schema: T): T {
+  types.add(schema, { id });
+  return schema;
+}
+
+const string = z.string();
+const boolean = z.boolean();
+const number = z.number();
+const int = z.int();
+const page = z.enum(['left', 'right']);
+
+/** One JSON scalar, written by hand in Swift (InspectorModels.swift), as in src/service-protocol.ts. */
+const parameterValue = named('ParameterValue', z.union([boolean, number, string, z.null()]));
+
+// ── The edit bar ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+const editBarButton = named('EditBarButton', z.object({
+  /** What the action `format` takes. */
+  id: string, label: string,
+  /** The short mark the button shows ("B", "I", "S"); the label when there is none. */
+  symbol: string.optional(),
+  /** The mark applies at the caret or selection. */
+  active: boolean, disabled: boolean.optional(),
+}));
+/** A rectangle in the page's CSS pixels. */
+const editBarRect = named('EditBarRect', z.object({ x: number, y: number, width: number, height: number }));
+/** The text typed into an open inline editor, as the page backs it up (src/inline-draft.ts): the field it belongs to (the
+ * page's backup key), the editor session that typed it, the text and the text the field had when it opened. */
+const editBarDraft = named('EditBarDraft', z.object({ field: string, session: string, text: string, before: string }));
+/** Which editor is open on the page and what the native edit bar shows for it. Only `kind` and `version` are always
+ * there; the crop editor and the text editor each send the fields they have. `version` grows with every change. */
+const editBarReport = named('EditBarReport', z.object({
+  /** `none`, `crop` or `text`. */
+  kind: string, version: int, label: string.optional(),
+  // The crop editor.
+  zoom: number.optional(), minZoom: number.optional(), maxZoom: number.optional(),
+  ppi: int.nullable().optional(),
+  /** How the resolution compares with the template's limits: `ok`, below the target (`warn`) or the minimum (`low`). */
+  resolutionStatus: string.optional(),
+  canReset: boolean.optional(), canTurn: boolean.optional(), canRemove: boolean.optional(),
+  /** Where the photo box is, so that a zoom over the photo can pass through to it. */
+  frame: editBarRect.optional(),
+  /** The box: its spread, its page on a split sheet, its key, and the marked edit paths attached to its node. */
+  spread: string.optional(), page: string.optional(), box: string.optional(), attached: z.array(string).optional(),
+  // The text editor.
+  buttons: z.array(editBarButton).optional(), draft: editBarDraft.optional(),
+}));
+
+const done = named('PageActionResult', z.object({ ok: boolean }));
+const drag = { kind: z.enum(['photo', 'text']), id: string,
+  /** Where the pointer is, in the page's CSS pixels. */
+  x: number, y: number };
+const ping = () => z.object({
+  text: string,
+  /** The answer waits this long. */
+  waitMs: int.optional(),
+  /** The answer's text is this many characters long instead of the same text. */
+  length: int.optional(),
+});
+const pong = named('PagePong', z.object({ text: string }));
+
+type Asks = Record<string, { params: z.ZodType; result: z.ZodType }>;
+const asks = <P extends z.ZodRawShape, R extends z.ZodType>(params: P, result: R) => ({ params: z.object(params), result });
+
+/** What the page asks of the app. */
+export const appAsks = {
+  /** For tests and measurements: nothing in the product sends it, and only an app under test control answers. */
+  ping: { params: ping(), result: pong },
+} satisfies Asks;
+
+/** What the app asks of the page. */
+export const pageAsks = {
+  /** For tests and measurements: nothing in the product sends it. */
+  ping: { params: ping(), result: pong },
+  /** One action of the open crop or text editor's bar: `zoom` {value, final?}, `zoomStep` {factor, x, y}, `reset`, `turn`
+   * {by}, `remove`, `caption`, `format` {id}, `done` or `discard` (mac/service/live-editor.mjs). */
+  editBarAction: asks({ name: string, payload: z.record(string, parameterValue).optional() }, done),
+  /** Opens the editor a click on a box, element or inline text of the open sheet would open. */
+  selectOwner: asks({ type: string, id: string, edits: z.array(string).optional(), occurrence: int.optional(), page: page.optional() },
+    named('PageSelection', z.object({ opened: boolean, reason: string.optional(), kind: string.optional(), label: string.optional() }))),
+  /** Opens one of the template's document editors by name. */
+  openEditor: asks({ editor: string }, named('PageOpenedEditor', z.object({ opened: boolean }))),
+  /** Places assets of the book (`photo:…`, `markdown:…`) into the open sheet's empty boxes. */
+  placeSources: asks({ keys: z.array(string) }, done),
+  // A drag that began in the native asset strip. `hit`: a drop here would be taken.
+  dragMove: asks(drag, named('PageDragTarget', z.object({ hit: boolean, target: string.optional() }))),
+  dragDrop: asks(drag, named('PageDropResult', z.object({ dropped: boolean }))),
+  dragCancel: asks({}, named('PageDragCancelled', z.object({ cancelled: boolean }))),
+  /** The page's backups of typed text, as the JSON it keeps (src/inline-draft.ts); null when it has none. */
+  readDrafts: asks({}, named('PageDrafts', z.object({ json: string.nullable() }))),
+  /** Adds the app's own backups to the page's. */
+  addDrafts: asks({ json: string }, done),
+} satisfies Asks;
+
+/** What the page tells the app unasked. Each is the present state of its kind; a newer one replaces one on its way. */
+export const pageEvents = {
+  editBar: editBarReport,
+  /** Whether the user is in the middle of something a reload of the page would throw away: an open editor or a drag. */
+  editing: named('PageEditing', z.object({ active: boolean })),
+  /** The last save of the page's own that the document service took. */
+  saved: named('PageSaved', z.object({ revision: string })),
+  /** For tests: nothing in the product sends it. */
+  note: named('PageNote', z.object({ text: string })),
+};
+
+/** What the app tells the page unasked. */
+export const appEvents = {
+  /** For tests: nothing in the product sends it. */
+  note: pageEvents.note,
+};
+
+/**
+ * Names kept for the edit path of docs/decisions/0018 (decision 2). Neither side implements them: a request of one of
+ * these kinds is answered with `unknown-kind`. When they are built they move into the tables above, with their shapes:
+ *
+ * - `requestEdit` (page to app): the revision the edit was made against and what to do. The reply names the revision
+ *   after it; a session that has moved past the first refuses, and the page draws the present state.
+ * - `applyChange` (app to page): what an accepted edit changed, from one revision to the next, whoever made it. It is a
+ *   request, not an event: an event may be replaced by a newer one, and no change may be left out. The page's reply says
+ *   whether it took the change; if not, it asks for the whole book.
+ * - `readBook` (page to app): the whole book at a revision. It can be larger than one message may be, so the reply is to
+ *   say where to read it (an address the app serves), not carry it.
+ */
+export const reservedKinds = { app: ['requestEdit', 'readBook'], page: ['applyChange'] } as const;
+
+/** Why a request got no reply. */
+export const pageErrorCodes = [
+  /** The page it was sent to is gone: reloaded, navigated away or its renderer ended. */
+  'page-gone',
+  /** The editor was closed with its window. */
+  'closed',
+  /** It, or its answer, is longer than one message may be. */
+  'too-large',
+  /** Its sender has too many requests in flight. */
+  'busy',
+  'timeout',
+  /** The other side does not know what is asked. */
+  'unknown-kind',
+  /** The payload is not what the kind takes, or the answer cannot be read. */
+  'bad-payload',
+  /** The other side tried and failed; the message says why. */
+  'failed',
+  /** There is no way to the other side. */
+  'unavailable',
+] as const;
+export type PageErrorCode = (typeof pageErrorCodes)[number];
+
+type AskTypes<T extends Asks> = { [K in keyof T]: { params: z.infer<T[K]['params']>; result: z.infer<T[K]['result']> } };
+type EventTypes<T extends Record<string, z.ZodType>> = { [K in keyof T]: z.infer<T[K]> };
+export type AppAsks = AskTypes<typeof appAsks>;
+export type PageAsks = AskTypes<typeof pageAsks>;
+export type PageEvents = EventTypes<typeof pageEvents>;
+export type AppEvents = EventTypes<typeof appEvents>;
+export type EditBarReport = z.infer<typeof editBarReport>;
+
+/** What the Swift types are written from (scripts/service-protocol-swift.mjs). */
+export function pageProtocolDocument() {
+  const requests = (side: 'App' | 'Page', table: Asks) => Object.entries(table).map(([kind, { params, result }]) => {
+    const name = side + 'Asks' + kind[0].toUpperCase() + kind.slice(1);
+    if (!types.has(params)) types.add(params, { id: name });
+    return { kind, name, result: types.get(result)!.id };
+  });
+  const asked = { appAsks: requests('App', appAsks), pageAsks: requests('Page', pageAsks) };
+  const events = (table: Record<string, z.ZodType>) => Object.entries(table).map(([kind, state]) => ({ kind, state: types.get(state)!.id }));
+  const { schemas } = z.toJSONSchema(types, { uri: (id) => id });
+  return { version: pageProtocolVersion, maxMessage: maxPageMessage, maxRequests: maxPageRequests,
+    types: schemas as Record<string, object>, errors: [...pageErrorCodes],
+    ...asked,
+    pageEvents: events(pageEvents), appEvents: events(appEvents), reserved: reservedKinds };
+}

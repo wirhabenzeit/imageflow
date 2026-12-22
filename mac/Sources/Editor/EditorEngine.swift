@@ -17,8 +17,9 @@ protocol EditorEngine: AnyObject {
     /// Called once before `NSApplication.shared` is first used. Throws why the engine cannot run.
     func start() throws
     /// The editor at `url`, whose render frames come from the origin of `renderURL`. Like every view the engines
-    /// make, it navigates only where `NavigationRule` allows and opens no popups or downloads.
-    func makeEditorView(frame: NSRect, url: String, renderURL: String?) -> NSView?
+    /// make, it navigates only where `NavigationRule` allows and opens no popups or downloads. `channel` becomes the way
+    /// to its page and back; closing it when the view closes is the caller's.
+    func makeEditorView(frame: NSRect, url: String, renderURL: String?, channel: PageChannel) -> NSView?
     /// Takes an editor view `makeEditorView` made out of the window and closes its browser; the page is gone with it.
     func closeEditorView(_ view: NSView)
     /// A left click at a point in the view's top-left coordinates.
@@ -35,6 +36,8 @@ protocol EditorEngine: AnyObject {
     /// Takes the session cookie of a book whose servers stop out of any store that outlives the book's views.
     func removeSessionCookie(base: URL, name: String)
     func stop()
+    /// Gives every frame the page has now the means to call the app, which only the page has otherwise. For checks.
+    func exposeChannelToFrames(_ view: NSView)
 }
 
 @MainActor

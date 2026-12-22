@@ -215,10 +215,14 @@ extension BookWindowController {
     func takeDownEditor() async {
         guard let browser else { return }
         setEditorVisible(browser, false)
+        applyEditBar()
         queuedClick = nil
         window.makeFirstResponder(canvas)
+        // One script rather than requests of the channel: it reads both at one moment, and has to work on a page that is
+        // about to go and may not have connected.
         let reply = await evaluate(browser, Self.readEditorScript, within: 3)
-        stopEditBarPolling()
+        stopEditBar()
+        closePageChannel()
         engine.closeEditorView(browser)
         editorContainer?.removeFromSuperview()
         if self.browser === browser {
@@ -307,33 +311,25 @@ extension BookWindowController {
             draftsSeeded = id
             return proceed()
         }
-        let literal = PreviewImage.jsonLiteral(drafts.json)
-        let script = """
-        (() => { try {
-          const key = '\(InlineDraftStore.storageKey)';
-          const incoming = JSON.parse(\(literal));
-          const current = JSON.parse(localStorage.getItem(key) || '{}');
-          for (const [field, list] of Object.entries(incoming)) {
-            const have = Array.isArray(current[field]) ? current[field] : [];
-            const sessions = new Set(have.map((draft) => draft.session));
-            current[field] = [...have, ...list.filter((draft) => !sessions.has(draft.session))]
-              .sort((a, b) => b.at - a.at).slice(0, 3);
-          }
-          localStorage.setItem(key, JSON.stringify(current));
-          return 'ok';
-        } catch (error) { return 'failed'; } })()
-        """
-        Task { @MainActor [weak self] in
-            let result = await self?.evaluate(browser, script, within: 5)
+        guard let page else { return proceed() }
+        page.send(PageAsksAddDrafts(json: drafts.json), timeout: .seconds(5)) { [weak self] result in
             guard let self, self.browser === browser else { return }
-            if result == "ok" { self.draftsSeeded = id }
+            if case .success(let reply) = result, reply.ok { self.draftsSeeded = id }
             proceed()
         }
     }
 
     /// Copies the page's backups out after its editor changed them: typing, saving (which forgets them) or closing.
+    /// The changes of one moment are copied together: every keystroke is one.
     func mirrorDrafts() {
-        Task { @MainActor [weak self] in await self?.mirrorDraftsNow() }
+        guard !draftMirrorDue else { return }
+        draftMirrorDue = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self else { return }
+            self.draftMirrorDue = false
+            await self.mirrorDraftsNow()
+        }
     }
 
     /// Reads run one after the other, so the answer of an earlier one is never dropped for a later one's: the last
@@ -349,13 +345,12 @@ extension BookWindowController {
     }
 
     private func readDrafts() async {
-        guard let browser, draftsSeeded == ObjectIdentifier(browser) else { return }
-        let script = "localStorage.getItem('\(InlineDraftStore.storageKey)') || ''"
-        let raw = await evaluate(browser, script, within: 3)
+        guard let browser, let page, draftsSeeded == ObjectIdentifier(browser),
+              let reply = try? await page.request(PageAsksReadDrafts(), timeout: .seconds(3)) else { return }
         // Only for the page that was read: it may have been taken down meanwhile.
-        guard let raw, self.browser === browser else { return }
+        guard self.browser === browser else { return }
         var next = drafts
-        next.mirror(pageJSON: raw.isEmpty ? nil : raw)
+        next.mirror(pageJSON: reply.json)
         guard next != drafts else { return }
         drafts = next
         next.save(to: draftsURL)

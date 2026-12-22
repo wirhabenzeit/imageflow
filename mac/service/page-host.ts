@@ -1,0 +1,68 @@
+// The editor page's end of the message channel to the app (src/page-channel.ts), and what the page does when the app
+// asks it something. editor-server.mjs serves this in front of every other script of the page, so nothing of the page
+// runs before the channel is there; in a browser without the app (mac/checks/editor-lifecycle.mjs) it stays unconnected.
+//
+// Template code does not run in this document. It runs in frames of another origin, which cannot reach
+// `window.__imageflowChannel`; what it can reach, and why the app does not listen to it, is in mac/README.md.
+import { createPageChannel } from '../../src/page-channel';
+import type { PageAsks } from '../../src/page-protocol';
+
+type Result<K extends keyof PageAsks> = PageAsks[K]['result'];
+type Drag = { move(kind: string, id: string, x: number, y: number): Result<'dragMove'>;
+  drop(kind: string, id: string, x: number, y: number): Result<'dragDrop'>; cancel(): Result<'dragCancel'> };
+type Host = {
+  // The two ways to the app: CEF's DevTools binding (mac/Sources/Editor/CEF/Bridge.mm) and WebKit's message handler.
+  __imageflowToApp?: (text: string) => void;
+  webkit?: { messageHandlers?: { imageflow?: { postMessage(text: string): void } } };
+  // What live-editor.mjs and editor-bridge.js put on the page, there once the editor is.
+  __imageflowEditBar?: { action(name: string, payload?: unknown): Result<'editBarAction'> };
+  __imageflowSelect?: (owner: unknown) => Promise<Result<'selectOwner'>>;
+  __imageflowOpenEditor?: (request: unknown) => Promise<Result<'openEditor'>>;
+  __imageflowSourceCommand?: (command: unknown) => boolean;
+  __imageflowDrag?: Drag;
+};
+const host = window as unknown as Host;
+
+const channel = createPageChannel({
+  page: [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
+  post(text) {
+    if (host.__imageflowToApp) return host.__imageflowToApp(text);
+    const handler = host.webkit?.messageHandlers?.imageflow;
+    if (!handler) throw new Error('This page is not in the app.');
+    handler.postMessage(text);
+  },
+});
+Object.defineProperty(window, '__imageflowChannel', { value: channel });
+
+channel.answer('ping', async ({ text, waitMs, length }) => {
+  if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
+  return { text: length === undefined ? text : 'x'.repeat(length) };
+});
+channel.onEvent('note', (note) => channel.event('note', note));
+
+channel.answer('editBarAction', ({ name, payload }) => host.__imageflowEditBar?.action(name, payload) ?? { ok: false });
+channel.answer('selectOwner', (owner) => host.__imageflowSelect?.(owner) ?? { opened: false });
+channel.answer('openEditor', (request) => host.__imageflowOpenEditor?.(request) ?? { opened: false });
+channel.answer('placeSources', ({ keys }) => ({ ok: host.__imageflowSourceCommand?.({ action: 'place', keys }) ?? false }));
+channel.answer('dragMove', ({ kind, id, x, y }) => host.__imageflowDrag?.move(kind, id, x, y) ?? { hit: false });
+channel.answer('dragDrop', ({ kind, id, x, y }) => host.__imageflowDrag?.drop(kind, id, x, y) ?? { dropped: false });
+channel.answer('dragCancel', () => host.__imageflowDrag?.cancel() ?? { cancelled: false });
+
+// The key of src/inline-draft.ts, which keeps its backups of typed text there.
+const draftKey = 'imageflow.inline-text-drafts';
+type Draft = { session: string; at: number };
+channel.answer('readDrafts', () => ({ json: localStorage.getItem(draftKey) }));
+// The app's copies join the page's: a session the page has is the page's own, and a field keeps its newest three.
+channel.answer('addDrafts', ({ json }) => {
+  const incoming = JSON.parse(json) as Record<string, Draft[]>;
+  const current = JSON.parse(localStorage.getItem(draftKey) || '{}') as Record<string, Draft[]>;
+  for (const [field, list] of Object.entries(incoming)) {
+    const have = Array.isArray(current[field]) ? current[field] : [];
+    const sessions = new Set(have.map((draft) => draft.session));
+    current[field] = [...have, ...list.filter((draft) => !sessions.has(draft.session))].sort((a, b) => b.at - a.at).slice(0, 3);
+  }
+  localStorage.setItem(draftKey, JSON.stringify(current));
+  return { ok: true };
+});
+
+channel.announce();

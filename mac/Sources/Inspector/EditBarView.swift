@@ -12,7 +12,7 @@ import AppKit
 @MainActor
 final class EditBarView: NSView {
     /// Called with an action name and its payload whenever a control is used.
-    var onAction: ((String, [String: Any]?) -> Void)?
+    var onAction: ((String, [String: ParameterValue]?) -> Void)?
 
     private enum Metrics {
         static let height: CGFloat = 40
@@ -272,12 +272,12 @@ final class EditBarView: NSView {
     }
 
     private func sendZoom(final: Bool) {
-        onAction?("zoom", ["value": exp(zoomSlider.doubleValue), "final": final])
+        onAction?("zoom", ["value": .number(exp(zoomSlider.doubleValue)), "final": .bool(final)])
     }
 
     @objc private func rotate(_ sender: NSButton) {
         let reverse = NSApp.currentEvent?.modifierFlags.contains(.option) ?? false
-        onAction?("turn", ["by": reverse ? -90 : 90])
+        onAction?("turn", ["by": .number(reverse ? -90 : 90)])
     }
 
     @objc private func reset(_ sender: NSButton) {
@@ -292,7 +292,7 @@ final class EditBarView: NSView {
         guard let id = sender.identifier?.rawValue else { return }
         // Put the look back on what the editor last reported; its next state decides.
         if let entry = formatButtons.first(where: { $0.button === sender }) { sender.state = entry.model.active ? .on : .off }
-        onAction?("format", ["id": id])
+        onAction?("format", ["id": .string(id)])
     }
 
     @objc private func done(_ sender: NSButton) {

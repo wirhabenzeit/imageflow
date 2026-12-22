@@ -34,16 +34,16 @@ final class BookJobs {
 
     init(book: BookWindowController) { self.book = book }
 
-    private(set) var info: BookInfo?
+    private(set) var info: BookInfo? { didSet { book.chromeChanged() } }
 
     // MARK: Export
 
     enum ExportPhase { case idle, rendering, reviewing, saving }
-    private(set) var phase: ExportPhase = .idle
-    private(set) var progress: ServiceProgress?
+    private(set) var phase: ExportPhase = .idle { didSet { book.chromeChanged() } }
+    private(set) var progress: ServiceProgress? { didSet { book.chromeChanged() } }
     /// The previews of photos without a file (Apple Photos, Lightroom) the service is fetching, as it reports them
     /// (`previewProgress`); nil once none are. The status bar shows it while no export or check shows its own.
-    private(set) var previewsLoading: ServiceProgress?
+    private(set) var previewsLoading: ServiceProgress? { didSet { book.chromeChanged() } }
     private var destination: URL?
     private var cancelRequested = false
     /// The export request in flight, which cancelling names.
@@ -194,9 +194,9 @@ final class BookJobs {
     // MARK: Check
 
     /// The last finished report; nil until the first check ends.
-    private(set) var report: CheckReport?
+    private(set) var report: CheckReport? { didSet { book.chromeChanged() } }
     /// Reports still to come: one per started job and per coalesced re-run.
-    private var expected = 0
+    private var expected = 0 { didSet { book.chromeChanged() } }
     private var queuedOutstanding = false
     private var latestRevision: String?
     private var dirtyAt: TimeInterval?
@@ -220,11 +220,19 @@ final class BookJobs {
         guard let revision, revision != latestRevision else { return }
         latestRevision = revision
         dirtyAt = ProcessInfo.processInfo.systemUptime
+        quiet?.cancel()
+        let look = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.checkIfQuiet() } }
+        quiet = look
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietTime, execute: look)
     }
 
-    /// The status bar's quarter-second look: a changed book is checked once it has been quiet for a moment.
-    func tick() {
-        guard let dirtyAt, ProcessInfo.processInfo.systemUptime - dirtyAt > 1.0,
+    private static let quietTime = 1.0
+    private var quiet: DispatchWorkItem?
+
+    /// A changed book is checked once it has been quiet for a moment and no work runs: looked at when that moment is
+    /// over, and with every change of what the window is doing (`refreshChrome`).
+    func checkIfQuiet() {
+        guard let dirtyAt, ProcessInfo.processInfo.systemUptime - dirtyAt >= Self.quietTime,
               book.coordinator.ready, !book.coordinator.isClosing, !book.coordinator.isFailed,
               !StatusBarView.workInProgress(book) else { return }
         self.dirtyAt = nil

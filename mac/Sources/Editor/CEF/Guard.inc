@@ -1,5 +1,6 @@
 // Included by Bridge.mm after Popups.inc. What the book's template code may not do in a browser: navigate anywhere
-// the app did not allow (IFNavigationRule), open a popup or a new window, or start a download.
+// the app did not allow (IFNavigationRule), open a popup or a new window, or start a download. Also what becomes of the page (IFPageNotices),
+// which the same handlers hear.
 
 namespace {
 
@@ -21,15 +22,18 @@ struct IFGuardHandler {
   T api{};
   std::atomic<int> refs{1};
   IFNavigationRule rule = nil;
+  IFPageNotices *notices = nil;
+  void (^loaded)(void) = nil;
 };
 
 template <typename T>
 IFGuardHandler<T> *IFGuardOf(void *self) { return reinterpret_cast<IFGuardHandler<T> *>(self); }
 
 template <typename T>
-T *IFMakeGuardHandler(IFNavigationRule rule) {
+T *IFMakeGuardHandler(IFNavigationRule rule, IFPageNotices *notices = nil) {
   auto *handler = new IFGuardHandler<T>;
   handler->rule = rule;
+  handler->notices = notices;
   auto &base = handler->api.base;
   base.size = sizeof(T);
   base.add_ref = [](cef_base_ref_counted_t *self) { ++IFGuardOf<T>(self)->refs; };
@@ -44,8 +48,15 @@ T *IFMakeGuardHandler(IFNavigationRule rule) {
   return &handler->api;
 }
 
-cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule) {
-  auto *request = IFMakeGuardHandler<cef_request_handler_t>(rule);
+cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule, IFPageNotices *notices) {
+  auto *request = IFMakeGuardHandler<cef_request_handler_t>(rule, notices);
+  request->on_render_process_terminated = [](cef_request_handler_t *self, cef_browser_t *browser,
+                                             cef_termination_status_t status, int code, const cef_string_t *) {
+    IFPageNotices *notices = IFGuardOf<cef_request_handler_t>(self)->notices;
+    IFRelease(browser);
+    fprintf(stderr, "ImageFlow: the editor page's renderer ended (status %d, code %d)\n", static_cast<int>(status), code);
+    dispatch_async(dispatch_get_main_queue(), ^{ if (notices.ended) notices.ended(); });
+  };
   // Every navigation of every frame, whoever started it, redirects included.
   request->on_before_browse = [](cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                                  cef_request_t *request, int, int) -> int {
@@ -69,6 +80,20 @@ cef_request_handler_t *IFMakeRequestHandler(IFNavigationRule rule) {
     return 1;
   };
   return request;
+}
+
+/// `loaded` is called on the main queue for every document of the main frame.
+cef_load_handler_t *IFMakeLoadHandler(void (^loaded)(void)) {
+  auto *load = IFMakeGuardHandler<cef_load_handler_t>(nil);
+  IFGuardOf<cef_load_handler_t>(load)->loaded = loaded;
+  load->on_load_start = [](cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_transition_type_t) {
+    void (^loaded)(void) = IFGuardOf<cef_load_handler_t>(self)->loaded;
+    const bool mainFrame = frame->is_main(frame) != 0;
+    IFRelease(frame);
+    IFRelease(browser);
+    if (mainFrame) dispatch_async(dispatch_get_main_queue(), loaded);
+  };
+  return load;
 }
 
 cef_download_handler_t *IFMakeDownloadHandler() {
