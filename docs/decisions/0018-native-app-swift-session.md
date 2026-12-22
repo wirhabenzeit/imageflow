@@ -1,6 +1,6 @@
 # 0018: In the native Mac app, Swift owns the book and Chromium draws it
 
-Status: proposed, 2026-12-22 (#612). The target is decided; the switch-over is not, and waits for the checks under [Before switching over](#before-switching-over). Until then the app on `main` still runs every book through the Node document service.
+Status: accepted, 2026-12-22 (#612). The target is decided; the switch-over is not, and waits for the checks under [Before switching over](#before-switching-over). Until then the app on `main` still runs every book through the Node document service.
 
 ## Context
 
