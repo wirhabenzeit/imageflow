@@ -141,7 +141,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         return await Task.detached(priority: .userInitiated) {
             let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: locals)
             return locals.map { local -> String? in
-                if case .success(let cloud)? = mappings[local] { return cloud.archivalStringValue }
+                if case .success(let cloud)? = mappings[local] { return cloud.archivalString }
                 return nil
             }
         }.value
@@ -152,7 +152,7 @@ final class PhotoKitLibrary: PhotosLibraryPort, @unchecked Sendable {
         guard authorized else { throw ServiceFailure.photosNoAccess }
         guard #available(macOS 15.2, *) else { return clouds.map { _ in nil } }
         return await Task.detached(priority: .userInitiated) {
-            let identifiers = clouds.map { PHCloudIdentifier(archivalStringValue: $0) }
+            let identifiers = clouds.map { PHCloudIdentifier(archivalString: $0) }
             let mappings = PHPhotoLibrary.shared().localIdentifierMappings(for: identifiers.compactMap { $0 })
             return identifiers.map { identifier -> String? in
                 guard let identifier, case .success(let local)? = mappings[identifier] else { return nil }
@@ -615,5 +615,20 @@ final class CaptureOffsets: @unchecked Sendable {
         changed = []
         lock.unlock()
         if !ids.isEmpty { report?(ids) }
+    }
+}
+
+/// A cloud identifier as a string that can be stored and read back on another Mac.
+///
+/// The macOS 27 SDK names this `archivalStringValue`; older SDKs, such as the one on the hosted Macs that run the
+/// checks, declare only `stringValue`. The two hold the same string and read each other's, so this uses the name both
+/// SDKs have and the package builds with either.
+public extension PHCloudIdentifier {
+    var archivalString: String { stringValue }
+
+    /// Nil for a string that is no cloud identifier, as `init(archivalStringValue:)` answers.
+    convenience init?(archivalString: String) {
+        self.init(stringValue: archivalString)
+        if stringValue != archivalString { return nil }
     }
 }
