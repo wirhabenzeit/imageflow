@@ -21,6 +21,8 @@ actor FakeLightroomPlugin {
     var photos: [String: Photo] = [:]
     var watched: [String] = []
     private(set) var jobs: [PictureJSON] = []
+    /// How many polls were answered.
+    private(set) var polls = 0
     /// Photos being edited in Develop: no thumbnail.
     var refused: Set<String> = []
     var keptColor: [String: (Double, Double, Double)] = [:]
@@ -77,6 +79,7 @@ actor FakeLightroomPlugin {
     private func poll() async {
         while !Task.isCancelled {
             guard let answer = try? await call("GET", "/lightroom/jobs?session=" + session), answer.status == 200 else { return }
+            polls += 1
             for job in answer.body["jobs"]?.array ?? [] {
                 jobs.append(job)
                 if ignored.contains(job["type"]!.string!) { continue }

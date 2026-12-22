@@ -132,6 +132,9 @@ final class PictureWorkQueue: @unchecked Sendable {
 
     init(atOnce: Int) { self.atOnce = max(1, atOnce) }
 
+    /// How many jobs wait for their turn.
+    var waitingCount: Int { lock.withLock { waiting.count } }
+
     func newID() -> UInt64 { lock.withLock { ids += 1; return ids } }
 
     /// `id` names the job for `raise`. A job whose task is cancelled while it waits is never started.
