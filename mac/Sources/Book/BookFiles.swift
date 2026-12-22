@@ -387,6 +387,7 @@ struct Coordinated: Sendable {
         }
         fileprivate func leave(_ coordinator: NSFileCoordinator) { lock.withLock { waiting[ObjectIdentifier(coordinator)] = nil } }
         var isAnyone: Bool { lock.withLock { !waiting.isEmpty } }
+        var isEnded: Bool { lock.withLock { ended } }
         func end() {
             let given = lock.withLock { () -> [NSFileCoordinator] in
                 ended = true
@@ -422,6 +423,7 @@ struct Coordinated: Sendable {
         }
         if let result { return try result.get() }
         if let problem, problem.domain != NSCocoaErrorDomain || problem.code != NSUserCancelledError { throw problem }
-        throw BookError.busy
+        // Given up because the book closes, which says nothing about other programs.
+        throw waits.isEnded ? BookError.closed : .busy
     }
 }

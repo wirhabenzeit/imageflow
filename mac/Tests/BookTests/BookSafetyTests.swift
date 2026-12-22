@@ -221,6 +221,23 @@ final class BookSafetyTests: BookTestCase {
         var result = try await closes(first)
         XCTAssertEqual(result, .closed)
         await look.value
+        let said = await book.events.rest()
+        XCTAssertEqual(said, [], "closing is no fault of another program")
+        // Whoever else waited hears that it was closed.
+        book = try await opened(try makeBook("Other.imageflow"))
+        let third = book.session, copy = work.appendingPathComponent("Copy.imageflow")
+        let (within, begun) = AsyncStream<Void>.makeStream(), letting = DispatchSemaphore(value: 0), place = await third.current.snapshot.folder
+        DispatchQueue.global().async {
+            NSFileCoordinator().coordinate(writingItemAt: place, options: [], error: nil) { _ in begun.yield(); letting.wait() }
+        }
+        for await _ in within { break }
+        let copying = Task { await self.error { try await third.copy(to: copy) } }
+        try await until("it waits") { await third.waitsForOthers }
+        result = try await closes(third)
+        XCTAssertEqual(result, .closed)
+        let refused = await copying.value
+        XCTAssertEqual(refused, .closed)
+        letting.signal()
         holding.signal()
 
         let hangs = Box(false), asked = Box(false)
